@@ -2,13 +2,27 @@
 // then fsync the directory so the rename itself survives a power loss. A lost or torn write would otherwise leave a
 // state file that reads as something it is not (e.g. a lab record that vanished while the lab still runs).
 import { randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, utimesSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 /**
  * @param {string} path target file @param {string} text contents @param {number} mode file mode of the new file
  */
 export function writeFileDurable(path, text, mode) {
+  replaceFile(path, text, mode, () => null)
+}
+
+/**
+ * {@link writeFileDurable} with a modification time of the caller's choice. `mtimeMs` runs right before the rename, so
+ * it still sees the file being replaced; null keeps the time of the write.
+ * @param {string} path @param {string} text @param {number} mode @param {() => number | null} mtimeMs
+ */
+export function writeFileDurableDated(path, text, mode, mtimeMs) {
+  replaceFile(path, text, mode, mtimeMs)
+}
+
+/** @param {string} path @param {string} text @param {number} mode @param {() => number | null} mtimeMs */
+function replaceFile(path, text, mode, mtimeMs) {
   const dir = dirname(path)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const tmp = `${path}.${randomUUID()}.tmp`
@@ -19,6 +33,12 @@ export function writeFileDurable(path, text, mode) {
       fsyncSync(fd)
     } finally {
       closeSync(fd)
+    }
+    const dated = mtimeMs()
+    if (dated !== null) {
+      // Whole milliseconds, rounded up: a file never looks older than it was.
+      const at = new Date(Math.ceil(dated))
+      utimesSync(tmp, at, at)
     }
     renameSync(tmp, path)
   } catch (error) {

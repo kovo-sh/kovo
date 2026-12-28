@@ -6,6 +6,7 @@
 //     path): a database in them keeps the users and passwords it was first created with, which `kovo lab down` clears
 //   - the sandbox ran out of memory (a build or container killed for memory): say so with the sandbox's and the host's
 //     memory, never blame the lab file, and give the fixes in order (a lighter build, then a bigger sandbox)
+//   - the engine itself stopped answering (asked, never read from an error text): Kovo's problem, not the lab file's
 //   - the connection to an image registry broke (reset, timeout, a 5xx answer): a network fault to retry, not the lab file
 import { totalmem } from 'node:os'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -42,6 +43,25 @@ export function reusedVolumesNote(volumes) {
     'show a login or authentication failure, run `kovo lab down --json` (it deletes the lab volumes), then boot again.'
   )
 }
+
+/** How long a live engine may take to say its version, also on a busy machine. */
+const ENGINE_ANSWER_TIMEOUT_MS = 30_000
+
+/** Whether the engine's daemon still answers. @param {LabEngine} engine @returns {Promise<boolean>} */
+export async function engineAnswers(engine) {
+  const res = await engine.docker(['version', '--format', '{{.Server.Version}}'], { timeoutMs: ENGINE_ANSWER_TIMEOUT_MS })
+  return res.code === 0
+}
+
+/** What a boot failure says once {@link engineAnswers} is false, whatever the failed step made of it. */
+export const ENGINE_STOPPED = Object.freeze({
+  fixBy: /** @type {const} */ ('kovo'),
+  hint:
+    "Kovo's sandbox engine stopped answering during the lab boot. This is not a mistake in the lab file: change nothing " +
+    'there. Run `kovo setup --json` to start the engine again, then boot the lab again. If setup reports that the engine ' +
+    'cannot be stopped, ask the user to restart the computer, then run `kovo setup --json` again.',
+  fixes: [{ text: "Start Kovo's sandbox engine again", command: 'kovo setup --json' }],
+})
 
 const quoted = line => `"${line}"`
 

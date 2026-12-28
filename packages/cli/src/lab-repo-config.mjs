@@ -21,7 +21,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { parseDotenv, parseDotenvLine } from './dotenv-read.mjs'
-import { writeFileDurable } from './durable-write.mjs'
+import { writeFileDurable, writeFileDurableDated } from './durable-write.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
@@ -46,6 +46,8 @@ const IGNORE_LINES = Object.freeze(['.env', 'runs/'])
 const GENERATED_NOTE = '# Files Kovo generates for the lab: committed even when a parent .gitignore ignores their names.'
 /** Optional committed manifest listing the real external services the lab app calls. */
 const LAB_MANIFEST = '.kovo/lab.json'
+/** The lab file setup boots (`lab-engine.mjs` `LAB_COMPOSE_FILE`), repo-relative POSIX. */
+const LAB_FILE = '.kovo/lab.compose.yml'
 
 /** Host path of a repo-relative POSIX path. */
 const hostPath = (repo, rel) => join(repo, ...rel.split('/'))
@@ -179,6 +181,19 @@ export function readLabManifest(repo) {
 }
 
 /**
+ * Every write Kovo itself makes to `.kovo/lab.json`. The file keeps the modification time of the last change someone
+ * else made, which is what setup compares before it boots a lab on its own (`lab-boot-consent.mjs`): Kovo's write is no
+ * unfinished edit, while an edit made before it (kept, not refreshed) or after it (a new time) still counts. A file Kovo
+ * creates takes the time of the lab file it belongs to; without that lab file it counts as new.
+ * @param {string} repo @param {Record<string, any>} manifest the whole file
+ */
+export function writeLabManifest(repo, manifest) {
+  const file = hostPath(repo, LAB_MANIFEST)
+  const mtimeMs = rel => statSync(hostPath(repo, rel), { throwIfNoEntry: false })?.mtimeMs ?? null
+  writeFileDurableDated(file, `${JSON.stringify(manifest, null, 2)}\n`, 0o644, () => mtimeMs(LAB_MANIFEST) ?? mtimeMs(LAB_FILE))
+}
+
+/**
  * Add the hosts a learning build used to `.kovo/lab.json` `buildHosts`, keeping that list and every other key as the file
  * has them now (a build takes minutes, so it is read again: a host the user added or removed meanwhile stays so).
  * @param {string} repo @param {string[]} learned
@@ -192,7 +207,7 @@ export function recordBuildHosts(repo, learned) {
   const file = hostPath(repo, LAB_MANIFEST)
   try {
     const current = isFile(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
-    writeFileDurable(file, `${JSON.stringify({ ...current, buildHosts: hosts }, null, 2)}\n`, 0o644)
+    writeLabManifest(repo, { ...current, buildHosts: hosts })
   } catch (error) {
     return { kind: 'failed', reason: `could not write ${LAB_MANIFEST} (${String(error?.message ?? error)}).` }
   }

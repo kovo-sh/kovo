@@ -14,7 +14,8 @@ import { advance, loadSetupState, nextStep } from './setup-state.mjs'
 
 /**
  * Kovo itself writes these: the `.gitignore` that keeps the secrets out of git, and the secrets file the lab boot fills
- * (sign-in clients, Supabase keys) before it can fail.
+ * (sign-in clients, Supabase keys) before it can fail. `lab.json` is not one of them, because the user and the agent edit
+ * it too: Kovo's own writes there keep the time of their last edit (`lab-repo-config.mjs` `writeLabManifest`).
  */
 const KOVO_WRITTEN = new Set(['.gitignore', posix.basename(LAB_ENV_FILE)])
 
