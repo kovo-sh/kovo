@@ -3,9 +3,13 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { redactText } from './fix-prompt.mjs'
 import { remediation, withJsonFlag } from './setup-recovery.mjs'
 import { slimSetupData } from './setup-slim.mjs'
+import { guideAddress, installSource } from './version.mjs'
 
-/** Commands whose `--json` data is slim by default; `--full` returns every step record. */
-const SLIM_COMMANDS = Object.freeze(['setup', 'status'])
+/**
+ * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record), and
+ * names the guide of the installed version (`data.guide`): the one the agent started from can be newer.
+ */
+const SETUP_COMMANDS = Object.freeze(['setup', 'status'])
 
 /** Error hints that are themselves the exact command to run. */
 const COMMAND_HINTS = Object.freeze(['kovo setup --reset --json', 'kovo setup --json', 'kovo setup --runtime native --json'])
@@ -24,7 +28,7 @@ function emitOnboarding(
 ) {
   const exitCode = AGENT_EXIT_CODES[status]
   if (flags.json) {
-    const shown = SLIM_COMMANDS.includes(command) && !flags.full ? slimSetupData(data) : data
+    const shown = SETUP_COMMANDS.includes(command) && !flags.full ? slimSetupData(data) : data
     return emitAgentEnvelope(
       {
         schemaVersion: AGENT_SCHEMA_VERSION,
@@ -57,8 +61,13 @@ function emitOnboarding(
 /** Run onboarding command handlers through the same error and JSON envelope policy. */
 export async function onboardingCommand(ctx, flags, command, run) {
   const started = ctx.now()
-  const emit = (...args) => emitOnboarding(ctx, flags, command, started, ...args)
+  /** @type {{ guide?: string }} */
+  let install = {}
+  const emit = (status, message, data = {}, ...rest) =>
+    emitOnboarding(ctx, flags, command, started, status, message, { ...data, ...install }, ...rest)
   try {
+    // A damaged install record throws here: that error is then the answer, and it names no guide.
+    if (SETUP_COMMANDS.includes(command)) install = { guide: guideAddress(null, installSource(ctx.installDir)) }
     return await run(emit)
   } catch (error) {
     const status = error?.exitCode === 8 ? 'usage' : error?.exitCode === 4 ? 'env_missing' : 'error'

@@ -54,6 +54,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-13 [ref:troubleshooting] What the user sees during install. «"installed Kovo CLI"»
 - S1-14 [core] An install that skipped newer commits is a typed warning, shown once: mention it once and carry on. «`install_behind`» «mention it to the user once and carry on» «`data.install.updateCommand`»
 - S1-15 [core] Inside WSL, or on Windows with the app inside a WSL system: install Kovo in that system, app in its own folders. «If you work inside WSL, use the Linux command below there» «do not install Kovo in Windows: open that system with `wsl -d Ubuntu` and install Kovo there»
+- S1-16 [core] After the install, go on in the guide of the installed version; its links say `main`, so put the version there. «**Then go on in the guide of the installed version.**» «put the version from `data.guide`» «Only the installer commands above keep `main`.»
+- S1-17 [cli:install-behind.mjs] An install that skipped newer commits says so and points to its own guide. «go on with the one at data.guide»
 
 ## Remote machine (SSH) key
 
@@ -221,6 +223,14 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-50 [ref:external-services] Firebase emulators: a health check each, and data saved regularly. «**Give each emulator a health check**» «a computer restart ends the emulators before they save»
 - EX-51 [ref:external-services] What does not work with Firebase yet: signing in, so no token accounts and no signed-in scan. «Kovo cannot sign in to a Firebase app.» «accepts tokens that nobody issued» «do not scan the app signed in»
 - EX-52 [ref:external-services] A second address of the app: the boot adds what the lab file names, `kovo lab address` any other container. «kovo lab address http://auth:9000 --json» «Kovo takes only the lab's own containers»
+- EX-54 [ref:external-services] A vendor API that nobody fakes: a small server of your own, when the app has an address setting. «For a vendor API that nobody fakes, you can write a small server yourself»
+- EX-55 [ref:own-stand-ins] When a stand-in is worth it, and when to leave the service off. «**Write one** when the app stores or shows data of that service per user or per team» «**Leave the service off**» «Never change app code for it.»
+- EX-56 [ref:own-stand-ins] How the app reaches it: its address settings and a lab name; Kovo's browsers do not open it, so the seed connects accounts. «Give the stand-in a plain service name» «let the lab's seed connect the accounts» «do not add the stand-in with `kovo lab address`»
+- EX-57 [ref:own-stand-ins] Only the calls the app makes, answered as the vendor documents them. «**Only the calls the app makes.**» «**Answers from the vendor's public documentation**»
+- EX-58 [ref:own-stand-ins] Refuse a wrong key; keep data per account. «**Refuse a wrong key.**» «Kovo then reports flaws the app does not have» «**Data per account.**»
+- EX-59 [ref:own-stand-ins] Stop signal, data over a restart, health check, made-up keys. «**React to the stop signal.**» «**Keep the data over a restart**» «**A health check,**» «**Made-up keys only.**»
+- EX-60 [ref:own-stand-ins] Tell the user what the stand-in does not cover. «**Tell the user what it does not cover.**»
+- EX-61 [ref:own-stand-ins] The example: consent, code, token, refresh; its locked-down service (`tests/guide-of-the-installed-version.test.mjs` runs the server). «Each works once.» «read_only: true» «cap_drop: [ALL]»
 
 ## Supabase (reference)
 
