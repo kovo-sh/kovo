@@ -92,6 +92,7 @@ import {
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { decodedRequestOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import { spanClaimEndOf } from './lib/tier2-span-claim-end.mts'
+import { conflictingDenialsOf } from '../src/server/verify/policy-corroboration/case-denial-lines.ts'
 import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   thinWireEffectOf,
@@ -318,6 +319,7 @@ function screenCasesOf(
         labels: [a!, b!, c!],
         scope: 'access_control',
         operation: { kind: 'decoded', effect: isWrite ? 'write' : 'read' },
+        conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
       },
     }
   })
@@ -705,7 +707,6 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     requirementBasis: 'executable_production_code',
-    unassignedRecordRule: 'not_relied_on',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: CITATION_ROLES.map(role => ({
       path: 'src/app.js',

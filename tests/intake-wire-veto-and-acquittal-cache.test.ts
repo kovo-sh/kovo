@@ -70,7 +70,8 @@ const verdictArgs = (label: string) => ({
   restrictionBasis: 'none',
   requirementBasis: 'none_found',
   label,
-  citations: [],
+  // Both committed sources of this file hold an executable first line there.
+  citations: [{ path: 'src/docs.js', startLine: 1, endLine: 1, role: 'unguarded_path' }],
 })
 
 const stripped = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1

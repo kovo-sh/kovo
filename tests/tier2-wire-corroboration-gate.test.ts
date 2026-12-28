@@ -195,7 +195,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     executedBranchPolicy: 'restricted_or_bypassed' as const,
     restrictionBasis: 'same_entity_read_restricted' as const,
     requirementBasis: 'executable_production_code' as const,
-    unassignedRecordRule: 'not_relied_on' as const,
+    addressedDenials: [],
     missingFact: null,
     label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
     citations: bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 }),
@@ -219,6 +219,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   const premise = {
     scope: 'access_control',
     operation: { kind: 'decoded', effect: 'read' },
+    conflictingDenials: [],
   } as const
   const base = { operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' }
   const refusals: readonly (readonly [ThinWireSettlement, string])[] = [

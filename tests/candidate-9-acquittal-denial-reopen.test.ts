@@ -34,7 +34,7 @@ const OPEN_VERDICT = {
   restrictionBasis: 'none',
   requirementBasis: 'none_found',
   label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-  citations: [],
+  citations: [{ path: 'src/docs.js', startLine: 8, endLine: 9, role: 'unguarded_path' }],
 }
 
 const item = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
@@ -88,7 +88,12 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
       attorney: {
         argue: async brief => {
           caseFiles.push(brief.caseFile)
-          return { kind: 'submitted', args: OPEN_VERDICT }
+          const addressedDenials = brief.conflictingDenials.map(({ ref }) => ({
+            denial: ref,
+            permittedBecause: 'Only the sibling route is limited to the owner tenant.',
+          }))
+          const args = addressedDenials.length === 0 ? {} : { addressedDenials }
+          return { kind: 'submitted', args: { ...OPEN_VERDICT, ...args } }
         },
         spanClaims: SCRIPTED_SPAN_CLAIMS,
       },

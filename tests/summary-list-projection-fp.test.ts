@@ -38,7 +38,10 @@ const refusedFactOf = (executedBranchData: ExecutedBranchData) =>
       restrictionBasis: 'same_entity_read_restricted',
       requirementBasis: 'executable_production_code',
     },
-    { scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+    {
+      ...{ scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+      conflictingDenials: [],
+    },
   )
 
 test('clean twin: a metadata-only projection is open even when the sibling detail handler is guarded', () => {

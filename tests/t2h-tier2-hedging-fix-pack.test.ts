@@ -261,7 +261,11 @@ describe('4. the access-control checklist keeps every precision boundary', () =>
       'A record assigned to no group is a different case from an actor without one.',
       'any of them withholds the records of higher-ranked owners from this actor class',
       'The owner that counts is the one the record had before the exchange, never one a write itself set.',
-      'State the outcome in unassignedRecordRule',
+    ],
+    'acquittal evidence': [
+      'Cite the executable production lines (the rule, or the handler itself) that permit the executed branch.',
+      'state in addressedDenials why the executed branch still permits this exchange',
+      'A refusal is no proof of a violation',
     ],
     'audience gate, create rule': [
       'A record-visibility / audience gate is an active runtime grant',

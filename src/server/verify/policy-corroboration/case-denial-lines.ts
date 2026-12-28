@@ -2,9 +2,11 @@
  * How a case file states the refusals its sibling routes recorded (`sibling-facts.ts` selects them): raw host facts under
  * one heading per structural class, never a conclusion.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
 import type { WithheldOutcome } from './denial-object-binding.ts'
 import type { DenialScope, RefusedParty } from './sibling-facts.ts'
+import type { ConflictingDenial, FactScope } from './verdict-facts-shared.ts'
 
 /** One party of the claim: a neutral persona token, and the token of the tenant the harness configured for it. */
 export interface CaseParty {
@@ -42,26 +44,75 @@ export const partyLine = (p: CaseParty | 'none'): string =>
 const observedLine = (label: string, x: CaseObservedExchange): string =>
   `    ${label}: ${partyLine(x.party)} path=${JSON.stringify(x.path)} status=${x.status}`
 
-const denialRows = (denials: readonly CaseObservedDenial[]): string[] =>
+/**
+ * Whether a refusal conflicts with an acquittal: this actor itself was refused the probed object, or the listing of that
+ * entity filtered to the record's own owner. A peer's refusal shows nothing about this actor, a `404` is no refusal, and a
+ * parent object or an object-free request is another entity.
+ */
+function conflictsWithAcquittal({ outcome, refusedParty, scope }: CaseObservedDenial): boolean {
+  if (refusedParty !== 'self' || outcome === 'not_found') return false
+  switch (scope) {
+    case 'same_object':
+    case 'owner_query':
+      return true
+    case 'parent_object':
+    case 'collection_or_role':
+      return false
+    default:
+      return assertNever(scope, 'DenialScope')
+  }
+}
+
+/** The refusals an acquittal has to answer, numbered in the order the case document holds them. */
+const referencedDenialsOf = (
+  denials: readonly CaseObservedDenial[],
+): ReadonlyMap<CaseObservedDenial, string> =>
+  new Map(denials.filter(conflictsWithAcquittal).map((d, i) => [d, `D${i + 1}`]))
+
+/** The same refusals as the review premise carries them: none for a class no access restriction decides. */
+export const conflictingDenialsOf = (
+  scope: FactScope,
+  denials: readonly CaseObservedDenial[],
+): readonly ConflictingDenial[] => {
+  switch (scope) {
+    case 'access_control':
+      return [...referencedDenialsOf(denials)].map(([{ operation, refused }, ref]) => ({
+        ...{ ref, operation, status: refused.status },
+      }))
+    case 'not_access_control':
+      return []
+    default:
+      return assertNever(scope, 'FactScope')
+  }
+}
+
+type DenialRefs = ReturnType<typeof referencedDenialsOf>
+
+const operationLine = (d: CaseObservedDenial, refs: DenialRefs): string => {
+  const ref = refs.get(d)
+  return `  operation: ${d.operation}${ref === undefined ? '' : ` denial=${ref}`}`
+}
+
+const denialRows = (denials: readonly CaseObservedDenial[], refs: DenialRefs): string[] =>
   denials.flatMap(d => [
-    `  operation: ${d.operation}`,
+    operationLine(d, refs),
     `${observedLine(d.outcome, d.refused)}${
       d.outcome === 'redirected' ? ` location=${JSON.stringify(d.location)}` : ''
     } refused_party=${d.refusedParty}`,
     ...(d.served === 'none' ? [] : [observedLine('served', d.served)]),
   ])
 
-/** One section of denials; omitted entirely when empty. */
-const denialSection = (
-  denials: readonly CaseObservedDenial[],
-  title: readonly string[],
-): readonly string[] => (denials.length === 0 ? [] : ['', ...title, ...denialRows(denials)])
-
 /**
  * Each structural class of refusal in a section of its own, then the `404`s in theirs, so neither a missing record nor a
  * refusal of something else is ever read as a denial of the probed object.
  */
 export function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
+  const refs = referencedDenialsOf(denials)
+  /** One section of denials; omitted entirely when empty. */
+  const denialSection = (
+    section: readonly CaseObservedDenial[],
+    title: readonly string[],
+  ): readonly string[] => (section.length === 0 ? [] : ['', ...title, ...denialRows(section, refs)])
   const shown = (outcome: WithheldOutcome, scope: DenialScope): readonly CaseObservedDenial[] =>
     denials.filter(d => d.outcome === outcome && d.scope === scope)
   const objectFree = shown('refused', 'collection_or_role')

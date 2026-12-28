@@ -12,7 +12,11 @@
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { stageAppRepo } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { bothRoles, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { LEGACY_ALTERNATE_WITNESSES_KEY } from '../src/lead.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -24,7 +28,6 @@ import {
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import type { ObservedDenialFact } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -111,9 +114,14 @@ const SIBLING_DENIAL: ObservedDenialFact = {
   },
 }
 
-const REPO = {} as PinnedRepo
+const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-pulse5-'))
+after(() => rmSync(SCRATCH, { recursive: true, force: true }))
+/** A real committed source: an acquittal has to cite a line that resolves in it. */
+let staged: ReturnType<typeof stageAppRepo> | null = null
+const stagedRepo = () => (staged ??= stageAppRepo('workspace-express', SCRATCH))
+const PERMITTING = { path: 'src/authz.js', startLine: 1, endLine: 1 }
 
-const label = (_brief: AttorneyBrief, which: 'open' | 'violated'): AttorneyInvocation => ({
+const label = (brief: AttorneyBrief, which: 'open' | 'violated'): AttorneyInvocation => ({
   kind: 'submitted',
   args: {
     violationCase: 'The member rotated the keys of an organization it cannot read.',
@@ -124,7 +132,17 @@ const label = (_brief: AttorneyBrief, which: 'open' | 'violated'): AttorneyInvoc
     restrictionBasis: 'same_entity_read_restricted',
     requirementBasis: 'executable_production_code',
     label: which === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED',
-    citations: bothRoles({ path: 'src/keys.js', startLine: 1, endLine: 1 }),
+    ...(which === 'open' && brief.conflictingDenials.length > 0
+      ? {
+          addressedDenials: brief.conflictingDenials.map(({ ref }) => ({
+            denial: ref,
+            permittedBecause: 'Rotation is open to every member; only the member list is not.',
+          })),
+        }
+      : {}),
+    citations: bothRoles(
+      which === 'open' ? PERMITTING : { path: 'src/keys.js', startLine: 1, endLine: 1 },
+    ),
   },
 })
 
@@ -146,7 +164,7 @@ async function pass(
     effects: WIRE_ONLY,
     lanes: 4,
     onProviderStrain: () => () => undefined,
-    repo: REPO,
+    repo: await stagedRepo(),
     leads: [storedLead],
     snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),
     observedDenialsOf: () => denials,

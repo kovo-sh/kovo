@@ -940,11 +940,18 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     patch: object,
     scope: FactScope,
     operation: ReviewedOperation = { kind: 'decoded', effect: 'write' },
-  ) => decodeSubmitVerdict({ ...DEFECT_ARGS, ...patch }, { labels: LABELS, scope, operation })
+  ) =>
+    decodeSubmitVerdict(
+      { ...DEFECT_ARGS, ...patch },
+      { labels: LABELS, scope, operation, conflictingDenials: [] },
+    )
 
   test('the schema offers the shared enum values, before the label', () => {
-    const { properties, required } = submitVerdictTool({ labels: LABELS, scope: 'access_control' })
-      .parameters as {
+    const { properties, required } = submitVerdictTool({
+      labels: LABELS,
+      scope: 'access_control',
+      conflictingDenials: [],
+    }).parameters as {
       properties: Record<string, { enum?: unknown }>
       required: string[]
     }

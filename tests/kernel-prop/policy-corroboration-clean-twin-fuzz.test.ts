@@ -31,6 +31,7 @@
  * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
  * so the fuzzer provably exercises live code paths. Fixed seed; a failure prints the world seed for exact replay.
  */
+import { conflictingDenialsOf } from '../../src/server/verify/policy-corroboration/case-denial-lines.ts'
 import { repoPath } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -666,7 +667,11 @@ function runChain(
   })
   const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
   const labels: LabelPermutation = [a!, b!, c!]
-  const premise = { scope: 'access_control', operation: reviewedOperationOf(snapshot) } as const
+  const premise = {
+    scope: 'access_control',
+    operation: reviewedOperationOf(snapshot),
+    conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
+  } as const
   const parse = decodeSubmitVerdict(args, offerOf(labels, premise))
   let outcome: AdjudicatedOutcome
   switch (parse.kind) {

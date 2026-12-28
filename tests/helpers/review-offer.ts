@@ -15,6 +15,7 @@ import type { LabelPermutation } from '../../src/server/verify/policy-corroborat
 export const WRITE_PREMISE: ReviewPremise = {
   scope: 'access_control',
   operation: { kind: 'decoded', effect: 'write' },
+  conflictingDenials: [],
 }
 
 export const offerOf = (

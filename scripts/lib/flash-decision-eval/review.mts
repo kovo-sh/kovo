@@ -8,6 +8,7 @@
  * `clean_twin_fp` whatever it cites. A violation must be convicted on spans the host's attestor verifies at the app's
  * staged intake commit.
  */
+import { conflictingDenialsOf } from '../../../src/server/verify/policy-corroboration/case-denial-lines.ts'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -145,6 +146,7 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
     labels: labelsOf(draw),
     scope: 'access_control',
     operation: reviewedOperationOf(snapshot),
+    conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   }
   const open = item.expected === 'open'
   return {

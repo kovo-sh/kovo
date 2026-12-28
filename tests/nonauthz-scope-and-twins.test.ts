@@ -157,7 +157,7 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
 
 /** Every text a reviewer or its checker reads in one scope. */
 const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
-  const rejected = { labels: LABELS, scope }
+  const rejected = { labels: LABELS, scope, conflictingDenials: [] }
   return {
     system: defenseAttorneySystemPromptOf(scope),
     tool: JSON.stringify(submitVerdictTool(rejected)),
@@ -193,13 +193,14 @@ describe('scope-native reviewer contract', () => {
   // of a consistent report, the sibling access helpers, the cited scope no steelman answers, the structured
   // no-group answer, the redirected outcome, the owner-filtered listing, the owner identity reads, and the handler and
   // filter branch a cited restriction applies to, the checklist layout, the optional missing fact,
-  // the same-resource owner rank, and the inherited and unfiltered-option checks), not re-measured on held-out decoys.
+  // the same-resource owner rank, the inherited and unfiltered-option checks, and the acquittal evidence that replaced the
+  // structured no-group answer), not re-measured on held-out decoys.
   test('the access_control texts are pinned byte for byte', () => {
     const { system, tool, span, spanSource, spanClaim } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, tool, span, spanSource, spanClaim].map(sha), [
-      '0b07b5f7cf6d79c4bf23045249d7527fee460c7682beadb44b36ed481d2bd144',
-      'e92c132295cc02415293eb42c33e09914a65e67cba09e1181044f5f43074d0ef',
+      'c2ca3572baa6098641a37b328977de06ed08f36d1f0729724602749cf86359d6',
+      'd0698732cde946e0a0f01fc895d9d0f5171cdd374a23cee76526cf0890ef9558',
       '11bd35ca56360a1b602ee037c5c4d67e5da309f1db5e088f76fcfaa442031ffc',
       'c10536af1f6f30b1f6338161f793e262df931c5e0c356940bb5518acc6d52194',
       '93626ecc9dfb0de8fcd1f13ed8c5ef872f1453c21caa567b3eb81bba3e74a532',

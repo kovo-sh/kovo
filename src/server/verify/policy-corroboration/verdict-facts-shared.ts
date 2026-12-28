@@ -355,6 +355,15 @@ export const SOURCE_FACT_KEYS = Object.freeze(
 export interface ReviewPremise {
   readonly scope: FactScope
   readonly operation: ReviewedOperation
+  /** The recorded refusals an acquittal has to answer (`[]`: the case file shows none). */
+  readonly conflictingDenials: readonly ConflictingDenial[]
+}
+
+/** A recorded refusal of this very actor on the probed entity, under the reference its case file gives it (`D<n>`). */
+export interface ConflictingDenial {
+  readonly ref: string
+  readonly operation: string
+  readonly status: number
 }
 
 const has = (values: readonly string[], value: string): boolean => values.includes(value)

@@ -395,7 +395,7 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
             ? { restrictionBasis: 'same_entity_read_restricted' }
             : {}),
           label: convict ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
-          citations: convict ? violation.item.truthCitations.flatMap(bothRoles) : [],
+          citations: (convict ? violation : decoy).item.truthCitations.flatMap(bothRoles),
         }
         // Turn 1 is malformed: the tool result must reach the model, which then resubmits.
         const first = ctx.toolOutputs.length === 0

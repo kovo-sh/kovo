@@ -9,6 +9,7 @@ import type { CitedSpan, SpanVerification } from './span-attestor.ts'
 import type { SpanClaimFinding } from './span-claim-check.ts'
 import {
   nonConvictingKeyOf,
+  type ConflictingDenial,
   type ReviewPremise,
   type RoledCitation,
   type SourceReviewFacts,
@@ -28,17 +29,12 @@ export type LabelPermutation = readonly [
   DefenseAttorneyLabel,
 ]
 
-/**
- * Whether the reply acquits under a rule that records assigned to no group are visible, and what the other access helpers
- * of the file stating that rule do with the records of higher-ranked owners.
- */
-export const UNASSIGNED_RECORD_RULES = [
-  'not_relied_on',
-  'relied_on_no_sibling_restricts',
-  'relied_on_sibling_restricts',
-] as const
-/** `unstated`: the call left the answer out, or its class is no access-control class (never offered there). */
-export type UnassignedRecordRule = (typeof UNASSIGNED_RECORD_RULES)[number] | 'unstated'
+/** The reviewer's answer to one recorded refusal of this actor on the probed entity (`ConflictingDenial.ref`). */
+export interface AddressedDenial {
+  readonly denial: string
+  /** Why the executed branch permits this exchange all the same; never blank. */
+  readonly permittedBecause: string
+}
 
 /**
  * A structurally valid verdict call: the violation case and the steelman are argued before the label. Its
@@ -48,7 +44,8 @@ export type UnassignedRecordRule = (typeof UNASSIGNED_RECORD_RULES)[number] | 'u
 export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly violationCase: string
   readonly steelmanDefense: string
-  readonly unassignedRecordRule: UnassignedRecordRule
+  /** Each names a refusal its case file offered (`[]`: none was offered, or the call answered none). */
+  readonly addressedDenials: readonly AddressedDenial[]
   readonly label: DefenseAttorneyLabel
   /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
   readonly missingFact: string | null
@@ -60,7 +57,7 @@ export type MalformedReplyReason =
   | 'unexpected_key'
   | 'violation_case_not_string'
   | 'steelman_not_string'
-  | 'unassigned_record_rule_not_offered'
+  | 'addressed_denials_malformed'
   | 'label_not_offered'
   | 'missing_fact_not_string'
   | 'citations_not_array'
@@ -98,21 +95,58 @@ export type AdjudicatedOutcome =
 /** Why a reply convicts nothing on its own (the mint abstains with this code). */
 export type ReplyGapReason =
   | 'label_intentionally_open'
+  /** An acquittal that leaves a recorded refusal of this actor on the same entity unanswered: no acquittal, no conviction. */
+  | 'acquittal_conflict_unaddressed'
+  /** An acquittal none of whose citations resolved onto executable source. */
+  | 'acquittal_uncited'
   | 'label_insufficient_evidence'
   | 'empty_steelman'
   | 'no_citation'
   | 'span_unverified'
 
+/**
+ * What an acquittal still owes (`null`: nothing, or the reply is none): an answer to every recorded refusal of this actor on
+ * the probed entity, and one citation that resolved onto executable source. Owing either never makes it a conviction.
+ */
+export function acquittalGapOf(
+  { label, addressedDenials }: Pick<DefenseAttorneyReply, 'label' | 'addressedDenials'>,
+  checks: readonly SpanVerification[],
+  { conflictingDenials }: Pick<ReviewPremise, 'conflictingDenials'>,
+):
+  | {
+      readonly reason: 'acquittal_conflict_unaddressed'
+      readonly unaddressed: readonly ConflictingDenial[]
+    }
+  | { readonly reason: 'acquittal_uncited' }
+  | null {
+  if (label !== 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') return null
+  const addressed = new Set(addressedDenials.map(a => a.denial))
+  const unaddressed = conflictingDenials.filter(({ ref }) => !addressed.has(ref))
+  if (unaddressed.length > 0) return { reason: 'acquittal_conflict_unaddressed', unaddressed }
+  return checks.some(c => c.kind === 'verified') ? null : { reason: 'acquittal_uncited' }
+}
+
+export const conflictingDenialText = ({ ref, operation, status }: ConflictingDenial): string =>
+  `${ref} (${operation}, status ${status})`
+
 /** The reply's own gap (label, steelman, citations), or every citation verified. */
 function ownGapOf(
   reply: DefenseAttorneyReply,
   checks: readonly SpanVerification[],
+  premise: ReviewPremise,
 ):
   | { readonly reason: ReplyGapReason; readonly detail: string }
   | { readonly verified: readonly CitedSpan[] } {
   switch (reply.label) {
-    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED':
-      return { reason: 'label_intentionally_open', detail: reply.label }
+    case 'INTENTIONALLY_OPEN_OR_UNSPECIFIED': {
+      const owed = acquittalGapOf(reply, checks, premise)
+      if (owed === null) return { reason: 'label_intentionally_open', detail: reply.label }
+      const detail =
+        owed.reason === 'acquittal_uncited'
+          ? `none of ${checks.length} citations resolved onto executable source`
+          : `unaddressed: ${owed.unaddressed.map(conflictingDenialText).join(', ')}`
+      return { reason: owed.reason, detail }
+    }
     case 'INSUFFICIENT_EVIDENCE':
       return { reason: 'label_insufficient_evidence', detail: reply.label }
     case 'EXPLICIT_RESTRICTION_VIOLATED':
@@ -179,7 +213,7 @@ export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionS
     reason,
     detail,
   })
-  const own = ownGapOf(reply, checks)
+  const own = ownGapOf(reply, checks, premise)
   // An acquittal keeps its own reason, whatever else the reply lacks.
   if (reply.label !== 'EXPLICIT_RESTRICTION_VIOLATED' && 'reason' in own)
     return gapOf(own.reason, own.detail)

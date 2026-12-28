@@ -478,11 +478,13 @@ const REPLY = {
   executedBranchPolicy: 'restricted_or_bypassed' as const,
   restrictionBasis: 'same_entity_same_operation_restricted' as const,
   requirementBasis: 'executable_production_code' as const,
-  unassignedRecordRule: 'not_relied_on' as const,
+  addressedDenials: [],
   missingFact: null,
   label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
   citations: bothRoles(CITE),
 }
+/** The same reply as a `submit_verdict` call sends it: no refusal is offered to address. */
+const { addressedDenials: _none, ...REPLY_ARGS } = REPLY
 const INTAKE = 'a'.repeat(40)
 
 interface Tier2Case {
@@ -545,7 +547,8 @@ for (const [name, unsound] of UNSOUND)
 
 test('G3: a direct decode leaves an empty citation list to the gate, which abstains no_citation', () => {
   const uncited = { ...REPLY, citations: [] }
-  const decoded = decodeSubmitVerdict(uncited, offerOf(reviewerReply.DEFENSE_ATTORNEY_LABELS))
+  const sent = { ...REPLY_ARGS, citations: [] }
+  const decoded = decodeSubmitVerdict(sent, offerOf(reviewerReply.DEFENSE_ATTORNEY_LABELS))
   assert.equal(decoded.kind, 'parsed')
   assert.equal(tier2Of({ reply: uncited }), 'abstain')
 })
@@ -555,7 +558,7 @@ lands('conviction_core', 'G3: a live conviction with no citation is asked again'
     repo,
     liveness: LEXICAL_SPAN_LIVENESS,
   })
-  assert.equal(live.submit(1, JSON.stringify({ ...REPLY, citations: [] })).kind, 'rejected')
+  assert.equal(live.submit(1, JSON.stringify({ ...REPLY_ARGS, citations: [] })).kind, 'rejected')
 })
 
 // ------------------------------------------------------------------------------------------------

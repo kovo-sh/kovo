@@ -101,7 +101,10 @@ function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     operation,
     packetSha256: 'a'.repeat(64),
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+    premise: {
+      ...{ scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+      conflictingDenials: [],
+    },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
@@ -114,7 +117,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
-        unassignedRecordRule: 'not_relied_on',
+        addressedDenials: [],
         missingFact: null,
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: bothRoles({ path: 'src/notes.ts', startLine: 3, endLine: 9 }),

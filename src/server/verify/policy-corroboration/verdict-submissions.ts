@@ -2,8 +2,8 @@
  * The `submit_verdict` handling of ONE live Defense-Attorney conversation: the structural decoder
  * (`checkSubmitVerdictCall`, resubmission after every malformed call), the same resubmission for a conviction citing
  * nothing, a sticky self-contradiction, exactly ONE span-verification resubmission, and exactly ONE question to an
- * acquittal under a no-group rule whose policy file it did not cite through (`unassigned-record-check.ts`; an acquittal
- * repeated after it stands).
+ * acquittal that lacks its own evidence (`acquittalGapOf`: a cited line that resolves, and an answer to every recorded
+ * refusal of this actor on the same entity). One repeated without it ends the conversation, and the host gate abstains.
  *
  * A call is read as a verdict only when it is the ONLY tool call of its assistant turn. Beside any other call it was
  * written before that call's result existed (a source read or a second verdict), so it cannot rest on it: it is answered
@@ -43,7 +43,11 @@ import {
   SUBMIT_VERDICT_TOOL_NAME,
   submitVerdictRejectionText,
 } from './submit-verdict.ts'
-import { unassignedRecordQuestionOf } from './unassigned-record-check.ts'
+import {
+  acquittalGapOf,
+  conflictingDenialText,
+  type DefenseAttorneyReply,
+} from './reviewer-reply.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
 export interface CitationSource {
@@ -96,6 +100,36 @@ function spanRetryTextOf(
   ].join('\n')
 }
 
+/** What an acquittal without its evidence is asked once; `null`: it owes none. The question favors no label. */
+function acquittalQuestionOf(
+  brief: AttorneyBrief,
+  source: CitationSource,
+  reply: DefenseAttorneyReply,
+): string | null {
+  const checks = verifyCitedSpans(source.liveness, source.repo, reply.citations)
+  const owed = acquittalGapOf(reply, checks, brief)
+  if (owed === null) return null
+  const missing =
+    owed.reason === 'acquittal_uncited'
+      ? [
+          'no citation of yours resolves onto executable source at the intake commit. Cite the production lines (the rule, ' +
+            'or the handler itself) that permit the executed branch.',
+          ...checks.flatMap(c => (c.kind === 'rejected' ? [`  ${rejectedSpanText(c)}`] : [])),
+        ]
+      : [
+          'the case file records refusals of this very actor on the same entity that you left unaddressed:',
+          ...owed.unaddressed.map(d => `  ${conflictingDenialText(d)}`),
+          'Read the code that refused each one. If the executed branch still permits this exchange, say why in ' +
+            'addressedDenials.',
+        ]
+  return [
+    `${SUBMIT_VERDICT_TOOL_NAME} held (${owed.reason}): ${missing[0]}`,
+    ...missing.slice(1),
+    `Call ${SUBMIT_VERDICT_TOOL_NAME} again with the label the source supports. This is asked once: your next valid ` +
+      'verdict is final.',
+  ].join('\n')
+}
+
 const notSoleCall = (turnToolCalls: number): SubmitVerdictCall => ({
   kind: 'rejected',
   toolResult:
@@ -113,7 +147,7 @@ const stickyContradiction = (detail: string): SubmitVerdictCall => ({
 
 /**
  * One conversation's submissions: resubmission after every malformed call or uncited conviction, one rejection for a
- * self-contradiction (then sticky), at most one span-verification resubmission and one unassigned-record question.
+ * self-contradiction (then sticky), at most one span-verification resubmission and one question for an acquittal's missing evidence.
  */
 export function createVerdictSubmissions(
   brief: AttorneyBrief,
@@ -121,7 +155,7 @@ export function createVerdictSubmissions(
 ): VerdictSubmissions {
   let lastRejected: AttorneyInvocation | null = null
   let spanRetry: OneShot = 'available'
-  let unassignedQuestion: OneShot = 'available'
+  let acquittalQuestion: OneShot = 'available'
   let admission: Admission = { kind: 'none' }
   /** The rejection this turn got, and the one an earlier turn got with no exploration since (`null`: none). */
   let turnRejection: string | null = null
@@ -168,11 +202,11 @@ export function createVerdictSubmissions(
       }
     }
     const question =
-      unassignedQuestion === 'available' && decoded?.kind === 'parsed'
-        ? unassignedRecordQuestionOf(decoded.reply, source)
+      acquittalQuestion === 'available' && decoded?.kind === 'parsed'
+        ? acquittalQuestionOf(brief, source, decoded.reply)
         : null
     if (question !== null) {
-      unassignedQuestion = 'spent'
+      acquittalQuestion = 'spent'
       lastRejected = checked.invocation
       return { kind: 'rejected', toolResult: question, invocation: checked.invocation }
     }

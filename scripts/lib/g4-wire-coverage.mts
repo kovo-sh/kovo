@@ -4,6 +4,7 @@
  * The bypassed arm projects the same blinded brief and settles through the same decoder, citation check and
  * `settleTier2Assessment`, with a passing gate result: production has no bypass, so it lives only in this audit.
  */
+import { conflictingDenialsOf } from '../../src/server/verify/policy-corroboration/case-denial-lines.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
 import type {
   AttorneyInvocation,
@@ -100,10 +101,12 @@ export async function runG4GateBypassed(
       observedDenials: g4ObservedDenialsOf(s.item),
     })
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
+    const scope = factScopeOf(kisOracleIdentityOf(s.snapshot))
     const offer: VerdictOffer = {
       labels: [a!, b!, c!],
-      scope: factScopeOf(kisOracleIdentityOf(s.snapshot)),
+      scope,
       operation: reviewedOperationOf(s.snapshot),
+      conflictingDenials: conflictingDenialsOf(scope, doc.observedDenials),
     }
     const invocation = await argued(port, {
       leadId: lead.id,

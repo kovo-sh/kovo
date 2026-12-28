@@ -77,6 +77,7 @@ const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
 const methodPremiseOf = (method: string): ReviewPremise => ({
   scope: 'access_control',
   operation: { kind: 'method_only', method },
+  conflictingDenials: [],
 })
 
 const ITEM = loadG4Cases().find(c => c.id === 'workspace-tenant-editor-cross-tenant-doc')!
@@ -105,7 +106,7 @@ describe('ReviewedOperation', () => {
   test('clean twin: a read the host decoded from the wire still vetoes a write restriction', () => {
     const operation = reviewedOperationOf(LIVE)
     assert.deepEqual(operation, { kind: 'decoded', effect: 'read' })
-    const decoded = decodeOn({ scope: 'access_control', operation })
+    const decoded = decodeOn({ scope: 'access_control', operation, conflictingDenials: [] })
     assert.ok(decoded.kind === 'fact_rejected')
     assert.equal(decoded.reason, 'restriction_basis_operation_mismatch')
     assert.equal(
@@ -120,7 +121,11 @@ describe('ReviewedOperation', () => {
     assert.deepEqual(reviewedOperationOf(missing), { kind: 'unstated' })
     const operations = [reviewedOperationOf(missing), { kind: 'decoded', effect: 'write' }] as const
     for (const operation of operations)
-      assert.equal(decodeOn({ scope: 'access_control', operation }).kind, 'parsed', operation.kind)
+      assert.equal(
+        decodeOn({ scope: 'access_control', operation, conflictingDenials: [] }).kind,
+        'parsed',
+        operation.kind,
+      )
   })
 })
 

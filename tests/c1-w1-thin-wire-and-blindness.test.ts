@@ -496,6 +496,7 @@ describe('write-side guard basis', () => {
   const READ = offerOf(LABELS, {
     scope: 'access_control',
     operation: { kind: 'decoded', effect: 'read' },
+    conflictingDenials: [],
   })
   const reasonOf = (args: object, offer = WRITE): string => {
     const r = decodeSubmitVerdict(args, offer)
@@ -533,6 +534,7 @@ describe('write-side guard basis', () => {
     const sink = offerOf(LABELS, {
       scope: 'not_access_control',
       operation: { kind: 'decoded', effect: 'read' },
+      conflictingDenials: [],
     })
     const na = {
       platformGlobalAuthority: 'not_applicable',

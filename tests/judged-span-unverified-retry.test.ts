@@ -7,7 +7,8 @@
  * - Clean-twin fail-closed: a fabricated span that still fails on the resubmission settles `abstain.no_restriction_span`
  *   (0 FP, nothing persisted), and the resubmission ends the conversation (never a second span retry).
  * - Uncited conviction: `citations: []` is answered with the missing roles; citing both then judges, a model that never
- *   cites settles `abstain.no_citation`, and an uncited acquittal ends the conversation at once.
+ *   cites settles `abstain.no_citation`. An uncited acquittal is asked once for its line, then settles
+ *   `abstain.acquittal_uncited`; a cited one ends the conversation at once.
  */
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
@@ -254,7 +255,14 @@ test('an uncited conviction is asked for both roles: cited it judges, never cite
   const never = await run([verdict([]), verdict([])])
   assert.deepEqual([never.outcomes, never.persisted], [{ 'abstain.no_citation': 1 }, 0])
 
-  const acquitted = await run([verdict([], 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'), verdict([GUARD])])
+  // An acquittal owes a cited line too: cited it acquits at once, never cited it settles nothing.
+  const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
+  const acquitted = await run([verdict([GUARD], OPEN), verdict([GUARD])])
   assert.deepEqual([acquitted.log.consumed, acquitted.log.toolResults.length], [1, 0])
   assert.deepEqual(acquitted.outcomes, { 'abstain.label_intentionally_open': 1 })
+
+  const uncited = await run([verdict([], OPEN), verdict([], OPEN), verdict([GUARD])])
+  assert.deepEqual([uncited.log.consumed, uncited.log.toolResults.length], [2, 1])
+  assert.match(uncited.log.toolResults[0]!, /^submit_verdict held \(acquittal_uncited\)/)
+  assert.deepEqual([uncited.outcomes, uncited.persisted], [{ 'abstain.acquittal_uncited': 1 }, 0])
 })

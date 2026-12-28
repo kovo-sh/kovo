@@ -18,6 +18,7 @@ import {
   type AdjudicatedOutcome,
 } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
 import { repoPath } from './helpers/branded-seams.ts'
+import { WRITE_PREMISE } from './helpers/review-offer.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -349,7 +350,7 @@ const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply =
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
   requirementBasis: 'executable_production_code',
-  unassignedRecordRule: 'not_relied_on',
+  addressedDenials: [],
   missingFact: null,
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [
@@ -364,7 +365,7 @@ const settle = ({ reply, checks, spanClaim }: Replied) =>
     reply,
     checks,
     spanClaim,
-    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'write' } },
+    premise: WRITE_PREMISE,
     intakeCommitSha: COMMIT,
   })
 const replied = (

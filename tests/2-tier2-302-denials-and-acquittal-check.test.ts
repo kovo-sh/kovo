@@ -4,18 +4,13 @@
  *      shown; a login or signed-out bounce, a move to the object itself and a redirect that still shows the data are not;
  *   2. the actor's `403` of a listing filtered by the probed record's own pre-write owner is shown, alone or beside an
  *      earlier refusal of another user's rows;
- *   3. a write case names the owner the record had before the write;
- *   4. an acquittal under a no-group rule is asked once for the policy file's other helpers, and then stands.
- * Whether the live model obeys the question is a live property, not measured here.
+ *   3. a write case names the owner the record had before the write.
+ * What an acquittal owes the refusals shown here is pinned in `p69-3-acquittal-symmetry.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
-import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import {
   defenseCaseDocOf,
@@ -26,23 +21,10 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { authorityFlipReader } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import {
-  decodeSubmitVerdict,
-  submitVerdictTool,
-} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { closeScan, stripped } from './helpers/close-scan.ts'
-import {
-  cite,
-  close,
-  CONVICTS,
-  liveBinder,
-  modelServer,
-  verdict,
-} from './helpers/post-loop-close.ts'
 
 const ORIGIN = 'https://app-a.test'
 const ACTOR = 'principal_b'
@@ -299,95 +281,5 @@ describe('3. a write case names the owner the record had before the write', () =
     assert.equal(ownerOf([{ ...BEFORE, path: '/records/6' }, WRITE]), 'none')
     const move: Hit = { who: OWNER, path: `${RECORD}/notes`, status: 204, method: 'POST' }
     assert.equal(ownerOf([BEFORE, move, WRITE]), 'none')
-  })
-})
-
-const UNASSIGNED =
-  'export const canOpen = (u, r) => r.groups.length === 0 || r.groups.includes(u.group)'
-const EXCLUDES_OWNER = "export const canOpenOwner = (u, owner) => owner.role === 'regular'"
-const OPEN_OWNER = 'export const canOpenOwner = (u, owner) => u.active && owner.active'
-const NONE_RESTRICTS = 'relied_on_no_sibling_restricts'
-
-describe('4. an acquittal under a no-group rule', () => {
-  /** Closes one real run through the production binder; the loopback model submits `replies` in order. */
-  async function reviewed(
-    t: TestContext,
-    lines: readonly string[],
-    replies: readonly ReturnType<typeof verdict>[],
-  ) {
-    const s = await closeScan(t)
-    const root = projectReposDir(s.storage.directory, s.storage.run(s.runId).projectId)
-    const repo = join(root, 'acme', 'app')
-    writeFileSync(join(repo, 'src/keys.js'), `${lines.join('\n')}\n`)
-    const identity = ['-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa']
-    execFileSync('git', ['-C', repo, ...identity, 'commit', '-qam', 'policy'], { stdio: 'ignore' })
-    s.seal(stripped())
-    const { bodies, profile } = await modelServer(
-      t,
-      replies.map(reply => {
-        assert.ok(reply.kind === 'submitted')
-        const args = reply.args as Record<string, unknown>
-        return { text: '', calls: [{ name: 'submit_verdict', arguments: args }] }
-      }),
-    )
-    await close(s, liveBinder(profile))
-    const [abstained] = s.abstained()
-    return {
-      asked: bodies.filter(body => body.includes('held (unassigned_record_rule)')).length,
-      ...{ requests: bodies.length, last: bodies.at(-1)!, reason: abstained?.detail?.reason },
-    }
-  }
-  const acquits = (rule: string | undefined, cited: readonly number[]) =>
-    verdict({
-      ...(rule === undefined ? {} : { unassignedRecordRule: rule }),
-      citations: cited.map(line => cite(line, 'unguarded_path')),
-    })
-
-  test('an unread sibling helper is named once, and the acquittal repeated after it stands', async t => {
-    const partial = acquits(NONE_RESTRICTS, [1])
-    const r = await reviewed(t, [UNASSIGNED, OPEN_OWNER], [partial, partial, CONVICTS])
-    assert.deepEqual([r.requests, r.asked, r.reason], [2, 1, 'label_intentionally_open'])
-    assert.ok(r.last.includes('src/keys.js: 2'), 'the uncited line is named')
-  })
-
-  test('TP: the reviewer that finds the restricting helper then may still convict', async t => {
-    const script = [acquits(NONE_RESTRICTS, [1]), CONVICTS]
-    const r = await reviewed(t, [UNASSIGNED, EXCLUDES_OWNER], script)
-    assert.ok(r.asked >= 1)
-    assert.notEqual(r.reason, 'label_intentionally_open')
-  })
-
-  test('an answer that contradicts the acquittal is asked about once, then stands', async t => {
-    const own = acquits('relied_on_sibling_restricts', [1, 2])
-    const r = await reviewed(t, [UNASSIGNED, EXCLUDES_OWNER], [own, own, CONVICTS])
-    assert.deepEqual([r.requests, r.asked, r.reason], [2, 1, 'label_intentionally_open'])
-  })
-
-  test('CLEAN: a uniformly open policy cited whole, or no such rule, acquits at once', async t => {
-    for (const reply of [
-      acquits(NONE_RESTRICTS, [1, 2]),
-      acquits('not_relied_on', [1]),
-      acquits(undefined, [1]),
-    ]) {
-      const r = await reviewed(t, [UNASSIGNED, OPEN_OWNER], [reply, CONVICTS])
-      assert.deepEqual([r.requests, r.asked, r.reason], [1, 0, 'label_intentionally_open'])
-    }
-  })
-
-  test('the answer is offered to access-control reviews alone, and an unknown one is rejected', () => {
-    const labels = [
-      ...(['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED'] as const),
-      'INSUFFICIENT_EVIDENCE' as const,
-    ] as const
-    const requiredOf = (scope: 'access_control' | 'not_access_control') =>
-      submitVerdictTool({ labels, scope }).parameters.required as readonly string[]
-    assert.ok(requiredOf('access_control').includes('unassignedRecordRule'))
-    assert.ok(!requiredOf('not_access_control').includes('unassignedRecordRule'))
-    const reply = acquits('perhaps', [1])
-    assert.ok(reply.kind === 'submitted')
-    const operation = { kind: 'decoded', effect: 'read' } as const
-    const decoded = decodeSubmitVerdict(reply.args, { labels, scope: 'access_control', operation })
-    assert.ok(decoded.kind === 'malformed')
-    assert.equal(decoded.reason, 'unassigned_record_rule_not_offered')
   })
 })

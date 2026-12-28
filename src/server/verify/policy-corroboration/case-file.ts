@@ -237,8 +237,7 @@ UNASSIGNED RECORDS. A record assigned to no group is a different case from an ac
   helper for that SAME resource or entity explicitly withholds higher-ranked owners' records from this actor class. NEVER
   infer a restriction from a different entity's helper: when no helper for the same resource withholds records by owner
   rank, the shared rule still acquits, whatever rank ownerIdentity shows.
-- The owner that counts is the one the record had before the exchange, never one a write itself set. State the outcome in
-  unassignedRecordRule and cite the lines of that file it rests on, every access helper you checked included.
+- The owner that counts is the one the record had before the exchange, never one a write itself set.
 CREATES. A create operation that accepts a target container ID (an organization, tenant, team, branch or project) is
 restricted only by a create rule: a restriction on reading or updating existing records of that entity is NOT a
 contradicting sibling for the create when no create path for that entity scopes the target container to the caller. Label it
@@ -249,6 +248,11 @@ actor (public resources, or a consistent read-open / write-restricted split wher
 unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor
 class to its data scope, a second read that omits the scope is a second omission, not evidence of intent. A grant, an
 authority, a deliberate open branch or a lack of impact described above still decides for INTENTIONALLY_OPEN_OR_UNSPECIFIED.
+ACQUITTAL EVIDENCE. INTENTIONALLY_OPEN_OR_UNSPECIFIED rests on evidence as a violation does:
+- Cite the executable production lines (the rule, or the handler itself) that permit the executed branch.
+- The case file marks denial=D<n> on each recorded refusal of this very actor on the same entity. Read the code that refused
+  it, and state in addressedDenials why the executed branch still permits this exchange. An acquittal that leaves one out
+  settles nothing. A refusal is no proof of a violation: when the source explains the difference, the access is open.
 SUBMIT. Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
 BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself): the

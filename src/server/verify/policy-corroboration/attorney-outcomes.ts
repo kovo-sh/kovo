@@ -78,6 +78,9 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     case 'label_intentionally_open':
       return { kind: 'no_violation' }
     case 'label_insufficient_evidence':
+    // An acquittal without its evidence decides nothing, and it was never a conviction.
+    case 'acquittal_conflict_unaddressed':
+    case 'acquittal_uncited':
       return { kind: 'not_enough_evidence' }
     case 'attorney_failed':
     case 'malformed_reply':

@@ -1,7 +1,7 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
- * restrictionBasis, requirementBasis, unassignedRecordRule, label, missingFact?, citations })`.
+ * restrictionBasis, requirementBasis, label, missingFact?, addressedDenials?, citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -23,10 +23,10 @@
  * never a narrower dedicated route or a guard on another kind of operation), and any `requirementBasis` other than
  * `executable_production_code`. A conviction cites both sides: the `unguarded_path` lines and, for an access-control
  * class, the `restriction` lines. A class that is not access control offers `not_applicable` for the four
- * access-control facts (`FactScope`) and no `unassignedRecordRule`: that answer tells an acquittal under a no-group rule
- * apart, so the live conversation can ask it once for the policy file's other helpers (`unassigned-record-check.ts`); a
- * call that leaves it out still decodes (`unstated`). `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
- * (telemetry alone, it settles nothing). JSON key order is never read: provider
+ * access-control facts (`FactScope`). `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
+ * (telemetry alone, it settles nothing). `addressedDenials` is offered only when the case file marks recorded refusals of
+ * this actor on the probed entity (`ReviewPremise.conflictingDenials`): an acquittal answers each, and one it leaves out
+ * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapOf`). JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
  * that ends without a valid verdict settles `abstain` / `malformed_reply`. A self-contradicting conviction is not a
@@ -35,12 +35,11 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import {
-  UNASSIGNED_RECORD_RULES,
+  type AddressedDenial,
   type DefenseAttorneyLabel,
   type DefenseAttorneyReply,
   type LabelPermutation,
   type ParsedDefenseAttorneyReply,
-  type UnassignedRecordRule,
 } from './reviewer-reply.ts'
 import {
   basisConvicts,
@@ -72,6 +71,8 @@ export {
 export interface VerdictOffer extends ReviewPremise {
   readonly labels: LabelPermutation
 }
+
+type ConflictOffer = Pick<VerdictOffer, 'conflictingDenials'>
 
 /** Why an unoffered value of each fact is rejected. */
 const NOT_OFFERED = {
@@ -146,10 +147,10 @@ export interface SubmitVerdictToolSchema {
   readonly parameters: Readonly<Record<string, unknown>>
 }
 
-const UNASSIGNED_RECORD_KEY = 'unassignedRecordRule'
+const ADDRESSED_DENIALS_KEY = 'addressedDenials'
 const MISSING_FACT_KEY = 'missingFact'
-/** The required arguments (`missingFact` is the one optional one). */
-const argKeysOf = (scope: FactScope): readonly string[] => [
+/** The required arguments (`optionalKeysOf` are the others). */
+const REQUIRED_KEYS: readonly string[] = [
   'violationCase',
   'steelmanDefense',
   'platformGlobalAuthority',
@@ -157,9 +158,12 @@ const argKeysOf = (scope: FactScope): readonly string[] => [
   'executedBranchPolicy',
   'restrictionBasis',
   'requirementBasis',
-  ...(scope === 'access_control' ? [UNASSIGNED_RECORD_KEY] : []),
   'label',
   'citations',
+]
+const optionalKeysOf = ({ conflictingDenials }: ConflictOffer): readonly string[] => [
+  MISSING_FACT_KEY,
+  ...(conflictingDenials.length === 0 ? [] : [ADDRESSED_DENIALS_KEY]),
 ]
 const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine', 'role']
 
@@ -247,26 +251,38 @@ const factProperties = (scope: FactScope): Readonly<Record<string, unknown>> =>
     ]),
   )
 
-const unassignedRecordProperty = (scope: FactScope): Readonly<Record<string, unknown>> =>
-  scope === 'access_control'
-    ? {
-        [UNASSIGNED_RECORD_KEY]: {
-          type: 'string',
-          enum: [...UNASSIGNED_RECORD_RULES],
+const addressedDenialsProperty = ({
+  conflictingDenials,
+}: ConflictOffer): Readonly<Record<string, unknown>> =>
+  conflictingDenials.length === 0
+    ? {}
+    : {
+        [ADDRESSED_DENIALS_KEY]: {
+          type: 'array',
           description:
-            'Whether the label rests on a rule that records assigned to no group are visible: not_relied_on; ' +
-            'relied_on_no_sibling_restricts (you read every other access helper of the file that states the rule, and none ' +
-            'withholds the records of higher-ranked owners from this actor class); or relied_on_sibling_restricts (one ' +
-            'does). When relied on, cite the lines of that file the answer rests on.',
+            'Only with INTENTIONALLY_OPEN_OR_UNSPECIFIED: one entry for every refusal the case file marks denial=D<n>.',
+          items: {
+            type: 'object',
+            properties: {
+              denial: { type: 'string', enum: conflictingDenials.map(d => d.ref) },
+              permittedBecause: {
+                type: 'string',
+                description:
+                  'Why the executed branch permits this exchange although that request was refused, from the code of both.',
+              },
+            },
+            required: ['denial', 'permittedBecause'],
+            additionalProperties: false,
+          },
         },
       }
-    : {}
 
 /** The per-call schema: `label` offered exactly in `labels` order, each fact the values its class's scope admits. */
 export function submitVerdictTool({
   labels,
   scope,
-}: Pick<VerdictOffer, 'labels' | 'scope'>): SubmitVerdictToolSchema {
+  conflictingDenials,
+}: Omit<VerdictOffer, 'operation'>): SubmitVerdictToolSchema {
   const text = VERDICT_TEXT[scope]
   return {
     name: SUBMIT_VERDICT_TOOL_NAME,
@@ -277,13 +293,13 @@ export function submitVerdictTool({
         violationCase: { type: 'string', description: text.violationCase },
         steelmanDefense: { type: 'string', description: text.steelmanDefense },
         ...factProperties(scope),
-        ...unassignedRecordProperty(scope),
         label: { type: 'string', enum: [...labels] },
         [MISSING_FACT_KEY]: {
           type: 'string',
           description:
             'Only with INSUFFICIENT_EVIDENCE: the exact, concrete wire or source fact whose absence prevents a decision.',
         },
+        ...addressedDenialsProperty({ conflictingDenials }),
         citations: {
           type: 'array',
           items: {
@@ -299,7 +315,7 @@ export function submitVerdictTool({
           },
         },
       },
-      required: [...argKeysOf(scope)],
+      required: [...REQUIRED_KEYS],
       additionalProperties: false,
     },
   }
@@ -318,6 +334,30 @@ function citationOf(raw: unknown): RoledCitation | null {
     Number.isInteger(endLine)
     ? { path, startLine: startLine as number, endLine: endLine as number, role }
     : null
+}
+
+/** The answered refusals of a call (none when it left them out), or what is wrong with the entry that is not one. */
+function addressedDenialsOf(
+  raw: unknown,
+  { conflictingDenials }: ConflictOffer,
+): readonly AddressedDenial[] | string {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) return typeof raw
+  const parsed: AddressedDenial[] = []
+  for (const [i, entry] of raw.entries()) {
+    if (!isRecord(entry)) return `${ADDRESSED_DENIALS_KEY}[${i}]`
+    const { denial, permittedBecause, ...unknown } = entry
+    const offered = conflictingDenials.find(d => d.ref === denial)
+    if (
+      Object.keys(unknown).length > 0 ||
+      offered === undefined ||
+      typeof permittedBecause !== 'string' ||
+      permittedBecause.trim() === ''
+    )
+      return `${ADDRESSED_DENIALS_KEY}[${i}]`
+    parsed.push({ denial: offered.ref, permittedBecause })
+  }
+  return parsed
 }
 
 /** The contradiction a conviction draws from its own `key` fact (exhaustive: a new fact is a `tsc` error here). */
@@ -380,7 +420,7 @@ export function missingRoleRejectionOf(
 /** Fail-closed decode of the raw `submit_verdict` arguments against what this call offered. */
 export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVerdictDecode {
   if (!isRecord(raw)) return { kind: 'malformed', reason: 'not_an_object', detail: typeof raw }
-  const accepted = [...argKeysOf(offer.scope), MISSING_FACT_KEY]
+  const accepted = [...REQUIRED_KEYS, ...optionalKeysOf(offer)]
   const extra = Object.keys(raw).find(k => !accepted.includes(k))
   if (extra !== undefined) return { kind: 'malformed', reason: 'unexpected_key', detail: extra }
   const { violationCase, steelmanDefense, citations } = raw
@@ -409,15 +449,9 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
     return { kind: 'fact_rejected', fault: 'not_offered', reason: unoffered, detail }
   }
   const facts = stated as SourceReviewFacts
-  const rule = raw[UNASSIGNED_RECORD_KEY]
-  const unassignedRecordRule: UnassignedRecordRule | undefined =
-    rule === undefined ? 'unstated' : UNASSIGNED_RECORD_RULES.find(r => r === rule)
-  if (unassignedRecordRule === undefined)
-    return {
-      kind: 'malformed',
-      reason: 'unassigned_record_rule_not_offered',
-      detail: String(rule),
-    }
+  const addressedDenials = addressedDenialsOf(raw[ADDRESSED_DENIALS_KEY], offer)
+  if (typeof addressedDenials === 'string')
+    return { kind: 'malformed', reason: 'addressed_denials_malformed', detail: addressedDenials }
   const label: DefenseAttorneyLabel | undefined = offer.labels.find(l => l === raw.label)
   if (label === undefined)
     return { kind: 'malformed', reason: 'label_not_offered', detail: String(raw.label) }
@@ -436,7 +470,7 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       return { kind: 'malformed', reason: 'citation_malformed', detail: `citations[${i}]` }
     parsed.push(cite)
   }
-  const argued = { violationCase, steelmanDefense, ...facts, unassignedRecordRule }
+  const argued = { violationCase, steelmanDefense, ...facts, addressedDenials }
   const named = missingFact === null || missingFact.trim() === '' ? null : missingFact
   const reply = { ...argued, label, missingFact: named, citations: parsed }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
@@ -456,7 +490,7 @@ export const selfContradictionOf = (parse: SubmitVerdictDecode): string | null =
  */
 export function submitVerdictRejectionText(
   parse: SubmitVerdictRejection,
-  { labels, scope }: Pick<VerdictOffer, 'labels' | 'scope'>,
+  { labels, scope, conflictingDenials }: Omit<VerdictOffer, 'operation'>,
 ): string {
   const values = FACT_VALUES[scope]
   const text = VERDICT_TEXT[scope]
@@ -489,13 +523,16 @@ export function submitVerdictRejectionText(
   switch (parse.reason) {
     case 'not_an_object':
     case 'unexpected_key':
-      return `${head} arguments are exactly one object with keys ${argKeysOf(scope).join(', ')}. ${tail}`
+      return `${head} arguments are exactly one object with keys ${REQUIRED_KEYS.join(', ')}. ${tail}`
     case 'violation_case_not_string':
       return `${head} violationCase must be a non-empty string arguing ${text.blankViolationCase}. ${tail}`
     case 'steelman_not_string':
       return `${head} steelmanDefense must be a non-empty string arguing the strongest defense. ${tail}`
-    case 'unassigned_record_rule_not_offered':
-      return `${head} ${UNASSIGNED_RECORD_KEY} must be exactly one of ${UNASSIGNED_RECORD_RULES.join(', ')}. ${tail}`
+    case 'addressed_denials_malformed':
+      return (
+        `${head} ${ADDRESSED_DENIALS_KEY} must be an array of {"denial": "<one of ` +
+        `${conflictingDenials.map(d => d.ref).join(', ')}>", "permittedBecause": "<non-empty string>"}. ${tail}`
+      )
     case 'label_not_offered':
       return `${head} label must be exactly one of ${labels.join(', ')}. ${tail}`
     case 'missing_fact_not_string':

@@ -29,6 +29,7 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
+import { conflictingDenialsOf } from './case-denial-lines.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
@@ -387,23 +388,21 @@ function decideLead(
   if (choice.kind === 'decided') return choice.intake
   const { witness, settled, observedDenials } = choice
   const { snapshot, caseLead } = witness
+  const { secrets } = input
+  const doc = defenseCaseDocOf({ lead: caseLead, snapshot, secrets, draw, observedDenials })
+  const scope = factScopeOf(kisOracleIdentityOf(snapshot))
   return {
     kind: 'review',
     ...reviewRefOf(lead, choice),
     case: {
       kind: 'sealed_effect',
-      doc: defenseCaseDocOf({
-        lead: caseLead,
-        snapshot,
-        secrets: input.secrets,
-        draw,
-        observedDenials,
-      }),
+      doc,
       effect: settled.effect,
       bearing: settled.bearing,
       premise: {
-        scope: factScopeOf(kisOracleIdentityOf(snapshot)),
+        scope,
         operation: reviewedOperationOf(snapshot),
+        conflictingDenials: conflictingDenialsOf(scope, doc.observedDenials),
       },
     },
   }
