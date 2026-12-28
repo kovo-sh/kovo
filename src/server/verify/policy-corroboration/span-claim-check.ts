@@ -128,7 +128,7 @@ export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
   /** The cited lines or the probe refute a claim. Final: never asked again, never sent back. */
   | { readonly kind: 'contradicted'; readonly detail: string }
-  /** Another verdict that still lists contradictions. Final too: asking again could launder a contradiction. */
+  /** Any other verdict, or none, that still lists contradictions. Final too: asking again could launder a contradiction. */
   | { readonly kind: 'self_inconsistent'; readonly detail: string }
   /** The evidence neither shows nor refutes a claim. The reviewer may drop or re-support it once, then all is checked again. */
   | { readonly kind: 'not_established'; readonly detail: string }
@@ -555,8 +555,9 @@ function parseReport(rawArguments: string): ParsedReport {
   }
 }
 
-/** Whether a `contradictions` value names anything at all, whatever the shape of its entries. */
-const listsEntries = (raw: unknown): boolean => Array.isArray(raw) && raw.length > 0
+/** Whether a `contradictions` value names anything: a list, or one bare entry, whatever the shape of its entries. */
+const listsEntries = (raw: unknown): boolean =>
+  (Array.isArray(raw) || isRecord(raw)) && Object.keys(raw).length > 0
 
 /**
  * Fail-closed decode of one `report_span_check` call's raw arguments. A contradiction is read before anything that is wrong
@@ -571,9 +572,10 @@ export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
   const chosen = VERDICTS.find(v => v === verdict)
   if (chosen === 'contradicted')
     return { kind: 'contradicted', detail: refuted?.join('; ') || '(no detail)' }
-  if (chosen !== undefined && listsEntries(contradictions)) {
+  if (listsEntries(contradictions)) {
     const listed = refuted?.join('; ') ?? JSON.stringify(contradictions)
-    return { kind: 'self_inconsistent', detail: `${chosen} verdict with contradictions: ${listed}` }
+    const detail = `${String(verdict)} verdict with contradictions: ${listed}`
+    return { kind: 'self_inconsistent', detail }
   }
   const [extra] = Object.keys(unexpected)
   if (extra !== undefined) return undecoded(`unexpected key ${extra}`)
