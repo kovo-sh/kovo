@@ -224,11 +224,7 @@ export const confirmedOperationKeyCovers = (confirmedKey: string, operationKey: 
   )
 
 /** What `read` finds in the query of `transport`, sent to `template`; one carrying a host marker is dropped (`''`). */
-function hostFreeQueryOf(
-  transport: string,
-  template: string,
-  read: (url: URL) => string,
-): string {
+function hostFreeQueryOf(transport: string, template: string, read: (url: URL) => string): string {
   const at = transport.indexOf('?')
   const query = at < 0 ? '' : read(new URL(transport.slice(at), `http://host${template}`))
   return foldHostMarkers(query) === query ? query : ''

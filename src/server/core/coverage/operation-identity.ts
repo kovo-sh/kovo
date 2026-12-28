@@ -111,6 +111,4 @@ export const concreteIdentityOf = (
   { origin, method, path }: OperationSpelling,
   templates: ReadonlyMap<CanonicalOrigin, OperationTemplateIndex>,
 ): OperationIdentityResult =>
-  identify(origin, at =>
-    (templates.get(at) ?? new OperationTemplateIndex()).resolve(method, path),
-  )
+  identify(origin, at => (templates.get(at) ?? new OperationTemplateIndex()).resolve(method, path))

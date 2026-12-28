@@ -167,7 +167,11 @@ export class MethodSiblingFrontier {
     const unsentMutating = [...unsent.values()]
       .map(at => {
         const sibling2xxPersonas = [...(served.get(placeOf(at)) ?? [])]
-        const row: UnsentMutatingRow = { op: at.operation.key, origin: at.origin, sibling2xxPersonas }
+        const row: UnsentMutatingRow = {
+          op: at.operation.key,
+          origin: at.origin,
+          sibling2xxPersonas,
+        }
         return { row, rank: unsentRankOf(at, sibling2xxPersonas.length > 0) }
       })
       .sort((a, b) => a.rank - b.rank)
