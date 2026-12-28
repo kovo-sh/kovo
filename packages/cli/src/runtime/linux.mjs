@@ -199,6 +199,9 @@ async function probe(ctx) {
   return { kind: 'absent', podman }
 }
 
+/** Does a Docker answer that Kovo's stack can run in? Only looks: nothing is started or prepared. @param {RuntimeCtx} ctx */
+export const engineAnswers = async ctx => (await probe(ctx)).kind === 'ready'
+
 /** Are the programs the engine starts with there, and does the docker that asks it run? The install record alone can outlive them. */
 async function programsThere(ctx, p) {
   for (const path of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) if (!(await exists(ctx, path))) return false
