@@ -541,8 +541,9 @@ export async function uninstallLocal(ctx, home, purge) {
         {
           name: ctx.platform,
           run: async () => {
+            const onRuntimeNotice = event => event.kind === 'progress' && progress.start(event.label)
             if (preserveRuntime) {
-              const stopped = await retireSandbox(ctx)
+              const stopped = await retireSandbox({ ...ctx, onRuntimeNotice })
               if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(stopped.reason) }
               if ('packages' in stopped) keptPackages = stopped.packages
               keptSandboxes = ownSandboxes(ctx)
@@ -551,7 +552,6 @@ export async function uninstallLocal(ctx, home, purge) {
             }
             if (docker.needsRuntime())
               return { kind: 'skipped', reason: 'Kept until the rest is gone: the next try needs it to reach your Docker.' }
-            const onRuntimeNotice = event => event.kind === 'progress' && progress.start(event.label)
             const result = await runtimeFor({ ...ctx, onRuntimeNotice }, false).cleanup({ purge })
             if (result.kind === 'blocked') return { kind: 'failed', detail: redactText(result.reason) }
             // The stack, its labs and its images went with Kovo's own engine: a retry must not look for an engine to stop them.
