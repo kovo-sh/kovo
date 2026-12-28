@@ -1,11 +1,15 @@
 /**
- * A made-up token that stands in for a candidate bearer is never longer than it, so a server's header limit treats both
- * alike; it is another value of the same form, and an account's made-up credential still holds nobody's id.
+ * The made-up token sent first holds nobody's id. Only when a server finds it too long does one that is never longer than the
+ * candidate bearer stand in, before and after it, so a header limit treats both alike.
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { madeUpHeaderLike, madeUpLike } from '../src/server/boundary/auth/made-up-credential.ts'
+import {
+  madeUpAccountValue,
+  madeUpHeaderLike,
+  madeUpLikeFitting,
+} from '../src/server/boundary/auth/made-up-credential.ts'
 import { selectLoginToken } from '../src/server/boundary/auth/persona-token-discovery.ts'
 import { isJwtShaped } from '../src/server/boundary/auth/session-liveness.ts'
 
@@ -43,10 +47,10 @@ const TOKENS: Record<string, string> = {
   'a trailing separator': 'abcdefghijklmnopq_',
 }
 
-test('a made-up token is another value of the same form and never longer than the real one', () => {
+test('a fitting made-up token is another value of the same form and never longer than the real one', () => {
   for (const [form, token] of Object.entries(TOKENS))
     for (let round = 0; round < 50; round += 1) {
-      const made = madeUpLike(token)
+      const made = madeUpLikeFitting(token)
       assert.ok(made.length <= token.length, `${form}: ${made.length} for ${token.length}`)
       assert.notEqual(made, token, form)
       assert.equal(isJwtShaped(made), isJwtShaped(token), form)
@@ -55,7 +59,7 @@ test('a made-up token is another value of the same form and never longer than th
 
 test('claims keep their dates and types, and no name, id or signature stays', () => {
   const token = TOKENS['many claims']!
-  const made = madeUpLike(token)
+  const made = madeUpLikeFitting(token)
   const { iss, exp, sub, uid, email, jti, admin } = claimsOf(made)
   assert.deepEqual([iss, exp, admin], ['app-a', 4e9, true])
   assert.match(String(sub), /^\d$/)
@@ -91,4 +95,59 @@ test('a 431 on a decoy longer than the value never skips the value as too long',
     )
   const longer = await select(value.length)
   assert.match(longer.verdict === 'confirmed' ? '' : longer.reason, /decoy answered 431/)
+})
+
+test('the made-up token sent first never holds a small sequential id', () => {
+  const token = jwt({ exp: 4e9, id: 3, sub: '42', data: { id: 7 }, projects: [1, 2, 3] })
+  for (let round = 0; round < 50; round += 1) {
+    const { id, sub, data, projects } = claimsOf(madeUpAccountValue(token))
+    assert.match(String(sub), /^\d{16}$/)
+    for (const number of [id, (data as { id: number }).id, ...(projects as number[])])
+      assert.ok(Number(number) > 2 ** 40, String(number))
+  }
+})
+
+/** Replays `value` at a target that takes only it and answers 431 to a bearer longer than `longest`. */
+async function replay(value: string, longest: number) {
+  const candidate = { path: 'token', value, shape: 'jwt', kind: 'access' } as const
+  const sent: string[] = []
+  const selection = await selectLoginToken(
+    { candidates: [candidate], truncated: false },
+    {
+      hasCookieSession: false,
+      probe: async bearer => {
+        if (bearer !== null) sent.push(bearer)
+        if ((bearer?.length ?? 0) > longest) return { status: 431, body: '' }
+        return bearer === value ? { status: 200, body: 'ada' } : { status: 401, body: 'denied' }
+      },
+    },
+  )
+  return { selection, sent }
+}
+
+test('both decoys are unguessable when the target takes their length', async () => {
+  const token = jwt(person)
+  const { selection, sent } = await replay(token, Infinity)
+  assert.equal(selection.verdict, 'confirmed')
+  assert.equal(sent.length, 3)
+  assert.equal(sent[1], token)
+  for (const decoy of [sent[0]!, sent[2]!]) assert.ok(Number(claimsOf(decoy).uid) > 2 ** 40)
+})
+
+test('after a 431 on the longer decoy, both decoys around the token fit', async () => {
+  const token = jwt(person)
+  const { selection, sent } = await replay(token, token.length)
+  assert.equal(selection.verdict, 'confirmed')
+  assert.equal(sent.length, 4)
+  assert.ok(sent[0]!.length > token.length)
+  assert.equal(sent[2], token)
+  for (const decoy of [sent[1]!, sent[3]!]) assert.ok(decoy.length <= token.length)
+})
+
+test('a token whose fitting decoy is still answered 431 is skipped unsent', async () => {
+  const token = jwt(person)
+  const { selection, sent } = await replay(token, 10)
+  assert.equal(selection.verdict, 'ambiguous')
+  assert.equal(sent.length, 2)
+  assert.ok(!sent.includes(token))
 })

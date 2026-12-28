@@ -15,9 +15,9 @@ import { decodeJwtClaims, isJwtShaped } from './auth-credential-codec.ts'
 const UNGUESSABLE_CHARS = 16
 
 /**
- * `unguessable` (an account's own credential): a part too short to be unguessable, or a number in a claim, is made longer, so
- * it is nobody's id. `same_length` (a token that may be the bearer): never longer than the real one, so a server with a
- * header limit that takes the real one takes this one too; a short id in it may be somebody's.
+ * `unguessable` (what Kovo sends first): a part too short to be unguessable, or a number in a claim, is made longer, so it is
+ * nobody's id. `same_length` (only once a server refused the longer one with a 431): never longer than the real one, so a
+ * server with a header limit that takes the real one takes this one too; a short id in it may be somebody's.
  */
 type Size = 'unguessable' | 'same_length'
 
@@ -140,11 +140,14 @@ function madeUpValue(value: string, size: Size): string {
   return madeUpText(value, size)
 }
 
-/** A made-up token of the form of `value`, never longer than it unless `value` itself is too short to be unguessable. */
-export const madeUpLike = (value: string): string =>
+/**
+ * A made-up token of the form of `value` for a server that found the unguessable one too long: never longer than `value`
+ * unless `value` itself is too short to be unguessable. A short id in it may be somebody's.
+ */
+export const madeUpLikeFitting = (value: string): string =>
   madeUpValue(value, value.length < UNGUESSABLE_CHARS ? 'unguessable' : 'same_length')
 
-/** A made-up value of the form of an account's `value` (a key, a cookie value) whose ids are nobody's; it may be longer. */
+/** A made-up value of the form of `value` (a token, a key, a cookie value) whose ids are nobody's; it may be longer. */
 export const madeUpAccountValue = (value: string): string => madeUpValue(value, 'unguessable')
 
 /** A made-up header value of the form of `value`: its scheme stays, and `Basic` gets a made-up user name and password. */
