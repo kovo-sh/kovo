@@ -1,6 +1,7 @@
 // Linux Kovo VM lifecycle: a small Alpine guest with Docker inside, run by an unprivileged QEMU (artifacts from
 // `vm-artifacts.mjs`) with user-mode networking. QEMU daemonizes itself (`-daemonize` + pidfile), so every process
-// effect is a plain awaited `ctx.exec`. The guest's Docker socket reaches the host only as a 0600 unix socket
+// effect is a plain awaited `ctx.exec`; the running process then moves out of the login session
+// (`linux-vm-session.mjs`). The guest's Docker socket reaches the host only as a 0600 unix socket
 // (`~/.kovo/run/docker.sock`) through an `ssh -L` ControlMaster with a Kovo-generated key; Docker is never exposed on
 // host TCP and every QEMU port forward binds 127.0.0.1. Every boot serves the cloud-init NoCloud seed over loopback
 // HTTP (slirp maps the guest's 10.0.2.2 to host loopback): the first boot provisions from it, and later boots find their
@@ -11,10 +12,12 @@ import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
+import { guestWallCommand } from './lab-wall.mjs'
 import { probeKvm } from './linux-kvm.mjs'
 import {
   checkDisk, createDisk, exists, findDisk, newInstance, recordProvisioned, setDiskAside, startTurn, writeWhole,
 } from './linux-vm-disk.mjs'
+import { ENDS_AT_LOGOUT, outliveLogin } from './linux-vm-session.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
 
 /**
@@ -55,7 +58,8 @@ import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
  * @typedef {{ hostPort: number, guestPort: number }} Forward
  * @typedef {{ sshPort: number, accel: Accel, forwards: Forward[] }} RunState
  * @typedef {{ kind: 'running', dockerHost: string, qmpSocket: string, pid: number }} Running
- * @typedef {Running | { kind: 'failed', reason: string, remediation: Remediation[] }} StartResult
+ * @typedef {(Running & { session: import('./linux-vm-session.mjs').VmSession })
+ *   | { kind: 'failed', reason: string, remediation: Remediation[] }} StartResult
  * @typedef {Running | { kind: 'degraded', pid: number, reason: string } | { kind: 'stopped' } | { kind: 'absent' }}
  *   VmStatus
  * @typedef {{ kind: 'stopped', how: 'powerdown' | 'killed' | 'not_running' } | { kind: 'failed', reason: string }}
@@ -207,6 +211,7 @@ async function boot(ctx, p, artifacts, opts, disk) {
     opts.onProgress(`${kvm.reason} Falling back to SLOW software emulation (TCG, about 12x slower).`)
   }
   const sshPort = await ctx.net.freeLoopbackPort()
+  let session = ENDS_AT_LOGOUT
   const seed = await ctx.net.serveHttp(cloudInitSeed({ instanceId: instance.instanceId, publicKey }))
   try {
     opts.onProgress(disk.kind === 'none' ? 'Booting and provisioning the Kovo VM (first boot).' : 'Booting the Kovo VM.')
@@ -224,12 +229,16 @@ async function boot(ctx, p, artifacts, opts, disk) {
     /** @type {RunState} */
     const runState = { sshPort, accel, forwards: [] }
     await ctx.fs.writeFile(p.runState, `${JSON.stringify(runState)}\n`, { mode: 0o600 })
+    // At once: a first boot takes minutes, and a logout must not end it.
+    session = await leaveSession(ctx, p)
     const budget = { login: READY_ATTEMPTS.login[accel], docker: READY_ATTEMPTS[firstBoot ? 'firstBoot' : 'boot'][accel] }
     const ready = await waitForDocker(ctx, p, sshPort, budget)
     if (ready.kind !== 'ready') {
       const tail = await logTail(ctx, p.serialLog)
       const stopped = await stopVm(ctx)
-      const why = `${notReadyText(ready)}. Serial log ${p.serialLog}:\n${tail}`
+      // Access to /dev/kvm can come with a login at this computer, and go with it.
+      const slow = kvm.kind === 'no_kvm' ? ` It ran without KVM, about 12x slower. ${kvm.reason}` : ''
+      const why = `${notReadyText(ready)}.${slow} Serial log ${p.serialLog}:\n${tail}`
       // A disk with an unknown past that never lets Kovo in may hold data, and starting it again will not help. Any other
       // failure leaves the disk in place: it is new and empty, it is Kovo's (the login worked), or QEMU itself died.
       const unknown = disk.kind === 'unrecorded' && !instance.firstStart && ready.kind === 'no_login'
@@ -245,13 +254,15 @@ async function boot(ctx, p, artifacts, opts, disk) {
     if (synced.code !== 0) return failed(`The Kovo VM could not save its disk: ${commandFailure(synced)}`, retry())
     await recordProvisioned(ctx, p, instance)
   }
-  return finishStart(ctx, p, sshPort)
+  return finishStart(ctx, p, sshPort, session)
 }
 
 /** @returns {Promise<StartResult>} */
 async function attach(ctx, p, opts) {
   const runState = await readRunState(ctx, p)
   if (runState === null) return failed(`The Kovo VM is running but ${p.runState} is missing.`, stopFirst())
+  // Also a VM that an older Kovo started, without a restart.
+  const session = await leaveSession(ctx, p)
   opts.onProgress('Resyncing the Kovo VM clock.')
   const sync = await ssh(ctx, p, runState.sshPort, ['chronyc -a makestep'])
   if (sync.code !== 0) {
@@ -261,21 +272,32 @@ async function attach(ctx, p, opts) {
   const attempts = READY_ATTEMPTS.attach[runState.accel]
   const ready = await waitForDocker(ctx, p, runState.sshPort, { login: attempts, docker: attempts })
   if (ready.kind !== 'ready') return failed(`The running Kovo VM is unhealthy: ${notReadyText(ready)}`, stopFirst())
-  return finishStart(ctx, p, runState.sshPort)
+  return finishStart(ctx, p, runState.sshPort, session)
+}
+
+/** Move the VM's process out of the login session. @returns {Promise<import('./linux-vm-session.mjs').VmSession>} */
+async function leaveSession(ctx, p) {
+  const pid = await livePid(ctx, p)
+  // A VM that is gone already fails this start further on.
+  return pid === null ? ENDS_AT_LOGOUT : outliveLogin(ctx, pid)
 }
 
 /**
- * Ensure the Docker socket forward is up and the guest kernel lets Chromium's sandbox start (the scoped AppArmor
- * profile, a no-op on a kernel without the userns restriction; `chromium-userns.mjs`), then report the running VM.
+ * Close the guest to its containers (`lab-wall.mjs`), ensure the Docker socket forward is up and the guest kernel lets
+ * Chromium's sandbox start (the scoped AppArmor profile, a no-op on a kernel without the userns restriction;
+ * `chromium-userns.mjs`), then report the running VM. Nobody can start a container in a new VM before this ends.
+ * @param {import('./linux-vm-session.mjs').VmSession} session
  */
-async function finishStart(ctx, p, sshPort) {
+async function finishStart(ctx, p, sshPort, session) {
+  const wall = await ssh(ctx, p, sshPort, [guestWallCommand()])
+  if (wall.code !== 0) return failed(`Kovo could not close its VM to the apps under test: ${commandFailure(wall)}`, retry())
   const forward = await ensureDockerForward(ctx, p, sshPort)
   if (forward.kind === 'failed') return failed(forward.reason, retry())
   const userns = readUsernsRepair(await ssh(ctx, p, sshPort, [usernsRepairCommand()]))
   if (userns.kind === 'failed') return failed(`Kovo could not allow Chromium's sandbox in its VM: ${userns.reason}`, retry())
   const pid = await livePid(ctx, p)
   if (pid === null) return failed('The Kovo VM exited right after boot.', retry())
-  return { kind: 'running', dockerHost: `unix://${p.dockerSocket}`, qmpSocket: p.qmpSocket, pid }
+  return { kind: 'running', dockerHost: `unix://${p.dockerSocket}`, qmpSocket: p.qmpSocket, pid, session }
 }
 
 /**

@@ -6,6 +6,7 @@ import { resolveHome } from '../rpc.mjs'
 import { selectedLinuxEngine } from '../setup-state.mjs'
 import { CliError } from '../util.mjs'
 import * as linux from './linux.mjs'
+import { exists } from './linux-host.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import * as windows from './windows.mjs'
@@ -101,6 +102,17 @@ export function linuxVmStatus(ctx) {
 /** Stop the Kovo VM but keep its disk and data (uninstall without --purge). */
 export function stopLinuxVm(ctx) {
   return createVmRuntime(VM_PORTS).stop({ ...hostFor(ctx, false), homedir: ctx.homedir })
+}
+
+/**
+ * Uninstall without --purge: stop the Kovo VM and turn off the lingering Kovo turned on for it. Kovo's own rootless Docker
+ * keeps running then, and needs it.
+ */
+export async function retireLinuxVm(ctx) {
+  const stopped = await stopLinuxVm(ctx)
+  const host = { ...hostFor(ctx, false), homedir: ctx.homedir }
+  if (stopped.kind === 'stopped' && !(await exists(host, linux.linuxPaths(ctx.homedir).unitLink))) await linux.endLinger(host)
+  return stopped
 }
 
 function bind(runtime, host) {

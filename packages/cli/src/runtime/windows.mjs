@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { windowsExe } from '../windows-exe.mjs'
 import { downloadErrorText } from './download-error.mjs'
+import { labWallScript } from './lab-wall.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -203,11 +204,16 @@ function engineLogTail(log) {
  * the distro's init owns is replaced by one this WSL session owns, with its containers started again. A failure is a
  * retry (dockerd often starts on the next try); remediation commands stay safe retries. Only a second failure in a row
  * also names removing Kovo, in the message, as the user's last resort (never as a command an agent would run).
+ * Before that it closes WSL to connections from the labs (`lab-wall.mjs`); without that dockerd does not start.
  * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'up' } | Blocked>}
  */
 async function ensureDistroDockerd(ctx) {
   const launcher = await ctx.fs.readFile(join(ASSETS, 'kovo-dockerd-up.sh'), 'utf8')
-  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-c', DOCKERD_UP_INSTALL], { input: launcher })
+  // The wall first: its rules go when WSL stops, and only the launcher starts dockerd, so no lab ever runs without them.
+  const wall = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh'], { input: labWallScript('labs') })
+  const r = wall.code === 0
+    ? await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-c', DOCKERD_UP_INSTALL], { input: launcher })
+    : wall
   const marker = dockerdFailedMarker(ctx)
   if (r.code === 0) {
     const notes = withoutWslNotices(wslText(r.stderr))

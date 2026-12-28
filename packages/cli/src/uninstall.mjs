@@ -10,7 +10,7 @@ import { bootedLabs } from './lab-record.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
-import { runWindowsPowerShell, runtimeFor, stopLinuxVm } from './runtime/index.mjs'
+import { retireLinuxVm, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
@@ -463,7 +463,7 @@ export async function uninstallLocal(ctx, home, purge) {
           run: async () => {
             if (preserveRuntime) {
               // The Kovo VM keeps its disk (Kovo's data) but must not keep running after Kovo is gone.
-              const stopped = ctx.platform === 'linux' ? await stopLinuxVm(ctx) : { kind: 'stopped', how: 'not_running' }
+              const stopped = ctx.platform === 'linux' ? await retireLinuxVm(ctx) : { kind: 'stopped', how: 'not_running' }
               if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(`Kovo could not stop its VM: ${stopped.reason}`) }
               return {
                 kind: 'skipped',

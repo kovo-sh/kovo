@@ -31,6 +31,7 @@ const macos = await load('runtime/macos.mjs')
 const linux = await load('runtime/linux.mjs')
 const windows = await load('runtime/windows.mjs')
 const userns = await load('runtime/chromium-userns.mjs')
+const wall = await load('runtime/lab-wall.mjs')
 const stack = await load('stack.mjs')
 const labBoot = await load('lab-boot.mjs')
 const { createContext } = await load('util.mjs')
@@ -248,7 +249,11 @@ function fakeMac({ present = [], repair = ok('kovo-chromium-userns: written\n') 
     },
   }
   const paths = macos.macPaths(ctx)
-  const ssh = () => calls.filter(c => c[0] === paths.colima && c[1] === 'ssh')
+  // Kovo runs one other root script there: the wall of `lab-cannot-reach-host-vm.test.mjs`.
+  const ssh = () =>
+    calls.filter(
+      c => c[0] === paths.colima && c[1] === 'ssh' && c.at(-1) !== wall.guestWallCommand(),
+    )
   return { ctx, paths, calls, ssh }
 }
 

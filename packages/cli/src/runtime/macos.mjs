@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
+import { guestWallCommand } from './lab-wall.mjs'
 import { mirrorRegistryLogins, userDockerConfigDir } from './docker-registry-logins.mjs'
 import { protectDataDisk } from './macos-data-disk.mjs'
 
@@ -401,7 +402,7 @@ async function noEngine(ctx, paths) {
  * @returns {Promise<DetectResult>}
  */
 export async function ensureRunning(ctx) {
-  return allowChromiumUserns(ctx, await ensureEngine(ctx))
+  return prepareVm(ctx, await ensureEngine(ctx))
 }
 
 /** @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
@@ -560,27 +561,43 @@ function kovoEnv(ctx, paths) {
  * @returns {(ctx: RuntimeCtx) => Promise<InstallResult>}
  */
 export function makeInstall(assets) {
-  return async ctx => allowChromiumUserns(ctx, await installWith(ctx, assets))
+  return async ctx => prepareVm(ctx, await installWith(ctx, assets))
+}
+
+/** Run a command as root (passwordless sudo) in Kovo's own Colima VM. */
+const asVmRoot = (ctx, paths, command) =>
+  run(ctx, paths.colima, ['ssh', '--profile', COLIMA_PROFILE, '--', 'sudo', 'sh', '-c', command], { env: kovoEnv(ctx, paths) })
+
+/**
+ * What Kovo's own Colima VM needs whenever setup or a stack command gets it ready, created or reused, so an older install gets
+ * it too: Chromium's sandbox, and a VM that apps under test cannot connect to (`lab-wall.mjs`). An engine the user runs is
+ * returned untouched.
+ * @template {DetectResult | InstallResult} R @param {RuntimeCtx} ctx @param {R} result @returns {Promise<R | Blocked>}
+ */
+async function prepareVm(ctx, result) {
+  if (result.kind !== 'ready' || result.engine !== KOVO_ENGINE_SOURCE) return result
+  const paths = macPaths(ctx)
+  const allowed = await allowChromiumUserns(ctx, paths)
+  if (allowed !== null) return allowed
+  const wall = await asVmRoot(ctx, paths, guestWallCommand())
+  if (wall.code === 0) return result
+  const why = firstLine(wall.stderr) || firstLine(wall.stdout) || 'no output'
+  return blocked(paths, `Kovo could not close its Colima VM to the apps under test: exit ${wall.code}: ${why}.`)
 }
 
 /**
- * On Kovo's own Colima VM, as root (passwordless sudo over `colima ssh`): install and load the scoped
- * `kovo-chromium-userns` AppArmor profile when the VM kernel restricts unprivileged user namespaces (Ubuntu 24.04
- * guests do), so Chromium's sandbox starts in the kovo container. Runs whenever setup or a stack command gets the VM
- * ready, created or reused, so an older install is repaired too; idempotent (the profile file is written only when
- * absent or different and loaded only when not loaded). An engine the user runs is returned untouched.
- * @template {DetectResult | InstallResult} R @param {RuntimeCtx} ctx @param {R} result @returns {Promise<R | Blocked>}
+ * In Kovo's own Colima VM, as root: install and load the scoped `kovo-chromium-userns` AppArmor profile when the VM kernel
+ * restricts unprivileged user namespaces (Ubuntu 24.04 guests do), so Chromium's sandbox starts in the kovo container.
+ * Idempotent: the profile file is written only when absent or different and loaded only when not loaded.
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @returns {Promise<Blocked | null>} null when it is allowed
  */
-async function allowChromiumUserns(ctx, result) {
-  if (result.kind !== 'ready' || result.engine !== KOVO_ENGINE_SOURCE) return result
-  const paths = macPaths(ctx)
-  const args = ['ssh', '--profile', COLIMA_PROFILE, '--', 'sudo', 'sh', '-c', usernsRepairCommand()]
-  const repair = readUsernsRepair(await run(ctx, paths.colima, args, { env: kovoEnv(ctx, paths) }))
+async function allowChromiumUserns(ctx, paths) {
+  const repair = readUsernsRepair(await asVmRoot(ctx, paths, usernsRepairCommand()))
   if (repair.kind === 'failed') {
     return blocked(paths, `Kovo could not allow Chromium's sandbox (user namespaces) in its Colima VM: ${repair.reason}.`)
   }
   log(ctx, `Chromium sandbox AppArmor profile in the Kovo VM: ${repair.state}`)
-  return result
+  return null
 }
 
 /**
