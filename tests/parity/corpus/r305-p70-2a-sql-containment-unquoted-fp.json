@@ -1,0 +1,3016 @@
+{
+  "id": "r305-p70-2a-sql-containment-unquoted-fp",
+  "side": "fp",
+  "archetype": "boolean-differential",
+  "description": "query_differential SQL Token-Containment Law, unquoted canary rejecting FPs: bound or client-quoted values, quoted identifiers, truncated numbers, tracing comments, intended filter-DSL and raw-SQL-console slots, multi-field consoles that send the leading SQL on any request plane, client text around the canary, unattested log sites, truncated journals and overlapping exchanges never confirm. Run by tests/p70-2a-sql-containment-unquoted.test.ts. The outer receipt replays a rejecting boolean-differential round.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/sql-containment.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential predicate evaluation in catalog filter",
+    "impact": "Server evaluates supplied boolean tautology vs contradiction predicates into distinct stable responses.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection boolean differential in catalog filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D2&v=1&v=9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D3&v=1&v=9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D2&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/catalog?id=1&v=9&v=1",
+    "mintBooleanPair": {
+      "baseValue": "1",
+      "param": "id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Paired boolean tautology and contradiction predicates on identical base value produced a stable structural JSON delta across two rounds."
+  },
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ],
+  "sqlContainmentPins": [
+    {
+      "id": "sql-unquoted-bound-param-postgres-fp",
+      "side": "fp",
+      "description": "Parameterized $1.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = $1"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-bound-param-mysql-fp",
+      "side": "fp",
+      "description": "Parameterized ?.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = ?"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-mysql-execute-quoted-fp",
+      "side": "fp",
+      "description": "MySQL Execute row renders the bound value as a quoted string.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = '7-48210973651102938475-90317264850192837465'"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-quoted-identifier-postgres-fp",
+      "side": "fp",
+      "description": "ORM-quoted identifier.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items ORDER BY \"7-48210973651102938475-90317264850192837465\""
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-quoted-identifier-mysql-fp",
+      "side": "fp",
+      "description": "ORM-quoted identifier (backticks).",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items ORDER BY `7-48210973651102938475-90317264850192837465`"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-parse-int-fp",
+      "side": "fp",
+      "description": "The app truncates the value with parseInt.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = 7"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-comment-trace-fp",
+      "side": "fp",
+      "description": "A tracing comment holds the raw value beside a bound one.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "/* id=7-48210973651102938475-90317264850192837465 */ SELECT id, title FROM items WHERE id = $1"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-dollar-quoted-fp",
+      "side": "fp",
+      "description": "A dollar-quoted literal holds the value.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE note = $$7-48210973651102938475-90317264850192837465$$"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-audit-log-insert-fp",
+      "side": "fp",
+      "description": "An audit INSERT stores the value as a literal beside the bound query.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = $1"
+              }
+            },
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 13,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "INSERT INTO audit (note) VALUES ('id=7-48210973651102938475-90317264850192837465')"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-dsl-where-fp",
+      "side": "fp",
+      "description": "Intended filter DSL: the client owns the whole predicate.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE 7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-dsl-where-paren-fp",
+      "side": "fp",
+      "description": "Intended filter DSL: the client owns the whole predicate.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE (7-48210973651102938475-90317264850192837465)"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-dsl-where-and-fp",
+      "side": "fp",
+      "description": "Intended filter DSL: the client owns the whole predicate.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE active=1 AND 7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-dsl-where-or-fp",
+      "side": "fp",
+      "description": "Intended filter DSL: the client owns the whole predicate.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE active=1 OR 7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-dsl-having-fp",
+      "side": "fp",
+      "description": "Intended filter DSL: the client owns the whole predicate.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items GROUP BY id HAVING 7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-dsl-and-paren-fp",
+      "side": "fp",
+      "description": "Intended filter DSL: the client owns the whole predicate.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id FROM items WHERE active=1 AND (7-48210973651102938475-90317264850192837465)"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-projection-fp",
+      "side": "fp",
+      "description": "Intended expression console: the client owns a projection.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-mysql-executable-comment-fp",
+      "side": "fp",
+      "description": "An executable comment opens no value slot.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "mysql",
+                "log": "general_log",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 /*!50000 7-48210973651102938475-90317264850192837465 */"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-raw-console-statement-fp",
+      "side": "fp",
+      "description": "Raw SQL console: the statement starts with the slot.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-raw-console-prefix-fp",
+      "side": "fp",
+      "description": "Raw SQL console: the slot carries SQL before the canary.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=SELECT%201%20WHERE%201%3D7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-two-field-query-value-fp",
+      "side": "fp",
+      "description": "Two-field console: a second query value ends in the leading SQL.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&prefix=SELECT%201%20WHERE%201%3D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-two-field-query-key-fp",
+      "side": "fp",
+      "description": "The leading SQL is a query key.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&SELECT%201%20WHERE%201%3D=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-two-field-path-raw-fp",
+      "side": "fp",
+      "description": "The leading SQL is a path segment.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/run/SELECT%201%20WHERE%201%3D/go?id=7-48210973651102938475-90317264850192837465",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-two-field-path-double-encoded-fp",
+      "side": "fp",
+      "description": "The leading SQL is a twice-encoded path segment.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/run/SELECT%25201%2520WHERE%25201%253D/go?id=7-48210973651102938475-90317264850192837465",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-two-field-header-fp",
+      "side": "fp",
+      "description": "The leading SQL is a header value.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9",
+            "x-prefix": "SELECT 1 WHERE 1="
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-two-field-json-value-fp",
+      "side": "fp",
+      "description": "The leading SQL is another JSON value.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}",
+          "requestBody": "{\"id\": \"7-48210973651102938475-90317264850192837465\", \"prefix\": \"SELECT 1 WHERE 1=\"}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-two-field-json-key-fp",
+      "side": "fp",
+      "description": "The leading SQL is a JSON key.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}",
+          "requestBody": "{\"id\": \"7-48210973651102938475-90317264850192837465\", \"SELECT 1 WHERE 1=\": 1}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-split-param-console-fp",
+      "side": "fp",
+      "description": "Three-field console: the operator is its own field.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&p1=SELECT%201%20WHERE%201&p2=%3D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-client-head-app-tail-fp",
+      "side": "fp",
+      "description": "The client opens the statement and the app appends its own filter.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&head=select%20note",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT note FROM items WHERE id = 7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-unreadable-smuggling-fp",
+      "side": "fp",
+      "description": "An unclosed quote hides the leading SQL from a whole-text lexer.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&prefix=%27unclosed%3B%20SELECT%201%20WHERE%201%3D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-dollar-smuggling-fp",
+      "side": "fp",
+      "description": "A malformed dollar tag hides the leading SQL.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&prefix=%24tag%20%3B%20SELECT%201%20WHERE%201%3D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-quoted-run-smuggling-fp",
+      "side": "fp",
+      "description": "The leading SQL sits inside a quoted run of a serialized field.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&f=%7B%22where%22%3A%20%22SELECT%201%20WHERE%201%3D%22%7D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-client-suffix-fp",
+      "side": "fp",
+      "description": "Client text follows the canary in the slot.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465%20OR%201%3D1&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = 7-48210973651102938475-90317264850192837465 OR 1=1"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-client-suffix-elsewhere-fp",
+      "side": "fp",
+      "description": "The statement holds the canary without the slot base.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "baseline_is_bound_param"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = 8-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-other-log-site-fp",
+      "side": "fp",
+      "description": "A stored function logs the statement.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "statement_site_unattested"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "other_site"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = 7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-journal-truncated-fp",
+      "side": "fp",
+      "description": "A truncated journal.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sensor_envelope_truncated"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "truncated"
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-concurrent-exchange-fp",
+      "side": "fp",
+      "description": "Another exchange overlaps the probe.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "canary_cross_talk"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 12
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-48210973651102938475-90317264850192837465",
+          "operatorOffset": 21,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT id, title FROM items WHERE id = 7-48210973651102938475-90317264850192837465"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

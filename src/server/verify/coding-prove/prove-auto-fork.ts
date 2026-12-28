@@ -13,8 +13,8 @@
  *     target no fork carries pages of (a second approved origin, no loopback host: `openPageDialOf`), or `user.loginAs`
  *     signed in a persona no fork can (by mail, provider or captured session: `personaLoginUniverseOf`);
  *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (peer
- *     admission knows the live target's containers alone) or a boolean pair while a live DB statement journal is
- *     attached (no tap sees a fork's cloned server). Minted, by the script or by host settlement, before the first hop
+ *     admission knows the live target's containers alone) or a boolean pair / operand mint while a live DB statement
+ *     journal is attached (no tap sees a fork's cloned server). Minted, by the script or by host settlement, before the first hop
  *     it pins the round live; minted after the auto-fork, the next hop refuses.
  * Such a hop, page, login or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks
  * the round {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
@@ -87,15 +87,15 @@ type AutoForkRound = Pick<
   'fork' | 'signal' | 'clock' | 'explore' | 'hostClock' | 'round' | 'mints' | 'oobMints'
 >
 type LiveSensorCore = Pick<ProveHostCore, 'statementJournal'>
-type LiveSensorRound = Pick<RoundState, 'oobMints' | 'booleanPairs'>
+type LiveSensorRound = Pick<RoundState, 'oobMints' | 'booleanPairs' | 'booleanOperands'>
 
 /** The live-bound sensor a mint of the round needs (`null`: none): it reads a fork's genuine witness as foreign or absent. */
 function liveSensorOf(
   { statementJournal }: LiveSensorCore,
-  { oobMints, booleanPairs }: LiveSensorRound,
+  { oobMints, booleanPairs, booleanOperands }: LiveSensorRound,
 ): 'oob_peer' | 'statement_journal' | null {
   if (oobMints.length > 0) return 'oob_peer'
-  if (booleanPairs.length === 0) return null
+  if (booleanPairs.length === 0 && booleanOperands.length === 0) return null
   switch (statementJournal.kind) {
     case 'bound':
       return statementJournal.journals().length > 0 ? 'statement_journal' : null

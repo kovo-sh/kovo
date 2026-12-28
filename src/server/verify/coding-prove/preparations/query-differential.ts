@@ -11,10 +11,11 @@
  * trigger read right after every store (`storedRandomizedWindow`). Every window is judged once, as it
  * lands (`projector/judge-buffer.ts`); the builder commits and relays.
  *
- * Council 2 M2: an `sqli_boolean` round whose run attached a DB statement journal first sends ONE statement probe
- * (`prove-statement-probe.ts`: the false arm re-sent with a host breakout canary in its `booleanPair` slot). When the
- * pure kernel's reading of that sealed containment round confirms, no six-arm window is sent (`contained`); otherwise
- * the six-arm windows run unchanged and the probe's reject rides the hint. No journal: the six-arm path alone.
+ * Council 2 M2: an `sqli_boolean` round whose run attached a DB statement journal first sends its statement probes
+ * (`prove-statement-probe.ts`: the false arm re-sent with a host breakout canary in its minted slot), one per canary style
+ * and strictly one after another. When the pure kernel's reading of a sealed containment round confirms, no further probe
+ * and no six-arm window is sent (`contained`); otherwise the six-arm windows run unchanged and the first probe's reject (the
+ * arms' own framing) rides the hint. No journal: the six-arm path alone.
  */
 import { randomInt } from 'node:crypto'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
@@ -56,7 +57,7 @@ import {
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
 import { isHttp2xx } from '../prove-request-targets.ts'
 import { inferPathTemplate, type RoundState } from '../prove-round-state.ts'
-import { sendStatementProbe } from '../prove-statement-probe.ts'
+import { planStatementProbe, sendStatementProbe } from '../prove-statement-probe.ts'
 import { recordedTrigger, triggerAfter, type RecordedTrigger } from '../prove-stored-trigger.ts'
 
 /** A call naming no kernel class sends nothing: its builder names the gap. */
@@ -94,21 +95,25 @@ async function replayWindows(
     replayExchange(core, state, src, swaps)
   const replayCtx = { core, state, input, usedPlaintexts, trueEx, falseEx, replay }
   const path = normalizePathTemplate(trueEx.path)
-  const containment =
-    vulnClass === 'sqli_boolean'
-      ? await sendStatementProbe(core, state, falseEx, trueEx, replay)
-      : ({ kind: 'not_probed', reason: `vuln_class_${vulnClass}` } as const)
   // Every window is judged here, once: its verdict plans the next send, and the builder commits its effects.
   const buffer = openJudgeBuffer(core)
   let containmentCode: string | null = null
-  if (containment.kind === 'probed') {
-    const sealed = sealContainmentRound(core, state, containment.record)
-    if (sealed.kind === 'sealed') {
+  const plan =
+    vulnClass === 'sqli_boolean'
+      ? planStatementProbe(core, state, { baselineEx, trueEx, falseEx }, replay)
+      : ({ kind: 'not_probed', reason: `vuln_class_${vulnClass}` } as const)
+  if (plan.kind === 'planned')
+    for (const style of plan.styles) {
+      const record = await sendStatementProbe(core, state, plan, style)
+      const sealed = sealContainmentRound(core, state, record)
+      if (sealed.kind !== 'sealed') {
+        containmentCode ??= sealed.reason
+        continue
+      }
       const judged = buffer.judge(port => judgeQueryDiffRound(port, state, sealed.round))
       if (judged.verdict.confirmed) return { kind: 'contained', path, vulnClass, buffer, judged }
-      containmentCode = queryDifferentialOutcomeOf(judged.verdict).reasonCode
-    } else containmentCode = sealed.reason
-  }
+      containmentCode ??= queryDifferentialOutcomeOf(judged.verdict).reasonCode
+    }
   const pair2 =
     resolved.pair2TrueEx && resolved.pair2FalseEx
       ? { trueEx: resolved.pair2TrueEx, falseEx: resolved.pair2FalseEx }

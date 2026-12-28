@@ -58,6 +58,7 @@ import {
 } from '../effects/observational-quotient-effect.ts'
 import {
   evaluateSqlContainment,
+  sqlContainmentProofText,
   type SqlBreakoutCanary,
   type SqlStatementJournal,
 } from '../effects/sql-containment.ts'
@@ -592,7 +593,7 @@ function settleSqlContainmentRound(input: SqlContainmentRound): QueryDiffVerdict
   if (!result.ok) return reject(result)
   return verdict(
     'confirmed',
-    "the host canary's minted quote closed the application's SQL string literal in the server's own statement log",
+    sqlContainmentProofText(input.canary),
     probe.exchangeId,
     result.entropyBits,
   )
