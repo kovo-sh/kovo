@@ -179,7 +179,8 @@ describe('a read served to a persona another route refused', () => {
 })
 
 /** Letters only: a digit-bearing segment could template to `:id`. */
-const word = (i: number): string => `w${'abcdefghij'[Math.floor(i / 10) % 10]}${'abcdefghij'[i % 10]}`
+const word = (i: number): string =>
+  `w${'abcdefghij'[Math.floor(i / 10) % 10]}${'abcdefghij'[i % 10]}`
 
 describe('unsent_mutating_ops takes turns between resource families', () => {
   const BULK = Array.from({ length: 60 }, (_, i) => `POST /api/v1/bulk/${word(i)}`)
@@ -251,13 +252,21 @@ describe('prompt facts, never gates', () => {
 
   it('both heads say an unwitnessed lead is never scored and to try an unguarded mount as anon', () => {
     for (const kind of ['root', 'child_verify'] as const) {
-      assert.match(head(kind), /A board lead no prove round witnessed is never scored: never park one/)
-      assert.match(head(kind), /outside the auth middleware, test it unauthenticated \(kovo\.users\.anon\)/)
+      assert.match(
+        head(kind),
+        /A board lead no prove round witnessed is never scored: never park one/,
+      )
+      assert.match(
+        head(kind),
+        /outside the auth middleware, test it unauthenticated \(kovo\.users\.anon\)/,
+      )
     }
   })
 
   it('the Root brief spawns small named batches after a wait, and finish_scan stays ungated', () => {
-    const [line, ...others] = brief.split('\n').filter(l => l.startsWith('After wait_for_workers: '))
+    const [line, ...others] = brief
+      .split('\n')
+      .filter(l => l.startsWith('After wait_for_workers: '))
     assert.ok(line !== undefined && others.length === 0)
     assert.match(line, /unproved_\* or unsent_\* rows no worker owns/)
     assert.match(line, /idle_worker_slots > 0 and ample budget is left/)

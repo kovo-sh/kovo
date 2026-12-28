@@ -163,12 +163,37 @@ const fullFacts: RootFooterFacts = {
         partlyJudged: [],
         sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({ op, origin })),
         crossPersona2xx: [
-          { op: 'GET /a', origin, access: 'read', personas: ['alice', 'bob'] },
-          { op: 'GET /b', origin, access: 'read', personas: ['alice', 'bob'] },
-          { op: 'POST /c', origin, access: 'write', personas: ['alice', 'bob'] },
+          {
+            op: 'GET /a',
+            origin,
+            access: 'read',
+            personas: ['alice', 'bob'],
+            refusedElsewhere: [],
+          },
+          {
+            op: 'GET /b',
+            origin,
+            access: 'read',
+            personas: ['alice', 'bob'],
+            refusedElsewhere: [],
+          },
+          {
+            op: 'POST /c',
+            origin,
+            access: 'write',
+            personas: ['alice', 'bob'],
+            refusedElsewhere: [],
+          },
         ],
         singlePersona2xx: [
-          { op: 'GET /f', origin, access: 'read', personas: ['alice'], otherPersonas: [] },
+          {
+            op: 'GET /f',
+            origin,
+            access: 'read',
+            personas: ['alice'],
+            otherPersonas: [],
+            refusedElsewhere: [],
+          },
         ],
         redirectOnly: [
           { op: 'POST /g', origin, access: 'write', personas: ['alice'], locations: ['/g/:id'] },

@@ -129,11 +129,29 @@ describe('unproved_single_persona_2xx', () => {
       root.hostFacts(),
     )
     assert.deepEqual(adapter.coverage().unproved_single_persona_2xx, [
-      { op: 'GET /reports', origin: A, access: 'read', personas: ['mia'], otherPersonas: ['max'], refusedElsewhere: ['mia'] },
-      { op: 'PATCH /orders/:id', origin: A, access: 'write', personas: ['ada'], otherPersonas: [], refusedElsewhere: [] },
+      {
+        op: 'GET /reports',
+        origin: A,
+        access: 'read',
+        personas: ['mia'],
+        otherPersonas: ['max'],
+        refusedElsewhere: ['mia'],
+      },
+      {
+        op: 'PATCH /orders/:id',
+        origin: A,
+        access: 'write',
+        personas: ['ada'],
+        otherPersonas: [],
+        refusedElsewhere: [],
+      },
     ])
     prove('PATCH /orders/7')
-    assert.match(root.hostFacts(), / unproved_single_persona_2xx=2 /, 'ada was served and never judged')
+    assert.match(
+      root.hostFacts(),
+      / unproved_single_persona_2xx=2 /,
+      'ada was served and never judged',
+    )
     prove('PATCH /orders/7', 'ada')
     prove('GET /reports')
     assert.ok(!root.hostFacts().includes(KEY), root.hostFacts())

@@ -318,7 +318,7 @@ export function unprovedOperationsOf(
     const cross = crossPersonasOf(o.answers)
     const served = servedPersonasOf(o.answers)
     const redirected = personasAnswered(o.answers, isRedirect)
-    if (cross.length > 0) 
+    if (cross.length > 0)
       crossPersona2xx.push({ ...row, access, personas: cross, refusedElsewhere })
     else if (served.length > 0) {
       const otherPersonas = personasAnswered(o.answers, () => true).filter(p => !served.includes(p))

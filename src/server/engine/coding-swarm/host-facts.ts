@@ -50,7 +50,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   open_leads:
     'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: the ones with a verified --at whose route ' +
     'answered 2xx',
-  unproved_source_routes: 
+  unproved_source_routes:
     'kovo-board route operations with no access prove yet, or none yet as some persona they answered 2xx',
   unproved_cross_persona_2xx:
     'the same operations, from any source, that answered two or more personas 2xx in one state',
