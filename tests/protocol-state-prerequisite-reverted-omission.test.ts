@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import ts from 'typescript-v6'
 import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
+import { invariant as deleteInvariant } from '../scripts/static-invariants/delete-held-one-predicate.mts'
 import { invariant } from '../scripts/static-invariants/write-held-one-predicate.mts'
 import {
   evaluateProtocolStateOracle,
@@ -247,14 +248,14 @@ describe('prerequisite_omission through the real prove host (loopback)', () => {
 
 describe('write-held-one-predicate static invariant', () => {
   const PREDICATE = 'src/server/kernel/support/write-held.ts'
-  const flagged = (files: FixtureFiles): readonly string[] => {
+  const flagged = (files: FixtureFiles, rule = invariant): readonly string[] => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-write-held-'))
     try {
       for (const [rel, text] of Object.entries(files)) {
         mkdirSync(dirname(join(root, rel)), { recursive: true })
         writeFileSync(join(root, rel), text)
       }
-      return invariant.check(createRepoContext(root))
+      return rule.check(createRepoContext(root))
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -267,7 +268,7 @@ describe('write-held-one-predicate static invariant', () => {
     violations.flatMap(v => / (evaluate\w+) credits /.exec(v)?.[1] ?? []).sort()
   it('the clean fixture passes; the second judge of a file is flagged though the first one calls writeHeld', () => {
     assert.deepEqual(flagged(clean), [])
-    const found = flagged(violating)
+    const found = flagged({ ...clean, [TWO]: violating[TWO]! })
     assert.equal(found.length, 1, found.join('\n'))
     assert.ok(found[0]!.startsWith(`${TWO}: evaluateSecond `), found[0])
   })
@@ -283,7 +284,7 @@ describe('write-held-one-predicate static invariant', () => {
   it('a judge in a new kernel file is discovered; no judge at all is a finding', () => {
     const added = 'src/server/kernel/causal/new-judge.ts'
     const text =
-      'function evaluateNew(i) { return [i.beforeReadback, i.afterReadback, i.transcript] }\n' +
+      'function evaluateNew(i) { return isMutating(i.probe) && [i.beforeReadback, i.afterReadback] }\n' +
       'export { evaluateNew }\n'
     assert.deepEqual(judgesIn(flagged({ ...clean, [added]: text })), ['evaluateNew'])
     const none = flagged({ [PREDICATE]: clean[PREDICATE]! })
@@ -301,8 +302,11 @@ describe('write-held-one-predicate static invariant', () => {
   })
   const checkout = createRepoContext(join(import.meta.dirname, '..'))
   /** The violations of this checkout with `edit` applied to every kernel file but the predicate. */
-  const edited = (edit: (rel: string, text: string) => string): readonly string[] =>
-    invariant.check({
+  const edited = (
+    edit: (rel: string, text: string) => string,
+    rule = invariant,
+  ): readonly string[] =>
+    rule.check({
       ...checkout,
       sourceFile: rel => {
         const text = checkout.read(rel)
@@ -328,6 +332,7 @@ describe('write-held-one-predicate static invariant', () => {
       'evaluatePrerequisiteOmission',
       'evaluateResourceScopedRbac',
       'evaluateSameTenantRefusedThenDone',
+      'evaluateStepUpFactorBypass',
     ])
       assert.ok(found.includes(judge), `${judge} not in ${found.join(', ')}`)
   })
@@ -348,5 +353,57 @@ describe('write-held-one-predicate static invariant', () => {
       assert.equal(found.length, 1, found.join('\n'))
       assert.deepEqual(judgesIn(found), [judge])
     }
+  })
+  it('a step-up judge over before / after state readbacks that never asks whether the effect held is flagged', () => {
+    const file = `${ORACLES}/step-up.ts`
+    const found = flagged({ ...clean, [file]: violating[file]! })
+    assert.equal(found.length, 1, found.join('\n'))
+    assert.ok(found[0]!.startsWith(`${file}: evaluateFactorBypass credits a write`), found[0])
+    const real = edited((rel, text) =>
+      rel === `${ORACLES}/protocol-state.ts`
+        ? text.replace(/protocolStateWriteHeld\((?=effect\)|\{ \.\.\.effect)/g, 'Boolean(')
+        : text,
+    )
+    assert.equal(real.length, 1, real.join('\n'))
+    assert.deepEqual(judgesIn(real), ['evaluateStepUpFactorBypass'])
+  })
+  it('a judge the facade reaches under any name, or through one switch, is discovered', () => {
+    const body = '(i) { return isMutating(i.probe) && i.beforeReadback !== i.afterReadback }\n'
+    const found = flagged({
+      ...clean,
+      [`${ORACLES}/hop.ts`]: `export function viaSwitch${body}`,
+      [`${ORACLES}/root.ts`]:
+        "import { viaSwitch } from './hop.ts'\n" +
+        'export function settleRoot(i) { switch (i.kind) { default: return viaSwitch(i) } }\n',
+      'src/server/kernel/index.ts': "export { settleRoot } from './oracles/root.ts'\n",
+    })
+    assert.equal(found.length, 1, found.join('\n'))
+    assert.ok(found[0]!.startsWith(`${ORACLES}/hop.ts: viaSwitch credits a write`), found[0])
+  })
+  it('the delete rule flags a resource_deletion judge without protocolStateDeleteHeld', () => {
+    const { clean: ok, violating: bad } = deleteInvariant.fixtures
+    const file = `${ORACLES}/step-up.ts`
+    assert.deepEqual(flagged(ok, deleteInvariant), [])
+    const found = flagged({ ...ok, [file]: bad[file]! }, deleteInvariant)
+    assert.equal(found.length, 1, found.join('\n'))
+    assert.ok(found[0]!.startsWith(`${file}: evaluateFactorBypass credits a delete`), found[0])
+  })
+  it('the delete rule passes on the checkout and finds every real delete judge without its predicate call', () => {
+    assert.deepEqual(deleteInvariant.check(checkout), [])
+    const found = edited(
+      (rel, text) =>
+        rel.endsWith('/delete-held.ts')
+          ? text
+          : text.replace(
+              /\b(?:deleteHeld|transcriptDeleteHeld|protocolStateDeleteHeld)\(/g,
+              'Boolean(',
+            ),
+      deleteInvariant,
+    )
+    assert.deepEqual(found.flatMap(v => / (\w+) credits a delete /.exec(v)?.[1] ?? []).sort(), [
+      'evaluateSameTenantRefusedThenDone',
+      'evaluateStepUpFactorBypass',
+      'judgeTwinDelete',
+    ])
   })
 })
