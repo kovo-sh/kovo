@@ -14,6 +14,9 @@
  * (`RunAuthority`). The capsule is read, never marked.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { bracketMutationsOf } from '../../runtime/lab/lab-db-mutation-delta.ts'
+import { indexSnapshot, type IndexedSnapshot } from '../../kernel/causal/db-row-ownership.ts'
+import { frameStable, frontierRowStable } from '../../kernel/causal/frame-stable.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
@@ -60,6 +63,9 @@ export const RUN_CAPSULE_UNREADABLE = 'run_capsule_unreadable'
 /** The host's own code: a sealed exchange of the capsule is an effective grant the probe may have run under. */
 export const SEALED_GRANT_BEFORE_PROBE = 'sealed_grant_before_probe'
 
+/** The kernel's code for a grant frontier that moved anywhere in a DB bracket, the probe's own window included. */
+const GRANT_FRONTIER_MOVED = 'db_row_diff_grant_frontier_moved'
+
 const POLLUTION_CODES: Readonly<Record<string, PollutionScope>> = {
   intervening_share_or_grant: 'principal_authority',
   intervening_share_grant: 'principal_authority',
@@ -69,7 +75,7 @@ const POLLUTION_CODES: Readonly<Record<string, PollutionScope>> = {
   causal_intervening_grant: 'principal_authority',
   causal_prior_grant_unproven: 'principal_authority',
   prior_run_grant_veto: 'principal_authority',
-  db_row_diff_grant_frontier_moved: 'principal_authority',
+  [GRANT_FRONTIER_MOVED]: 'principal_authority',
   [PERSONA_AUTHORITY_CHANGED]: 'principal_authority',
   [RUN_CAPSULE_UNREADABLE]: 'principal_authority',
   [SEALED_GRANT_BEFORE_PROBE]: 'principal_authority',
@@ -275,12 +281,53 @@ export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =
 
 const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
 
+/** Two reads hold the same bracket rows, each in presence, owner custody and every cell. */
+const sameBracketRows = (a: IndexedSnapshot, b: IndexedSnapshot): boolean =>
+  a.rows.size === b.rows.size &&
+  [...a.rows].every(([key, row]) => {
+    const other = b.rows.get(key)
+    return other !== undefined && frontierRowStable(row, other)
+  })
+
+/** Nothing the host read moved between two reads: one ownership plane, one grant frontier, the same bracket rows. */
+const unmovedBetween = (a: IndexedSnapshot, b: IndexedSnapshot): boolean =>
+  frameStable([a, b]).kind === 'stable' && sameBracketRows(a, b)
+
+/**
+ * The frontier drift of the capsule's DB bracket is the probe's own side effect (its write set an audit FK or appended an
+ * audit row): the four whole, ordered reads of one catalog show nothing moved before the probe (`s0 -> s1`) or after it
+ * (`s2 -> s3`), and a bracket row changed across it. Any other bracket, or none, keeps the pollution (fail closed).
+ */
+function isProbeOwnFrontierDrift({ causal }: KernelInputSnapshotV1): boolean {
+  const bracket = causal !== undefined && 'dbRowDiff' in causal ? causal.dbRowDiff : undefined
+  if (bracket?.kind !== 'db_row_diff') return false
+  const facts = [bracket.s0PreControl, bracket.s1PreProbe, bracket.s2PostProbe, bracket.s3Persist]
+  // The host verified each signature under its own key on capture; a persisted read is checked for shape and digest.
+  const reads = facts.flatMap(fact => {
+    const read = indexSnapshot(fact, null)
+    return typeof read === 'string' ? [] : [read]
+  })
+  const [s0, s1, s2, s3] = reads
+  if (s0 === undefined || s1 === undefined || s2 === undefined || s3 === undefined) return false
+  const ordered = facts.every((fact, i) => {
+    const next = facts[i + 1]
+    return next === undefined || fact.span.endOrder < next.span.startOrder
+  })
+  if (!ordered || facts.some(f => f.catalogDigest !== s0.fact.catalogDigest)) return false
+  if (!unmovedBetween(s0, s1) || !unmovedBetween(s2, s3)) return false
+  const [before, after] = [s1.fact.capture, s2.fact.capture]
+  if (before.kind !== 'complete' || after.kind !== 'complete') return false
+  return bracketMutationsOf(before, after).length > 0
+}
+
 /** The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. */
 function capsulePollutionOf(
   snapshot: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
-  const [code] = pollutionCodesOf(snapshot)
+  const codes = pollutionCodesOf(snapshot)
+  const probeOwnDrift = codes.includes(GRANT_FRONTIER_MOVED) && isProbeOwnFrontierDrift(snapshot)
+  const [code] = probeOwnDrift ? codes.filter(c => c !== GRANT_FRONTIER_MOVED) : codes
   const cited =
     code === undefined
       ? []
