@@ -13,7 +13,11 @@ import {
   stepBodyAmbiguous,
 } from '../../proof-kernel/publicness.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
-import { type ObjectIdReaders, probeCreatedTarget } from './created-object-provenance.ts'
+import {
+  embeddedDeniedPeerSecret,
+  type EmbeddedSecretReaders,
+  probeCreatedTarget,
+} from './created-object-provenance.ts'
 import { writeRecordOwnership } from './write-record-ownership.ts'
 import {
   ambiguousReadingSteps,
@@ -64,6 +68,7 @@ import {
   isObjectScopedRequest,
   hasOracle,
   findVictimDisclosedFingerprints,
+  isEligibleSecretFingerprint,
   credentialPatternEvidence,
   hasForeignTenantOrOwnerDisclosure,
   SAME_TENANT_SECRET_FIELD_RE,
@@ -89,10 +94,12 @@ import {
   assessInjectionImpact,
 } from './oracle-invariants-7.ts'
 
-const OBJECT_ID_READERS: ObjectIdReaders = Object.freeze({
+const OBJECT_ID_READERS: EmbeddedSecretReaders = Object.freeze({
   idsOf: resourceIdsInJson,
   rootId: rootOwnId,
   objectScoped: isObjectScopedRequest,
+  secretField: (leaf: string) => SAME_TENANT_SECRET_FIELD_RE.test(leaf),
+  eligibleFingerprint: isEligibleSecretFingerprint,
 })
 
 export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAssessment {
@@ -628,9 +635,21 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     victimSecretFingerprints: input.victimSecretFingerprints,
     crossTenantOnly: false,
   })
+  // recall-38f9679a0c: the probe's own object embeds a peer's secret from a source the probe's principal was refused.
+  const embedsDeniedSecret = embeddedDeniedPeerSecret(
+    probe,
+    windowSteps,
+    allSteps,
+    hostOrder,
+    OBJECT_ID_READERS,
+  )
   // The matched victim-held value is the proof here, so a denied sibling object behind the route suffices.
   const hasSecretBoundary =
-    crossTenant || roleDifferential || boundaryControlDenied || deniedBefore('served_sibling')
+    crossTenant ||
+    roleDifferential ||
+    boundaryControlDenied ||
+    embedsDeniedSecret ||
+    deniedBefore('served_sibling')
   if (disclosedVictimSecrets.length > 0 && hasSecretBoundary) {
     return {
       required: true,
@@ -640,7 +659,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     }
   }
   // Its creator reading a private or credential field of an object it created in this run is served its own data.
-  if (!roleDifferential && !crossTenant && createdInRun(probe))
+  if (!roleDifferential && !crossTenant && !embedsDeniedSecret && createdInRun(probe))
     return no(
       'Read claim dismissed: the probe actor created this object in the same run, so it was served its own record.',
     )
@@ -705,7 +724,8 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   const disclosure = assessReadDisclosure({
     steps,
     probe,
-    allowSameTenantOrgFields: roleDifferential || crossTenant || boundaryControlDenied,
+    allowSameTenantOrgFields:
+      roleDifferential || crossTenant || boundaryControlDenied || embedsDeniedSecret,
     canaryMarkers: input.canaryMarkers,
   })
   base.disclosureFields = disclosure.fields
