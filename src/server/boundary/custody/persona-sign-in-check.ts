@@ -44,7 +44,7 @@ export function recordedLoginUrl(
   storage: Store,
   projectId: string,
   own: string | undefined,
-  origin: string,
+  origin: CanonicalOrigin,
 ): string | undefined {
   if (own) return own
   const recorded = new Set<string>()

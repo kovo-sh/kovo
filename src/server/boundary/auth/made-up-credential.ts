@@ -16,46 +16,58 @@ const UNGUESSABLE_CHARS = 16
 
 const DIGITS = '0123456789'
 const LOWER = 'abcdefghijklmnopqrstuvwxyz'
-const HEX = `${DIGITS}abcdef`
+const UPPER = LOWER.toUpperCase()
+const HEX = [`${DIGITS}abcdef`, `${DIGITS}ABCDEF`]
 
 const pick = (alphabet: string): string => alphabet[randomInt(alphabet.length)]!
+const within = (alphabet: string, text: Iterable<string>): boolean =>
+  [...text].every(char => alphabet.includes(char))
+
+export const hasDigit = (text: string): boolean => [...text].some(char => DIGITS.includes(char))
 
 // @syntactic-regex: rfc RFC 9562 §4 UUID text form, versions 1 to 8
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 /** The words before the secret (`sk_live_`): as many as leave an unguessable rest, and the first one in any case. */
 function prefixOf(value: string): string {
-  const words = value.match(/[A-Za-z]+[_-]/gy) ?? []
-  while (words.length > 1 && value.length - words.join('').length < UNGUESSABLE_CHARS) words.pop()
-  return words.join('')
+  let prefix = ''
+  for (let at = 0; at < value.length; at += 1) {
+    if (value[at] !== '_' && value[at] !== '-') continue
+    const word = value.slice(prefix.length, at)
+    if (word === '' || !within(LOWER + UPPER, word)) break
+    if (prefix !== '' && value.length - (at + 1) < UNGUESSABLE_CHARS) break
+    prefix = value.slice(0, at + 1)
+  }
+  return prefix
 }
 
-/** A random character of the same class; `hex` keeps a hexadecimal value one. */
-function like(char: string, hex: boolean): string {
-  const lower = hex ? pick(HEX) : /[0-9]/.test(char) ? pick(DIGITS) : pick(LOWER)
-  return /[A-Z]/.test(char) ? lower.toUpperCase() : lower
-}
+/** The characters a letter or digit may be replaced with; null for a separator or an escape, which stays. */
+const classOf = (part: string): string | null =>
+  [DIGITS, LOWER, UPPER].find(alphabet => part.length === 1 && alphabet.includes(part)) ?? null
 
-/** Every letter and digit random, separators and percent-escapes in place. */
+// @syntactic-regex: rfc RFC 3986 §2.1 pct-encoded, or any other single character
+const ESCAPE_OR_CHAR_RE = /%[0-9A-Fa-f]{2}|[\s\S]/g
+
+/** Every letter and digit random, separators and percent-escapes in place (a changed escape would no longer decode). */
 function madeUpText(value: string): string {
   const prefix = prefixOf(value)
-  // An escape is one part: a changed one would no longer decode.
-  const parts = value.slice(prefix.length).match(/%[0-9A-Fa-f]{2}|[\s\S]/g) ?? []
-  const isRandom = (part: string) => /^[A-Za-z0-9]$/.test(part)
-  const own = parts.filter(isRandom)
+  const parts = value.slice(prefix.length).match(ESCAPE_OR_CHAR_RE) ?? []
+  const own = parts.filter(part => classOf(part) !== null)
   // A short word such as `ada` is no hexadecimal token.
-  const hex =
-    own.length >= UNGUESSABLE_CHARS && /^(?=.*[0-9])(?:[0-9a-f]+|[0-9A-F]+)$/.test(own.join(''))
-  const made = parts.map(part => (isRandom(part) ? like(part, hex) : part))
-  const last = parts.findLastIndex(isRandom)
+  const isHex = own.length >= UNGUESSABLE_CHARS && hasDigit(own.join(''))
+  const hex = isHex
+    ? HEX.find(alphabet => !within(DIGITS, own) && within(alphabet, own))
+    : undefined
+  const like = (part: string): string => {
+    const alphabet = classOf(part)
+    return alphabet === null ? part : pick(hex ?? alphabet)
+  }
+  const made = parts.map(like)
+  const last = parts.findLastIndex(part => classOf(part) !== null)
   const missing = Math.max(0, UNGUESSABLE_CHARS - own.length)
-  const longer = Array.from({ length: missing }, () => like(parts[last] ?? 'a', hex))
-  made.splice(last + 1, 0, ...longer)
+  made.splice(last + 1, 0, ...Array.from({ length: missing }, () => like(parts[last] ?? 'a')))
   return prefix + made.join('')
 }
-
-/** RFC 7519 §4.1 claims that say when and where a token holds, never whose it is. */
-const IMPERSONAL_CLAIMS: ReadonlySet<string> = new Set(['iss', 'aud', 'exp', 'nbf', 'iat'])
 
 function madeUpClaim(claim: unknown): unknown {
   if (typeof claim === 'string') return madeUpText(claim)
@@ -66,18 +78,19 @@ function madeUpClaim(claim: unknown): unknown {
   return Object.fromEntries(Object.entries(claim).map(([name, of]) => [name, madeUpClaim(of)]))
 }
 
-/** The same (public) header, dates, issuer and audience for a made-up person; an unsigned token stays unsigned. */
+/**
+ * The same (public) header for a made-up person; an unsigned token stays unsigned. The RFC 7519 §4.1 claims that say when
+ * and where a token holds, never whose it is, stay as they are.
+ */
 function madeUpJwt(token: string): string {
   const [header = '', , signature = ''] = token.split('.')
-  const claims = Object.entries(decodeJwtClaims(token) ?? {}).map(([name, claim]) => [
-    name,
-    IMPERSONAL_CLAIMS.has(name) ? claim : madeUpClaim(claim),
-  ])
+  const { iss, aud, exp, nbf, iat, ...personal } = decodeJwtClaims(token) ?? {}
+  const made = Object.entries(personal).map(([name, claim]) => [name, madeUpClaim(claim)])
   // A token that names nobody still gets an id of its own: unsigned, it would else be the real one.
-  const named = { jti: randomUUID(), ...Object.fromEntries(claims) }
+  const claims = { iss, aud, exp, nbf, iat, jti: randomUUID(), ...Object.fromEntries(made) }
   const length = signature === '' ? 0 : Math.max(UNGUESSABLE_CHARS, signature.length)
   const signed = randomBytes(length).toString('base64url').slice(0, length)
-  return `${header}.${Buffer.from(JSON.stringify(named)).toString('base64url')}.${signed}`
+  return `${header}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.${signed}`
 }
 
 /** A made-up value of the form of `value`: one token, key or cookie value. */
@@ -95,9 +108,10 @@ export function madeUpHeaderLike(value: string): string {
   const kept = text.slice(0, text.length - rest.length)
   const credentials = parseAuthCredentials(text)
   if (credentials !== null && 'params' in credentials) {
-    const params = credentials.params.map(({ name, value: own }) => {
-      return `${name}="${madeUpText(own).replace(/["\\]/g, '\\$&')}"`
-    })
+    // JSON escapes `"` and `\\` as an RFC 9110 §5.6.4 quoted-string does.
+    const params = credentials.params.map(
+      ({ name, value: own }) => `${name}=${JSON.stringify(madeUpText(own))}`,
+    )
     return kept + params.join(', ')
   }
   const pair = credentials?.scheme === 'basic' ? Buffer.from(rest, 'base64').toString() : ''

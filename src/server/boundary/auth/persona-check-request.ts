@@ -3,6 +3,7 @@
  * out Kovo sends the identical method, body and headers, so the two answers differ by the session alone.
  */
 import { createHash } from 'node:crypto'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { CapturedResponseBody } from '../transport/broker-response-custody.ts'
@@ -22,7 +23,10 @@ export function namedCheckRequest(input: {
 }
 
 /** Where a redirect of `origin` leads on `origin` itself; null when it leaves it. */
-export function resolveSameOriginRedirectPath(origin: string, location: string): string | null {
+export function resolveSameOriginRedirectPath(
+  origin: CanonicalOrigin,
+  location: string,
+): string | null {
   try {
     const resolved = new URL(location, origin)
     if (resolved.origin !== origin) return null

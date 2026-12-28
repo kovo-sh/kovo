@@ -8,7 +8,7 @@ import type { NamedSecret } from '../../redact.ts'
 import { buildPersonaHeader, buildPersonaSecretNeedles } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { custodyHeaderMap } from '../custody/vault-bundle.ts'
-import { madeUpHeaderLike, madeUpLike } from './made-up-credential.ts'
+import { hasDigit, madeUpHeaderLike, madeUpLike } from './made-up-credential.ts'
 import { bearerCredentialShape } from './persona-token-discovery.ts'
 
 export interface MadeUpAccount {
@@ -18,7 +18,7 @@ export interface MadeUpAccount {
 }
 
 /** A cookie value that is a word (`de`, `dark`): beside a cookie that may be a session it is a preference. */
-const isWord = (value: string): boolean => value.length < 16 && !/[0-9]/.test(value)
+const isWord = (value: string): boolean => value.length < 16 && !hasDigit(value)
 
 /** The same cookies with made-up values; a word stays when another cookie can be the session. */
 function madeUpCookies(header: string): string {
