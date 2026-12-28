@@ -14,6 +14,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import type { RequestObject } from './denial-object-binding.ts'
 import { readOwnExactId } from './exact-id.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
+import { isOwnerRefusedRead } from './owner-refused-read.ts'
 import {
   foldedName,
   referentOf,
@@ -37,13 +38,15 @@ import {
 /**
  * Whether the actor owned the record a write changed, before the write:
  *   - `is_owner`: the record named the actor and no other recorded persona, and it is certain that it named an account;
- *   - `is_owner_moving_record`: the same, but the write sets one of the record's references to another value;
+ *   - `is_owner_refused_read`: the same, yet the application refused the actor a read of it (`owner-refused-read.ts`);
+ *   - `is_owner_moving_record`: the record named the actor alone, but the write sets one of the record's references to another value;
  *   - `may_be_owner`: a reference equals the actor's own id, but may be the id of another kind of record;
  *   - `is_not_owner`: another recorded persona is certainly the owner, and no reference states an id of the actor;
  *   - `unstated`: nothing recorded settles it.
  */
 export type ActorOwnerRelation =
   | 'is_owner'
+  | 'is_owner_refused_read'
   | 'is_owner_moving_record'
   | 'may_be_owner'
   | 'is_not_owner'
@@ -122,7 +125,8 @@ export function actorOwnerRelationOf(
   }
   if (named.has(probe.actorPersona)) {
     if (!isCertainOwner(probe.actorPersona)) return 'may_be_owner'
-    return movesRecord(probe, references, objectIds) ? 'is_owner_moving_record' : 'is_owner'
+    if (movesRecord(probe, references, objectIds)) return 'is_owner_moving_record'
+    return isOwnerRefusedRead(snapshot, probe, probed, stated) ? 'is_owner_refused_read' : 'is_owner'
   }
   return [...named].some(isCertainOwner) ? 'is_not_owner' : 'unstated'
 }
