@@ -17,7 +17,7 @@ import {
   kovosRuntimeDirs, kovosUnitFolders, removeRuntimeFolders, removeUnitFolders, restartEngine, startEngine, waitForEngine,
 } from './linux-engine.mjs'
 import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
-import { keptDataFolders, keptDataResult, refusesData, setDataAside } from './linux-engine-data.mjs'
+import { keptDataResult, leftDataResult, refusesData, setDataAside, sideDataFolders } from './linux-engine-data.mjs'
 import {
   exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
 } from './linux-host.mjs'
@@ -280,6 +280,25 @@ async function oneStart(ctx, work) {
 }
 
 /**
+ * {@link oneStart} for an install. When the engine was there before the wait and is not any more, another command removed it (an
+ * uninstall, which goes on to delete Kovo's folder) or set its damaged data aside: nothing is installed until the user asks again.
+ * @template R @param {RuntimeCtx} ctx @param {() => Promise<R>} work
+ */
+async function oneInstall(ctx, work) {
+  const { manifest } = linuxPaths(ctx.homedir)
+  const before = await exists(ctx, manifest)
+  return oneStart(ctx, async () => {
+    if (!before || (await exists(ctx, manifest))) return work()
+    return {
+      kind: /** @type {const} */ ('blocked'),
+      reason: "Kovo's Docker is no longer installed: another command uninstalled it, or set its damaged data aside, while this one " +
+        'waited. Nothing was installed.',
+      remediation: [{ title: 'Install it again, unless Kovo was uninstalled on purpose', command: RESUME_COMMAND }],
+    }
+  })
+}
+
+/**
  * Make the selected engine answer without installing anything: a stopped Kovo rootless dockerd (e.g. after a reboot
  * on a host that denies lingering) is started on demand, idempotently (a live Kovo dockerd from the pidfile is only
  * waited for). Every stack command resolves its runtime through this, so any `kovo` command brings the engine back. A
@@ -481,7 +500,7 @@ function blocked(reason, title) {
  * @returns {Promise<InstallResult>}
  */
 async function installWith(ctx, pinTable) {
-  const prepared = await oneStart(ctx, () => prepareEngine(ctx, pinTable))
+  const prepared = await oneInstall(ctx, () => prepareEngine(ctx, pinTable))
   const result = prepared.kind === 'ready' ? await withLimits(ctx, prepared, pinTable) : prepared
   if (result.kind !== 'ready') return result
   await dropOfferedScript(ctx)
@@ -512,7 +531,7 @@ async function withLimits(ctx, engine, pinTable) {
     case 'restart': {
       const stop = await mayStopForLimits(ctx, engine, gap.names)
       if (stop.kind !== 'may_stop') return askEngineRestart(ctx, stop, gap.names)
-      const again = await oneStart(ctx, async () => {
+      const again = await oneInstall(ctx, async () => {
         if (!(await stopOwnEngine(ctx, stop.own))) return null
         ctx.log(`linux runtime: starting the engine again so that it can limit containers (${gap.names})`)
         return prepareEngine(ctx, pinTable)
@@ -627,7 +646,8 @@ async function engineDidNotStart(ctx, ident, mode) {
     await endEngine(ctx, [])
     const aside = await setDataAside(ctx)
     if (aside.kind === 'kept') return keptDataResult(ctx, aside.path, tail)
-    ctx.log(`linux runtime: engine data left in place: ${aside.reason}`)
+    ctx.log(`linux runtime: engine data left in ${p.dataRoot}: ${aside.reason}`)
+    return leftDataResult(ctx, aside, tail)
   }
   const kvm = await kvmGroupRoute(ctx, ident.user)
   await recordKvmGroupAsk(ctx, ident.user)
@@ -701,7 +721,7 @@ export async function retireEngine(ctx) {
 async function removeEngineData(ctx) {
   const p = linuxPaths(ctx.homedir)
   const now = Date.now()
-  for (const [i, path] of [p.dataRoot, ...(await keptDataFolders(ctx))].entries()) {
+  for (const [i, path] of [p.dataRoot, ...(await sideDataFolders(ctx))].entries()) {
     if (!(await exists(ctx, path))) continue
     await ctx.fs.mkdir(p.removedData, { recursive: true, mode: 0o700 })
     await ctx.fs.rename(path, join(p.removedData, `${now}-${i}`))
@@ -745,11 +765,16 @@ export async function cleanup(ctx, { purge }) {
   const p = linuxPaths(ctx.homedir)
   const removed = []
   try {
-    // Not while another command starts the engine on this data.
+    // Until the programs and the install record are gone too: a command that waited must not start an engine from them.
     const endTurn = await engineTurn(ctx)
     try {
       await endEngine(ctx, removed)
       await removeEngineData(ctx)
+      if (await exists(ctx, p.root)) {
+        await ctx.fs.rm(p.root, { recursive: true, force: true })
+        removed.push(p.root)
+      }
+      removed.push(...(await endLinger(ctx)))
     } finally {
       endTurn()
     }
@@ -760,11 +785,6 @@ export async function cleanup(ctx, { purge }) {
       remediation: [{ title: 'Retry the uninstall', command: purge ? 'kovo uninstall --purge --json' : 'kovo uninstall --json' }],
     }
   }
-  if (await exists(ctx, p.root)) {
-    await ctx.fs.rm(p.root, { recursive: true, force: true })
-    removed.push(p.root)
-  }
-  removed.push(...(await endLinger(ctx)))
   const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none', packages: [] }
   const kvmGroup = purge ? await kvmGroupChange(ctx) : { kind: /** @type {const} */ ('none') }
   // Without purge a later purge still has to name what the admin changed.

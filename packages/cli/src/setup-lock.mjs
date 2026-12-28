@@ -130,9 +130,11 @@ function mtimeOrNull(path) {
   }
 }
 
-/** The live setup run, or null when no other process holds the lock. @returns {LockRecord | null} */
-export function activeSetupRun(home, pid = process.pid) {
-  const path = lockPath(home)
+/**
+ * The live process that holds the lock file `path`, or null when none does. It takes and changes nothing.
+ * @param {string} path @param {number} pid the caller @param {OwnLock} own @returns {LockRecord | null}
+ */
+export function lockHolder(path, pid, own) {
   let text
   try {
     text = readPrivateFile(path)
@@ -140,8 +142,11 @@ export function activeSetupRun(home, pid = process.pid) {
     if (error?.code === 'ENOENT') return null
     throw error
   }
-  return liveHolder(text, () => mtimeOrNull(path), pid, 'stale')
+  return liveHolder(text, () => mtimeOrNull(path), pid, own)
 }
+
+/** The live setup run, or null when no other process holds the lock. @returns {LockRecord | null} */
+export const activeSetupRun = (home, pid = process.pid) => lockHolder(lockPath(home), pid, 'stale')
 
 /**
  * Remove the stale file `path` (inode `ino`) under its takeover guard, linked from `tmp` (the caller's whole record).
