@@ -33,11 +33,6 @@ import {
   manifestToWire,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
-import {
-  deliverableLeavesHost,
-  pinnedCheckerBase,
-  runPinnedDeliverableCheck,
-} from './host-deliverable-gate.mts'
 import type { JobDoneHeavyRunner } from './job-done-offload.mts'
 import type { RunResult } from './post-job-remote-offload.mts'
 import { integrationBranch, type ImplementBranchJob } from './empty-implement-branch.mts'
@@ -423,14 +418,16 @@ async function deliverableHolds(
   let run: RunResult | WorktreeAddFailure
   // Whether the checker that ran marks an exit command that never ran to its own exit (EXIT_COMMAND_NOT_RULED).
   let marksUnruled = true
-  if (deliverableLeavesHost(manifest, deps.env)) {
-    const base = pinnedCheckerBase(deps.repoRoot, sha, deps.git)
+  // Loaded here, never at the top: its placement graph (run-batch.mjs, top-level await) imports this module back.
+  const hostGate = await import('./host-deliverable-gate.mts')
+  if (hostGate.deliverableLeavesHost(manifest, deps.env)) {
+    const base = hostGate.pinnedCheckerBase(deps.repoRoot, sha, deps.git)
     if (!base)
       return { kind: 'fails', why: `no merge-base of main and ${sha}: no base checker to pin` }
     // The node runs the checker of `base`; one older than the marker reports a killed test like a failed one.
     const marker = ['grep', '-q', '-F', '-e', EXIT_COMMAND_NOT_RULED, base, '--', CHECKER_RULES]
     marksUnruled = deps.git(deps.repoRoot, marker).code === 0
-    run = runPinnedDeliverableCheck({ sha, base, stream: job.branch, manifest }, deps)
+    run = hostGate.runPinnedDeliverableCheck({ sha, base, stream: job.branch, manifest }, deps)
   } else run = checkHere(manifest, sha, deps)
   if ('failed' in run)
     return {
@@ -449,7 +446,10 @@ async function deliverableHolds(
   if (run.status !== 1 || !ruled) return failure
   return marksUnruled
     ? { ...failure, checked: true }
-    : { ...failure, why: `${failure.why} (its checker predates ${EXIT_COMMAND_NOT_RULED}: no proof of red)` }
+    : {
+        ...failure,
+        why: `${failure.why} (its checker predates ${EXIT_COMMAND_NOT_RULED}: no proof of red)`,
+      }
 }
 
 /**
