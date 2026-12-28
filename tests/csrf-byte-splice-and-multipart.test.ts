@@ -202,6 +202,22 @@ describe('lossless multipart over a real loopback', () => {
     assert.equal(recorded, unbound.body.toString('utf8'))
   })
 
+  test('a filename holding a double quote reaches the origin as %22 and is recorded as sent', async t => {
+    const { send } = await loopback(t)
+    const part = { name: 'f', filename: 'canary"quote.txt', contentType: 'text/plain' }
+    const got = await send({ multipartParts: [{ ...part, content: 'hello' }] }, null, false)
+    const env = decodeMultipartEnvelope(got.contentType, got.body.toString('utf8'))
+    assert.deepEqual(
+      env?.parts.map(p => [p.name, p.filename, p.rawBody]),
+      [['f', 'canary%22quote.txt', 'hello']],
+    )
+    const recorded = recordedRequestBody(
+      { multipartParts: [{ ...part, value: 'hello' }] },
+      { 'content-type': got.contentType },
+    )
+    assert.equal(recorded, got.body.toString('utf8'))
+  })
+
   test('an upload past the registered budget is refused before the wire', async t => {
     const { send, received } = await loopback(t)
     const big = {
