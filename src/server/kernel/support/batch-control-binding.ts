@@ -21,6 +21,7 @@ import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import type { BindingStep } from './impact-target.ts'
 import { readBodyJson, stableCanonicalJson } from './json-leaves.ts'
 import { sameRecordOperation } from './observed-operation.ts'
+import { textCarriesPercentDecoded } from './percent-decode-run.ts'
 import {
   idempotencyHeaders,
   idempotencyScalars,
@@ -327,15 +328,29 @@ function mayDeclareReplay(e: HydratableEntry): boolean {
   return said === null || said.flatMap(keysIn).some(v => v !== 'false')
 }
 
-/** Every header, query and body value the request of `e` sends, whatever its name; `null`: a plane is unread or its walk was cut. */
+/**
+ * Every text the request of `e` sends, folded as {@link keysIn} folds a key: its target and each
+ * header, query and body name and value. `null`: a plane is unread or its walk was cut.
+ */
 function sentTexts(e: HydratableEntry, t: SealedTranscriptReader): readonly string[] | null {
-  const query = queryValues(e.step.pathAndQuery ?? e.step.route ?? ''),
-    body = sentBodyOf(e, t),
-    texts = Object.values(e.step.requestHeaders ?? {}).map(String)
+  const target = e.step.pathAndQuery ?? e.step.route ?? '',
+    query = queryValues(target),
+    body = sentBodyOf(e, t)
   if (query === null || body.kind === 'unread') return null
-  const leaves = leafVisitor(value => void texts.push(String(value)))
+  const texts = [
+    target,
+    ...Object.entries(e.step.requestHeaders ?? {})
+      .flat()
+      .map(String),
+  ]
+  const leaves = leafVisitor(value => void texts.push(String(value)), {
+    onEntry: name => {
+      texts.push(name)
+      return 'descend'
+    },
+  })
   if (walkJsonBounded(body.value, leaves).kind !== 'complete') return null
-  return [...texts, ...[...query.values()].flat()]
+  return [...texts, ...[...query].flat(2)].map(text => text.replaceAll('"', '').toLowerCase())
 }
 
 /** Every key the answer of `e` names, in a header or a JSON member; `null`: unrecorded headers or an unread body may. */
@@ -350,7 +365,7 @@ function answeredKeys(e: HydratableEntry): readonly string[] | null {
 /**
  * kernel-r305-qa-recall-337b09-4194cb44cd5c-p0-9c043c5bfb: whether `e` may have bound a key of `own`. A server may take
  * the key under an alias no name tells, so `e` also binds a key its answer names, and the arm's own header key `sent`
- * wherever its request holds it. The other keys of `own` may be mere flags (`idempotent: true`), so they count by name.
+ * wherever its request holds it, also inside a longer text (a path segment, a cookie pair, `token k`). The other keys of `own` may be mere flags (`idempotent: true`), so they count by name.
  */
 function mayHaveBound(
   e: HydratableEntry,
@@ -360,9 +375,10 @@ function mayHaveBound(
 ): boolean {
   const [used, answered, texts] = [keysOf(e, t), answeredKeys(e), sentTexts(e, t)]
   if (used === null || answered === null || texts === null) return true
-  const header = new Set(sent === null ? [] : keysIn(sent))
+  const header = sent === null ? [] : keysIn(sent)
   return (
-    [...used, ...answered].some(k => own.has(k)) || texts.flatMap(keysIn).some(k => header.has(k))
+    [...used, ...answered].some(k => own.has(k)) ||
+    header.some(k => texts.some(text => textCarriesPercentDecoded(text, k) !== false))
   )
 }
 
