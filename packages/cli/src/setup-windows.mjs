@@ -16,6 +16,10 @@ import { CliError } from './util.mjs'
 
 const SAVE_WORK = 'Save your work in other apps first'
 
+/** The restart question an agent relays, from `kovo setup --json` and `kovo status --json` alike. */
+export const RESTART_QUESTION = `Windows needs to restart to finish Kovo. ${SAVE_WORK}: Restart now restarts Windows at once. ` +
+  'Choose Restart now or Later.'
+
 export const restartChoices = [
   { text: 'Restart now', command: 'kovo setup --restart-now' },
   { text: 'Restart later', command: 'kovo setup --restart-later' },
@@ -269,8 +273,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   const restart =
     choice === 'later'
       ? 'Restart Windows when you are ready. Kovo setup opens again when you sign in and shows a notification when Kovo is ready.'
-      : `Windows needs to restart to finish Kovo. ${SAVE_WORK}: Restart now restarts Windows at once. ` +
-        'Choose Restart now or Later.'
+      : RESTART_QUESTION
   return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state), ...data }, restartChoices, warnings)
 }
 

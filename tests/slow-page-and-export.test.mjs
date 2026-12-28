@@ -253,7 +253,7 @@ describe('saving a built image', () => {
     const until = MULTI_STAGE.slice(0, MULTI_STAGE.indexOf('#14 DONE'))
     assert.match(
       await quietAfter(until),
-      /build step: builder 3\/3; last output: built; no new build output for 5 min: if it stays here, run `kovo lab down --json`, then boot again/,
+      /build step: builder 3\/3; last output: built; no new build output for 5 min: installs can print nothing for several minutes, so waiting is right; only as a last resort, run `kovo lab down --json`, then boot again/,
     )
   })
 })

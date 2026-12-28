@@ -333,7 +333,8 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
           ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, verify: str, 'verify-body': str,
           'verify-read-only': bool, fresh: bool, json: bool,
         },
-        run: cmdPersonaTest, positionals: Infinity,
+        run: (ctx, flags, positionals, overrides) => cmdPersonaTest(ctx, flags, positionals, overrides.personaIo),
+        positionals: Infinity,
       },
       subscribe: {
         options: {
