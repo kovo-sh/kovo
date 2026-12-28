@@ -1,0 +1,142 @@
+/**
+ * What the engine reads off the run's one surface ledger, as plain rows: the `route-coverage.json` rows, the footer's
+ * counts, and one explore round's fold and the differentials it opened. Types only: `RunSurfaceAdapter` owns the state.
+ */
+import type {
+  ObservedMountFact,
+  SurfaceAnswer,
+  SurfaceDiscoverySource,
+  SurfaceProof,
+} from '../../core/coverage/surface-ledger-types.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { ExplorePriorRow, ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  CrossPersonaRow,
+  OpenOperationRow,
+  PartlyJudgedRow,
+  RedirectOnlyRow,
+  RefusedCollectionRow,
+  SinglePersonaRow,
+  UnprovedOperationRow,
+  UnprovedTally,
+} from './unproved-operations.ts'
+import type { SourceDirRow } from './board-frontier.ts'
+import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
+import type {
+  GetOnlyPathRow,
+  MethodSiblings,
+  UnsentAllowedRow,
+  UnsentMutatingRow,
+} from './method-sibling-frontier.ts'
+import type { RouteLedgerFactKind } from './seam-surface-anomaly.ts'
+import type { RouteUniverse } from './swarm-hop-tap.ts'
+
+/** One operation of the run's surface as `route-coverage.json` lists it: every raw fact the ledger holds on it. */
+export interface SurfaceOperationRow {
+  /** `METHOD /template[?dispatch][#protocol-op]`, parameters and ids as `:id`. */
+  readonly op: string
+  readonly origin: CanonicalOrigin
+  /** `unsent`: something named it and no request reached it yet. */
+  readonly state: 'unsent' | 'sent'
+  /** What named it (`[]`: only the wire did). */
+  readonly sources: readonly SurfaceDiscoverySource[]
+  /** Each distinct answer: who asked, whether authenticated, and the exchange that shows it. */
+  readonly authEvidence: readonly SurfaceAnswer[]
+  readonly proofs: readonly SurfaceProof[]
+  readonly liveExemplar: string | null
+}
+
+/** Every operation (first-seen order), mount sighting and raw spec / file fact: complete, unclipped, never a gate. */
+export interface SurfaceCoverage {
+  readonly operations: readonly SurfaceOperationRow[]
+  readonly mounts: readonly ObservedMountFact[]
+  /** `UnprovedOperations`, spelled as the footer spells each count. */
+  readonly unproved_source_routes: readonly UnprovedOperationRow[]
+  readonly unproved_cross_persona_2xx: readonly CrossPersonaRow[]
+  readonly unproved_single_persona_2xx: readonly SinglePersonaRow[]
+  readonly unproved_redirect_only: readonly RedirectOnlyRow[]
+  readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
+  readonly partly_judged: readonly PartlyJudgedRow[]
+  /** Every operation with a proof family still open: the `OP` rows of `kovo-board open`, claimed ones included. */
+  readonly open_operations: readonly OpenOperationRow[]
+  /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
+  readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
+  readonly get_only_paths: readonly GetOnlyPathRow[]
+  readonly unsent_allowed_methods: readonly UnsentAllowedRow[]
+  /** `RunSurfaceSnapshot.declaredSpecOps` plus the unplaced GraphQL operations, spelled as the footer spells it. */
+  readonly declared_spec_ops: number
+  /** Declared GraphQL root fields no answered request has shown a path for yet. */
+  readonly unplaced_graphql_operations: readonly DeclaredGraphqlRow[]
+  /** `RunSurfaceSnapshot.unanchoredSiblingFiles`: every path the footer's count stands for. */
+  readonly unanchored_sibling_files: readonly string[]
+  /** Directories holding a file the code graph indexed and no file a verified anchor names (`null`: no graph). */
+  readonly unvisited_graph_dirs: readonly string[] | null
+  /** Source files the code graph indexed, or has no grammar for, that no verified anchor names (`null`: no graph). */
+  readonly unvisited_graph_files: readonly string[] | null
+  /** Every indexed directory with its raw file counts: the `DIR` rows of `kovo-board open` (`null`: no graph). */
+  readonly source_dirs: readonly SourceDirRow[] | null
+}
+
+/** Raw surface counts (the footer's `unproved_*`, `siblings`, and `route_ledger` through `unvisited_graph_files`). */
+export interface RouteLedgerTally {
+  /** Operations no kernel round has judged yet, by what is known of them. */
+  readonly unproved: UnprovedTally
+  /** Distinct operations something named. */
+  readonly discovered: number
+  /** Distinct operations a request reached. */
+  readonly wireSent: number
+  /** Distinct operations something named and no request reached. */
+  readonly unsent: number
+  /** Distinct operations the wire answered `2xx` / `3xx`. */
+  readonly live: number
+  /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
+  readonly verbsSent: Readonly<Record<string, number>>
+  /** Paths `GET` was sent to and no state-changing method was. */
+  readonly getOnlyPaths: number
+  /** Paths whose server declared a method in `Allow` that no request used there. */
+  readonly unsentAllowedPaths: number
+  /** The rows behind `unsent_mutating_ops`, `get_only_paths` and `unsent_allowed_methods`. */
+  readonly siblings: MethodSiblings
+  /** Distinct operations a declared or served spec names, the unplaced GraphQL ones included. */
+  readonly declaredSpecOps: number
+  /** Files beside a route's handler file that hold no registered route. */
+  readonly unanchoredSiblingFiles: number
+  /** Unvisited over indexed code-graph directories and files (`null`: the run has no ready graph). */
+  readonly codeGraph: UnvisitedGraphTally | null
+}
+
+/** The counts behind `unvisited_graph_dirs` / `unvisited_graph_files`. */
+export interface UnvisitedGraphTally {
+  readonly unvisitedDirs: number
+  readonly indexedDirs: number
+  readonly unvisitedFiles: number
+  readonly indexedFiles: number
+}
+
+/** One cross-round differential on one exact operation; `sightings` in first-seen order. */
+export interface RouteLedgerFact {
+  readonly kind: RouteLedgerFactKind
+  /** `METHOD /template`, the template absolute off the run's target. */
+  readonly route: string
+  readonly sightings: readonly SurfaceAnswer[]
+}
+
+/** The differentials one fold newly opened (`[]`: nothing changed across rounds). */
+export interface RouteLedgerDelta {
+  readonly roundId: string
+  readonly facts: readonly RouteLedgerFact[]
+  /** What the run had drawn on the round's operations before it, from every tapped hop (floor and proofs included). */
+  readonly prior: readonly ExplorePriorRow[]
+  /** The universes the round's sends reached (`RoundHops.universes`). */
+  readonly universes: readonly RouteUniverse[]
+}
+
+/** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */
+export interface RouteLedgerFold {
+  readonly workerId: string
+  readonly roundId: string
+  readonly exchanges: readonly ExploreScriptExchange[]
+  readonly personaCount: number
+  /** Host directory of the run-shared plane (`/kovo-shared`) the JSONL line lands in. */
+  readonly plane: string
+}

@@ -1,0 +1,70 @@
+/**
+ * How one operation of the run's surface is spelled: a named route or a tapped hop on its own origin, the transport and
+ * published spec row behind a key, and the live answers and path that show it. Pure: no ledger state.
+ */
+import type {
+  OperationSpelling,
+  ScopedOperationKey,
+} from '../../core/coverage/operation-identity.ts'
+import type {
+  SurfaceAnswer,
+  SurfaceOperationRecord,
+} from '../../core/coverage/surface-ledger-types.ts'
+import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  declaredMultiplexOf,
+  multiplexSuffixOf,
+} from '../../discovery/route-ir/declared-spec-routes.ts'
+import { splitOperationSuffix } from '../../protocol/operation-key.ts'
+import type { RouteHop } from './swarm-hop-tap.ts'
+
+/** One route named by its method and path template (a declared-spec row or a source-read route). */
+export interface NamedRoute {
+  readonly method: string
+  /** A rooted template, or an absolute one for an operation off the run's target. */
+  readonly pathTemplate: string
+}
+
+/** The live answers of one operation: any other cites an exchange this session cannot replay. */
+export const liveAnswersOf = (o: SurfaceOperationRecord): SurfaceAnswer[] =>
+  o.answers.filter(a => a.phase === 'live')
+
+/** `route` without its dispatch query and protocol op: the transport several operations may share. */
+export const transportOf = (key: string): string => splitOperationSuffix(key).path.split('?', 1)[0]!
+
+/** One named route on its own origin (`target` for a rooted template); its placeholders stay as spelled. */
+export function spellingOf(
+  { method, pathTemplate }: NamedRoute,
+  target: string,
+): OperationSpelling {
+  const scheme = pathTemplate.startsWith('/') ? -1 : pathTemplate.indexOf('://')
+  if (scheme < 0) return { origin: target, method, path: pathTemplate }
+  // Sliced, never parsed: a URL parse would percent-encode `{id}`.
+  const slash = pathTemplate.indexOf('/', scheme + 3)
+  return slash < 0
+    ? { origin: pathTemplate, method, path: '/' }
+    : { origin: pathTemplate.slice(0, slash), method, path: pathTemplate.slice(slash) }
+}
+
+/** A spec row's identity: the ledger key drops a query no wire request is keyed by, the row's own suffix keeps it. */
+export const publishedSpecKeyOf = (key: ScopedOperationKey, { pathTemplate }: NamedRoute): string =>
+  `${key} ${multiplexSuffixOf(declaredMultiplexOf(pathTemplate))}`
+
+/** The operation a tapped hop was stamped with, on the origin it reached. */
+export const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
+  origin: hop.origin,
+  method: hop.method,
+  path: hop.surfacePath,
+})
+
+/** The concrete path a tapped hop proves live (`null`: not a `2xx`, a lab fork's, or a host value was scrubbed out of it). */
+export function liveExemplarOf(hop: RouteHop): string | null {
+  if (hop.status < 200 || hop.status >= 300 || hop.fork.kind !== 'canonical') return null
+  return hop.wireRoute.split('/').includes(':id') ? null : hop.wireRoute
+}
+
+/** One canonical `METHOD /path` key split into the method and path that spell it. */
+export function spelledOperation(key: CanonicalOperationKey): Omit<OperationSpelling, 'origin'> {
+  const at = key.indexOf(' ')
+  return { method: key.slice(0, at), path: key.slice(at + 1) }
+}

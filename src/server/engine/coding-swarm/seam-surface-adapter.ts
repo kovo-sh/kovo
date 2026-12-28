@@ -21,61 +21,31 @@ import type {
   OperationSpelling,
   ScopedOperationKey,
 } from '../../core/coverage/operation-identity.ts'
-import {
-  classifyProveSettlement,
-  reachedNoProveRound,
-  proofSettlementStateOf,
-} from '../../core/coverage/prove-outcome-classifier.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
-import {
-  surfaceOutcomeOf,
-  type ObservedMountFact,
-  type SurfaceAnswer,
-  type SurfaceDiscoverySource,
-  type SurfaceOperationRecord,
-  type SurfaceProof,
+import type {
+  SurfaceAnswer,
+  SurfaceDiscoverySource,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type {
-  ExplorePriorRow,
-  ExploreScriptExchange,
-  ProofScriptOutcome,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
-import { sentSpellingOf, type CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import type { HostFactLog } from '../../host-fact-log.ts'
-import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
-import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { declaredTemplateOf } from '../../discovery/declared-spec-operation.ts'
-import {
-  declaredMultiplexOf,
-  multiplexSuffixOf,
-} from '../../discovery/route-ir/declared-spec-routes.ts'
-import { frontierItemsOf, type FrontierItem, type SourceDirRow } from './board-frontier.ts'
+import { frontierItemsOf, type FrontierItem } from './board-frontier.ts'
 import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
 import { DeclaredGraphqlSurface, type DeclaredGraphqlRow } from './declared-graphql-surface.ts'
-import {
-  MethodSiblingFrontier,
-  wasSent,
-  type GetOnlyPathRow,
-  type MethodSiblings,
-  type SiblingPersona,
-  type UnsentAllowedRow,
-  type UnsentMutatingRow,
-} from './method-sibling-frontier.ts'
+import { MethodSiblingFrontier, wasSent, type SiblingPersona } from './method-sibling-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
-import { attestedOperationOf, type ProveDisposition } from './prove-rejection-disposition.ts'
+import type { ProveDisposition } from './prove-rejection-disposition.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import {
   differentialsOf,
   renderSighting,
   RouteLedgerSettlement,
   type OperationDifferential,
-  type RouteLedgerFactKind,
   type WireAnomaly,
 } from './seam-surface-anomaly.ts'
 import {
@@ -84,140 +54,41 @@ import {
   type ServedSpecFold,
   type ServedSpecScan,
 } from './served-openapi-ops.ts'
-import { hopFactsOf, RoutePriorIndex, type RouteHop, type RouteUniverse } from './swarm-hop-tap.ts'
+import { hopFactsOf, RoutePriorIndex, type RouteHop } from './swarm-hop-tap.ts'
+import { surfaceCoverageOf, surfaceTallyOf } from './surface-readings.ts'
+import type {
+  RouteLedgerDelta,
+  RouteLedgerFact,
+  RouteLedgerFold,
+  RouteLedgerTally,
+  SurfaceCoverage,
+} from './surface-rows.ts'
 import {
-  unprovedOperationsOf,
-  unprovedTallyOf,
-  type CrossPersonaRow,
-  type OpenOperationRow,
-  type PartlyJudgedRow,
-  type RedirectOnlyRow,
-  type RefusedCollectionRow,
-  type SinglePersonaRow,
-  type UnprovedOperationRow,
-  type UnprovedTally,
-} from './unproved-operations.ts'
+  hopSpellingOf,
+  liveAnswersOf,
+  liveExemplarOf,
+  publishedSpecKeyOf,
+  spelledOperation,
+  spellingOf,
+  transportOf,
+  type NamedRoute,
+} from './surface-spelling.ts'
+import { unprovedOperationsOf } from './unproved-operations.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
+
+export { recordProveVerdict } from './prove-verdict-record.ts'
+export type {
+  RouteLedgerDelta,
+  RouteLedgerFact,
+  RouteLedgerFold,
+  RouteLedgerTally,
+  SurfaceCoverage,
+  SurfaceOperationRow,
+  UnvisitedGraphTally,
+} from './surface-rows.ts'
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
-
-/** One route named by its method and path template (a declared-spec row or a source-read route). */
-interface NamedRoute {
-  readonly method: string
-  /** A rooted template, or an absolute one for an operation off the run's target. */
-  readonly pathTemplate: string
-}
-
-/** One operation of the run's surface as `route-coverage.json` lists it: every raw fact the ledger holds on it. */
-export interface SurfaceOperationRow {
-  /** `METHOD /template[?dispatch][#protocol-op]`, parameters and ids as `:id`. */
-  readonly op: string
-  readonly origin: CanonicalOrigin
-  /** `unsent`: something named it and no request reached it yet. */
-  readonly state: 'unsent' | 'sent'
-  /** What named it (`[]`: only the wire did). */
-  readonly sources: readonly SurfaceDiscoverySource[]
-  /** Each distinct answer: who asked, whether authenticated, and the exchange that shows it. */
-  readonly authEvidence: readonly SurfaceAnswer[]
-  readonly proofs: readonly SurfaceProof[]
-  readonly liveExemplar: string | null
-}
-
-/** Every operation (first-seen order), mount sighting and raw spec / file fact: complete, unclipped, never a gate. */
-export interface SurfaceCoverage {
-  readonly operations: readonly SurfaceOperationRow[]
-  readonly mounts: readonly ObservedMountFact[]
-  /** `UnprovedOperations`, spelled as the footer spells each count. */
-  readonly unproved_source_routes: readonly UnprovedOperationRow[]
-  readonly unproved_cross_persona_2xx: readonly CrossPersonaRow[]
-  readonly unproved_single_persona_2xx: readonly SinglePersonaRow[]
-  readonly unproved_redirect_only: readonly RedirectOnlyRow[]
-  readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
-  readonly partly_judged: readonly PartlyJudgedRow[]
-  /** Every operation with a proof family still open: the `OP` rows of `kovo-board open`, claimed ones included. */
-  readonly open_operations: readonly OpenOperationRow[]
-  /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
-  readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
-  readonly get_only_paths: readonly GetOnlyPathRow[]
-  readonly unsent_allowed_methods: readonly UnsentAllowedRow[]
-  /** `RunSurfaceSnapshot.declaredSpecOps` plus the unplaced GraphQL operations, spelled as the footer spells it. */
-  readonly declared_spec_ops: number
-  /** Declared GraphQL root fields no answered request has shown a path for yet. */
-  readonly unplaced_graphql_operations: readonly DeclaredGraphqlRow[]
-  /** `RunSurfaceSnapshot.unanchoredSiblingFiles`: every path the footer's count stands for. */
-  readonly unanchored_sibling_files: readonly string[]
-  /** Directories holding a file the code graph indexed and no file a verified anchor names (`null`: no graph). */
-  readonly unvisited_graph_dirs: readonly string[] | null
-  /** Source files the code graph indexed, or has no grammar for, that no verified anchor names (`null`: no graph). */
-  readonly unvisited_graph_files: readonly string[] | null
-  /** Every indexed directory with its raw file counts: the `DIR` rows of `kovo-board open` (`null`: no graph). */
-  readonly source_dirs: readonly SourceDirRow[] | null
-}
-
-/** Raw surface counts (the footer's `unproved_*`, `siblings`, and `route_ledger` through `unvisited_graph_files`). */
-export interface RouteLedgerTally {
-  /** Operations no kernel round has judged yet, by what is known of them. */
-  readonly unproved: UnprovedTally
-  /** Distinct operations something named. */
-  readonly discovered: number
-  /** Distinct operations a request reached. */
-  readonly wireSent: number
-  /** Distinct operations something named and no request reached. */
-  readonly unsent: number
-  /** Distinct operations the wire answered `2xx` / `3xx`. */
-  readonly live: number
-  /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
-  readonly verbsSent: Readonly<Record<string, number>>
-  /** Paths `GET` was sent to and no state-changing method was. */
-  readonly getOnlyPaths: number
-  /** Paths whose server declared a method in `Allow` that no request used there. */
-  readonly unsentAllowedPaths: number
-  /** The rows behind `unsent_mutating_ops`, `get_only_paths` and `unsent_allowed_methods`. */
-  readonly siblings: MethodSiblings
-  /** Distinct operations a declared or served spec names, the unplaced GraphQL ones included. */
-  readonly declaredSpecOps: number
-  /** Files beside a route's handler file that hold no registered route. */
-  readonly unanchoredSiblingFiles: number
-  /** Unvisited over indexed code-graph directories and files (`null`: the run has no ready graph). */
-  readonly codeGraph: UnvisitedGraphTally | null
-}
-
-/** The counts behind `unvisited_graph_dirs` / `unvisited_graph_files`. */
-export interface UnvisitedGraphTally {
-  readonly unvisitedDirs: number
-  readonly indexedDirs: number
-  readonly unvisitedFiles: number
-  readonly indexedFiles: number
-}
-
-/** One cross-round differential on one exact operation; `sightings` in first-seen order. */
-export interface RouteLedgerFact {
-  readonly kind: RouteLedgerFactKind
-  /** `METHOD /template`, the template absolute off the run's target. */
-  readonly route: string
-  readonly sightings: readonly SurfaceAnswer[]
-}
-
-/** The differentials one fold newly opened (`[]`: nothing changed across rounds). */
-export interface RouteLedgerDelta {
-  readonly roundId: string
-  readonly facts: readonly RouteLedgerFact[]
-  /** What the run had drawn on the round's operations before it, from every tapped hop (floor and proofs included). */
-  readonly prior: readonly ExplorePriorRow[]
-  /** The universes the round's sends reached (`RoundHops.universes`). */
-  readonly universes: readonly RouteUniverse[]
-}
-
-/** One explore round to fold: its exchanges, the run's configured persona count, and the run plane host dir. */
-export interface RouteLedgerFold {
-  readonly workerId: string
-  readonly roundId: string
-  readonly exchanges: readonly ExploreScriptExchange[]
-  readonly personaCount: number
-  /** Host directory of the run-shared plane (`/kovo-shared`) the JSONL line lands in. */
-  readonly plane: string
-}
 
 export interface RunSurfaceAdapterOptions {
   readonly target: string
@@ -228,41 +99,6 @@ export interface RunSurfaceAdapterOptions {
   readonly personas: readonly SiblingPersona[]
   /** Receives each bound, unretired anomaly exactly once. */
   readonly onAnomaly: (anomaly: WireAnomaly) => void
-}
-
-/** The live answers of one operation: any other cites an exchange this session cannot replay. */
-const liveAnswersOf = (o: SurfaceOperationRecord): SurfaceAnswer[] =>
-  o.answers.filter(a => a.phase === 'live')
-
-/** `route` without its dispatch query and protocol op: the transport several operations may share. */
-const transportOf = (key: string): string => splitOperationSuffix(key).path.split('?', 1)[0]!
-
-/** One named route on its own origin (`target` for a rooted template); its placeholders stay as spelled. */
-function spellingOf({ method, pathTemplate }: NamedRoute, target: string): OperationSpelling {
-  const scheme = pathTemplate.startsWith('/') ? -1 : pathTemplate.indexOf('://')
-  if (scheme < 0) return { origin: target, method, path: pathTemplate }
-  // Sliced, never parsed: a URL parse would percent-encode `{id}`.
-  const slash = pathTemplate.indexOf('/', scheme + 3)
-  return slash < 0
-    ? { origin: pathTemplate, method, path: '/' }
-    : { origin: pathTemplate.slice(0, slash), method, path: pathTemplate.slice(slash) }
-}
-
-/** A spec row's identity: the ledger key drops a query no wire request is keyed by, the row's own suffix keeps it. */
-const publishedSpecKeyOf = (key: ScopedOperationKey, { pathTemplate }: NamedRoute): string =>
-  `${key} ${multiplexSuffixOf(declaredMultiplexOf(pathTemplate))}`
-
-/** The operation a tapped hop was stamped with, on the origin it reached. */
-const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
-  origin: hop.origin,
-  method: hop.method,
-  path: hop.surfacePath,
-})
-
-/** The concrete path a tapped hop proves live (`null`: not a `2xx`, a lab fork's, or a host value was scrubbed out of it). */
-function liveExemplarOf(hop: RouteHop): string | null {
-  if (hop.status < 200 || hop.status >= 300 || hop.fork.kind !== 'canonical') return null
-  return hop.wireRoute.split('/').includes(':id') ? null : hop.wireRoute
 }
 
 /** Run-scoped: one per run, shared by every worker. */
@@ -531,71 +367,27 @@ export class RunSurfaceAdapter {
 
   /** Raw operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
-    const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
-    const count = (is: (o: SurfaceOperationRecord) => boolean): number =>
-      operations.filter(is).length
-    const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
-    const siblings = this.siblings.read(operations, mounts)
-    return {
-      unproved: unprovedTallyOf(unprovedOperationsOf(operations, mounts)),
-      discovered: count(o => o.sources.length > 0),
-      wireSent: count(wasSent),
-      unsent: count(o => !wasSent(o)),
-      live: count(o => o.answers.some(a => a.status >= 200 && a.status < 400)),
-      verbsSent: Object.fromEntries(this.verbsSent),
-      getOnlyPaths: siblings.getOnlyPaths.length,
-      unsentAllowedPaths: siblings.unsentAllowed.length,
-      siblings,
-      declaredSpecOps: declaredSpecOps + this.graphql.unplaced().length,
-      unanchoredSiblingFiles: unanchoredSiblingFiles.length,
-      codeGraph:
-        graph === null
-          ? null
-          : {
-              unvisitedDirs: graph.dirs.length,
-              indexedDirs: graph.indexedDirs,
-              unvisitedFiles: graph.files.length,
-              indexedFiles: graph.indexedFiles,
-            },
-    }
+    const snapshot = this.ledger.snapshot()
+    return surfaceTallyOf({
+      snapshot,
+      graph: this.codeGraph.unvisited(this.ledger.anchoredFiles()),
+      siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
+      unplaced: this.graphql.unplaced(),
+      verbsSent: this.verbsSent,
+    })
   }
 
   /** Every raw operation row, mount sighting and spec / file fact in one read (the `route-coverage.json` spill). */
   coverage(): SurfaceCoverage {
-    const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
+    const snapshot = this.ledger.snapshot()
     const anchored = this.ledger.anchoredFiles()
-    const graph = this.codeGraph.unvisited(anchored)
-    const unproved = unprovedOperationsOf(operations, mounts)
-    const unplaced = this.graphql.unplaced()
-    const { unsentMutating, getOnlyPaths, unsentAllowed } = this.siblings.read(operations, mounts)
-    return {
-      operations: operations.map(o => ({
-        op: o.identity.operation.key,
-        origin: o.identity.origin,
-        state: wasSent(o) ? 'sent' : 'unsent',
-        sources: o.sources,
-        authEvidence: o.answers,
-        proofs: o.proofs,
-        liveExemplar: o.liveExemplar,
-      })),
-      mounts,
-      unproved_source_routes: unproved.sourceRoutes,
-      unproved_cross_persona_2xx: unproved.crossPersona2xx,
-      unproved_single_persona_2xx: unproved.singlePersona2xx,
-      unproved_redirect_only: unproved.redirectOnly,
-      unproved_delete_beside_collection_403: unproved.deleteBesideCollection403,
-      partly_judged: unproved.partlyJudged,
-      open_operations: unproved.open,
-      unsent_mutating_ops: unsentMutating,
-      get_only_paths: getOnlyPaths,
-      unsent_allowed_methods: unsentAllowed,
-      declared_spec_ops: declaredSpecOps + unplaced.length,
-      unplaced_graphql_operations: unplaced,
-      unanchored_sibling_files: unanchoredSiblingFiles,
-      unvisited_graph_dirs: graph?.dirs ?? null,
-      unvisited_graph_files: graph?.files ?? null,
-      source_dirs: this.codeGraph.dirRows(anchored),
-    }
+    return surfaceCoverageOf({
+      snapshot,
+      graph: this.codeGraph.unvisited(anchored),
+      siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
+      unplaced: this.graphql.unplaced(),
+      sourceDirs: this.codeGraph.dirRows(anchored),
+    })
   }
 
   /** The run's open work, one typed row each (`kovo-board open`). */
@@ -776,49 +568,4 @@ export class RunSurfaceAdapter {
     const { method, path } = spelledOperation(operation.key)
     return `${method} ${origin}${path}`
   }
-}
-
-/** One canonical `METHOD /path` key split into the method and path that spell it. */
-function spelledOperation(key: CanonicalOperationKey): Omit<OperationSpelling, 'origin'> {
-  const at = key.indexOf(' ')
-  return { method: key.slice(0, at), path: key.slice(at + 1) }
-}
-
-/**
- * Record one final prove verdict on the operation its decisive exchange attests, as the persona that sent it. A verdict no
- * kernel round produced (dry run, preflight refusal, origin outage) is counted apart, never an attempt; one attesting no
- * method-exact operation is counted and never keyed by the model's `--op`.
- */
-export function recordProveVerdict(
-  {
-    ledger,
-    factLog,
-    bump,
-  }: {
-    readonly ledger: RunSurfaceLedger
-    readonly factLog: Pick<HostFactLog, 'getExchange'>
-    readonly bump: (name: string) => void
-  },
-  outcome: ProofScriptOutcome,
-  probeExchangeId: string | null,
-): void {
-  if (reachedNoProveRound(outcome)) return bump('surface.prove_outcomes_no_round')
-  const fact = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)
-  const operation = attestedOperationOf(outcome)
-  if (fact === undefined || operation === null) return bump('surface.prove_outcomes_unkeyed')
-  const verdict = proofSettlementStateOf(outcome)
-  const recorded = ledger.recordProve({
-    ...sentSpellingOf(operation, fact.pathAndQuery),
-    origin: fact.origin,
-    oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
-    persona: fact.actor ?? ANONYMOUS_PERSONA,
-    attestedOwners: outcome.attestedOwners ?? [],
-    verdict,
-    reasonCode: classifyProveSettlement(outcome).reasonCode,
-  })
-  bump(
-    recorded.kind === 'recorded'
-      ? `surface.prove_outcome.${surfaceOutcomeOf(verdict)}`
-      : 'surface.prove_outcomes_unkeyed',
-  )
 }
