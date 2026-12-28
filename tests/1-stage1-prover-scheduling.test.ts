@@ -2,15 +2,14 @@
  * The Root's footer names the strongest unowned work first (< 10s, `$0`), over the real surface ledger, adapter, footer
  * renderer and production engine:
  *   (a) an operation several personas were served across forks, or served beside another account's `403`, leads the
- *       single-persona sample, though a fork's answer is still no cross-persona evidence;
+ *       single-persona list, though a fork's answer is still no cross-persona evidence;
  *   (b) the legend and the brief say nobody owns an unproved row;
  *   (c) an open lead with a verified source line on a served operation is named until it is claimed or settled;
- *   (d) the footer stays compact and `finish_scan` is never held.
+ *   (d) the footer counts operations and names every served lead, and `finish_scan` is never held.
  */
 import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { describe, it } from 'node:test'
-import { ROOT_FOOTER_SAMPLE_OPS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
@@ -131,7 +130,10 @@ describe('(a) unproved_single_persona_2xx order', () => {
     answer('PATCH /orders/7', 'ada', 204, fork('f1'))
     answer('PATCH /orders/7', 'mia', 204, fork('f2'))
     assert.equal(single()[0], 'PATCH /orders/:id')
-    assert.match(segment('unproved_single_persona_2xx'), /\[PATCH \/orders\/:id; GET \//)
+    assert.match(
+      segment('unproved_single_persona_2xx'),
+      /=31 \(reads=30 writes=1 untried_by_others=30\)$/,
+    )
     assert.deepEqual(adapter.coverage().unproved_cross_persona_2xx, [])
   })
 
@@ -142,8 +144,8 @@ describe('(a) unproved_single_persona_2xx order', () => {
     answer('GET /reports', 'mia', 403)
     answer('DELETE /keys/7', 'ada', 204, fork('f1'))
     answer('DELETE /keys/7', 'mia', 403)
-    assert.deepEqual(single().slice(0, 2), ['DELETE /keys/:id', 'GET /reports'])
-    assert.match(segment('unproved_single_persona_2xx'), /\[DELETE \/keys\/:id; GET \/reports; /)
+    assert.deepEqual(single().slice(0, 2), ['GET /reports', 'DELETE /keys/:id'])
+    assert.match(segment('unproved_single_persona_2xx'), /=32 \(reads=31 writes=1 /)
   })
 
   it('an anonymous 403, a 404 and the served persona refused elsewhere are no such signal', () => {
@@ -244,23 +246,21 @@ describe('(c) open_leads served_2xx', () => {
 })
 
 describe('(d) the footer stays compact', () => {
-  it('samples ten rows, and ten times the rows add digits only', () => {
-    assert.equal(ROOT_FOOTER_SAMPLE_OPS, 10)
+  it('ten times the operations add digits only, and every served lead is named', () => {
     const over = (count: number): string => {
       const names = Array.from({ length: count }, (_, i) => word(i))
       const { answer, lead, footer } = harness(names.map(name => `src/${name}/`))
       for (const name of names) {
         answer(`PATCH /${name}`, 'ada', 200)
         answer(`PATCH /${name}`, 'mia', 403)
-        lead(`PATCH /${name}`, 'anchored')
       }
       const text = footer()
-      assert.match(text, new RegExp(` served_2xx=${count} \\[#`))
-      const rest = count - ROOT_FOOTER_SAMPLE_OPS
-      assert.ok(text.includes(`; +${rest} more]`), text)
+      assert.match(text, new RegExp(` unproved_single_persona_2xx=${count} \\([^)]+\\) `))
       assert.match(text, new RegExp(` unvisited_dirs=${count} `))
-      assert.ok(!text.includes('src/'), text)
-      assert.equal(text.split('PATCH /').length - 1, 2 * ROOT_FOOTER_SAMPLE_OPS)
+      assert.ok(!text.includes('src/') && !text.includes('PATCH /'), text)
+      const seqs = names.map(name => lead(`PATCH /${name}`, 'anchored'))
+      const named = names.map((name, i) => `#${seqs[i]} PATCH /${name}`).join('; ')
+      assert.ok(footer().includes(` served_2xx=${count} [${named}] `), footer())
       return text.replaceAll(/\d+/g, 'N')
     }
     assert.equal(over(400), over(40))

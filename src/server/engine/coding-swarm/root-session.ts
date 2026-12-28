@@ -206,6 +206,12 @@ export interface RoleProgressState {
 /** A fresh session's baseline: its first `[host progress]` line carries every fact. */
 export const FRESH_ROLE_PROGRESS: RoleProgressState = { footer: FRESH_ROOT_FOOTER }
 
+/** The baseline after a checkpoint reset: the fresh context was shown neither the footer nor the unowned queue. */
+export function restartRoleProgress(role: SwarmSessionRole): RoleProgressState {
+  if (role.kind === 'root') role.orchestrator.noteFreshContext()
+  return FRESH_ROLE_PROGRESS
+}
+
 /**
  * Role facts appended to the `[host progress]` line, against what the session was already shown (`state`) and returned
  * with the next one: the Root's footer delta (`renderRootFooterDelta`), `''` for a sub-worker.

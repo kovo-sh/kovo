@@ -1,11 +1,10 @@
 /**
- * The unproved lists read by signal, a source method nobody sent shows under the mount its path is served at, and
+ * The unproved lists keep first-seen order, a source method nobody sent shows under the mount its path is served at, and
  * `wait_for_workers` closes with the open work beside the free slots (< 5s, `$0`), over the real surface ledger, adapter
  * and Root orchestrator.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ROOT_FOOTER_SAMPLE_OPS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
@@ -130,35 +129,21 @@ function rootOver(dirs: readonly string[] = []) {
   return { answer, prove, source, servedAt, root, launched, call, openWork, ops }
 }
 
-/** Lowest signal first, so first-seen order is the reverse of the ranked one. */
-const FIRST_SEEN = [
-  'GET /items',
-  'GET /items/7',
-  'GET /items/7/notes',
-  'POST /items',
-  'PATCH /items/7',
-  'DELETE /items/7',
-]
-const RANKED = [
-  'PATCH /items/:id',
-  'DELETE /items/:id',
-  'POST /items',
-  'GET /items/:id',
-  'GET /items/:id/notes',
-  'GET /items',
-]
+/** Reads before writes, so any verb ranking would move a row. */
+const SENT = ['GET /items', 'GET /items/7', 'POST /items', 'PATCH /items/7', 'DELETE /items/7']
+const FIRST_SEEN = SENT.map(op => op.replace('7', ':id'))
 
 describe('unproved_* order', () => {
-  it('is item writes, POST, object-ID reads, then collection reads; first-seen between equals', () => {
+  it('is first-seen: no verb or path shape ranks a row', () => {
     const cross = rootOver()
-    for (const op of FIRST_SEEN) for (const p of ['mia', 'max']) cross.answer(op, p, 200)
-    assert.deepEqual(cross.ops().cross, RANKED)
+    for (const op of SENT) for (const p of ['mia', 'max']) cross.answer(op, p, 200)
+    assert.deepEqual(cross.ops().cross, FIRST_SEEN)
     const single = rootOver()
-    for (const op of FIRST_SEEN) single.answer(op, 'mia', 200)
-    assert.deepEqual(single.ops().single, RANKED)
+    for (const op of SENT) single.answer(op, 'mia', 200)
+    assert.deepEqual(single.ops().single, FIRST_SEEN)
     const redirect = rootOver()
-    for (const op of FIRST_SEEN) redirect.answer(op, 'mia', 302, { to: '/done' })
-    assert.deepEqual(redirect.ops().redirect, RANKED)
+    for (const op of SENT) redirect.answer(op, 'mia', 302, { to: '/done' })
+    assert.deepEqual(redirect.ops().redirect, FIRST_SEEN)
   })
 
   it('keeps a 2xx beside a 403 and a cross-fork 2xx ahead of any one-sided write', () => {
@@ -168,7 +153,7 @@ describe('unproved_* order', () => {
     answer('GET /beside', 'max', 403)
     answer('GET /forked/7', 'mia', 200)
     answer('GET /forked/7', 'max', 200, { universe: { kind: 'fork', forkId: 'f1' } })
-    assert.deepEqual(ops().single, ['GET /forked/:id', 'GET /beside', 'DELETE /one-sided/:id'])
+    assert.deepEqual(ops().single, ['GET /beside', 'GET /forked/:id', 'DELETE /one-sided/:id'])
   })
 })
 
@@ -241,18 +226,15 @@ describe('a source method nobody sent on a served path', () => {
 })
 
 describe('wait_for_workers hostSummary.openWork', () => {
-  it('names the free slots and the top unproved served operations across both lists', async () => {
+  it('counts the free slots and the unproved served operations of both lists', async () => {
     const { answer, prove, launched, openWork } = rootOver(['src/a/', 'src/b/'])
     assert.equal(await openWork(), 'idle_worker_slots=1 unvisited_dirs=2 unproved_served_2xx=0')
     for (const p of ['mia', 'max']) answer('GET /items', p, 200)
     answer('DELETE /items/7', 'mia', 204)
     answer('GET /denied', 'mia', 403)
-    assert.equal(
-      await openWork(),
-      'idle_worker_slots=1 unvisited_dirs=2 unproved_served_2xx=2 [DELETE /items/:id; GET /items]',
-    )
+    assert.equal(await openWork(), 'idle_worker_slots=1 unvisited_dirs=2 unproved_served_2xx=2')
     prove('DELETE /items/7')
-    assert.match(await openWork(), / unproved_served_2xx=1 \[GET \/items\]$/)
+    assert.match(await openWork(), / unproved_served_2xx=1$/)
     assert.deepEqual(launched, [], 'the host starts no worker')
     assert.match(WAIT_FOR_WORKERS_PI_TOOL.description, /hostSummary is \{[^}]*\bopenWork\b/)
   })
@@ -269,8 +251,7 @@ describe('wait_for_workers hostSummary.openWork', () => {
       for (const name of names) answer(`GET /${name}`, 'mia', 200)
       const line = await openWork()
       assert.ok(!line.includes('\n') && !line.includes('src/'), line)
-      assert.equal(line.split('GET /').length - 1, ROOT_FOOTER_SAMPLE_OPS)
-      assert.ok(line.endsWith(`; +${count - ROOT_FOOTER_SAMPLE_OPS} more]`), line)
+      assert.ok(line.endsWith(` unproved_served_2xx=${count}`), line)
       return line.replaceAll(/\d+/g, 'N')
     }
     assert.equal(await over(400), await over(40))

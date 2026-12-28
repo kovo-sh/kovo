@@ -461,7 +461,7 @@ class MinimalCodingWorker {
   private async appendResumeFacts(): Promise<void> {
     this.seenResets = this.session.checkpointResets
     const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
-    this.roleProgress = role.FRESH_ROLE_PROGRESS
+    this.roleProgress = role.restartRoleProgress(this.o.role)
     const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
     await this.session.append(
       { role: 'user', content },

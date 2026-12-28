@@ -15,6 +15,7 @@ import { poolFailureCooldownUntilMs } from './failure-policy.ts'
 import {
   canFailover,
   orderProfiles,
+  outsizesOverflow,
   planSameProfileRetry,
   roundRobinTickForRuntime,
   type PoolAffinityState,
@@ -186,7 +187,7 @@ async function* runPoolRound(
 
   for (let idx = 0; idx < ordered.length; idx++) {
     const candidate = ordered[idx]
-    if (candidate.contextWindow <= state.overflowedWindow) continue
+    if (!outsizesOverflow(candidate, state.overflowedWindow)) continue
     for (let sameProfileAttempt = 0; ; sameProfileAttempt++) {
       if (options.signal?.aborted) {
         box.thrown = options.signal.reason ?? new Error('Aborted')

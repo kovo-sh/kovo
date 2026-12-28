@@ -1,7 +1,8 @@
 /**
  * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
  * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
- * no threshold, no share cap and no gate; the footer samples the long lists beside their exact totals. `finish_scan` is held solely by the structural
+ * no threshold, no share cap and no gate; the footer counts the long lists, and `wait_for_workers` names their operations
+ * (`unowned-queue.ts`). `finish_scan` is held solely by the structural
  * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
  * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
  */
@@ -44,9 +45,7 @@ import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import {
   isTriedByOthers,
-  renderOpSample,
-  renderRefusedCollectionRows,
-  servedBySignal,
+  renderNamedRows,
   type CrossPersonaRow,
   type RedirectOnlyRow,
   type SinglePersonaRow,
@@ -81,17 +80,17 @@ export function openLeadSplitOf(oracles: readonly (string | null)[]): OpenLeadSp
   return { authz: tagged.length - nonAuthz, nonAuthz, untagged: oracles.length - tagged.length }
 }
 
-/** ` served_2xx=N [#<lead> <op>; ...; +M more]`, `''` at zero. */
-function servedLeadSample(rows: readonly ServedLeadRow[]): string {
+/** ` served_2xx=N [#<lead> <op>; ...]`, every one named, `''` at zero. */
+function servedLeadNames(rows: readonly ServedLeadRow[]): string {
   if (rows.length === 0) return ''
-  return ` served_2xx=${rows.length} ${renderOpSample(rows.map(r => ({ ...r, op: `#${r.seq} ${r.op}` })))}`
+  return ` served_2xx=${renderNamedRows(rows.map(r => ({ ...r, op: `#${r.seq} ${r.op}` })))}`
 }
 
-/** `open_leads=N (authz=A non_authz=B untagged=C)` and its `served_2xx` sample, elided (lossless) at zero. */
+/** `open_leads=N (authz=A non_authz=B untagged=C)` and its `served_2xx` leads, elided (lossless) at zero. */
 function openLeadSegment(s: OpenLeadSplit, served: readonly ServedLeadRow[]): RootFooterSegment[] {
   const total = splitTotal(s) + s.untagged
   const text = `open_leads=${total} (authz=${s.authz} non_authz=${s.nonAuthz} untagged=${s.untagged})`
-  return total === 0 ? [] : [{ key: 'open_leads', text: `${text}${servedLeadSample(served)}` }]
+  return total === 0 ? [] : [{ key: 'open_leads', text: `${text}${servedLeadNames(served)}` }]
 }
 
 /** Prove keys (`oracle` + `opId`, else `pathTemplate`) whose LATEST verdict is a transport failure (`http_error`). */
@@ -265,17 +264,17 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
-/** `N (reads=R writes=W untried_by_others=U) [op; ...; +M more]`, elided at zero. */
+/** `N (reads=R writes=W untried_by_others=U)`, elided at zero. */
 function singlePersonaSegment(rows: readonly SinglePersonaRow[]): RootFooterSegment[] {
   if (rows.length === 0) return []
   const key = 'unproved_single_persona_2xx'
   const writes = rows.filter(r => r.access === 'write').length
   const untried = rows.filter(r => !isTriedByOthers(r)).length
   const split = `reads=${rows.length - writes} writes=${writes} untried_by_others=${untried}`
-  return [{ key, text: `${key}=${rows.length} (${split}) ${renderOpSample(rows)}` }]
+  return [{ key, text: `${key}=${rows.length} (${split})` }]
 }
 
-/** `N (reads=R writes=W) [op; ...; +M more]`, elided at zero. */
+/** `N (reads=R writes=W)`, elided at zero. */
 function accessSegment(
   key: 'unproved_cross_persona_2xx' | 'unproved_redirect_only',
   rows: readonly (CrossPersonaRow | RedirectOnlyRow)[],
@@ -283,15 +282,15 @@ function accessSegment(
   if (rows.length === 0) return []
   const writes = rows.filter(r => r.access === 'write').length
   const split = `reads=${rows.length - writes} writes=${writes}`
-  return [{ key, text: `${key}=${rows.length} (${split}) ${renderOpSample(rows)}` }]
+  return [{ key, text: `${key}=${rows.length} (${split})` }]
 }
 
-/** `N (sibling_2xx=S) [op; ...; +M more]`, elided at zero. */
+/** `N (sibling_2xx=S)`, elided at zero. */
 function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFooterSegment[] {
   if (rows.length === 0) return []
   const key = 'unsent_mutating_ops'
   const beside = rows.filter(r => r.sibling2xxPersonas.length > 0).length
-  return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside}) ${renderOpSample(rows)}` }]
+  return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside})` }]
 }
 
 /**
@@ -300,7 +299,7 @@ function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFo
  * (`footer.surface.unproved.rows`) the ones still open at a `finish_scan`.
  */
 function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
-  const deletes = renderRefusedCollectionRows(u.rows.deleteBesideCollection403)
+  const deletes = renderNamedRows(u.rows.deleteBesideCollection403)
   const deleteKey = 'unproved_delete_beside_collection_403'
   return [
     ...counted('unproved_source_routes', u.sourceRoutes),
@@ -403,17 +402,16 @@ export function renderRootFooter(f: RootFooterFacts): string {
 }
 
 /**
- * The open work beside every `wait_for_workers` delivery, one line: the free slots, the directories left as a count, and
- * the unproved operations answered `2xx` by signal (`servedBySignal`), sampled as the footer samples them.
+ * The open work beside every `wait_for_workers` delivery, one line of counts: the free slots, the directories left and the
+ * unproved operations answered `2xx` (the rows themselves ride the delivery's `unownedOperations`).
  */
 export function renderOpenWork(
   f: Pick<RootFooterFacts, 'idleSlots' | 'anchoredDirs'> & { readonly unproved: UnprovedTally },
 ): string {
-  const served = servedBySignal(f.unproved.rows)
-  const sample = served.length === 0 ? '' : ` ${renderOpSample(served)}`
+  const { crossPersona2xx, singlePersona2xx } = f.unproved.rows
   return (
     `idle_worker_slots=${f.idleSlots} ${renderUnvisitedDirs(f.anchoredDirs)} ` +
-    `unproved_served_2xx=${served.length}${sample}`
+    `unproved_served_2xx=${crossPersona2xx.length + singlePersona2xx.length}`
   )
 }
 

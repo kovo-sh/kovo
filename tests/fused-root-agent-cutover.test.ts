@@ -245,7 +245,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(
       appended(rootTurns, 1).includes(
         'active_children=0 ' +
-          'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) [GET /api/items/:id] ' +
+          'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
           'get_only_paths=1 ' +
           'idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
           'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 unvisited_dirs=0 ' +

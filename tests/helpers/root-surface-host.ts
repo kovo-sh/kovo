@@ -20,6 +20,7 @@ export const EMPTY_TALLY: RouteLedgerTally = {
       redirectOnly: [],
       deleteBesideCollection403: [],
       partlyJudged: [],
+      open: [],
     },
   },
   discovered: 0,

@@ -361,8 +361,8 @@ describe('a verdict retires its own proof family only', () => {
     s.reject('/items/7', 'header_contract')
     assert.deepEqual(s.openSource(), [OP])
     assert.deepEqual(s.openServed(), [OP])
-    const open = { op: OP, unproved: ['access_control', 'input_execution'] }
-    assert.deepEqual(s.partlyJudged(), [{ ...open, judged: ['header_redirect'] }])
+    const open = { op: OP, unproved: ['authz', 'input_execution'] }
+    assert.deepEqual(s.partlyJudged(), [{ ...open, judged: ['header_contract'] }])
   })
 
   it('access control and input execution each retire on their own verdict', t => {
@@ -373,10 +373,12 @@ describe('a verdict retires its own proof family only', () => {
     s.reject('/items/7', 'xss_stored')
     assert.deepEqual(s.openSource(), [OP], 'a script-execution verdict says nothing about access')
     assert.deepEqual(s.partlyJudged(), [
-      { op: OP, judged: ['input_execution'], unproved: ['access_control'] },
+      { op: OP, judged: ['input_execution'], unproved: ['authz', 'header_contract'] },
     ])
     s.reject('/items/7')
-    assert.deepEqual([s.openSource(), s.openServed(), s.partlyJudged()], [[], [], []])
+    assert.deepEqual([s.openSource(), s.openServed()], [[], []])
+    s.reject('/items/7', 'header_contract')
+    assert.deepEqual(s.partlyJudged(), [])
   })
 
   it('an access-control verdict alone keeps the operation listed as open for input execution', t => {
@@ -386,7 +388,7 @@ describe('a verdict retires its own proof family only', () => {
     s.reject('/items/7')
     assert.deepEqual([s.openSource(), s.openServed()], [[], []])
     assert.deepEqual(s.partlyJudged(), [
-      { op: OP, judged: ['access_control'], unproved: ['input_execution'] },
+      { op: OP, judged: ['authz'], unproved: ['input_execution', 'header_contract'] },
     ])
   })
 })

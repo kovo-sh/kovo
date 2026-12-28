@@ -4,7 +4,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ROOT_FOOTER_SAMPLE_OPS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
@@ -123,8 +122,8 @@ describe('unproved_single_persona_2xx', () => {
       root
         .hostFacts()
         .includes(
-          ` unproved_cross_persona_2xx=1 (reads=1 writes=0) [GET /both] ` +
-            `${KEY}=2 (reads=1 writes=1 untried_by_others=1) [GET /reports; PATCH /orders/:id] `,
+          ` unproved_cross_persona_2xx=1 (reads=1 writes=0) ` +
+            `${KEY}=2 (reads=1 writes=1 untried_by_others=1) `,
         ),
       root.hostFacts(),
     )
@@ -212,11 +211,10 @@ describe('unsent_mutating_ops', () => {
         ['DELETE /by-scope', []],
       ],
     )
-    assert.ok(rows.length <= ROOT_FOOTER_SAMPLE_OPS, 'the sample names every row')
-    const text = ` unsent_mutating_ops=7 (sibling_2xx=2) [${rows.map(r => r.op).join('; ')}] `
+    const text = ' unsent_mutating_ops=7 (sibling_2xx=2) '
     assert.ok(root.hostFacts().includes(text), root.hostFacts())
     answer('PUT /items/7', 'mia', 403)
-    assert.ok(root.hostFacts().includes(' unsent_mutating_ops=6 (sibling_2xx=1) [DELETE /by-odd; '))
+    assert.ok(root.hostFacts().includes(' unsent_mutating_ops=6 (sibling_2xx=1) '))
   })
 })
 
@@ -233,9 +231,8 @@ describe('the footer stays compact', () => {
       const footer = root.hostFacts()
       assert.match(footer, new RegExp(` unvisited_dirs=${count} `))
       assert.ok(!footer.includes('src/'), footer)
-      assert.equal(footer.split('POST /').length - 1, ROOT_FOOTER_SAMPLE_OPS)
-      const rest = count - ROOT_FOOTER_SAMPLE_OPS
-      assert.match(footer, new RegExp(` unsent_mutating_ops=${count} [^\\]]+; \\+${rest} more\\] `))
+      assert.ok(!footer.includes('POST /'), footer)
+      assert.ok(footer.includes(` unsent_mutating_ops=${count} (sibling_2xx=${count}) `), footer)
       return footer.replaceAll(/\d+/g, 'N')
     }
     assert.equal(over(400), over(40))
