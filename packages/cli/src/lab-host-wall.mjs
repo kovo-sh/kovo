@@ -27,6 +27,7 @@ import { EGRESS_SERVICE, GATE_IMAGE, GATE_PORT } from './lab-egress.mjs'
 import {
   containerNetworks, kovoContainer, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, NO_HOST_IPV4, PROJECT_LABEL,
 } from './lab-network.mjs'
+import { ISOLATED_SINCE } from './runtime/reused-docker.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -43,8 +44,6 @@ import {
  * @typedef {{ kind: 'listening', id: string, port: number, addresses: string[] } | { kind: 'failed', reason: string }} HostListener
  */
 
-/** First Docker Engine major with `gateway_mode_ipv6=isolated`. */
-const ISOLATED_SINCE = 28
 /** One JSON object per network. */
 const FACTS_FORMAT =
   '{"name":{{json .Name}},"internal":{{json .Internal}},"ipv6":{{json .EnableIPv6}},"options":{{json .Options}}}'

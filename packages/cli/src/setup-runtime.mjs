@@ -82,7 +82,7 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
     const same = requested === null && state.runtime?.fallback === chosen.state.runtime?.fallback
     return { state: chosen.state, note: same ? null : fallbackNote(chosen.state) }
   }
-  const engine = linuxEngine(chosen.state) === 'vm' ? 'the Kovo VM' : 'Docker on this machine'
+  const engine = linuxEngine(chosen.state) === 'vm' ? 'the Kovo VM' : 'Docker'
   const why = fallbackNote(chosen.state)
   return { state: chosen.state, note: `${why ? `${why} ` : ''}Kovo now runs on ${engine}; setup prepares and starts it again.` }
 }
@@ -97,7 +97,7 @@ const runtimeJobRunning = (home, state, ctx) => stepJobStatus(home, state, 'runt
 /** Why Kovo is not on its VM, while the native fallback is still being installed. @param {SetupState} state */
 function fallbackNote(state) {
   if (!pendingFallback(state)) return null
-  return `No usable KVM, so Kovo uses Docker on this machine instead of the Kovo VM: ${state.runtime.fallback}`
+  return `No usable KVM, so Kovo uses Docker instead of the Kovo VM: ${state.runtime.fallback}`
 }
 
 export const ENGINE_RESTARTED = 'Kovo restarted its Docker engine so that it can limit containers.'

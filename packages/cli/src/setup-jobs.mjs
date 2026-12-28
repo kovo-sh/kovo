@@ -292,9 +292,10 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const host = { ...ctx, onRuntimeNotice, sandboxUse: () => deps.sandboxUse(ctx, home) }
       const result = await deps.runtime(host, false).install()
       if (result.kind !== 'ready') return result
-      // The Kovo VM says when it ends with the login.
-      const notice = 'session' in result && result.session.kind === 'ends_at_logout' ? { notice: result.session.notice } : {}
-      return { kind: 'ready', engine: result.engine, restarted, ...notice }
+      const ready = { kind: /** @type {const} */ ('ready'), engine: result.engine, restarted }
+      // The Kovo VM says when it ends with the login, and native Docker when it is the user's own.
+      if ('session' in result && result.session.kind === 'ends_at_logout') return { ...ready, notice: result.session.notice }
+      return 'reuse' in result && result.reuse?.kind === 'reused' ? { ...ready, notice: result.reuse.notice } : ready
     }
     case 'start': {
       onProgress({ label: 'starting the sandbox engine', step: 1, total: 3 })

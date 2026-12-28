@@ -224,6 +224,8 @@ const TUN_DEVICE = '/dev/net/tun'
 const SYSTEMD_RUNS = '/run/systemd/system'
 /** The root script's last line. It cannot know who runs setup: an agent, or a person in a terminal. */
 const SCRIPT_DONE = 'Kovo: done. Go back to your coding agent. (No agent? Run kovo setup again.)'
+/** The last line of the script that undoes it. */
+const UNDO_DONE = 'Kovo: done. The system changes of Kovo setup are removed, and so is this script.'
 const SUBID_COUNT = 65_536
 const SUBID_FLOOR = 100_000
 
@@ -894,6 +896,7 @@ async function addedPackages(ctx) {
 /**
  * Root-owned leftovers from Kovo's enable-sandbox.sh, as one script outside `~/.kovo`. Packages are only named, and left
  * commented out in the script: other software may depend on them, so alone they need no script and no admin.
+ * The script deletes itself at its end; `set -e` ends it before that when a change could not be removed.
  * @returns {Promise<RootFollowUp>}
  */
 export async function writeRootUninstall(ctx) {
@@ -931,7 +934,8 @@ export async function writeRootUninstall(ctx) {
     await ctx.fs.rm(p.uninstallRootScript, { recursive: true, force: true })
     return { kind: 'none', packages }
   }
-  const script = ['#!/bin/sh', '# Remove the system changes Kovo\'s one-time root setup made.', 'set -eu', ...lines, ''].join('\n')
+  const script = ['#!/bin/sh', '# Remove the system changes Kovo\'s one-time root setup made.', 'set -eu', ...lines,
+    `rm -f ${shQuote(p.uninstallRootScript)}`, `echo ${shQuote(UNDO_DONE)}`, ''].join('\n')
   await ctx.fs.writeFile(p.uninstallRootScript, script, { mode: 0o700 })
   const command = root.command(`sh ${shQuote(p.uninstallRootScript)}`)
   return { kind: 'needs_root', script: p.uninstallRootScript, command, how: root.how, leftovers, packages }
