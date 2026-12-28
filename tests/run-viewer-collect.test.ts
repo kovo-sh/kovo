@@ -778,7 +778,8 @@ function assertSameText(actual: string, expected: string, label: string): void {
 
 test('JSON nested 50,000 levels deep is cleaned to its last level, and kept byte for byte when clean', () => {
   const secretLeaf = `{"said":"${LOGIN}","password":"${EDGE}","token":[["${EDGE}",7]],"n":1}`
-  const cleanLeaf = '{"said":"[login]","password":"[redacted]","token":[["[redacted]","[redacted]"]],"n":1}'
+  const cleanLeaf =
+    '{"said":"[login]","password":"[redacted]","token":[["[redacted]","[redacted]"]],"n":1}'
   for (const nest of [deepList, deepObject]) {
     for (const [leaf, kept] of [
       [`"${LOGIN}"`, '"[login]"'],
@@ -830,7 +831,13 @@ test('every rule cleans a value nested 50,000 levels deep exactly as it does a s
 })
 
 test('cleaned JSON is written as the built-in writer does, indented when the text had lines', () => {
-  const value = { said: LOGIN, o: {}, l: [], n: [1, [null, { 'é"': -0.5 }]], ['__proto__']: { a: 'x' } }
+  const value = {
+    said: LOGIN,
+    o: {},
+    l: [],
+    n: [1, [null, { 'é"': -0.5 }]],
+    ['__proto__']: { a: 'x' },
+  }
   const expected = { ...value, said: '[login]' }
   assert.equal(cleanText(JSON.stringify(value), DEEP_CLEANER), JSON.stringify(expected))
   assert.equal(
