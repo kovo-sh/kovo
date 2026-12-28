@@ -32,13 +32,13 @@ export const SWARM_IMPACT_GOAL =
   'confirmation-kernel oracles, before any informational noise; a real Medium-impact defect you ' +
   'can already reproduce is still worth proving, never dropped for its severity alone.'
 
-/**
- * The scoring objective (static head of every session kind): only a host-confirmed prove confirms a defect, so a lead on a
- * served route is proved or left to another worker, and a route source mounts without authentication is tried without it.
- */
+/** The scoring objective (static head of every session kind): only a host-confirmed prove confirms a defect. */
 const SCORING_OBJECTIVE =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect. Probe with the ' +
-  "handler's real HTTP verb (GET / POST / PATCH / DELETE). " +
+  "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
+
+/** Both static heads: a lead on a served route is proved or left to another worker, and an unguarded mount is tried as anon. */
+const UNPROVED_LEAD_LINE =
   'A board lead no prove round witnessed is never scored: never park one on a route the wire answered 2xx as "no kernel ' +
   'round needed"; prove it, or leave it unclaimed for another worker. When source mounts a route outside the auth ' +
   'middleware, test it unauthenticated (kovo.users.anon) too.'
@@ -228,6 +228,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
       'read source, explore the live target with kovo-run and prove each differential with a kovo.probe script.',
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
+    UNPROVED_LEAD_LINE,
     ROOT_RUNWAY_FRAMING,
     LEAD_OWNER_LINE,
     ROOT_OPEN_LEADS_LINE,
@@ -240,6 +241,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     'You are a verification worker in a defensive QA swarm. Work within your assigned area of the authorized target.',
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
+    UNPROVED_LEAD_LINE,
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
