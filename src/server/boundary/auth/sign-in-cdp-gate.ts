@@ -8,7 +8,8 @@
  * request. Proxy credentials stay Playwright's (`handleAuthRequests: false`).
  *
  * The gate reads the cookie jar once, before the first page opens: only an empty one lets the page write before the host
- * does anything. Every request refused here is told to `onRefusedWrite` with its reason, whether or not it cost the sign-in.
+ * does anything. Every request refused here is told to `onRefusedWrite` with its reason and the rule that refused it
+ * (`SignInGateRefusal`), whether or not it cost the sign-in.
  *
  * The browser target tells no `Set-Cookie`, so the sign-in page's own `Network` session does. An answer whose cookies
  * nobody told (a popup's, an out-of-process frame's) counts as one that set some.
@@ -37,7 +38,7 @@ import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-login-write-guard.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
-import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import type { SignInGateRefusal } from './sign-in-blocked-requests.ts'
 import {
   deliveredValues,
   readSignInRequest,
@@ -85,7 +86,8 @@ export interface SignInCdpGateConfig {
     request: { method: string; url: string },
     headers: LosslessHeaderList,
   ) => void
-  readonly onRefusedWrite: SignInBlockRecorder['onRefusedWrite']
+  /** Every refusal of this gate, a write's or not, with its kind. */
+  readonly onRefusedWrite: (refusal: SignInGateRefusal) => void
 }
 
 /** `unavailable`: the driver has no CDP. Nothing judges a write then, so none may leave. */
@@ -223,12 +225,12 @@ export async function attachSignInCdpGate(
   const fail = (requestId: string, errorReason: 'Aborted' | 'BlockedByClient' | 'Failed') =>
     reply(requestId, session.send('Fetch.failRequest', { requestId, errorReason }))
 
-  const refused = (
-    url: URL,
+  const refusedWrite = (
+    { href, origin }: URL,
     code: 'scope_denied' | 'redirect_blocked',
     reason: string,
     lostSignIn: boolean,
-  ) => config.onRefusedWrite({ url: url.href, origin: url.origin, code, reason, lostSignIn })
+  ) => config.onRefusedWrite({ kind: 'write', url: href, origin, code, reason, lostSignIn })
 
   const beforeRequest = async (hop: PausedHop): Promise<void> => {
     const { requestId, networkId } = hop
@@ -243,7 +245,8 @@ export async function attachSignInCdpGate(
       fetchDest.kind === 'unique' &&
       (fetchDest.value === 'sharedworker' || fetchDest.value === 'serviceworker')
     ) {
-      refused(url, 'scope_denied', 'a sign-in page may run no shared or service worker', false)
+      const reason = 'a sign-in page may run no shared or service worker'
+      config.onRefusedWrite({ kind: 'kovo', url, reason })
       return await fail(requestId, 'BlockedByClient')
     }
     const ownPage = pageFrame !== null && hop.frameId === pageFrame
@@ -254,9 +257,9 @@ export async function attachSignInCdpGate(
       ...{ body: bodyOf(hop), declaredHeaders: config.declaredHeaders },
     })
     if (hop.redirectedRequestId !== undefined) {
-      const why = await config.refusesHop({ url, method, document })
-      if (why !== null) {
-        refused(url, 'scope_denied', why, true)
+      const reason = await config.refusesHop({ url, method, document })
+      if (reason !== null) {
+        config.onRefusedWrite({ kind: 'redirect_address', url, reason })
         return await fail(requestId, 'BlockedByClient')
       }
     }
@@ -273,7 +276,7 @@ export async function attachSignInCdpGate(
           toLosslessHeaderList(hop.request.headers),
         )
       const why = `${ruling.reason}, so the ${method} was not sent`
-      refused(url, 'scope_denied', why, ruling.lostSignIn !== null)
+      refusedWrite(url, 'scope_denied', why, ruling.lostSignIn !== null)
       return await fail(requestId, 'Aborted')
     }
     sent.set(requestId, request)
@@ -363,7 +366,7 @@ export async function attachSignInCdpGate(
         ),
       )
       if (ruling.kind === 'veto') {
-        refused(request.url, 'redirect_blocked', ruling.reason, true)
+        refusedWrite(request.url, 'redirect_blocked', ruling.reason, true)
         return await fail(requestId, 'Aborted')
       }
     }
@@ -377,7 +380,8 @@ export async function attachSignInCdpGate(
       reportFailure(err)
       lose(hop.requestId)
       const url = URL.parse(hop.request.url)
-      if (url !== null) refused(url, 'scope_denied', 'Kovo could not judge it', false)
+      if (url !== null)
+        config.onRefusedWrite({ kind: 'kovo', url, reason: 'Kovo could not judge it' })
       await fail(hop.requestId, 'BlockedByClient')
     })
   })

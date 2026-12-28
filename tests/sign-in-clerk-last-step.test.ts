@@ -62,6 +62,7 @@ const library = (provider: string, extra: string): string => `<main></main><scri
         if (target.value.length < 6) return
         const signedIn = await ask('POST', 'attempt', { code: target.value })
         if (!signedIn.ok) return void (main.lastChild.textContent = 'Wrong code')
+        if (!signedIn.session) return void fetch('/telemetry', { method: 'POST', body: '{}' })
         ${extra}
         await new Promise(resolve => {
           void fetch(location.pathname, { method: 'POST', headers: { 'next-action': 'a1' }, body: '[]' })
@@ -83,10 +84,12 @@ interface LabOptions {
   readonly guarded?: boolean
   /** The code the provider takes. */
   readonly code?: string
+  /** What the provider answers any other code with, instead of an HTTP error; the page then reports it to the app. */
+  readonly saysNoWith200?: Readonly<Record<string, unknown>>
 }
 
 async function libraryLab(t: TestContext, options: LabOptions = {}) {
-  const { extra = '', forgets = false, guarded = false, code = CODE } = options
+  const { extra = '', forgets = false, guarded = false, code = CODE, saysNoWith200 } = options
   let signedIn = false
   const cors = { 'access-control-allow-origin': '*' }
   const session = () => ({ token: SESSION_TOKEN })
@@ -98,6 +101,7 @@ async function libraryLab(t: TestContext, options: LabOptions = {}) {
     if (pathname === '/v1/attempt') {
       const right = known && new URLSearchParams(body).get('code') === code
       signedIn ||= right && !forgets
+      if (!right && saysNoWith200 !== undefined) return { headers: cors, json: saysNoWith200 }
       return right
         ? { headers: cors, json: { status: 'complete', session: session() } }
         : { status: 422, headers: cors, json: { errors: [{ code: 'form_code_incorrect' }] } }
@@ -185,6 +189,25 @@ describe('a page that ends its sign-in with a POST to the app, in Chromium', () 
     assert.equal(failed.code, 'MFA_REQUIRED')
     assert.deepEqual([lab.writes, lab.homes], [[], []], 'and the app is not opened again')
   })
+
+  for (const [name, saysNoWith200] of [
+    ['refuses the code', { errors: [{ code: 'form_code_incorrect' }], request_id: 'req-1' }],
+    ['asks for a code again', { status: 'needs_second_factor', id: 'sia_2' }],
+  ] as const)
+    test(`a provider that ${name} with status 200 is never said to have accepted it`, async t => {
+      if (missing !== null) return t.skip(missing)
+      const lab = await libraryLab(t, { code: '131313', saysNoWith200 })
+      const failed = await lab.signIn()
+      assert.ok(failed instanceof PersonaAuthError, String(failed))
+      assert.equal(failed.code, 'AUTH_FAILED')
+      assert.match(
+        failed.message,
+        /Kovo cannot tell whether the identity provider accepted what Kovo typed: it answered without an HTTP error/,
+      )
+      assert.match(failed.message, /the page still asked for a one-time code/)
+      assert.doesNotMatch(failed.message, /(^|\. )The identity provider accepted/)
+      assert.deepEqual(lab.writes, [])
+    })
 })
 
 describe('what the gate remembers of a provider that said yes', () => {
