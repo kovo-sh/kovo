@@ -33,6 +33,7 @@ import type { MockSmtpInbox } from './ext-mock-smtp.ts'
 import type { IdpIssuanceLedgerPlane } from './ext-oidc-issuance-ledger.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
 import { openRunSensorJournal } from './lab-runner-sensors.ts'
+import type { LabSqliteStatementLog } from './lab-sqlite-statement-log.ts'
 import type {
   LabExecObserverPort,
   LabForkSensorRelease,
@@ -109,6 +110,7 @@ export class LabRunExtServices {
       resolver: LabExtResolverMap
       planeCaptures: LabExtPlaneCapturePort
       sensors: Promise<LabRunSensors | null>
+      sqliteStatementLog: () => LabSqliteStatementLog | null
       clones: Map<VmForkContainerId, LabExtCloneScope>
       close: () => Promise<LabRunSensorReport | null>
     }
@@ -152,8 +154,9 @@ export class LabRunExtServices {
       throw err
     }
     const sensors = openRunSensorJournal(binding.sensorJournal, targets)
+    let live: LabRunSensors | null = null
     const attached = sensors.then(
-      opened => opened,
+      opened => (live = opened),
       () => null, // the attach failure itself is rethrown below, after the binding is released
     )
     const execObserver: LabExecObserverPort = {
@@ -172,6 +175,7 @@ export class LabRunExtServices {
       clones,
       planeCaptures: { ...binding.planeCaptures, execObserver },
       sensors: attached,
+      sqliteStatementLog: () => live?.sqliteStatementLog() ?? null,
       close: async () => {
         await Promise.all([...clones.values()].map(scope => scope.close()))
         const report = await (await attached)?.close()
@@ -212,6 +216,11 @@ export class LabRunExtServices {
     if (endpoints === undefined) return false
     const { oidc, smtp, http } = endpoints
     return [oidc, smtp, http].every(({ socketPath }) => dirname(socketPath) === dir)
+  }
+
+  /** The run's SQLite statement log (`null`: nothing bound, or the target prepared no witnessed statement yet). */
+  sqliteStatementLogFor(runId: string): LabSqliteStatementLog | null {
+    return this.#runs.get(runId)?.sqliteStatementLog() ?? null
   }
 
   planeCapturesFor(runId: string): LabExtPlaneCaptures {

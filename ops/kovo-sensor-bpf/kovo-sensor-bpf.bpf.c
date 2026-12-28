@@ -12,12 +12,14 @@
  *   file after the path walk (symlinks, `openat2`, dirfd-relative paths are all resolved by the kernel); `O_PATH`
  *   handles are excluded. No userspace path string is ever read.
  * - connect: fentry on tcp_v4_connect / ip4_datagram_connect, only for the link-local metadata address.
- * - sqlite prepare: a uprobe the daemon attaches on a host-resolved sqlite3_prepare_v2/_v3 entry copies `zSql`.
+ * - sqlite prepare: a uprobe the daemon attaches on a host-resolved sqlite3_prepare_v2/_v3 entry copies `zSql`, bounded by
+ *   the caller's `nByte` and by KSB_SQL_BYTES (`truncated` set whenever the statement may run past the copy).
  * A full ring buffer, a full inflight map, or a task freed with its exec still in flight increments
  * `lost_by_cgroup[cgid]` (userspace turns it into a `lost` frame for exactly that cgroup's watchers: they fail closed).
  */
 #include "vmlinux.h"
 #include <bpf/bpf_core_read.h>
+#include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 #include "kovo-sensor-bpf.h"
@@ -29,6 +31,12 @@ char LICENSE[] SEC("license") = "GPL";
 #define METADATA_IPV4_BE 0xfea9fea9u
 #define KSB_S_IFMT 0170000
 #define KSB_S_IFREG 0100000
+#ifndef offsetof
+#define offsetof(type, member) __builtin_offsetof(type, member)
+#endif
+#ifndef barrier_var
+#define barrier_var(var) asm volatile("" : "+r"(var))
+#endif
 
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
@@ -56,6 +64,13 @@ struct {
 	__type(key, __u32);
 	__type(value, struct ksb_event);
 } scratch SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct ksb_sql_event);
+} sql_scratch SEC(".maps");
 
 /* Lost observations per watched cgroup (one slot per watchable cgroup). */
 struct {
@@ -262,17 +277,47 @@ int BPF_PROG(ksb_udp_v4_connect, struct sock *sk, struct sockaddr *uaddr, int ad
 	return on_connect4(uaddr, KSB_PROTO_UDP);
 }
 
-/* Attached by the daemon (`uprobe_add`) on a sqlite3_prepare_v2/_v3(db, zSql, ...) entry offset; never auto-attached. */
+/*
+ * Attached by the daemon (`uprobe_add`) on a sqlite3_prepare_v2/_v3(db, zSql, nByte, ...) entry offset; never auto-attached.
+ * SQLite reads `zSql` up to its first NUL or, when `nByte` is not negative, up to `nByte` bytes: whatever lies past that is
+ * no part of the statement, so it is never copied.
+ */
 SEC("uprobe")
-int BPF_KPROBE(ksb_sqlite_prepare, void *db, const char *zsql)
+int BPF_KPROBE(ksb_sqlite_prepare, void *db, const char *zsql, int nbyte)
 {
 	__u64 cgid;
 	if (!watched(&cgid))
 		return 0;
-	struct ksb_event *ev = fresh(KSB_SQLITE_PREPARE, cgid);
-	if (!ev)
+	__u32 zero = 0;
+	struct ksb_sql_event *ev = bpf_map_lookup_elem(&sql_scratch, &zero);
+	if (!ev) {
+		count_lost(cgid);
 		return 0;
-	copy_user_str(ev, ev->path, sizeof(ev->path), zsql);
-	emit(ev);
+	}
+	ev->type = KSB_SQLITE_PREPARE;
+	ev->cgroup_id = cgid;
+	ev->truncated = 0;
+	/* `nbyte` bytes plus the NUL the helper appends; an unbounded or oversized statement gets the whole buffer. */
+	int bounded = nbyte >= 0 && nbyte < KSB_SQL_BYTES - 1;
+	__u32 cap = bounded ? (__u32)nbyte + 1 : KSB_SQL_BYTES;
+	barrier_var(cap); /* keep the clamp: the verifier bounds the copy by it */
+	if (cap > KSB_SQL_BYTES)
+		cap = KSB_SQL_BYTES;
+	long n = bpf_probe_read_user_str(ev->sql, cap, zsql);
+	long err;
+	if (n <= 0 || n >= KSB_SQL_BYTES) {
+		/* Unreadable (a page not resident), or the copy filled the buffer: the statement may run on past it. */
+		ev->truncated = 1;
+		if (n <= 0)
+			ev->sql[0] = 0;
+		err = bpf_ringbuf_output(&events, ev, sizeof(*ev), 0);
+	} else {
+		__u32 len = (__u32)n;
+		barrier_var(len); /* keep the mask the verifier bounds the length by */
+		len &= KSB_SQL_BYTES - 1;
+		err = bpf_ringbuf_output(&events, ev, offsetof(struct ksb_sql_event, sql) + len, 0);
+	}
+	if (err != 0)
+		count_lost(cgid);
 	return 0;
 }

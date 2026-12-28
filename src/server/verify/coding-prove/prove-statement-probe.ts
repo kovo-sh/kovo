@@ -19,6 +19,8 @@
  *     value rides `detail`, never the statement text, so a parameterized clean twin never shows `V` raw);
  *   - `wire_tap`: the `kovo-db-tap` statement log of the same engine (`lab-tap-statement-log.ts`): MySQL / MariaDB, and
  *     the stand-in of a cloned Postgres journal that reads `unattested` (a superuser app role may silence its log).
+ *   - `host_sensor`: the SQLite statements the host `kovo-sensor-bpf` uprobe saw the target prepare
+ *     (`lab-sqlite-statement-log.ts`; SQLite has no server log and no wire). One cut statement reads `truncated`.
  * Fail closed: an engine with no readable journal, a `truncated` read, or an `unattested` read with no wire-tap
  * stand-in makes the round's journal `truncated` (the kernel rejects `sensor_envelope_truncated`).
  *
@@ -40,6 +42,7 @@ import type {
   HostBreakoutCanary,
   SqlStatementEntry,
   SqlStatementJournal,
+  SqlStatementSource,
 } from '../../kernel/causal/effects/sql-containment.ts'
 import type {
   ForkStatement,
@@ -47,10 +50,8 @@ import type {
   ForkStatementSource,
 } from '../../runtime/lab/lab-fork-statement-journal.ts'
 import { readForkStatements } from '../../runtime/lab/lab-fork-statement-journal.ts'
-import type {
-  LabTapStatementLog,
-  TapStatementEngine,
-} from '../../runtime/lab/lab-tap-statement-log.ts'
+import type { LabSqliteStatementLog } from '../../runtime/lab/lab-sqlite-statement-log.ts'
+import type { LabTapStatementLog } from '../../runtime/lab/lab-tap-statement-log.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
@@ -69,6 +70,7 @@ export type ProveStatementJournal =
       readonly run: (argv: string[], signal: AbortSignal) => Promise<string>
     }
   | { readonly kind: 'wire_tap'; readonly log: LabTapStatementLog }
+  | { readonly kind: 'host_sensor'; readonly log: LabSqliteStatementLog }
 
 /**
  * The run's statement journals: `bound` (read lazily at probe time: a tap names its log once it starts), else
@@ -79,13 +81,14 @@ export type ProveStatementJournalPort =
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /** The SQL dialect the kernel lexes a journal's statements in (MariaDB speaks MySQL's). */
-type SqlEngine = TapStatementEngine
+type SqlEngine = SqlStatementSource['engine']
 
 const engineOf = (j: ProveStatementJournal): SqlEngine => {
   switch (j.kind) {
     case 'cloned_server':
       return j.source.engine === 'postgres' ? 'postgres' : 'mysql'
     case 'wire_tap':
+    case 'host_sensor':
       return j.log.engine
     default:
       return assertNever(j, 'ProveStatementJournal')
@@ -180,9 +183,10 @@ async function openJournal(j: ProveStatementJournal, signal: AbortSignal): Promi
       const since = before.cursor
       return { engine, kind: j.kind, close: s => readForkStatements(j.run, j.source, since, s) }
     }
-    case 'wire_tap': {
+    case 'wire_tap':
+    case 'host_sensor': {
       const bracket = j.log.open()
-      // `close` drains the tap streams first: the probe's response can land before its statement is decoded.
+      // `close` drains the tap / sensor streams first: the probe's response can land before its statement is decoded.
       return { engine, kind: j.kind, close: s => bracket.close(s) }
     }
     default:
@@ -218,7 +222,7 @@ function standingReads(reads: readonly JournalRead[]): StandingReads {
         return { kind: 'truncated', cause: `${engine}_${r.kind}:${r.read.cause}` }
     const complete = (k: ProveStatementJournal['kind']) =>
       ofEngine.find(r => r.kind === k && r.read.kind === 'complete')?.read
-    const read = complete('cloned_server') ?? complete('wire_tap')
+    const read = complete('cloned_server') ?? complete('wire_tap') ?? complete('host_sensor')
     if (read === undefined || read.kind !== 'complete') {
       const why = ofEngine.find(r => r.read.kind === 'unattested')?.read
       const reason = why?.kind === 'unattested' ? why.reason : 'no_journal'
@@ -384,11 +388,25 @@ export async function sendStatementProbe(
   }
 }
 
+function clientStatementOf(engine: SqlEngine): SqlStatementSource {
+  switch (engine) {
+    case 'postgres':
+      return { engine, log: 'csvlog', location: 'client_statement' }
+    case 'mysql':
+      return { engine, log: 'general_log', location: 'client_statement' }
+    case 'sqlite':
+      return { engine, log: 'prepare_uprobe', location: 'client_statement' }
+    default:
+      return assertNever(engine, 'SqlEngine')
+  }
+}
+
 /**
  * The record's statements as the kernel's journal on the round epoch. Every standing journal is a client-statement
  * site: the cloned-server parser keeps only the server's own statement-logger / `ERROR`-row `query` records (a
  * function's `RAISE`, a nested query and a location-less row never become statements), and a tap statement is a
- * client `Query` / `Parse` / `COM_QUERY` / `COM_STMT_PREPARE` frame.
+ * client `Query` / `Parse` / `COM_QUERY` / `COM_STMT_PREPARE` frame, and a sensor statement is the text a caller handed to
+ * SQLite's prepare entry.
  */
 export function containmentJournalOf(
   record: StatementProbeRecord,
@@ -399,10 +417,7 @@ export function containmentJournalOf(
   const entries = j.statements.map((s): SqlStatementEntry => ({
     orderEpochId,
     hostOrder: s.hostOrder,
-    source:
-      s.engine === 'postgres'
-        ? { engine: 'postgres', log: 'csvlog', location: 'client_statement' }
-        : { engine: 'mysql', log: 'general_log', location: 'client_statement' },
+    source: clientStatementOf(s.engine),
     text: { kind: 'whole', sql: s.sql },
   }))
   return { kind: 'complete', orderEpochId, entries }

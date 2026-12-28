@@ -14,7 +14,8 @@
  *     signed in a persona no fork can (by mail, provider or captured session: `personaLoginUniverseOf`);
  *   - it holds a mint only a live-bound sensor can witness ({@link liveSensorOf}): a broker callback canary (peer
  *     admission knows the live target's containers alone) or a boolean pair / operand mint while a live DB statement
- *     journal is attached (no tap sees a fork's cloned server). Minted, by the script or by host settlement, before the first hop
+ *     journal is attached (no tap sees a fork's cloned server, and the SQLite sensor log
+ *     keeps the live target's statements alone). Minted, by the script or by host settlement, before the first hop
  *     it pins the round live; minted after the auto-fork, the next hop refuses.
  * Such a hop, page, login or mint used AFTER the auto-fork refuses (one round never observes two universes) and marks
  * the round {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once

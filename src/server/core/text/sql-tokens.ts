@@ -9,18 +9,22 @@
  * - Literals: `'...'` (a doubled quote stays inside), Postgres `E'...'` (backslash escapes; the prefix belongs to the
  *   literal), Postgres `$tag$...$tag$` dollar quoting, MySQL `"..."`.
  * - Identifiers: Postgres `"..."`, MySQL `` `...` ``; bare words are lower-cased.
- * - Bound placeholders: MySQL positional `?`, Postgres numbered `$n`.
+ * - SQLite: `'...'` never reads a backslash as an escape; `[...]` and `` `...` `` are identifiers, `x'<hex>'` is a blob
+ *   literal. `"..."` is its own `ambiguous_double_quoted` token: SQLite reads it as an identifier or, when no column has that
+ *   name and the build allows it (DQS), as a string literal, and the text never shows which.
+ * - Bound placeholders: MySQL and SQLite positional `?`, Postgres numbered `$n`, SQLite `?n`, `:name`, `@name`, `$name`.
  * - Comments: `--` (MySQL needs a following space or control char) and MySQL `#` run to the line end; `/* ... *\/` block
  *   comments (Postgres nests them). MySQL executes the body of `/*! ... *\/`, so its opener is its own token and the body
  *   lexes as statement text.
  * - Whitespace (every char `<= ' '`) yields no token; any other character is a one-char `operator` token.
  *
  * Fail closed: a text whose reading depends on server settings the text does not show (an odd backslash run before the
- * closing quote of a standard literal), an unterminated literal / identifier / comment, or a malformed dollar tag is
+ * closing quote of a standard literal), an unterminated literal / identifier / comment, a malformed dollar tag or SQLite
+ * blob, or a SQLite variable with a TCL suffix (`$a(b)`, `$a::b`: a build option) is
  * `unreadable`, never a best-effort partial token list. Pure and synchronous: no I/O, clock, or module-level state.
  */
 
-export type SqlDialect = 'postgres' | 'mysql'
+export type SqlDialect = 'postgres' | 'mysql' | 'sqlite'
 
 /** Half-open UTF-16 span `[start, end)` of the lexed text. */
 export interface SqlSpan {
@@ -31,10 +35,10 @@ export interface SqlSpan {
 /** How a string literal is delimited (`escape_single`: Postgres `E'...'`, where backslashes escape). */
 export type SqlLiteralDelimiter = 'single' | 'escape_single' | 'double' | 'dollar'
 
-/** A bound placeholder: a MySQL positional `?` (each one its own parameter), or a Postgres numbered `$n`. */
+/** A bound placeholder: a positional `?` (each one its own parameter), a numbered `$n` / `?n`, or a SQLite named one. */
 export type SqlPlaceholder =
   | { readonly kind: 'positional' }
-  | { readonly kind: 'numbered'; readonly text: string }
+  | { readonly kind: 'numbered' | 'named'; readonly text: string }
 
 export type SqlToken =
   | (SqlSpan & {
@@ -45,13 +49,20 @@ export type SqlToken =
   | (SqlSpan & { readonly kind: 'numeric_literal' })
   | (SqlSpan & { readonly kind: 'bound_param'; readonly placeholder: SqlPlaceholder })
   | (SqlSpan & { readonly kind: 'quoted_identifier'; readonly body: SqlSpan })
+  /** SQLite `"..."`: an identifier or a string literal (module doc); a reader must fail closed on both. */
+  | (SqlSpan & { readonly kind: 'ambiguous_double_quoted'; readonly body: SqlSpan })
   | (SqlSpan & { readonly kind: 'word'; readonly text: string })
   | (SqlSpan & { readonly kind: 'operator'; readonly text: string })
   | (SqlSpan & { readonly kind: 'comment'; readonly style: 'line' | 'block' })
   | (SqlSpan & { readonly kind: 'executable_comment_open' })
 
 /** Why a text has no one certain lexical reading. */
-export type SqlUnreadableReason = 'unterminated' | 'ambiguous_backslash' | 'malformed_dollar_tag'
+export type SqlUnreadableReason =
+  | 'unterminated'
+  | 'ambiguous_backslash'
+  | 'malformed_dollar_tag'
+  | 'malformed_blob'
+  | 'ambiguous_variable'
 
 export type SqlLexResult =
   | { readonly kind: 'lexed'; readonly tokens: readonly SqlToken[] }
@@ -155,8 +166,54 @@ function dollarQuoted(sql: string, start: number): Step {
   return { kind: 'string_literal', delimiter: 'dollar', start, end: close + tag.length, body }
 }
 
+/** The SQLite bound parameter at `i` (`?`, `?n`, `:name`, `@name`, `$name`), or `null` when none starts there. */
+function sqliteParam(sql: string, i: number): Step | null {
+  const ch = sql.charAt(i)
+  if (ch === '?') {
+    const end = skipWhile(sql, i + 1, isDigit)
+    const placeholder =
+      end === i + 1
+        ? ({ kind: 'positional' } as const)
+        : ({ kind: 'numbered', text: sql.substring(i, end) } as const)
+    return { kind: 'bound_param', placeholder, start: i, end }
+  }
+  if (ch !== ':' && ch !== '@' && ch !== '$') return null
+  const end = skipWhile(sql, i + 1, isWordPart)
+  if (sql.startsWith('::', end) || (end > i + 1 && sql.charAt(end) === '('))
+    return 'ambiguous_variable'
+  if (end === i + 1) return null
+  const placeholder = { kind: 'named', text: sql.substring(i, end) } as const
+  return { kind: 'bound_param', placeholder, start: i, end }
+}
+
+/** The SQLite tokens no other dialect reads this way, or `null`: the shared rules of {@link tokenAt} read the rest. */
+function sqliteTokenAt(sql: string, i: number): Step | null {
+  const ch = sql.charAt(i)
+  if (ch === '"' || ch === '`') {
+    const kind = ch === '"' ? 'ambiguous_double_quoted' : 'quoted_identifier'
+    return quoted(sql, i, i + 1, ch, 'ordinary', (end, body) => ({ kind, start: i, end, body }))
+  }
+  if (ch === '[') {
+    const close = sql.indexOf(']', i + 1)
+    if (close < 0) return 'unterminated'
+    const body = { start: i + 1, end: close }
+    return { kind: 'quoted_identifier', start: i, end: close + 1, body }
+  }
+  if ((ch === 'x' || ch === 'X') && sql.charAt(i + 1) === "'") {
+    const close = skipWhile(sql, i + 2, isHexDigit)
+    if (sql.charAt(close) !== "'" || (close - i) % 2 !== 0) return 'malformed_blob'
+    const body = { start: i + 2, end: close }
+    return { kind: 'string_literal', delimiter: 'single', start: i, end: close + 1, body }
+  }
+  return sqliteParam(sql, i)
+}
+
 /** The token starting at non-whitespace index `i`. */
 function tokenAt(sql: string, i: number, dialect: SqlDialect): Step {
+  const sqlite = dialect === 'sqlite'
+  const own = sqlite ? sqliteTokenAt(sql, i) : null
+  if (own !== null) return own
+  const postgres = dialect === 'postgres'
   const mysql = dialect === 'mysql'
   const ch = sql.charAt(i)
   const next = sql.charAt(i + 1)
@@ -164,7 +221,7 @@ function tokenAt(sql: string, i: number, dialect: SqlDialect): Step {
     (mysql && ch === '#') ||
     (ch === '-' && next === '-' && (!mysql || sql.charAt(i + 2) <= ' '))
   ) {
-    const end = skipWhile(sql, i, c => c !== '\n' && (mysql || c !== '\r'))
+    const end = skipWhile(sql, i, c => c !== '\n' && (!postgres || c !== '\r'))
     return { kind: 'comment', style: 'line', start: i, end }
   }
   if (ch === '/' && next === '*') {
@@ -174,7 +231,7 @@ function tokenAt(sql: string, i: number, dialect: SqlDialect): Step {
     return typeof end === 'number' ? { kind: 'comment', style: 'block', start: i, end } : end
   }
   if (ch === "'") {
-    return quoted(sql, i, i + 1, "'", 'ambiguous', (end, body) => ({
+    return quoted(sql, i, i + 1, "'", sqlite ? 'ordinary' : 'ambiguous', (end, body) => ({
       kind: 'string_literal',
       delimiter: 'single',
       start: i,
@@ -202,18 +259,18 @@ function tokenAt(sql: string, i: number, dialect: SqlDialect): Step {
   if (mysql && ch === '?') {
     return { kind: 'bound_param', placeholder: { kind: 'positional' }, start: i, end: i + 1 }
   }
-  if (!mysql && ch === '$' && isDigit(next)) {
+  if (postgres && ch === '$' && isDigit(next)) {
     const end = skipWhile(sql, i + 1, isDigit)
     const placeholder = { kind: 'numbered', text: sql.substring(i, end) } as const
     return { kind: 'bound_param', placeholder, start: i, end }
   }
-  if (!mysql && ch === '$' && (next === '$' || isWordStart(next))) return dollarQuoted(sql, i)
+  if (postgres && ch === '$' && (next === '$' || isWordStart(next))) return dollarQuoted(sql, i)
   if (isDigit(ch) || (ch === '.' && isDigit(next)))
     return { kind: 'numeric_literal', start: i, end: numberEnd(sql, i) }
   if (isWordStart(ch)) {
     const end = skipWhile(sql, i, isWordPart)
     const text = sql.substring(i, end).toLowerCase()
-    if (!mysql && text === 'e' && sql.charAt(end) === "'") {
+    if (postgres && text === 'e' && sql.charAt(end) === "'") {
       return quoted(sql, i, end + 1, "'", 'escapes', (close, body) => ({
         kind: 'string_literal',
         delimiter: 'escape_single',
