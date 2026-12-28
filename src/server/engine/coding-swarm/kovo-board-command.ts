@@ -331,7 +331,7 @@ function frontierStateOf(
   return holder === workerId ? 'held_by_you' : 'held_by_other'
 }
 
-/** `kovo-board open`: one tab-separated `OP` / `DIR` row per piece of open work no other worker holds, by wire state. */
+/** `kovo-board open`: one tab-separated `OP` / `DIR` row per piece of open work no other worker holds (`frontierItemsOf`). */
 function listOpenWork(
   board: SwarmBoard,
   workerId: string,

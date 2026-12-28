@@ -178,8 +178,8 @@ describe('kovo-board open', () => {
     assert.deepEqual(
       h.rows('w1').filter(([kind]) => kind === 'DIR'),
       [
-        ['DIR', 'src/api/', 'open', 'readFiles=2/3', 'anchoredFiles=1'],
         ['DIR', 'src/db/', 'open', 'readFiles=0/1', 'anchoredFiles=0'],
+        ['DIR', 'src/api/', 'open', 'readFiles=2/3', 'anchoredFiles=1'],
       ],
     )
     const ops = h.rows('w1').filter(([kind]) => kind === 'OP')

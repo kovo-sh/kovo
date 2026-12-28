@@ -116,8 +116,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'to add facts for a running worker, message_worker it.',
     'Open work: kovo-board open lists every row nobody else holds, one per line for rg. OP: an operation with an ' +
       'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx only needs the same ' +
-      'request replayed as another persona), or a method its server declared that nobody sent. DIR: an indexed source ' +
-      'directory with readFiles/indexedFiles and anchoredFiles: raw counts, never proof that it was reviewed. ' +
+      'request replayed as another persona), a method its server declared that nobody sent, or an object path only GET ' +
+      'was sent to (stateChangingSent=none). DIR: an indexed source directory with readFiles/indexedFiles and anchoredFiles: raw counts, never proof that it was reviewed. ' +
       "kovo-board claim 'METHOD /path' or kovo-board claim <dir>/ takes a row for one session; a stopped worker's rows " +
       'reopen by themselves.',
     'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
