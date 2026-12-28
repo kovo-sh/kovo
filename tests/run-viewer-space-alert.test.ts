@@ -1,13 +1,25 @@
 /** The one message the fetch job sends when the disk for stored runs first runs low. */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { type FreeSpaceWarning, pullSweep, warnOnLowSpace } from '../tools/run-viewer/collect/pull-sweep.mts'
+import {
+  type FreeSpaceWarning,
+  pullSweep,
+  warnOnLowSpace,
+} from '../tools/run-viewer/collect/pull-sweep.mts'
 import { checkDiskReserve } from '../tools/run-viewer/collect/sweep-runs.ts'
 
 const VIEWER = join(import.meta.dirname, '../tools/run-viewer')
@@ -84,7 +96,10 @@ test('the first sweep below the threshold sends one plain message, later ones no
   assert.equal(headers.origin, undefined)
   const { text, ...rest } = JSON.parse(body)
   assert.deepEqual(rest, { route: false })
-  assert.match(text, /^Devbox run-viewer disk free space has dropped below 250 GB: 249\.9 GB is free now\./)
+  assert.match(
+    text,
+    /^Devbox run-viewer disk free space has dropped below 250 GB: 249\.9 GB is free now\./,
+  )
   assert.match(text, /The 100 GB stop reserve remains active/)
   assert.doesNotMatch(text, /\/home\/|@/)
 
@@ -192,6 +207,7 @@ test('pull-sweep.mts itself warns once, and an unreachable room does not fail it
     const command = [join(VIEWER, 'collect/pull-sweep.mts'), '--workers', 'worker-1']
     command.push('--roots', '~/nightly', '--dest', dest, '--min-free-gb', '0', ...args)
     const child = spawn(process.execPath, command, { env, stdio: ['ignore', 'ignore', 'pipe'] })
+    t.after(() => child.kill('SIGKILL'))
     let stderr = ''
     child.stderr.setEncoding('utf8').on('data', text => (stderr += text))
     const status = await new Promise(resolve => child.on('close', resolve))
