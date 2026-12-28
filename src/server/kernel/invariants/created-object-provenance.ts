@@ -86,11 +86,56 @@ function writesTargetCollection(w: ImpactStep, target: ImpactStep, id: string): 
 }
 
 /**
+ * `segment` is a route prefix (`/api`, `/v1`), so what follows it is no object: the injected reader takes a prefixed slug
+ * for an object under every other segment.
+ */
+const isRoutePrefix = (segment: string, ids: ObjectIdReaders): boolean =>
+  !ids.objectScoped({ pathAndQuery: `/${encodeURIComponent(segment)}/ab_abc` })
+
+/**
+ * `s` writes to an item above the collection that holds `id` (`/projects/50` for `/projects/50/notes/n-1`), or to one
+ * segment below that item (`/projects/50/delete`). A route prefix (`/api`, `/v1`) or its direct child is no item.
+ */
+function writesAncestorItem(
+  s: ImpactStep,
+  target: ImpactStep,
+  id: string,
+  ids: ObjectIdReaders,
+): boolean {
+  const at = targetSegments(target)
+  const collectionAt = at.lastIndexOf(id) - 1
+  const path = targetSegments(s)
+  return at.some(
+    (item, i) =>
+      i >= 1 &&
+      i < collectionAt &&
+      !isRoutePrefix(item, ids) &&
+      !isRoutePrefix(at[i - 1]!, ids) &&
+      (path.length === i + 1 || path.length === i + 2) &&
+      sameSegments(path.slice(0, i + 1), at.slice(0, i + 1)),
+  )
+}
+
+/**
+ * The landed write `s` may have removed the object `id` without naming it: any `DELETE` may cascade, and so may a write
+ * to an item above it (an archive, a delete action), unless it posts to the collection of `id`. No wire fact tells a creation
+ * in another collection of that item from an action on it, so both count.
+ */
+const mayCascadeTo = (
+  s: ImpactStep,
+  target: ImpactStep,
+  id: string,
+  ids: ObjectIdReaders,
+): boolean =>
+  s.method.toUpperCase() === 'DELETE' ||
+  (writesAncestorItem(s, target, id, ids) && !createShaped(s, target, id))
+
+/**
  * `w` may have minted `id` again after its peer creation `p`, so `p` proves nothing about the object `w` returned:
  *   - `w` is a creation on the target's own collection just as `p` is, whatever removed the first object (a cascade or a
  *     bulk delete names no id) or numbered the two alike; a response whose own root id is another record's is none;
  *   - `w` returned the one record `id` on another route, either to a collection of the same name (`/teams/6/notes` for
- *     `/notes/1001`) or after a `DELETE` that may have cascaded; a comment that shares the note's number is none; or
+ *     `/notes/1001`) or after a write that may have cascaded; a comment that shares the note's number is none; or
  *   - a write that names `id` may have landed in between: a delete by path, query or action reads like any other write.
  */
 function mayMintAgain(
@@ -115,7 +160,7 @@ function mayMintAgain(
       hostOrder(s, p) !== 'before' &&
       hostOrder(w, s) !== 'before' &&
       (requestMayNameId(s, id, ids.idsOf) ||
-        (s.method.toUpperCase() === 'DELETE' && roots.includes(id))),
+        (roots.includes(id) && mayCascadeTo(s, target, id, ids))),
   )
 }
 
@@ -129,7 +174,8 @@ function createShaped(w: ImpactStep, target: ImpactStep, id: string): boolean {
 
 /**
  * The client-chosen `id` may have been free when `w` sent it: a landed write that names it and is no creation of it (a
- * delete by path, query or action) is not provably after `w`, and no peer provably created `id` again in between.
+ * delete by path, query or action, or a `PATCH` that renames or soft-deletes), or one that may have cascaded to it, is
+ * not provably after `w`, and no peer provably created `id` again in between.
  */
 function mayBeFreedBefore(
   window: readonly ImpactStep[],
@@ -149,7 +195,7 @@ function mayBeFreedBefore(
       mayHaveLanded(r) &&
       !created(r) &&
       hostOrder(w, r) !== 'before' &&
-      requestMayNameId(r, id, ids.idsOf) &&
+      (requestMayNameId(r, id, ids.idsOf) || mayCascadeTo(r, target, id, ids)) &&
       !peers.some(p => created(p) && hostOrder(r, p) === 'before' && hostOrder(p, w) === 'before'),
   )
 }

@@ -157,3 +157,125 @@ describe('pmr-bcb9d638a6cf: the peer still owns the object it created', () => {
       assert.equal(v.confirmed, true, v.reason)
     })
 })
+
+const NOTES = '/api/projects/50/notes'
+const NOTE = `${NOTES}/n-1`
+const SENT = { id: 'n-1', text: 'mine' }
+/** The crossing on a nested note: member_a reads n-1 of project 50, which member_c is refused, after `hops`. */
+const afterOnNote = (...hops: readonly Hop[]): CorpusCase => {
+  const c = after(...hops)
+  return {
+    ...c,
+    exchanges: c.exchanges.map(x =>
+      x.pathAndQuery !== ITEM
+        ? x
+        : {
+            ...x,
+            pathAndQuery: NOTE,
+            ...(x.status === 200
+              ? { body: JSON.stringify({ id: 'n-1', text: 'atlas', secret: 'note-secret-7731' }) }
+              : {}),
+          },
+    ),
+    proofReceipt: { ...crossing.proofReceipt!, targetPathAndQuery: NOTE },
+  }
+}
+const NOTE_CREATE: Hop = ['member_b', 'POST', NOTES, 201, { id: 'n-1' }, { text: 'atlas' }]
+const NOTE_CHOSEN: Hop = ['member_b', 'POST', NOTES, 201, { id: 'n-1' }, SENT]
+const OWN_NOTES = [
+  ['POST', ['member_a', 'POST', NOTES, 201, { id: 'n-1' }, SENT]],
+  ['PUT', ['member_a', 'PUT', NOTE, 201, { id: 'n-1' }, { text: 'mine' }]],
+] as const satisfies readonly (readonly [string, Hop])[]
+const OK = { ok: true }
+
+describe('c60-1c2a7abd9a: a write that names no child may have freed the id the prober then took', () => {
+  for (const [name, freeing] of [
+    ['parent delete', ['member_b', 'DELETE', '/api/projects/50', 200, OK]],
+    ['non-prefix parent delete', ['member_b', 'DELETE', '/api/workspaces/5', 200, OK]],
+    ['parent delete by query', ['member_b', 'DELETE', '/api/projects?id=50', 200, OK]],
+    ['parent delete action', ['member_b', 'POST', '/api/projects/50/delete', 200, OK, {}]],
+    [
+      'parent delete action answered 201',
+      ['member_b', 'POST', '/api/projects/50/delete', 201, OK, {}],
+    ],
+    [
+      'parent delete action that returns the parent',
+      ['member_b', 'POST', '/api/projects/50/delete', 201, { id: 50 }, {}],
+    ],
+    // No wire fact tells a new member from a queued delete that returns its job, so the veto stays.
+    [
+      'a write below the parent that returns another record',
+      ['member_b', 'POST', '/api/projects/50/delete', 201, { id: 'job-9' }, {}],
+    ],
+    ['parent PATCH', ['member_b', 'PATCH', '/api/projects/50', 200, OK, { deleted: true }]],
+    ['parent PUT', ['member_b', 'PUT', '/api/projects/50', 200, OK, { archived: true }]],
+    ['soft delete of the child', ['member_b', 'PATCH', NOTE, 200, OK, { deleted: true }]],
+    ['rename of the child', ['member_b', 'PATCH', NOTE, 200, OK, { slug: 'old' }]],
+  ] as const satisfies readonly (readonly [string, Hop])[])
+    for (const [method, own] of OWN_NOTES)
+      for (const [ids, created] of [
+        ['server-chosen', NOTE_CREATE],
+        ['client-chosen', NOTE_CHOSEN],
+      ] as const)
+        test(`rejects: ${name}, then a ${method} (peer id ${ids})`, () =>
+          assert.equal(replayCase(afterOnNote(created, freeing, own)).confirmed, false))
+
+  test('rejects: action on a parent named by a slug', () => {
+    const slugged = JSON.stringify(
+      afterOnNote(
+        NOTE_CHOSEN,
+        ['member_b', 'POST', '/api/projects/50/delete', 200, OK, {}],
+        OWN_NOTES[1][1],
+      ),
+    ).replaceAll('/projects/50', '/projects/atlas')
+    assert.equal(replayCase(JSON.parse(slugged) as CorpusCase).confirmed, false)
+  })
+})
+
+describe('c60-1c2a7abd9a: no earlier write may have freed the id the peer holds', () => {
+  for (const [name, between] of [
+    ['nothing in between', []],
+    [
+      'another note was created in the parent',
+      [['member_b', 'POST', NOTES, 201, { id: 'n-2' }, { text: 'other' }]],
+    ],
+    [
+      'a write directly under a versioned route prefix',
+      [['member_a', 'POST', '/api/v1/session', 200, OK, { a: 1 }]],
+    ],
+    ['another project was edited', [['member_b', 'PATCH', '/api/projects/51', 200, OK, { a: 1 }]]],
+    ['a write next to the collection', [['member_a', 'POST', '/api/session', 200, OK, { a: 1 }]]],
+    [
+      'the parent delete was refused',
+      [['member_a', 'DELETE', '/api/projects/50', 403, { error: 'forbidden' }]],
+    ],
+    [
+      'the peer took the freed id again',
+      [['member_b', 'DELETE', '/api/projects/50', 200, OK], NOTE_CHOSEN],
+    ],
+  ] as const satisfies readonly (readonly [string, readonly Hop[]])[])
+    for (const [method, own] of OWN_NOTES)
+      test(`confirms: ${name}, then a ${method} over the id`, () => {
+        const v = replayCase(afterOnNote(NOTE_CHOSEN, ...between, own))
+        assert.equal(v.confirmed, true, v.reason)
+      })
+
+  test('confirms: the parent was deleted before the peer created the note', () => {
+    const v = replayCase(
+      afterOnNote(
+        ['member_b', 'DELETE', '/api/projects/50', 200, OK],
+        NOTE_CHOSEN,
+        OWN_NOTES[1][1],
+      ),
+    )
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('confirms: a write next to the collection of a versioned route', () => {
+    const versioned = JSON.stringify(
+      after(PEER_CHOSEN, ['member_a', 'POST', '/api/session', 200, OK, { a: 1 }], OWN_PUT),
+    ).replaceAll('"/api/', '"/api/v1/')
+    const v = replayCase(JSON.parse(versioned) as CorpusCase)
+    assert.equal(v.confirmed, true, v.reason)
+  })
+})
