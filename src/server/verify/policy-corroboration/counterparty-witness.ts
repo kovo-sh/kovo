@@ -6,11 +6,10 @@
  *
  *   - `same_object_served`: another principal was served the very same request with the same leaves, but for those the
  *     host attests as per-request (`isPerRequestLeaf`). Either it is of another known tenant (whether that record is meant
- *     to be shared is the reviewer's question; where a non-path argument rides along, a selector the route may ignore,
- *     the actor's own baseline must lack some of the leaves, or two empty exports match; without a baseline the body
- *     must identify the object the path addresses, `servesAddressedObject`), or the request names no object at all and
- *     the route draws a role line: a same-tenant principal the wire ranks above the actor (`dominatesOnWire`) was served
- *     it and another was refused;
+ *     to be shared is the reviewer's question; where an argument names the object, a selector the route may ignore, the
+ *     actor's own baseline must lack some of the leaves, or two empty exports match), or the request names no object at
+ *     all and the route draws a role line: a same-tenant principal the wire ranks above the actor (`dominatesOnWire`)
+ *     was served it and another was refused;
  *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
  *     own later read of the same operation does not show, and which no write on the actor's side (its own, a same-tenant
  *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`);
@@ -34,7 +33,6 @@ import {
   type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { servesAddressedObject } from './addressed-object.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import { surelyBefore } from './state-pollution.ts'
 import {
@@ -233,8 +231,7 @@ export function counterpartyWitnessOf(
     )
   }
 
-  const isNovelText = (v: string): boolean =>
-    hasLetter(v) && v !== 'true' && v !== 'false' && clockOf(v) === null && isNovel(v)
+  const ignorableSelector = decodedRequestOf(probe).argSlots.some(slot => slot.location !== 'path')
   // Another principal's `403` or typed `2xx` refusal of a request that names no object: the operation is restricted by role.
   const drawsRoleLine =
     namesNoObject(probe) &&
@@ -272,8 +269,7 @@ export function counterpartyWitnessOf(
     if (actor.tenant === null || them.tenant === null) return false
     const isPeer = them.tenant === actor.tenant
     if (isPeer && !(drawsRoleLine && dominatesOnWire(snapshot, them.handle, probe))) return false
-    if (!isPeer && baselines.length === 0 && !servesAddressedObject(probe, leaves, isNovelText))
-      return false
+    if (!isPeer && ignorableSelector && baselines.length === 0) return false
     return showsProbedData(f, isPeer)
   })
   if (sameObjectServed) return 'same_object_served'
