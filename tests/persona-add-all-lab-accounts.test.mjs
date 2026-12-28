@@ -4,14 +4,14 @@
  * the others, and no password reaches the arguments, the output or an error.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { planLabIdp, readLabSignIn } from '../packages/cli/src/lab-idp.mjs'
-import { labSupabaseAccounts } from '../packages/cli/src/lab-supabase-config.mjs'
+import { readLabSupabase } from '../packages/cli/src/lab-supabase-config.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { listenDisposable } from './helpers/disposable.ts'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
@@ -183,7 +183,10 @@ test('one account the server refuses stops none of the others, and its password 
 
 test('an address both signIn and supabase list is one account, with the labels of either', async t => {
   const lab = await labOf(t, {
-    signIn: { google: { redirectUris: ['/cb'] }, accounts: [{ email: 'ada@app-a.test', password: GUS }] },
+    signIn: {
+      google: { redirectUris: ['/cb'] },
+      accounts: [{ email: 'ada@app-a.test', password: GUS }],
+    },
     supabase: LAB.supabase,
   })
   const { rows } = await lab.add()
@@ -194,7 +197,10 @@ test('an address both signIn and supabase list is one account, with the labels o
       ['bobby', 'org-a', 'member'],
     ],
   )
-  assert.deepEqual([lab.registered[0].secret, lab.registered[0].loginConfig.signInVia], [GUS, 'sso'])
+  assert.deepEqual(
+    [lab.registered[0].secret, lab.registered[0].loginConfig.signInVia],
+    [GUS, 'sso'],
+  )
 })
 
 test('two accounts with one handle: the second is refused by name, not renamed', async t => {
@@ -231,8 +237,12 @@ test('`persona` is for Kovo alone: neither the sign-in fake nor Supabase Auth is
   const { repo } = await labOf(t, LAB)
   const signIn = readLabSignIn(repo)
   assert.equal(signIn.kind, 'on')
-  writeFileSync(join(repo, '.kovo', '.env'), 'KOVO_GOOGLE_CLIENT_ID=a\nKOVO_GOOGLE_CLIENT_SECRET=b\n')
+  writeFileSync(
+    join(repo, '.kovo', '.env'),
+    'KOVO_GOOGLE_CLIENT_ID=a\nKOVO_GOOGLE_CLIENT_SECRET=b\n',
+  )
   assert.ok(!JSON.stringify(planLabIdp(repo, signIn, [APP]).accounts).includes('persona'))
-  const file = JSON.parse(readFileSync(join(repo, '.kovo', 'lab.json'), 'utf8'))
-  assert.ok(!JSON.stringify(labSupabaseAccounts(file)).includes('persona'))
+  const supabase = readLabSupabase(repo, signIn, 'app-a-supabase')
+  assert.equal(supabase.kind, 'on', supabase.reason)
+  assert.ok(!JSON.stringify(supabase.accounts).includes('persona'))
 })
