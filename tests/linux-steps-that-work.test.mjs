@@ -3,10 +3,10 @@
 // Commands and system files are fakes; scripts run in a real shell over a temp dir: no Docker, network, root or real home.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 const RUNTIME = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src', 'runtime')
@@ -35,6 +35,10 @@ const TOOLBX = { ...FEDORA, ...IN_CONTAINER, '/run/.containerenv': '' }
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = { code: 1, stdout: '', stderr: '' }
 
+/** Kovo's start lock is a real file, so the home of the fakes is a real folder. */
+const FAKE_HOME = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-fake-home-')))
+after(() => rmSync(FAKE_HOME, { recursive: true, force: true }))
+
 /** `kvm`: what opening /dev/kvm gives ('usable' or an error code); `installed`: packages rpm finds. */
 function fakeHost({ commands = [], files = {}, env = {}, kvm = 'ENOENT', installed = [] } = {}) {
   const contents = new Map(Object.entries({ ...SYSTEM, ...files }))
@@ -43,7 +47,7 @@ function fakeHost({ commands = [], files = {}, env = {}, kvm = 'ENOENT', install
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
   }
   const ctx = {
-    homedir: '/fake-home',
+    homedir: FAKE_HOME,
     env: { PATH: '/usr/bin', ...env },
     interactive: false,
     log: () => {},

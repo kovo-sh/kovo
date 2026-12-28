@@ -3,8 +3,10 @@
 // network, root or real home is used.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { harness } from './helpers/cli-setup-harness.ts'
 
@@ -28,12 +30,16 @@ const RESTART =
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = { code: 1, stdout: '', stderr: '' }
 
+/** Kovo's start lock is a real file, so the home of the fakes is a real folder. */
+const FAKE_HOME = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-fake-home-')))
+after(() => rmSync(FAKE_HOME, { recursive: true, force: true }))
+
 /**
  * An Arch host with Kovo's rootless Docker installed. The engine starts once its firewall module can load: it is loaded
  * (`host.module`). `folders` are the kernels with a folder in /lib/modules.
  */
 function archHost(folders) {
-  const home = '/fake-home'
+  const home = FAKE_HOME
   const p = linux.linuxPaths(home, {})
   const files = new Map([
     ['/run/systemd/system', ''],

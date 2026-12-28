@@ -5,6 +5,7 @@ import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
 import { labWallScript, walledDockerd } from './lab-wall.mjs'
 import { managedDocker } from './linux-clients.mjs'
 import { dockerdDns } from './linux-dns.mjs'
+import { servesAnother } from './linux-engine-folder.mjs'
 import {
   commandPath, exists, isKovoEngine, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run, runtimeDir, SERVICE_NAME, shQuote,
   systemPath,
@@ -360,6 +361,14 @@ export async function waitForEngine(ctx, endpoint, mode) {
   return false
 }
 
+/**
+ * Is the engine that answers at `endpoint` the one on `dataRoot`?
+ * @param {RuntimeCtx} ctx @param {string} endpoint @param {string} dataRoot
+ */
+export async function engineIsOn(ctx, endpoint, dataRoot) {
+  return !(await servesAnother(ctx, managedDocker(linuxPaths(ctx.homedir)), engineEnv(ctx, endpoint), dataRoot))
+}
+
 /** Stop whatever Kovo started its engine as; its service stays set up. */
 async function haltEngine(ctx) {
   const p = linuxPaths(ctx.homedir)
@@ -376,13 +385,15 @@ async function haltEngine(ctx) {
 /**
  * Start the engine alone on `dataRoot`, in the background, see what becomes of it, and stop it.
  * @param {RuntimeCtx} ctx @param {{ user: string, uid: string }} ident @param {string} dataRoot
- * @returns {Promise<'answers' | 'ended' | 'silent'>} `silent`: it still runs at the limit, so it may only be slow
+ * @returns {Promise<'answers' | 'ended' | 'silent'>} `silent`: it still runs at the limit, so it may only be slow, or another
+ *   engine answers in its place
  */
 export async function tryEngineOn(ctx, ident, dataRoot) {
   await haltEngine(ctx)
   try {
     const { mode, xdg } = await spawnBackground(ctx, ident, await dockerdLaunch(ctx, ident, dataRoot))
-    if (await waitForEngine(ctx, `unix://${join(xdg, 'docker.sock')}`, mode)) return 'answers'
+    const endpoint = `unix://${join(xdg, 'docker.sock')}`
+    if (await waitForEngine(ctx, endpoint, mode)) return (await engineIsOn(ctx, endpoint, dataRoot)) ? 'answers' : 'silent'
     return (await engineEnded(ctx, mode)) ? 'ended' : 'silent'
   } finally {
     await haltEngine(ctx)

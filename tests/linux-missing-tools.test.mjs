@@ -4,12 +4,20 @@
 // ~/.profile. Commands and system files are stubs over temp dirs: no Docker, network, root or real home is used.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import fsp from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { harness } from './helpers/cli-setup-harness.ts'
 
@@ -70,6 +78,10 @@ const hostExec = commands => async (cmd, args) => {
   return failed()
 }
 
+/** Kovo's start lock is a real file, so the home of the fakes is a real folder. */
+const FAKE_HOME = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-fake-home-')))
+after(() => rmSync(FAKE_HOME, { recursive: true, force: true }))
+
 /** A host without subordinate id ranges; `files` are its other files. */
 function fakeHost({ commands = ['sudo'], files = {}, exec = hostExec(commands) } = {}) {
   const contents = new Map(Object.entries({ ...SYSTEM, ...files }))
@@ -79,7 +91,7 @@ function fakeHost({ commands = ['sudo'], files = {}, exec = hostExec(commands) }
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
   }
   const ctx = {
-    homedir: '/fake-home',
+    homedir: FAKE_HOME,
     env: { PATH: '/usr/bin' },
     interactive: false,
     log: () => {},
