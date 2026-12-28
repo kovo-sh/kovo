@@ -1,0 +1,128 @@
+{
+  "id": "r305-recall-b1efc6a474-first-refund-nested-final-tp",
+  "side": "tp",
+  "archetype": "over-refund-first-refund-nested-final-total",
+  "description": "A first refund of 140.00 on a paid 100.00 order. The baseline shows no refund total, the response echoes amount 140, and the final read shows the total only inside refund, a record with no id. It equals the echoed amount exactly. The claim confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "First refund above the paid amount, nested in the final read",
+    "impact": "A caller can refund more than the order was paid, so the merchant loses the difference.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "First refund above the paid amount, nested in the final read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"total_paid\":100}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"refund_id\":\"re_1\",\"amount\":140}",
+      "requestJson": {
+        "amount": 140
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refund\":{\"refunded\":140}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-RECALL-B1EFC6A474-FIRST-REFUND-NESTED-FINAL-TP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a1",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}
