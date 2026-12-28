@@ -72,17 +72,21 @@ const RUNNER = join('scripts', 'run-static-checks.ts')
 /** The registry's check-unwired spec (its gate phase is `unwired-export ratchet`, not a `static:` phase). */
 const UNWIRED_CHECK_ID = 'check-unwired'
 /**
- * Registry checks pre-enqueue does not run here: `check-prod-deps` scans the merged build's import closure against
- * the lockfile (the gate's own prod-deps phase, beside the build), and provider secrets + the two commit-trailer
- * guards already ran on the coordinator before placement (in a worker session scripts/worker-self-check.sh runs
- * check-contract-change itself, unconditionally, via scripts/self-check-kernel-parity.sh: never skipped there).
+ * Registry checks pre-enqueue does not run here: provider secrets + the two commit-trailer guards already ran on the
+ * coordinator before placement (in a worker session scripts/worker-self-check.sh runs check-contract-change itself,
+ * unconditionally, via scripts/self-check-kernel-parity.sh: never skipped there).
  */
 const PRE_ENQUEUE_STATIC_SKIP: ReadonlySet<string> = new Set([
-  'check-prod-deps',
   'check-provider-secrets',
   'check-contract-change',
   'check-verdict-flip',
 ])
+/**
+ * The runtime-image check reads sources, the lockfile and the Dockerfile here: a file the image lacks bounces before the
+ * queue. The bundle's own imports stay with the gate, which builds; a pool slot's `build/` is another tree's.
+ */
+const withoutBuild = (s: StaticCheckSpec): StaticCheckSpec =>
+  specId(s) === 'check-prod-deps' ? { ...s, args: [...s.args, '--no-build'] } : s
 /** Per-check wall clock inside the runner (run-static-checks `--check-timeout-ms`). */
 const CHECK_TIMEOUT_MS = 60_000
 const TAIL_LINES = 40
@@ -174,15 +178,16 @@ export function gateStaticSpecs(
   }
 }
 
-/** The gate's registry for `main...HEAD` of `wt`, minus PRE_ENQUEUE_STATIC_SKIP. */
-function preEnqueueStaticSpecs(
+/** The gate's registry for `main...HEAD` of `wt`, minus PRE_ENQUEUE_STATIC_SKIP, each spec as it runs here. */
+export function preEnqueueStaticSpecs(
   wt: string,
   main: string,
   run: Run,
 ): InfraVerdict<StaticCheckSpec[]> {
   const specs = gateStaticSpecs(wt, main, run)
   if (specs.kind === 'inconclusive') return specs
-  return conclusive(specs.value.filter(s => !PRE_ENQUEUE_STATIC_SKIP.has(specId(s))))
+  const kept = specs.value.filter(s => !PRE_ENQUEUE_STATIC_SKIP.has(specId(s)))
+  return conclusive(kept.map(withoutBuild))
 }
 
 // --- Confirmation-kernel lane + its fast guard (KERNEL-REFACTOR-SPEED-AB) ---------------------------------------

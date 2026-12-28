@@ -38,7 +38,7 @@ import {
 import { specId } from './static-check-specs.mts'
 
 type Env = NodeJS.ProcessEnv
-/** Registry checks that read inputs outside the tree: never reused from a memo (pre-enqueue skips them too). */
+/** Registry checks that read inputs outside the tree: never reused from a memo (pre-enqueue skips them, or runs them on the tree alone). */
 const NEVER_MEMOIZED: ReadonlySet<string> = new Set([
   'check-prod-deps',
   'check-provider-secrets',

@@ -27,7 +27,7 @@ import {
   type ReachScope,
 } from '../scripts/lib/test-impact-opaque.mts'
 import { resolveUrlAndBarrelEdges } from '../scripts/lib/test-impact-url-barrel.mts'
-import { assertMjsSuitePassed, runMjsSuite } from './helpers/mjs-suite-run.ts'
+import { assertMjsSuitePassed, failedMjsCases, runMjsSuite } from './helpers/mjs-suite-run.ts'
 import { ALWAYS_ON, makeFixture, T, write } from './helpers/test-impact-fixture.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -283,5 +283,22 @@ test('a new file is found and fails its shard when it fails, crashes or runs not
     Object.keys(files)
       .filter(f => f !== 'tests/green.test.mjs')
       .sort(),
+  )
+})
+
+test('a failed .test.mjs file opens with its failed cases, not with the cases that passed', async t => {
+  const root = makeFixture(t)
+  const file = 'tests/mixed.test.mjs'
+  write(
+    root,
+    file,
+    "import assert from 'node:assert/strict'\nimport { test } from 'node:test'\ntest('fine', () => {})\n" +
+      "test('broken', () => assert.equal(1, 2, 'one is not two'))\n",
+  )
+  const r = await runMjsSuite(t, file, root)
+  assert.deepEqual(failedMjsCases(r.stdout), ['not ok 2 - broken: one is not two'])
+  assert.throws(
+    () => assertMjsSuitePassed(file, r),
+    (e: Error) => e.message.split('\n')[1] === 'not ok 2 - broken: one is not two',
   )
 })

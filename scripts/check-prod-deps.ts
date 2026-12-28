@@ -45,7 +45,8 @@
  * optional dependency. Unmodelled sources (globs, `${VAR}`, `--exclude`, heredocs) cover nothing.
  * Skipped (with a note) only when the root has no `Dockerfile`.
  *
- * Usage: node scripts/check-prod-deps.ts [--root <dir>] [--json]
+ * Usage: node scripts/check-prod-deps.ts [--root <dir>] [--json] [--no-build]
+ *        `--no-build` ignores `build/server/**`: a reused checkout may hold another tree's build.
  * Exit:  0 clean, 1 violations, 2 misconfiguration (missing package.json / package-lock.json).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -735,10 +736,12 @@ function readJson<T>(path: string): T {
 export function main(argv: readonly string[]): void {
   let root = process.cwd()
   let json = false
+  let includeBuild = true
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--root') root = resolve(argv[++i] ?? '.')
     else if (arg === '--json') json = true
+    else if (arg === '--no-build') includeBuild = false
     else {
       process.stderr.write(`check-prod-deps: unknown option ${arg}\n`)
       process.exit(2)
@@ -747,7 +750,7 @@ export function main(argv: readonly string[]): void {
   const t0 = performance.now()
   const packageJson = readJson<PackageJsonLike>(join(root, 'package.json'))
   const lock = readJson<PackageLockLike>(join(root, 'package-lock.json'))
-  const scan = collectScanSources(root, { includeBuild: true })
+  const scan = collectScanSources(root, { includeBuild })
   const { sources, buildScanned } = scan
   const report = checkProdDeps({ sources, packageJson, lock })
   const dockerfile = checkRepoDockerfileCopies(root, scan)
@@ -759,7 +762,7 @@ export function main(argv: readonly string[]): void {
   } else {
     const scope = buildScanned
       ? 'serve.ts + cli.ts + src/server/** closure + build/server/**'
-      : 'serve.ts + cli.ts + src/server/** closure (build/server absent)'
+      : 'serve.ts + cli.ts + src/server/** closure (build/server not scanned)'
     process.stdout.write(`check-prod-deps: scanned ${report.scannedFiles} files (${scope}) in ${ms}ms; ${report.packages.length} runtime packages\n`)
     if (report.transitivePackages.length > 0) {
       process.stdout.write(`  note: relying on transitive prod deps (prefer direct "dependencies"): ${report.transitivePackages.join(', ')}\n`)
