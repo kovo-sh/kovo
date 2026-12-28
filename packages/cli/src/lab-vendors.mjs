@@ -30,7 +30,7 @@ import { gitTopLevel } from './app-pick.mjs'
 import { CLERK_ENV } from './lab-clerk.mjs'
 import { clerkFrontendHost, readLabSecrets, readManifestObject, writeLabManifest } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import {
   askVendors, choiceMeanings, lacking, recommendation, recommendedUse, settleVendor, usesText, useTest, vendorOptions,
 } from './lab-vendor-advice.mjs'
@@ -175,14 +175,6 @@ export async function fakedVendorHosts(repo, reports) {
         .filter(host => !spec.runtimeOnlyHosts.includes(host))
         .map(host => ({ host, vendor: r.vendor, label: spec.label }))
     })
-}
-
-/**
- * Vendor questions whose option commands act on the same lab as the call that asked them (`--repo` when needed).
- * @param {import('./lab-repo.mjs').LabRepo} lab @param {VendorQuestion[]} questions @returns {VendorQuestion[]}
- */
-export function scopeVendorQuestions(lab, questions) {
-  return questions.map(q => ({ ...q, options: q.options.map(o => ({ ...o, command: labCommand(lab, o.command) })) }))
 }
 
 /**

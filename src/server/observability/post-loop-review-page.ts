@@ -6,7 +6,6 @@ import {
   allOf,
   lastOf,
   leadRows,
-  packetsOfReview,
   readReviewBodies,
   type LeadReviewRow,
 } from './post-loop-passes.ts'
@@ -46,6 +45,17 @@ interface FactCheckExchange {
     | { readonly kind: 'did_not_finish' }
 }
 
+/** The second review of an acquittal whose reviewer had not read every line its sibling reviews cited. */
+interface SecondReview {
+  readonly startedAt: number
+  /** The case file it started from; its instructions are the first review's. */
+  readonly caseFile: string
+  /** How many of the page's turns are the first review's. The others are the second one's. */
+  readonly firstTurnCount: number
+  /** Whose answer the case settled on. Null: on neither, because it was cut off, failed or is still running. */
+  readonly decidedBy: 'first' | 'second' | 'not_recorded' | null
+}
+
 export interface PostLoopReviewPage {
   readonly phase: 'post_loop_review'
   readonly kind: 'lead_review'
@@ -56,6 +66,8 @@ export interface PostLoopReviewPage {
     BodyOf<'review_turn'>,
     'startedAt' | 'durationMs' | 'transcript' | 'hostMessages' | 'outcome'
   >[]
+  /** Null: the case was reviewed once. */
+  readonly second: SecondReview | null
   /** Verdicts Kovo sent back for correction, oldest first. */
   readonly sentBack: readonly SentBackVerdict[] | NotRecorded
   /** The verdict the review settled on. Null when it ended without one. */
@@ -65,10 +77,10 @@ export interface PostLoopReviewPage {
 }
 
 /** The check of the last verdict that reached one; an earlier one's finding is what `sentBack` says of its verdict. */
-function factCheckOf(records: readonly ReviewBody[], row: LeadReviewRow) {
+function factCheckOf(records: readonly ReviewBody[], settled: FactCheck | null) {
   const own = records.slice(records.findLastIndex(({ kind }) => kind === 'fact_check_opened'))
   const opened = lastOf(own, 'fact_check_opened')
-  if (!opened) return row.factCheck === null ? null : NOT_RECORDED
+  if (!opened) return settled === null ? null : NOT_RECORDED
   const ended = lastOf(own, 'fact_check_ended')
   const exchange: FactCheckExchange = {
     kind: 'recorded',
@@ -85,8 +97,8 @@ function factCheckOf(records: readonly ReviewBody[], row: LeadReviewRow) {
 }
 
 /** Whether a review with this result rests on a verdict the reviewer gave. */
-function restsOnVerdict({ result }: LeadReviewRow): boolean {
-  switch (result.kind) {
+function restsOnVerdict(kind: LeadReviewRow['result']['kind']): boolean {
+  switch (kind) {
     case 'flaw_seen_live':
     case 'flaw_source_only':
     case 'no_violation':
@@ -109,6 +121,25 @@ function restsOnVerdict({ result }: LeadReviewRow): boolean {
   }
 }
 
+/** The label of an acquittal (`DEFENSE_ATTORNEY_LABELS`), the only verdict that earns a second review. */
+const ACQUITTAL = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
+
+/**
+ * Whose answer a reopened case settled on. The first one was an acquittal, so any other settled answer is the second's.
+ * An acquittal is the second's only if it gave one: when it ended without a usable answer, the first one stands.
+ */
+function decidedByOf(
+  { result }: LeadReviewRow,
+  secondRecords: readonly ReviewBody[],
+  recordsVerdicts: boolean,
+): SecondReview['decidedBy'] {
+  if (!restsOnVerdict(result.kind)) return null
+  if (result.kind !== 'no_violation') return 'second'
+  if (!recordsVerdicts) return 'not_recorded'
+  const given = lastOf(secondRecords, 'verdict_given')?.verdict
+  return given?.label === ACQUITTAL ? 'second' : 'first'
+}
+
 /**
  * The review `reviewId` names (`LeadReviewRow.reviewId`), or null when no close recorded it. `liveAttempt` names the close
  * that is still under way, if any.
@@ -124,9 +155,13 @@ export function buildReviewPage(
       lead => lead.reviewId === reviewId,
     )
     if (!row) continue
-    const packets =
-      row.packetSha256 === null ? new Set() : packetsOfReview(bodies, row.packetSha256)
-    const own = bodies.filter(body => 'packetSha256' in body && packets.has(body.packetSha256))
+    const recordsOf = (packets: ReadonlySet<string>) =>
+      bodies.filter(body => 'packetSha256' in body && packets.has(body.packetSha256))
+    const { packetSha256: packet } = row
+    const first = recordsOf(new Set(packet === null ? [] : [packet]))
+    const reopened = allOf(bodies, 'review_reopened').findLast(({ reopens }) => reopens === packet)
+    const later = reopened ? recordsOf(new Set([reopened.packetSha256])) : []
+    const own = [...first, ...later]
     const files = lastOf(bodies, 'case_files_written')
     const file = files?.cases.find(({ packetSha256 }) => packetSha256 === row.packetSha256)
     const system = file && files?.systems[file.system]
@@ -135,20 +170,30 @@ export function buildReviewPage(
     }))
     // Every close that records verdicts records where its leads came from, before the first one.
     const recordsVerdicts = lastOf(bodies, 'lead_origins') !== undefined
+    const decidedBy = reopened ? decidedByOf(row, later, recordsVerdicts) : null
+    // A second review that decided nothing may still have given a verdict, which the case does not rest on.
+    const deciding = decidedBy === 'first' ? first : own
+    const turns = allOf(own, 'review_turn')
     const page: PostLoopReviewPage = {
       ...{ phase: 'post_loop_review', kind: 'lead_review', row },
       opening:
         file === undefined || system === undefined
           ? NOT_RECORDED
           : { system, caseFile: file.caseFile },
-      turns: allOf(own, 'review_turn').map(
-        ({ startedAt, durationMs, transcript, hostMessages, outcome }) => ({
-          ...{ startedAt, durationMs, transcript, hostMessages, outcome },
-        }),
-      ),
+      turns: turns.map(({ startedAt, durationMs, transcript, hostMessages, outcome }) => ({
+        ...{ startedAt, durationMs, transcript, hostMessages, outcome },
+      })),
+      second: reopened
+        ? {
+            ...{ startedAt: reopened.at, caseFile: reopened.caseFile, decidedBy },
+            firstTurnCount: allOf(first, 'review_turn').length,
+          }
+        : null,
       sentBack: recordsVerdicts || sentBack.length > 0 ? sentBack : NOT_RECORDED,
-      verdict: lastOf(own, 'verdict_given')?.verdict ?? (restsOnVerdict(row) ? NOT_RECORDED : null),
-      factCheck: factCheckOf(own, row),
+      verdict:
+        lastOf(deciding, 'verdict_given')?.verdict ??
+        (restsOnVerdict(row.result.kind) ? NOT_RECORDED : null),
+      factCheck: factCheckOf(deciding, decidedBy === 'first' ? null : row.factCheck),
     }
     return cleanTexts(page, clean)
   }

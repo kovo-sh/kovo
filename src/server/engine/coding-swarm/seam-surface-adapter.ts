@@ -601,9 +601,11 @@ export class RunSurfaceAdapter {
   /** The run's open work, one typed row each (`kovo-board open`). */
   frontier(): readonly FrontierItem[] {
     const { operations, mounts } = this.ledger.snapshot()
+    const { unsentMutating, unsentAllowed } = this.siblings.read(operations, mounts)
     return frontierItemsOf({
       open: unprovedOperationsOf(operations, mounts).open,
-      unsentAllowed: this.siblings.read(operations, mounts).unsentAllowed,
+      unsentMutating,
+      unsentAllowed,
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
     })
   }

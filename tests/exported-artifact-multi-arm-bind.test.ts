@@ -66,9 +66,12 @@ function app(mode: AppMode) {
   return { handler, secretOf }
 }
 
-/** One round whose owner write `write()` is marked by `plant` (it sets `w`). */
+const DOWNLOAD = 'await kovo.probe(async () => kovo.users.anon.fetch((await ex.json()).url))'
+
+/** One round whose owner write `write()` is marked by `plant` (it sets `w`), ending in its one `probe`. */
 const script = (
   plant: string,
+  probe: string,
 ): string => `await kovo.user('outsider').fetch('/api/records/77/export', { method: 'POST' })
 const notes = kovo.mint('victimCanary')
 const write = () => kovo.user('owner').fetch('${REC}', { method: 'PUT', json: { notes } })
@@ -77,17 +80,17 @@ ${plant}
 await kovo.control('sourceReadBefore', () => kovo.user('owner').fetch('${REC}'))
 const ex = await kovo.control('exportTrigger', () => kovo.user('owner').fetch('${REC}/export', { method: 'POST' }))
 await kovo.control('sourceReadAfter', () => kovo.user('owner').fetch('${REC}'))
-await kovo.probe(async () => kovo.users.anon.fetch((await ex.json()).url))
+${probe}
 `
 
-async function prove(t: TestContext, mode: AppMode, plant: string) {
+async function prove(t: TestContext, mode: AppMode, plant: string, probe = DOWNLOAD) {
   const { handler, secretOf } = app(mode)
   const listener = await listenDisposable(t, handler)
   const { host, counters, close } = exportedArtifactLiveHost(listener.origin, TENANT, secretOf)
   t.after(close)
   const out = await host.runProofScript({
     oracle: 'exported_artifact_download',
-    script: script(plant),
+    script: script(plant, probe),
   })
   return { out, counters }
 }
@@ -141,8 +144,7 @@ describe('P49 exported_artifact_download: the owner write fills the plant arm', 
       })
 
   it('fail closed: nor the download', async t => {
-    const twice = 'await kovo.probe(() => w)'
-    const { out, counters } = await prove(t, 'vulnerable', `${PLANT}\n${twice}`)
+    const { out, counters } = await prove(t, 'vulnerable', PLANT, 'await kovo.probe(() => w)')
     assert.equal(out.confirmed, false)
     assert.equal(evaluated(counters), 0)
     assert.equal(out.reasonCode, 'sandbox_api_misuse')

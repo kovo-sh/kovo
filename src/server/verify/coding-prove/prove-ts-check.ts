@@ -17,7 +17,9 @@
  *     `performance.now()`) on a path every round run takes (`failsRound`): V8 throws a `ReferenceError` there that
  *     fails the round. A name the script probes (`typeof x`, `x?.()`, `globalThis.x`) or assigns itself, and a call
  *     that may never run (a branch, an uncalled function, a callback) or whose throw a `catch` / `.catch()` absorbs,
- *     stays a warning.
+ *     stays a warning;
+ *   - a second `kovo.probe`, a second unnamed `kovo.control`, or an unnamed control after the probe that every round
+ *     would refuse at run time (`prove-ts-phase-shape-lint.ts`).
  * An excess argument, or a non-literal argument of the wrong type, is advisory: the checking callees refuse those at run
  * time with their own structured `sandbox_api_misuse` usage line.
  * Every other strict diagnostic (strictNullChecks, implicit any, a lib-typed mismatch) is a non-blocking advisory
@@ -31,6 +33,7 @@ import type ts from 'typescript-v6'
 import { compiler } from './ts-compiler.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
 import { deniedPageMethodMessage, pagePolicyKeyOf } from './prove-page-policy.ts'
+import { phaseShapeErrorsOf } from './prove-ts-phase-shape-lint.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
 import { expressionSourceOf } from './prove-round-source.ts'
 import { type KovoPersonaBinding, personaIdDeclaration } from './sdk-persona-ids.ts'
@@ -38,14 +41,24 @@ import { type KovoPersonaBinding, personaIdDeclaration } from './sdk-persona-ids
 /** One script-file diagnostic at its 1-based script position (the script as written, not the IIFE wrapper). */
 export interface TsPreflightFinding {
   readonly at: ScriptPoint
-  /** The TypeScript diagnostic code (`2339`, `7006`, ...). */
+  /** The TypeScript diagnostic code (`2339`, `7006`, ...); `PHASE_SHAPE_CODE` for a `phase_shape` refusal. */
   readonly code: number
   readonly message: string
 }
 
-/** A refused finding: `kovo.d.ts` misuse, or a call rooted at `name`, which the proof realm does not define. */
+/** The `code` of a phase-shape refusal: no TypeScript diagnostic stands behind it. */
+const PHASE_SHAPE_CODE = 0
+
+/**
+ * A refused finding: `kovo.d.ts` misuse, phase blocks in an order every round refuses, or a call rooted at `name`, which
+ * the proof realm does not define.
+ */
 export type TsPreflightHardError = TsPreflightFinding &
-  ({ readonly kind: 'sdk_misuse' } | { readonly kind: 'undefined_global'; readonly name: string })
+  (
+    | { readonly kind: 'sdk_misuse' }
+    | { readonly kind: 'phase_shape' }
+    | { readonly kind: 'undefined_global'; readonly name: string }
+  )
 
 /**
  * The preflight verdict: `ok: false` carries at least one hard error (the only refusals); `warnings` are every other
@@ -624,16 +637,36 @@ function sdkMisuseOf(
 const headOf = (d: ts.Diagnostic): string =>
   typeof d.messageText === 'string' ? d.messageText : d.messageText.messageText
 
-function findingOf(sf: ts.SourceFile, d: ts.Diagnostic): TsPreflightFinding {
-  const ts = compiler()
-  const { line, character } = sf.getLineAndCharacterOfPosition(d.start ?? 0)
+/** The script position of wrapper offset `pos`. */
+function pointAt(sf: ts.SourceFile, pos: number): ScriptPoint {
+  const { line, character } = sf.getLineAndCharacterOfPosition(pos)
   // Wrapper line 0 is the IIFE header: wrapper line N (0-based) is script line N (1-based), clamped onto the script.
-  return {
-    at: { line: Math.max(1, line), column: character + 1 },
-    code: d.code,
-    message: ts.flattenDiagnosticMessageText(d.messageText, ' '),
-  }
+  return { line: Math.max(1, line), column: character + 1 }
 }
+
+const findingOf = (sf: ts.SourceFile, d: ts.Diagnostic): TsPreflightFinding => ({
+  at: pointAt(sf, d.start ?? 0),
+  code: d.code,
+  message: compiler().flattenDiagnosticMessageText(d.messageText, ' '),
+})
+
+/** The phase blocks every round of the script would refuse for their order or count. */
+const phaseShapeRefusalsOf = (
+  checker: ts.TypeChecker,
+  sf: ts.SourceFile,
+): readonly TsPreflightHardError[] =>
+  phaseShapeErrorsOf(sf, {
+    checker,
+    declaredInSdk,
+    awaitOf,
+    isConditionalOrCaught,
+    failsRound: n => failsRound(checker, n),
+  }).map(({ call, message }) => ({
+    at: pointAt(sf, call.getStart(sf)),
+    code: PHASE_SHAPE_CODE,
+    message,
+    kind: 'phase_shape',
+  }))
 
 /** One diagnostic as a refusal (`hard`) or an advisory; an undefined name reads as the realm fact, not a tsc lib tip. */
 function classify(
@@ -659,14 +692,16 @@ function classify(
     : { warning: undefinedName }
 }
 
-/** `script:<line>:<col> TS<code> <message>`: one finding as a single worker-facing line. */
-export const tsPreflightLineOf = (f: TsPreflightFinding): string =>
-  `script:${f.at.line}:${f.at.column} TS${f.code} ${f.message}`
+/** `script:<line>:<col> TS<code> <message>`: one finding as a single worker-facing line (a phase refusal has no code). */
+export const tsPreflightLineOf = (f: TsPreflightFinding): string => {
+  const code = f.code === PHASE_SHAPE_CODE ? '' : `TS${f.code} `
+  return `script:${f.at.line}:${f.at.column} ${code}${f.message}`
+}
 
 /**
  * `tsc --strict` of `source` against `kovo.d.ts`, the `personas` of its run and the realm's globals: `ok: false` only on
- * SDK misuse (an unknown member or key, a refused string literal, a missing required argument) or an unguarded
- * call of a name the realm does not define; every
+ * SDK misuse (an unknown member or key, a refused string literal, a missing required argument), phase blocks every
+ * round refuses for their order, or an unguarded call of a name the realm does not define; every
  * other diagnostic is an advisory warning. Deterministic in its input (the thread keeps only parse caches;
  * `surface` is the same for the whole process, so its first value is parsed once). Synchronous
  * and CPU-bound: the scan calls it through `preflightProofTypeScript`, never on its own event loop.
@@ -690,6 +725,7 @@ export function checkProofTypeScript(
     if ('hard' in c) hard.push(c.hard)
     else warnings.push(c.warning)
   }
+  hard.push(...phaseShapeRefusalsOf(checker, sf))
   const [first, ...rest] = hard
   return first === undefined
     ? { ok: true, hardErrors: [], warnings }

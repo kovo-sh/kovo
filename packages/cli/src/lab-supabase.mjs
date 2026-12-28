@@ -20,6 +20,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
 import { composeLiteral as literal, GATE_IMAGE } from './lab-egress.mjs'
+import { downloadLabel, missingImages, ociArch } from './image-prefetch.mjs'
 import { updateKovo } from './install-behind.mjs'
 import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
@@ -47,7 +48,8 @@ export const SUPABASE_NAME = 'supabase'
 
 /**
  * Supabase's own images, the versions the Supabase CLI pinned on 2026-12-07 (supabase/cli commit 2fee799), by multi-arch
- * index digest. To move them, take the newest CLI pins at least 14 days old and read each digest from the registry.
+ * index digest. To move them, take the newest CLI pins at least 14 days old and read each digest
+ * and size ({@link DOWNLOAD_MB}) from the registry.
  */
 export const SUPABASE_IMAGES = Object.freeze({
   postgres17: 'supabase/postgres:17.12.0.006@sha256:1fe65f6411963e7aee04b9bbf4dbec784879cf179e447ca54b040454bb01e6a7',
@@ -57,6 +59,25 @@ export const SUPABASE_IMAGES = Object.freeze({
   rest: 'postgrest/postgrest:v16.7@sha256:0afce71736e4864fddcfe3c77b8cea5861e62252dba3639dc449ebfea6c643b4',
   kong: 'kong:2.8.1@sha256:1b53405d8680a09d6f44494b7990bf7da2ea43f84a258c59717d4539abf09f6d',
 })
+
+/**
+ * What each pinned image downloads (config and compressed layers), in MB. Kept here because Docker Hub counts every manifest it
+ * is asked for against the limit of the pulls themselves. @type {Record<keyof typeof SUPABASE_IMAGES, Record<string, number>>}
+ */
+const DOWNLOAD_MB = {
+  postgres17: { amd64: 318, arm64: 316 },
+  postgres15: { amd64: 317, arm64: 314 },
+  auth: { amd64: 30, arm64: 28 },
+  storage: { amd64: 247, arm64: 243 },
+  rest: { amd64: 20, arm64: 20 },
+  kong: { amd64: 47, arm64: 46 },
+}
+
+/** @param {string} image one of {@link SUPABASE_IMAGES} @returns {number | null} null: no size for this processor */
+function supabaseDownloadMb(image) {
+  const name = /** @type {(keyof typeof SUPABASE_IMAGES)[]} */ (Object.keys(SUPABASE_IMAGES)).find(key => SUPABASE_IMAGES[key] === image)
+  return name === undefined ? null : DOWNLOAD_MB[name][ociArch()] ?? null
+}
 
 const ROLES = 'supabase-roles'
 const AUTH = 'supabase-auth'
@@ -204,12 +225,15 @@ export function withSupabaseCallback(signIn, supabase) {
 
 /**
  * Pull the images the engine lacks before `compose up`, so a first download never eats the boot's wait for health.
- * @param {LabEngine} engine @param {SupabaseOn} supabase @returns {Promise<SupabasePull>}
+ * @param {LabEngine} engine @param {SupabaseOn} supabase @param {(label: string) => void} onDownload hears of each download as it
+ *   starts @returns {Promise<SupabasePull>}
  */
-export async function pullSupabaseImages(engine, supabase) {
+export async function pullSupabaseImages(engine, supabase, onDownload) {
   const { auth, storage, rest, kong } = SUPABASE_IMAGES
-  for (const image of [dbImage(supabase), auth, storage, rest, kong]) {
-    if ((await engine.docker(['image', 'inspect', '--format', '{{.Id}}', image])).code === 0) continue
+  const images = [dbImage(supabase), auth, storage, rest, kong]
+  const downloads = await missingImages(args => engine.docker(args), images, supabaseDownloadMb)
+  for (const [index, { image }] of downloads.entries()) {
+    onDownload(downloadLabel('the Supabase images', downloads, index))
     const pulled = await engine.docker(['pull', image])
     if (pulled.code === 0) continue
     const logTail = boundedLogTail(output(pulled))

@@ -8,8 +8,9 @@ import { CliError } from './util.mjs'
  * Where the repo came from: `flag` = `--repo`; `cwd` = the current folder (it has `.kovo/lab.json`, git or not) or the
  * git repo holding it (it has a `.kovo/` lab, or setup chose no local app); `setup_app` = the app `kovo setup`
  * selected. `platform` shapes the quoting of `--repo` in remediation commands for the user's shell (PowerShell on
- * Windows).
- * @typedef {{ kind: 'flag' | 'cwd' | 'setup_app', repo: string, selectedRepo: string | null, platform: string }} LabRepo
+ * Windows). `otherHere`: the same command without `--repo`, run in the current folder, acts on another repo.
+ * @typedef {{ kind: 'flag' | 'cwd' | 'setup_app', repo: string, selectedRepo: string | null, platform: string,
+ *   otherHere: boolean }} LabRepo
  */
 
 /**
@@ -25,15 +26,20 @@ export async function findLabRepo(ctx, flags, deps, state) {
   const selected = state.app && state.app.kind !== 'url' ? state.app.path : null
   const selectedRepo = selected === null ? null : resolve(ctx.cwd, selected)
   const { platform } = ctx
-  if (flags.repo !== undefined) return { kind: 'flag', repo: resolve(ctx.cwd, flags.repo), selectedRepo, platform }
+  if (flags.repo !== undefined) {
+    const repo = resolve(ctx.cwd, flags.repo)
+    const here = await findLabRepo(ctx, {}, deps, state)
+    return { kind: 'flag', repo, selectedRepo, platform, otherHere: here?.repo !== repo }
+  }
+  const otherHere = false
   const cwd = resolve(ctx.cwd)
-  if (existsSync(join(cwd, '.kovo', 'lab.json'))) return { kind: 'cwd', repo: cwd, selectedRepo, platform }
+  if (existsSync(join(cwd, '.kovo', 'lab.json'))) return { kind: 'cwd', repo: cwd, selectedRepo, platform, otherHere }
   const top = await deps.gitTopLevel(ctx)
   const cwdRepo = top === null ? null : resolve(ctx.cwd, top)
   if (cwdRepo !== null && existsSync(join(cwdRepo, '.kovo')))
-    return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform }
-  if (selectedRepo !== null) return { kind: 'setup_app', repo: selectedRepo, selectedRepo, platform }
-  if (cwdRepo !== null) return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform }
+    return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform, otherHere }
+  if (selectedRepo !== null) return { kind: 'setup_app', repo: selectedRepo, selectedRepo, platform, otherHere }
+  if (cwdRepo !== null) return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform, otherHere }
   return null
 }
 
@@ -44,6 +50,17 @@ export async function resolveLabRepo(...args) {
   return lab
 }
 
+/**
+ * The app setup chose, as the repo of the lab commands `kovo setup` and `kovo status` print; null without a local app.
+ * @param {Parameters<typeof findLabRepo>[0]} ctx @param {Parameters<typeof findLabRepo>[2]} deps
+ * @param {Parameters<typeof findLabRepo>[3]} state @returns {Promise<LabRepo | null>}
+ */
+export async function chosenLabRepo(ctx, deps, state) {
+  const here = await findLabRepo(ctx, {}, deps, state)
+  if (here === null || here.selectedRepo === null) return null
+  return { ...here, kind: 'setup_app', repo: here.selectedRepo, otherHere: here.repo !== here.selectedRepo }
+}
+
 /** The envelope's account of which repo the call used. @param {LabRepo} lab */
 function labRepoData(lab) {
   return { labRepo: { source: lab.kind, path: lab.repo } }
@@ -52,12 +69,13 @@ function labRepoData(lab) {
 const LAB_COMMAND = /^kovo lab (boot|down|logs|mail|vendor)(?=\s|$)/
 
 /**
- * The same `kovo lab …` command with `--repo` when the call resolved to a repo other than the setup-selected one, so
- * running it acts on the same lab. Other commands (and ones already naming `--repo`) pass through unchanged.
+ * The same `kovo lab …` command with `--repo` when the call resolved to a repo other than the setup-selected one, or when
+ * the current folder has a lab of its own, so running it acts on the same lab. Other commands (and ones already naming `--repo`) pass through unchanged.
  * @template {string | null | undefined} C @param {LabRepo} lab @param {C} command @returns {C | string}
  */
 export function labCommand(lab, command) {
-  if (lab.repo === lab.selectedRepo || typeof command !== 'string' || /\s--repo(\s|=)/.test(command)) return command
+  if (typeof command !== 'string' || /\s--repo(\s|=)/.test(command)) return command
+  if (lab.repo === lab.selectedRepo && !lab.otherHere) return command
   const head = LAB_COMMAND.exec(command)
   return head ? `${head[0]} --repo ${userShellQuote(lab, lab.repo, '--repo')}${command.slice(head[0].length)}` : command
 }
@@ -86,16 +104,29 @@ function scopeLabFixes(lab, fixes) {
 }
 
 /**
+ * Envelope data with every `command` in it (the next step, the options of a vendor question) run through `labCommand`.
+ * @param {LabRepo} lab @param {any} value @returns {any}
+ */
+function scopeLabData(lab, value) {
+  if (Array.isArray(value)) return value.map(item => scopeLabData(lab, item))
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, key === 'command' ? labCommand(lab, item) : scopeLabData(lab, item)]),
+  )
+}
+
+/**
  * Wrap an onboarding `emit` so every envelope reports the lab repo, names the lab folder in its message, and keeps
- * `--repo` in its lab commands (remediation and prose alike).
- * @param {(status: string, message: string, data?: object, fixes?: any[]) => number} emit @param {LabRepo} lab
+ * `--repo` in its lab commands (remediation, data and prose alike).
+ * @param {(status: string, message: string, data?: object, fixes?: any[], warnings?: any[]) => number} emit @param {LabRepo} lab
  */
 export function labScopedEmit(emit, lab) {
-  return (status, message, data = {}, fixes = []) =>
+  return (status, message, data = {}, fixes = [], warnings = []) =>
     emit(
       status,
       `${scopeLabText(lab, message)} Lab folder: ${lab.repo}.`,
-      { ...data, ...labRepoData(lab) },
+      { ...scopeLabData(lab, data), ...labRepoData(lab) },
       scopeLabFixes(lab, fixes),
+      warnings.map(warning => ({ ...warning, message: scopeLabText(lab, warning.message) })),
     )
 }

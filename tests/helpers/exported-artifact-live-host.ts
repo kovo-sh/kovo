@@ -16,19 +16,23 @@ import { UNTRACKED_DISPOSABLE_OBJECTS } from '../../src/server/boundary/transpor
 import { createSeamSend } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
-import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
+import {
+  createCodingProveHost,
+  type CodingProveHostOptions,
+} from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './prove-host-test-ports.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 
 /**
  * The real prove stack (broker -> live egress -> fact log -> prove host) over one origin: one bearer persona per
- * `tenantOf` key (its handle and host persona id), each of its tenant.
+ * `tenantOf` key (its handle and host persona id), each of its tenant. `ports` binds a tap the round's kernel feeds.
  */
 export function exportedArtifactLiveHost<Who extends string>(
   origin: string,
   tenantOf: Readonly<Record<Who, string>>,
   secretOf: Readonly<Record<Who, string>>,
+  ports: Partial<Pick<CodingProveHostOptions, 'kernelSnapshots'>> = {},
 ) {
   const TENANT = tenantOf
   const runId = `ku4-live-${randomUUID()}`
@@ -101,6 +105,7 @@ export function exportedArtifactLiveHost<Who extends string>(
   const recording = bindRecordedEvidence(factLog, proveSend)
   const host = createCodingProveHost({
     ...proveHostTestPorts(recording.evidence),
+    ...ports,
     runId,
     targetOrigin: origin,
     send: recording.send,

@@ -1,10 +1,11 @@
 /** What one step of "Disconnect from the target" or "Prepare the review" shows below its times. */
+import type { ReactNode } from 'react'
 import type { TimelineStepPage } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
-import { Block, Facts, NOTE, Table, Text } from './detail-parts.tsx'
+import { Block, Explained, Facts, NOTE, Table, Text } from './detail-parts.tsx'
 import { fmtSpan } from './model.ts'
-import { words } from './post-loop-rows.ts'
+import { skipSentence } from './skip-reasons.ts'
 
 type Page = Extract<TimelineStepPage, { phase: 'post_loop_review' }>
 type Detail = Extract<
@@ -95,14 +96,19 @@ export function PassStepBody({ detail }: { detail: Detail }) {
 
 function Plan({ leads }: { leads: readonly Lead[] }) {
   const names = new Map(leads.map(({ leadId, operation }) => [leadId, operation]))
-  const decided = ({ decision }: Lead): string => {
+  const decided = ({ decision }: Lead): ReactNode => {
     switch (decision.kind) {
       case 'reviewed':
         return decision.review === 'sealed_effect'
           ? 'reviewed, with recorded traffic'
           : 'reviewed, from the source alone'
       case 'skipped':
-        return [`skipped: ${words(decision.reason)}`, decision.detail].filter(Boolean).join('. ')
+        return (
+          <>
+            skipped: <Explained text={skipSentence(decision.reason)} code={decision.reason} />
+            {decision.detail && <p className={NOTE}>{decision.detail}</p>}
+          </>
+        )
       case 'merged':
         return `skipped: same question as ${names.get(decision.into) ?? 'another lead'}`
       default:

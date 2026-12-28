@@ -264,7 +264,7 @@ test('failed, cut off and skipped leads are rows, and one failure marks the step
       ['POST /a', 'failed', 'failed', 'budget spent', 'open_chat'],
       ['POST /b', 'failed', 'failed', 'run stopped', 'open_chat'],
       ['POST /c', 'ok', 'ok', 'flaw, source only', 'open_chat'],
-      ['POST /d', 'not run', 'none', 'skipped: already acquitted', 'none'],
+      ['POST /d', 'not run', 'none', 'Cleared earlier on the same evidence', 'none'],
       ['POST /e', 'not run', 'none', 'skipped: same question as POST /c', 'none'],
     ],
   )

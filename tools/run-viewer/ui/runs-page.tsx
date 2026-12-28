@@ -97,6 +97,15 @@ export function DiskReserveNotice({ reserve }: { reserve: DiskReserve }) {
   )
 }
 
+/** Which build of the viewer this is, to tell an old one by. */
+export function ViewerCommit({ commit }: { commit: string | null }) {
+  return (
+    <small className="ml-auto text-[11px] text-fg-subtle">
+      Viewer commit: {commit === null ? NOT_RECORDED : <code className="font-mono">{commit}</code>}
+    </small>
+  )
+}
+
 function LoadedRuns({
   list,
   filters,
@@ -179,7 +188,8 @@ function LoadedRuns({
             Clear filters
           </button>
         )}
-        <span role="status" className="ml-auto text-[12.5px] text-fg-subtle">
+        <ViewerCommit commit={list.viewerCommit} />
+        <span role="status" className="text-[12.5px] text-fg-subtle">
           {isFiltered
             ? `${fmtN(shown.length)} of ${plural(list.runs.length, 'run')}`
             : plural(list.runs.length, 'run')}

@@ -89,6 +89,7 @@ import {
   takeRestoreWarnings,
 } from './setup-jobs.mjs'
 import { CliError } from './util.mjs'
+import { chosenAppEmit } from './chosen-app-emit.mjs'
 import { explicitApp, pickApp, setupDeps } from './setup-deps.mjs'
 
 /** Step progress lines; `model_key` depends on the key source (`modelKeyProgress`). */
@@ -110,9 +111,9 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
   // The window surface never depends on a TTY; its final lines share the window's margin.
   const windowed = setupSurface(ctx, flags, false).kind === 'resume_window'
   return onboardingCommand(windowed ? windowOutput(ctx, process.stderr.columns ?? null) : ctx, flags, 'setup', async plainEmit => {
-    const emit = withInstallBehind(plainEmit, ctx)
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
+    const emit = chosenAppEmit(withInstallBehind(plainEmit, ctx), ctx, deps, home)
     const tty = overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)
     const surface = setupSurface(ctx, flags, tty)
     const interactive = surface.kind === 'terminal'

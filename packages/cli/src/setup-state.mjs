@@ -56,11 +56,11 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   agent-surface call (`kovo setup --json`) ran since `since`, else `human` (only plain terminal `kovo setup` calls)
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
- *   labBootedAt?:string, leftLabs?:string[],
+ *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[],
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
- *   failed since the key step last finished; `labBootedAt` is when the lab last booted in a sandbox that is gone since,
- *   until it boots again (`reopenLostSandbox`); `leftLabs` are the folders of apps the user moved on from whose lab setup
+ *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
+ *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
@@ -189,6 +189,7 @@ export function validateSetupState(value) {
   if (value.signInFailure !== undefined && !validSignInFailure(value.signInFailure)) return 'invalid signInFailure'
   if (value.driver !== undefined && !validDriver(value.driver)) return 'invalid driver'
   if (value.labBootedAt !== undefined && !isStr(value.labBootedAt)) return 'invalid labBootedAt'
+  if (value.labBoots !== undefined && !(isObj(value.labBoots) && Object.values(value.labBoots).every(isStr))) return 'invalid labBoots'
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
@@ -447,17 +448,28 @@ function reopenFromRuntime(state) {
 
 /**
  * Pure transition: setup tests `app` from now on. The sandbox, Kovo and the model key stay as they are; the lab and the end of
- * setup are open again, and the lab of the app before is left to stop.
+ * setup are open again, and the lab of the app before is left to stop. When each app's lab last booted is kept, so going back
+ * to an app whose lab files are unchanged boots it without asking ({@link lastLabBoot}).
  * @param {SetupState} state with an app @param {SetupApp} app @param {number} nowMs @returns {SetupState}
  */
 export function withOtherApp(state, app, nowMs) {
-  const { labBootedAt, leftLabs = [], ...rest } = state
+  const { labBootedAt: _, leftLabs = [], labBoots: before = {}, ...rest } = state
+  const last = lastLabBoot(state).steps.lab_boot
+  const labBoots = state.app === null || state.app.kind === 'url' || last.status !== 'done' ? before : { ...before, [state.app.path]: last.at }
+  const labBootedAt = app.kind === 'url' ? undefined : labBoots[app.path]
   const paths = [...leftLabs, ...(state.app === null || state.app.kind === 'url' ? [] : [state.app.path])]
   const left = [...new Set(paths)].filter(path => app.kind === 'url' || path !== app.path)
   /** @type {SetupState['steps']} */
   const steps = { ...state.steps, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
   if (isPassed(steps.app)) steps.app = { status: 'done', at: new Date(nowMs).toISOString(), details: {} }
-  return { ...rest, app, steps, ...(left.length === 0 ? {} : { leftLabs: left }) }
+  return {
+    ...rest,
+    app,
+    steps,
+    ...(labBootedAt === undefined ? {} : { labBootedAt }),
+    ...(Object.keys(labBoots).length === 0 ? {} : { labBoots }),
+    ...(left.length === 0 ? {} : { leftLabs: left }),
+  }
 }
 
 /**
@@ -486,7 +498,7 @@ export function reopenLostSandbox(state, platform) {
   }
 }
 
-/** `state` with the lab's last boot as its record, also when that boot was in a sandbox that is gone. @param {SetupState} state */
+/** `state` with the last boot of the app's lab as its record, also when the boot step is open again since. @param {SetupState} state */
 export function lastLabBoot(state) {
   if (state.labBootedAt === undefined) return state
   return { ...state, steps: { ...state.steps, lab_boot: { status: 'done', at: state.labBootedAt, details: {} } } }

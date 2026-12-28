@@ -5,7 +5,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { advance, loadSetupState, nextStep } from './setup-state.mjs'
+import { advance, loadSetupState, nextStep, saveSetupState } from './setup-state.mjs'
 
 /**
  * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string }} LabBootConsent `ask`: setup reports `reason` and waits
@@ -61,4 +61,15 @@ export function recordLabBoot(home, outcome, now) {
   const state = loadSetupState(home, now())
   const reboot = outcome.kind === 'done' && state.steps.lab_boot.status === 'done'
   if (nextStep(state) === 'lab_boot' || reboot) advance(home, 'lab_boot', outcome, now())
+}
+
+/**
+ * Record a finished `kovo lab boot` of an app setup has not chosen: when setup is told to test that app, the files the user
+ * booted are trusted.
+ * @param {string} home @param {string} repo @param {import('./setup-state.mjs').StepOutcome} outcome @param {() => number} now
+ */
+export function recordOtherLabBoot(home, repo, outcome, now) {
+  const state = loadSetupState(home, now())
+  if (outcome.kind !== 'done' || state.app === null) return
+  saveSetupState(home, { ...state, labBoots: { ...state.labBoots, [repo]: new Date(now()).toISOString() } })
 }

@@ -306,12 +306,14 @@ const AUTOMATED_WRITERS: Readonly<Record<string, (path: string) => string | Prom
       id: 'pmr-abc123',
       added: [path],
       start: { kind: 'main' },
+      rejections: [],
     }).text,
   'buildWidenedP0Brief on committed work': path =>
     buildWidenedP0Brief(leased(['scripts/widget.mts']), {
       id: 'pmr-abc123',
       added: [path],
       start: { kind: 'first-attempt', tip: 'a'.repeat(40) },
+      rejections: [{ name: 'fix-p0-pmr-abc123-0123456789ab.md', text: 'KERNEL_REVIEW_REJECT' }],
     }).text,
 }
 
@@ -346,6 +348,7 @@ describe('automated repair / retry / greening / babysitter brief writers', () =>
       id: 'pmr-abc123',
       added: [ENGINE],
       start: { kind: 'main' },
+      rejections: [],
     })
     assert.equal(text.split(generated).length, 2)
   })

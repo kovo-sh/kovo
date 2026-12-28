@@ -119,6 +119,29 @@ test('two kernel P0s of one review and one branch on disjoint files: one worker 
   assert.ok(!existsSync(join(p0Dir, `${ID_B}.dag.json`)), 'no second worker')
 })
 
+// 2026-12-28: the lead's combined fix was rejected; its member was then dispatched alone and never saw why.
+test('a member dispatched after its lead was rejected gets the rejection, another P0 does not', async () => {
+  const f = fixture()
+  const ts = new Date().toISOString()
+  const leadPid = 1
+  appendLedger(ledgerPath(f.stateDir), [
+    f.finding(ID_A, A),
+    { kind: 'p0_grouped', id: ID_A, lead: ID_B, stream: `fix-p0-${ID_B}`, leadPid, ts },
+    f.finding('pmr-00000000000c', PLAIN[0], { reviewId: 'rv-3' }),
+  ])
+  const rejects = join(f.stateDir, 'review-rejects')
+  mkdirSync(rejects)
+  writeFileSync(join(rejects, `fix-p0-${ID_B}-w-0123456789ab.md`), 'Counterexample A confirms.\n')
+  writeFileSync(join(rejects, `fix-p0-${ID_B}0-0123456789ab.md`), 'Of another finding.\n')
+  await f.dispatchOpen()
+  const brief = (id: string) =>
+    readFileSync(join(f.stateDir, 'post-merge-p0', `${id}.prompt.md`), 'utf8')
+  assert.match(brief(ID_A), /rejected by the independent kernel review/)
+  assert.match(brief(ID_A), /^ {4}Counterexample A confirms\.$/m)
+  assert.doesNotMatch(brief(ID_A), /Of another finding/)
+  assert.doesNotMatch(brief('pmr-00000000000c'), /kernel review rejection/)
+})
+
 // A kernel review and a diff review of one landing cover different ranges: that late P0 waits for the file instead.
 for (const [lateId, over, status] of [
   [ID_B, {}, 'grouped'],
