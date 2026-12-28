@@ -4,7 +4,6 @@ import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { stopAllJobs } from './background-job.mjs'
-import { labDownAll, labEngine } from './lab-boot.mjs'
 import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
 import { bootedLabs } from './lab-record.mjs'
@@ -69,8 +68,8 @@ const POSIX_RC_FILES = Object.freeze([
  *   `kovoHome` is `~/.kovo` (resolve it with `resolveHome`), `userHome` is `os.homedir()` (rc files live there).
  *   `stopBackground` stops every Kovo background process through its `<kovoHome>/run` pid record (the OpenRouter
  *   sign-in listener, start / lab boot jobs) first, so none restarts a lab or outlives the uninstall.
- *   `stopLabs` removes every lab `kovo lab boot` started (`labDownAll`), right after the stack stops;
- *   none when the stack step found that only another Kovo uses this Docker.
+ *   `stopLabs` removes the labs `kovo lab boot` started, right after the stack stops: all of them, beside another Kovo only
+ *   those of this one (`lab-scope.mjs`), and none when the stack step found that only another Kovo uses this Docker.
  *   `stopStack` removes the stack's containers and keeps its volumes; for a `purge` it only stops them, because a lab may
  *   still use the volumes. `removeDockerData` then removes what Kovo has left in the user's Docker, volumes included, and
  *   checks that it is gone; `removeImages` does the same for images (both purge only). `removeWindowsUserPath` drops `binDir`
@@ -468,17 +467,10 @@ export async function uninstallLocal(ctx, home, purge) {
       stopBackground: async () => stopBackgroundProcesses(home),
       stopLabs: async () => {
         if (purge) return docker.labs()
-        // `labDownAll` goes by the lab names alone, so it would remove the other Kovo's labs.
         if (leftToOther !== null) return leftToOther
         if (!existsSync(stackPaths(home).compose))
           return { kind: 'skipped', reason: 'No stack files found.' }
-        const results = await labDownAll(labEngine(ctx, home), home)
-        const broken = results.filter(r => r.kind === 'failed')
-        if (broken.length)
-          return { kind: 'failed', detail: redactText(broken.map(r => r.reason).join(' ')) }
-        return results.length
-          ? { kind: 'done', detail: `Removed ${results.length} lab(s).` }
-          : { kind: 'skipped', reason: 'No labs were running.' }
+        return docker.labsAfterDown()
       },
       stopStack: async () => {
         if (purge) return docker.stop()

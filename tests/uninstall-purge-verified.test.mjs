@@ -172,6 +172,12 @@ function fakeDocker({
             }),
           ),
       )
+    if (group === 'container' && verb === 'stop') {
+      for (const c of state.containers) if (args.slice(2).some(ref => same(c, ref))) c.running = false
+      return ok()
+    }
+    if (group === 'container' && verb === 'rm')
+      return removeEach(state.containers, options(args.slice(2)), () => null)
     if (group === 'volume' && verb === 'ls') return list(state.volumes, args, v => v.name)
     if (group === 'volume' && verb === 'inspect')
       return lines(
@@ -680,4 +686,75 @@ test('a pull is remembered once, for the purge that names the images', async t =
   for (const ref of ['golang:1.26', 'golang:1.26', 'broken:1'])
     await runStackDocker(ctx, resolveStackConfig(ctx, kovo.home), ['pull', ref])
   assert.deepEqual(pulledImages(kovo.home), ['golang:1.26'])
+})
+
+const OTHER_LAB = 'kovo-lab-blog-89abcdef'
+/** Add a lab that this home has no record of, with a build cache and an image no container uses; record the lab `LAB`. */
+function twoLabs(home, engine) {
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  const record = { projectId: 'p1', origin: 'http://web:3000', restore: null, hostPorts: [] }
+  writeFileSync(join(home, 'labs', `${LAB}.json`), JSON.stringify(record), { mode: 0o600 })
+  const labels = { [PROJECT]: OTHER_LAB }
+  const { containers, volumes, networks, images } = engine.state
+  containers.push(
+    container(`${OTHER_LAB}-web-1`, `${OTHER_LAB}-web:latest`, {
+      labels,
+      volumes: [`${OTHER_LAB}_db`],
+      networks: [`${OTHER_LAB}_default`],
+    }),
+  )
+  volumes.push(
+    volume(`${OTHER_LAB}_db`, labels),
+    volume(`buildx_buildkit_${OTHER_LAB}-build0_state`),
+  )
+  networks.push(volume(`${OTHER_LAB}_default`, labels))
+  images.push(
+    image(`${OTHER_LAB}-web:latest`, { labels }),
+    image(`${OTHER_LAB}-job:latest`, { labels }),
+  )
+}
+const namesWith = (engine, text) =>
+  ['containers', 'volumes', 'networks', 'images'].flatMap(kind =>
+    engine.names(kind).filter(name => name.includes(text)),
+  )
+const otherServer = (name, project, service) =>
+  container(name, 'ghcr.io/kovo-sh/kovo:v1.1.0', {
+    labels: { ...stackLabels('/src/kovo')(service), [PROJECT]: project },
+  })
+
+test("two Kovos in one Docker: a purge removes the recorded lab, and leaves and names the other Kovo's", async t => {
+  for (const [other, status] of [
+    [otherServer('kovo-2-kovo-1', 'kovo-2', 'kovo'), 'ok'],
+    // Under the same project name the purge also names the other's container, as something it cannot tell apart.
+    [otherServer('kovo-docker-proxy-2', 'kovo', 'docker-proxy'), 'error'],
+  ]) {
+    const kovo = installed(t)
+    const engine = reusedDocker(kovo.home, { containers: [other] })
+    twoLabs(kovo.home, engine)
+    const theirs = namesWith(engine, OTHER_LAB)
+    const answer = await kovo.kovo(engine)
+    assert.equal(answer.status, status, JSON.stringify(answer))
+    assert.deepEqual(namesWith(engine, LAB), [], other.name)
+    assert.deepEqual(namesWith(engine, OTHER_LAB), theirs, other.name)
+    assert.ok(engine.state.containers.find(c => c.name === other.name).running)
+    assert.ok(engine.state.containers.find(c => c.name === `${OTHER_LAB}-web-1`).running)
+    assert.ok(
+      answer.data.message.includes(
+        `Another Kovo, from /src/kovo, uses this Docker too, so the labs that this Kovo has no record of were left alone: ${OTHER_LAB}.`,
+      ),
+      answer.data.message,
+    )
+    assert.match(answer.data.message, /Lab images that may be the other Kovo's stay[^.]*blog-89abcdef-job/)
+    assert.ok(!answer.remediation?.some(r => r.command.includes(OTHER_LAB)))
+  }
+})
+
+test('the only Kovo purges a lab with a record and one without', async t => {
+  const kovo = installed(t)
+  const engine = reusedDocker(kovo.home)
+  twoLabs(kovo.home, engine)
+  const answer = await kovo.kovo(engine)
+  assert.equal(answer.status, 'ok', JSON.stringify(answer))
+  assert.deepEqual(namesWith(engine, 'kovo-lab-'), [])
+  assertOnlyTheUsers(engine)
 })
