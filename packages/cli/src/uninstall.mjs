@@ -6,12 +6,15 @@ import { redactText } from './fix-prompt.mjs'
 import { stopAllJobs } from './background-job.mjs'
 import { labDownAll, labEngine } from './lab-boot.mjs'
 import { canonicalPath, pathWithin } from './path-containment.mjs'
+import { bootedLabs } from './lab-record.mjs'
+import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
 import { runWindowsPowerShell, runtimeFor, stopLinuxVm } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
+import { loadSetupState } from './setup-state.mjs'
 import { cmdDown, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
 import { CliError } from './util.mjs'
 
@@ -319,8 +322,39 @@ export function purgeTarget(target, userHome, platform) {
 }
 
 /**
+ * The apps Kovo ran in a lab, as host paths: the one setup chose, and those whose lab record names a path of this computer
+ * (a sandbox that copies the app records its own path). A record that cannot be read is said on stderr and never stops an
+ * uninstall.
+ * @param {object} ctx @param {string} home @returns {string[]}
+ */
+function labApps(ctx, home) {
+  const apps = new Set()
+  try {
+    const { app } = loadSetupState(home, ctx.now())
+    if (app !== null && app.kind !== 'url') apps.add(app.path)
+    for (const { restore } of bootedLabs(home)) if (restore !== null) apps.add(restore.root)
+  } catch (error) {
+    ctx.err(`[kovo] Could not look up the apps Kovo tested: ${redactText(error?.message ?? error)}`)
+  }
+  return [...apps]
+}
+
+/**
+ * The `.kovo/` folders of `apps` that are still there and outside Kovo's own folder (setup's GitHub clones live inside it).
+ * @param {string[]} apps @param {string} home @param {NodeJS.Platform} platform @returns {{ path: string, env: boolean }[]}
+ *   `env`: it holds a `.env` with the lab's secrets
+ */
+function labFolders(apps, home, platform) {
+  return apps
+    .filter(app => !pathWithin(home, app, platform) && existsSync(join(app, '.kovo')))
+    .map(app => ({ path: join(app, '.kovo'), env: existsSync(join(app, LAB_ENV_FILE)) }))
+}
+
+/**
  * Wire the uninstaller to the selected local runtime and stack lifecycle. `keptPackages`: system packages Kovo's root
  * script installed on Linux, which the user may remove. `kvmGroup`: the kvm group change Kovo asked for, which they may undo.
+ * `wsl`: `kept` when the sandbox is gone but WSL, which Kovo turned on, stays.
+ * `labFolders`: the `.kovo/` folders in the user's apps, which stay.
  */
 export async function uninstallLocal(ctx, home, purge) {
   if (purge) {
@@ -338,6 +372,10 @@ export async function uninstallLocal(ctx, home, purge) {
   let keptPackages = []
   /** @type {import('./runtime/linux.mjs').KvmGroupChange} */
   let kvmGroup = { kind: 'none' }
+  /** @type {'kept' | 'none'} */
+  let wsl = 'none'
+  // Read before the records that name the apps go.
+  const apps = labApps(ctx, home)
   const result = await uninstall(
     {
       kovoHome: home,
@@ -405,6 +443,7 @@ export async function uninstallLocal(ctx, home, purge) {
             const removed = result.removed.join(', ')
             if ('rootFollowUp' in result) keptPackages = result.rootFollowUp.packages
             if ('kvmGroup' in result) kvmGroup = result.kvmGroup
+            if ('wsl' in result) wsl = result.wsl
             if ('rootFollowUp' in result && result.rootFollowUp.kind === 'needs_root') {
               const { leftovers, command, how } = result.rootFollowUp
               return {
@@ -424,5 +463,5 @@ export async function uninstallLocal(ctx, home, purge) {
     },
     { purge },
   )
-  return { result, preserveRuntime, keptPackages, kvmGroup }
+  return { result, preserveRuntime, keptPackages, kvmGroup, wsl, labFolders: labFolders(apps, home, ctx.platform) }
 }

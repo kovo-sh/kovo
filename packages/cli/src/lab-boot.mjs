@@ -44,11 +44,9 @@ import {
   diagnoseRegistryFault,
   existingLabVolumes,
   probeFailureHint,
-  refusedContainer,
   reusedVolumesNote,
   sandboxHost,
   silentEntryHint,
-  stoppedBeforeBoot,
 } from './lab-boot-diagnostics.mjs'
 import {
   checkLabNetworksSealed,
@@ -65,7 +63,7 @@ import { planTransparentMode } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
-import { LAB_EXT_SERVICE, LAB_MAIL_REPORT } from './lab-ext.mjs'
+import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
 import { LAB_BOOT_WAIT_MS, LAB_UP_ARGS, labAlias } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
@@ -95,7 +93,6 @@ import {
 import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import {
   awaitLabelledOneShots,
-  completedOneShot,
   labelledOneShots,
   oneShotOutcome,
   oneShotServices,
@@ -106,15 +103,13 @@ import {
   labIssuerHosts, planLabIdp, probeLabIdp, signInReports, signInRoutes, signInWarnings,
 } from './lab-idp.mjs'
 import {
-  diagnoseSupabaseStart, pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
+  pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
 } from './lab-supabase.mjs'
-import { skippedMigrations } from './lab-supabase-migrations.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
+import { diagnoseFailedUp, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
-import { appendSetupLog } from './setup-log.mjs'
-import { dockerFailure, parseComposePs } from './stack.mjs'
 
 export {
   boundedLogTail,
@@ -481,51 +476,10 @@ async function bootLab(ctx, input, secrets, egress) {
     })
   }
   if (up.code !== 0) {
-    logFailedUp(input.home, up, secrets)
-    // Docker refused one container: compose stopped there, so every other container's state says nothing about why.
-    const refused = refusedContainer(up.stderr, project, full.model)
-    if (refused.kind === 'refused') {
-      const down = refused.services.map(name => ({ name, healthy: false, logTail: boundedLogTail(up.stderr) }))
-      const oom = await outOfMemory('The lab', [refused.error], null)
-      if (oom.kind === 'out_of_memory') return failed('start', oom.fixBy, down, oom.hint)
-      const names = refused.services.join(' or ')
-      const said = dockerFailure(`Creating or starting the container of ${names}`, { code: up.code, stderr: refused.error }).message
-      if (refused.services.some(name => Object.hasOwn(model.services, name)))
-        return failed('start', 'compose_file', down, `${said} Fix ${names} in ${shown}, then retry.`)
-      const own = `${said} Kovo adds ${names} to the lab, so this is not your lab file: update Kovo with \`kovo setup --json\`, then retry.`
-      return failed('start', 'kovo', down, own)
-    }
-    const states = await serviceStates(lab)
-    const services = await failedServices(lab, model, states, up, oneShots)
-    /** The log of a service only Kovo's override defines. */
-    const ownLogTail = async name => {
-      const logs = ['-f', '-', 'logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name]
-      return boundedLogTail(output(await lab(logs, { input: Buffer.from(override) })))
-    }
-    const ext = states.find(s => s.service === LAB_EXT_SERVICE)
-    const extStopped = ext !== undefined && ext.state !== 'running' && ext.state !== 'created'
-    if (ext?.health === 'unhealthy' || (extStopped && !(await stoppedBeforeBoot(engine, boot, LAB_EXT_SERVICE)))) {
-      const hint = "Kovo's mail catcher and sign-in provider did not start. If its log tail names a value of `signIn` in " +
-        '.kovo/lab.json, fix that, then retry; if not, update Kovo with `kovo setup --json`.'
-      const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail: await ownLogTail(LAB_EXT_SERVICE) }]
-      return failed('start', idp === null ? 'kovo' : 'compose_file', down, hint)
-    }
-    const unhealthy = states.some(s => s.health === 'unhealthy')
-    const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], boot)
-    if (oom.kind === 'out_of_memory') return failed(unhealthy ? 'health' : 'start', oom.fixBy, services, oom.hint)
-    const stack = await diagnoseSupabaseStart(states, ownLogTail, () => (supabase.kind === 'on' ? skippedMigrations(repoDir, supabase) : []))
-    if (stack.kind === 'failed')
-      return failed('start', stack.fixBy, [{ name: stack.service, healthy: false, logTail: stack.logTail }], stack.hint, stack.fixes)
-    // Images without a `build:` are pulled by `compose up` itself.
-    const fault = unhealthy ? null : diagnoseRegistryFault('Starting the lab', up.stderr)
-    if (fault?.kind === 'network') return failed('start', 'network', services, fault.hint)
-    return failed(
-      unhealthy ? 'health' : 'start',
-      'compose_file',
-      services,
-      `The lab did not ${unhealthy ? 'become healthy' : 'start'}: ${lastLine(up)}. Fix ${shown} using the log tails, then retry.` +
-        reusedVolumesNote(volumes),
-    )
+    const why = await diagnoseFailedUp(engine, {
+      attempt: 'boot', home: input.home, repo: repoDir, shown, model, override, lab, up, boot, secrets, signIn: signInFile, supabase,
+    })
+    return failed(why.stage, why.fixBy, why.services, why.hint + (why.known ? '' : reusedVolumesNote(volumes)), why.fixes)
   }
 
   const sealed = await checkLabNetworksSealed(engine, model)
@@ -652,54 +606,11 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 }
 
-/**
- * Keep a failed `compose up`'s whole output in Kovo's log, without the lab's secrets: the result carries only its tail.
- * @param {string} home @param {RunResult} up @param {LabBootSecrets} secrets
- */
-function logFailedUp(home, up, secrets) {
-  const said = failed('start', 'compose_file', [], output(up).trim())
-  const scrubbed = scrubLabSecrets(scrubLabSecrets(said, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
-  const text = redactText(scrubbed.hint, { max: Number.POSITIVE_INFINITY })
-  appendSetupLog(home, `lab boot: \`docker compose up\` failed (exit ${up.code}):\n${text}`)
-}
-
 /** Healthy/unhealthy per service from `compose ps`; a one-shot (Kovo's `kovo-trust`, a migration) that exited 0 is done.
  * @returns {LabService[]} */
 export function readyServices(states) {
   const done = s => s.state === 'exited' && s.exitCode === 0
   return states.map(s => ({ name: s.service, healthy: (s.state === 'running' && (s.health === '' || s.health === 'healthy')) || done(s) }))
-}
-
-/** @returns {Promise<ReturnType<typeof parseComposePs>>} */
-export async function serviceStates(lab) {
-  const ps = await lab(['ps', '--all', '--format', 'json'])
-  if (ps.code !== 0) return []
-  return parseComposePs(ps.stdout).sort((a, b) =>
-    String(a.service).localeCompare(String(b.service)),
-  )
-}
-
-/** Every declared service with its health (a one-shot that exited 0 is done) and log tail; the failing compose output
- * when no container exists. */
-async function failedServices(lab, model, states, up, oneShots) {
-  const services = []
-  for (const name of Object.keys(model.services).sort()) {
-    const state = states.find(s => s.service === name)
-    const healthy =
-      state !== undefined &&
-      ((state.state === 'running' && (state.health === '' || state.health === 'healthy')) ||
-        completedOneShot(state, oneShots))
-    const logs =
-      state === undefined
-        ? null
-        : await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name])
-    services.push({
-      name,
-      healthy,
-      logTail: boundedLogTail(logs === null ? up.stderr : output(logs)),
-    })
-  }
-  return services
 }
 
 /**

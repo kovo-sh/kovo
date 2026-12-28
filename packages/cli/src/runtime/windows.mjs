@@ -163,6 +163,8 @@ export async function distroStopped(ctx) {
 }
 
 const exists = (ctx, path) => ctx.fs.readFile(path, 'utf8').then(() => true, () => false)
+/** Written once Kovo's admin step turned WSL on (or installed it): the uninstall then says that it stays. */
+const wslTurnedOnMarker = ctx => join(kovoDir(ctx), 'wsl-turned-on')
 /** Present while the last kovo-dockerd-up failed: a second failure in a row is a repeated, diagnosed one. */
 const dockerdFailedMarker = ctx => join(kovoDir(ctx), 'run', 'dockerd-up-failed')
 
@@ -426,6 +428,7 @@ export async function install(ctx) {
       return { kind: 'needs_human', reason: UAC_DECLINED, action: UAC_ACTION, resumeCommand: RESUME_COMMAND }
     }
     if (up.kind === 'failed') return blocked(up.reason)
+    if (up.code === 0 || RESTART_CODES.has(up.code)) await ctx.fs.writeFile(wslTurnedOnMarker(ctx), '')
     if (RESTART_CODES.has(up.code)) {
       if (!(await registerResumeTask(ctx))) {
         return blocked('Windows needs a restart, but Kovo could not register itself to resume after it.', [
@@ -544,10 +547,12 @@ export async function notify(ctx, title, body, url) {
 
 /**
  * Remove only what Kovo installed: the `kovo` distro, the resume logon task, the toast Start-menu shortcut,
- * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them).
- * @param {RuntimeCtx} ctx
+ * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them);
+ * `wsl` says so when Kovo turned them on and WSL is still there.
+ * @param {RuntimeCtx} ctx @param {{ purge: boolean }} opts
+ * @returns {Promise<{ kind: 'cleaned', removed: string[], wsl: 'kept' | 'none' } | Blocked>}
  */
-export async function cleanup(ctx) {
+export async function cleanup(ctx, { purge }) {
   const removed = []
   if (await kovoDistroExists(ctx)) {
     const r = await run(ctx, 'wsl', ['--unregister', DISTRO])
@@ -561,5 +566,8 @@ export async function cleanup(ctx) {
     await ctx.fs.rm(dir, { recursive: true, force: true })
     removed.push(dir)
   }
-  return { kind: 'cleaned', removed }
+  const kept = (await exists(ctx, wslTurnedOnMarker(ctx))) && (await wslPackageInstalled(ctx))
+  // Without purge a later purge still has to say that WSL stays.
+  if (purge) await ctx.fs.rm(wslTurnedOnMarker(ctx), { recursive: true, force: true })
+  return { kind: 'cleaned', removed, wsl: kept ? 'kept' : 'none' }
 }

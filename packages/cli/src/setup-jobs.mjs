@@ -1,13 +1,18 @@
 // The slow setup work as background jobs (`background-job.mjs`): preparing the Windows sandbox (its UAC dialog),
-// starting Kovo, booting a lab and restoring a lab after a reboot. This file is also the detached job's entry point. `kovo setup` and `kovo lab boot` start or poll
-// the SAME job per lab (`lab-<slug>`), so the two entry points never boot one lab twice at the same time.
+// starting Kovo, booting a lab and restoring a lab after a reboot. The job that starts Kovo goes on with a lab that is down
+// (`takeLabRecovery`), so one call after a reboot brings back everything. This file is also the detached job's entry point.
+// `kovo setup` and `kovo lab boot` start or poll the SAME job per lab (`lab-<slug>`), so the two entry points never boot one
+// lab twice at the same time.
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, peekJob, publishJob, readJob } from './background-job.mjs'
+import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, peekJob, publishJob, readJob, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { loadPrefetchedImages } from './image-prefetch.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
-import { connectedLabRpc, labBoot, labEngine, labProjectName, LAB_PROJECT_PREFIX, recordLabHostPorts } from './lab-boot.mjs'
+import {
+  connectedLabRpc, labBoot, labEngine, labProjectName, LAB_COMPOSE_FILE, LAB_PROJECT_PREFIX, recordLabHostPorts,
+} from './lab-boot.mjs'
+import { labBootConsent } from './lab-boot-consent.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
@@ -16,7 +21,7 @@ import { identityOf } from './process-identity.mjs'
 import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { completed, failed, localConnection, needsHuman, remediation } from './setup-recovery.mjs'
-import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
+import { isPassed, labProjectId, loadSetupState, nextStep, stoppedData } from './setup-state.mjs'
 import { labSource } from './setup-windows.mjs'
 import {
   enableLocalLab,
@@ -76,8 +81,8 @@ export const labBootEntry = ({ service, port }, ctx) =>
  *   { kind: 'running' }> } | JobError} StackRevival `lab: 'proven'`: the recorded
  *   live proof still holds, so neither the engine nor the lab needs a probe
  * @typedef {{ kind: 'live' } | { kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
- *   | { kind: 'failed', result: LabJobResult } | { kind: 'unrecorded' }} LabRevival `unrecorded`: setup booted a lab
- *   but Kovo has no record of it (`kovo lab down`, a lost write): nothing to restore, the caller boots it again
+ *   | { kind: 'failed', result: LabJobResult } | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>} LabRevival
+ *   `ask`: the lab has to be booted again, and its files changed since its last boot
  */
 
 /**
@@ -140,7 +145,8 @@ const RUNTIME_STEPS = 2
 export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
 
 /**
- * Run one task to completion, publishing progress and the final result. Never throws.
+ * Run one task to completion, publishing progress and the final result. Never throws. Once Kovo is started, the same
+ * process goes on with the lab when that is down.
  * @param {object} ctx CLI context (`createContext`) @param {string} home @param {string} name @param {JobTask} task
  * @param {JobDeps} deps @param {number} startedAt
  */
@@ -150,8 +156,10 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   /** The record names the copy from the next progress on. @param {BootSource} source */
   const onSource = source => (record = { ...record, task: { ...task, source } })
   let result
+  let lab = null
   try {
     result = await executeTask(ctx, home, task, deps, onProgress, onSource)
+    if (task.kind === 'start' && result.kind === 'ready') lab = await takeLabRecovery(ctx, home, deps, onProgress)
   } catch (error) {
     // Never cut: the cause of a Docker failure is at the end of its message.
     const reason = redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY })
@@ -159,6 +167,26 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   }
   if (record.task.kind === 'lab_boot') result = { ...result, source: record.task.source }
   publishJob(home, name, { ...record, kind: 'finished', result })
+  if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
+}
+
+/**
+ * Kovo runs again: when the lab setup booted is down, take its per-lab job (which `kovo lab boot` and `kovo lab down`
+ * respect) before the start job ends, so no poll in between finds nothing running.
+ * @param {object} ctx @param {string} home @param {JobDeps} deps @param {(progress: JobProgress) => void} onProgress
+ * @returns {Promise<{ name: string, task: JobTask, startedAt: number } | null>} null: nothing this job can do for the lab
+ */
+async function takeLabRecovery(ctx, home, deps, onProgress) {
+  const state = loadSetupState(home, ctx.now())
+  if (!labRecorded(state)) return null
+  onProgress({ label: 'checking the lab', step: 0, total: null })
+  // No caller waits on this probe: only its own grace bounds it.
+  const recovery = await labRecovery(ctx, home, state, deps, Number.POSITIVE_INFINITY)
+  if (recovery.kind !== 'job') return null
+  const { task } = recovery
+  const name = labJobName(task.repo)
+  const startedAt = ctx.now()
+  return takeJob(home, name, task, startedAt) ? { name, task, startedAt } : null
 }
 
 /** `labSource` for a lab job, with the copy as its progress. */
@@ -351,6 +379,12 @@ export const jobDeps = {
  */
 export async function reviveStack(local, home, state, deps, deadline, announce, reader) {
   if (!isPassed(state.steps.start)) return { kind: 'live', lab: 'unproven' }
+  const start = async () => startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader))
+  // A start under way owns the whole recovery, also once the server already answers.
+  if (peekJob(home, START_JOB, local.now())?.kind === 'running') {
+    announce('start')
+    return start()
+  }
   const recorded = labRecorded(state)
   const hasRepo = Boolean(state.app) && state.app.kind !== 'url'
   const jobRuns = hasRepo && labJobRunning(home, state.app.path, local.now())
@@ -372,7 +406,7 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
     }
   }
   dropOutdatedReady(home, START_JOB, local.now())
-  return startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader))
+  return start()
 }
 
 /** Setup booted a lab from a repo (not a running URL), so reviving it probes the lab through the engine. */
@@ -415,13 +449,15 @@ async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
  * Before a lab boot (`kovo lab boot`, or setup's first) takes the "ready" an earlier job left unread: forget it when that
  * lab is down by now (e.g. a reboot), so the caller boots afresh. That "ready" proves `repo`'s lab was booted even where
  * setup recorded no boot of it (another `--repo`, or a first boot nobody polled to its end), so {@link labLiveness} is
- * asked about `repo` as a booted app. Without such a "ready" nothing is probed.
+ * asked about `repo` as a booted app. Without such a "ready" nothing is probed. The "ready" of a restore nobody polled
+ * to its end answers no boot: the lab files may have changed since.
  * @param {object} ctx @param {string} home @param {object} state @param {string} repo @param {JobDeps} deps
  * @param {number} deadline
  */
 export async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
   const left = peekJob(home, labJobName(repo), ctx.now())
   if (left?.kind !== 'finished' || left.result.kind !== 'ready') return
+  if (readJob(home, labJobName(repo))?.task?.kind === 'lab_restore') return dropOutdatedReady(home, labJobName(repo), ctx.now())
   const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString() } }
   await labLivenessDroppingReady(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline)
 }
@@ -444,38 +480,49 @@ export function startRevival(poll) {
   }
 }
 
+/** The boot setup itself starts: the default lab file and entry, in the project setup already registered. */
+export const setupLabBoot = (state, repo) =>
+  labBootTask(repo, {
+    composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false,
+  })
+
 /**
- * A booted lab must still answer from Kovo's network (after a reboot its containers have exited): ask
- * {@link labLiveness} once and, when it is down, restore the recorded lab project in the per-lab background job before
- * reporting ready. A "ready" that job left unread before the lab went down is no answer: it is dropped, never returned.
- * @param {object} local @param {string} home @param {object} state @param {JobDeps} deps @param {number} deadline
- * @param {Announce} announce @param {JobReader} reader @returns {Promise<LabRevival>}
+ * What brings the lab setup booted back: nothing when it still answers, the restore of the recorded lab, or, when Kovo has
+ * no record of it (`kovo lab down`, a lost write), a new boot, unless its files changed since the last one. The one decision
+ * the start job and `kovo setup` share. A "ready" the lab's job left unread before the lab went down is dropped.
+ * @param {object} ctx @param {string} home @param {object} state @param {JobDeps} deps @param {number} deadline
+ * @returns {Promise<{ kind: 'live' } | { kind: 'job', task: Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }> }
+ *   | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>>}
  */
-export async function reviveLab(local, home, state, deps, deadline, announce, reader) {
-  const live = await labLivenessDroppingReady(local, home, state, deps, deadline)
+async function labRecovery(ctx, home, state, deps, deadline) {
+  const live = await labLivenessDroppingReady(ctx, home, state, deps, deadline)
   switch (live.kind) {
     case 'live':
       return { kind: 'live' }
-    case 'unrecorded':
-      return { kind: 'unrecorded' }
     case 'job_running':
     case 'down':
-      announce('lab_boot')
-      return labRevival(await pollLabTask(local, home, { kind: 'lab_restore', repo: state.app.path }, deps, deadline, reader))
+      return { kind: 'job', task: { kind: 'lab_restore', repo: state.app.path } }
+    case 'unrecorded': {
+      const repo = state.app.path
+      const consent = liveLabBoot(home, repo, ctx.now()) ? { kind: 'boot' } : labBootConsent(state, repo)
+      return consent.kind === 'ask' ? consent : { kind: 'job', task: setupLabBoot(state, repo) }
+    }
     default:
       throw new Error(`unexpected lab liveness ${JSON.stringify(live)}`)
   }
 }
 
 /**
- * Boot an unrecorded lab again in the per-lab background job (same job a `kovo lab boot` would join).
- * @param {object} local @param {string} home @param {Extract<JobTask, { kind: 'lab_boot' }>} task @param {JobDeps} deps
- * @param {number} deadline @param {Announce} announce
- * @param {JobReader} reader @returns {Promise<Exclude<LabRevival, { kind: 'unrecorded' }>>}
+ * A booted lab must still answer from Kovo's network (after a reboot its containers have exited): when it does not, start
+ * or join the per-lab background job that brings it back before setup reports ready.
+ * @param {object} local @param {string} home @param {object} state @param {JobDeps} deps @param {number} deadline
+ * @param {Announce} announce @param {JobReader} reader @returns {Promise<LabRevival>}
  */
-export async function rebootLab(local, home, task, deps, deadline, announce, reader) {
+export async function reviveLab(local, home, state, deps, deadline, announce, reader) {
+  const recovery = await labRecovery(local, home, state, deps, deadline)
+  if (recovery.kind !== 'job') return recovery
   announce('lab_boot')
-  return labRevival(await pollLabTask(local, home, task, deps, deadline, reader))
+  return labRevival(await pollLabTask(local, home, recovery.task, deps, deadline, reader))
 }
 
 /** @param {JobPoll} poll @returns {LabRevival} */

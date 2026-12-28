@@ -155,8 +155,10 @@ prompt. On Linux without KVM access, maybe one admin command to run. Nothing els
 
 Always check progress first with `kovo status --json`, then run its `next.command` (usually `kovo setup --json`; if
 `next.kind` is `running`, wait a few seconds and check again). When `data.live.kind` is `down` or `lab_down`, that one
-setup call restarts Kovo and the lab. If it cannot, `data.complete` is `false` and `data.next` names what to do. Never
-start over, and never re-run the installer just to resume.
+setup call restarts Kovo and then the lab, in the background when it takes longer than the call: check
+`kovo status --json` until `next.kind` is no longer `running`. If something could not be restored, status names a
+`next.command` again: run it, and it says why and what to do. Never start over, and never re-run the installer just to
+resume.
 
 ## Step 4: choose the app and boot the lab
 
@@ -247,4 +249,5 @@ https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troublesho
 
 `kovo uninstall --json` removes the labs, stops the stack and removes the `kovo` command while keeping Kovo data.
 `kovo uninstall --purge --json` also removes Kovo data and its managed sandbox (on macOS, the `kovo` Colima VM and its
-disk in `~/.colima`).
+disk in `~/.colima`). `data.message` names what is still on the computer afterwards and why, for example the app's own
+`.kovo/` folder or WSL: tell the user, and delete none of it unless they ask.

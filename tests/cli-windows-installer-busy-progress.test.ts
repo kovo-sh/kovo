@@ -126,7 +126,11 @@ test('the WSL install waiting behind Windows Update raises a windows_busy notice
   assert.equal(windows.WINDOWS_BUSY, 'Windows is installing updates first; this can take a while')
   const args = host.elevated[0]
   assert.ok(args.includes('-BusyFile'))
-  assert.equal(host.files.size, 0, 'the approval and busy markers are removed when the step ends')
+  // The approval and busy markers are removed when the step ends; what stays is the note that Kovo turned WSL on.
+  assert.deepEqual(
+    [...host.files.keys()].map(path => path.split('/').slice(-2)),
+    [['.kovo', 'wsl-turned-on']],
+  )
 })
 
 test('without the busy marker the install never claims Windows is installing updates', async t => {

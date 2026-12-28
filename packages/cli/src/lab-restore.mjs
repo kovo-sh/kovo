@@ -25,10 +25,9 @@ import {
   labProjectName,
   readLabRecord,
   readyServices,
-  serviceStates,
   unreachableHint,
 } from './lab-boot.mjs'
-import { blamingDeadEngine } from './lab-boot-diagnostics.mjs'
+import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
@@ -41,6 +40,7 @@ import { readLabSignIn, signInReports } from './lab-idp.mjs'
 import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
+import { diagnoseFailedUp, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 
@@ -144,18 +144,21 @@ export async function labRestore(ctx, input) {
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase)]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
-  const { result } = await blamingDeadEngine(input.engine, engine => restoreLab(ctx, { ...input, engine }, clerked, supabase, copyDue))
-  return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, clerked.from)
+  const secrets = { lab: readLabSecrets(input.repo), clerk: clerked.secrets, clerkFrom: clerked.from }
+  const { result } = await blamingDeadEngine(input.engine, engine =>
+    restoreLab(ctx, { ...input, engine }, clerked, { signIn, supabase, secrets }, copyDue),
+  )
+  return scrubLabSecrets(scrubLabSecrets(result, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
 }
 
 /**
  * @param {Clock} ctx @param {LabRestoreInput} input
  * @param {ReturnType<typeof labClerkWiring>} clerked the lab's external services and vendors, with the compose env
- * @param {Exclude<import('./lab-supabase-config.mjs').LabSupabase, { kind: 'invalid' }>} supabase
+ * @param {Pick<import('./lab-up-failure.mjs').FailedUp, 'signIn' | 'supabase' | 'secrets'>} config
  * @param {boolean} copyDue the engine's copy of the repo is older than `.kovo/`
  * @returns {Promise<LabBootResult>}
  */
-async function restoreLab(ctx, input, { externalServices, vendors, env }, supabase, copyDue) {
+async function restoreLab(ctx, input, { externalServices, vendors, env }, { signIn, supabase, secrets }, copyDue) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
@@ -200,17 +203,15 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, supaba
   if (ext.kind === 'failed') return fail('start', 'kovo', [], ext.reason)
   const override = withCurrentExtImage(spec.override, ext.place.image)
   const stdin = { input: Buffer.from(override) }
+  const boot = { project, before: await containerStops(engine, project) }
   // `LAB_UP_ARGS` carries `--no-build`: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const up = await lab(['-f', '-', ...LAB_UP_ARGS], stdin)
   if (up.code !== 0) {
-    const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color'])
-    const logTail = boundedLogTail(`${output(up)}\n${output(logs)}`)
-    return fail(
-      'start',
-      'compose_file',
-      [{ name: 'lab', healthy: false, logTail }],
-      `The lab did not start again: ${lastLine(up)}. ${REBOOT} and read the log tail.`,
-    )
+    const why = await diagnoseFailedUp(engine, {
+      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, boot,
+      secrets, signIn, supabase,
+    })
+    return { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
   }
   /** Stop a restarted lab nobody may scan (its data stays). @returns {Promise<string>} what to add to the reason */
   const stop = async () => {
