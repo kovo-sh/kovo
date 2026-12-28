@@ -26,8 +26,8 @@ import {
   bindFaultText,
   jitteredBackoffMs,
   loopbackBindFaultOf,
-} from '../../runtime/lab/loopback-bind-fault.ts'
-import type { LoopbackBindFault } from '../../runtime/lab/loopback-bind-fault.ts'
+} from '../../boundary/transport/loopback-bind-fault.ts'
+import type { LoopbackBindFault } from '../../boundary/transport/loopback-bind-fault.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type {
   ForkCheckoutPurpose,
