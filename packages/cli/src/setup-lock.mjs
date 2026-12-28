@@ -8,6 +8,9 @@
 // - a stale lock is removed only inside `setup.lock.takeover-<inode>` (published the same way, one per stale inode),
 //   and only after re-checking that `setup.lock` is still that very inode, so a takeover never deletes a lock another
 //   run just took. A guard left by a run that died mid-takeover is itself stale and is taken over the same way.
+// The step name in the record is only for display (`kovo status`): when it cannot be written, setup goes on and the lock
+// still names its owner. On Windows any process that has a lock file open can make a call on it fail for a moment, so every
+// call here is retried (`retryWhileOpen`).
 // `acquireLockFile` is the one lock-file primitive: the setup lock and the background-job claims both use it.
 import { randomUUID } from 'node:crypto'
 import {
@@ -25,8 +28,9 @@ import {
 import { uptime } from 'node:os'
 import { join } from 'node:path'
 import { runDir } from './openrouter-signin.mjs'
-import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { procIdentity } from './process-identity.mjs'
+import { appendSetupLog } from './setup-log.mjs'
 
 const lockPath = home => join(runDir(home), 'setup.lock')
 
@@ -56,7 +60,7 @@ function parseRecord(text) {
 function snapshot(path) {
   let fd
   try {
-    fd = openSync(path, 'r')
+    fd = retryWhileOpen(() => openSync(path, 'r'))
   } catch (error) {
     if (error?.code === 'ENOENT') return /** @type {FileSnapshot} */ ({ kind: 'absent' })
     throw error
@@ -144,7 +148,7 @@ function takeOver(path, ino, tmp, pid, own) {
   const guard = `${path}.takeover-${ino}`
   for (;;) {
     try {
-      linkSync(tmp, guard)
+      retryWhileOpen(() => linkSync(tmp, guard))
       break
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error
@@ -157,9 +161,9 @@ function takeOver(path, ino, tmp, pid, own) {
   try {
     // Compare before unlink: only the very stale inode goes, never a lock another run published meanwhile.
     const current = snapshot(path)
-    if (current.kind === 'present' && current.ino === ino) unlinkSync(path)
+    if (current.kind === 'present' && current.ino === ino) retryWhileOpen(() => unlinkSync(path))
   } finally {
-    unlinkSync(guard)
+    retryWhileOpen(() => unlinkSync(guard))
   }
   return null
 }
@@ -170,7 +174,7 @@ function releaser(path, pid) {
   const release = () => {
     if (released) return
     released = true
-    if (readLock(path)?.pid === pid) rmSync(path, { force: true })
+    if (readLock(path)?.pid === pid) retryWhileOpen(() => rmSync(path, { force: true }))
     process.off('exit', release)
   }
   process.on('exit', release)
@@ -188,7 +192,7 @@ export function acquireLockFile(path, record, own) {
   try {
     for (;;) {
       try {
-        linkSync(tmp, path)
+        retryWhileOpen(() => linkSync(tmp, path))
         return { kind: 'acquired', release: releaser(path, record.pid) }
       } catch (error) {
         if (error?.code !== 'EEXIST') throw error
@@ -209,7 +213,8 @@ export function lockRecord(pid, nowMs) {
 }
 
 /**
- * Take the setup lock (see {@link acquireLockFile}).
+ * Take the setup lock (see {@link acquireLockFile}). Neither `setStep` nor `release` throws: setup's own result must not
+ * depend on them. A lock that could not be removed names a process that is about to end, so the next run takes it over.
  * @param {string} home @param {number} nowMs @param {number} [pid]
  * @returns {LockResult}
  */
@@ -220,15 +225,23 @@ export function acquireSetupLock(home, nowMs, pid = process.pid) {
   const lock = acquireLockFile(path, current, 'stale')
   if (lock.kind === 'busy') return lock
   let released = false
+  /** @param {string} what @param {() => void} change */
+  const attempt = (what, change) => {
+    try {
+      change()
+    } catch (error) {
+      appendSetupLog(home, `setup.lock ${what} failed: ${JSON.stringify(String(error?.message ?? error))}`)
+    }
+  }
   const release = () => {
     released = true
-    lock.release()
+    attempt('release', lock.release)
   }
   return {
     kind: 'acquired',
     setStep: step => {
       current = { ...current, step }
-      if (!released) writePrivateFile(path, `${JSON.stringify(current)}\n`)
+      if (!released) attempt(`step=${step}`, () => writePrivateFile(path, `${JSON.stringify(current)}\n`))
     },
     release,
   }

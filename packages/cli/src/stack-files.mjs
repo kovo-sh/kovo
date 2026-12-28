@@ -11,9 +11,10 @@
 //   pulled-images                 the images Kovo asked Docker to pull, one per line, for `kovo uninstall --purge`
 //   session.json                  owner-only (0600) session for `kovo scan` / `kovo runs`
 import { createHash } from 'node:crypto'
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { replaceFile } from './private-file.mjs'
 import { STATE_FILE, readState } from './util.mjs'
 import { CLI_VERSION } from './version.mjs'
 
@@ -55,7 +56,7 @@ export function writeAtomic(file, content, mode = 0o644) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
   writeFileSync(tmp, content, { mode })
   try {
-    renameSync(tmp, file)
+    replaceFile(tmp, file)
     chmodSync(file, mode)
   } catch (error) {
     rmSync(tmp, { force: true })

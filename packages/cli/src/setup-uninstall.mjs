@@ -34,7 +34,9 @@ function stillHereNote({ wsl, labFolders }, dataFolder) {
         'project, so only you can decide to delete them)'),
     ...(wsl === 'none' ? [] : [
       'Windows Subsystem for Linux (WSL), which Kovo turned on (other software may use it by now; if nothing does, ' +
-        '`wsl --uninstall` removes it)',
+        '`wsl --uninstall` removes it' +
+        // Only a purge leaves the note (`runtime/windows.mjs`): without one Kovo's folder still has it.
+        `${dataFolder === null ? '; Kovo left a note of this in your Windows registry, for a later uninstall' : ''})`,
     ]),
   ]
   return things.length === 0 ? '' : ` Still on this computer: ${things.join('; ')}.`

@@ -1,9 +1,10 @@
 // `kovo setup` resumable step machine: Kovo (not the coding agent) owns progress in `<kovoHome>/setup-state.json`.
 // Pure transitions (`applyOutcome`, `nextStep`, `statusData`) plus atomic owner-only persistence (`load`, `advance`,
 // `reset`, `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
+import { readPrivateFile } from './private-file.mjs'
 import { CliError } from './util.mjs'
 
 /** Ordered setup steps. */
@@ -280,7 +281,7 @@ export function loadSetupState(kovoHome, nowMs) {
   const path = setupStatePath(kovoHome)
   let raw
   try {
-    raw = readFileSync(path, 'utf8')
+    raw = readPrivateFile(path)
   } catch (error) {
     if (error && error.code === 'ENOENT') return initialSetupState(nowMs)
     throw new CliError(`Cannot read ${path}: ${error.message}`, {

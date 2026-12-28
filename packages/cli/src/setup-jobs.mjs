@@ -1,7 +1,8 @@
 // @ts-check
 // The slow setup work as background jobs (`background-job.mjs`): preparing the Windows sandbox (its UAC dialog),
 // starting Kovo, booting a lab and restoring a lab after a reboot. The job that starts Kovo goes on with a lab that is down
-// (`takeLabRecovery`), so one call after a reboot brings back everything. This file is also the detached job's entry point.
+// (`takeLabRecovery`), and the last of them checks that a scan worker starts (`checkScans`), so one call after a reboot or an
+// update brings back everything. This file is also the detached job's entry point.
 // `kovo setup` and `kovo lab boot` start or poll the SAME job per lab (`lab-<slug>`), so the two entry points never boot one
 // lab twice at the same time.
 import * as fsp from 'node:fs/promises'
@@ -10,7 +11,7 @@ import {
   awaitJob, detachedSpawner, dropOutdatedReady, dropRead, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeJob,
 } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { loadPrefetchedImages } from './image-prefetch.mjs'
+import { imageDownloadMb, loadPrefetchedImages } from './image-prefetch.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
 import {
   connectedLabRpc, labBoot, labEngine, labProjectName, LAB_COMPOSE_FILE, LAB_PROJECT_PREFIX, recordLabHostPorts,
@@ -24,6 +25,7 @@ import { identityOf } from './process-identity.mjs'
 import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
+import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { completed, failed, localConnection, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, labProjectId, loadSetupState, nextStep, stoppedData } from './setup-state.mjs'
@@ -91,6 +93,7 @@ export const labBootEntry = ({ service, port }, ctx) =>
  * @typedef {{ labBoot: typeof labBoot, labRestore: typeof labRestore, labEngine: typeof labEngine,
  *   enableLocalLab: typeof enableLocalLab, runtime: typeof runtimeFor, startStack: typeof startStack,
  *   readContainerSessionToken: typeof readContainerSessionToken, loadImages: typeof loadImages,
+ *   imageDownloads: typeof imageDownloads, scanWorkerReady: typeof scanWorkerReady,
  *   labLive: LabLive, liveProof: typeof liveProof, checkHealth: typeof checkHealth,
  *   sandboxUse: typeof sandboxUse, engineLimits: typeof engineLimits,
  *   importRepo: (ctx: JobCtx, repo: string) => ReturnType<typeof windows.importRepo>,
@@ -127,6 +130,46 @@ export async function loadImages(local, home, onLabel) {
     now: local.now,
     onProgress: ({ index, total, mb }) => onLabel(`loading Kovo image ${index} of ${total} (${mb} MB)`),
   })
+}
+
+/** @typedef {{ image: string, mb: number | null }} ImageDownload `mb`: null when the registry did not tell */
+
+/**
+ * Kovo's images the engine does not have yet, in the order `startStack` pulls them.
+ * @param {JobCtx} local @param {string} home @returns {Promise<ImageDownload[]>}
+ */
+export async function imageDownloads(local, home) {
+  const config = resolveStackConfig(local, home, {}, { forUp: true })
+  const missing = []
+  for (const image of [config.kovoImage, config.workerImage]) {
+    const there = await runStackDocker(local, config, ['image', 'inspect', '--format', '{{.Id}}', image])
+    if (there.code !== 0) missing.push(image)
+  }
+  return Promise.all(missing.map(async image => ({ image, mb: await imageDownloadMb(fetch, image) })))
+}
+
+/**
+ * `ctx` that says when a command it runs downloads one of `downloads`, and when the last of them is there. The pull stays
+ * where it is, after the checks of `startStack` that can refuse this Docker.
+ * @param {JobCtx} ctx @param {ImageDownload[]} downloads @param {(label: string) => void} onDownload
+ * @param {() => void} onDone @returns {JobCtx} `ctx` itself when there is nothing to download
+ */
+function tellDownloads(ctx, downloads, onDownload, onDone) {
+  if (downloads.length === 0) return ctx
+  const tell = index => {
+    const { mb } = downloads[index]
+    onDownload(`downloading Kovo's images (${index + 1} of ${downloads.length}${mb === null ? '' : `, ${mb} MB`})`)
+  }
+  tell(0)
+  /** @type {JobCtx['runner']} */
+  const runner = async (command, args, options) => {
+    const index = args.at(-2) === 'pull' ? downloads.findIndex(({ image }) => image === args.at(-1)) : -1
+    if (index >= 0) tell(index)
+    const result = await ctx.runner(command, args, options)
+    if (index === downloads.length - 1) onDone()
+    return result
+  }
+  return { ...ctx, runner }
 }
 
 /** Job name of a repo's lab: `lab-<slug>` (state in `<kovoHome>/run/lab-<slug>.json`). @param {string} repo */
@@ -194,6 +237,8 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   try {
     result = await executeTask(ctx, home, task, deps, onProgress, onSource)
     if (task.kind === 'start' && result.kind === 'ready') lab = await takeLabRecovery(ctx, home, deps, onProgress)
+    // The lab's job goes on from here and checks at its own end.
+    if (lab === null) await checkScans(ctx, home, task, result, deps, onProgress)
   } catch (error) {
     // Never cut: the cause of a Docker failure is at the end of its message.
     const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
@@ -203,6 +248,27 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
   publishJob(home, name, { ...record, kind: 'finished', result })
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
+}
+
+/**
+ * The last part of a job that brought Kovo or the lab back after setup was finished: a new server or engine asks for a new check
+ * of a scan worker, and with that check made `kovo status` ends in "complete" without another setup call. What the check finds
+ * is not this job's result: without a pass on record, `kovo status` sends the agent to `kovo setup`, which checks again, says
+ * what is wrong and does what helps.
+ * @param {JobCtx} ctx @param {string} home @param {JobTask} task @param {JobResult} result @param {JobDeps} deps
+ * @param {(progress: JobProgress) => void} onProgress
+ */
+async function checkScans(ctx, home, task, result, deps, onProgress) {
+  if (task.kind === 'runtime' || result.kind !== 'ready') return
+  try {
+    if (!isPassed(loadSetupState(home, ctx.now()).steps.ready)) return
+    onProgress({ label: 'checking that scans can run', step: 0, total: null })
+    const worker = await deps.scanWorkerReady(ctx, home, null)
+    if (worker.kind !== 'started') appendSetupLog(home, `job=${task.kind} scan_worker=${worker.kind} reason=${JSON.stringify(worker.reason)}`)
+  } catch (error) {
+    const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
+    appendSetupLog(home, `job=${task.kind} scan_worker=error reason=${JSON.stringify(reason)}`)
+  }
 }
 
 /**
@@ -247,8 +313,11 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   switch (task.kind) {
     case 'lab_boot': {
       if (serverOutdated(ctx, home)) {
-        onProgress({ label: 'moving Kovo to the server image this CLI pins', step: 0, total: null })
-        const moved = await enableLocalLabAnswering(ctx, home, deps)
+        const say = label => onProgress({ label, step: 0, total: null })
+        const moving = () => say('moving Kovo to the server image this CLI pins')
+        moving()
+        const local = tellDownloads(ctx, await deps.imageDownloads(ctx, home), say, moving)
+        const moved = await enableLocalLabAnswering(local, home, deps)
         if (moved.kind === 'failed') return { kind: 'error', reason: moved.reason, fixes: moved.fixes }
       }
       return withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
@@ -310,15 +379,19 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         !serverOutdated(local, home) &&
         startedStackUnchanged(home, fingerprint) &&
         (await deps.checkHealth(local, localConnection(local, home))).ok
+      let starting = local
       if (!unchanged) {
         recordStartedStack(home, null)
         onProgress({ label: 'loading the Kovo images', step: 2, total: 3 })
         await deps.loadImages(local, home, label => onProgress({ label, step: 2, total: 3 }))
-        onProgress({ label: 'starting the Kovo server', step: 3, total: 3 })
+        const downloads = await deps.imageDownloads(local, home)
+        const onServer = () => onProgress({ label: 'starting the Kovo server', step: 3, total: 3 })
+        if (downloads.length === 0) onServer()
+        starting = tellDownloads(local, downloads, label => onProgress({ label, step: 2, total: 3 }), onServer)
       }
       const { config, note } = unchanged
         ? { config: resolveStackConfig(local, home, {}, { forUp: true }), note: null }
-        : await deps.startStack(local, { json: true })
+        : await deps.startStack(starting, { json: true })
       // The owner session of the server running now (a reset or engine switch may have removed session.json).
       const token = await deps.readContainerSessionToken(local, config)
       writeSession(home, { url: config.url, origin: config.origin, token })
@@ -415,6 +488,8 @@ export const jobDeps = {
   startStack,
   readContainerSessionToken,
   loadImages,
+  imageDownloads,
+  scanWorkerReady,
   /** @type {LabLive} */
   labLive: (ctx, engine, home, repo, deadline) => labLive(ctx, engine, home, repo, loopbackPortOpen, deadline),
   liveProof,
@@ -737,13 +812,21 @@ const leftForAgent = end => end.kind === 'crashed' || !['ready', 'lab_file_missi
 
 /**
  * Start or poll the per-lab job for `task` (a boot or a restore) until it finishes or the call's `deadline`.
+ *
+ * A restore that failed counts as read once the window has shown it, like a failure `kovo status` has shown: Kovo restores
+ * a lab by itself, so an old failure of that answers no `kovo lab boot`, which boots instead. A failed boot stays unread, because
+ * the agent that wrote the lab file has to learn why. What `kovo lab down` stopped stays stopped until the agent has heard it.
  * @param {JobCtx} ctx @param {string} home @param {Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }>} task
  * @param {JobDeps} deps @param {number} deadline @param {JobReader} reader @returns {Promise<JobPoll<LabJobResult>>}
  */
-export function pollLabTask(ctx, home, task, deps, deadline, reader) {
+export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
+  const name = labJobName(task.repo)
   const keep = reader === 'window' ? leftForAgent : () => false
   const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep, onRunning: onRunning(reader) }
-  return awaitJob(ctx, home, labJobName(task.repo), task, options)
+  const poll = await awaitJob(ctx, home, name, task, options)
+  if (reader === 'window' && poll.kind !== 'running' && readJob(home, name)?.task?.kind === 'lab_restore')
+    markRead(home, name, ctx.now(), end => !isStop(end))
+  return poll
 }
 
 /** "building web (step 3 of 7)" @param {JobProgress} progress */

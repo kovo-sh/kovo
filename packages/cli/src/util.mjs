@@ -4,6 +4,7 @@ import { accessSync, constants, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { readPrivateFile } from './private-file.mjs'
 import { windowsExe } from './windows-exe.mjs'
 
 const WIN = process.platform === 'win32'
@@ -42,7 +43,7 @@ export const STATE_FILE = 'kovo-cli.json'
 /** `<home>/kovo-cli.json` as an object (`{}` when absent or unreadable). */
 export function readState(home) {
   try {
-    const parsed = JSON.parse(readFileSync(join(home, STATE_FILE), 'utf8'))
+    const parsed = JSON.parse(readPrivateFile(join(home, STATE_FILE)))
     return parsed && typeof parsed === 'object' ? parsed : {}
   } catch {
     return {}

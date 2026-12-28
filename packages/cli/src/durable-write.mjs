@@ -2,14 +2,15 @@
 // then fsync the directory so the rename itself survives a power loss. A lost or torn write would otherwise leave a
 // state file that reads as something it is not (e.g. a lab record that vanished while the lab still runs).
 import { randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, utimesSync, writeSync } from 'node:fs'
+import { closeSync, fsyncSync, mkdirSync, openSync, rmSync, utimesSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { replaceFile } from './private-file.mjs'
 
 /**
  * @param {string} path target file @param {string} text contents @param {number} mode file mode of the new file
  */
 export function writeFileDurable(path, text, mode) {
-  replaceFile(path, text, mode, () => null)
+  writeDurable(path, text, mode, () => null)
 }
 
 /**
@@ -18,11 +19,11 @@ export function writeFileDurable(path, text, mode) {
  * @param {string} path @param {string} text @param {number} mode @param {() => number | null} mtimeMs
  */
 export function writeFileDurableDated(path, text, mode, mtimeMs) {
-  replaceFile(path, text, mode, mtimeMs)
+  writeDurable(path, text, mode, mtimeMs)
 }
 
 /** @param {string} path @param {string} text @param {number} mode @param {() => number | null} mtimeMs */
-function replaceFile(path, text, mode, mtimeMs) {
+function writeDurable(path, text, mode, mtimeMs) {
   const dir = dirname(path)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const tmp = `${path}.${randomUUID()}.tmp`
@@ -40,7 +41,7 @@ function replaceFile(path, text, mode, mtimeMs) {
       const at = new Date(Math.ceil(dated))
       utimesSync(tmp, at, at)
     }
-    renameSync(tmp, path)
+    replaceFile(tmp, path)
   } catch (error) {
     rmSync(tmp, { force: true })
     throw error

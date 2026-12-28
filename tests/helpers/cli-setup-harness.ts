@@ -94,6 +94,8 @@ export function harness(t: TestContext, platform = 'linux') {
     }),
     engineLimits: async (): Promise<Record<string, unknown>> => ({ kind: 'on' }),
     checkHealth: async () => ({ ok: true, status: 200 }),
+    // The engine has Kovo's images (`windows-run3-small.test.mjs` runs the real look at them).
+    imageDownloads: async (): Promise<{ image: string; mb: number | null }[]> => [],
     startStack: async () => {
       calls.push('start')
       return { config: { url: localUrl, origin: localUrl } }

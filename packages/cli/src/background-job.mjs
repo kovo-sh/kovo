@@ -18,7 +18,7 @@ import { uptime } from 'node:os'
 import { join } from 'node:path'
 import { startDetachedNode } from './detached-process.mjs'
 import { isPidAlive, runDir } from './openrouter-signin.mjs'
-import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { identityOf, isSameProcess } from './process-identity.mjs'
 import { acquireLockFile, lockRecord } from './setup-lock.mjs'
 
@@ -83,13 +83,16 @@ export function readJob(home, name) {
 /**
  * Atomic write of the job record (called by the job process itself). A `running` record is advisory progress: if it
  * cannot be written (even after the Windows sharing retries) the job carries on and its next record replaces it, so
- * a progress write never fails the job. The `finished` record is the result and throws on failure.
+ * a progress write never fails the job. The `finished` record is the result: it waits longer for a reader that has the
+ * record open, and throws on failure.
  * @param {string} home @param {string} name @param {JobRecord} record
  */
 export function publishJob(home, name, record) {
   mkdirSync(runDir(home), { recursive: true, mode: 0o700 })
   try {
-    writePrivateFile(jobPath(home, name), `${JSON.stringify(record)}\n`)
+    const text = `${JSON.stringify(record)}\n`
+    if (record.kind === 'finished') writePrivateFile(jobPath(home, name), text, undefined, MUST_LAND_MS)
+    else writePrivateFile(jobPath(home, name), text)
   } catch (error) {
     if (record.kind !== 'running') throw error
     // Readers keep the previous record, which still names this live pid; the next progress or the result supersedes it.
@@ -176,7 +179,7 @@ function removeEnded(home, name, ended, now) {
   if (release === null) return 'busy'
   try {
     if (!isSameRecord(readJob(home, name), ended)) return 'replaced'
-    rmSync(jobPath(home, name), { force: true })
+    retryWhileOpen(() => rmSync(jobPath(home, name), { force: true }))
     return 'removed'
   } finally {
     release()

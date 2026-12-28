@@ -8,10 +8,11 @@
 //     POST sends the seroval JSON body. Responses are seroval cross-JSON `{ result | error }`.
 //   - Health: unauthenticated `GET /health` -> 200 `ok`.
 //   - Pairing: authenticated `POST /_kovo/auth/pairing-link` -> `{ url, expiresAt, ttlSeconds }`.
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import { httpRequest } from './http.mjs'
+import { readPrivateFile, replaceFile } from './private-file.mjs'
 import { SKIPPABLE_STEPS, STEP_COMMANDS, setupStatePath } from './setup-state.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { kovoCommand, printedCommand } from './user-command.mjs'
@@ -47,7 +48,7 @@ export function readSession(ctx, home) {
   }
   let parsed
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(readPrivateFile(file))
   } catch {
     throw new CliError(`${file} is not valid JSON.`, { hint: 'Run `kovo login` to recreate it.' })
   }
@@ -62,7 +63,7 @@ export function writeSession(home, session) {
   writeFileSync(tmp, `${JSON.stringify({ version: 1, ...session, savedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
   try {
     chmodSync(tmp, 0o600)
-    renameSync(tmp, file)
+    replaceFile(tmp, file)
     chmodSync(file, 0o600)
   } catch (error) {
     rmSync(tmp, { force: true })
