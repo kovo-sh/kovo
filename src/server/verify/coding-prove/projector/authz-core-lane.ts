@@ -15,6 +15,7 @@
  */
 import { EFFECT_POLICY_OPEN } from '../../../core/ports/reject-reason-codes.ts'
 import type { AuthzEffectInput } from '../../../kernel/authz/authz-effect-witness.ts'
+import type { UniverseIsolationRejectCode } from '../../../kernel/authz/types.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
 import type { WireRbacInput } from '../../../kernel/authz/wire-rbac-core.ts'
 import type {
@@ -36,6 +37,7 @@ import { evidenceFactLog } from '../prove-host-ports.ts'
 import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
 import type { PriorRunGrant } from '../prove-prior-run-grants.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
+import { withRejectFacts } from '../prove-reject-facts-types.ts'
 import { machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import {
   thinWireEffectOf,
@@ -296,7 +298,22 @@ export function settleOnAuthzCore(
   const { verdict } = outcome
   if (!verdict.confirmed) {
     count(`refused.${verdict.reason}`)
-    return buffer.adopt(held, stand())
+    const stood = stand()
+    // The refusal words a settlement that carries no witness of its own; its code and stage never move.
+    const isUnborn =
+      verdict.reason === ('address_atom_not_born_in_round' satisfies UniverseIsolationRejectCode)
+    const isWitnessed = stood.facts !== undefined && stood.facts.kind !== 'unwitnessed'
+    if (!isUnborn || isWitnessed) return buffer.adopt(held, stood)
+    const { actorPersona, method, path } = round.probe.ex
+    return buffer.adopt(
+      held,
+      withRejectFacts(stood, {
+        kind: 'unborn_address_gap',
+        probePersona: actorPersona,
+        probeMethod: method,
+        probePath: path,
+      }),
+    )
   }
   // The preparation's evaluations join the pass beside the core's confirmation.
   keep()

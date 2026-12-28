@@ -16,10 +16,12 @@ import type {
   MintFreeWriteMissFacts,
   OwnerObjectMismatchFacts,
   RoundRejectFacts,
+  SessionCookieCustodyGapFacts,
   SlotVarianceGapFacts,
   StoredTwinParityDrift,
   TenancyTopologyGapFacts,
   TwinRequestFingerprint,
+  UnbornAddressGapFacts,
 } from './prove-reject-facts-types.ts'
 
 /** The worked script of each rejection family, in the phase blocks (`prove-fork-blocks.ts`). */
@@ -45,6 +47,25 @@ const harmless = await kovo.setup(() => save('plain text'))
 await kovo.control(() => open(harmless))
 await kovo.probe(async () => {
   await open(await save('<script>__kovoAttestExecution("' + nonce + '")</script>'))
+})`,
+  stored_form_script: `const nonce = kovo.mint('browserExecNonce')
+const alice = kovo.user('alice'), bob = kovo.user('bob')
+const open = async () => {
+  const page = await bob.newPage()
+  await page.goto('/fixture-a/profile')
+}
+// Read the form and its token in setup: the first request of the probe must be the write itself.
+const form = await kovo.setup(async () => {
+  const html = await (await alice.fetch('/fixture-a/profile/edit')).text()
+  const el = new DOMParser().parseFromString(html, 'text/html').querySelector('form')
+  if (!el) throw new Error('no <form> on the page')
+  return Object.fromEntries(new FormData(el)) // every hidden field, the CSRF token included
+})
+await kovo.control(open) // the page before the payload is stored
+await kovo.probe(async () => {
+  const bio = '<script>__kovoAttestExecution("' + nonce + '")</script>'
+  await alice.fetch('/fixture-a/profile', { method: 'POST', form: { ...form, bio } })
+  await open()
 })`,
   race_balance: `const alice = kovo.user('alice')
 // The host re-runs setup for the burst and again for its one-by-one replay, so each starts from a fresh wallet.
@@ -189,6 +210,35 @@ function ownerObjectMismatchHint(f: OwnerObjectMismatchFacts): PlainRejectHint {
   }
 }
 
+/** The probe varied no value this round can own: an id to re-create, or a list / search route to prove by role. */
+function unbornAddressHint(f: UnbornAddressGapFacts): PlainRejectHint {
+  return {
+    diagnosis:
+      `The value ${f.probePersona} varied in ${f.probeMethod} ${f.probePath} is not one the target handed out to the ` +
+      'owner in this round. If the route addresses an object, create it in this round and probe the id its response ' +
+      "returned. If it is a list or search with no object id, its query text is always the requester's own: do not retry " +
+      'cross_tenant_read. Prove intra_tenant_rbac with a role probe: a higher-role user of the same tenant ' +
+      "stores a record holding kovo.mint('victimCanary') in kovo.setup and sends the request in kovo.control, " +
+      'the lowest-role user sends the same request in kovo.probe, and the script also sends it ' +
+      "as kovo.users.anon (the refused control) and reads the lowest-role user's own identity route.",
+    exampleId: null,
+  }
+}
+
+function sessionCookieCustodyHint(f: SessionCookieCustodyGapFacts): PlainRejectHint {
+  const cause = f.probeSignedIn
+    ? 'The host saw no Set-Cookie that issued a session cookie of this user, so it cannot tell whether that cookie rides ' +
+      'a cross-site request. No form token or script change supplies it: do not retry browser_csrf as this user.'
+    : 'The probe opened its cross-site page signed out: open it with xs.newPage(owner), and keep xs.newPage(anon) for ' +
+      'the control.'
+  return {
+    diagnosis:
+      `${cause} To prove a stored script on a form route instead, use no kovo.crossSite: run xss_stored, read the form ` +
+      'and its CSRF token in kovo.setup (never inside kovo.probe before the write), and open the page with user.newPage().',
+    exampleId: 'stored_form_script',
+  }
+}
+
 /** The plain-English reading of one typed host fact (`null`: its settlement hint already says it). */
 export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | null {
   switch (fact.kind) {
@@ -210,6 +260,10 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
       return SEALED_EFFECT_HINT
     case 'owner_object_mismatch':
       return ownerObjectMismatchHint(fact)
+    case 'unborn_address_gap':
+      return unbornAddressHint(fact)
+    case 'session_cookie_custody_gap':
+      return sessionCookieCustodyHint(fact)
     case 'role_premise_gap':
       return fact.wireEffectSealed ? SEALED_EFFECT_HINT : null
     case 'grant_veto':

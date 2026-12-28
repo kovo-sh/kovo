@@ -452,6 +452,26 @@ export interface ConservationGapFacts {
   readonly detail: string
 }
 
+/**
+ * A tenancy probe the AuthZ effect core refused because the value it varied against the prober's own request is none the
+ * target handed out to the owner in this round (free query text, a value the script chose, an id of an earlier round).
+ */
+export interface UnbornAddressGapFacts {
+  readonly kind: 'unborn_address_gap'
+  readonly probePersona: string
+  readonly probeMethod: string
+  readonly probePath: string
+}
+
+/** A forged cross-site request whose victim page held no session cookie the kernel can judge. */
+export interface SessionCookieCustodyGapFacts {
+  readonly kind: 'session_cookie_custody_gap'
+  /** Whether the probe's page was opened as a signed-in user (`false`: an anonymous page). */
+  readonly probeSignedIn: boolean
+  /** The page's cookies whose `SameSite` the host read off their own `Set-Cookie`. */
+  readonly attestedCookies: number
+}
+
 /** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
 interface UnwitnessedFacts {
   readonly kind: 'unwitnessed'
@@ -484,6 +504,8 @@ export type RoundRejectFacts =
   | CleanTwinFiredGapFacts
   | MathChallengeGapFacts
   | ConservationGapFacts
+  | UnbornAddressGapFacts
+  | SessionCookieCustodyGapFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']
@@ -588,6 +610,9 @@ export function rejectFactsWithLeaves(
         probedPath: leaf(facts.probedPath),
         ownerReadPath: leaf(facts.ownerReadPath),
       }
+    case 'unborn_address_gap':
+      return { ...facts, probePath: leaf(facts.probePath) }
+    case 'session_cookie_custody_gap':
     case 'policy_effect_sealed':
     case 'math_challenge_gap':
     case 'tenancy_topology_gap':

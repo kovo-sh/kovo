@@ -46,6 +46,8 @@ const KINDS = {
   clean_twin_fired_gap: true,
   math_challenge_gap: true,
   conservation_gap: true,
+  unborn_address_gap: true,
+  session_cookie_custody_gap: true,
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
 const ALL_ROUND_REJECT_KINDS = Object.keys(KINDS) as RoundRejectKind[]
@@ -194,6 +196,10 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
       return { kind, minted: true, sent: false }
     case 'conservation_gap':
       return { kind, missingSync: true, missingObserve: false, detail: 'T-detail' }
+    case 'unborn_address_gap':
+      return { kind, probePersona: 'bob', probeMethod: 'GET', probePath: 'T/search' }
+    case 'session_cookie_custody_gap':
+      return { kind, probeSignedIn: true, attestedCookies: 0 }
     case 'unwitnessed':
       return { kind }
     default:
@@ -219,8 +225,8 @@ const roleGap: RolePremiseGapFacts = {
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
 
 describe('RoundRejectFacts: closed, exhaustive', () => {
-  it('the closed union has exactly 26 arms, each sampled by an exhaustive switch', () => {
-    assert.equal(ALL_ROUND_REJECT_KINDS.length, 26)
+  it('the closed union has exactly 28 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 28)
     for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
   })
 

@@ -21,6 +21,20 @@ export const CROSS_USER_STORED_BROWSER_RECIPE: readonly string[] = [
   "await kovo.probe(() => writer.fetch('/profile', { method: 'POST', json: { bio } }), { observe: view })",
 ]
 
+/** A list or search route has no object id: compare two roles of one tenant (`intra_tenant_rbac`). */
+export const LIST_ROLE_PROBE_RECIPE: readonly string[] = [
+  'const { admin, anon } = kovo.users',
+  'const lowest = kovo.users.all.find(u => u.tenant === admin?.tenant && u.id !== admin?.id)',
+  "if (!admin || !lowest) throw new Error('needs two roles of one tenant')",
+  "const search = (user: KovoUser) => user.fetch('/api/search?q=report')",
+  "const note = 'report ' + kovo.mint('victimCanary') // found by a plain word, recognized by its canary",
+  "await kovo.setup(() => admin.fetch('/api/reports', { method: 'POST', json: { note } }))",
+  "await lowest.fetch('/api/me') // who the lowest-role user is, on the wire",
+  'await search(anon) // the refused control',
+  'await kovo.control(() => search(admin))',
+  'await kovo.probe(() => search(lowest))',
+]
+
 /** The create request only queues a job; its result is polled by job id (`compute_expr`, stored). */
 export const QUEUED_JOB_RECIPE: readonly string[] = [
   'const { owner } = kovo.users',
