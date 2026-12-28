@@ -4,12 +4,13 @@
  *
  * Nothing of an early review is recorded while the scan runs. The pass plans its cases on the final evidence and claims the
  * early review of each; what the wire no longer argues is never claimed, so it settles nothing. A claimed answer
- * (`resumeFirstReview`):
+ * (`resumeFirstReview`) counts only for the probe it argued: a case that now argues another witness is argued like one never
+ * reviewed. On the same probe:
  *   - an acquittal stands, unless its case now shows a sibling fact its reviewer never saw: then it is held for the one second
  *     review of `sibling-policy-reopen.ts`, as it is when a sibling cited lines it did not read;
- *   - any other answer stands on the probe it argued, and the host gate settles it again on the final facts. A conviction
- *     that would now show a further identity read (it may excuse the actor), or an undecided answer beside any new fact,
- *     is no answer to this case: the case is argued like one never reviewed.
+ *   - any other answer is settled again by the host gate on the final facts. A conviction that would now show a further
+ *     identity read (it may excuse the actor), or an undecided answer beside any new fact, is no answer to this case
+ *     either.
  */
 import {
   adjudicate,
@@ -136,11 +137,12 @@ export function resumeFirstReview(
   { review, outcome }: AnsweredFirstReview,
   tally: ReviewTally,
 ): ResumedFirstReview {
-  if (termsOf(c) !== termsOf(sealed)) return { kind: 'argue_again' }
+  // An answer, an acquittal included, is about the one probe its reviewer was shown.
+  if (termsOf(c) !== termsOf(sealed) || c.effect.probeExchangeId !== sealed.effect.probeExchangeId)
+    return { kind: 'argue_again' }
   const seen = new Set(sealed.shownDenials)
   const factsAdded = c.shownDenials.some(key => !seen.has(key))
   if (isAcquittal({ kind: 'wave_one', review })) return { kind: 'stands', review, factsAdded }
-  if (c.effect.probeExchangeId !== sealed.effect.probeExchangeId) return { kind: 'argue_again' }
   const identityAdded =
     c.shown.identityReads > sealed.shown.identityReads ||
     c.shown.ownerReads > sealed.shown.ownerReads
