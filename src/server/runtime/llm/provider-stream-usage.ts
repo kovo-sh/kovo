@@ -1,6 +1,7 @@
 import type { ProviderSettings } from '../../../domain.ts'
 import { decodeSseDeltas } from './provider-stream-inbound.ts'
 import { fields } from './provider-stream-scrub.ts'
+import { providerTelemetryLabel } from './token-telemetry.ts'
 
 function readFiniteNonNegativeNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
@@ -29,6 +30,7 @@ export class SseUsageAccumulator {
   private openaiCacheWrite = 0
   private reasoningTokens = 0
   private providerReportedCostUsd: number | undefined
+  private upstreamProvider: string | null = null
   private streamedDeltaChars = 0
 
   feedData(data: Record<string, unknown> | '[DONE]' | undefined): void {
@@ -39,6 +41,8 @@ export class SseUsageAccumulator {
     }
 
     const responseObj = fields(data.response)
+    this.upstreamProvider ??=
+      providerTelemetryLabel(responseObj?.provider) ?? providerTelemetryLabel(data.provider)
     const responseUsage = fields(responseObj?.usage)
     const topUsage = fields(data.usage)
     const choiceUsage = Array.isArray(data.choices)
@@ -114,6 +118,11 @@ export class SseUsageAccumulator {
 
   reportedCostSnapshot(): number | undefined {
     return this.providerReportedCostUsd
+  }
+
+  /** The upstream provider a router (OpenRouter) named on a frame or JSON body; `null` when none did. */
+  upstreamProviderSnapshot(): string | null {
+    return this.upstreamProvider
   }
 
   streamedDeltaCharsSnapshot(): number {

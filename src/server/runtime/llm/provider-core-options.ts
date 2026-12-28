@@ -24,6 +24,7 @@ import type { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
 import { ProviderFailureError } from './provider-core-errors.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
 import type { ProviderStreamTelemetry, SecretSource } from './provider-stream.ts'
+import { redactProviderText } from './provider-stream-scrub.ts'
 import type { SseUsageAccumulator } from './provider-stream-usage.ts'
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
 import {
@@ -219,6 +220,18 @@ export function cacheWriteTelemetry(usage: { cacheWriteInputTokens?: number }): 
   return usage.cacheWriteInputTokens ? { cacheWriteInputTokens: usage.cacheWriteInputTokens } : {}
 }
 
+/** Cost telemetry of a settled attempt: the USD, where it came from, and the upstream provider that charged it. */
+export function costTelemetry(
+  usage: AttemptUsageSettlement['usage'],
+): Pick<ProviderUsageTelemetryInput, 'costUsd' | 'costSource' | 'upstreamProvider'> {
+  const { costUsd, costSource, upstreamProvider } = usage
+  return {
+    costUsd,
+    ...(costSource !== undefined ? { costSource } : {}),
+    ...(upstreamProvider !== undefined ? { upstreamProvider } : {}),
+  }
+}
+
 /** `estimateCostUsd` over an SSE usage snapshot (cache reads + cache writes). */
 export function estimateUsageCostUsd(
   profile: ProviderConfig,
@@ -302,11 +315,15 @@ export function settleAttemptUsage(
   const deltaChars = accumulator.streamedDeltaCharsSnapshot()
   const hasTokens = snapshot.inputTokens > 0 || snapshot.outputTokens > 0
   const { inputTokens, cachedInputTokens, outputTokens } = snapshot
+  const upstream = accumulator.upstreamProviderSnapshot()
+  const served =
+    upstream === null ? {} : { upstreamProvider: redactProviderText(upstream, settings.key) }
   const measured = {
     inputTokens,
     cachedInputTokens,
     outputTokens,
     ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+    ...served,
   }
   // A reported $0 beside billed tokens is "no price", not free.
   if (reportedCostUsd !== undefined && (reportedCostUsd > 0 || !hasTokens)) {
@@ -328,6 +345,7 @@ export function settleAttemptUsage(
   const costUsd = estimateUsageCostUsd(settings, { ...snapshot, ...estimated })
   const usage = {
     ...estimated,
+    ...served,
     costUsd,
     costEstimated: true,
     costSource: 'abort_delta_estimate' as const,
