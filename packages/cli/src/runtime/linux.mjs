@@ -13,8 +13,8 @@ import {
   BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, managedDocker, PINS, programRuns, repairClients,
 } from './linux-clients.mjs'
 import {
-  endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
-  kovosRuntimeDirs, kovosUnitFolders, removeRuntimeFolders, removeUnit, removeUnitFolders, restartEngine, startEngine, updateUnit,
+  endLinger, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid, kovosRuntimeDirs,
+  kovosUnitFolders, removeRuntimeFolders, removeUnit, removeUnitFolders, restartEngine, startEngine, stopService, updateUnit,
   waitForEngine,
 } from './linux-engine.mjs'
 import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
@@ -67,13 +67,15 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  *   sleep(ms: number): Promise<void>,
  *   log(line: string): void,
  *   interactive: boolean,
+ *   notice(event: RuntimeNotice): void,
  * }} RuntimeCtx
+ * @typedef {{ kind: 'progress', label: string, step: number, total: number | null }
+ *   | { kind: 'engine_restarting', names: string }} RuntimeNotice `engine_restarting`: the engine stops now, with Kovo and its lab
+ *   in it, and starts again so that it can limit containers (`names`)
  * @typedef {{ kind: 'none' } | { kind: 'unfinished', ids: string[] } | { kind: 'unknown', reason: string }} ScanUse
  * @typedef {{ project: string, scans: ScanUse }} SandboxUse `project`: the compose project of the Kovo server; `scans`: the
  *   server's own answer about scans that have not finished
- * @typedef {RuntimeCtx & { sandboxUse(): Promise<SandboxUse>,
- *   notice(event: { kind: 'engine_restarting', names: string }): void }} InstallCtx `notice`: the engine stops now, with Kovo and
- *   its lab in it, and starts again so that it can limit containers (`names`)
+ * @typedef {RuntimeCtx & { sandboxUse(): Promise<SandboxUse> }} InstallCtx
  * @typedef {{ title: string, command: string | null }} Remediation `command: null`: the user has to do what `title` says
  * @typedef {{ kind: 'ready', engine: 'docker' | 'kovo-rootless-docker', dockerHost: string | null,
  *   composeArgv(args: string[]): string[], dockerArgv(args: string[]): string[],
@@ -107,7 +109,6 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp, kvmGroup: KvmGroupChange }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} CleanupResult `blocked`: the engine's programs are
  *   still there, and the command in `remediation` goes on from here
- * @typedef {RuntimeCtx & { notice(event: { kind: 'progress', label: string, step: number, total: number }): void }} CleanupCtx
  */
 
 /** `dev.kovo.run`: the label the server puts on every container of a scan (`LAB_LABELS.run`, `runNamespace`). */
@@ -429,8 +430,7 @@ async function stopOwnEngine(ctx, own) {
     if (await isOurPid(ctx, own.pid)) await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
     return true
   }
-  const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS })
-  return stop.code === 0
+  return (await stopService(ctx, 'stop')).kind === 'stopped'
 }
 
 /**
@@ -692,11 +692,8 @@ async function endEngine(ctx, removed) {
   const hasUnit = await exists(ctx, p.unit)
   const unitFolders = hasUnit || (await exists(ctx, p.unitFoldersMade)) ? await kovosUnitFolders(ctx) : []
   if (hasUnit) {
-    const limit = { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS }
-    const stop = await ctx.exec('systemctl', ['--user', 'disable', '--now', SERVICE_NAME], limit)
-    if (stop.code !== 0 && (await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])).code === 0) {
-      throw new Error(`the service ${SERVICE_NAME} is still running: ${stop.stderr.trim() || `systemctl exited ${stop.code}`}`)
-    }
+    const stop = await stopService(ctx, 'disable')
+    if (stop.kind === 'failed' && stop.running) throw new Error(`the service ${SERVICE_NAME} is still running: ${stop.reason}`)
     await removeUnit(ctx)
     await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
     removed.push(p.unit)
@@ -737,7 +734,7 @@ export async function retireEngine(ctx) {
  * Delete the engine's data, also what was set aside. Its image layers belong to subordinate uids, so rootlesskit deletes them
  * inside the user namespace. Lab data can be many gigabytes: there is no time limit, and `ctx.notice` says what goes on. The
  * data is moved aside first, so an engine that starts after a removal that was cut off starts empty, never on half of its data.
- * @param {CleanupCtx} ctx
+ * @param {RuntimeCtx} ctx
  */
 async function removeEngineData(ctx) {
   const p = linuxPaths(ctx.homedir)
@@ -779,7 +776,7 @@ async function removeWithoutRootlesskit(ctx, path) {
  * With `purge`, root-owned leftovers (AppArmor profiles, sysctl drop-ins) go into `~/.kovo-uninstall-root.sh` for the
  * human, and the kvm group change is named as optional. Packages Kovo's script installed are always named as optional. Kovo
  * never runs sudo itself.
- * @param {CleanupCtx} ctx
+ * @param {RuntimeCtx} ctx
  * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
  */
