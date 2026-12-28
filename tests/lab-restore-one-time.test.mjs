@@ -2,6 +2,7 @@
  * Restarting a lab that has one-time containers (a seed, a migration). Docker Compose 5.6 was seen to do two things when
  * `up --wait` runs on a stopped lab: it starts every finished one-time container again, and it exits 1 when one nobody
  * waits on exits 0. So a restart starts only what has not finished, and shares the boot's decision on whether `up` worked.
+ * A seed whose data was in memory does run again: the stop emptied it.
  * The fake engine keeps container states and copies that behaviour. No Docker, no network.
  */
 import assert from 'node:assert/strict'
@@ -47,7 +48,7 @@ async function bootedLab(t, services) {
   mkdirSync(join(repo, '.kovo'), { recursive: true })
   writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services:\n  web:\n    image: app-a\n')
   const project = labProjectName(repo)
-  const model = { name: project, services, networks: { default: { name: `${project}_default` } } }
+  const model = { name: project, services: { ...services }, networks: { default: { name: `${project}_default` } } }
   const state = {
     rows: new Map(),
     runs: [],
@@ -56,6 +57,7 @@ async function bootedLab(t, services) {
     slowSeed: false,
     psFails: false,
     refuses: null,
+    removed: [],
   }
   const seedEnds = () => state.rows.set('seed', { State: 'exited', ExitCode: state.seedExits })
 
@@ -81,6 +83,12 @@ async function bootedLab(t, services) {
     compose: async args => {
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (args.includes('up')) return up(args.slice(args.indexOf('up')))
+      if (args.includes('rm')) {
+        const names = args.slice(args.indexOf('-v') + 1)
+        for (const name of names) state.rows.delete(name)
+        state.removed.push(...names)
+        return ok()
+      }
       if (args.includes('logs')) return ok(`${args.at(-1)}: its own log\n`)
       if (!args.includes('ps')) return ok()
       if (state.psFails) return fail('ps broke')
@@ -134,7 +142,7 @@ async function bootedLab(t, services) {
   const reboot = () => {
     for (const [name, row] of state.rows)
       if (row.State === 'running') state.rows.set(name, { State: 'exited', ExitCode: 137 })
-    Object.assign(state, { runs: [], ups: [] })
+    Object.assign(state, { runs: [], ups: [], removed: [] })
   }
   return { state, model, reboot, restore: () => labRestore(clock, shared) }
 }
@@ -222,4 +230,66 @@ test('when the container states cannot be read, the restart fails instead of ris
   assert.equal(result.kind, 'failed')
   assert.match(result.hint, /ps broke/)
   assert.deepEqual(state.ups, [])
+})
+
+/** `services` with `extra` on the database. */
+const withDb = (services, extra) => ({ ...services, db: { ...DB, ...extra } })
+const refills = result => result.warnings.filter(w => w.code === 'lab_data_refilled')
+
+for (const [what, services] of [
+  ['a `tmpfs`', withDb(WAITED_ON, { tmpfs: ['/data:size=64m'] })],
+  ['a volume of type tmpfs', withDb(WAITED_ON, { volumes: [{ type: 'tmpfs', target: '/data' }] })],
+  ['a `tmpfs`, with a seed nobody waits for', withDb(LABELLED, { tmpfs: ['/tmp', '/data'] })],
+])
+  test(`a database in ${what} is filled again after the containers stopped, and the result says so`, async t => {
+    const { state, reboot, restore } = await bootedLab(t, services)
+    for (let restart = 0; restart < 2; restart++) {
+      reboot()
+      const result = await restore()
+      assert.equal(result.kind, 'ready', JSON.stringify(result))
+      assert.deepEqual([...state.runs].sort(), ['db', 'seed', 'web'])
+      assert.deepEqual(state.ups[0], [...LAB_UP_ARGS], 'compose starts everything in dependency order')
+      assert.equal(refills(result).length, 1)
+      assert.match(refills(result)[0].message, /seed ran again/)
+    }
+  })
+
+for (const [what, extra] of [
+  ['only scratch folders in memory', { tmpfs: ['/tmp', '/var/tmp:size=1m', '/run/postgresql', '/var/run/'] }],
+  ['its data in a named volume', { volumes: [{ type: 'volume', source: 'data', target: '/data' }] }],
+])
+  test(`a database with ${what} is not seeded again after a restart`, async t => {
+    const { state, reboot, restore } = await bootedLab(t, withDb(WAITED_ON, extra))
+    reboot()
+    const result = await restore()
+    assert.equal(result.kind, 'ready', JSON.stringify(result))
+    assert.deepEqual(state.runs, ['db', 'web'])
+    assert.deepEqual([state.removed, refills(result)], [[], []])
+  })
+
+test('memory only the seed itself uses does not run it again', async t => {
+  const seed = { ...WAITED_ON.seed, tmpfs: ['/work'] }
+  const { state, reboot, restore } = await bootedLab(t, { ...WAITED_ON, seed })
+  reboot()
+  assert.equal((await restore()).kind, 'ready')
+  assert.deepEqual(state.runs, ['db', 'web'])
+})
+
+test('restoring a lab that still runs with data in memory runs nothing', async t => {
+  const { state, restore } = await bootedLab(t, withDb(WAITED_ON, { tmpfs: ['/data'] }))
+  state.runs = []
+  const result = await restore()
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+  assert.deepEqual([state.runs, state.removed, refills(result)], [[], [], []])
+})
+
+test('when a restart fails after the emptied database started, the next one still fills it', async t => {
+  const { state, reboot, restore } = await bootedLab(t, withDb(WAITED_ON, { tmpfs: ['/data'] }))
+  reboot()
+  state.refuses = 'web'
+  assert.equal((await restore()).kind, 'failed')
+  state.rows.set('db', { State: 'running', ExitCode: 0 })
+  Object.assign(state, { refuses: null, runs: [] })
+  assert.equal((await restore()).kind, 'ready')
+  assert.deepEqual(state.runs, ['seed', 'web'])
 })

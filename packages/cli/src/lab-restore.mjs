@@ -62,6 +62,12 @@ import { normalizeRemediation } from './setup-recovery.mjs'
 const NOTHING_BUILT = Object.freeze({
   fixes: [], blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
 })
+/** @typedef {{ code: 'lab_data_refilled', message: string }} RefillWarning */
+/** @type {Readonly<RefillWarning>} */
+const REFILLED = Object.freeze({
+  code: 'lab_data_refilled',
+  message: 'The lab keeps data in memory, which the restart emptied, so its seed ran again and filled it.',
+})
 const REBOOT = 'Run `kovo lab boot --json` to boot the lab again'
 
 /** How long one host port check waits for 127.0.0.1 to accept. */
@@ -275,9 +281,10 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // restored lab runs the egress gate the boot recorded in its override.
   const { attempts, warnings } = await runtimeEgressReport(lab, override)
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
+  const told = started.refilled ? [REFILLED, ...warnings] : warnings
   const { origin, projectId } = record
   return {
-    kind: 'ready', origin, projectId, services: ready, externalServices, warnings, vendors, ...NOTHING_BUILT, blockedHosts,
+    kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,
     credentialChecks,
   }
 }
