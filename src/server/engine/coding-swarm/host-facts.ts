@@ -52,12 +52,11 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'answered 2xx',
   unproved_source_routes: 'kovo-board route operations with no kernel prove yet',
   unproved_cross_persona_2xx:
-    'operations with no kernel prove yet that answered two or more personas 2xx in one state (here and in the next two: ' +
-    'DELETE/PUT/PATCH first, then POST, object-ID reads, other reads)',
+    'operations with no kernel prove yet that answered two or more personas 2xx in one state',
   unproved_single_persona_2xx:
     "the same, to no two personas in one state (listed first: 2xx across forks, or beside another account's 403); " +
     'untried_by_others: no other persona was answered there',
-  unproved_redirect_only: 'the same answered by a redirect and never 2xx',
+  unproved_redirect_only: 'the same answered by a redirect and never 2xx (writes listed first)',
   unproved_delete_beside_collection_403:
     'unowned: unproved item DELETEs whose collection answered some persona 403; no worker is assigned to any ' +
     'unproved_* row until you spawn one',

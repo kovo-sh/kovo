@@ -116,8 +116,8 @@ describe('the unproved facts', () => {
     answer('GET', '/mine', 'bob', 403)
     const both = { origin: TARGET, personas: ['alice', 'bob'] }
     assert.deepEqual(adapter.coverage().unproved_cross_persona_2xx, [
-      { op: 'GET /orders/:id', access: 'read', ...both },
       { op: 'PATCH /orders/:id', access: 'write', ...both },
+      { op: 'GET /orders/:id', access: 'read', ...both },
     ])
     prove('PATCH', '/orders/7')
     const { crossPersonaReads, crossPersonaWrites } = adapter.tally().unproved

@@ -85,9 +85,7 @@ export function mountedSpellingsOf(
     operations.map(o => [placeOf(o.identity.origin, o.identity.operation.key), o]),
   )
   const hitPaths = new Set(
-    operations
-      .filter(isHit)
-      .map(o => placeOf(o.identity.origin, o.identity.operation.template)),
+    operations.filter(isHit).map(o => placeOf(o.identity.origin, o.identity.operation.template)),
   )
   const prefixes = new Map<CanonicalOrigin, Set<string>>()
   const observe = (origin: CanonicalOrigin, path: string): void => {

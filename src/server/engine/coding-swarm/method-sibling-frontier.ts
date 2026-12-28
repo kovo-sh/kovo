@@ -87,8 +87,7 @@ export function allowedMethodsOf(
 
 type OperationPlace = Pick<OperationIdentity, 'origin' | 'operation'>
 
-const placeOf = ({ origin, operation }: OperationPlace): string =>
-  `${origin} ${operation.template}`
+const placeOf = ({ origin, operation }: OperationPlace): string => `${origin} ${operation.template}`
 
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
