@@ -128,8 +128,10 @@ case not listed here.
 - **The user wants to add the key later.** Run `kovo setup --json --skip-model-key`.
 - **Setup is already running** (`data.setupRun.kind` is `already_running`). Do not start another: poll
   `kovo status --json` until it is no longer running, then continue with `kovo setup --json`.
-- **Restart now or later.** "Your computer needs a restart to finish setup. Restart now, or later; Kovo will pick up
-  where it left off." If they restart later, resume after the restart (step 3).
+- **Restart now or later.** "Your computer needs a restart to finish setup. Save your work in other apps first: if you
+  choose Restart now, Windows restarts at once. Restart now, or later; Kovo will pick up where it left off." Always
+  include the part about saving, also when you offer the two choices as buttons. If they restart later, resume after
+  the restart (step 3).
 - **Virtualization is off in BIOS/UEFI.** "Hardware virtualization is turned off. Please turn it on in your
   computer's BIOS/UEFI settings, then restart." Kovo cannot do this for the user.
 - **One-time sandbox script (Linux without KVM access).** Kovo wrote `enable-sandbox.sh` and someone with admin rights

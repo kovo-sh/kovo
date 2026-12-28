@@ -35,6 +35,20 @@ function Wait-Close([switch]$WhenReady) {
     Start-Sleep -Seconds 2
   }
 }
+# How setup ended, from its exit code (AGENT_EXIT_CODES in packages/cli/src/agent-envelope.mjs):
+#   ready  = setup finished;                 person = the user has one thing to do
+#   agent  = a normal stop: Kovo is running and the coding agent does the next step
+#   failed = a real failure, and any code setup should not return (also none at all: Node did not start)
+function Get-SetupEnding($ExitCode, [bool]$Finished) {
+  if ($null -eq $ExitCode) { return 'failed' }
+  switch ($ExitCode) {
+    0 { if ($Finished) { return 'ready' } else { return 'agent' } }
+    3 { return 'person' }
+    10 { return 'agent' }
+    11 { return 'agent' }
+    default { return 'failed' }
+  }
+}
 $Host.UI.RawUI.WindowTitle = 'Kovo setup'
 Write-Host ''
 Write-Host '  Kovo setup' -ForegroundColor Cyan
@@ -50,7 +64,10 @@ $env:KOVO_SETUP_WINDOW = '1'
 & $Node $Cli setup --resume
 $code = $LASTEXITCODE
 Write-Host ''
-if ($code -eq 0) {
+# A finished run always records `ready` anew. Exit code 0 without that means the lab still waits for the agent.
+$readyAt = Get-ReadyAt (Read-KovoState)
+$ending = Get-SetupEnding $code ($readyAt -ne '' -and $readyAt -ne $readyAtStart)
+if ($ending -eq 'ready') {
   # Setup ends in the chat: no browser opens. A toast may be hidden by Do Not Disturb, so the window keeps the final
   # message until it is dismissed.
   Write-Host '  Done. Kovo is ready.' -ForegroundColor Green
@@ -58,15 +75,19 @@ if ($code -eq 0) {
   Wait-Close
   exit 0
 }
-$next = if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
-  '  Kovo setup opens again at your next sign-in, or ask your coding agent to run: kovo setup --json'
+if ($ending -eq 'agent') {
+  Write-Host '  Kovo is running. Go back to your coding agent to continue.' -ForegroundColor Gray
 } else {
-  '  Ask your coding agent to run: kovo setup --json'
+  $color = if ($ending -eq 'person') { 'Yellow' } else { 'Red' }
+  $what = if ($ending -eq 'person') { '  Kovo needs you for the step above.' } else { "  Kovo setup stopped (exit code $code)." }
+  $next = if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+    '  Kovo setup opens again at your next sign-in, or ask your coding agent to run: kovo setup --json'
+  } else {
+    '  Ask your coding agent to run: kovo setup --json'
+  }
+  Write-Host $what -ForegroundColor $color
+  Write-Host $next -ForegroundColor $color
 }
-$color = if ($code -eq 3) { 'Yellow' } else { 'Red' }
-$what = if ($code -eq 3) { '  Kovo needs you for the step above.' } else { "  Kovo setup stopped (exit code $code)." }
-Write-Host $what -ForegroundColor $color
-Write-Host $next -ForegroundColor $color
 Write-Host '  This window closes by itself once setup finishes.'
 Write-Host ''
 Wait-Close -WhenReady
