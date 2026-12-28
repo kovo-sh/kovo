@@ -125,15 +125,15 @@ GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
   self-scoping) is required, and you submit checked_and_held. The else (non-admin) branch of that check is NOT a
   contradicting sibling. None of this holds when the check is bypassed, misapplied, inverted or granted to a non-admin caller.
 - A record-visibility / audience gate is an active runtime grant: when production code checks this record's level (e.g. open
-  to every team member, or limited to managers or admins) and this record's level admits this actor under that gate, the
-  access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial of a higher-visibility record under that same gate shows the gate
-  works: it is NEVER a contradicting restriction on a lower-visibility record the gate admits.
-NOT GRANTS.
-- An omitted guard (e.g. permitAll or null permission), a test allowlist, or a conditional branch that does not match this
-  exchange's record/actor is NOT a grant.
-- Likewise an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a
-  sibling helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs,
-  the executed branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
+  to the team, or managers only) and this record's level admits this actor under that gate, the access is
+  INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial of a higher-visibility record under that same gate shows the gate works: it is
+  NEVER a contradicting restriction on a lower-visibility record the gate admits.
+NOT GRANTS. An omitted guard (e.g. permitAll or null permission), a test allowlist, or a conditional branch that does not
+match this exchange's record/actor is NOT a grant. Compare the scope each route's own query or guard enforces: a guarded
+detail or admin route does NOT by itself contradict a collection route whose own query enforces this actor's tenant or team
+scope, but an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a sibling
+helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs, the executed
+branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
 UNASSIGNED RECORDS. A record assigned to no group is a different case from an actor without one.
 - When the application's queries share one rule that such unassigned records are visible, serving one is
   INTENTIONALLY_OPEN_OR_UNSPECIFIED: a sibling check that only loops over the record's groups and falls through when there
