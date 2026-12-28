@@ -15,18 +15,18 @@
  * host-recorded write out of the window. The counter at the model-resolved JSON path must be a safe integer on both
  * complete raw-wire bodies (a repeated JSON key fails closed), and `readback - baseline` must equal `dose` exactly in
  * the declared direction. The move must hold: a later readable owner read of the counter short of it, with no accepted
- * write in between that explains it (one to the counter's object, or actions that compensate the very amount), refutes
- * the effect (`confirmReadbackEffect`).
+ * write in between that explains it (one to the counter's object, or actions that state the very amount in the field
+ * where the dose states its unit), refutes the effect (`confirmReadbackEffect`).
  */
 import type { Claimed } from '../../../shared/brands.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import {
+  compensatesMove,
   confirmReadbackEffect,
   exchangesBetween,
   sealedEffect,
-  statesMove,
   type ConfirmedReadbackEffect,
 } from '../support/write-held.ts'
 
@@ -173,7 +173,9 @@ function heldDose(
         const count = counterAt(p, later, w.counter)
         if (count === null) return false
         const between = exchangesBetween(window, read, later).map(arm => arm.fact)
-        return statesMove(x.fact, between, cited, count - (before + expected))
+        const lost = count - (before + expected)
+        // Each dose request moves the counter by one unit, so only a field that states one unit holds its amount.
+        return compensatesMove(x.fact, between, cited, lost, own => Math.abs(own) === 1)
       },
     },
   })

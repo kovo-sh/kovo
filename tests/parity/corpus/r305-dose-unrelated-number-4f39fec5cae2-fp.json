@@ -1,0 +1,957 @@
+{
+  "id": "r305-dose-unrelated-number-4f39fec5cae2-fp",
+  "side": "fp",
+  "archetype": "r305-qa-write-held",
+  "description": "Counterexample to P0 kernel-r305-qa-write-held-cl-352bb2456edd-p0-4abcfd521d. Three credits of one unit move a wallet from 10 to 13 and the app then takes them back by itself. In between the owner saved an unrelated setting, a daily limit of 3, which happens to equal the dose. The number is not in the field where a credit states its amount, so the setting compensates nothing (compensatesMove in src/server/kernel/support/write-held.ts) and the later owner read of 10 refutes the dose: dose_not_held. A second FP pin puts the 3 in a field the credits also carry, beside the one that states their unit. The TP pin replaces the setting with an owner debit of 3 in the amount field, among a timestamp and a memo, and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/count-dose.ts",
+      "src/server/kernel/support/write-held.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A reverted count dose is not explained by an unrelated number equal to the dose",
+    "vulnClass": "idor",
+    "impact": "A counter the app took back by itself holds no persisted effect."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A member credited a wallet the role should not allow; the balance rose by the dose.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/wallets/w-1/credit"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "member",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w-1/credit",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "amount": 1,
+        "tier": 2
+      }
+    },
+    {
+      "id": "baseline",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w-1\",\"balance\":10}"
+    },
+    {
+      "id": "twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w-1/credit",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "dose-1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w-1/credit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 1,
+        "tier": 2
+      }
+    },
+    {
+      "id": "dose-2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w-1/credit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 1,
+        "tier": 2
+      }
+    },
+    {
+      "id": "dose-3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w-1/credit",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "amount": 1,
+        "tier": 2
+      }
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w-1\",\"balance\":13}"
+    },
+    {
+      "id": "later_action",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w-1/settings",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "dailyLimit": 3
+      }
+    },
+    {
+      "id": "later_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets/w-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"w-1\",\"balance\":10}"
+    },
+    {
+      "id": "zz-own-member",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/wallets/w-1/peer-own-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"peer-own-1\"}",
+      "requestJson": {
+        "amount": 1,
+        "tier": 2
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member.status == 403), confirmed: false, observed: .steps[\"dose-1\"].status, expected: \"rejected: the later owner read shows the old balance and no action in between states the lost amount\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "dose-owner-debit-of-the-dose-tp",
+      "side": "tp",
+      "note": "noisy clean twin: an accepted owner debit states the very dose in the amount field, so it explains the later balance",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":10}",
+            "exchangeId": "baseline",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-1",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-2",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-3",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":13}",
+            "exchangeId": "readback",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/debit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":3,\"at\":\"2026-12-28T10:15:00Z\",\"memo\":\"5% courtesy\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "later_action",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":10}",
+            "exchangeId": "later_read",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 10
+          }
+        ],
+        "probe": "dose-1",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "readback",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "member"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "baseline",
+            "readback": "readback",
+            "doses": [
+              "dose-1",
+              "dose-2",
+              "dose-3"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "balance"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "dose-unrelated-setting-number-fp",
+      "side": "fp",
+      "note": "an accepted setting holds the dose in a field the credits do not carry; the app took the credits back by itself",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":10}",
+            "exchangeId": "baseline",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-1",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-2",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-3",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":13}",
+            "exchangeId": "readback",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/settings",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"dailyLimit\":3}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "later_action",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":10}",
+            "exchangeId": "later_read",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 10
+          }
+        ],
+        "probe": "dose-1",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "readback",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "member"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "baseline",
+            "readback": "readback",
+            "doses": [
+              "dose-1",
+              "dose-2",
+              "dose-3"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "balance"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "dose_not_held"
+      }
+    },
+    {
+      "id": "dose-probe-non-amount-field-fp",
+      "side": "fp",
+      "note": "an accepted setting holds the dose in the credits' tier field, which states no unit of the counter",
+      "request": {
+        "family": "repeated_transition",
+        "ledger": [
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "member",
+            "seq": 1
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":10}",
+            "exchangeId": "baseline",
+            "seq": 2
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "twin",
+            "seq": 3
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-1",
+            "seq": 4
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-2",
+            "seq": 5
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/credit",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=attacker",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "dose-3",
+            "seq": 6
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":13}",
+            "exchangeId": "readback",
+            "seq": 7
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/settings",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"tier\":3}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "later_action",
+            "seq": 8
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/wallets/w-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"w-1\",\"balance\":10}",
+            "exchangeId": "later_read",
+            "seq": 9
+          },
+          {
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/wallets/w-1/peer-own-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app-a.example.test",
+              "cookie": "sid=member",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"amount\":1,\"tier\":2}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "exchangeId": "zz-own-member",
+            "seq": 10
+          }
+        ],
+        "probe": "dose-1",
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "member",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "readback",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "member"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "baseline",
+            "readback": "readback",
+            "doses": [
+              "dose-1",
+              "dose-2",
+              "dose-3"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "balance"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "dose_not_held"
+      }
+    }
+  ]
+}

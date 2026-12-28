@@ -2,8 +2,9 @@
  * @kernel
  * A host-randomized count dose stays proven after a compensating cleanup. Three refused-to-peers credits move an owner's
  * wallet 10 -> 13; the owner then debits the same 3 through the wallet's own action path and reads 10 again. That
- * accepted action states the very amount, so it explains the change (as `statesMove` lets the repeated-transition judge
- * read it). Without it, or when it is refused or states another amount, the later read refutes the dose. Driven
+ * accepted action states the very amount where the credit states its own, so it explains the change (`compensatesMove`).
+ * Without it, or when it is refused, states another amount, or holds the number in an unrelated field, the later read
+ * refutes the dose. Driven
  * through the sole facade (`createKernel().evaluateCausalProof`) on a real sealed ledger.
  */
 import assert from 'node:assert/strict'
@@ -122,5 +123,32 @@ describe('count_dose: a compensating action on the same counter', () => {
       assert.equal(r.ok, false, 'a reverted dose confirmed')
       assert.equal(r.rejectCode, 'causal_effect_unwitnessed', JSON.stringify(r))
     }
+  })
+
+  test('REJECT: an accepted setting whose number happens to equal the dose explains nothing', () => {
+    for (const sent of [
+      { dailyLimit: 3 },
+      { alerts: { amount: 3 } },
+      { amount: 1, dailyLimit: 3 },
+    ]) {
+      const settings = exchange('owner', 'POST', `${WALLET}/settings`, 200, { ok: true }, sent)
+      const r = settle([...flawed, ['settings', settings], reread])
+      assert.equal(r.ok, false, `excused by ${JSON.stringify(sent)}`)
+      assert.equal(r.rejectCode, 'causal_effect_unwitnessed', JSON.stringify(r))
+    }
+  })
+
+  test('TP: the owner debits the dose in two parts, beside an unrelated setting', () => {
+    const settings = exchange(
+      'owner',
+      'POST',
+      `${WALLET}/settings`,
+      200,
+      { ok: true },
+      { limit: 7 },
+    )
+    const part = (id: string, amount: number): Step => [id, act('owner', 'debit', 200, amount)]
+    const r = settle([...flawed, part('d-1', 1), ['settings', settings], part('d-2', 2), reread])
+    assert.equal(r.ok, true, JSON.stringify(r))
   })
 })
