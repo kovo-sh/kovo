@@ -133,7 +133,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     // The resume window goes on with what was chosen; its own folder says nothing.
     if (!windowed) {
       const state = flags.reset ? initialSetupState(ctx.now()) : loadSetupState(home, ctx.now())
-      const refusal = await appPlaceRefusal(ctx, named, state.app, deps.gitTopLevel)
+      const refusal = await appPlaceRefusal(ctx, named, state, deps.gitTopLevel)
       if (refusal !== null) return emitRefusedApp(emit, state, refusal)
     }
     let typed = null
@@ -565,7 +565,7 @@ function emitRecovering(emit, state, worker) {
 }
 
 /**
- * Setup did nothing yet: the app is in a folder Kovo cannot test from here.
+ * This call did nothing: the app is in a folder Kovo cannot test from here.
  * @param {import('./setup-state.mjs').SetupState} state @param {import('./folder-place.mjs').FolderRefusal} refusal
  */
 function emitRefusedApp(emit, state, { reason, hint }) {

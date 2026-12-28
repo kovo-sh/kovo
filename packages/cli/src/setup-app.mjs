@@ -60,17 +60,18 @@ export async function registerRunningApp(ctx, conn, origin) {
 
 /**
  * Why Kovo cannot test the folder this setup call is about, asked before setup does anything (on Windows it may otherwise
- * end in an admin prompt and a restart first): the folder a flag names, else, while no app is chosen yet, the current one,
- * which setup would offer when it is in a git repository.
+ * end in an admin prompt and a restart first): the folder a flag names, else, before setup's first step has passed, the
+ * current one, which setup would offer when it is in a git repository. Later calls without a flag go on: setup's own
+ * "check again" command names no app, and the app step never offers a folder Kovo cannot test.
  * @param {{ platform: string, cwd: string, env: Record<string, string | undefined> }} ctx
- * @param {AppChoice | undefined} choice @param {SetupApp | null} app the recorded app
+ * @param {AppChoice | undefined} choice @param {import('./setup-state.mjs').SetupState} state
  * @param {(ctx: object) => Promise<string | null>} gitTopLevel
  * @returns {Promise<import('./folder-place.mjs').FolderRefusal | null>}
  */
-export async function appPlaceRefusal(ctx, choice, app, gitTopLevel) {
+export async function appPlaceRefusal(ctx, choice, state, gitTopLevel) {
   if (choice?.kind === 'folder') return placeRefusal(folderPlace(ctx, choice.path))
   if (choice?.kind === 'current') return placeRefusal(currentPlace(ctx))
-  if (choice !== undefined || app !== null) return null
+  if (choice !== undefined || state.app !== null || isPassed(state.steps.preflight)) return null
   const place = currentPlace(ctx)
   const offered = place.kind === 'lost' || (place.kind !== 'here' && (await gitTopLevel(ctx)) !== null)
   return offered ? placeRefusal(place) : null
