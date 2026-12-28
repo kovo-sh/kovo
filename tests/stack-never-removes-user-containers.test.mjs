@@ -3,7 +3,15 @@
 // its own. The engine is an in-memory fake that, like Compose, goes by the project name alone: whatever Kovo does not check
 // itself is lost here as it would be in Docker.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -40,7 +48,12 @@ const volume = (project, key, name = `${project}_${key}`) => ({
 })
 
 /** An in-memory Docker with Compose. `services`: those of the stack's files, `compose.override.yml` included. */
-function fakeDocker({ containers = [], networks = [], volumes = [], services = ['kovo', 'docker-proxy'] } = {}) {
+function fakeDocker({
+  containers = [],
+  networks = [],
+  volumes = [],
+  services = ['kovo', 'docker-proxy'],
+} = {}) {
   const state = { containers, networks, volumes }
   const calls = []
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -64,7 +77,14 @@ function fakeDocker({ containers = [], networks = [], volumes = [], services = [
       volumes: [volume(project, 'kovo_data'), volume(project, 'kovo_scratch', scratch)],
     }
     if (command.includes('config')) return lines(services)
-    if (command[0] === 'ps') return lines(command[1] === '-q' ? state.containers.filter(c => isMine(c) && c.labels[SERVICE] === command[2]).map(c => c.id) : [])
+    if (command[0] === 'ps')
+      return lines(
+        command[1] === '-q'
+          ? state.containers
+              .filter(c => isMine(c) && c.labels[SERVICE] === command[2])
+              .map(c => c.id)
+          : [],
+      )
     if (command[0] === 'stop') {
       for (const c of state.containers.filter(isMine)) c.running = false
       return ok()
@@ -73,7 +93,8 @@ function fakeDocker({ containers = [], networks = [], volumes = [], services = [
     drop('containers', isMine)
     if (command[0] === 'up') {
       for (const kind of ['networks', 'volumes'])
-        for (const row of own[kind]) if (!state[kind].some(r => r.name === row.name)) state[kind].push(row)
+        for (const row of own[kind])
+          if (!state[kind].some(r => r.name === row.name)) state[kind].push(row)
       for (const service of services) {
         const volumes = service === 'kovo' ? own.volumes.map(v => v.name) : []
         state.containers.push(container(project, service, folder, { volumes }))
@@ -81,7 +102,10 @@ function fakeDocker({ containers = [], networks = [], volumes = [], services = [
       return ok()
     }
     assert.equal(command[0], 'down', `unexpected compose ${command.join(' ')}`)
-    drop('networks', n => own.networks.some(o => o.name === n.name) && !usedBy('networks', n.name, true))
+    drop(
+      'networks',
+      n => own.networks.some(o => o.name === n.name) && !usedBy('networks', n.name, true),
+    )
     if (command.includes('--volumes'))
       drop('volumes', v => own.volumes.some(o => o.name === v.name) && !usedBy('volumes', v.name))
     return ok()
@@ -94,14 +118,27 @@ function fakeDocker({ containers = [], networks = [], volumes = [], services = [
     if (group === 'compose') return compose(args.slice(1), env)
     if (group === 'context') return ok('unix:///var/run/docker.sock\n')
     if (group === 'info') return ok('[]\n')
-    if (group === 'version') return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
-    if (group === 'inspect') return ok(JSON.stringify({ 'org.opencontainers.image.version': RELEASE }))
-    if (group === 'image') return ok(verb === 'inspect' ? JSON.stringify({ 'org.opencontainers.image.version': RELEASE }) : '')
+    if (group === 'version')
+      return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
+    if (group === 'inspect')
+      return ok(JSON.stringify({ 'org.opencontainers.image.version': RELEASE }))
+    if (group === 'image')
+      return ok(
+        verb === 'inspect' ? JSON.stringify({ 'org.opencontainers.image.version': RELEASE }) : '',
+      )
     if (group === 'buildx') return no('no builder')
     const labels = args.flatMap((arg, i) => (args[i - 1] === '--filter' ? [arg.split('=')] : []))
     const listed = rows =>
-      rows.filter(row => labels.every(([kind, key, value]) => kind === 'label' && key in row.labels && (value === undefined || row.labels[key] === value)))
-    if (group === 'ps' || (group === 'container' && verb === 'ls')) return lines(listed(state.containers).map(c => c.id))
+      rows.filter(row =>
+        labels.every(
+          ([kind, key, value]) =>
+            kind === 'label' &&
+            key in row.labels &&
+            (value === undefined || row.labels[key] === value),
+        ),
+      )
+    if (group === 'ps' || (group === 'container' && verb === 'ls'))
+      return lines(listed(state.containers).map(c => c.id))
     if (group === 'rm') {
       drop('containers', isNamed)
       return ok()
@@ -126,9 +163,15 @@ function fakeDocker({ containers = [], networks = [], volumes = [], services = [
     assert.ok(kind, `unexpected docker ${args.join(' ')}`)
     if (verb === 'ls') return lines(listed(state[kind]).map(row => row.name))
     if (verb === 'inspect')
-      return lines(state[kind].filter(isNamed).map(row => JSON.stringify({ Name: row.name, Labels: row.labels, CreatedAt: '' })))
+      return lines(
+        state[kind]
+          .filter(isNamed)
+          .map(row => JSON.stringify({ Name: row.name, Labels: row.labels, CreatedAt: '' })),
+      )
     assert.equal(verb, 'rm')
-    const busy = state[kind].filter(isNamed).find(row => usedBy(kind, row.name, kind === 'networks'))
+    const busy = state[kind]
+      .filter(isNamed)
+      .find(row => usedBy(kind, row.name, kind === 'networks'))
     if (busy) return no(`${busy.name} is in use`)
     drop(kind, isNamed)
     return ok()
@@ -140,7 +183,10 @@ function fakeDocker({ containers = [], networks = [], volumes = [], services = [
       calls.push(args)
       return docker(args, env)
     },
-    names: () => Object.values(state).flatMap(rows => rows.map(row => row.name)).sort(),
+    names: () =>
+      Object.values(state)
+        .flatMap(rows => rows.map(row => row.name))
+        .sort(),
   }
 }
 
@@ -184,7 +230,8 @@ const UPGRADE = 'upgrade --no-wait --json'
 const PURGE = 'uninstall --purge --json'
 
 /** The user's project in a folder called `kovo`. */
-const site = (fields = {}) => container('kovo', 'site', '/home/me/kovo', { volumes: ['kovo_site-data'], ...fields })
+const site = (fields = {}) =>
+  container('kovo', 'site', '/home/me/kovo', { volumes: ['kovo_site-data'], ...fields })
 const usersProject = () => ({
   containers: [site()],
   networks: [network('kovo', 'default')],
@@ -195,12 +242,19 @@ const stackOf = (home, project = 'kovo') => [
   container(project, 'kovo', home, { volumes: [`${project}_kovo_data`, 'kovo_scratch'] }),
   container(project, 'docker-proxy', home),
 ]
-const stackVolumes = () => [volume('kovo', 'kovo_data'), volume('kovo', 'kovo_scratch', 'kovo_scratch')]
+const stackVolumes = () => [
+  volume('kovo', 'kovo_data'),
+  volume('kovo', 'kovo_scratch', 'kovo_scratch'),
+]
 /** `before`'s things are all there, exactly as they were. */
 const assertUntouched = (engine, before) => {
   for (const [kind, rows] of Object.entries(before))
     for (const row of rows)
-      assert.deepEqual(engine.state[kind].find(r => r.name === row.name), row, `${kind}: ${row.name}`)
+      assert.deepEqual(
+        engine.state[kind].find(r => r.name === row.name),
+        row,
+        `${kind}: ${row.name}`,
+      )
 }
 
 test('a new install beside a project of the user named kovo takes another name, says so and keeps it', async t => {
@@ -222,7 +276,10 @@ test('a new install beside a project of the user named kovo takes another name, 
     'kovo-2_kovo_data',
     'kovo-2_kovo_scratch',
   ]
-  assert.deepEqual(engine.names(), [...ours, 'kovo-site-1', 'kovo_default', 'kovo_site-data'].sort())
+  assert.deepEqual(
+    engine.names(),
+    [...ours, 'kovo-site-1', 'kovo_default', 'kovo_site-data'].sort(),
+  )
 
   for (const again of [UP, UPGRADE]) {
     const result = await pc.kovo(again)
@@ -230,15 +287,25 @@ test('a new install beside a project of the user named kovo takes another name, 
     assert.doesNotMatch(result.said, /that is not Kovo's|left alone/, 'said once')
     assertUntouched(engine, theirs)
   }
-  assert.equal(JSON.parse((await pc.kovo('status --json --url http://127.0.0.1:1')).stdout).project, 'kovo-2')
+  assert.equal(
+    JSON.parse((await pc.kovo('status --json --url http://127.0.0.1:1')).stdout).project,
+    'kovo-2',
+  )
   assert.match((await pc.kovo('status --url http://127.0.0.1:1')).stdout, /^Project {3}: kovo-2$/m)
 
   assert.equal((await pc.kovo('down')).code, 0)
   assertUntouched(engine, theirs)
-  assert.deepEqual(engine.names(), ['kovo-2_kovo_data', 'kovo-2_kovo_scratch', 'kovo-site-1', 'kovo_default', 'kovo_site-data'])
+  assert.deepEqual(engine.names(), [
+    'kovo-2_kovo_data',
+    'kovo-2_kovo_scratch',
+    'kovo-site-1',
+    'kovo_default',
+    'kovo_site-data',
+  ])
 
   // The name stays when the user's project is gone: the data is under it.
-  for (const kind of Object.keys(theirs)) engine.state[kind] = engine.state[kind].filter(row => row.name.startsWith('kovo-2'))
+  for (const kind of Object.keys(theirs))
+    engine.state[kind] = engine.state[kind].filter(row => row.name.startsWith('kovo-2'))
   assert.equal((await pc.kovo(UP)).code, 0)
   assert.equal(pc.saved(), 'kovo-2')
   assert.deepEqual(engine.names(), ours)
@@ -251,11 +318,19 @@ test('a new install beside a project of the user named kovo takes another name, 
 test("any one thing of the user's under the name is enough for another name", async t => {
   const cases = {
     'a stopped project that only left a volume': { volumes: [volume('kovo', 'site-data')] },
-    'a volume with the name of the scratch volume': { volumes: [volume('kovo', 'scratch', 'kovo_scratch')] },
+    'a volume with the name of the scratch volume': {
+      volumes: [volume('kovo', 'scratch', 'kovo_scratch')],
+    },
     'a volume that does not say who made it': { volumes: [{ name: 'kovo_kovo_data', labels: {} }] },
     'a network made by hand': { networks: [{ name: 'kovo_default', labels: {} }] },
-    'a container made by hand': { containers: [container('', '', '', { id: 'x', name: 'kovo-kovo-1', labels: {}, networks: [] })] },
-    'a service that is also called kovo': { containers: [container('kovo', 'kovo', '/home/me/kovo')] },
+    'a container made by hand': {
+      containers: [
+        container('', '', '', { id: 'x', name: 'kovo-kovo-1', labels: {}, networks: [] }),
+      ],
+    },
+    'a service that is also called kovo': {
+      containers: [container('kovo', 'kovo', '/home/me/kovo')],
+    },
     'another Kovo': { containers: stackOf('/src/kovo'), volumes: stackVolumes() },
   }
   for (const [what, things] of Object.entries(cases)) {
@@ -272,7 +347,9 @@ test("any one thing of the user's under the name is enough for another name", as
 })
 
 test('taken names are passed over until one is free', async t => {
-  const engine = fakeDocker({ containers: [site(), container('kovo-2', 'site', '/home/me/kovo-2')] })
+  const engine = fakeDocker({
+    containers: [site(), container('kovo-2', 'site', '/home/me/kovo-2')],
+  })
   const pc = computer(t, engine)
   assert.equal((await pc.kovo(UP)).code, 0)
   assert.equal(pc.saved(), 'kovo-3')
@@ -314,7 +391,11 @@ test("an existing install keeps its name; a restart, an upgrade, down and a purg
     const result = await pc.kovo(command)
     assert.equal(result.code, 0, `${command}: ${result.said}`)
     assertUntouched(engine, theirs)
-    assert.match(result.said, /left alone what is not its own.*the container kovo-site-1 \(from \/home\/me\/kovo\)/, command)
+    assert.match(
+      result.said,
+      /left alone what is not its own.*the container kovo-site-1 \(from \/home\/me\/kovo\)/,
+      command,
+    )
     if (command === UP) assert.match(JSON.parse(result.stdout).warnings[0], /kovo-site-1/)
     const kovos = engine.state.containers.filter(c => c.labels[FOLDER] === pc.home)
     assert.equal(kovos.length, command.startsWith('up') ? 2 : 0, command)
@@ -329,7 +410,10 @@ test("a network that only a stopped container of the user's is in stays: without
   for (const command of ['down', PURGE]) {
     const { engine, pc } = besideNamesake(t)
     engine.state.containers.find(c => c.name === 'kovo-site-1').running = false
-    const theirs = { containers: [site({ running: false })], networks: [network('kovo', 'default')] }
+    const theirs = {
+      containers: [site({ running: false })],
+      networks: [network('kovo', 'default')],
+    }
     assert.equal((await pc.kovo(command)).code, 0, command)
     assertUntouched(engine, theirs)
   }
@@ -337,7 +421,9 @@ test("a network that only a stopped container of the user's is in stays: without
 
 test('an existing install does not start on what is not its own under one of its names, and says what it is', async t => {
   const cases = {
-    'the container kovo-kovo-1 \\(from /home/me/kovo\\)': { containers: [container('kovo', 'kovo', '/home/me/kovo', { networks: [] })] },
+    'the container kovo-kovo-1 \\(from /home/me/kovo\\)': {
+      containers: [container('kovo', 'kovo', '/home/me/kovo', { networks: [] })],
+    },
     'the network kovo_default': { containers: [site()], networks: [network('kovo', 'default')] },
     'the volume kovo_scratch': { volumes: [volume('kovo', 'scratch', 'kovo_scratch')] },
     'the volume kovo_kovo_data': { volumes: [{ name: 'kovo_kovo_data', labels: {} }] },
@@ -348,15 +434,25 @@ test('an existing install does not start on what is not its own under one of its
       const pc = computer(t, engine, { project: 'kovo' })
       const result = await pc.kovo(command)
       assert.equal(result.code, 1, `${command}: ${result.said}`)
-      assert.match(result.said, new RegExp(`Kovo did not start, because Docker has something of yours.*${named}`))
-      assert.deepEqual(engine.state, { containers: [], networks: [], volumes: [], ...things }, 'nothing changed')
+      assert.match(
+        result.said,
+        new RegExp(`Kovo did not start, because Docker has something of yours.*${named}`),
+      )
+      assert.deepEqual(
+        engine.state,
+        { containers: [], networks: [], volumes: [], ...things },
+        'nothing changed',
+      )
       assert.equal(pc.saved(), 'kovo')
     }
 })
 
 test("a stop of a Kovo whose container the user's own project replaced does not stop theirs", async t => {
   for (const command of ['down', PURGE]) {
-    const engine = fakeDocker({ containers: [container('kovo', 'kovo', '/home/me/kovo')], volumes: stackVolumes() })
+    const engine = fakeDocker({
+      containers: [container('kovo', 'kovo', '/home/me/kovo')],
+      volumes: stackVolumes(),
+    })
     const theirs = structuredClone({ containers: engine.state.containers })
     const pc = computer(t, engine, { project: 'kovo' })
     engine.state.containers.push(container('kovo', 'docker-proxy', pc.home))
@@ -373,7 +469,12 @@ test("a service an older Kovo had is removed, one of the user's compose.override
     const engine = fakeDocker({ services: ['kovo', 'docker-proxy', 'extra'] })
     const pc = computer(t, engine, { project: 'kovo' })
     const app = container('kovo', 'app', join(pc.home, 'apps', 'kovo'), { networks: [] })
-    engine.state.containers.push(...stackOf(pc.home), container('kovo', 'old-proxy', pc.home), container('kovo', 'extra', pc.home), app)
+    engine.state.containers.push(
+      ...stackOf(pc.home),
+      container('kovo', 'old-proxy', pc.home),
+      container('kovo', 'extra', pc.home),
+      app,
+    )
     engine.state.volumes.push(...stackVolumes())
     const result = await pc.kovo(command)
     assert.equal(result.code, 0, result.said)
@@ -390,7 +491,9 @@ test('no command goes on while Docker cannot say whose the containers are', asyn
     const before = structuredClone(engine.state)
     const run = engine.run
     engine.run = (args, env) =>
-      args[0] === 'container' && args[1] === 'inspect' ? { code: 1, stdout: '', stderr: 'permission denied' } : run(args, env)
+      args[0] === 'container' && args[1] === 'inspect'
+        ? { code: 1, stdout: '', stderr: 'permission denied' }
+        : run(args, env)
     const result = await pc.kovo(command)
     assert.notEqual(result.code, 0, command)
     assert.match(result.said, /could not describe its containers: permission denied/, command)
@@ -402,6 +505,8 @@ test('kovo setup tells the user about the other name', async t => {
   const h = harness(t)
   const note = 'Kovo uses the name `kovo-2`.'
   const config = { url: h.localUrl, origin: h.localUrl }
-  const { data } = await h.cli(['setup', '--json'], { setup: { startStack: async () => ({ config, note }) } })
+  const { data } = await h.cli(['setup', '--json'], {
+    setup: { startStack: async () => ({ config, note }) },
+  })
   assert.ok(data.message.includes(note), data.message)
 })

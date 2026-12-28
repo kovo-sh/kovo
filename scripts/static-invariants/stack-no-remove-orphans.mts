@@ -17,8 +17,13 @@ export const invariant: RepoInvariant = {
   check: ctx =>
     ctx
       .files(CLI)
-      .filter(file => file.endsWith('.mjs') && !LAB_FILE.test(file) && ctx.read(file).includes(FLAG))
-      .map(file => `${file}: ${FLAG} removes containers of the user's own project named like Kovo's; use stack-guard.mjs`),
+      .filter(
+        file => file.endsWith('.mjs') && !LAB_FILE.test(file) && ctx.read(file).includes(FLAG),
+      )
+      .map(
+        file =>
+          `${file}: ${FLAG} removes containers of the user's own project named like Kovo's; use stack-guard.mjs`,
+      ),
   fixtures: {
     clean: {
       [`${CLI}/stack.mjs`]: "await compose(ctx, config, ['up', '-d', '--no-build'])\n",
