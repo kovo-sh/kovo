@@ -8,7 +8,7 @@ import type { NamedSecret } from '../../redact.ts'
 import { buildPersonaHeader, buildPersonaSecretNeedles } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { custodyHeaderMap } from '../custody/vault-bundle.ts'
-import { hasDigit, madeUpHeaderLike, madeUpLike } from './made-up-credential.ts'
+import { hasDigit, madeUpHeaderLike, madeUpAccountValue } from './made-up-credential.ts'
 import { bearerCredentialShape } from './persona-token-discovery.ts'
 
 export interface MadeUpAccount {
@@ -29,7 +29,9 @@ function madeUpCookies(header: string): string {
   const onlyWords = cookies.every(({ value }) => isWord(value))
   return cookies
     .map(({ name, value }) =>
-      value === '' || (isWord(value) && !onlyWords) ? name + value : name + madeUpLike(value),
+      value === '' || (isWord(value) && !onlyWords)
+        ? name + value
+        : name + madeUpAccountValue(value),
     )
     .join(';')
 }
