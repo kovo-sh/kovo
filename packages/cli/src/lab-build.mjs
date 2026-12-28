@@ -21,7 +21,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BUILD_LABEL, buildGateName, startBuildGate, stopBuildGate } from './lab-egress.mjs'
+import { BUILD_LABEL, buildGateName, gateEvents, startBuildGate, stopBuildGate } from './lab-egress.mjs'
 import { buildNetworkArgs, checkHostClosed } from './lab-host-wall.mjs'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 
@@ -32,6 +32,7 @@ import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
  * @typedef {import('./lab-egress.mjs').BuildEgressReport} BuildEgressReport
  * @typedef {import('./lab-repo-config.mjs').ExternalService} ExternalService
  * @typedef {Extract<import('./lab-egress.mjs').BuildGate, { kind: 'started' }>} StartedBuildGate
+ * @typedef {import('./lab-build-progress.mjs').Downloads} Downloads
  * @typedef {{ kind: 'started', builder: string, network: string, gate: StartedBuildGate, buildArgs: string[] }
  *   | { kind: 'failed', reason: string, logTail: string[] }} LabBuild `buildArgs`: the `compose build` flags (builder
  *   and proxy build args) to put before the service name; `logTail`: the Docker output behind a failure
@@ -169,6 +170,29 @@ export async function diagnoseBuilder(engine, build, service, built) {
     'Run `kovo doctor --json` and `kovo setup --json` to repair the sandbox engine, show the user this message and the ' +
     'logs, then retry `kovo lab boot --json`.'
   return { kind: 'builder_failed', reason, logTail }
+}
+
+/** Data that came this recently counts as still arriving: a download pauses between two packages. */
+const ARRIVING_MS = 60_000
+
+/**
+ * Reads how the downloads of a running build go, from the traffic its gate last recorded. A gate that recorded nothing new
+ * since the read before is stuck or gone, so its old numbers are not told again.
+ * @param {LabEngine} engine @param {{ gate: { id: string } }} build @returns {() => Promise<Downloads>}
+ */
+export function buildDownloads(engine, build) {
+  let seen = 0
+  return async () => {
+    const logs = await engine.docker(['logs', build.gate.id])
+    const last = logs.code === 0 ? gateEvents(logs.stdout).findLast(e => e.kovoEgress === 'traffic') : undefined
+    if (last === undefined || !Array.isArray(last.hosts) || !(last.n > seen)) return { kind: 'unread' }
+    /** @type {import('../assets/lab-egress/gate.mjs').GateTraffic} */
+    const { n, open, hosts, openMs, receivedMs } = last
+    seen = n
+    if (receivedMs !== null && receivedMs < ARRIVING_MS) return { kind: 'arriving' }
+    if (openMs === null) return { kind: 'none' }
+    return { kind: 'silent', open, hosts, ms: Math.min(openMs, receivedMs ?? openMs) }
+  }
 }
 
 /**

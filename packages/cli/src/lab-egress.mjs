@@ -648,7 +648,7 @@ function followedRedirects(events) {
 }
 
 /** The gate's JSON event lines in its stdout. @param {string} stdout @returns {any[]} */
-function gateEvents(stdout) {
+export function gateEvents(stdout) {
   const out = []
   for (const line of String(stdout).split('\n')) {
     const at = line.indexOf('{"kovoEgress"')

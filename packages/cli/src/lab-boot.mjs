@@ -63,7 +63,7 @@ import { closeLabToHost } from './lab-host-wall.mjs'
 import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
 import { baseImagesLabel, planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { labBuildOverride, labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
-import { diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
+import { buildDownloads, diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { stageBuildFolders } from './lab-build-folder.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
@@ -436,12 +436,14 @@ async function bootLab(ctx, input, secrets, egress) {
   }
   const given = [...secrets.lab, ...secrets.clerk].map(s => s.value)
   const mask = valueMask([...labModelValues(model), ...given, ...(gate === null ? [] : [gate.gate.proxy])])
+  const readDownloads = gate === null ? null : buildDownloads(engine, gate)
   try {
     for (const name of builds) {
       const subject = buildSubject(model, name, labRoot)
       const base = stage(buildLabel(subject))
       const flags = [...(gate?.buildArgs ?? []), name]
-      const heartbeat = { report: input.onProgress, base, emulate: sidecars.includes(name), now: ctx.now, subject, mask }
+      const emulated = sidecars.includes(name)
+      const heartbeat = { report: input.onProgress, base, emulate: emulated, now: ctx.now, subject, mask, readDownloads }
       const built = await withBuildHeartbeat(heartbeat, onLine =>
         lab(['-f', '-', 'build', ...flags], { input: buildInput, onLine }),
       )
