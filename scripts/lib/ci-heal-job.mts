@@ -287,7 +287,10 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
   const settled = alreadyOnMainLine(d.stderr, job.stream)
   if (settled !== null) {
     job.finish(HEAL_ALREADY_ON_MAIN, { reason: settled })
-    return { code: EXIT.OK, result: { status: 'HEAL_ALREADY_ON_MAIN', ...base, attempt: job.attempt } }
+    return {
+      code: EXIT.OK,
+      result: { status: 'HEAL_ALREADY_ON_MAIN', ...base, attempt: job.attempt },
+    }
   }
   const kernel = detectKernelFiles({ exec, root, base: opts.branch, head: healBranch })
   if (!kernel.ok) return job.finish('kernel_check_failed', { reason: kernel.reason })

@@ -256,21 +256,19 @@ async function verifyCitedAncestor(
   if (!tip) return bad(`already-on-main claim: integration branch ${into} unresolvable`)
   if (git(repoRoot, ['merge-base', '--is-ancestor', sha, tip]).code !== 0)
     return bad(`already-on-main claim: ${claim} is not an ancestor of ${into}`)
-  const isAncestor = (a: string, b: string) =>
-    git(repoRoot, ['merge-base', '--is-ancestor', a, b]).code
   if (job.alreadyFixedAfterSha === null) {
     // The base and everything before it was on main when the job was dispatched: citing it proves nothing.
-    if (isAncestor(sha, job.baseSha) === 0)
+    if (git(repoRoot, ['merge-base', '--is-ancestor', sha, job.baseSha]).code === 0)
       return bad(`already-on-main claim: ${claim} is not a commit made after base ${job.baseSha}`)
   } else {
     // A CI heal: the failed head and everything before it is red (or older than the red), so it proves nothing either.
     const failed = resolveCommit(git, repoRoot, job.alreadyFixedAfterSha)
     if (!failed)
       return bad(`already-on-main claim: failed run head ${job.alreadyFixedAfterSha} unresolvable`)
-    if (isAncestor(failed, tip) !== 0)
+    if (git(repoRoot, ['merge-base', '--is-ancestor', failed, tip]).code !== 0)
       return bad(`already-on-main claim: failed run head ${failed} is not an ancestor of ${into}`)
     // Only git's explicit "not an ancestor" (exit 1) passes; a git error is no proof.
-    if (isAncestor(sha, failed) !== 1)
+    if (git(repoRoot, ['merge-base', '--is-ancestor', sha, failed]).code !== 1)
       return bad(`already-on-main claim: ${claim} is not a commit made after failed head ${failed}`)
   }
   const files = git(repoRoot, ['diff', '--name-only', `${sha}^1`, sha])
@@ -354,7 +352,10 @@ async function redToGreenEvidence(
   if (!parent) return { kind: 'fails', why: `first parent of ${sha} unresolvable` }
   const before = await deliverableHolds(job, parent, deps)
   if (before.kind === 'holds')
-    return { kind: 'fails', why: `deliverable check already passes before it (${parent}): not the fix` }
+    return {
+      kind: 'fails',
+      why: `deliverable check already passes before it (${parent}): not the fix`,
+    }
   return before.kind === 'fails' && before.checked ? { kind: 'holds' } : before
 }
 

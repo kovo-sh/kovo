@@ -490,7 +490,8 @@ export function runCiAutoHeal(opts, deps = {}) {
     const byHand = handFixedFiles({ exec, root, branch: opts.branch, failedHead: run.headSha, files: failingFilesOf(dossier.failedJobs) })
     if (byHand.kind === 'fault') return handoffStop(byHand)
     const queued = new Set([...byHand.files, ...fates.flatMap((f) => (pendingFix(f) ? f.files : []))])
-    const open = queued.size ? uncoveredJobs(dossier.failedJobs, queued, { aggregates: isAggregatorJob, maxTests: MAX_FAILING_TESTS }) : dossier.failedJobs
+    const coverage = { aggregates: isAggregatorJob, maxTests: MAX_FAILING_TESTS }
+    const open = queued.size ? uncoveredJobs(dossier.failedJobs, queued, coverage) : dossier.failedJobs
     if (!open.length) {
       persist()
       const out = { status: 'NOOP_FIX_QUEUED', ...base, files: [...queued].sort() }

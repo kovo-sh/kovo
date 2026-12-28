@@ -225,7 +225,11 @@ describe('no-commits outcome', () => {
     // The real heal dispatch has no lease: the check fails before the fix and passes on main.
     assert.deepEqual(await classifyNoCommits({ ...f.heal, lease: null }, claim, deps(f)), settled)
 
-    const normal = await classifyNoCommits({ ...f.heal, alreadyFixedAfterSha: null }, claim, deps(f))
+    const normal = await classifyNoCommits(
+      { ...f.heal, alreadyFixedAfterSha: null },
+      claim,
+      deps(f),
+    )
     assert.equal(normal.kind, 'empty_unexpected')
     assert.match(noCommitsResult(normal).detail, /not a commit made after base/)
   })
@@ -246,7 +250,11 @@ describe('no-commits outcome', () => {
     sh(f.repo, 'checkout', '-q', '-b', 'side', f.init)
     const offMain = commit(f.repo, 'src/s.ts', 'export const s = 1\n', 'never on main')
     sh(f.repo, 'checkout', '-q', 'main')
-    const off = await classifyNoCommits({ ...f.heal, alreadyFixedAfterSha: offMain }, claim, deps(f))
+    const off = await classifyNoCommits(
+      { ...f.heal, alreadyFixedAfterSha: offMain },
+      claim,
+      deps(f),
+    )
     assert.match(noCommitsResult(off).detail, /failed run head .* is not an ancestor of main/)
     const uncited = await classifyNoCommits(f.heal, `ALREADY_ON_MAIN: ${offMain}`, deps(f))
     assert.match(noCommitsResult(uncited).detail, /not an ancestor of main/)
