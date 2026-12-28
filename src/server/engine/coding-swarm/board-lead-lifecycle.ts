@@ -1,5 +1,6 @@
 /**
- * The compare-and-swap lifecycle of every `kovo-board lead` on the run's one `SwarmBoard`:
+ * The run's one compare-and-swap lease table, on its one `SwarmBoard`: every `kovo-board lead`, and every operation or
+ * source directory of the open work (`board-frontier.ts`) a worker took. A frontier row has only the first two steps:
  *
  *   open -> claimed                 `kovo-board claim`: exactly one worker holds a lead
  *   claimed -> open                 its holder stopped without settling it (the board's `stopped` lifecycle event)
@@ -7,7 +8,9 @@
  *   open | claimed -> routed        `kovo-board attach`: an unrouted lead's request is known; its routed post carries on
  *   any -> settled_confirmed        a boarded kernel confirmation of the lead's exact route and oracle
  *
- * Every transition is one synchronous step on the host, so two workers never both win a claim. An acquittal retires
+ * Every transition is one synchronous step on the host, so two workers never both win a claim (`takeLease` decides each
+ * one). An operation is also held while another worker holds a lead on it; a lead is a narrower hypothesis than its
+ * operation, so it stays claimable by whoever proves it. An acquittal retires
  * only the lead its holder claimed: a sibling naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says never retires a lead alone: a source basis needs a live line of the checkout
  * (`LEXICAL_SPAN_LIVENESS`) and no wire anomaly on the route (`observeAnomaly`); a wire basis needs
  * host-recorded exchanges the holder's own explore round sent to the route after the claim, at least one of them
@@ -35,9 +38,15 @@ import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
+import { claimNameOf, type FrontierClaim } from './board-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
-import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
+import {
+  operationMatchesLeadRoute,
+  ROOT_ONLY_LEAD_AREA,
+  type LeadAnchor,
+  type SwarmBoardEvent,
+} from './swarm-board.ts'
 import { leadMissingFromBoard } from './swarm-contracts.ts'
 import type { WireAnomaly } from './seam-surface-anomaly.ts'
 import { confirmationSettlesLead } from './worker-prefix-fork.ts'
@@ -157,7 +166,7 @@ export interface BoardLeadRow {
 interface OpenLeadCursor {
   /** Board head at the reader's previous snapshot. */
   readonly delivered: number
-  /** Newest board event the reader has in context: a lead posted up to here was read as its own board line. */
+  /** Newest board event the reader has in context: a Root-only lead posted up to here was read as its own board line. */
   readonly read: number
 }
 
@@ -170,6 +179,17 @@ interface OpenLeadSnapshot {
 export type LeadClaimResult =
   | { readonly kind: 'claimed'; readonly row: BoardLeadRow; readonly wire: readonly LeadWireRow[] }
   | { readonly kind: 'refused'; readonly reason: string }
+
+export type FrontierClaimResult =
+  /** `wire`: what the run already recorded on a claimed operation (`[]` for a directory). */
+  | { readonly kind: 'claimed'; readonly wire: readonly LeadWireRow[] }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+/** One operation or directory a worker holds. */
+export interface FrontierLease {
+  readonly claim: FrontierClaim
+  readonly workerId: string
+}
 
 type LeadAcquitResult =
   | { readonly kind: 'acquitted'; readonly acquittal: LeadAcquittal }
@@ -186,6 +206,14 @@ const open = (openRevision: number) => ({ kind: 'open', openRevision }) as const
 const isLive = (s: BoardLeadState): s is LiveLeadState => s.kind === 'open' || s.kind === 'claimed'
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
+
+/** The one claim rule of the table: a free lease is taken, its holder's re-claim is a no-op, anyone else is refused. */
+function takeLease(holder: string | null, workerId: string): 'taken' | 'own' | 'contended' {
+  if (holder === null) return 'taken'
+  return holder === workerId ? 'own' : 'contended'
+}
+
+const holderOf = (s: LiveLeadState): string | null => (s.kind === 'claimed' ? s.workerId : null)
 
 /** The origin and route a lead names. */
 type LeadRoute = Pick<LeadAnchor, 'origin' | 'route'>
@@ -251,6 +279,8 @@ function liveAnchorOf(
 /** Run-scoped (one per `SwarmBoard`, which feeds it every appended event and clears it on dispose). */
 export class BoardLeadLifecycle {
   private readonly leads = new Map<number, BoardLeadRow>()
+  /** The held operations and directories by `claimNameOf`; a row nobody holds has no entry. */
+  private readonly frontier = new Map<string, FrontierLease>()
   private readonly confirmations: ConfirmedEvent[] = []
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
   private readonly rejectedRounds = new Set<string>()
@@ -317,8 +347,10 @@ export class BoardLeadLifecycle {
     const rows = this.openRows()
     const opened = rows.flatMap(({ lead, state }) => {
       if (state.kind !== 'open' || state.openRevision <= delivered) return []
-      // A given-back claim shows on no board line, so only a snapshot delivers it.
-      const readAsPost = state.openRevision === lead.seq && lead.seq <= read
+      // Only a Root-only lead reaches the Root as its own board line (`root-session.ts`); any other, and a given-back
+      // claim, is delivered by a snapshot alone.
+      const isPosted = lead.targetArea === ROOT_ONLY_LEAD_AREA && state.openRevision === lead.seq
+      const readAsPost = isPosted && lead.seq <= read
       return readAsPost ? [] : [lead]
     })
     return { openLeadCount: rows.length, opened }
@@ -329,23 +361,15 @@ export class BoardLeadLifecycle {
     const row = this.leads.get(seq)
     if (row === undefined) return this.notALead(seq)
     const { state } = row
-    switch (state.kind) {
-      case 'open':
-        break
-      case 'claimed':
-        if (state.workerId === workerId) break
-        this.count('board.lead_claim_contended')
-        return refused(`#${seq} is ${leadStateLabel(state)}`)
-      case 'acquitted':
-      case 'routed':
-      case 'settled_confirmed':
-        return refused(`#${seq} is already settled: ${leadStateLabel(state)}`)
-      default:
-        return assertNever(state, 'BoardLeadState')
+    if (!isLive(state)) return refused(`#${seq} is already settled: ${leadStateLabel(state)}`)
+    const lease = takeLease(holderOf(state), workerId)
+    if (lease === 'contended') {
+      this.count('board.lead_claim_contended')
+      return refused(`#${seq} is ${leadStateLabel(state)}`)
     }
     const { rows, cursor } = host.readWire(0)
     const wire = rowsOnRoute(rows, row.lead)
-    if (state.kind === 'claimed') return { kind: 'claimed', row, wire }
+    if (lease === 'own') return { kind: 'claimed', row, wire }
     const claimed = this.move(row, {
       kind: 'claimed',
       workerId,
@@ -353,6 +377,48 @@ export class BoardLeadLifecycle {
     })
     this.count('board.lead_claimed')
     return { kind: 'claimed', row: claimed, wire }
+  }
+
+  /** Take one operation or directory of the open work until its holder stops. */
+  claimFrontier(
+    claim: FrontierClaim,
+    workerId: string,
+    host: Pick<BoardLeadHost, 'readWire'>,
+  ): FrontierClaimResult {
+    const name = claimNameOf(claim)
+    const holder = this.frontierHolderOf(claim, workerId)
+    if (takeLease(holder, workerId) === 'contended') {
+      this.count('board.frontier_claim_contended')
+      return refused(`${name} is claimed by ${holder}`)
+    }
+    if (!this.frontier.has(name)) {
+      this.frontier.set(name, { claim, workerId })
+      this.count(`board.frontier_claimed_${claim.kind}`)
+    }
+    const wire = claim.kind === 'operation' ? rowsOnRoute(host.readWire(0).rows, claim) : []
+    return { kind: 'claimed', wire }
+  }
+
+  /**
+   * Who holds a frontier row (`null`: nobody): its own lease, or a claimed lead on the operation. `reader` counts as the
+   * holder only when no other worker is one.
+   */
+  frontierHolderOf(claim: FrontierClaim, reader: string): string | null {
+    const lease = this.frontier.get(claimNameOf(claim))
+    if (lease !== undefined) return lease.workerId
+    if (claim.kind === 'source_dir') return null
+    const at = { origin: claim.origin, operationKey: claim.route }
+    const holders = this.rows().flatMap(({ lead: { origin, route }, state }) =>
+      state.kind === 'claimed' && route !== null && operationMatchesLeadRoute({ origin, route }, at)
+        ? [state.workerId]
+        : [],
+    )
+    return holders.find(h => h !== reader) ?? holders[0] ?? null
+  }
+
+  /** Every held operation and directory, in claim order. */
+  frontierLeases(): readonly FrontierLease[] {
+    return [...this.frontier.values()]
   }
 
   /** Rule out a lead its caller holds; a refused offer leaves the claim as it was. */
@@ -419,6 +485,7 @@ export class BoardLeadLifecycle {
 
   clear(): void {
     this.leads.clear()
+    this.frontier.clear()
     this.confirmations.length = 0
     this.rejectedRounds.clear()
     this.anomalies.length = 0
@@ -515,6 +582,11 @@ export class BoardLeadLifecycle {
       if (row.state.kind !== 'claimed' || row.state.workerId !== workerId) continue
       this.move(row, open(revision))
       this.count('board.lead_claim_released')
+    }
+    for (const [name, lease] of this.frontier) {
+      if (lease.workerId !== workerId) continue
+      this.frontier.delete(name)
+      this.count('board.frontier_claim_released')
     }
   }
 

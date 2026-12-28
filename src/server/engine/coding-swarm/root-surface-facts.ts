@@ -23,13 +23,8 @@ import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
-import {
-  unownedOperationsOf,
-  type UnownedQueueDelivery,
-  type UnownedQueueFeed,
-} from './unowned-queue.ts'
 
-/** The raw host summary on every `wait_for_workers` result (counts, a path and the unowned queue). */
+/** The raw host summary on every `wait_for_workers` result (counts and a path: `kovo-board open` lists the rows). */
 export interface RootHostSummary {
   readonly activeChildren: number
   readonly maxChildren: number
@@ -47,10 +42,8 @@ export interface RootHostSummary {
   readonly budgetUsd: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
-  /** Free slots, unvisited directory count and unproved served count (`renderOpenWork`). */
+  /** Free slots, unvisited graph directory count and unproved served count (`renderOpenWork`). */
   readonly openWork: string
-  /** The operations nobody holds, as what changed since the previous delivery (`UnownedQueueFeed`). */
-  readonly unownedOperations: UnownedQueueDelivery
 }
 
 /** The live host facts behind the Root's footer and wait summary (reads only). */
@@ -139,9 +132,9 @@ export function rootFooterFactsOf(
   }
 }
 
-/** The raw facts a `wait_for_workers` result closes with; the queue `feed` advances past what this one delivers. */
-export function rootHostSummaryOf(s: RootSurface, feed: UnownedQueueFeed): RootHostSummary {
-  const { host, board } = s
+/** The raw facts a `wait_for_workers` result closes with. */
+export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
+  const { host } = s
   const surface = host.surfaceTally()
   const activeChildren = host.activeChildren()
   return {
@@ -157,11 +150,8 @@ export function rootHostSummaryOf(s: RootSurface, feed: UnownedQueueFeed): RootH
     secondsLeft: s.secondsLeft,
     openWork: renderOpenWork({
       idleSlots: Math.max(0, s.maxChildren - activeChildren),
-      anchoredDirs: anchoredDirShareOf(host.anchoredDirs(), host.liveSourceDirs()),
+      codeGraph: surface.codeGraph,
       unproved: surface.unproved,
     }),
-    unownedOperations: feed.deliver(
-      unownedOperationsOf(surface.unproved.rows.open, board.leads.rows()),
-    ),
   }
 }

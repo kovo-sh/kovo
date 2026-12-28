@@ -191,11 +191,13 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unproved_redirect_only: [{op, origin, access, personas, locations}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], ' +
       'partly_judged: [{op, origin, judged: [family], unproved: [family], unjudgedPersonas}], ' +
-      'anchoredDirs, declared_spec_ops, ' +
+      'open_operations: [{method, pathTemplate, origin, answeringPersonas, personaCoverage, proveAttempts, ' +
+      'outstandingProofFamilies}], anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
-      'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
+      'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null, ' +
+      'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null} ' +
       '(unproved_*: no access-control prove of this run settled it (confirmed, or refuted: a reject that faults only its ' +
       'own attempt settles nothing), or none sent as some persona it answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
       'partly_judged: some proof family is settled there, and those in unproved, or unjudgedPersonas, are still open; ' +
@@ -207,7 +209,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +
       'request has shown yet; ' +
       'unvisited: source the code graph indexed or has no grammar for, named by no verified file:line; null: no code ' +
-      'graph)',
+      'graph; open_operations and source_dirs: the OP and DIR rows of kovo-board open, claimed ones included; ' +
+      'readFiles: indexed files a successful command named by path)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },
   {

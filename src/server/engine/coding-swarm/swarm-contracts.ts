@@ -9,7 +9,7 @@ import {
   post,
   unreachable,
 } from '../../core/contracts/index.ts'
-import type { BoardLeadRow } from './board-lead-lifecycle.ts'
+import type { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
 
 const LEAD_ON_BOARD = defineContract('engine.board.lead_on_board', 'hard_abort')
 const LEAD_CLAIMS = defineContract('engine.board.lead_claim_conservation', 'hard_abort')
@@ -26,10 +26,17 @@ export function ledgerMatchesBoard(inLedger: number, onBoard: number): void {
   invariant(LEDGER_MATCHES_BOARD, inLedger === onBoard, { ledger: inLedger, board: onBoard })
 }
 
-/** A stopped worker holds no claim: each lead it had is settled, or open again for another session. */
-export function stoppedWorkerHoldsNoClaim(rows: readonly BoardLeadRow[], workerId: string): void {
-  const held = rows.filter(r => r.state.kind === 'claimed' && r.state.workerId === workerId)
-  post(LEAD_CLAIMS, held.length === 0, { held: held.length, first: held[0]?.lead.seq ?? null })
+/** A stopped worker holds no claim: each lead, operation and directory it had is settled, or open again for another session. */
+export function stoppedWorkerHoldsNoClaim(
+  leases: Pick<BoardLeadLifecycle, 'rows' | 'frontierLeases'>,
+  workerId: string,
+): void {
+  const leads = leases
+    .rows()
+    .filter(r => r.state.kind === 'claimed' && r.state.workerId === workerId)
+  const frontier = leases.frontierLeases().filter(l => l.workerId === workerId).length
+  const first = leads[0]?.lead.seq ?? null
+  post(LEAD_CLAIMS, leads.length + frontier === 0, { held: leads.length, first, frontier })
 }
 
 /** An accepted `finish_scan` leaves no running child and no undelivered report, unless the runway is spent. */

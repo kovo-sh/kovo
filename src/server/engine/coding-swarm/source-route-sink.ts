@@ -10,6 +10,7 @@
  *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
  *   - `followLead` keeps a posted lead's anchor; `leadPacket` reads the lines around it for the worker spawned on it.
  *   - `anchoredDirs` lists the source directories a verified anchor of the run names (`anchored_dirs`).
+ *   - `frontier` is the run's open work (`kovo-board open`); `noteShellCommand` keeps the source files a command named.
  *   - `areaOfRoute` names the handler file of a registered route, which scopes a wire-fact lead's delivery.
  *
  * Like the board's planes it starts unbound and refuses until the coordinator binds the run (`dispose` unbinds it).
@@ -32,7 +33,9 @@ import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-f
 import { redact } from '../../redact.ts'
 import { sourceSpellsRoute } from '../../verify/policy-corroboration/declared-route-words.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
+import type { FrontierItem } from './board-frontier.ts'
 import { dirOf } from './live-source-dirs.ts'
+import { namedSourcePathsOf } from './named-source-paths.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
@@ -93,7 +96,7 @@ interface SourceRouteRun {
   readonly repoRoot: string | null
   readonly plane: RunSharedPlane
   readonly routeLedger: RunSurfaceAdapter
-  /** Rewrite `/kovo-shared/route-coverage.json`: a registration changes what it lists. */
+  /** Ask for a rewrite of `/kovo-shared/route-coverage.json`: a registration changes what it lists. */
   readonly spillRouteCoverage: () => void
 }
 
@@ -322,6 +325,21 @@ export class SourceRouteSink {
     this.leadAnchors.set(leadSeq, anchor)
     this.dirs.add(dirOf(anchor.path))
     if (this.state.kind === 'bound') this.state.run.routeLedger.recordLeadFile(anchor.path)
+  }
+
+  /** One shell command that exited 0 (`words`: its quote-removed words): the source files it names count as read. */
+  noteShellCommand(words: readonly string[]): void {
+    if (this.state.kind === 'unbound' || this.state.run.repoRoot === null) return
+    this.state.run.routeLedger.noteNamedSource(namedSourcePathsOf(words))
+  }
+
+  /** The run's open work, claimed rows included; refused while no run is bound. */
+  frontier():
+    | { readonly kind: 'read'; readonly items: readonly FrontierItem[] }
+    | { readonly kind: 'refused'; readonly reason: string } {
+    return this.state.kind === 'unbound'
+      ? refused(UNBOUND)
+      : { kind: 'read', items: this.state.run.routeLedger.frontier() }
   }
 
   /** Whether a posted lead kept a verified anchor (reads no source). */

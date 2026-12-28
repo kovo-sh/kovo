@@ -45,7 +45,6 @@ import { openEngineScratch } from './engine-scratch.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { absorbProviderOutages, type RunOutageAccount } from './root-provider-outage.ts'
-import { RoundProjections } from './round-projections.ts'
 import { RunRoundLedger } from './run-round-ledger.ts'
 import { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import { RefusedWriteFrontier, refusedWriteLeadSink } from './refused-write-lead.ts'
@@ -252,7 +251,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
   let pool: SwarmWorkerPool | null = null
   let workspace: SwarmWorkspace | undefined
   let wireIndexFile: string | null = null
-  let spillFinalCoverage = (): void => {} // bound with the run plane
+  let closeCoverage = async (): Promise<void> => {} // bound with the run plane
   try {
     const admitTurn = createTurnGate({
       ...(cfg.maxTurns !== undefined ? { maxTurns: cfg.maxTurns } : {}),
@@ -384,7 +383,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       },
       succeeded: () => ({ kind: 'root_bound_to_shared' }),
     })
-    spillFinalCoverage = spillRouteCoverage
+    closeCoverage = () => orchestrator.closeRouteCoverage()
     timeline.surface.trace({
       ...PLAIN_STEP,
       atom: { kind: 'coverage_ledger_loaded' },
@@ -399,10 +398,10 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       succeeded: routeCount => ({ kind: 'coverage_ledger_loaded', routeCount }),
     })
     // `route-coverage.json` carries the declared-spec operations from turn 0.
-    timeline.surface.trace({
+    await timeline.surface.trace({
       ...PLAIN_STEP,
       atom: { kind: 'route_coverage_written' },
-      run: spillRouteCoverage,
+      run: () => orchestrator.flushRouteCoverage(),
       succeeded: () => ({
         kind: 'route_coverage_written',
         files: timeline.files(scratch.shared.hostDir, [ROUTE_COVERAGE_FILE]),
@@ -476,7 +475,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       // A round an abandoned child left behind still settles on the ledgers, the board and the scratch below.
       await settleOpenRounds(ctx)
       // The run's last coverage totals: the drained proves are in.
-      new RoundProjections('prove', counter).run('route_coverage', undefined, spillFinalCoverage)
+      await closeCoverage().catch(() => counter('prove.projection_failed.route_coverage'))
       // The run-shared wire index after every scout round (read before the scratch / workspace is released).
       if (wireIndexFile !== null)
         ctx.settlement.wireIndexFrames = await countWireIndexFrames([wireIndexFile])

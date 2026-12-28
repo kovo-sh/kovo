@@ -80,7 +80,7 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
   name: 'wait_for_workers',
   description:
     'Block until the next swarm event (at once when one is pending or no worker is running), then return JSON ' +
-    '{wokeOn, reports, workers, openLeadCount, openLeads, hostSummary, unownedOperations}. wokeOn ' +
+    '{wokeOn, reports, workers, openLeadCount, openLeads, hostSummary}. wokeOn ' +
     'lists what woke it since your previous call: worker_exit, board_post (a worker board note other than a ' +
     'lead), confirmed (a kernel confirmation) or heartbeat ' +
     '(bounded host timer). reports are workers settled since your previous call (each frees its slot), each ' +
@@ -89,19 +89,14 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     '(wireHops: host-recorded wire exchanges; proves: host-run prove rounds; confirmed: kernel ' +
     'confirmations so far). openLeadCount counts the board leads open right now (not claimed, ' +
     'acquitted or confirmed); openLeads lists only the open leads posted, or given back by a stopped worker, ' +
-    'since your previous call that no board update has shown you yet. hostSummary ' +
+    'since your previous call (a board update never repeats them). hostSummary ' +
     'is {activeChildren, maxChildren, liveRoutes (a count), getOnlyPaths ' +
     '(count of paths no state-changing method was sent to), unsentAllowedPaths (count of paths whose Allow header names a ' +
     'method nobody sent), routeCoverageFile (route-coverage.json: ' +
     'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
     'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (one line: idle_worker_slots, ' +
-    'unvisited_dirs, and unproved_served_2xx, the count of operations answered 2xx to a persona with no settled access ' +
-    'prove there yet)}. unownedOperations is {total, unchanged, removed, rows}: every operation with an outstanding proof ' +
-    'family that no worker claimed a lead on, each row {method, pathTemplate, origin, answeringPersonas (persona to ' +
-    'statuses), personaCoverage (cross_persona_2xx, single_persona_2xx: only a replay as another persona is missing, ' +
-    'redirect_only, unserved), proveAttempts, outstandingProofFamilies (authz, input_execution, header_contract)}, ' +
-    'first-seen order. rows holds the ones new or changed since your previous call (all of them on the first), unchanged counts the ones you ' +
-    'already have, removed names the ones settled or claimed since. ' +
+    'unvisited_graph_dirs, and unproved_served_2xx, the count of operations answered 2xx to a persona with no settled ' +
+    'access prove there yet; kovo-board open lists the rows)}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

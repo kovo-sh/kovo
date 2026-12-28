@@ -139,7 +139,7 @@ export interface UnprovedOperations {
   readonly redirectOnly: readonly RedirectOnlyRow[]
   readonly deleteBesideCollection403: readonly RefusedCollectionRow[]
   readonly partlyJudged: readonly PartlyJudgedRow[]
-  /** Every operation with a proof family still open (`unowned-queue.ts` reads it). */
+  /** Every operation with a proof family still open (`board-frontier.ts` reads it). */
   readonly open: readonly OpenOperationRow[]
 }
 

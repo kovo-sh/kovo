@@ -204,10 +204,10 @@ const LEAD_OWNER_LINE =
 const ROOT_OPEN_LEADS_LINE =
   'You cover the surface by fan-out first: while idle_worker_slots > 0 and disjoint unvisited areas remain, ' +
   'hand them out in parallel with spawn_worker, one area each, before you deep-dive an area alone with bash or run a ' +
-  'kovo.probe script yourself; then investigate beside your workers. route-coverage.json names those areas: its ' +
-  'unvisited_graph_dirs and its operations still unsent. Hand out areas, not single leads: a worker proves what it finds. ' +
-  'Each spawn_worker call covers one cohesive module or directory, not a bundle of several. When a worker exits while ' +
-  'idle_worker_slots > 0 and disjoint unvisited_graph_dirs remain, spawn a replacement worker on one of those dirs. ' +
+  'kovo.probe script yourself; then investigate beside your workers. kovo-board open names what is left: its DIR rows ' +
+  '(source directories, raw file counts) and OP rows (operations with an outstanding proof family). Hand out areas, not ' +
+  'single leads or rows: a worker proves what it finds, then pulls its next row itself with kovo-board claim. ' +
+  'Each spawn_worker call covers one cohesive module or directory, not a bundle of several. ' +
   'open_leads are leads no session holds: once their poster stopped, take one with kovo-board claim <lead#>, then ' +
   'prove or acquit it, or pass it to spawn_worker. With max_children=0 no worker ever starts, so take every open lead yourself.'
 
@@ -249,7 +249,10 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     CODING_SWARM_PROOF_API_PREAMBLE,
     LEAD_OWNER_LINE,
     BOARD_VISIBILITY_LINE,
-    'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
+    'Your area is covered and budget is left: stay in this session and pull the next row yourself. `kovo-board open` ' +
+      "lists the operations and source directories nobody else holds; `kovo-board claim 'METHOD /path'` or " +
+      '`kovo-board claim <dir>/` takes one (a refusal names its holder: take another).',
+    'When high-value leads and rows are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
       'confirmed, ruled out (only by an observed live differential) and left open.',
   ].join('\n'),
 }
@@ -262,9 +265,9 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
   root:
     'If the target has multiple disjoint areas and idle_worker_slots > 0, fan out with parallel spawn_worker calls in one ' +
     'turn across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget ' +
-    '(one disjoint area each: one cohesive module or directory, or one controller family, from unvisited_graph_dirs and ' +
-    'route-coverage.json). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
-    'As workers exit, refill their slots while unvisited directories and budget remain; each worker proves its own leads.',
+    '(one disjoint area each: one cohesive module or directory, or one controller family, from the DIR and OP rows of ' +
+    'kovo-board open). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
+    'Each worker proves its own leads and pulls its next row itself.',
   child_verify:
     'Act on your brief now: read your area depth first, post each lead, then prove it live yourself.',
 }

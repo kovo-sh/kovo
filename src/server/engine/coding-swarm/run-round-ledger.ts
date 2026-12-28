@@ -45,7 +45,7 @@ export interface RunRoundLedgerDeps {
   readonly liveSourceDirs: () => LiveSourceDirs
   /** The run-shared wire index (`null`: no plane bound yet). */
   readonly wireIndexFile: () => string | null
-  /** Rewrite `/kovo-shared/route-coverage.json` from {@link RunRoundLedger.routeCoverage}. */
+  /** Ask for a rewrite of `/kovo-shared/route-coverage.json` from {@link RunRoundLedger.routeCoverage}; never blocks. */
   readonly spillRouteCoverage: () => void
   readonly counter: (name: string, delta?: number) => void
 }
@@ -136,7 +136,7 @@ export class RunRoundLedger {
         routeLedger.foldServedSpecs({ exchanges, exchangesDir, plane: shared.dir })
       })
     }
-    // `/kovo-shared/route-coverage.json` after every round fold and settled prove
+    // `/kovo-shared/route-coverage.json` is stale after every round fold and settled prove (`RouteCoverageSpill`)
     projections.run('route_coverage', undefined, this.d.spillRouteCoverage)
     return projections.annotate(folded)
   }

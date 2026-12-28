@@ -1,8 +1,8 @@
 /**
  * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
  * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
- * no threshold, no share cap and no gate; the footer counts the long lists, and `wait_for_workers` names their operations
- * (`unowned-queue.ts`). `finish_scan` is held solely by the structural
+ * no threshold, no share cap and no gate; the footer counts the long lists, and `kovo-board open` names their operations
+ * (`board-frontier.ts`). `finish_scan` is held solely by the structural
  * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
  * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
  */
@@ -16,6 +16,7 @@ import {
   mkdirShared,
   SHARED_FILE_MODE,
   writeFileAtomic,
+  writeFileAtomicAsync,
 } from '../../core/scratch/shared-plane-files.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
@@ -25,11 +26,7 @@ import {
   type PersonaSendTally,
 } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
-import {
-  renderAnchoredDirs,
-  renderUnvisitedDirs,
-  type AnchoredDirShare,
-} from './live-source-dirs.ts'
+import { renderAnchoredDirs, type AnchoredDirShare } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -219,7 +216,7 @@ export interface RootFooterFacts {
   readonly boardLeads: number
   /** Refused shared-explore writes still open (`refused_writes`). */
   readonly refusedWrites: number
-  /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`, `unvisited_dirs`). */
+  /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`). */
   readonly anchoredDirs: AnchoredDirShare
   /** Raw surface-ledger counts: `unproved_*`, and `route_ledger` through `unvisited_graph_files`. */
   readonly surface: RouteLedgerTally
@@ -341,7 +338,7 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
  * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
  * `unvisited_graph_*` on a run without a code graph). `active_children`, `proves_run`,
- * `anchored_dirs` (`0/0` on a black-box run), `unvisited_dirs`, `unsent_operations`, `live_routes`, `verbs_sent` and
+ * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
  * `declared_spec_ops` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
@@ -380,7 +377,6 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...counted('board_leads', f.boardLeads),
     ...counted('refused_writes', f.refusedWrites),
     { key: 'anchored_dirs', text: renderAnchoredDirs(f.anchoredDirs) },
-    { key: 'unvisited_dirs', text: renderUnvisitedDirs(f.anchoredDirs) },
     { key: 'route_ledger', text: renderRouteLedger(f.surface) },
     { key: 'unsent_operations', text: `unsent_operations=${f.surface.unsent}` },
     { key: 'live_routes', text: `live_routes=${f.surface.live}` },
@@ -402,17 +398,19 @@ export function renderRootFooter(f: RootFooterFacts): string {
 }
 
 /**
- * The open work beside every `wait_for_workers` delivery, one line of counts: the free slots, the directories left and the
- * unproved operations answered `2xx` (the rows themselves ride the delivery's `unownedOperations`).
+ * The open work beside every `wait_for_workers` delivery, one line of counts: the free slots, the code-graph directories
+ * left (omitted without a graph) and the unproved operations answered `2xx` (`kovo-board open` lists the rows).
  */
 export function renderOpenWork(
-  f: Pick<RootFooterFacts, 'idleSlots' | 'anchoredDirs'> & { readonly unproved: UnprovedTally },
+  f: Pick<RootFooterFacts, 'idleSlots'> & Pick<RouteLedgerTally, 'codeGraph' | 'unproved'>,
 ): string {
   const { crossPersona2xx, singlePersona2xx } = f.unproved.rows
-  return (
-    `idle_worker_slots=${f.idleSlots} ${renderUnvisitedDirs(f.anchoredDirs)} ` +
-    `unproved_served_2xx=${crossPersona2xx.length + singlePersona2xx.length}`
-  )
+  const dirs = unvisitedGraph(f.codeGraph).filter(s => s.key === 'unvisited_graph_dirs')
+  return [
+    `idle_worker_slots=${f.idleSlots}`,
+    ...dirs.map(s => s.text),
+    `unproved_served_2xx=${crossPersona2xx.length + singlePersona2xx.length}`,
+  ].join(' ')
 }
 
 /** The Root's per-session footer baseline: each shown segment's text by key (empty = a fresh session). */
@@ -516,10 +514,16 @@ export interface RouteCoverageFacts extends SurfaceCoverage {
   readonly unvisitedDirs: readonly string[] | null
 }
 
-/** Atomically (re)write `route-coverage.json` (every field of `facts`); returns the path commands read it at. */
-export function writeRouteCoverage(plane: RunSharedPlane, facts: RouteCoverageFacts): string {
+/**
+ * Atomically (re)write `route-coverage.json` (every field of `facts`) off the event loop; returns the path commands read
+ * it at. `RouteCoverageSpill` is its one caller, so no two writes of a run overlap.
+ */
+export async function writeRouteCoverageAsync(
+  plane: RunSharedPlane,
+  facts: RouteCoverageFacts,
+): Promise<string> {
   mkdirShared(plane.hostDir)
   const json = `${JSON.stringify(facts, null, 2)}\n`
-  writeFileAtomic(join(plane.hostDir, ROUTE_COVERAGE_FILE), json, SHARED_FILE_MODE)
+  await writeFileAtomicAsync(join(plane.hostDir, ROUTE_COVERAGE_FILE), json, SHARED_FILE_MODE)
   return join(plane.mountedAt, ROUTE_COVERAGE_FILE)
 }

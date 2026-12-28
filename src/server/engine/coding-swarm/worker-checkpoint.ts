@@ -347,7 +347,7 @@ export class WorkerSession {
 
   /**
    * Fresh-session opening: the shared head (the observed surface is published to the plane first), then the worker's
-   * assignment with the role-scoped board view (`unseenBoardEvents`: no foreign DMs / Root-only notes for a child) within the registered
+   * assignment with the role-scoped board view (`openingBoardEvents`: no foreign DMs / Root-only notes for a child) within the registered
    * brief budget, then the role's full, untruncated brief. A rollover adds only its pointer header.
    */
   private async opening(
@@ -355,7 +355,7 @@ export class WorkerSession {
   ): Promise<{ readonly head: string; readonly assignment: string }> {
     const { o, scratch } = this.d
     const { workerId, area, scratchDir, rt } = o
-    const { cursor, events } = role.unseenBoardEvents(o, 0, this.d.swarmCounter)
+    const { cursor, events } = role.openingBoardEvents(o, this.d.swarmCounter)
     this.seenSeq = cursor
     const plane = scratch.shared
     const observed = observedSurfaceLines(rt)
