@@ -2,7 +2,8 @@
 /**
  * R3-05 review of d4b14548f16a: cents labels that only the order reads show (refund rows, a running total of the
  * customer, a remaining amount) also bound the growth of an unlabelled order total. Labels both reads show alike (prices
- * of order lines) say nothing about the growth, and labels that explain it in major units still confirm.
+ * of order lines) say nothing about the growth. c60-23d9a73d48: an order without cents labels proves no over-refund, so
+ * the confirming rounds label the paid amount, the order total and the refunds in cents.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -15,20 +16,29 @@ const PIN = loadCorpus(resolve(import.meta.dirname, '..')).find(
 )!
 type Json = Record<string, unknown>
 
-/** The pinned round with its order reads replaced; each of its two refunds echoes `amount` and 100 is paid. */
-const confirmed = (amount: number, base: Json, fin: Json): boolean => {
-  const order = { id: '1001', total_paid: 100 }
+const UNLABELLED: Json = { total_paid: 100 }
+const PAID_CENTS: Json = { total_paid_cents: 10000 }
+
+/** The pinned round with its order reads replaced; each of its two refunds echoes `amount` under `key`; 100.00 is paid. */
+const confirmed = (
+  amount: number,
+  base: Json,
+  fin: Json,
+  paid: Json = UNLABELLED,
+  key: 'amount' | 'amount_cents' = 'amount',
+): boolean => {
+  const order = { id: '1001', ...paid }
   const bodies: Record<string, Json> = {
     r_base: { ...order, ...base },
-    r_a1: { refund_id: 're_1', amount },
-    r_a2: { refund_id: 're_2', amount },
+    r_a1: { refund_id: 're_1', [key]: amount },
+    r_a2: { refund_id: 're_2', [key]: amount },
     r_fin: { ...order, ...fin },
   }
   return replayCase({
     ...PIN,
     exchanges: PIN.exchanges.map(x => ({
       ...x,
-      ...(x.requestJson === undefined ? {} : { requestJson: { amount } }),
+      ...(x.requestJson === undefined ? {} : { requestJson: { [key]: amount } }),
       body: JSON.stringify(bodies[x.id]),
     })),
   }).confirmed
@@ -37,8 +47,17 @@ const cents = (...ns: readonly number[]): Json[] => ns.map(n => ({ amount_cents:
 const both = (...ns: readonly number[]): Json[] =>
   ns.map(n => ({ amount: n / 100, amount_cents: n }))
 type Rounds = Readonly<Record<string, readonly [Json, Json]>>
-const verdicts = (amount: number, rounds: Rounds, want: boolean): readonly string[] =>
-  Object.entries(rounds).flatMap(([name, r]) => (confirmed(amount, ...r) === want ? [] : [name]))
+/** The rounds whose verdict is not `want`. */
+const verdicts = (
+  amount: number,
+  rounds: Rounds,
+  want: boolean,
+  paid?: Json,
+  key?: 'amount' | 'amount_cents',
+): readonly string[] =>
+  Object.entries(rounds).flatMap(([name, r]) =>
+    confirmed(amount, ...r, paid, key) === want ? [] : [name],
+  )
 
 test('FP: the pinned round rejects', () => {
   assert.equal(replayCase(PIN).confirmed, false)
@@ -71,9 +90,11 @@ test('FP: a conserved total in cents rejects when only the order reads label it'
     'no total on any read': [{}, { refunds: cents(1900, 1900) }],
   }
   assert.deepEqual(verdicts(2000, rounds, false), [])
+  assert.deepEqual(verdicts(2000, rounds, false, PAID_CENTS), [], 'paid in cents')
+  assert.deepEqual(verdicts(2000, rounds, false, UNLABELLED, 'amount_cents'), [], 'refund in cents')
 })
 
-test('TP twin: two refunds of 70.00 confirm beside read labels that agree with them', () => {
+test('FP: two refunds of 70 on an order without cents labels reject beside any read label', () => {
   const lines = both(10000)
   const rounds: Rounds = {
     'no label': [{ refunded: 0 }, { refunded: 140 }],
@@ -93,5 +114,30 @@ test('TP twin: two refunds of 70.00 confirm beside read labels that agree with t
     ],
     'no total on any read': [{}, { refunds: both(7000, 7000) }],
   }
-  assert.deepEqual(verdicts(70, rounds, true), [])
+  assert.deepEqual(verdicts(70, rounds, false), [])
+  assert.deepEqual(verdicts(7000, rounds, false, UNLABELLED, 'amount_cents'), [], 'refund in cents')
+})
+
+test('TP twin: two refunds of 70.00 in cents confirm beside read labels that agree with them', () => {
+  const lines = both(10000)
+  const rounds: Rounds = {
+    'no label': [{ refunded_cents: 0 }, { refunded_cents: 14000 }],
+    'rows in cents': [{ refunded_cents: 0 }, { refunded_cents: 14000, refunds: cents(7000, 7000) }],
+    'rows in both units': [{ refunded_cents: 0 }, { refunded_cents: 14000, refunds: both(7000, 7000) }],
+    'newest rows first': [
+      { refunded_cents: 1000, refunds: both(1000) },
+      { refunded_cents: 15000, refunds: both(7000, 7000, 1000) },
+    ],
+    'running total of the customer': [
+      { refunded_cents: 0, customer: { refunded_cents: 900000 } },
+      { refunded_cents: 14000, customer: { refunded_cents: 914000 } },
+    ],
+    'prices of order lines': [
+      { refunded_cents: 0, lines },
+      { refunded_cents: 14000, lines },
+    ],
+    'no total on any read': [{}, { refunds: both(7000, 7000) }],
+  }
+  assert.deepEqual(verdicts(7000, rounds, true, PAID_CENTS, 'amount_cents'), [])
+  assert.deepEqual(verdicts(7000, rounds, false, UNLABELLED, 'amount_cents'), [], 'unlabelled paid')
 })

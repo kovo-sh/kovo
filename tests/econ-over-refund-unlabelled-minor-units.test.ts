@@ -166,11 +166,37 @@ for (const [n, answer] of Object.entries({
 }))
   yes(`two refunds that show their own amount in ${n}`, paidCents, twice(6000, answer), paidCents)
 
-test('the corpus pins hold: the unlabelled refund rejects and two refunds in cents confirm', () => {
+// $60 went back before the window. One more refund counts together with it only through the order's own total in cents.
+const one = (amount_cents: number): Sent => [[amount_cents, { refund_id: 're_1', amount_cents }]]
+const again = (sent: number): Sent =>
+  ['re_1', 're_2'].map(refund_id => [sent, { refund_id, amount_cents: sent }] as const)
+yes('$80 back after $60, every amount in cents', orderCents(6000), one(8000), orderCents(14_000))
+yes('$80 back after $60, unlabelled answer', orderCents(6000), plain(8000), orderCents(14_000))
+yes('$40 back twice after $60', orderCents(6000), again(4000), orderCents(14_000))
+no('$40 back after $60', orderCents(6000), one(4000), orderCents(10_000))
+no('$80 asked after $60, clamped to $40', orderCents(6000), one(8000), orderCents(10_000))
+no('$40 back after $60, sent twice, paid once', orderCents(6000), again(4000), orderCents(10_000))
+no('$80 back after $60, no total afterwards', orderCents(6000), one(8000), paidCents)
+no('$40 back after $60, a total it does not explain', orderCents(6000), one(4000), orderCents(14_000))
+no('$80 back after $60 of $160, paid shown net of refunds', orderCents(6000), one(8000), {
+  paid_cents: 2000,
+  refunded_cents: 14_000,
+})
+no('$80 back after $60, the order unlabelled', order(60), one(8000), order(140))
+no('$0.80 back after $0.60, the order in dollars', order(60), one(80), order(140))
+no(
+  '$80 back after $60, only the paid amount unlabelled',
+  { ...paid, refunded_cents: 6000 },
+  one(8000),
+  { ...paid, refunded_cents: 14_000 },
+)
+
+test('the corpus pins hold: the unlabelled refund rejects and refunds in cents confirm', () => {
   const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
   for (const [id, confirmed] of [
     ['r305-c60-23d9a73d48-unlabelled-minor-unit-refund-fp', false],
     ['r305-c60-23d9a73d48-explicit-cents-two-action-refund-tp', true],
+    ['r305-c60-23d9a73d48-prewindow-cents-refund-tp', true],
   ] as const) {
     const found = corpus.find(c => c.id === id)
     assert.ok(found, `corpus case ${id}`)

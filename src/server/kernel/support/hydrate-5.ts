@@ -411,8 +411,22 @@ function hydrateEconomicOperands(
       Array.isArray(rr) && rr.length > 0 && rr.every(n => pickFiniteNonNeg(n) !== undefined)
         ? (rr as number[])
         : undefined
+    // c60-23d9a73d48: when the window's refunds are exactly the growth of the order's own total in cents, that total also
+    // counts what was refunded before the window. A paid amount that moved may be net of refunds, so it is no ceiling.
+    const paidSteady =
+        paidCeiling([baseJson], K.paid) === hostPaid && paidCeiling([finJson], K.paid) === hostPaid,
+      explained =
+        derived !== undefined &&
+        baseRef.kind === 'observed' &&
+        finTotal !== undefined &&
+        sumNums(derived) === finTotal - baseRef.value
     if (derived?.length && actsSealed)
-      out.refundedAmounts = rawRefs && sumNums(rawRefs) < sumNums(derived) ? rawRefs : derived
+      out.refundedAmounts =
+        rawRefs && sumNums(rawRefs) < sumNums(derived)
+          ? rawRefs
+          : explained && paidSteady
+            ? [finTotal]
+            : derived
   } else if (eq === 'balance_minting') {
     // c60-7b2d4de90b: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance)
     if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))) return
