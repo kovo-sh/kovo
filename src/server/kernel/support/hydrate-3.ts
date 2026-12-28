@@ -122,6 +122,7 @@ import {
   rawRequestBodyText,
   reqBodyOf,
   headerLookupCIStrict,
+  paidCeiling,
 } from './hydrate-2.ts'
 
 export const chargedAndSettled = (root: unknown): SettledOrderOperands | undefined =>
@@ -390,6 +391,9 @@ const holdsPaid = (o: object): boolean =>
  * 4b09d2eeeccb: whether a refund total held in `node` belongs to the record whose paid amount is the ceiling: `node`
  * holds a paid amount itself, or encloses every paid amount of `root` (tender rows). Where `root` shows no paid amount,
  * only `root` itself owns a total. An embedded customer's lifetime total is none of these.
+ *
+ * R3-05 review: a record with its own `id` that encloses the paid amounts inside another record with an `id`
+ * (`{ id: '1001', customer: { id: 'c_7', refunded, orders: [{ total_paid }] } }`) is an embedded record, so it owns none.
  */
 function ownsRefundTotal(root: unknown, node: object): boolean {
   if (node === root || holdsPaid(node)) return true
@@ -403,7 +407,20 @@ function ownsRefundTotal(root: unknown, node: object): boolean {
     return n
   }
   const enclosed = paidIn(node)
-  return enclosed > 0 && enclosed === paidIn(root)
+  if (enclosed === 0 || enclosed !== paidIn(root)) return false
+  const named = (o: object): boolean => Object.keys(o).some(k => k.toLowerCase() === 'id')
+  let ended = false,
+    embedded = false
+  // Post-order: an object ending after `node` that encloses the same paid amounts is an ancestor of `node`.
+  const onObjectEnd = (o: object): void => {
+    if (ended && named(o) && paidIn(o) === enclosed) embedded = true
+    if (o === node) ended = true
+  }
+  walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onObjectEnd }),
+  )
+  return !(named(node) && embedded)
 }
 /**
  * abc622cd1070: how an `over_refund` window reads its refund totals, so that they share the paid ceiling's unit. Each
@@ -415,8 +432,10 @@ function ownsRefundTotal(root: unknown, node: object): boolean {
  * recall-60c5d5d1cf: refund responses in cents alone keep the unlabelled order totals when they prove those are in major
  * units: both reads show one, the largest response total is exactly 100x the final one, and so is every twin pair.
  *
- * 4b09d2eeeccb: when a read shows only another record's total, the baseline total is unobserved, so no total meets the
- * paid ceiling and the final one only caps the refund amounts; a response total beside it refuses (fail closed).
+ * 4b09d2eeeccb: when both reads show only another record's total, the baseline total is unobserved, so no total meets
+ * the paid ceiling, and the growth of that total caps the refund amounts (R3-05 review: a clamped refund, or amounts in
+ * cents beside a total in major units, exceed it). Fail closed: a total on one read only or beside an order total, a
+ * response total, or a baseline total above the paid ceiling (it no longer raises that ceiling, and may be in cents).
  *
  * Stated limit (recall-4bb063fc47, fail closed): `{ paid: 100, paid_amount_cents: 10000, refunded: 140 }` counts in
  * cents, since on the wire it is the same as a conserved 1.40 refund (140 cents) beside a major-unit display `paid`.
@@ -444,10 +463,17 @@ export function refundTotalReader(
   }
   const cents = (root: unknown) => read(root, K.refundedCents),
     unlabelled = (root: unknown) => read(root, K.refunded)
-  const readsOwned = [baseJson, finJson].every(owned)
-  if (!readsOwned && responses.some(r => anyNode(r) !== undefined)) return undefined
-  const scoped = (reader: (root: unknown) => number | undefined) =>
-    readsOwned ? reader : (root: unknown) => (root === baseJson ? undefined : reader(root))
+  const reads = [baseJson, finJson],
+    readsOwned = reads.every(owned)
+  if (!readsOwned && (reads.some(owned) || responses.some(r => anyNode(r) !== undefined)))
+    return undefined
+  const scoped = (reader: (root: unknown) => number | undefined) => {
+    if (readsOwned) return reader
+    const [before, after, paid] = [reader(baseJson), reader(finJson), paidCeiling(reads, K.paid)]
+    if (before === undefined || after === undefined || paid === undefined) return undefined
+    if (before < 0 || before > paid) return undefined
+    return (root: unknown) => (root === finJson ? after - before : undefined)
+  }
   if (paidShownInCents([baseJson, finJson]))
     return scoped(cents(finJson) === undefined ? unlabelled : cents)
   const centsOnly = (r: unknown) => cents(r) !== undefined && unlabelled(r) === undefined

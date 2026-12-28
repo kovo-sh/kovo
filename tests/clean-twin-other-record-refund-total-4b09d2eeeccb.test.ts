@@ -142,11 +142,44 @@ test('TP twin: the order total confirms beside, before and below a customer tota
 test('TP twin: distinct refund amounts above the paid amount confirm beside a customer total', () => {
   const refunds = ['re_1', 're_2'].map(refund_id => ({ refund_id, amount: 60 }))
   const [base, fin] = [
-    { ...order, ...lifetime(500) },
-    { ...order, ...lifetime(620) },
+    { ...order, ...lifetime(50) },
+    { ...order, ...lifetime(170) },
   ]
   assert.equal(confirmed(base, fin, refunds), true)
   assert.equal(confirmed(base, fin, refunds.slice(0, 1)), false)
+})
+
+test('FP (R3-05 review): refund amounts above the growth of the customer total reject', () => {
+  const refunds = ['re_1', 're_2'].map(refund_id => ({ refund_id, amount: 60 }))
+  const grows = (from: number, to: number, rs: readonly Json[]): boolean =>
+    confirmed({ ...order, ...lifetime(from) }, { ...order, ...lifetime(to) }, rs)
+  // The second refund was clamped to 0 or 40, so the order was refunded 60 or 100 of 100.
+  for (const base of [60, 100, 500])
+    for (const growth of [60, 100])
+      assert.equal(grows(base, base + growth, refunds), false, `${base} + ${growth}`)
+  // A conserved 4.00 echoed in cents, beside a customer total in major units, then in cents.
+  const cents = [{ refund_id: 're_1', amount: 400 }]
+  assert.equal(grows(500, 504, cents), false)
+  assert.equal(grows(50, 54, cents), false)
+  assert.equal(grows(50000, 50400, cents), false)
+  // The customer total shows on one read only, or beside the order total of the other read.
+  assert.equal(confirmed({ ...order, ...lifetime(50) }, order, cents), false)
+  assert.equal(confirmed(order, { ...order, ...lifetime(504) }, cents), false)
+  assert.equal(confirmed({ ...order, refunded: 0 }, { ...order, ...lifetime(504) }, cents), false)
+})
+
+test('FP (R3-05 review): a customer record that encloses the paid amounts owns no order total', () => {
+  const read = (refunded: number): Json => ({
+    id: '1001',
+    customer: { id: 'c_7', refunded, orders: [order] },
+  })
+  for (const wrap of [(x: Json): Json => x, (x: Json): Json => ({ data: x })])
+    for (const response of [{ refunded: 540 }, { refunded_cents: 54000 }, { amount: 40 }])
+      assert.equal(
+        confirmed(wrap(read(500)), wrap(read(540)), [{ refund_id: 're_1', ...response }]),
+        false,
+        JSON.stringify(response),
+      )
 })
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
