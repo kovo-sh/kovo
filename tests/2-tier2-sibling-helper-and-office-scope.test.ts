@@ -25,8 +25,9 @@ const has = (rules: readonly string[]): void => {
 }
 
 const READ_THE_FILE =
-  'Before you acquit under a rule that unassigned (no-group) records are visible, read the whole policy, voter or scope ' +
-  'file that states it: check the other access helpers there for the same owner or entity, and state in steelmanDefense ' +
+  'Before you acquit under a rule that unassigned (no-group) records are visible, or submit INSUFFICIENT_EVIDENCE ' +
+  'on a case that turns on such a rule, read the whole policy, voter or scope file that states it: check the other ' +
+  'access helpers there for the same owner or entity, and state in steelmanDefense ' +
   'whether any of them withholds the records of higher-ranked owners from this actor class.'
 const NO_BLANKET =
   'If one does and this record has such an owner, the unassigned branch is no blanket grant for it.'

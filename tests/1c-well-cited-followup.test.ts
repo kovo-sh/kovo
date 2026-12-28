@@ -101,8 +101,8 @@ describe('every other end stays final, although a conviction would follow', () =
       { reason: 'label_insufficient_evidence', sentBack: 2, clarified: 2, retried: 1 },
     ],
     [
-      'no restriction cited',
-      [WRONG, UNESTABLISHED, hedge([PATH])],
+      'no unguarded path cited',
+      [WRONG, UNESTABLISHED, hedge([RESTRICTION])],
       { reason: 'label_insufficient_evidence', sentBack: 1, clarified: 0, retried: 0 },
     ],
     [
@@ -111,8 +111,8 @@ describe('every other end stays final, although a conviction would follow', () =
       { reason: 'label_insufficient_evidence', sentBack: 1, clarified: 0, retried: 0 },
     ],
     [
-      'a restriction cited on a line that does not exist',
-      [WRONG, UNESTABLISHED, hedge([PATH, cite(40, 'restriction')])],
+      'an unguarded path cited on a line that does not exist',
+      [WRONG, UNESTABLISHED, hedge([cite(40, 'unguarded_path'), RESTRICTION])],
       { reason: 'label_insufficient_evidence', sentBack: 1, clarified: 0, retried: 0 },
     ],
     [
