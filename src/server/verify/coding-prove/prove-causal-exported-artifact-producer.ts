@@ -18,7 +18,9 @@
  *    replay port: the export replay crosses the anti-forgery plane only on that principal's own served export). An
  *    export trigger carrying no caller byte is instead sent as the outsider's OWN request ({@link outsiderExportSend});
  *  - a control slot never cherry-picks a denial: any recorded same-request exchange by that slot's principal class in
- *    the slot's window that was not a `401` / `403` is cited instead of the host's own send (the kernel then rejects);
+ *    the slot's window that was not a `401` / `403` is cited instead of the host's own send (the kernel then rejects).
+ *    The claim's probe is never an outsider control of itself: when the export and the download are one request, the
+ *    outsider's OTHER sends of it fill the slot, and one that was not refused is `outsider_export_denial_missing`;
  *  - the ledger: the round's recorded facts, each stamped with its host-attested actor tenant (the fact log's persona
  *    custody) and, on its header plane, the broker-attested credential atoms the fact log scrubbed (`name: <run-scoped
  *    HMAC>`, never the secret): the effect reads a principal off the header plane, and a vault-credentialed owner hop
@@ -118,6 +120,12 @@ export type ExportedArtifactUnarmedReason =
   | { readonly kind: 'outsider_persona_missing' }
   | { readonly kind: 'poll_series_ambiguous'; readonly count: number }
   | { readonly kind: 'poll_series_outside_window' }
+  | {
+      /** The probe is the outsider's served send of the export trigger's own request, and its other send was no refusal. */
+      readonly kind: 'outsider_export_denial_missing'
+      readonly outsider: string
+      readonly unrefused: { readonly exchangeId: string; readonly status: number }
+    }
   | { readonly kind: 'control_send_failed'; readonly slot: ControlSlot; readonly error: string }
 
 /** A typed producer miss, or the armed kernel request (`projector/exported-artifact-settlement.ts` evaluates it). */
@@ -137,6 +145,7 @@ export function exportedArtifactUnarmedLabel(r: ExportedArtifactUnarmedReason): 
     case 'outsider_persona_missing':
     case 'poll_series_ambiguous':
     case 'poll_series_outside_window':
+    case 'outsider_export_denial_missing':
       return r.kind
     case 'control_send_failed':
       return `${r.kind}.${r.slot}`
@@ -412,7 +421,8 @@ async function armControls(
   const foreign = (src: RecordedProveExchange) =>
     state.exchanges.filter(e => {
       const t = liveTenantOf(core.personaMap, e.actorPersona)
-      return t !== null && t !== tenant && e.seq > claim.plant.seq && sameRequest(e, src)
+      const inSlot = t !== null && t !== tenant && e.seq > claim.plant.seq && sameRequest(e, src)
+      return inSlot && e.exchangeId !== claim.probe.exchangeId
     })
   const taken = new Set<string>()
   const cite = (candidates: readonly RecordedProveExchange[], hostSend: RecordedProveExchange) => {
@@ -429,14 +439,24 @@ async function armControls(
   const anonSourceDenied = cite(anonOf(claim.sourceReadBefore, claim.plant.seq), hostAnonSource)
   const anonProbeDenied =
     hostAnonProbe === null ? null : cite(anonOf(claim.probe, minterSeq), hostAnonProbe)
+  const outsiderSourceDenied = cite(foreign(claim.sourceReadBefore), hostOutSource)
+  const outsiderExportDenied = cite(foreign(claim.exportTrigger), hostOutExport)
+  const { exchangeId, status } = outsiderExportDenied
+  const sharedRoute = side.kind === 'outsider' && sameRequest(claim.probe, claim.exportTrigger)
+  if (sharedRoute && !isDenialStatus(status) && status !== 404)
+    return miss({
+      kind: 'outsider_export_denial_missing',
+      outsider,
+      unrefused: { exchangeId, status },
+    })
   return {
     anonProbeDenied,
     anonPlantDenied,
     anonExportDenied,
     anonSourceDenied,
     anonSourceDeniedAfter,
-    outsiderSourceDenied: cite(foreign(claim.sourceReadBefore), hostOutSource),
-    outsiderExportDenied: cite(foreign(claim.exportTrigger), hostOutExport),
+    outsiderSourceDenied,
+    outsiderExportDenied,
   }
 }
 

@@ -41,6 +41,18 @@ export function settlePreparedExportedArtifact(
   const { mode, arming } = prepared
   const probePath = normalizePathTemplate(prepared.probePath)
   if (arming.kind === 'unarmed') {
+    if (arming.reason.kind === 'outsider_export_denial_missing') {
+      const { outsider, unrefused } = arming.reason
+      return rejectedSettlement(
+        probePath,
+        'missing_witness_role',
+        `The probe repeats the exportTrigger request, so it cannot also be the outsider's refused export, and ` +
+          `${outsider}'s other send of it (${unrefused.exchangeId}) answered ${unrefused.status}. Bind as exportTrigger ` +
+          `the owner request that creates the file (another method or path than the download), one ${outsider} is ` +
+          `refused with 401, 403 or 404: await kovo.control('outsiderExportDenied', () => ` +
+          `kovo.user('${outsider}').fetch(exportUrl, init)).`,
+      )
+    }
     const label = exportedArtifactUnarmedLabel(arming.reason)
     const detail = arming.reason.kind === 'control_send_failed' ? ` (${arming.reason.error})` : ''
     return rejectedSettlement(
