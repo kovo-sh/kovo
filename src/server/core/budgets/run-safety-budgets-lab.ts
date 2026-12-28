@@ -39,6 +39,20 @@ export const MAX_LAB_CONTAINER_NANO_CPUS = 4_000_000_000
 // kovo-cap: physical:LAB_FORK_STANDBY_POOL_MEMORY (host RAM share held by idle warm forks)
 export const LAB_FORK_STANDBY_HOST_MEMORY_SHARE = 0.5
 
+// ---- loopback binds refused as `EADDRINUSE` (`runtime/lab/loopback-bind-fault.ts`) ----
+/**
+ * Base waits (ms, jittered) before each re-bind of a host loopback forwarder on port 0. A host whose ephemeral ports
+ * stay exhausted past the last one ends the bind with its raw fields instead of spinning.
+ */
+// kovo-cap: physical:LAB_LOOPBACK_BIND_RETRY_BACKOFF (host ephemeral-port exhaustion; the last refusal rejects)
+export const LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS: readonly number[] = [25, 100, 400]
+/**
+ * Base waits (ms, jittered) before each re-issue of a fork checkout such a bind ended. Longer than the bind's own: each
+ * re-issue launches a whole fork, and the ports it lacked are held by other work that has to end first.
+ */
+// kovo-cap: physical:FORK_CHECKOUT_BIND_RETRY_BACKOFF (each re-issue boots a fork; the last failure fails closed)
+export const FORK_CHECKOUT_BIND_RETRY_BACKOFF_MS: readonly number[] = [500, 2_000]
+
 // ---- lab DB plant reads (`runtime/lab/db-plant-reads.ts`: a batch splits losslessly across consecutive engine reads) ----
 /**
  * Branches of one `UNION ALL` read: SQLite's default `SQLITE_MAX_COMPOUND_SELECT` (a 501-term compound SELECT is

@@ -169,9 +169,9 @@ test('4 MiB Connection: close bodies survive both hops, live and concurrent fork
   writeLabForkTarget(dir, 'kovo_fork_a', '127.0.0.1', forkA)
   writeLabForkTarget(dir, 'kovo_fork_b', '127.0.0.1', forkB)
   const forwarders = await Promise.all([
-    createLoopbackSocketForwarder(join(dir, 'proxy.sock')),
-    createForkLoopbackForwarder(dir, 'kovo_fork_a', '127.0.0.1'),
-    createForkLoopbackForwarder(dir, 'kovo_fork_b', '127.0.0.1'),
+    createLoopbackSocketForwarder(join(dir, 'proxy.sock'), t.signal),
+    createForkLoopbackForwarder(dir, 'kovo_fork_a', '127.0.0.1', t.signal),
+    createForkLoopbackForwarder(dir, 'kovo_fork_b', '127.0.0.1', t.signal),
   ])
   for (const { server } of forwarders) t.after(() => void server.close())
   const request = patterned(MIB, 9)
@@ -221,7 +221,7 @@ test('an attach proxy serves fork.sock alone: no live listener, no egress port, 
 
   const body = patterned(MIB, 5)
   writeLabForkTarget(dir, 'kovo_fork_c', '127.0.0.1', await eofUpstream(t, body))
-  const { server, port } = await createForkLoopbackForwarder(dir, 'kovo_fork_c', '127.0.0.1')
+  const { server, port } = await createForkLoopbackForwarder(dir, 'kovo_fork_c', '127.0.0.1', t.signal)
   t.after(() => void server.close())
   await assertIntact(port, Buffer.from('GET / HTTP/1.0\r\nConnection: close\r\n\r\n'), body)
 })
@@ -455,7 +455,7 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   const format = `{{(index .NetworkSettings.Networks "${fork}").IPAddress}}`
   const { stdout } = await execFileAsync('docker', ['inspect', '--format', format, app])
   writeLabForkTarget(proxyDir, 'kovo_fork_f3', stdout.trim(), 8080)
-  const { server, port } = await createForkLoopbackForwarder(proxyDir, 'kovo_fork_f3', '127.0.0.1')
+  const { server, port } = await createForkLoopbackForwarder(proxyDir, 'kovo_fork_f3', '127.0.0.1', t.signal)
   t.after(() => void server.close())
   const response = await fetch(`http://127.0.0.1:${port}/`, { signal })
   assert.equal((await response.arrayBuffer()).byteLength, MIB)
