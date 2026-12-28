@@ -480,7 +480,7 @@ interface HopFact {
   readonly origin: string
   /** Target session credential values this hop minted: target-origin Set-Cookie values and carried header values. */
   readonly minted: string[]
-  /** Target-reaching (`Domain`, or same host on another port) cookie values a NON-target response set: sign-in chain only. */
+  /** Target-reaching (`Domain`, or same host on another port) cookie values a NON-target response set. */
   readonly domainMinted: string[]
   readonly idTokens: IdTokenClaims[]
   /** A bare IdP-session read: only broker jar cookies rode it (no script header, body or query bytes). */
@@ -676,6 +676,8 @@ function ridingCookies(
  *  - redirect sign-in: the flow's ONE IdP -> target redirect, whose redirect chain minted the credential(s), with the
  *    id_token read as the very next hop on that IdP origin by a bare session read, so it names the IdP session that
  *    drove the callback.
+ * An IdP on the target's own host (another port) also binds the cookies its id_token hop and sign-in hop set; a sibling
+ * host's `Domain` cookie on those hops stays unbound.
  * A second id_token, a second IdP -> target sign-in, an intervening IdP hop (re-authorization), script bytes on the
  * session read, or any credential minted outside the binding leaves the flow unattributed.
  */
@@ -689,7 +691,9 @@ function attestedIdToken(
   if (only === undefined) return null
   const read = facts[only.at]
   if (read === undefined) return null
-  const bound = new Set(read.minted)
+  // Cookies ignore the port: a same-host IdP's own cookies ride the target, so they name the attested IdP session.
+  const sameHost = new URL(read.origin).hostname === new URL(targetOrigin).hostname
+  const bound = new Set([...read.minted, ...(sameHost ? read.domainMinted : [])])
   const signIns = facts.flatMap((f, i) =>
     f.redirectsToTarget && f.origin !== targetOrigin ? [i] : [],
   )
@@ -701,6 +705,7 @@ function attestedIdToken(
     read.bareSessionRead &&
     facts.findIndex((f, i) => i > t && f.origin === signIn.origin) === only.at
   ) {
+    if (sameHost) for (const v of signIn.domainMinted) bound.add(v)
     for (const f of facts.slice(t + 1))
       if (f.step === signIn.step) for (const v of [...f.minted, ...f.domainMinted]) bound.add(v)
   }

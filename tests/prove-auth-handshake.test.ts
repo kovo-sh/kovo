@@ -33,6 +33,7 @@ const runProveAuthHandshake = (
 const TARGET = 'http://127.0.0.1:41001'
 // Another host, not another port: cookies are port-blind (RFC 6265 §8.5), so a same-host IdP's cookie reaches the target.
 const IDP = 'http://localhost:41002'
+const SAME_HOST_IDP = 'http://127.0.0.1:41002'
 const ROGUE = 'http://127.0.0.1:41999'
 const PASSWORD = 'vault-pw-0f3a9c1e7b'
 
@@ -71,6 +72,8 @@ function harness(opts: {
   routes?: Record<string, Route>
   logins?: Record<string, (n: number) => HeaderBag | null>
   tenants?: readonly (string | null)[]
+  /** The run's one allowed IdP origin (default `IDP`, on another host than the target). */
+  idp?: string
   /** Runs inside the n-th upstream login of `persona` (before it settles) with the signal the handshake passed. */
   onLogin?: (persona: string, n: number, signal: AbortSignal) => void
   /** Shared run-scoped allocator state (two rounds' harnesses on one run share it). */
@@ -87,7 +90,7 @@ function harness(opts: {
   const wire = brokerSessionJarWire()
   const port: AuthHandshakePort = {
     targetOrigin: TARGET,
-    allowedOrigins: new Set([IDP]),
+    allowedOrigins: new Set([opts.idp ?? IDP]),
     jarNamespace: opts.jarNamespace ?? 'r1:7',
     declaredPersonas: () => (opts.tenants ?? ['t-a', 't-b']).map(tenant => ({ tenant })),
     send: async (jarKey, req) => {
@@ -464,6 +467,118 @@ describe('external_flow', () => {
       assert.equal(await ssoPrincipal(steps), null)
     })
   }
+
+  describe('same-host IdP (another port): its cookies reach the target', () => {
+    const idp = SAME_HOST_IDP
+    const cookieOf = (req: RoundlessHttpRequest, name: string): string | undefined =>
+      (req.headers?.['cookie'] ?? '')
+        .split('; ')
+        .find(pair => pair.startsWith(`${name}=`))
+        ?.slice(name.length + 1)
+    /** `rotates`: the IdP session read re-issues `idp_sid`, so the read hop itself sets a target-reaching cookie. */
+    const routes = (rotates: boolean, readSubs: string[]): Record<string, Route> => ({
+      ...ssoRoutes,
+      [`GET ${TARGET}/login`]: (_req, url) => {
+        const to = new URL(`${idp}/authorize`)
+        to.searchParams.set('subject', url.searchParams.get('subject') ?? '')
+        to.searchParams.set('redirect_uri', `${TARGET}/callback`)
+        return res(302, { location: to.href })
+      },
+      [`GET ${TARGET}/prefs`]: () => res(200, { 'set-cookie': 'prefs=target-prefs-value-17' }),
+      [`GET ${idp}/authorize`]: ssoRoutes[`GET ${IDP}/authorize`]!,
+      [`GET ${idp}/shadow`]: () =>
+        res(200, { 'set-cookie': 'idp_sid=idp-unverified; Path=/session' }),
+      [`GET ${idp}/session`]: req => {
+        const verified = cookieOf(req, 'idp_sid') === 'idp-verified'
+        const claims = verified
+          ? { sub: 'ext-v', email_verified: true }
+          : { sub: 'ext-u', email_verified: false }
+        readSubs.push(claims.sub)
+        const rotated = { 'set-cookie': 'idp_sid=idp-rotated-session-23; Path=/' }
+        return res(200, rotates ? rotated : {}, JSON.stringify({ id_token: idToken(claims) }))
+      },
+    })
+    const principalOf = async (steps: readonly object[], rotates = false) => {
+      const readSubs: string[] = []
+      const h = harness({ routes: routes(rotates, readSubs), idp })
+      const session = openAuthHandshakeSession(h.port)
+      const spec = { mode: 'external_flow', label: 'sso', steps }
+      const { principal } = okExternal(await runProveAuthHandshake(session, spec))
+      return { principal, readSubs }
+    }
+    const read = sessionRead(`${idp}/session`)
+    const setsCookie = (method: string, url: string) => ({
+      request: { method, url },
+      capture: { kind: 'set_cookie' },
+    })
+
+    for (const rotates of [false, true]) {
+      it(`attributes an unverified-email sign-in (session read rotates: ${rotates})`, async () => {
+        const { principal } = await principalOf([signIn('unverified'), read], rotates)
+        assert.equal(principal, `external:${idp}#ext-u`)
+      })
+    }
+
+    it('attributes a token endpoint that sets its own session cookie', async () => {
+      const h = harness({
+        idp,
+        routes: {
+          [`POST ${idp}/token`]: () =>
+            res(
+              200,
+              { 'set-cookie': 'idp_sid=idp-token-session-29; Path=/' },
+              JSON.stringify({
+                access_token: 'opaque-access-token-123',
+                id_token: idToken({ sub: 'ext-u', email_verified: false }),
+              }),
+            ),
+        },
+      })
+      const session = openAuthHandshakeSession(h.port)
+      const token = {
+        request: { method: 'POST', url: `${idp}/token` },
+        capture: [
+          { kind: 'json_leaf', path: ['access_token'], carrier: { kind: 'bearer' } },
+          { kind: 'id_token', path: ['id_token'] },
+        ],
+      }
+      const spec = { mode: 'external_flow', label: 'oidc', steps: [token] }
+      const { principal } = okExternal(await runProveAuthHandshake(session, spec))
+      assert.equal(principal, `external:${idp}#ext-u`)
+    })
+
+    const reauthorize = `${idp}/authorize?subject=unverified&redirect_uri=${encodeURIComponent(`${idp}/session`)}`
+    for (const [name, steps, rotates] of [
+      ['a verified email', [signIn('verified'), read], false],
+      // The rotating read re-binds every IdP cookie: only the next-IdP-hop check rejects this one.
+      [
+        'a second IdP authorization before the read',
+        [signIn('verified'), sessionRead(reauthorize)],
+        true,
+      ],
+      [
+        'a target cookie set before the sign-in',
+        [setsCookie('GET', '/prefs'), signIn('unverified'), read],
+        false,
+      ],
+      [
+        'a target cookie set after the sign-in',
+        [signIn('unverified'), setsCookie('POST', '/login'), read],
+        false,
+      ],
+    ] as const) {
+      it(`leaves the flow tenant-unattributed on ${name}`, async () => {
+        assert.equal((await principalOf(steps, rotates)).principal, null)
+      })
+    }
+
+    it('leaves the flow unattributed when an earlier Path-scoped IdP cookie shadows the session read', async () => {
+      const shadow = setsCookie('GET', `${idp}/shadow`)
+      const { principal, readSubs } = await principalOf([shadow, signIn('verified'), read])
+      assert.deepEqual(readSubs, ['ext-u'], 'the shadow cookie answered the read, not the sign-in')
+      assert.equal(principal, null)
+    })
+  })
 
   it('fails closed on an unsigned id_token', async () => {
     const h = tokenFlow({ sub: 'ext-9', email_verified: false }, 'none')
