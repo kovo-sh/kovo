@@ -1,5 +1,5 @@
 /** Building blocks shared by the step pages of every phase. */
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { plural } from '../../../../src/components/run/format.ts'
 import { cn, RW } from '../../../../src/components/run/tw.ts'
 
@@ -80,3 +80,32 @@ export function Text({ title, text }: { title: string; text: string }) {
     </Block>
   )
 }
+
+/** A plain sentence with Kovo's own code beside it, or the bare code when no sentence is known. */
+export function Explained({ text, code }: { text: string | null; code: string }) {
+  if (text === null) return <Code text={code} />
+  return (
+    <>
+      {text}{' '}
+      <small data-code="" className="text-[11px] text-fg-subtle">
+        <Code text={code} />
+      </small>
+    </>
+  )
+}
+
+/** A snake_case token, wrapped only after an underscore. */
+export const Code = ({ text }: { text: string }) => (
+  <span className="[overflow-wrap:normal]">
+    {text.split('_').map((part, index) => (
+      <Fragment key={index}>
+        {index > 0 && (
+          <>
+            _<wbr />
+          </>
+        )}
+        {part}
+      </Fragment>
+    ))}
+  </span>
+)

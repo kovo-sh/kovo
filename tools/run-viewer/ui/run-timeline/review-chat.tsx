@@ -5,12 +5,15 @@ import { assertNever } from '../../../../src/shared/run-status.ts'
 import { cn } from '../../../../src/components/run/tw.ts'
 import { PageLink, type AgentLinks } from './agent-life-line.tsx'
 import { Folded, Message, SUBTLE, TEXT } from './chat-message.tsx'
+import { Explained } from './detail-parts.tsx'
 import { argumentsPreview, fmtClock, fmtDuration } from './model.ts'
 import { leadResult, leadStatus, words } from './post-loop-rows.ts'
+import { skipSentence } from './skip-reasons.ts'
 import { StatusLabel } from './timeline-table.tsx'
 
 type Verdict = Exclude<ReviewOutline['verdict'], { kind: 'not_recorded' } | null>
 type FactCheck = Extract<ReviewOutline['factCheck'], { kind: 'recorded' }>
+type SecondReview = NonNullable<ReviewOutline['second']>
 type Origin = Extract<ReviewOutline['teamOnly'], { kind: 'recorded' }>
 
 const HEADING = 'm-0 text-[12.5px] font-medium text-fg'
@@ -82,6 +85,26 @@ export function ReviewOpening({
   )
 }
 
+/** Where the second review of one case starts: what follows is a new reviewer on its own case file. */
+export function SecondReviewOpening({ second: { caseFile, startedAt } }: { second: SecondReview }) {
+  return (
+    <section aria-label="Second review" className="flex flex-col gap-2.5 pb-4">
+      <h3
+        data-review="second"
+        className="m-0 border-t-2 border-line-2 pt-2.5 text-[12.5px] font-medium text-fg"
+      >
+        Second review: the first did not read every line its sibling reviews cited
+      </h3>
+      <p className={cn(SUBTLE, 'tabular-nums')}>{fmtClock(startedAt)}</p>
+      <Message from="kovo" speaker="Kovo, the second case file">
+        <p data-raw-text="" className={PARAGRAPH}>
+          {caseFile}
+        </p>
+      </Message>
+    </section>
+  )
+}
+
 type SentBack = Extract<ChatStep['detail'], { kind: 'verdict_sent_back' }>
 
 /** A verdict the reviewer had to correct. */
@@ -143,7 +166,23 @@ export function ReviewClosing({ review, ...links }: { review: ReviewOutline } & 
   )
 }
 
-function Result({ review: { result, advisoryFlaw } }: { review: ReviewOutline }) {
+/** Which of a case's two reviews its result is from. */
+function decidedByText(decidedBy: SecondReview['decidedBy']): string {
+  switch (decidedBy) {
+    case 'first':
+      return 'This result is from the first review: the second gave no usable answer.'
+    case 'second':
+      return 'This result is from the second review.'
+    case 'not_recorded':
+      return 'Which of the two reviews gave this result: not recorded'
+    case null:
+      return 'Neither review has given a final result.'
+    default:
+      return assertNever(decidedBy)
+  }
+}
+
+function Result({ review: { result, advisoryFlaw, second } }: { review: ReviewOutline }) {
   const text = leadResult(result, () => 'another lead')
   const error = 'error' in result ? result.error.message : null
   const detail = 'detail' in result ? result.detail : null
@@ -151,8 +190,15 @@ function Result({ review: { result, advisoryFlaw } }: { review: ReviewOutline })
     <>
       <p className="m-0 flex flex-wrap items-center gap-x-2">
         <StatusLabel status={leadStatus(result)} />
-        {text}
+        {result.kind === 'skipped' ? (
+          <span>
+            <Explained text={skipSentence(result.reason)} code={result.reason} />
+          </span>
+        ) : (
+          text
+        )}
       </p>
+      {second !== null && <p className="m-0">{decidedByText(second.decidedBy)}</p>}
       {(error ?? detail) !== null && (
         <p data-raw-text="" className={PARAGRAPH}>
           {error ?? detail}

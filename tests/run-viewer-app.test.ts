@@ -671,6 +671,7 @@ test('the built pages hold no server code, and the command serves them until it 
   assert.equal((await fetch(`${url}assets/${scripts[0]}`, { headers })).status, 200)
   const list = (await (await fetch(`${url}api/runs`, { headers })).json()) as RunsList
   assert.equal(list.runs[0]?.runId, runIds[0])
+  assert.match(list.viewerCommit ?? '', /^[0-9a-f]{10,}(-dirty)?$/, 'the build stamped its commit')
   child.kill('SIGTERM')
   const [exitCode] = (await once(child, 'exit')) as [number | null]
   assert.equal(exitCode, 0)

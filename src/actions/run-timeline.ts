@@ -12,5 +12,6 @@ export type {
   LoopStepRow,
   ReviewOutline,
   RunTimeline,
+  SkipReason,
   TimelineStepPage,
 } from '../server/api/routes/run-timeline.ts'

@@ -50,6 +50,7 @@ import { cleanTexts, TEXT_WITHHELD } from '../../observability/step-record.ts'
 import { redact } from '../../redact.ts'
 import type { Store } from '../../store.ts'
 import type { WireLeadDrop } from '../../verify/leads/lead-admission.ts'
+import type { LeadSkipReason } from '../../verify/policy-corroboration/unified-intake.ts'
 import {
   aboutAttempts,
   reviewChat,
@@ -77,6 +78,8 @@ export type { ReviewOutline } from './run-timeline-review.ts'
 export type { LeadRejectClass } from '../../../lead.ts'
 /** Why a rejected proof attempt did not become a lead. */
 export type DropReason = WireLeadDrop
+/** Why a lead of the review's plan went to no reviewer. */
+export type SkipReason = LeadSkipReason
 export type { LoopSpan } from '../../observability/loop-span.ts'
 export type { AgentLifeStep, LoopStepRow } from '../../observability/loop-timeline-reader.ts'
 

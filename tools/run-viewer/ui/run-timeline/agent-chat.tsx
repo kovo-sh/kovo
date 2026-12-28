@@ -14,7 +14,7 @@ import {
   WF_SPIN,
 } from '../../../../src/components/run/views/workflow-inspector-parts.tsx'
 import { AgentLifeLine, PageLink, RestartLine, type AgentLinks } from './agent-life-line.tsx'
-import { unloadedTurns } from './chat-feed.ts'
+import { chatRows, unloadedTurns } from './chat-feed.ts'
 import { Folded, Message, SUBTLE, TEXT } from './chat-message.tsx'
 import {
   argumentsPreview,
@@ -31,7 +31,7 @@ import {
   type StepResult,
   type ToolCallCard,
 } from './model.ts'
-import { ReviewClosing, ReviewOpening, SentBackCard } from './review-chat.tsx'
+import { ReviewClosing, ReviewOpening, SecondReviewOpening, SentBackCard } from './review-chat.tsx'
 import { isKeyboardInTable } from './side-panel.tsx'
 import { StatusLabel } from './timeline-table.tsx'
 import { useAgentChat } from './use-live-json.ts'
@@ -262,27 +262,33 @@ export function AgentChat({
         {chat?.review && !unloaded.earlier && (
           <ReviewOpening review={chat.review} turnCount={chat.turnCount} />
         )}
-        {chat?.turns.map(chatTurn => (
-          <div
-            key={chatTurn.position}
-            data-turn={chatTurn.position}
-            ref={node => {
-              if (node) turnNodes.current.set(chatTurn.position, node)
-              else turnNodes.current.delete(chatTurn.position)
-            }}
-          >
-            <Turn
-              turn={chatTurn}
-              // Only a running turn reads the clock, so a tick leaves every other turn alone.
-              now={isRunning(chatTurn) ? now : 0}
-              stepHref={stepHref}
-              onOpenStep={onOpenStep}
-              agentHref={agentHref}
-              onOpenAgent={onOpenAgent}
-              speaker={chat.review ? 'Reviewer' : agentId === 'root' ? 'Root' : agentId}
-            />
-          </div>
-        ))}
+        {chat &&
+          chatRows(chat).map(row => {
+            if (row.kind === 'second_review')
+              return <SecondReviewOpening key="second-review" second={row.second} />
+            const { turn: chatTurn } = row
+            return (
+              <div
+                key={chatTurn.position}
+                data-turn={chatTurn.position}
+                ref={node => {
+                  if (node) turnNodes.current.set(chatTurn.position, node)
+                  else turnNodes.current.delete(chatTurn.position)
+                }}
+              >
+                <Turn
+                  turn={chatTurn}
+                  // Only a running turn reads the clock, so a tick leaves every other turn alone.
+                  now={isRunning(chatTurn) ? now : 0}
+                  stepHref={stepHref}
+                  onOpenStep={onOpenStep}
+                  agentHref={agentHref}
+                  onOpenAgent={onOpenAgent}
+                  speaker={chat.review ? 'Reviewer' : agentId === 'root' ? 'Root' : agentId}
+                />
+              </div>
+            )
+          })}
         {chat && !unloaded.later && lifeLines(chat.closing, Math.max(1, chat.turnCount))}
         {chat?.review && !unloaded.later && (
           <ReviewClosing

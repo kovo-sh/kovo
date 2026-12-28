@@ -3,6 +3,7 @@ import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { plural } from '../../../../src/components/run/format.ts'
 import type { RowStatus, RowTime, TimelineRow } from './model.ts'
+import { skipSentence } from './skip-reasons.ts'
 
 type PostLoopPhase = Extract<RunTimeline['phases'][number], { kind: 'post_loop' }>
 type Close = PostLoopPhase['closes'][number]
@@ -69,7 +70,7 @@ export function leadResult(result: LeadResult, leadName: (leadId: string) => str
     case 'verdict_dropped':
       return `verdict dropped: ${words(result.reason)}`
     case 'skipped':
-      return `skipped: ${words(result.reason)}`
+      return skipSentence(result.reason) ?? result.reason
     case 'merged':
       return `skipped: same question as ${leadName(result.into)}`
     case 'failed_unusable_reply':
