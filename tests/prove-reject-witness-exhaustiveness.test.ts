@@ -118,7 +118,11 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
     case 'mint_free_write_miss':
       return {
         ...{ kind, lane: 'db_row_diff', reason: 'T-reason', detail: 'T-detail', probeStep: 3 },
-        mintFreeMiss: { kind: 'kernel_primitive', primitive: 'typed_state_delta', reason: 'T-code' },
+        mintFreeMiss: {
+          kind: 'kernel_primitive',
+          primitive: 'typed_state_delta',
+          reason: 'T-code',
+        },
       }
     case 'policy_effect_sealed':
       return { kind, effect: 'disclosure' }
