@@ -186,8 +186,9 @@ const isRefusedRoleLine = (denials: readonly ObservedDenialFact[], actor: string
 
 /**
  * The write shows only that the highest-ranked recorded persona of its tenant may run the operation: every other recorded
- * persona of that tenant ranks below the actor on the wire, at least one of them was refused this operation, and none was
- * served it. The role line then held for everyone it can be shown to restrict. Any recorded refusal of the actor itself, a
+ * persona of that tenant ranks below the actor on the wire, at least one of them was refused this operation, and nobody else
+ * was served it. The role line then held for everyone it can be shown to restrict. With no other persona of the tenant
+ * recorded there is no rank to speak of, and a refusal of another tenant's persona is isolation, never a role line. Any recorded refusal of the actor itself, a
  * persona the wire did not rank, or an object another persona owns leaves the case to the reviewer: a rank answers who may
  * run the operation, never whose record it may run on.
  */
@@ -204,16 +205,16 @@ export function isHighestRankedOnly(
   if (isRefusedRoleLine(denials, probe.actorPersona)) return false
   if ([...owners].some(owner => owner !== probe.actorPersona)) return false
   const { below } = actorWireRankOf(snapshot, probe, denials)
-  const peers = snapshot.personas.filter(
-    p => p.handle !== probe.actorPersona && p.tenantRef === actor.tenant,
-  )
-  if (!peers.every(p => below.includes(p.handle))) return false
+  const peers = snapshot.personas
+    .filter(p => p.handle !== probe.actorPersona && p.tenantRef === actor.tenant)
+    .map(p => p.handle)
+  if (peers.length === 0 || !peers.every(peer => below.includes(peer))) return false
   const others = sameOperationFactsOf(snapshot, probe).filter(
     f => f.actorPersona !== probe.actorPersona && !isAnonymousKisFact(snapshot, f),
   )
   const isRefusal = (f: KisFact): boolean => isPolicyRefusalOf(snapshot, f, probe)
   return (
-    others.some(f => isRefusal(f) && below.includes(f.actorPersona ?? '')) &&
+    others.some(f => isRefusal(f) && peers.includes(f.actorPersona ?? '')) &&
     !others.some(f => statusMayHaveLanded(f.status) && !isRefusal(f))
   )
 }
