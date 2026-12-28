@@ -143,7 +143,7 @@ For GitHub sign-in through Supabase, set `"external": ["github"]` and use Kovo's
 made-up client id and secret to Supabase Auth. The fake's sign-in page has one button per user in `github.users`, and no
 password.
 
-Add the test accounts to Kovo as the
+Add the test accounts to Kovo (one command: `kovo persona add --all-lab-accounts`) as the
 test-accounts page says: https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md.
 
 ## What Kovo checks at every boot

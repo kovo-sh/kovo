@@ -324,7 +324,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
           ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str, username: str,
           'login-url': str, 'sign-in-via': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
-          'create-in-clerk': bool,
+          'create-in-clerk': bool, 'all-lab-accounts': bool,
         },
         run: (ctx, flags, positionals, overrides) => cmdPersonaAdd(ctx, flags, positionals, overrides.personaIo),
       },
@@ -347,6 +347,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
     },
     help: `Usage:
   kovo persona list [--json]
+  kovo persona add --all-lab-accounts [--login-url <url>] [--verify-path <path>] [--origin <url>] [--json]
   kovo persona add --handle <h> --kind login (--email <email> | --username <name>) (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind login --email <email> --create-in-clerk [options]
   kovo persona add --handle <h> --kind login --email <email> --sign-in-via mail-link|mail-code [options]
@@ -398,6 +399,9 @@ Options:
   --storage-state <f>   Playwright storageState.json of a signed-in browser session
   --secret-prompt       Type the secret at a hidden prompt (terminal only)
   --secret-stdin        Read the secret from stdin
+  --all-lab-accounts    Add every account of signIn.accounts, signIn.mail and supabase.accounts in .kovo/lab.json, with the
+                        passwords given there; one the project already has stays as it is. Handle, tenant, privilege
+                        and role come from the account's "persona" there; --login-url, --verify-path, --origin go for all
   --create-in-clerk     Lab running Clerk in test mode: create the user in its Clerk app with a password Kovo
                         makes up and keeps (no secret needed)
   --price <id>          Stripe price of the plan (subscribe)

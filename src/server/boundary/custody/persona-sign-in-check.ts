@@ -82,6 +82,17 @@ export function forgetUndecidedChecks(storage: Store, projectId: string): void {
   }
 }
 
+/** What the persona's last check asked, when that check was `ok`; null for a failed one, or none since it was edited. */
+export function lastGoodRequestOf(
+  storage: Store,
+  projectId: string,
+  personaId: string,
+): PersonaCheckRequest | null {
+  const last = storage.boundaryRows.findProjectPersona(projectId, personaId)?.signInCheck
+  if (last?.outcome !== 'ok') return null
+  return last.request ?? { method: 'GET', path: last.path }
+}
+
 /** Record (replace) the persona's last sign-in check. */
 export function recordPersonaSignInCheck(
   storage: Store,

@@ -464,7 +464,7 @@ export const newClerkPassword = () => randomBytes(24).toString('base64url')
  * Create (or, when the email exists, re-key) a Clerk user with the persona's password ({@link newClerkPassword})
  * through the Backend API, so a persona needs no secret from anyone. The password goes only into the request bodies.
  * @param {ClerkFetch} fetch @param {string} secretKey @param {string} email @param {string} password
- * @returns {Promise<{ kind: 'ready', created: boolean } | { kind: 'failed', reason: string }>}
+ * @returns {Promise<{ kind: 'ready', created: boolean, id: string } | { kind: 'failed', reason: string }>} `id`: the user's in Clerk
  */
 export async function createClerkUser(fetch, secretKey, email, password) {
   const auth = { Authorization: `Bearer ${secretKey}`, 'Content-Type': 'application/json' }
@@ -476,7 +476,10 @@ export async function createClerkUser(fetch, secretKey, email, password) {
       headers: auth,
       body: JSON.stringify({ email_address: [email], password, skip_password_checks: true }),
     })
-    if (created.ok) return { kind: 'ready', created: true }
+    if (created.ok) {
+      const user = await created.json()
+      return typeof user?.id === 'string' ? { kind: 'ready', created: true, id: user.id } : failed('to create', 'its answer has no user id')
+    }
     const detail = await clerkError(created)
     if (created.status !== 422 || !detail.includes('form_identifier_exists')) return failed('to create', detail)
     const found = await clerkRequest(fetch, `${CLERK_API}/v1/users?${new URLSearchParams({ email_address: email })}`, {
@@ -492,7 +495,7 @@ export async function createClerkUser(fetch, secretKey, email, password) {
       headers: auth,
       body: JSON.stringify({ password, skip_password_checks: true }),
     })
-    return updated.ok ? { kind: 'ready', created: false } : failed('a new password for', await clerkError(updated))
+    return updated.ok ? { kind: 'ready', created: false, id } : failed('a new password for', await clerkError(updated))
   } catch (error) {
     return failed('a user for', unreachable(error))
   }

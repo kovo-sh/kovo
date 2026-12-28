@@ -28,7 +28,7 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
    https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
-   storage is not one of them: use the `aws` fake.
+   storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
    `.kovo/lab.json`. Never use anything a test could damage.
 
@@ -294,6 +294,23 @@ in memory: restarting `emulate` empties the buckets, so seed files through the a
 layer answers `/_kovo/health` on every service's port, needs no credential there and logs nothing; an unsigned request to `/`
 would log a refusal at every check and flood `kovo lab logs`.
 
+### Cloudflare R2
+
+R2 speaks the S3 API at `https://<account id>.r2.cloudflarestorage.com`, with region `auto`
+([Cloudflare's page](https://developers.cloudflare.com/r2/api/s3/api/)). So use the `aws` fake above, with the app's R2 buckets in
+the seed and `KOVO_S3_ACCESS_KEY_ID` / `KOVO_S3_SECRET_ACCESS_KEY` under the names the app reads. Nobody has tried an R2 app in a
+lab yet; this is read from Kovo's own code and Cloudflare's documents:
+
+- **The app has a setting for the address** (such as `R2_ENDPOINT`): set it as the endpoint setting above. The fake checks a
+  signature with the region the app signed for, so `auto` can stay.
+- **The address is fixed in the code**, or built there from an account id: Kovo does not route `r2.cloudflarestorage.com`, so the
+  lab blocks those calls and lists the host in `data.blockedHosts`. Uploads, downloads and presigned URLs do not work; the rest of
+  the app can still be tested. Tell the user. The other way is a real test bucket of theirs (step 4 of the ladder), never one with real data.
+- **A Worker binding** (`env.BUCKET.put(...)`) and a public bucket address (`r2.dev` or the app's own domain) are not the S3 API:
+  the fake serves neither.
+- The fake is S3, not R2: it takes calls R2 refuses, such as object versions and the `public-read` ACL. Do not report from the lab that those
+  work on R2.
+
 ### Email through Resend
 
 For an app that sends mail with Resend (its SDK or `https://api.resend.com`), add `resend` to `--service`, add this block to
@@ -347,6 +364,48 @@ real Clerk key in `.env`: set both keys explicitly in the lab file (build args a
 
 Restarting or recreating `emulate` resets all its data and tokens: sign every user in again afterwards. Do not
 rebuild or restart it while Kovo is scanning (`docker compose up --build app` recreates it too; add `--no-deps`).
+
+## Neon (Postgres)
+
+Kovo has no Neon fake. Run a plain `postgres` container in the lab file and set the app's `DATABASE_URL` to it. How the app connects
+decides whether that is enough; look at its database client. This is read from Neon's documents, and nobody has tried it in a lab yet:
+
+- **An ordinary Postgres client** (`pg`, `postgres`, Prisma or Drizzle on one of them): works, because Neon is Postgres. Drop `sslmode=require` from
+  the URL: the plain container has no TLS.
+- **Neon's own driver** (`@neondatabase/serverless`): does not reach the container. `neon()` sends each query over HTTPS to
+  `https://<host>/sql`, and `Pool` and `Client` use a WebSocket at `<host>/v2`; Postgres answers neither. Look for a switch the
+  app already has for local development that picks an ordinary client.
+- Neon's guide for [local development](https://neon.com/guides/local-development-with-neon) puts a community proxy
+  (`local-neon-http-proxy`) before Postgres. The driver must then be told its address in code (`neonConfig.fetchEndpoint`, `wsProxy`,
+  `useSecureWebSocket`), so it helps only an app that already does that. Never patch app code for it.
+- Neon Local (`neondatabase/neon_local`) is no stand-in: it is a proxy to a branch in Neon's cloud and needs the user's API key.
+
+## Upstash (Redis)
+
+Kovo has no Upstash fake. An app that uses an ordinary Redis client (`ioredis`, `redis`) needs only a `redis` container. An app that
+uses `@upstash/redis` speaks REST, so put a REST front before Redis, as many apps do in their own development setup and as
+[Upstash's page](https://upstash.com/docs/redis/sdks/ts/developing) shows. Reuse the app's own compose services when it has them. Nobody has tried
+this in a lab yet:
+
+```yaml
+services:
+  redis:
+    image: redis:<version>
+  redis-rest:
+    image: hiett/serverless-redis-http:<version>
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: lab_fake_token
+      SRH_CONNECTION_STRING: redis://redis:6379
+    depends_on: [redis]
+  app:
+    environment:
+      UPSTASH_REDIS_REST_URL: http://redis-rest:80
+      UPSTASH_REDIS_REST_TOKEN: lab_fake_token
+```
+
+The front is a community project that aims to match Upstash; test what the app uses of it (rate limits, pipelines). It covers Redis only:
+Upstash's other services (QStash, Vector, Workflow) are other APIs, which it does not serve.
 
 ## Vendor choice: fake, test mode or off
 

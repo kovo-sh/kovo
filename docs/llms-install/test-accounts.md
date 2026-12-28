@@ -60,6 +60,28 @@ Ask the user for accounts only when the lab cannot create them (for example sign
 provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail catcher keeps
 the verification email, but nobody opens its link.
 
+### Add every account of the lab file in one command
+
+When `.kovo/lab.json` lists the accounts (`signIn.accounts`, `signIn.mail` or `supabase.accounts`, all described below), give each
+one a `persona` with what Kovo should know of it, then add them all at once. The passwords come from that file, so pass none:
+
+```json
+{ "email": "ada@app-a.test", "password": "lab-ada", "persona": { "tenant": "org-a", "privilege": "admin" } }
+```
+
+```sh
+kovo persona add --all-lab-accounts --login-url '<data.origin>/login' --json
+```
+
+`persona` takes `tenant`, `privilege`, `role` and `handle`, each optional. Without a `handle`, Kovo takes the part of the address
+before the `@`. Kovo does not guess a tenant or privilege from `roles` or `appMetadata`. `--login-url`, `--verify-path` and
+`--origin` go for every account: when one signs in on another page, add that one by itself first (its own command below).
+`data.accounts` has one row per account, with `result` `added`, `already_there` or `failed` (and the `reason`). Run the command
+again after a fix or a new account: it adds only what is missing and leaves every other account as it is. To change one, remove it
+first. Then test them all with the command in `remediation`.
+
+### Accounts by sign-in service
+
 An app that signs in with Google, Microsoft or OpenID Connect gets its accounts from `signIn.accounts` in
 `.kovo/lab.json` (see https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md). Give each
 one the `roles` and `groups` the app maps to its own roles: they arrive as claims in the ID token and userinfo. Then add
@@ -87,7 +109,7 @@ but can only sign in through Google. Set those in the app's own data instead.
 
 An app that signs in through Supabase Auth gets its accounts from `supabase.accounts` in `.kovo/lab.json` (see
 https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md). Kovo creates them when the lab boots, so add
-each one with the same email and password and the app's own sign-in page:
+each one with the same email and password and the app's own sign-in page, all at once with `--all-lab-accounts` (above) or one by one:
 
 ```sh
 printf '%s' 'lab-ada' | kovo persona add --handle ada --tenant org-a --privilege admin --kind login \
@@ -115,6 +137,12 @@ address (`ada+clerk_test@example.com`), so when Clerk asks a new device for an e
 sign-in answers with Clerk's fixed development code and no email is sent. Kovo's sign-in browser may reach the app's
 Clerk Frontend API (registered by `kovo lab boot` as the persona's sign-in provider) only to sign in; it is never
 scanned and never receives other credentials.
+
+**Admins named by user id.** Some apps list their admins by Clerk user id in a setting (for example `ADMIN_USER_IDS`), and that id
+exists only once the user is made. So, in this order: add the account, put its id (`data.clerkUserId` in the answer) in that
+setting in the lab file, then run `kovo lab boot --json` again and test the account. The id stays the same when you remove the
+account and add it again with the same email. With Supabase there is nothing to wait for: give the account a fixed `id` in
+`supabase.accounts`.
 
 When the lab runs on the user's own Clerk development keys (the ready message names the file), the account is created
 in the user's own Clerk development instance and stays there until they delete it: tell the user. Clerk sends no email
@@ -305,7 +333,10 @@ for all of them; an entry has its own `message` only when the account repeats an
 `rateLimit.waitedSec` seconds and tested it again, and the entry shows that second result. `data.check.httpStatus` is the
 status of `data.check.path`, null when the sign-in failed before Kovo opened that page (`data.check.signIn` then has the
 sign-in page and its status). `data.check.outcome` `page_missing` means the check page answered 404 or 405: the path is wrong, or
-takes another method, so keep the account and its secret and name another request.
+takes another method, so keep the account and its secret and name another request. `page_refused` means the account signed in and
+the page answered 403, likely for its role. When you named that page for this one test and the page of the account's last good test still
+answers, that good test stays and the account still counts (`data.check.stillGoodAt` is its page). When Kovo cannot tell the role from
+a dead session, the refusal is recorded, and the account does not count until a test is `ok`.
 
 ### When the API takes only POST (tRPC, GraphQL, RPC)
 

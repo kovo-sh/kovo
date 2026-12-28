@@ -302,7 +302,8 @@ export type PersonaAuthTestOutcome =
 
 /**
  * The last sign-in check of a persona (`testPersonaAuth`): only an account whose last check was `ok` counts as a
- * working test account. `accountKeys` are digests of what the check attests about WHO signed in (the credential it
+ * working test account. A page named for one check that refused only the persona's role leaves a last `ok` one in place.
+ * `accountKeys` are digests of what the check attests about WHO signed in (the credential it
  * sent, and the user id the checked path answered): two personas sharing one are the same account.
  */
 export interface PersonaSignInCheck {

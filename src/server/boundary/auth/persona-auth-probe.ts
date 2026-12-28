@@ -5,6 +5,8 @@
  * of a false-green sign-in. When nobody named a check page, a `GET` the signed-in page sent itself that passes the same
  * comparison replaces it. A check a fresh sign-in left `inconclusive` never signs in again for the same answer. Every
  * verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
+ * The one exception is a page named for one check that refuses the persona's role (`403`) while the page of its last good
+ * check still answers the same session: that good check stays.
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isLocalLabEnvEnabled, loginTargetsOf } from '../../../domain.ts'
@@ -32,6 +34,7 @@ import {
   PersonaAuthManager,
 } from './persona-auth.ts'
 import { PersonaRateLimitedError } from './persona-auth-types.ts'
+import { stillGoodAt } from './persona-role-refusal.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import { calibrationForRequest, detectSessionExpiry } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
@@ -107,6 +110,8 @@ interface PersonaAuthTestResult {
   session: Exclude<CheckedSession['kind'], 'stored'> | null
   /** How the signed-out answers compare; null when they were not asked for or could not be read. */
   signedOut: Exclude<SignedOutDifferential['kind'], 'unreadable'> | null
+  /** The page of the last good check, when it still answers a session the named page refused for its role; else null. */
+  stillGoodAt: string | null
 }
 
 /** What a check sends: the persona's stored credential, or a sign-in's session (`hint` says how Kovo got it). */
@@ -152,7 +157,7 @@ type FreshSignIn =
   | { readonly kind: 'verdict'; readonly result: PersonaAuthTestResult }
 
 /** What a check that never opened its page says of a session and the signed-out answers. */
-const NOTHING_CHECKED = { session: null, signedOut: null } as const
+const NOTHING_CHECKED = { session: null, signedOut: null, stillGoodAt: null } as const
 
 /**
  * How every request of a check is sent: as a session liveness probe whose rejection is the answer the check asked for.
@@ -207,7 +212,8 @@ export async function testPersonaAuth(
     })
   try {
     const result = await probePersonaAuth(storage, broker, input, named, check, personaAuth)
-    record(result.outcome, result.path, result.status, stillUndecided(result, check))
+    if (result.stillGoodAt === null)
+      record(result.outcome, result.path, result.status, stillUndecided(result, check))
     if (result.outcome === 'ok' && check.save !== null)
       saveCheckRequest(
         storage,
@@ -287,7 +293,20 @@ async function probePersonaAuth(
     signal: ksBound.signal,
   }
   try {
-    if (persona.authKind !== 'login') return await checkSession(scope, { kind: 'stored' })
+    const judged = async (result: PersonaAuthTestResult, session: CheckedSession) =>
+      named === undefined || result.outcome !== 'rejected' || result.status !== 403
+        ? result
+        : {
+            ...result,
+            stillGoodAt: await stillGoodAt(
+              { ...scope, allowsPost: allowsLocalLab(project) },
+              again => checkSession(again, session),
+            ),
+          }
+    if (persona.authKind !== 'login') {
+      const stored = { kind: 'stored' } as const
+      return await judged(await checkSession(scope, stored), stored)
+    }
     const held = input.fresh === true ? null : await checkHeldSession(scope)
     if (held !== null) return held
     const signIn = await signInAgain(
@@ -298,7 +317,7 @@ async function probePersonaAuth(
     const result = await checkSession(scope, signIn)
     return result.outcome === 'inconclusive' && scope.checkPage === 'default'
       ? ((await checkOnPageGet(scope, signIn, result.signedOut)) ?? result)
-      : result
+      : await judged(result, signIn)
   } finally {
     ksBound.release()
     clearTimeout(timeout)
@@ -754,5 +773,6 @@ async function checkSession(
     retryAfterSec: outcome === 'rate_limited' ? (limited?.retryAfterSec ?? null) : null,
     session: session.kind === 'stored' ? null : session.kind,
     signedOut,
+    stillGoodAt: null,
   }
 }

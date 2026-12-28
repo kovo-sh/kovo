@@ -3,6 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
+import { HANDLE_RE, PRIVILEGES } from './lab-persona-labels.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { usage } from './persona-context.mjs'
 import { checkPrintable, checkVerifyPath } from './persona-verify-request.mjs'
@@ -18,8 +19,6 @@ import { CliError } from './util.mjs'
  * @typedef {{ kind: 'secret', value: string } | { kind: 'missing', reason: string }} SecretRead
  */
 
-/** Server `personaHandle` format (src/domain/persona.ts). */
-const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const SECRET_KINDS = Object.freeze(['login', 'cookie', 'bearer', 'header'])
 const LOGIN_ADAPTERS = Object.freeze(['browser_session', 'json'])
 /**
@@ -28,7 +27,6 @@ const LOGIN_ADAPTERS = Object.freeze(['browser_session', 'json'])
  * `kovo persona --help` prints this list.
  */
 export const SIGN_IN_VIA = Object.freeze(['sso', 'form', ...MAIL_SIGN_INS])
-const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 'owner'])
 /** The server caps a persona secret at 4096 characters; the prompt buffer holds that many 4-byte characters. */
 const SECRET_PROMPT_BYTES = 4 * 4096 + 1
 const PROMPT_LABEL = Object.freeze({
@@ -152,8 +150,39 @@ function addExample(flags) {
   }
 }
 
-/** Validate the `add` flags before any server call; returns the persona kind (`storage_state` for a browser session). */
+/** The `add` flags that say something of one account, so none goes with `--all-lab-accounts`. */
+const ONE_ACCOUNT_FLAGS = Object.freeze(['handle', 'kind', 'email', 'username', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant',
+  'privilege', 'storage-state', 'secret-stdin', 'secret-prompt', 'create-in-clerk'])
+
+/** @param {string | undefined} loginUrl @param {string} example */
+function checkLoginUrl(loginUrl, example) {
+  checkPrintable('--login-url', loginUrl, example)
+  if (loginUrl !== undefined && !(URL.canParse(loginUrl) && ['http:', 'https:'].includes(new URL(loginUrl).protocol))) {
+    throw usage(`--login-url must be the sign-in page's absolute URL (got "${loginUrl}"). Pass it only when the sign-in `
+      + 'page is not at the app root: the lab origin (data.origin of kovo lab boot --json) plus its path, for example '
+      + '--login-url <origin>/account/login.', example)
+  }
+}
+
+/** @param {Record<string, any>} flags */
+function checkAllLabAccountsFlags(flags) {
+  const example = 'kovo persona add --all-lab-accounts'
+  const other = ONE_ACCOUNT_FLAGS.find(name => flags[name] !== undefined && flags[name] !== false)
+  if (other !== undefined) {
+    throw usage(`--${other} is about one account, and --all-lab-accounts adds every account .kovo/lab.json lists. It takes only --login-url, `
+      + '--verify-path and --origin, for all of them; handle, tenant, privilege and role go in the `persona` of each account in that file.', example)
+  }
+  checkVerifyPath(flags['verify-path'], example)
+  checkLoginUrl(flags['login-url'], example)
+  return /** @type {const} */ ('lab_accounts')
+}
+
+/**
+ * Validate the `add` flags before any server call; returns the persona kind (`storage_state` for a browser session,
+ * `lab_accounts` for every account of the lab file).
+ */
 export function checkAddFlags(flags) {
+  if (flags['all-lab-accounts']) return checkAllLabAccountsFlags(flags)
   const example = addExample(flags)
   if (!flags.handle || !HANDLE_RE.test(flags.handle)) {
     throw usage('--handle must be 1-48 lowercase letters, digits, "_" or "-", starting with a letter or digit.', example)
@@ -190,13 +219,7 @@ export function checkAddFlags(flags) {
     if (!flags.email && !flags.username) {
       throw usage('--kind login needs the account to sign in as: --email, or --username when the app signs in by username.', example)
     }
-    const loginUrl = flags['login-url']
-    checkPrintable('--login-url', loginUrl, example)
-    if (loginUrl !== undefined && !(URL.canParse(loginUrl) && ['http:', 'https:'].includes(new URL(loginUrl).protocol))) {
-      throw usage(`--login-url must be the sign-in page's absolute URL (got "${loginUrl}"). Pass it only when the sign-in `
-        + 'page is not at the app root: the lab origin (data.origin of kovo lab boot --json) plus its path, for example '
-        + '--login-url <origin>/account/login.', example)
-    }
+    checkLoginUrl(flags['login-url'], example)
     if (flags.adapter !== undefined && !LOGIN_ADAPTERS.includes(flags.adapter)) {
       throw usage(`--adapter must be ${LOGIN_ADAPTERS.join(' or ')}.`, example)
     }

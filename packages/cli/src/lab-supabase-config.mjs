@@ -10,6 +10,7 @@ import { join, posix } from 'node:path'
 import { readSeed } from './lab-emulate.mjs'
 import { entryOrigin } from './lab-entry.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
+import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readManifestObject } from './lab-repo-config.mjs'
 import { containment } from './path-containment.mjs'
 
@@ -321,6 +322,17 @@ function readBuckets(raw, limit) {
   return { kind: 'buckets', buckets }
 }
 
+/**
+ * The accounts `supabase.accounts` lists, whatever else of the block is wrong; none without the block.
+ * @param {any} manifest `.kovo/lab.json`
+ * @returns {{ kind: 'accounts', accounts: SupabaseAccount[] } | { kind: 'invalid', reason: string }}
+ */
+export function labSupabaseAccounts(manifest) {
+  if (manifest.supabase === undefined) return { kind: 'accounts', accounts: [] }
+  const read = readAccounts(manifest.supabase?.accounts)
+  return read.kind === 'accounts' ? read : { kind: 'invalid', reason: `.kovo/lab.json supabase${read.why}. Fix it, then retry.` }
+}
+
 /** @returns {{ kind: 'accounts', accounts: SupabaseAccount[] } | { kind: 'invalid', why: string }} */
 function readAccounts(raw) {
   const invalid = why => ({ kind: /** @type {const} */ ('invalid'), why: `.accounts${why}` })
@@ -334,8 +346,10 @@ function readAccounts(raw) {
   for (const [i, a] of raw.entries()) {
     if (!isObject(a) || !isText(a.email) || !a.email.includes('@') || !isText(a.password))
       return invalid(`[${i}] needs an \`email\` and a made-up lab \`password\``)
-    const unknown = Object.keys(a).find(k => !['email', 'password', 'id', 'appMetadata'].includes(k))
-    if (unknown !== undefined) return invalid(`[${i}] has "${unknown}"; an account takes email, password, id, appMetadata`)
+    const unknown = Object.keys(a).find(k => !['email', 'password', 'id', 'appMetadata', 'persona'].includes(k))
+    if (unknown !== undefined) return invalid(`[${i}] has "${unknown}"; an account takes email, password, id, appMetadata, persona`)
+    const labels = parsePersonaLabels(a.persona)
+    if (labels.kind === 'wrong') return invalid(`[${i}]${labels.why}`)
     const { password, id = null, appMetadata = {} } = a
     // Supabase Auth stores every address in lower case.
     const email = a.email.trim().toLowerCase()
