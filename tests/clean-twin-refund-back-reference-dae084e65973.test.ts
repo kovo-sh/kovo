@@ -41,6 +41,9 @@ test('FP: a refund id shown anywhere in the other response rejects, in either or
     { refunds: { re_1: { state: 'done' } } },
     { original: '/v1/refunds/re_1?expand=1' },
     { note: 'Duplicate of re_1.' },
+    { next: '/login?return=%2Frefunds%2Fre_1' },
+    { next: '/login?return=%25252Frefunds%25252Fre_1' },
+    { key: 'dup_re_1' },
   ]
   for (const ref of references) {
     const label = JSON.stringify(ref)
@@ -50,7 +53,16 @@ test('FP: a refund id shown anywhere in the other response rejects, in either or
     assert.equal(confirmed(dup, own), false, `reversed ${label}`)
     assert.equal(confirmed({ id: 're_1' }, { id: 're_2', ...ref }), false, `bare id ${label}`)
   }
-  for (const ref of [{ duplicate_of: 41 }, { note: 'duplicate of refund:41' }, { of: '/r/41' }])
+  const digitRefs: Json[] = [
+    { duplicate_of: 41 },
+    { note: 'duplicate of refund:41' },
+    { of: '/r/41' },
+    { duplicate_of: 'refund_41' },
+    { duplicate_of: '1001-41' },
+    { duplicate_of: '1001:41' },
+    { related: '41,42' },
+  ]
+  for (const ref of digitRefs)
     assert.equal(
       confirmed({ refund_id: 41 }, { refund_id: 42, ...ref }),
       false,

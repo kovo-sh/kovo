@@ -11,6 +11,7 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { decodeComponentOrNull } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 
 /** One 2xx refund response; `amount` is `undefined` when it binds no refund to the readback order. */
@@ -76,31 +77,39 @@ interface Minted {
   readonly own: ReadonlySet<string>
   /** `own` plus every other id in the response (a payment, a credit, an envelope). */
   readonly all: ReadonlySet<string>
-  /** Every member name and scalar of the response, case-folded. */
+  /** Every member name and scalar of the response, case-folded, in each percent-decoded reading. */
   readonly shown: ReadonlySet<string>
 }
 
-// @syntactic-regex: lexer UAX #31 identifier character — the edges of a whole word
-const WORD = /[\p{L}\p{N}_]/u
+// @syntactic-regex: lexer UAX #44 letters and numbers — the edges of a word (`_` joins words, as in `dup_re_1`)
+const WORD = /[\p{L}\p{N}]/u
 // @syntactic-regex: lexer RFC 8259 §6 digits — an id that is only a number
 const DIGITS = /^\d+$/
-// @syntactic-regex: lexer RFC 3339 §5.6 separators — a digit joined on the left (`10:41`, `2026-01`, `0.41`)
-const JOINED_LEFT = /\d[-:.,+]$/
-// @syntactic-regex: lexer RFC 3339 §5.6 separators — a digit joined on the right
-const JOINED_RIGHT = /^[-:.,+]\d/
+const CLOCK_OR_DECIMAL =
+  // @syntactic-regex: rfc RFC 3339 §5.6 full-date, partial-time and offset, or an RFC 8259 §6 decimal fraction
+  /(?<!\d)(?:\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?|\d+\.\d+)(?!\d)/g
+// @syntactic-regex: rfc RFC 3986 §2.1 a run of percent-encoded octets
+const PERCENT_RUN = /(?:%[0-9a-f]{2})+/g
+
+// @syntactic-regex: rfc RFC 3986 §2.4 a percent sign encoded again, at any depth (`%25252F`)
+const NESTED_PERCENT = /%(?:25)+/g
+
+/** `text` case-folded as shown, percent-decoded once, and with every nested encoding undone (`%252Frefunds%252Fre_1`). */
+function readingsOf(text: string): readonly string[] {
+  const low = text.toLowerCase(),
+    decode = (t: string): string =>
+      t.replace(PERCENT_RUN, run => decodeComponentOrNull(run) ?? run).toLowerCase()
+  return [low, decode(low), decode(low.replace(NESTED_PERCENT, '%'))]
+}
+
 /**
- * `text` holds `id` as a whole word: the value itself, a path segment, a word of a sentence. A digit id inside a longer
- * number, date or time (`41` in `10:41:00`) is no such word.
+ * `text` holds `id` as a whole word: the value itself, a path segment, a word of a sentence, a part of a joined
+ * reference (`refund_41`, `1001-41`, `41,42`). A digit id inside a date, a time or a decimal is no such word.
  */
 function namesId(text: string, id: string): boolean {
-  const digits = DIGITS.test(id)
-  for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
-    const before = text.slice(Math.max(0, at - 2), at),
-      after = text.slice(at + id.length, at + id.length + 2)
-    if (WORD.test(before.slice(-1)) || WORD.test(after.slice(0, 1))) continue
-    if (digits && (JOINED_LEFT.test(before) || JOINED_RIGHT.test(after))) continue
-    return true
-  }
+  const hay = DIGITS.test(id) ? text.replace(CLOCK_OR_DECIMAL, ' ') : text
+  for (let at = hay.indexOf(id); at >= 0; at = hay.indexOf(id, at + 1))
+    if (!WORD.test(hay[at - 1] ?? '') && !WORD.test(hay[at + id.length] ?? '')) return true
   return false
 }
 
@@ -118,6 +127,9 @@ function mintedIds(r: RefundResponse, known: ReadonlySet<string>, keys: RefundKe
     own = new Set<string>(),
     all = new Set<string>(),
     shown = new Set<string>()
+  const show = (text: string): void => {
+    for (const reading of readingsOf(text)) shown.add(reading)
+  }
   let named = false,
     explicitlyNamed = false,
     refused = false
@@ -140,9 +152,9 @@ function mintedIds(r: RefundResponse, known: ReadonlySet<string>, keys: RefundKe
   }
   const walk = walkJsonBounded(
     r.response,
-    leafVisitor(v => void shown.add(String(v).toLowerCase()), {
+    leafVisitor(v => show(String(v)), {
       onEntry: k => {
-        shown.add(k.toLowerCase())
+        show(k)
         return 'descend'
       },
       onObjectEnd: o => {
