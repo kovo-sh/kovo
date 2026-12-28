@@ -113,7 +113,8 @@ function computer(t, { systemd = true } = {}) {
       assert.ok(!stderr.includes('unexpected'), stderr)
     }
   }
-  const stopsAtShutdown = unit => unit === null || !values(unit, 'DefaultDependencies').includes('no')
+  const stopsAtShutdown = unit =>
+    unit === null || !values(unit, 'DefaultDependencies').includes('no')
 
   return {
     ...{ ctx, p, home, calls, containers, save, unitText, runs },
@@ -124,7 +125,8 @@ function computer(t, { systemd = true } = {}) {
       const slice = /"--cgroup-parent" "([^"]+)"/.exec(service)?.[1] ?? 'user.slice'
       // The stop of a slice stops its scopes, and nothing orders that after the stop of the service.
       if (stopsAtShutdown(unitText(slice)) || slice.includes('-')) {
-        for (const c of containers()) if (c.running) log(`all processes of ${c.project} end at once`)
+        for (const c of containers())
+          if (c.running) log(`all processes of ${c.project} end at once`)
         save(containers().map(c => ({ ...c, running: false })))
       }
       runs('ExecStop')
@@ -178,7 +180,11 @@ test('after the restart Docker has the same containers running as without the or
     container('kovo', 'kovo', 'unless-stopped'),
   ])
   pc.shutdown()
-  assert.deepEqual(pc.boot(), ['web', 'db', 'kovo'], 'the lab the user stopped before stays stopped')
+  assert.deepEqual(
+    pc.boot(),
+    ['web', 'db', 'kovo'],
+    'the lab the user stopped before stays stopped',
+  )
   assert.ok(!existsSync(pc.p.labsToStart), 'it is done once')
 
   // Nothing of the last shutdown is started when the lab was stopped since.
