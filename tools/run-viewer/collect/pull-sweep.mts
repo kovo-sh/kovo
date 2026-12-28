@@ -55,6 +55,7 @@ const USAGE = `Usage: node tools/run-viewer/collect/pull-sweep.mts --roots <dir1
   [--workers <w1,w2,...>]   default: ${DEFAULT_WORKERS}
   [--staging <dir>]         on each worker; default: ${DEFAULT_STAGING}
   [--remote-repo <path>]    the checkout on each worker; default: ${DEFAULT_REMOTE_REPO}
+  [--worker-repo <host>=<path>]  the checkout on that one worker instead; repeatable, the last one for a host counts
   [--dest <dir>]            on this machine; default: ${DEFAULT_DEST}
   [--min-free-gb <n>]       stop at this much free disk space, in GiB; default: ${DEFAULT_MIN_FREE_GB}
   [--warn-free-gb <n>]      send one message when less than this is free, in GiB; default: 0, which is never
@@ -62,7 +63,8 @@ const USAGE = `Usage: node tools/run-viewer/collect/pull-sweep.mts --roots <dir1
   [--warn-state-file <path>] remembers that it was sent; default: <dest>/free-space-warning.json
   [--json]
   Environment: KOVO_RUN_VIEWER_SWEEP_ROOTS, KOVO_RUN_VIEWER_WORKERS, KOVO_RUN_VIEWER_STAGING,
-  KOVO_RUN_VIEWER_REMOTE_REPO, KOVO_RUN_VIEWER_DEST, KOVO_RUN_VIEWER_MIN_FREE_GB`
+  KOVO_RUN_VIEWER_REMOTE_REPO, KOVO_RUN_VIEWER_WORKER_REPOS (<host>=<path>,...), KOVO_RUN_VIEWER_DEST,
+  KOVO_RUN_VIEWER_MIN_FREE_GB`
 
 /** The inboxes {@link receiveDeliveries} reads. */
 const INBOX = '.incoming'
@@ -113,6 +115,8 @@ export interface PullRequest {
   /** On the workers; see {@link isRemotePath}. */
   readonly staging: string
   readonly remoteRepo: string
+  /** By worker, for those whose checkout is not at `remoteRepo`. */
+  readonly remoteRepos?: Readonly<Record<string, string>>
   readonly dest: string
   readonly minFreeGb: number
 }
@@ -218,7 +222,8 @@ class WorkerSession {
   }
 
   private sweepThere(): void {
-    const { roots, staging, remoteRepo, minFreeGb } = this.request
+    const { roots, staging, minFreeGb } = this.request
+    const remoteRepo = this.request.remoteRepos?.[this.worker] ?? this.request.remoteRepo
     const command =
       `node ${remoteRepo}/tools/run-viewer/collect/sweep.mts --roots ${quoted(roots)} ` +
       `--dest ${staging} --from ${this.worker} --min-free-gb ${minFreeGb} --json`
@@ -424,6 +429,7 @@ function readArgs() {
       options: {
         ...{ workers: string, roots: string, staging: string, dest: string },
         ...{ 'min-free-gb': string, 'remote-repo': string },
+        'worker-repo': { type: 'string', multiple: true },
         ...{ 'warn-free-gb': string, 'warn-notify-url': string, 'warn-state-file': string },
         json: { type: 'boolean', default: false },
       },
@@ -431,6 +437,19 @@ function readArgs() {
   } catch (error) {
     return usageError(messageOf(error))
   }
+}
+
+/** Reads `<host>=<path>` entries. */
+function readWorkerRepos(entries: readonly string[]): Readonly<Record<string, string>> {
+  // Without a prototype, a worker named like one of its members has no entry either.
+  const repos: Record<string, string> = Object.create(null)
+  for (const entry of entries) {
+    const [, host = '', path = ''] = /^([^=]*)=(.*)$/s.exec(entry) ?? []
+    if (!isMachineName(host) || !isRemotePath(path))
+      usageError(`--worker-repo must be <machine name>=<plain path>, not ${JSON.stringify(entry)}.`)
+    repos[host] = path
+  }
+  return repos
 }
 
 function readRequest(args: ReturnType<typeof readArgs>): PullRequest {
@@ -445,12 +464,15 @@ function readRequest(args: ReturnType<typeof readArgs>): PullRequest {
   if (!isRemotePath(staging)) usageError('--staging must be a plain path.')
   const remoteRepo = setting(args['remote-repo'], 'KOVO_RUN_VIEWER_REMOTE_REPO') ?? DEFAULT_REMOTE_REPO
   if (!isRemotePath(remoteRepo)) usageError('--remote-repo must be a plain path.')
+  const remoteRepos = readWorkerRepos(
+    args['worker-repo'] ?? list(setting(undefined, 'KOVO_RUN_VIEWER_WORKER_REPOS') ?? ''),
+  )
   const minFreeGb = parseMinFreeGb(
     setting(args['min-free-gb'], 'KOVO_RUN_VIEWER_MIN_FREE_GB') ?? DEFAULT_MIN_FREE_GB,
   )
   if (minFreeGb === null) usageError('--min-free-gb must be a number of GiB, zero or more.')
   const dest = realTarget(folder(setting(args.dest, 'KOVO_RUN_VIEWER_DEST') ?? DEFAULT_DEST))
-  return { workers, roots, staging, remoteRepo, dest, minFreeGb }
+  return { workers, roots, staging, remoteRepo, remoteRepos, dest, minFreeGb }
 }
 
 /** Null when no warning is asked for. */

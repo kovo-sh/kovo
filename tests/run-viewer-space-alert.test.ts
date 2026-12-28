@@ -239,6 +239,33 @@ test('pull-sweep.mts itself warns once, and an unreachable room does not fail it
     assert.equal((await pull(...wrong)).status, 2, wrong.join(' '))
 })
 
+/** Refused by the installer and by pull-sweep.mts alike. */
+const BAD_WORKER_REPOS = [
+  ...['', 'worker-1', 'worker-1=', '=~/x', '-x=~/x', 'a b=~/x', 'a,b=~/x', 'worker-1=~'],
+  ...['worker-1=~/a/../b', 'worker-1=$(id)', 'worker-1=a b', 'worker-1=~/%h', 'worker-1=~/x" "'],
+  ...['worker-1=~/x=y', 'worker-1=~/x\n'],
+]
+
+test('pull-sweep.mts refuses a malformed --worker-repo, also from the environment', t => {
+  const home = tempDir(t)
+  const pull = (args: string[], repos?: string) =>
+    spawnSync(
+      process.execPath,
+      [join(VIEWER, 'collect/pull-sweep.mts'), '--roots', '~/nightly', ...args],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home, KOVO_RUN_VIEWER_WORKER_REPOS: repos },
+      },
+    )
+  const results = BAD_WORKER_REPOS.map(repo => pull([`--worker-repo=${repo}`]))
+  results.push(pull([], 'worker-1=~/fine,worker-2'))
+  for (const { status, stderr } of results) {
+    assert.equal(status, 2, stderr)
+    assert.match(stderr, /^--worker-repo must be <machine name>=<plain path>, not "/)
+  }
+  assert.deepEqual(readdirSync(home), [])
+})
+
 test('the installer passes both options to the fetch job, or neither', t => {
   const home = tempDir(t)
   const install = (...args: string[]) => {
@@ -264,7 +291,17 @@ test('the installer passes both options to the fetch job, or neither', t => {
   )
   assert.equal(lastLine('--warn-free-gb', '0'), usual)
   assert.equal(lastLine('--warn-notify-url', ''), usual)
+  const repos = ['kovo-worker-0=~/guardian', 'kovo-worker-1=~/guardian-lab/repo']
+  const repoFlags = repos.flatMap(repo => ['--worker-repo', repo])
+  const rendered = repos.map(repo => ` --worker-repo "${repo}"`).join('')
+  assert.equal(lastLine(...repoFlags, '--warn-free-gb', '0'), usual + rendered)
+  assert.equal(
+    lastLine(...repoFlags),
+    `${usual}${rendered} --warn-free-gb "250" --warn-notify-url "${ROOM_URL}"`,
+  )
   for (const wrong of [
+    ...BAD_WORKER_REPOS.map(repo => ['--worker-repo', repo]),
+    ['--worker-repo'],
     ['--warn-free-gb', '-1'],
     ['--warn-free-gb', ''],
     ['--warn-notify-url'],
