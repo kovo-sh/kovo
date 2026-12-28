@@ -40,7 +40,7 @@ interface BatchRound {
   readonly foreign: string
 }
 /** The round of a composite `batch_partial_authz` corpus case; `null` for any other subject. */
-function batchRound(s: FuzzSubject): BatchRound | null {
+export function batchRound(s: FuzzSubject): BatchRound | null {
   if (s.kind !== 'oracle_input' || s.oracle !== 'composite_receipt' || !isRec(s.input)) return null
   const { input } = s
   const v8 = isRec(input.composite) ? input.composite.v8OracleInput : null
@@ -56,7 +56,7 @@ function batchRound(s: FuzzSubject): BatchRound | null {
 }
 
 /** The headers of `x` without those in `over` (names compared case-insensitively), then `over`. */
-const withHeaders = (x: Rec, over: Readonly<Record<string, string>>): Rec => ({
+export const withHeaders = (x: Rec, over: Readonly<Record<string, string>>): Rec => ({
   ...Object.fromEntries(
     Object.entries(isRec(x.requestHeaders) ? x.requestHeaders : {}).filter(
       ([k]) => !Object.hasOwn(over, k.toLowerCase()),

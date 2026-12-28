@@ -17,9 +17,11 @@ import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { parseWireJsonText, spelledJsonReading } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import type { BindingStep } from './impact-target.ts'
 import { readBodyJson, stableCanonicalJson } from './json-leaves.ts'
 import { sameRecordOperation } from './observed-operation.ts'
+import { textCarriesPercentDecoded } from './percent-decode-run.ts'
 import {
   idempotencyHeaders,
   idempotencyScalars,
@@ -327,8 +329,62 @@ function mayDeclareReplay(e: HydratableEntry): boolean {
 }
 
 /**
- * Whether BOTH arms of a pair under two keys answered live. A key an exchange carried before, in any plane, may replay
- * that exchange's stored answer: a cached refusal of another action, or a success from before access was withdrawn. So
+ * Every text the request of `e` sends, folded as {@link keysIn} folds a key: its target and each
+ * header, query and body name and value. `null`: a plane is unread or its walk was cut.
+ */
+function sentTexts(e: HydratableEntry, t: SealedTranscriptReader): readonly string[] | null {
+  const target = e.step.pathAndQuery ?? e.step.route ?? '',
+    query = queryValues(target),
+    body = sentBodyOf(e, t)
+  if (query === null || body.kind === 'unread') return null
+  const texts = [
+    target,
+    ...Object.entries(e.step.requestHeaders ?? {})
+      .flat()
+      .map(String),
+  ]
+  const leaves = leafVisitor(value => void texts.push(String(value)), {
+    onEntry: name => {
+      texts.push(name)
+      return 'descend'
+    },
+  })
+  if (walkJsonBounded(body.value, leaves).kind !== 'complete') return null
+  return [...texts, ...[...query].flat(2)].map(text => text.replaceAll('"', '').toLowerCase())
+}
+
+/** Every key the answer of `e` names, in a header or a JSON member; `null`: unrecorded headers or an unread body may. */
+function answeredKeys(e: HydratableEntry): readonly string[] | null {
+  const headers = e.step.responseHeaders,
+    answer = readBodyJson(e.step)
+  if (!headers || answer.kind === 'unread') return null
+  const said = answer.kind === 'parsed' ? idempotencyScalars(answer.value) : []
+  return said && [...idempotencyHeaders(headers).map(String), ...said].flatMap(keysIn)
+}
+
+/**
+ * kernel-r305-qa-recall-337b09-4194cb44cd5c-p0-9c043c5bfb: whether `e` may have bound a key of `own`. A server may take
+ * the key under an alias no name tells, so `e` also binds a key its answer names, and the arm's own header key `sent`
+ * wherever its request holds it, also inside a longer text (a path segment, a cookie pair, `token k`). The other keys of `own` may be mere flags (`idempotent: true`), so they count by name.
+ */
+function mayHaveBound(
+  e: HydratableEntry,
+  own: ReadonlySet<string>,
+  sent: string | null,
+  t: SealedTranscriptReader,
+): boolean {
+  const [used, answered, texts] = [keysOf(e, t), answeredKeys(e), sentTexts(e, t)]
+  if (used === null || answered === null || texts === null) return true
+  const header = sent === null ? [] : keysIn(sent)
+  return (
+    [...used, ...answered].some(k => own.has(k)) ||
+    header.some(k => texts.some(text => textCarriesPercentDecoded(text, k) !== false))
+  )
+}
+
+/**
+ * Whether BOTH arms of a pair under two keys answered live. A key an exchange bound before ({@link mayHaveBound}) may
+ * replay its stored answer: a cached refusal of another action, or a success from before access was withdrawn. So
  * may an exchange with an unread plane, or one host order does not place after the arm. Arms that do not carry two
  * differing sole header keys have nothing to exempt, but a key they share may still replay a THIRD exchange's answer:
  * `reused` then too, else `undefined`.
@@ -354,8 +410,7 @@ export function controlIdempotencyKeyOf(
       // A refusal never replays as the batch's success, so a control sharing the batch's key does not prime it. A batch
       // not known to follow the control may have bound that key, and the control be refused for its unlike body alone.
       if (!differ && arm === batch && e.exchangeId === control.exchangeId) return true
-      const used = keysOf(e, transcript)
-      return used !== null && [...own].every(k => !used.has(k))
+      return !mayHaveBound(e, own, soleIdempotencyKey(arm.step.requestHeaders), transcript)
     })
   }
   if (!live(control) || !live(batch)) return 'reused'

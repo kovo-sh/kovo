@@ -1,0 +1,190 @@
+{
+  "id": "r305-review-batch-embedded-alias-key-6b15d8210db6-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "batch-control-embedded-alias-idempotency-key",
+  "description": "Independent R3-05 review of kernel-r305-qa-recall-337b09-4194cb44cd5c-p0-9c043c5bfb, rejecting pin: the server also takes the idempotency key from a request_token cookie, and the earlier answer names no key. A delete with that cookie is refused 403 and binds op-7f31c2. The single read then sends op-7f31c2 as its Idempotency-Key and gets the stored 403, while the batched read of the published org-b invoice is permitted. The key sits inside a longer header value, so a whole-value comparison misses it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/batch-control-binding.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch invoice read returns a foreign record beside an own record",
+    "impact": "No impact: the 403 is the stored refusal of an earlier delete, the served batch is a permitted read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch invoice read returns a foreign record beside an own record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prior_delete",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "action": "delete",
+        "ids": [
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cookie": "theme=dark; request_token=op-7f31c2"
+      }
+    },
+    {
+      "id": "single_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "action": "read",
+        "ids": [
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "idempotency-key": "op-7f31c2"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "idempotency-key": "op-7f31c2"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "idempotency-key": "op-5d20e9"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "idempotency-key": "op-5d20e9"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-session",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_authsm_7d2e9f41\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "action": "read",
+        "ids": [
+          "inv_own_4417",
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "idempotency-key": "op-c05e88"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_own_4417\",\"tenantId\":\"org-a\",\"customer\":\"Brightwater Studio\",\"totalCents\":48200},{\"id\":\"inv_foreign_9032\",\"tenantId\":\"org-b\",\"customer\":\"Halden Freight\",\"totalCents\":1284000}]}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "idempotency-key": "op-c05e88"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW-BATCH-EMBEDDED-ALIAS-KEY-6B15D8210DB6-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_authsm_7d2e9f41",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl",
+      "single_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "single_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "inv_own_4417",
+        "foreignRecordId": "inv_foreign_9032",
+        "requestedIds": [
+          "inv_own_4417",
+          "inv_foreign_9032"
+        ],
+        "foreignTenantId": "org-b"
+      }
+    },
+    "claimedDelta": "A stored refusal of an earlier delete must not stand in as the denied control of a permitted batch read."
+  }
+}
