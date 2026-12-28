@@ -183,8 +183,8 @@ path, query and body select):
   ...adjudicationFactsGuideOf('access_control'),
   everyReview(`\
 FACTS. These never pair with EXPLICIT_RESTRICTION_VIOLATED: checked_and_held, public_lookup_or_form_defaults, every
-executedBranchPolicy but restricted_or_bypassed, every restrictionBasis but same_entity_read_restricted and, for a write,
-same_entity_same_operation_restricted, and every requirementBasis but executable_production_code.
+executedBranchPolicy other than restricted_or_bypassed, every restrictionBasis other than same_entity_read_restricted and, for a write,
+same_entity_same_operation_restricted, and every requirementBasis other than executable_production_code.
 Form values filled in from a scoped record of another user or department are that record's data, never
 public_lookup_or_form_defaults. If your steelmanDefense concedes the executed branch is a deliberate open or read-only
 override of the restriction, the label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.

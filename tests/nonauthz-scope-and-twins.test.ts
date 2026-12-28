@@ -197,7 +197,7 @@ describe('scope-native reviewer contract', () => {
     const { system, tool, span, spanSource, spanClaim } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, tool, span, spanSource, spanClaim].map(sha), [
-      '02828c54f062829967548f986811a93e4c05fea4bec2c380737f470c54d46b25',
+      'a73ce4e0bcb25dabe34205308c7b96cea6c62a2bc7861cf21d8907efea08c358',
       'e92c132295cc02415293eb42c33e09914a65e67cba09e1181044f5f43074d0ef',
       'a7703a9cf80dede41a09705f589b35e14817514e7f7cf5c8cdc6ac4a2ec966b4',
       '8eadbfaa22abc4b23c3bc3f12377ee37205814f3445a6303a7f70fa8ef22fb71',
