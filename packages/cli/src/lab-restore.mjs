@@ -43,6 +43,7 @@ import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots
 import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
+import { mayStartLab } from './lab-shared-names.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
@@ -54,11 +55,12 @@ import { normalizeRemediation } from './setup-recovery.mjs'
  * @typedef {{ kind: 'live' } | { kind: 'unrecorded' } | { kind: 'down', reason: string }} LabLiveness
  *   `unrecorded`: no lab record for this repo (nothing Kovo could restore): the lab is not known to run, so callers
  *   must never read it as live (setup boots it again, status reports it down)
- * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} Clock
  * @typedef {(port: number) => Promise<boolean>} HostPortOpen true when host 127.0.0.1:`port` accepts a connection
  * @typedef {{ repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, engine: LabEngine, home: string,
- *   onProgress: (progress: LabProgress) => void }} LabRestoreInput `labSource` puts the repo where the engine reads it, as for
- *   a boot: called only when the engine's copy is older than a write to `.kovo/` (`lab-files.mjs`)
+ *   rpc: import('./lab-engine.mjs').LabRpc, onProgress: (progress: LabProgress) => void }} LabRestoreInput `labSource` puts the
+ *   repo where the engine reads it, as for a boot: called only when the engine's copy is older than a write to `.kovo/`
+ *   (`lab-files.mjs`)
  */
 
 /** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled or learned. */
@@ -254,6 +256,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     const down = await lab(['-f', '-', 'down', '--remove-orphans'], stdin)
     return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
   }
+  const beside = () => mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: record.projectId, model })
+  const alone = await beside()
+  if (alone.kind === 'refused') return { ...fail('start', 'kovo', [], alone.reason), fixes: alone.fixes }
   const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
   // Never leave a restarted lab running with a way around the gate.
   if (closed.kind === 'open') return fail('start', 'kovo', [], closed.reason + (await stop()))
@@ -272,6 +277,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     return { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
   }
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
+  // Another lab may have started meanwhile: `kovo up` brings all of them back at once.
+  const still = await beside()
+  if (still.kind === 'refused') return { ...fail('start', 'kovo', [], still.reason + (await stop())), fixes: still.fixes }
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'failed') return fail('register', 'kovo', [], kovo.reason)
   // A move took Kovo off every network it was on, those of the lab's fakes too.

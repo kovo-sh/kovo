@@ -43,6 +43,13 @@ in the same pass as the other variables (and in `build.args` when the build read
 changing its port changes it, and another clone has its own, so whoever boots that one sets it again. Put it directly in
 the lab file, not in `.kovo/.env`: Kovo hides every value of that file in what it reports.
 
+**The address of a second container that the browser calls** (an API or a sign-in service, such as `NEXT_PUBLIC_API_URL`) follows the
+same rule: the start of `data.origin`, with that container's service name (in lower case, `-` for any other character) and
+port. When the app is `http://shop-0123abcd-web:3000`, service `api` on port 4000 is `http://shop-0123abcd-api:4000`. Every service has that name in
+the browser and inside the lab, and no other lab has it. The plain name (`http://api:4000`) is for calls between containers
+only: another lab can have an `api` too, so Kovo does not test the app at it. See "A second address of the app" in the
+external-services page.
+
 ## When the app has no Dockerfile
 
 Write one in `.kovo/`, not in the app's own folders, and build the whole app folder with it:

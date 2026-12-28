@@ -47,8 +47,8 @@ export function readLabRecord(home, project) {
   return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts }
 }
 
-/** @param {string} home @returns {{ project: string, record: LabRecord }[]} */
-function labRecords(home) {
+/** The labs with a record, by compose project. @param {string} home @returns {{ project: string, record: LabRecord }[]} */
+export function labRecords(home) {
   if (!existsSync(labsDir(home))) return []
   return readdirSync(labsDir(home))
     .filter(name => name.endsWith('.json'))

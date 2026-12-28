@@ -69,6 +69,22 @@ export function aliasesOverride(targets) {
   return JSON.stringify({ services })
 }
 
+/**
+ * Give every service on a lab network its lab-unique alias there too: a second address of the app (`lab-address.mjs`) has to lead
+ * to this lab's container, and any other lab may have a service of the same name.
+ * @param {string} aliases {@link aliasesOverride} JSON @param {any} model @param {(service: string) => string} aliasOf
+ */
+export function withLabNames(aliases, model, aliasOf) {
+  const parsed = JSON.parse(aliases)
+  for (const [name, service] of Object.entries(model.services)) {
+    const keys = Object.keys(service?.networks ?? {})
+    if (keys.length === 0) continue
+    const own = (parsed.services[name] ??= {})
+    own.networks = { ...own.networks, ...Object.fromEntries(keys.map(key => [key, { aliases: [aliasOf(name)] }])) }
+  }
+  return JSON.stringify(parsed)
+}
+
 const shown = t => `${t.service}:${t.port}`
 
 /**

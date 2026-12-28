@@ -1,5 +1,5 @@
-// Kovo on the Windows desktop: the logon task that resumes setup, the notifications, opening the dashboard, and what is (or must
-// not be) in the Start menu and Windows Terminal.
+// Kovo on the Windows desktop: the logon task that resumes setup, the notifications, and what is (or must not be) in
+// the Start menu and Windows Terminal.
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { windowsExe } from '../windows-exe.mjs'
@@ -102,15 +102,6 @@ export async function registerResumeTask(ctx) {
 export async function unregisterResumeTask(ctx) {
   const r = await run(ctx, 'schtasks', ['/delete', '/tn', RESUME_TASK, '/f'])
   return r.code === 0 ? { kind: 'removed' } : { kind: 'absent' }
-}
-
-/** The variable that hands {@link openDashboard}'s link to PowerShell. */
-export const OPEN_URL_ENV = 'KOVO_OPEN_URL'
-
-/** Open the dashboard in the default browser. The URL may carry a sign-in token, so it goes via env, not argv. */
-export async function openDashboard(ctx, url) {
-  const r = await run(ctx, 'powershell', [...PS, '-Command', `Start-Process $env:${OPEN_URL_ENV}`], { env: { [OPEN_URL_ENV]: url } })
-  return r.code === 0 ? { kind: 'opened' } : { kind: 'fallback', message: `Open this URL in your browser: ${url}` }
 }
 
 /**

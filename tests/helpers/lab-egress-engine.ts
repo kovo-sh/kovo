@@ -4,7 +4,8 @@
  * `docker run` / `logs` / `inspect` / `rm`, the buildx builder, the lab network seal check, the runtime gate's
  * `compose logs`; `lab-base-images.mjs`: `docker pull` and `docker save -o`, which writes an OCI layout tar), and the
  * ones that place the lab's own fakes in Kovo's data volume (`lab-ext-state.mjs`), and the liveness question a failed
- * boot asks (`lab-boot-diagnostics.mjs`), and hands every other call to the wrapped fake. No Docker, no network.
+ * boot asks (`lab-boot-diagnostics.mjs`), and which other labs run (`lab-shared-names.mjs`), and hands every other call to
+ * the wrapped fake. No Docker, no network.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -102,6 +103,8 @@ export interface EgressFakeOptions {
   baseImage?: (ref: string) => Res
   /** The answer to `docker pull <ref>` (default: pulled). */
   pull?: (ref: string) => Res
+  /** The answer to the listing of every running lab's containers (default: no lab runs). */
+  labContainers?: () => Res
   /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
   buildkitdConfigs?: { path: string; text: string; mode: number }[]
 }
@@ -228,6 +231,8 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(ok(`${BUILD_GATE_ID}\n`))
       if (cmd === `logs ${BUILD_GATE_ID}`) return mine(ok(listening + (options.buildLog ?? '')))
       if (cmd === `inspect --format {{.State.Running}} ${BUILD_GATE_ID}`) return mine(ok('true\n'))
+      if (cmd.startsWith('ps --filter label=com.docker.compose.project --format {{.ID}} '))
+        return options.labContainers?.() ?? ok()
       const check = hostWallAnswer(args, options)
       if (check !== null) return mine(check)
       return engine.docker(args, opts)

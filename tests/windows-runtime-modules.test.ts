@@ -63,7 +63,6 @@ interface DesktopModule {
   hiddenMarker(ctx: Ctx): string
   hideDistro(ctx: Ctx): Promise<void>
   notify(ctx: Ctx, title: string, body: string, url?: string): Promise<Outcome>
-  openDashboard(ctx: Ctx, url: string): Promise<Outcome>
   registerResumeTask(ctx: Ctx): Promise<boolean>
   removeStartMenu(ctx: Ctx): Promise<string[]>
   resumeLauncher(): { exe: string; args: string }
@@ -140,10 +139,7 @@ test('the entry module re-exports the moved members, and no part imports it back
   const homes: [object, string[]][] = [
     [host, ['DISTRO', 'RESUME_COMMAND', 'wslFailure']],
     [engine, ['distroStopped', 'toWslPath', 'wslComposeArgv']],
-    [
-      desktop,
-      ['APP_ID', 'notify', 'OPEN_URL_ENV', 'openDashboard', 'registerResumeTask', 'RESUME_TASK'],
-    ],
+    [desktop, ['APP_ID', 'notify', 'registerResumeTask', 'RESUME_TASK']],
     [desktop, ['resumeLauncher', 'unregisterResumeTask']],
     [features, ['restartNow', 'UAC_WAITING', 'WINDOWS_BUSY']],
     [distro, ['importRepo']],
@@ -210,17 +206,11 @@ test('engine: a distro has stopped when it is not listed or its lock file is gon
   assert.equal(await stopped(fail(5), ok()), false, 'not known to have stopped')
 })
 
-test('desktop: the launcher names the packaged script and CLI, and the link never goes in argv', async t => {
+test('desktop: the launcher names the packaged script and CLI, and a toast that fails is text', async t => {
   const { exe, args } = desktop.resumeLauncher()
   assert.match(exe, /powershell\.exe$/)
   assert.ok(args.includes(`-File "${join(CLI, 'assets', 'windows', 'resume.ps1')}"`), args)
   assert.ok(args.endsWith(`-Cli "${join(CLI, 'bin', 'kovo.mjs')}"`), args)
-
-  const url = 'http://127.0.0.1:1/?token=secret'
-  const opened = context(t)
-  assert.deepEqual(await desktop.openDashboard(opened.ctx, url), { kind: 'opened' })
-  assert.ok(!opened.calls[0].args.join(' ').includes('secret'))
-  assert.deepEqual(opened.calls[0].opts?.env, { KOVO_OPEN_URL: url })
 
   const quiet = context(t, () => fail(1))
   assert.deepEqual(await desktop.notify(quiet.ctx, 'Kovo', 'is ready', undefined), {

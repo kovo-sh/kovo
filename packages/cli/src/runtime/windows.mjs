@@ -17,7 +17,7 @@ import {
 } from './windows-host.mjs'
 
 export {
-  APP_ID, notify, OPEN_URL_ENV, openDashboard, registerResumeTask, RESUME_TASK, resumeLauncher, unregisterResumeTask,
+  APP_ID, notify, registerResumeTask, RESUME_TASK, resumeLauncher, unregisterResumeTask,
 } from './windows-desktop.mjs'
 export { importRepo } from './windows-distro.mjs'
 export { distroStopped, toWslPath, wslComposeArgv } from './windows-engine.mjs'
