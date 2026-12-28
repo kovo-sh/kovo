@@ -21,7 +21,7 @@ import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/l
 import { labBootConsent } from '../packages/cli/src/lab-boot-consent.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { chooseVendor } from '../packages/cli/src/lab-vendors.mjs'
-import { labBootFixes } from '../packages/cli/src/setup-jobs.mjs'
+import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import { initialSetupState } from '../packages/cli/src/setup-state.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 

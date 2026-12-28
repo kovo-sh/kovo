@@ -18,7 +18,7 @@ import { loadSetupState } from './setup-state.mjs'
  */
 
 const JOB_PREFIX = 'lab-'
-/** The background job that boots or restores this lab (`labJobName` in `setup-jobs.mjs`). @param {string} project */
+/** The background job that boots or restores this lab (`labJobName` in `setup-job-poll.mjs`). @param {string} project */
 const jobOf = project => `${JOB_PREFIX}${project.slice(LAB_PROJECT_PREFIX.length)}`
 
 /**

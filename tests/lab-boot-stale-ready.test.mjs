@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 
 const readyLab = origin => ({

@@ -10,7 +10,7 @@ import test from 'node:test'
 
 import { publishJob, JOB_SCHEMA } from '../packages/cli/src/background-job.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { runStackDocker } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 

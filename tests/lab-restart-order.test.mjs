@@ -11,7 +11,7 @@ import { LAB_UP_ARGS } from '../packages/cli/src/lab-engine.mjs'
 import { handedOnWaits, ONE_SHOT_LABEL } from '../packages/cli/src/lab-oneshot.mjs'
 import { diagnoseSupabaseStart, withLabSupabase } from '../packages/cli/src/lab-supabase.mjs'
 import { bringLabUp } from '../packages/cli/src/lab-up-failure.mjs'
-import { labBootFixes } from '../packages/cli/src/setup-jobs.mjs'
+import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import { block, lab as repoLab, ORIGIN, override } from './helpers/lab-supabase-repo.mjs'
 
 /** The install the update advice is for. */

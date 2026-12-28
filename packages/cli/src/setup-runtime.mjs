@@ -105,10 +105,10 @@ const CHECK_AGAIN = remediation('Check again', STEP_COMMAND_RESUME)
 
 /**
  * @typedef {{ kind: 'live', warnings: { code: string, message: string }[] }
- *   | { kind: 'kovo_down', started: import('./setup-jobs.mjs').StackRevival }
- *   | { kind: 'lab_down', lab: import('./setup-jobs.mjs').LabRevival }} BroughtBack Kovo and its lab after an engine restart;
+ *   | { kind: 'kovo_down', started: import('./setup-revival.mjs').StackRevival }
+ *   | { kind: 'lab_down', lab: import('./setup-revival.mjs').LabRevival }} BroughtBack Kovo and its lab after an engine restart;
  *   a part that is not back (yet) says why
- * @typedef {{ deadline: number, reader: import('./setup-jobs.mjs').JobReader, say: (note: string) => void,
+ * @typedef {{ deadline: number, reader: import('./setup-job-poll.mjs').JobReader, say: (note: string) => void,
  *   bringBack: () => Promise<BroughtBack> }} SetupCall what the running `kovo setup` call gives its checks: `say` tells the
  *   user something at once and in the final message
  */
