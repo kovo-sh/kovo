@@ -40,8 +40,9 @@ import {
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
 import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
 import {
-  createStoredKisExchangeReader, insertStoredKernelInputSnapshot, listStoredKernelInputSnapshots, readStoredKisExchange,
-  type KernelInputSnapshotInsert, type KernelInputSnapshotRow, type KisExchangeReader,
+  createStoredKisExchangeReader, insertStoredKernelInputSnapshot, KernelSnapshotFeed, listStoredKernelInputSnapshots,
+  readStoredKisExchange, type KernelInputSnapshotInsert, type KernelInputSnapshotRow, type KernelSnapshotListener,
+  type KisExchangeReader,
 } from './storage/store-facade-kernel-snapshots.ts'
 
 export {
@@ -576,7 +577,12 @@ export class Store {
     this.client.prepare('UPDATE broker_exchanges SET req_body_artifact_id = ? WHERE id = ? AND run_id = ?').run(artifactId, exchangeId, runId)
     return { artifactId, truncated: capped.length < body.length }
   }
-  insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow { return insertStoredKernelInputSnapshot(this, r) }
+  private readonly kernelSnapshots = new KernelSnapshotFeed()
+  insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
+    return this.kernelSnapshots.published(insertStoredKernelInputSnapshot(this, r))
+  }
+  /** Be told of every capsule persisted for `runId`; returns the unsubscribe. */
+  observeKernelSnapshots(runId: string, listener: KernelSnapshotListener): () => void { return this.kernelSnapshots.observe(runId, listener) }
   /** One run's `kis_exchanges` body by digest (`null` = absent); the reader re-digests it (never trusted as stored). */
   readKisExchange(runId: string, sha256: string): string | null { return readStoredKisExchange(this, runId, sha256) }
   /** The pass-scoped memoized form of `readKisExchange` (see `KisExchangeReader`); the caller disposes it. */

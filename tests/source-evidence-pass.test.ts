@@ -2,7 +2,7 @@
  * Rung-1 (<5s, no Docker, no real LLM): the one post-loop review end to end through the production run close. It argues
  * the live effects the host sealed; a board post or a lead that was only served is excluded at `$0`.
  *
- * Every case drives the real `closeRunSession` + `startLivePostLoopReview` over a composed run session, the real `Store`,
+ * Every case drives the real `closeRunSession` + the live `drainAndFinalize` over a composed run session, the real `Store`,
  * a real git intake, the real reviewer runtime (turn driver, sandbox port, submissions, `git show` spans, span-claim
  * check). Only the outer process edges are stand-ins: the model behind a loopback `/v1/responses` server and the
  * container exec boundary. Leads enter the way a scan writes them
@@ -33,7 +33,6 @@ import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/work
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import {
   closeRunSession,
-  startLivePostLoopReview,
 } from '../src/server/orchestration/run-session-close.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
@@ -411,7 +410,7 @@ async function closeScan(
     },
     () => void order.push('clones'),
     null,
-    startLivePostLoopReview,
+    (s, reviewed, parent, released) => s.tier2Stream.drainAndFinalize(reviewed, parent, released),
   )
   const synchronous = closing === null
   await closing

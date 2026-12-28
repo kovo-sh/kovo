@@ -8,6 +8,8 @@
  *     by those three fields.
  *   - An acquittal that cited every pooled line settles as it is. One that did not earns ONE fresh review, which is shown the
  *     pool, whatever its siblings concluded. What that review answers settles the case; there is no third.
+ *   - An acquittal given before the run ended (`first-review.ts`) earns the same one second review when its case has since
+ *     gained a sibling fact it was not shown; one whose resource gained neither a fact nor a citation settles as it is.
  *   - A second review that answered nothing leaves the first acquittal standing, but unsealed: a resumed run asks again.
  *
  * Only a `SettledTier2Outcome` can be recorded or sealed (`acquittal-cache.ts`, `attorney-runner.ts`); a
@@ -95,14 +97,19 @@ function isInspected(span: CommittedSpanCoord, inspected: readonly CommittedSpan
 export const isAcquittal = ({ review: { verdict } }: WaveOneReviewOutcome): boolean =>
   verdict.tier === 'abstain' && verdict.reason === 'label_intentionally_open'
 
-/** Settle a first review beside what its siblings' first reviews read, or name the pool its one second review is shown. */
+/**
+ * Settle a first review beside what its siblings' first reviews read, or name the pool its one second review is shown.
+ * `factsAdded`: its case now shows a sibling fact it did not show its first reviewer.
+ */
 export function settleWaveOne(
   first: WaveOneReviewOutcome,
   siblings: readonly (readonly CommittedSpanCoord[])[],
+  factsAdded = false,
 ): SettledTier2Outcome | { readonly kind: 'reopen'; readonly pool: SymmetricSiblingSpanPool } {
   const { review } = first
   const pool = symmetricSiblingSpanPoolOf([review.inspected, ...siblings])
-  return isAcquittal(first) && !pool.every(span => isInspected(span, review.inspected))
+  return isAcquittal(first) &&
+    (factsAdded || !pool.every(span => isInspected(span, review.inspected)))
     ? { kind: 'reopen', pool }
     : { kind: 'settled', review, siblingSpans: 'covered' }
 }

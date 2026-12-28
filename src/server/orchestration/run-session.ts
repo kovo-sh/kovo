@@ -54,8 +54,14 @@ import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import {
   closeRunSession,
   holdDrainForDeadlineUnwind,
-  startLivePostLoopReview,
+  openCloseTimeline,
+  type CloseTimeline,
 } from './run-session-close.ts'
+import { bindLiveAttorney } from './run-session-judged.ts'
+import {
+  createStreamingTier2Coordinator,
+  type StreamingTier2Coordinator,
+} from './streaming-tier2-coordinator.ts'
 import { borrowRunLabExt, type ReleaseRunLabExt } from './run-lab-ext.ts'
 import { bindRunLabSensors, type RunLabSensors } from './run-lab-sensors.ts'
 import { seedAttachBootFacts } from './run-attach-boot-facts.ts'
@@ -157,6 +163,9 @@ export interface RunSession extends LiveRunSession {
   readonly prewarmSignal: AbortSignal
   /** Ends the drain-window hold of a Phase 1 unwinding past its deadline (`holdDrainForDeadlineUnwind`). */
   readonly releaseUnwindHold: () => void
+  readonly closeTimeline: CloseTimeline
+  /** The run's one Tier 2 review: early reviews while the scan runs, the pass at the close. */
+  readonly tier2Stream: StreamingTier2Coordinator
 }
 
 /**
@@ -458,6 +467,7 @@ export function openRunSession(
       onConfirmedOperation: (origin, method, path, opId, vulnClass) => {
         confirmedOperations.observe(origin, method, path, opId, vulnClass)
         trace.count('seam.lead.confirmed_observed')
+        tier2Stream.onConfirmedOperation()
       },
     },
   })
@@ -516,8 +526,10 @@ export function openRunSession(
       input,
       disposeClones,
       releaseLiveClaim,
-      startLivePostLoopReview,
+      (_session, reviewed, parent, released) =>
+        tier2Stream.drainAndFinalize(reviewed, parent, released),
     )
+    tier2Stream.abandon()
   }
   const session: RunSession = {
     graph,
@@ -562,6 +574,10 @@ export function openRunSession(
       ])
       for (const s of settled) if (s.status === 'rejected') onFault(s.reason)
     },
+    closeTimeline: openCloseTimeline(graph, run.id, secrets),
+    get tier2Stream() {
+      return tier2Stream
+    },
     get closed() {
       return closed
     },
@@ -581,6 +597,7 @@ export function openRunSession(
       return disposeRunForksThenDrain(forkTeardown, run.id, () => graph.scope.drainAndDispose())
     },
   }
+  const tier2Stream = createStreamingTier2Coordinator(session, bindLiveAttorney)
   return session
 }
 
@@ -659,6 +676,7 @@ async function driveRunSession<R>(
     releaseLabExt = await borrowRunLabExt(graph, run)
     session = openRunSession(graph, source.prepare(graph, run), source)
     refuseUnhealthyPreflight(session)
+    session.tier2Stream.start()
     // Attach mode: the attached container's declared healthcheck seeds Turn 0's boot mount probe and its forks.
     await seedAttachBootFacts({
       runId: run.id,

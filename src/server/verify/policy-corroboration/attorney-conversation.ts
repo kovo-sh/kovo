@@ -22,6 +22,12 @@ import {
 } from './span-claim-review.ts'
 import { decodeSubmitVerdict } from './submit-verdict.ts'
 
+/** What a conversation needs of the pass it belongs to. */
+export type ConversationPass = Pick<
+  Tier2JudgedPass,
+  'repo' | 'attorney' | 'liveness' | 'timeline' | 'signal'
+>
+
 export type CountSpanClaim = (outcome: SpanClaimOutcome) => void
 
 /** What one pass counts of its conversations. */
@@ -39,7 +45,7 @@ export type Adjudication = AdjudicatedOutcome | ReviewWallEnd | HostReviewFault
  * requires; the check is asked only about a conviction nothing else refuses.
  */
 async function assess(
-  pass: Tier2JudgedPass,
+  pass: ConversationPass,
   { brief, review, packetSha256, leadId }: BriefedCase,
   args: unknown,
   count: CountSpanClaim,
@@ -98,7 +104,7 @@ interface ConversationEnd {
  * unless a conviction was sent back before it.
  */
 async function converse(
-  pass: Tier2JudgedPass,
+  pass: ConversationPass,
   sealed: BriefedCase,
   tally: ReviewTally,
 ): Promise<ConversationEnd> {
@@ -171,14 +177,14 @@ async function converse(
 
 /** The second review of a reopened acquittal (`sibling-policy-reopen.ts`): one conversation, and no retry of it. */
 export const adjudicateReopened = async (
-  pass: Tier2JudgedPass,
+  pass: ConversationPass,
   reopened: BriefedCase,
   tally: ReviewTally,
 ): Promise<Adjudication> => (await converse(pass, reopened, tally)).end
 
 /** The review of one case: its conversation, and the one fresh retry a well-cited `INSUFFICIENT_EVIDENCE` earns. */
 export async function adjudicate(
-  pass: Tier2JudgedPass,
+  pass: ConversationPass,
   sealed: BriefedCase,
   tally: ReviewTally,
 ): Promise<Adjudication> {

@@ -2,7 +2,8 @@
  * Tier 2 pre-close lead settlement, identical for BOTH turn sources.
  *
  *   during the run's `FindingSink` reports every committed Tier 1 confirmation into the session's
- *          `ConfirmedOperationLedger` (`run-session.ts`); nothing else about leads happens mid-run.
+ *          `ConfirmedOperationLedger` (`run-session.ts`), and the streaming review saves the leads admitted so far
+ *          (`reconcileOpenLeads`), which the close reconciles again.
  *   close  `settleRunSessionLeads` (called by `closeRunSession` after every worker settled and BEFORE the run status /
  *          report is written) takes what the run's recorded evidence selects (`run-evidence.ts`: the pure wire selector
  *          `verify/leads/lead-admission.ts` over the sealed capsules, uncapped) and reconciles the finding-free `verification_leads`
@@ -152,6 +153,24 @@ export function priorConfirmedOperationsOf(
   } finally {
     reader.dispose()
   }
+}
+
+/**
+ * The leads the run's evidence admits so far, saved like the close saves them (the same rows, so an early review and the
+ * close name one lead). It only reads the funnel: the settlement's event and counters belong to the close. An unreadable
+ * capsule admits none.
+ */
+export function reconcileOpenLeads(
+  { storage }: Pick<LiveRunGraph, 'storage'>,
+  run: Pick<Run, 'id'>,
+  evidence: RunEvidence,
+): readonly StoredVerificationLead[] {
+  const { leads } = evidence.sealed().selection
+  if (leads.length === 0) return []
+  return storage.reconcileRunLeads(
+    run.id,
+    leads.map(lead => leadRowInput(run.id, lead)),
+  ).leads
 }
 
 /**

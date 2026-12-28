@@ -165,6 +165,10 @@ const SEAM_COUNTERS = [
   'policy.review.insufficient.clarified',
   'policy.review.insufficient.retried',
   'policy.review.sibling_spans.reopened',
+  // Reviews the scan started, those the close used, and those a Tier 1 confirmation voided.
+  'policy.review.streamed.opened',
+  'policy.review.streamed.claimed',
+  'policy.review.streamed.superseded',
   'policy.tier2_live_verified.persisted',
   'policy.tier3_source_evidenced.persisted',
   'policy.review.candidates_argued',
