@@ -214,6 +214,10 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-45 [ref:external-services] Read the email the lab's app sent. «run `kovo lab mail --json`» «`--latest` for only the newest message with its text»
 - EX-46 [ref:external-services] Services get no proxy; the fakes' credential checks are in the boot data. «Services get no proxy settings» «`data.credentialChecks`»
 - EX-47 [ref:external-services] Mail through Resend uses the `resend` fake: one minted key, no other setting, read with `kovo lab mail`. «RESEND_API_KEY: ${KOVO_RESEND_API_KEY}» «Each email it accepts goes to the lab's mail catcher»
+- EX-49 [ref:external-services] Firebase: Google's emulators in a container, offline, with the app's own rules and the right database name. «**Use a project id that starts with `demo-`**» «**Make every emulator listen on `0.0.0.0`**» «**Load the app's own rules files**» «A database of any other name has no rules at all»
+- EX-50 [ref:external-services] Firebase emulators: a health check each, and data saved regularly. «**Give each emulator a health check**» «a computer restart ends the emulators before they save»
+- EX-51 [ref:external-services] What does not work with Firebase yet: signing in, so no token accounts and no signed-in scan. «Kovo cannot sign in to a Firebase app.» «accepts tokens that nobody issued» «do not scan the app signed in»
+- EX-52 [ref:external-services] A second address of the app: the boot adds what the lab file names, `kovo lab address` any other container. «kovo lab address http://auth:9000 --json» «Kovo takes only the lab's own containers»
 
 ## Supabase (reference)
 

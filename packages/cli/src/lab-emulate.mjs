@@ -168,6 +168,12 @@ function isEmulateSidecar(name, svc, { emulateDir, seedPath }) {
   return emulateImage(svc.image) || runsEmulate(svc.entrypoint) || runsEmulate(svc.command)
 }
 
+/** The lab services that run Emulate ({@link isEmulateSidecar}). @param {any} model @param {string} root the repo as the engine sees it */
+export function emulateServices(model, root) {
+  const paths = { emulateDir: pathApi(root).join(root, ...EMULATE_DIR), seedPath: pathApi(root).join(root, ...SEED_FILE) }
+  return Object.keys(model?.services ?? {}).sort().filter(name => isEmulateSidecar(name, model.services[name] ?? {}, paths))
+}
+
 /**
  * Every Emulate problem in a normalized lab model, and the bogus-credential probe of each Emulate service it runs. A
  * service is an Emulate sidecar by any fact the compose model carries ({@link isEmulateSidecar}), never by its name
@@ -185,11 +191,9 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
   /** @type {Set<string>} */
   const emulated = new Set()
   const services = model?.services && typeof model.services === 'object' ? model.services : {}
-  const emulateDir = pathApi(root).join(root, ...EMULATE_DIR)
   const seedPath = pathApi(root).join(root, ...SEED_FILE)
-  for (const name of Object.keys(services).sort()) {
+  for (const name of emulateServices(model, root)) {
     const svc = services[name] ?? {}
-    if (!isEmulateSidecar(name, svc, { emulateDir, seedPath })) continue
     const add = (key, problem, fix, tokens) =>
       out.push({ service: name, path: `services.${name}.${key}`, problem, fix, line: locateLine(text, ['services', name], tokens) })
     const command = Array.isArray(svc.command) ? svc.command.map(String) : []

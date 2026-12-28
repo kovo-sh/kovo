@@ -10,12 +10,14 @@ import { cmdPersonaSubscribe } from './persona-subscribe.mjs'
 import {
   cmdRunsApprovals, cmdRunsApprove, cmdRunsBudget, cmdRunsDeny, cmdRunsPause, cmdRunsResume, cmdRunsStop,
 } from './run-control.mjs'
-import { cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
+import { agentCommand, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
 import { cmdSetup, cmdUninstall, onboardingCommand } from './setup.mjs'
 import { cmdLabBoot, cmdLabDown } from './setup-lab-commands.mjs'
 import { cmdSetupStatus } from './setup-status.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
+import { cmdLabAddress } from './lab-address.mjs'
 import { cmdLabLogs } from './lab-logs.mjs'
+import { LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { cmdLabMail } from './lab-mail.mjs'
 import { cmdLabVendor } from './lab-vendors.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -35,7 +37,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
-  lab       Boot the selected app in its sandbox (boot | down | logs | mail | vendor)
+  lab       Boot the selected app in its sandbox (boot | down | logs | mail | vendor | address)
   uninstall Remove Kovo (pass --purge to remove its data)
 
 Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
@@ -107,9 +109,9 @@ Options:
 Docker Compose without the CLI: \`KOVO_VERSION=<vX.Y.Z> docker compose up -d\` in your compose directory.`,
   },
   down: {
-    options: { ...DIR, volumes: bool },
-    run: cmdDown,
-    help: `Usage: kovo down [--dir <path>] [--volumes]
+    options: { ...DIR, volumes: bool, json: bool },
+    run: (ctx, flags) => agentCommand(ctx, flags, 'down', emit => cmdDown(ctx, flags, emit)),
+    help: `Usage: kovo down [--dir <path>] [--volumes] [--json]
 
 Stop the stack. Data volumes (projects, runs, findings) are kept unless --volumes is passed.`,
   },
@@ -141,7 +143,10 @@ With --json, the envelope holds only what comes next; add --full for every step'
   },
   status: {
     options: { ...DIR, url: str, json: bool, full: bool },
-    run: (ctx, flags, overrides) => flags.url ? cmdStatus(ctx, flags) : cmdSetupStatus(ctx, flags, overrides.setup),
+    // `full`: the stack report is all there is, so nothing of it is left out.
+    run: (ctx, flags, overrides) => flags.url
+      ? agentCommand(ctx, { ...flags, full: true }, 'status', emit => cmdStatus(ctx, flags, emit))
+      : cmdSetupStatus(ctx, flags, overrides.setup),
     help: `Usage: kovo status [--json] [--full] [--dir <path>]
 
 Show setup progress and the next command. Pass --url <url> for the stack health report.
@@ -169,6 +174,11 @@ With --json, the envelope holds only what comes next; add --full for every step'
         options: { json: bool, repo: str, use: str },
         run: (ctx, flags, positionals, overrides) => cmdLabVendor(ctx, flags, overrides.setup, positionals),
       },
+      address: {
+        options: { json: bool, repo: str },
+        run: (ctx, flags, positionals, overrides) => cmdLabAddress(ctx, flags, overrides.setup, positionals),
+        positionals: Infinity,
+      },
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
@@ -178,6 +188,7 @@ With --json, the envelope holds only what comes next; add --full for every step'
   kovo lab logs [<service>] [--tail <n>] [--since <10m|time>] [--json] [--repo <path>]
   kovo lab mail [--to <address>] [--latest] [--json] [--repo <path>]
   kovo lab vendor <name> --use fake|test|off [--json] [--repo <path>]
+  kovo lab address <url>... [--json] [--repo <path>]
 
 boot: validate the selected app's (or the current git repository's) .kovo/lab.compose.yml, refusing
 privileged/host-namespace services, added capabilities, devices, the Docker socket, bind mounts outside
@@ -199,7 +210,10 @@ recipients, subject, time and the links in each body. --to keeps one recipient's
 with its text.
 vendor: record the user's choice for a vendor in .kovo/lab.json vendors: Kovo's fake, the vendor's test mode
 (the user types a test key at a hidden prompt; live keys are refused), or off. Clerk test mode needs no key
-typed: the lab uses the app's own development keys from its local env files, else a Clerk app Kovo creates.`,
+typed: the lab uses the app's own development keys from its local env files, else a Clerk app Kovo creates.
+address: add a second address of the app (an API or a sign-in service in another container of the lab, such as
+http://api:3001) to the lab's project without a scan. Only the lab's own containers are taken. boot adds by itself what the
+lab file's settings name as a URL and the app's own code serves.`,
   },
   uninstall: {
     options: { json: bool, purge: bool },
@@ -209,9 +223,11 @@ typed: the lab uses the app's own development keys from its local env files, els
 Stop Kovo and remove its CLI and PATH entries. Use --purge to also delete the managed sandbox, Kovo data, and images.`,
   },
   logs: {
-    options: { ...DIR, service: str, follow: { type: 'boolean', short: 'f' }, tail: str },
-    run: cmdLogs,
-    help: `Usage: kovo logs [--dir <path>] [--service kovo|docker-proxy] [--follow] [--tail <n>]`,
+    options: { ...DIR, service: str, follow: { type: 'boolean', short: 'f' }, tail: str, json: bool },
+    run: (ctx, flags) => agentCommand(ctx, flags, 'logs', emit => cmdLogs(ctx, flags, emit)),
+    help: `Usage: kovo logs [--dir <path>] [--service kovo|docker-proxy] [--follow] [--tail <n>] [--json]
+
+With --json: the newest lines (default ${LAB_BOOT_LOG_TAIL_LINES} per container) in one envelope, secrets left out; not with --follow.`,
   },
   login: {
     options: { ...DIR, ...CONN, json: bool, 'no-save': bool },
@@ -483,9 +499,10 @@ export async function runCli(argv, overrides = {}) {
   // Test seam for the passive "newer release" hint (doctor/status/upgrade); see maybePrintUpdateHint.
   if (typeof overrides.latestRelease === 'function') ctx.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
-  // Agent-facing commands: with --json, an argument error is one `usage` envelope too (never stderr text alone).
-  const onboardingJson = ['setup', 'status', 'lab', 'uninstall', 'scan', 'runs', 'target', 'persona'].includes(command) &&
-    rest.includes('--json')
+  // With --json every command answers with one envelope, whatever goes wrong (never stderr text alone).
+  const json = rest.includes('--json')
+  // Before a command runs, an error is one of its arguments.
+  let running = false
   try {
     if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
       ctx.out(MAIN_HELP)
@@ -507,7 +524,7 @@ export async function runCli(argv, overrides = {}) {
       }
       const subSpec = spec.subcommands[sub]
       if (!subSpec) throw new CliError(`Unknown subcommand "${command} ${sub}".`, { hint: `Run \`${kovoCommand([command, '--help'])}\`.` })
-      const { values, positionals } = parse(subArgs, subSpec.options, command !== 'lab' || ['logs', 'vendor'].includes(sub))
+      const { values, positionals } = parse(subArgs, subSpec.options, command !== 'lab' || ['logs', 'vendor', 'address'].includes(sub))
       if (values.help) {
         ctx.out(spec.help)
         return 0
@@ -516,6 +533,7 @@ export async function runCli(argv, overrides = {}) {
       const maxPositionals = subSpec.positionals ?? 1
       if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
       // One shape for every subcommand: (ctx, flags, positionals, overrides); entries adapt it to their own signature.
+      running = true
       return await subSpec.run(ctx, normalizeFlags(values), positionals, overrides)
     }
 
@@ -525,13 +543,14 @@ export async function runCli(argv, overrides = {}) {
       return 0
     }
     // One shape for every command: (ctx, flags, overrides); entries that need a seam read it from overrides.
+    running = true
     return await spec.run(ctx, normalizeFlags(values), overrides)
   } catch (error) {
-    if (onboardingJson && error instanceof CliError) {
+    if (json) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
       const named = subcommand === null ? command : `${command} ${subcommand}`
       return onboardingCommand(ctx, { json: true }, named, () => {
-        throw new CliError(error.message, { exitCode: 8, hint: error.hint })
+        throw running || !(error instanceof CliError) ? error : new CliError(error.message, { exitCode: 8, hint: error.hint })
       })
     }
     if (error instanceof CliError) {
