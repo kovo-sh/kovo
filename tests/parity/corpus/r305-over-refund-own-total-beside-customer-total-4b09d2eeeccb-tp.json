@@ -2,7 +2,7 @@
   "id": "r305-over-refund-own-total-beside-customer-total-4b09d2eeeccb-tp",
   "side": "tp",
   "archetype": "over-refund-other-record-total",
-  "description": "A 140.00 refund of a paid 100.00 order. The order shows its own refund total, 0 then 140, beside the lifetime total of the embedded customer, 500 then 640. The order total exceeds the paid amount, so the claim confirms.",
+  "description": "A 140.00 refund of a paid 100.00 order, every amount labelled in cents. The order shows its own refund total, 0 then 14000, beside the lifetime total of the embedded customer, 50000 then 64000. The order total exceeds the paid amount, so the claim confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts"
@@ -59,7 +59,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"customer\":{\"id\":\"c_7\",\"refunded\":500},\"total_paid\":100,\"refunded\":0}"
+      "body": "{\"id\":\"1001\",\"customer\":{\"id\":\"c_7\",\"refunded_cents\":50000},\"total_paid_cents\":10000,\"refunded_cents\":0}"
     },
     {
       "id": "r_a1",
@@ -93,7 +93,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"customer\":{\"id\":\"c_7\",\"refunded\":640},\"total_paid\":100,\"refunded\":140}"
+      "body": "{\"id\":\"1001\",\"customer\":{\"id\":\"c_7\",\"refunded_cents\":64000},\"total_paid_cents\":10000,\"refunded_cents\":14000}"
     }
   ],
   "composite": {

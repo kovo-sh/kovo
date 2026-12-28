@@ -50,7 +50,7 @@ const index = (es: HydratableEntry[]) => ({ entriesById: new Map(es.map(e => [e.
 
 function refunds(secondOrder: string, readback = '/v1/orders/ord_q7mx') {
   const base = entry('r-base', 'control', 'GET', readback, {
-    paid: 100,
+    paid_cents: 100,
     state: 'paid',
   })
   const a1 = entry(
@@ -58,17 +58,17 @@ function refunds(secondOrder: string, readback = '/v1/orders/ord_q7mx') {
     'probe',
     'POST',
     '/v1/orders/ord_q7mx/refund',
-    { id: 're_1', amount: 60 },
+    { id: 're_1', amount_cents: 60 },
     {},
   )
-  const fin = entry('r-fin', 'control', 'GET', readback, { paid: 100, state: 'part' })
+  const fin = entry('r-fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' })
   // a2 follows the final read: a1's window then holds only bound exchanges, so a2 is judged on its binding alone
   const a2 = entry(
     'r-a2',
     'probe',
     'POST',
     `/v1/orders/${secondOrder}/refund`,
-    { id: 're_2', amount: 60 },
+    { id: 're_2', amount_cents: 60 },
     {},
   )
   return hydrateV8OracleInput(
@@ -106,14 +106,14 @@ test('over_refund: a refund on a sub-object nested past the readback order never
 
 function echoedRefunds(readback: string, first: string, second: string) {
   const order = (id: string, state: string) =>
-    entry(id, 'control', 'GET', readback, { id: '1001', paid: 100, state })
+    entry(id, 'control', 'GET', readback, { id: '1001', paid_cents: 100, state })
   const refund = (id: string, pq: string) =>
     entry(
       id,
       'probe',
       'POST',
       pq,
-      { amount: 60, id: '1001', order_id: '1001', refund_id: `re_${id}` },
+      { amount_cents: 60, id: '1001', order_id: '1001', refund_id: `re_${id}` },
       {},
     )
   return hydrateV8OracleInput(
@@ -163,15 +163,25 @@ function scopedRefunds(o: {
   const hdr = (e: HydratableEntry, h?: Record<string, string>) =>
     h ? { ...e, step: { ...e.step, requestHeaders: { ...e.step.requestHeaders, ...h } } } : e
   const order = (id: string, state: string) =>
-    hdr(entry(id, 'control', 'GET', rb, { paid: 100, state }), o.rbHdr)
+    hdr(entry(id, 'control', 'GET', rb, { paid_cents: 100, state }), o.rbHdr)
   const [path, query] = rb.split('?')
   const refundOf = `${path}/refund${query ? `?${query}` : ''}`
   const base = order('h-base', 'paid')
-  const a1 = hdr(entry('h-a1', 'probe', 'POST', refundOf, { id: 're_1', amount: 60 }, {}), o.rbHdr)
+  const a1 = hdr(
+    entry('h-a1', 'probe', 'POST', refundOf, { id: 're_1', amount_cents: 60 }, {}),
+    o.rbHdr,
+  )
   const fin = order('h-fin', 'part')
   // a2 follows the final read: a1's window then holds only bound exchanges, so a2 is judged on its binding alone
   const a2 = hdr(
-    entry('h-a2', 'probe', 'POST', o.a2 ?? refundOf, { id: 're_2', amount: 60 }, o.a2Body ?? {}),
+    entry(
+      'h-a2',
+      'probe',
+      'POST',
+      o.a2 ?? refundOf,
+      { id: 're_2', amount_cents: 60 },
+      o.a2Body ?? {},
+    ),
     o.a2Hdr ?? o.rbHdr,
   )
   if (o.a2Actor) a2.step.actor = { ...a2.step.actor, handle: o.a2Actor }
@@ -269,23 +279,23 @@ test('over_refund clean twin: echoed refunds on the readback order itself all co
   assert.deepEqual(echoedRefunds(store, `${store}/refund`, `${store}/refund`), [60, 60])
 })
 function refundsUnder(prefix: string, readback: string) {
-  const base = entry('n-base', 'control', 'GET', readback, { paid: 100, state: 'paid' })
+  const base = entry('n-base', 'control', 'GET', readback, { paid_cents: 100, state: 'paid' })
   const a1 = entry(
     'n-a1',
     'probe',
     'POST',
     `${prefix}/ord_q7mx/refund`,
-    { id: 're_1', amount: 60 },
+    { id: 're_1', amount_cents: 60 },
     {},
   )
-  const fin = entry('n-fin', 'control', 'GET', readback, { paid: 100, state: 'part' })
+  const fin = entry('n-fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' })
   // a2 follows the final read: a1's window then holds only bound exchanges, so a2 is judged on its binding alone
   const a2 = entry(
     'n-a2',
     'probe',
     'POST',
     `${prefix}/ord_k2vz/refund`,
-    { id: 're_2', amount: 60 },
+    { id: 're_2', amount_cents: 60 },
     {},
   )
   return hydrateV8OracleInput(
@@ -621,11 +631,11 @@ test('balance_minting: a credit sent before the reads that lands between them ne
 })
 
 function refundsAround(between: (n: string) => HydratableEntry, order = '/v1/orders/ord_q7mx') {
-  const base = entry('x-base', 'control', 'GET', order, { paid: 100, state: 'paid' })
-  const a1 = entry('x-a1', 'probe', 'POST', `${order}/refund`, { id: 're_1', amount: 60 }, {})
+  const base = entry('x-base', 'control', 'GET', order, { paid_cents: 100, state: 'paid' })
+  const a1 = entry('x-a1', 'probe', 'POST', `${order}/refund`, { id: 're_1', amount_cents: 60 }, {})
   const mid = between('x-mid')
-  const a2 = entry('x-a2', 'probe', 'POST', `${order}/refund`, { id: 're_2', amount: 60 }, {})
-  const fin = entry('x-fin', 'control', 'GET', order, { paid: 100, state: 'part' })
+  const a2 = entry('x-a2', 'probe', 'POST', `${order}/refund`, { id: 're_2', amount_cents: 60 }, {})
+  const fin = entry('x-fin', 'control', 'GET', order, { paid_cents: 100, state: 'part' })
   return hydrateV8OracleInput(
     'economic_conservation',
     {
@@ -651,7 +661,7 @@ test('over_refund: a scope switched between the reads by another exchange binds 
 
 test('over_refund clean twin: a readback-exact read between the refunds keeps both bound', () => {
   const read = (n: string) =>
-    entry(n, 'control', 'GET', '/v1/orders/ord_q7mx', { paid: 100, state: 'part' })
+    entry(n, 'control', 'GET', '/v1/orders/ord_q7mx', { paid_cents: 100, state: 'part' })
   assert.deepEqual(refundsAround(read), [60, 60])
 })
 
@@ -682,13 +692,13 @@ function pairedRefunds(o: { baseHdr?: Record<string, string>; rbBody?: unknown; 
     if (h) e.step.requestHeaders = { ...e.step.requestHeaders, ...h }
     return e
   }
-  const base = read('p-base', { paid: 100, state: 'paid' }, o.baseHdr)
+  const base = read('p-base', { paid_cents: 100, state: 'paid' }, o.baseHdr)
   const a1 = entry(
     'p-a1',
     'probe',
     'POST',
     '/v1/orders/1001/refund',
-    { id: 're_1', amount: 60 },
+    { id: 're_1', amount_cents: 60 },
     {},
   )
   const a2 = entry(
@@ -696,10 +706,10 @@ function pairedRefunds(o: { baseHdr?: Record<string, string>; rbBody?: unknown; 
     'probe',
     'POST',
     '/v1/orders/1001/refund',
-    { id: 're_2', amount: 60 },
+    { id: 're_2', amount_cents: 60 },
     {},
   )
-  const fin = read('p-fin', { paid: 100, state: 'part', refunded: o.finRef })
+  const fin = read('p-fin', { paid_cents: 100, state: 'part', refunded_cents: o.finRef })
   return hydrateV8OracleInput(
     'economic_conservation',
     {

@@ -25,9 +25,9 @@ const FP = pin('r305-over-refund-nested-final-total-in-cents-d4b14548f16a-fp')
 const TP = pin('r305-recall-b1efc6a474-first-refund-nested-final-tp')
 type Json = Record<string, unknown>
 
-/** The pinned round with its order reads and its refund response replaced. */
-const confirmed = (base: Json, response: Json, fin: Json): boolean => {
-  const order = { id: '1001', total_paid: 100 }
+/** The pinned round with its order reads and its refund response replaced; `paid` is the order's paid amount. */
+const confirmed = (paid: Json, base: Json, response: Json, fin: Json): boolean => {
+  const order = { id: '1001', ...paid }
   const bodies: Record<string, Json> = {
     r_base: { ...order, ...base },
     r_a1: { refund_id: 're_1', ...response },
@@ -37,14 +37,18 @@ const confirmed = (base: Json, response: Json, fin: Json): boolean => {
     ...TP,
     exchanges: TP.exchanges.map(x => ({
       ...x,
-      ...(x.id === 'r_a1' ? { requestJson: { amount: response.amount ?? 4000 } } : {}),
+      ...(x.id === 'r_a1'
+        ? { requestJson: { amount: response.amount_cents ?? response.amount ?? 4000 } }
+        : {}),
       body: JSON.stringify(bodies[x.id]),
     })),
   }).confirmed
 }
 const refund = (o: Json): Json => ({ refund: o })
+const MAJOR = { total_paid: 100 }
+const BOTH = { ...MAJOR, total_paid_cents: 10000 }
 
-test('the corpus pins hold: the refund in cents rejects and the refund in major units confirms', () => {
+test('the corpus pins hold: the refund in cents rejects and the refund labelled in cents confirms', () => {
   assert.equal(replayCase(FP).confirmed, false)
   assert.equal(replayCase(TP).confirmed, true)
 })
@@ -78,23 +82,43 @@ test('FP: a conserved refund in cents rejects wherever its cents label shows', (
     { amount: 140 },
     { lines: [{ amount: 1.4, amount_cents: 140 }], ...refund({ refunded: 140 }) },
   ]
-  for (const [name, round] of Object.entries(rounds)) assert.equal(confirmed(...round), false, name)
+  for (const paid of [MAJOR, BOTH])
+    for (const [name, round] of Object.entries(rounds))
+      assert.equal(confirmed(paid, ...round), false, `${name} ${JSON.stringify(paid)}`)
 })
 
-test('TP twin: a refund of 140.00 confirms beside cents labels that agree with it', () => {
-  const amount = { amount: 140 }
-  const total = { refunded: 140 }
+const none = { refunded: 0, refunded_cents: 0 }
+const both = { refunded: 140, refunded_cents: 14000 }
+
+test('TP twin: a refund of 140.00 confirms when both sides are labelled in cents', () => {
   const rounds: Readonly<Record<string, readonly [Json, Json, Json]>> = {
-    'no label': [{}, amount, refund(total)],
-    'nested total': [{}, amount, refund({ ...total, refunded_cents: 14000 })],
-    'label on the response': [{}, { ...amount, amount_cents: 14000 }, refund(total)],
-    'order total': [
-      { refunded: 0, refunded_cents: 0 },
-      amount,
-      { ...total, refunded_cents: 14000 },
+    'label on the response': [{}, { amount: 140, amount_cents: 14000 }, { state: 'refunded' }],
+    'order total': [none, { amount: 140 }, both],
+    'order total on the final read': [{}, { amount_cents: 14000 }, both],
+  }
+  for (const [name, round] of Object.entries(rounds)) {
+    assert.equal(confirmed(BOTH, ...round), true, name)
+    assert.equal(confirmed(MAJOR, ...round), false, `unlabelled paid amount: ${name}`)
+  }
+})
+
+test('FP: a refund total that is unlabelled, disagrees with its label or sits in no owned record rejects', () => {
+  const amount = { amount: 140, amount_cents: 14000 }
+  const rounds: Readonly<Record<string, readonly [Json, Json, Json]>> = {
+    'unlabelled total': [{ refunded: 0 }, amount, { refunded: 140 }],
+    'unlabelled total on the final read': [{}, amount, { refunded: 140 }],
+    'nested total beside the paid amount': [{}, amount, refund(both)],
+    'total that disagrees with its label': [none, amount, { ...both, refunded: 100 }],
+    'clamped total written as text': [{}, amount, { refunded_cents: '10000' }],
+    'two labels that disagree': [none, amount, { ...both, total_refunded_cents: 10000 }],
+    'amount that disagrees with its label': [
+      {},
+      { amount: 40, amount_cents: 14000 },
+      { state: 'refunded' },
     ],
   }
-  for (const [name, round] of Object.entries(rounds)) assert.equal(confirmed(...round), true, name)
+  for (const [name, round] of Object.entries(rounds))
+    assert.equal(confirmed(BOTH, ...round), false, name)
 })
 
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(

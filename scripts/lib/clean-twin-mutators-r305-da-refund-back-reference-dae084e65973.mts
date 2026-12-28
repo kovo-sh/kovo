@@ -38,6 +38,8 @@ const REFERENCE: { readonly [K in Shape]: Rec } = {
   map_key: { originals: { [FIRST]: { state: 'done' } } },
 }
 
+/** The keys a refund response shows its own amount under. */
+const AMOUNT_KEYS = ['amount', 'amount_cents', 'refund_amount_cents', 'credited_cents'] as const
 const recs = (v: unknown): Rec[] => (Array.isArray(v) ? v.filter(isRec) : [])
 const jsonBody = (x: Rec): Rec | null => {
   try {
@@ -65,7 +67,7 @@ const nameFirstRefundInDuplicate =
       const x = exchanges.find(e => e.id === id)
       return x ? jsonBody(x) : null
     })
-    if (bodies.some(b => b === null || typeof b.amount !== 'number'))
+    if (bodies.some(b => b === null || !AMOUNT_KEYS.some(k => typeof b[k] === 'number')))
       return skip('a refund response shows no amount')
     if (bodies.some(b => b?.refund_id === FIRST)) return skip('already mutated')
     const reads = exchanges.filter(x => x.id === raw.baselineReadback || x.id === raw.finalReadback)

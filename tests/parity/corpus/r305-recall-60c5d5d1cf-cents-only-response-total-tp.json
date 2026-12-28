@@ -2,7 +2,7 @@
   "id": "r305-recall-60c5d5d1cf-cents-only-response-total-tp",
   "side": "tp",
   "archetype": "over-refund-cents-only-response-total",
-  "description": "A 140.00 refund of a paid 100.00 order. The order reads show total_paid 100 and refunded 0 then 140 in major units; the refund response reports its total only as refunded_cents 14000. That is exactly 100 times the final order total, so the order total is in major units and exceeds the paid amount. The claim confirms.",
+  "description": "A 140.00 refund of a paid 100.00 order. The order reads show total_paid_cents 10000 and refunded_cents 0 then 14000; the refund response reports only its cumulative refunded_cents 14000. Both sides are labelled in cents and the total exceeds the paid amount. The claim confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts"
@@ -59,7 +59,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refunded\":0}"
+      "body": "{\"id\":\"1001\",\"total_paid_cents\":10000,\"refunded_cents\":0}"
     },
     {
       "id": "r_a1",
@@ -93,7 +93,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refunded\":140}"
+      "body": "{\"id\":\"1001\",\"total_paid_cents\":10000,\"refunded_cents\":14000}"
     }
   ],
   "composite": {

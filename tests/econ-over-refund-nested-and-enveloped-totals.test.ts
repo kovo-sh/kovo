@@ -1,8 +1,8 @@
 // @kernel
 /**
  * recall-b1efc6a474: `over_refund` on one order whose refund total sits inside another object: a refund response in cents
- * inside an envelope, or the total of a first refund that only the final read shows. Each confirms only when nothing
- * places that total in another record; a nested final total must also be exactly the sum of the echoed refunds.
+ * inside an envelope, or the total of a first refund that only the final read shows. c60-23d9a73d48: it confirms only when
+ * both sides are labelled in cents and the record holding the order's paid amount owns the total.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -89,66 +89,51 @@ const yes = (n: string, base: Rec, sent: Sent, fin: Rec) =>
 
 const paid = { paid: 100 }
 const order = (refunded: number): Rec => ({ ...paid, refunded })
+const paidCents = { paid_cents: 10_000 }
+const orderCents = (refunded_cents: number): Rec => ({ ...paidCents, refunded_cents })
 const CENTS = { refund_id: 're_1', refunded_cents: 14_000 }
 const echoed = (amount: number, refund_id = 're_1'): readonly [number, Rec] => [
   amount,
   { refund_id, amount },
 ]
+const echoedCents = (amount_cents: number, refund_id = 're_1'): readonly [number, Rec] => [
+  amount_cents,
+  { refund_id, amount_cents },
+]
 
-// The reported cases.
+// The reported cases. Each confirms with both sides in cents; the same round without labels proves nothing.
+const answers: Readonly<Record<string, Rec>> = {
+  'a plain answer': { refund_id: 're_1' },
+  'an answer in cents at its root': CENTS,
+  'an answer in cents inside data': { data: CENTS },
+  'an envelope with a request id, the refund naming its order': {
+    ok: true,
+    request_id: 'req_1',
+    data: { ...CENTS, order_id: '1001' },
+  },
+  'a refund whose bare id repeats its refund_id': { data: { ...CENTS, id: 're_1' } },
+  'a customer lifetime total beside the enveloped refund': {
+    customer: { id: 'c_7', refunded_cents: 54_000 },
+    data: CENTS,
+  },
+}
+for (const [n, answer] of Object.entries(answers)) {
+  yes(`$140 back, order in cents, ${n}`, orderCents(0), [[140, answer]], orderCents(14_000))
+  no(`$140 back, order without labels, ${n}`, order(0), [[140, answer]], order(140))
+  no(`$100 back, order in cents, ${n}`, orderCents(0), [[100, answer]], orderCents(10_000))
+}
 yes(
-  'reference: $140 back, dollars, plain answer',
-  order(0),
-  [[140, { refund_id: 're_1' }]],
-  order(140),
-)
-yes(
-  '$140 back, order in dollars, answer in cents at its root',
-  order(0),
-  [[140, CENTS]],
-  order(140),
-)
-yes(
-  '$140 back, order in dollars, answer in cents inside data',
-  order(0),
+  'enveloped order reads and an enveloped answer',
+  { data: { id: '1001', ...orderCents(0) } },
   [[140, { data: CENTS }]],
-  order(140),
+  { data: { id: '1001', ...orderCents(14_000) } },
 )
-yes('a first refund of $140, echoed, nested in the final read', paid, [echoed(140)], {
-  ...paid,
-  refund: { refunded: 140 },
-})
-yes('the same with no refund in the final read', paid, [echoed(140)], paid)
+yes('an echoed refund with no total in the final read', paidCents, [echoedCents(14_000)], paidCents)
+no('the same without labels', paid, [echoed(140)], paid)
 no('a first refund of $40, echoed, nested in the final read', paid, [echoed(40)], {
   ...paid,
   refund: { refunded: 40 },
 })
-
-// Refund responses in cents inside an envelope.
-yes(
-  'an envelope with a request id, the refund naming its order',
-  order(0),
-  [[140, { ok: true, request_id: 'req_1', data: { ...CENTS, order_id: '1001' } }]],
-  order(140),
-)
-yes(
-  'a refund whose bare id repeats its refund_id',
-  order(0),
-  [[140, { data: { ...CENTS, id: 're_1' } }]],
-  order(140),
-)
-yes(
-  'a customer lifetime total beside the enveloped refund',
-  order(0),
-  [[140, { customer: { id: 'c_7', refunded_cents: 54_000 }, data: CENTS }]],
-  order(140),
-)
-yes(
-  'enveloped order reads and an enveloped answer',
-  { data: { id: '1001', ...order(0) } },
-  [[140, { data: CENTS }]],
-  { data: { id: '1001', ...order(140) } },
-)
 for (const total of [40, 100, 4000])
   no(
     `a conserved enveloped refund in cents beside a final total of ${total}`,
@@ -177,19 +162,38 @@ for (const [final, refunded_cents] of [
 }
 
 // A total only the final read shows.
-yes('two distinct refunds that sum to the nested total', paid, [echoed(60), echoed(80, 're_2')], {
-  ...paid,
-  refund: { refunded: 140 },
+const ledger = (extra: Rec): Rec => ({ payment: { ...paidCents, ...extra } })
+yes('a total beside the paid amount in its own record', ledger({}), [echoedCents(14_000)], {
+  ...ledger({ refunded_cents: 14_000 }),
 })
-yes('a nested total beside its own refund_id', paid, [echoed(140)], {
-  ...paid,
-  refund: { refund_id: 're_1', refunded: 140 },
+yes(
+  'two distinct refunds that sum to that total',
+  ledger({}),
+  [echoedCents(6000), echoedCents(8000, 're_2')],
+  ledger({ refunded_cents: 14_000 }),
+)
+no('a clamped refund beside that total', ledger({}), [echoedCents(14_000)], {
+  ...ledger({ refunded_cents: 10_000 }),
 })
+no(
+  'a refund replayed under one id beside that total',
+  ledger({}),
+  [echoedCents(6000), echoedCents(6000)],
+  ledger({ refunded_cents: 12_000 }),
+)
+no('no echoed amount beside that total', ledger({}), [[14_000, { refund_id: 're_1' }]], {
+  ...ledger({ refunded_cents: 14_000 }),
+})
+// Stated limit (c60-23d9a73d48, fail closed): no paid amount places these totals in the order.
 const dual = { paid: 100, paid_amount_cents: 10_000 }
-yes('a nested total in cents beside a paid amount in both units', dual, [echoed(14_000)], {
-  ...dual,
-  refund: { refunded_cents: 14_000 },
-})
+for (const [n, nested] of Object.entries({
+  'an anonymous refund record': { refund: { refunded_cents: 14_000 } },
+  'a refund record with its refund_id': { refund: { refund_id: 're_1', refunded_cents: 14_000 } },
+  'a customer record': { customer: { id: 'c_7', refunded_cents: 14_000 } },
+  'an anonymous customer record': { customer: { refunded_cents: 50_400 } },
+  'two records': { refund: { refunded_cents: 14_000 }, customer: { refunded_cents: 14_000 } },
+}))
+  no(`an echoed refund beside a total in ${n}`, dual, [echoedCents(14_000)], { ...dual, ...nested })
 no('a clamped refund: 140 echoed, 100 nested', paid, [echoed(140)], {
   ...paid,
   refund: { refunded: 100 },

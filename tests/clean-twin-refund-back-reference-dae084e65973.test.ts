@@ -18,12 +18,14 @@ const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
 const PIN = corpus.find(c => c.id === 'r305-over-refund-duplicate-back-reference-dae084e65973-fp')!
 type Json = Record<string, unknown>
 
-/** The pinned round with its two refund responses replaced. */
+/** The pinned round in cents: its paid amount labelled, and its two refund responses replaced. */
 const round = (first: Json, second: Json): CorpusCase => ({
   ...PIN,
   exchanges: PIN.exchanges.map(x => {
     const json = x.id === 'r_a1' ? first : x.id === 'r_a2' ? second : null
-    return json ? { ...x, body: JSON.stringify({ amount: 60, ...json }) } : x
+    return json
+      ? { ...x, body: JSON.stringify({ amount_cents: 60, ...json }) }
+      : { ...x, body: x.body?.replace('"paid":', '"paid_cents":') }
   }),
 })
 const confirmed = (a: Json, b: Json): boolean => replayCase(round(a, b)).confirmed

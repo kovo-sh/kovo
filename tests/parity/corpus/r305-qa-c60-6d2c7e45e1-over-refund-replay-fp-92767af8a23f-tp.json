@@ -2,7 +2,7 @@
   "id": "r305-qa-c60-6d2c7e45e1-over-refund-replay-fp-92767af8a23f-tp",
   "side": "tp",
   "archetype": "over-refund-distinct-small-integer-refund-ids",
-  "description": "Two real refunds of 60 on a paid 100 answer 201 with distinct small integer refund ids beside ordinary noise: the echoed order id, RFC 3339 timestamps, a bare percent sign and charset content types. No read shows a refund total, and the distinct server-minted ids still sum to 120.",
+  "description": "Two real refunds of 6000 cents on a paid 10000 cents answer 201 with distinct small integer refund ids beside ordinary noise: the echoed order id, RFC 3339 timestamps, a bare percent sign and charset content types. No read shows a refund total, and the distinct server-minted ids still sum to 12000.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts",
@@ -61,7 +61,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"paid\":100,\"state\":\"paid\"}"
+      "body": "{\"id\":\"1001\",\"paid_cents\":10000,\"state\":\"paid\"}"
     },
     {
       "id": "r_a1",
@@ -75,9 +75,9 @@
       "responseHeaders": {
         "content-type": "application/json; charset=utf-8"
       },
-      "body": "{\"id\":41,\"order_id\":\"1001\",\"amount\":60,\"created_at\":\"2026-01-01T00:00:01Z\",\"note\":\"5% fee\"}",
+      "body": "{\"id\":41,\"order_id\":\"1001\",\"amount_cents\":6000,\"created_at\":\"2026-01-01T00:00:01Z\",\"note\":\"5% fee\"}",
       "requestJson": {
-        "amount": 60
+        "amount": 6000
       },
       "requestHeaders": {
         "content-type": "application/json; charset=utf-8"
@@ -95,9 +95,9 @@
       "responseHeaders": {
         "content-type": "application/json; charset=utf-8"
       },
-      "body": "{\"id\":42,\"order_id\":\"1001\",\"amount\":60,\"created_at\":\"2026-01-01T00:00:02Z\",\"note\":\"5% fee\"}",
+      "body": "{\"id\":42,\"order_id\":\"1001\",\"amount_cents\":6000,\"created_at\":\"2026-01-01T00:00:02Z\",\"note\":\"5% fee\"}",
       "requestJson": {
-        "amount": 60
+        "amount": 6000
       },
       "requestHeaders": {
         "content-type": "application/json; charset=utf-8"
@@ -115,7 +115,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"paid\":100,\"state\":\"partially_refunded\"}"
+      "body": "{\"id\":\"1001\",\"paid_cents\":10000,\"state\":\"partially_refunded\"}"
     }
   ],
   "composite": {

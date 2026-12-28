@@ -245,10 +245,10 @@ describe('S1-RK3: short numeric object addresses', () => {
   // Each refund answers with its own server-minted id: without one, two refunds never sum (c60-6d2c7e45e1).
   function refunded(readback: string, second: string): number[] | undefined {
     const es = [
-      entry('base', 'control', 'GET', readback, { paid: 100, state: 'paid' }),
-      entry('a1', 'probe', 'POST', `${readback}/refund`, { id: 're_1', amount: 60 }),
-      entry('fin', 'control', 'GET', readback, { paid: 100, state: 'part' }),
-      entry('a2', 'probe', 'POST', `${second}/refund`, { id: 're_2', amount: 60 }),
+      entry('base', 'control', 'GET', readback, { paid_cents: 100, state: 'paid' }),
+      entry('a1', 'probe', 'POST', `${readback}/refund`, { id: 're_1', amount_cents: 60 }),
+      entry('fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' }),
+      entry('a2', 'probe', 'POST', `${second}/refund`, { id: 're_2', amount_cents: 60 }),
     ]
     return hydrateV8OracleInput(
       'economic_conservation',

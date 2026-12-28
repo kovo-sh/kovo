@@ -3,7 +3,7 @@
  * Proof (P1 candidate 4, `last-wins-operand`): `hydrateEconomicOperands` over_refund reads each refund action's
  * response amount through `parseRecJson` -> `findNumericField` (a last-wins JSON fold). The baseline / final reads in
  * the same branch fail closed on a repeated JSON key (`repeatsJsonKey`); a refund action response that repeats its
- * amount key (`"amount":100,"amount":1000`) is equally parser-ambiguous (a first-wins server conserves), so it must
+ * amount key (`"amount_cents":100,"amount_cents":1000`) is equally parser-ambiguous (a first-wins server conserves), so it must
  * bind no refund amount. The single-reading clean twin keeps binding its echoed refund.
  */
 import assert from 'node:assert/strict'
@@ -38,9 +38,9 @@ function entry(id: string, method: string, pq: string, body: string): Hydratable
 function hydrate(refundResponseBody: string) {
   const pq = '/v1/orders/ord_q7mx'
   const es = [
-    entry('r-base', 'GET', pq, '{"amount_paid":100,"state":"paid"}'),
+    entry('r-base', 'GET', pq, '{"amount_paid_cents":100,"state":"paid"}'),
     entry('r-a1', 'POST', `${pq}/refund`, refundResponseBody),
-    entry('r-fin', 'GET', pq, '{"amount_paid":100,"state":"part"}'),
+    entry('r-fin', 'GET', pq, '{"amount_paid_cents":100,"state":"part"}'),
   ]
   return hydrateV8OracleInput(
     'economic_conservation',
@@ -56,7 +56,7 @@ function hydrate(refundResponseBody: string) {
 }
 
 test('over_refund: a refund response repeating its amount key binds no refund amount (fail closed)', () => {
-  const out = hydrate('{"amount":100,"amount":1000}')
+  const out = hydrate('{"amount_cents":100,"amount_cents":1000}')
   assert.equal(out.paidAmount, 100)
   assert.equal(
     out.refundedAmounts,
@@ -66,7 +66,7 @@ test('over_refund: a refund response repeating its amount key binds no refund am
 })
 
 test('over_refund clean twin: a single-reading refund response binds its echoed amount', () => {
-  const out = hydrate('{"amount":1000}')
+  const out = hydrate('{"amount_cents":1000}')
   assert.equal(out.paidAmount, 100)
   assert.deepEqual(out.refundedAmounts, [1000])
 })
