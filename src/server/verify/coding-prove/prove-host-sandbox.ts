@@ -31,6 +31,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   createRoundCallGate,
+  effectiveRoundSignal,
   inAfterEachCleanup,
   runAfterEachCleanup,
 } from './prove-round-lifecycle.ts'
@@ -39,6 +40,7 @@ import { postVerdictSubRound } from './choreography/spine.ts'
 import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveRoundClock } from './prove-realm-microtasks.ts'
+import { createRoundTimers, type RoundTimers } from './prove-realm-timers.ts'
 import { kovoFetchPageBundles } from './prove-page-bundles.ts'
 import { roundBrowserOf } from './prove-round-browser.ts'
 import { scriptCleanupOf } from './prove-race-pass-sign-ins.ts'
@@ -256,6 +258,8 @@ export function openRoundSandbox(
   readonly cleanupWarnings: readonly ProofCleanupWarning[]
   /** The round's browser custody: where its live pages are recorded for a declared chain. */
   readonly browserCustody: ProveBrowserCustody
+  /** The script's pending `setTimeout` timers (released with the phase that armed them). */
+  readonly timers: RoundTimers
 } {
   const roundAbort = new AbortController()
   const openedAtMs = crossSiteHostNow() // `kovo.targetLogs({ since: 'round' })` (same host clock as exchange spans)
@@ -686,12 +690,17 @@ export function openRoundSandbox(
     }),
   })
 
+  const timers = createRoundTimers({
+    runtime: state.clock.runtime,
+    signalNow: () => effectiveRoundSignal(state.signal),
+    enter: fire => scope.call(fire, []),
+  })
   // Already contextified under the strict realm options (no string / wasm code generation).
   const vmContext = buildProveSandboxGlobals(
     kovoApi,
     buildProveConsole(state.console),
     state.clock,
-    Object.freeze({ afterEach }),
+    Object.freeze({ afterEach, timers }),
   )
   // Floating script rejections stay attributable to this round's realm and never crash the host.
   const scope = openVmRejectionScope(vmContext)
@@ -707,5 +716,5 @@ export function openRoundSandbox(
     assertNoSyncCapture('another async kovo.* capability')
     return roundGate(op)
   }
-  return { state, roundAbort, vmContext, scope, cleanupWarnings, browserCustody }
+  return { state, roundAbort, vmContext, scope, cleanupWarnings, browserCustody, timers }
 }

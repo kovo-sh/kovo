@@ -128,6 +128,7 @@ import {
   promiseHooksActive,
   settleFromRealm,
 } from './prove-realm-microtasks.ts'
+import { missingBodyReaderNote } from './prove-sdk-misuse-hints.ts'
 import { runRaceTwinPasses } from './prove-twin-race.ts'
 import { ORACLE_AVAILABLE, capabilityPersonaFactsOf } from './prove-host-helpers.ts'
 import { disableConcurrentV8Recompilation } from './v8-recompilation.ts'
@@ -210,6 +211,7 @@ async function runRoundScriptPhase(
     readonly roundAbort: AbortController
     readonly timeoutMs: number
     readonly cancel: AbortSignal | null
+    readonly clearTimers: () => void
   },
 ): Promise<RoundExecutionResult | null> {
   const { roundAbort, timeoutMs, cancel } = opts
@@ -229,6 +231,7 @@ async function runRoundScriptPhase(
               try {
                 await settleFromRealm(vmContext, runScript())
               } finally {
+                opts.clearTimers()
                 // Every hop of the pass lands before its fork is disposed.
                 await scope.drain()
               }
@@ -282,7 +285,8 @@ async function runRoundScriptPhase(
   /** Classification of a thrown script-phase value (runs only as a realm job, see `readRoundFailureInRealm`). */
   function scriptFailureOf(err: unknown): RoundExecutionResult {
     const pathTemplate = inferPathTemplate(input, state)
-    const msg = `${err instanceof Error ? err.message : String(err)}${lineSuffixOf(err, filename)}`
+    const text = err instanceof Error ? err.message : String(err)
+    const msg = `${text}${lineSuffixOf(err, filename)}`
     if (err instanceof ProveRoundCancelledError) {
       // The run's upstream cancellation aborted mid-round: never a verdict, never a script-quality signal.
       const code = 'run_aborted'
@@ -340,7 +344,7 @@ async function runRoundScriptPhase(
       failedStage: code,
       reasonCode: code,
       errorClass: 'script_error',
-      hint: msg,
+      hint: `${msg}${missingBodyReaderNote(text, state.proveCalls.length > 0)}`,
       errorLine: scriptLineOf(err, filename),
     }
   }

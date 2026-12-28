@@ -24,6 +24,7 @@ import {
   ProveRoundClock,
 } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
+import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -92,6 +93,7 @@ describe('S0 sandbox realm purity', () => {
         afterEach: (fn: unknown) => {
           deferred.push(fn as () => unknown)
         },
+        timers: INERT_PROVE_SCRIPT_GLOBALS.timers,
       }),
     )
     // The host re-contextifies with the same strict options; an already-contextified sandbox is returned as-is.
@@ -113,6 +115,8 @@ describe('S0 sandbox realm purity', () => {
     'host error mirror': `(() => { try { kovo.fail() } catch (e) {
       return Object.getPrototypeOf(e).constructor.constructor('${ESCAPE_BODY}')() } })()`,
     'fetch.constructor': `fetch.constructor('${ESCAPE_BODY}')()`,
+    'setTimeout.constructor': `setTimeout.constructor('${ESCAPE_BODY}')()`,
+    'clearTimeout.constructor': `clearTimeout.constructor('${ESCAPE_BODY}')()`,
   }
 
   for (const [name, src] of Object.entries(VECTORS)) {

@@ -9,11 +9,11 @@
  *     `owner?.fetchh`); a `typeof` / optional-chain feature probe (`typeof kovo.x`, `kovo.x?.()`) can never throw, and a
  *     member some constituent of an un-narrowed union has is a real read, so both stay warnings;
  *   - an unknown key of an object literal an SDK type describes (TS2353: `user.fetch(url, { role })`; TS2561 when it is a
- *     near spelling of a declared key: `page.goto(url, { timeoutMs })`);
+ *     near spelling of a declared key: `page.goto(url, { timeoutMs })`; TS2769 for the overloaded `kovo.control`);
  *   - a string literal an SDK call does not take (TS2345 / TS2559 / TS2769: an unknown persona id or mint kind);
  *   - a call of an SDK-declared function missing an argument every declared signature requires (TS2554 / TS2555 /
  *     TS2575, `kovo.mint()`);
- *   - a call / `new` rooted at a name the realm does not define (`setTimeout(...)`, `new AbortController()`,
+ *   - a call / `new` rooted at a name the realm does not define (`setInterval(...)`, `new AbortController()`,
  *     `performance.now()`) on a path every round run takes (`failsRound`): V8 throws a `ReferenceError` there that
  *     fails the round. A name the script probes (`typeof x`, `x?.()`, `globalThis.x`) or assigns itself, and a call
  *     that may never run (a branch, an uncalled function, a callback) or whose throw a `catch` / `.catch()` absorbs,
@@ -33,6 +33,7 @@ import type ts from 'typescript-v6'
 import { compiler } from './ts-compiler.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
 import { deniedPageMethodMessage, pagePolicyKeyOf } from './prove-page-policy.ts'
+import { CONTROL_OPTIONS_HINT, PROVE_RESULT_HINT } from './prove-sdk-misuse-hints.ts'
 import { phaseShapeErrorsOf } from './prove-ts-phase-shape-lint.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
 import { expressionSourceOf } from './prove-round-source.ts'
@@ -271,14 +272,30 @@ const USERS_HINT =
   'kovo.users is a fixed slot map, not keyed by persona id: ' +
   'kovo.user("<id>") (one persona by id) | kovo.users.all (every persona); '
 
-/** What to run instead of an unknown member: the slot-map repair, its page-policy refusal, else the interfaces that do declare it. */
-function memberHint(sdk: ts.SourceFile, parts: readonly ts.Type[], name: string): string {
+/** The `kovo.probe` result type: its members are responses, so a response member read off it is one level too high. */
+const PROVE_RESULT_TYPE = 'KovoProveResult'
+
+/** The judged response inside a `kovo.probe` result has the member `name`. */
+function armHas(checker: ts.TypeChecker, result: ts.Type, name: string): boolean {
+  const arm = result.getProperty('probe')
+  return arm !== undefined && checker.getTypeOfSymbol(arm).getProperty(name) !== undefined
+}
+
+/** What to run instead of an unknown member: the slot-map repair, the arm of a `kovo.probe` result to read, its page-policy refusal, else the interfaces that do declare it. */
+function memberHint(
+  checker: ts.TypeChecker,
+  sdk: ts.SourceFile,
+  parts: readonly ts.Type[],
+  name: string,
+): string {
   if (parts.some(p => sdkNameOf(p) === USERS_TYPE)) return USERS_HINT
   for (const part of parts) {
     const key = pagePolicyKeyOf(sdkNameOf(part), name)
     const denied = key === null ? null : deniedPageMethodMessage(key)
     if (denied !== null) return `${denied}; `
   }
+  if (parts.some(p => sdkNameOf(p) === PROVE_RESULT_TYPE && armHas(checker, p, name)))
+    return `${PROVE_RESULT_HINT}; `
   const owners = sdkOwnersOf(sdk, name)
   return owners.length === 0 ? '' : `'${name}' is a member of ${owners.join(', ')}; `
 }
@@ -303,14 +320,22 @@ function sdkUnknownMember(
   const parts = sdkConstituents(checker.getTypeAtLocation(read.expression))
   if (parts.length === 0 || !parts.every(declaresEveryMember)) return null
   if (parts.some(p => p.getProperty(read.name.text) !== undefined)) return null
-  return { note: `${memberHint(sdk, parts, read.name.text)}members: ${membersOf(parts)}` }
+  return { note: `${memberHint(checker, sdk, parts, read.name.text)}members: ${membersOf(parts)}` }
 }
 
 /** The `kovo.probe` options type and the key workers borrow from the CLI flag of the same name. */
 const isProofInput = (t: ts.Type): boolean => sdkNameOf(t) === 'KovoProbeOptions'
+const isControlOptions = (t: ts.Type): boolean => sdkNameOf(t) === 'KovoControlOptions'
 const HYPOTHESIS_KEY = 'hypothesis'
 const HYPOTHESIS_HINT =
   "the hypothesis is a CLI flag, not a script key: kovo-run --prove --hypothesis '<claimed impact>' <<'EOF' ... EOF; "
+
+/** The repair of an unknown key of a block's options: the hypothesis flag, or what `kovo.control` takes instead. */
+function optionKeyHint(key: string | undefined, parts: readonly ts.Type[]): string {
+  if (key === undefined) return ''
+  if (key === HYPOTHESIS_KEY && parts.some(isProofInput)) return HYPOTHESIS_HINT
+  return parts.some(isControlOptions) ? `${CONTROL_OPTIONS_HINT}; ` : ''
+}
 
 /** An unknown key at `pos` of an object literal whose whole contextual type is SDK-declared (never a DOM / lib type). */
 function sdkExcessKey(
@@ -328,8 +353,43 @@ function sdkExcessKey(
   const parts = target === undefined ? [] : sdkConstituents(target)
   if (parts.length === 0) return null
   const key = literal?.properties.find(p => p.name?.getStart(sf) === pos)?.name?.getText(sf)
-  const onProve = key === HYPOTHESIS_KEY && parts.some(isProofInput)
-  return { note: `${onProve ? HYPOTHESIS_HINT : ''}keys: ${membersOf(parts)}` }
+  return { note: `${optionKeyHint(key, parts)}keys: ${membersOf(parts)}` }
+}
+
+/**
+ * An option key `kovo.control` does not take, in a call reported at `pos`. Its two overloads make TypeScript report the
+ * whole call (TS2769) instead of the key (TS2353), and the round refuses the same key only after its setup sent requests.
+ */
+function sdkControlOption(
+  checker: ts.TypeChecker,
+  chain: readonly ts.Node[],
+  pos: number,
+  sf: ts.SourceFile,
+): SdkMisuse | null {
+  const ts = compiler()
+  const call = chain.find(
+    (n): n is ts.CallExpression =>
+      ts.isCallExpression(n) && calleeNameOf(n).getStart(sf) === pos && n.arguments.length > 0,
+  )
+  if (call === undefined) return null
+  const at = call.arguments.length - 1
+  const literal = call.arguments[at]!
+  if (!ts.isObjectLiteralExpression(literal)) return null
+  const options = checker
+    .getTypeAtLocation(call.expression)
+    .getCallSignatures()
+    .flatMap(sig => sig.getParameters()[at] ?? [])
+    .flatMap(p => sdkConstituents(checker.getTypeOfSymbolAtLocation(p, call)))
+    .filter(isControlOptions)
+  if (options.length === 0) return null
+  const keys = literal.properties.flatMap(p =>
+    p.name !== undefined && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))
+      ? [p.name.text]
+      : [],
+  )
+  const unknown = keys.find(k => options.every(o => o.getProperty(k) === undefined))
+  if (unknown === undefined) return null
+  return { note: `${CONTROL_OPTIONS_HINT}; keys: ${membersOf(options)}` }
 }
 
 /** The string literals a parameter type admits, as TypeScript spells them (template patterns are not listed). */
@@ -629,7 +689,11 @@ function sdkMisuseOf(
   const chain = nodesAt(sf, d.start)
   if (UNKNOWN_MEMBER_CODES.has(d.code)) return sdkUnknownMember(checker, chain, d.start, sf, sdk)
   if (ARITY_CODES.has(d.code)) return sdkMissingArgument(checker, chain, d.start, sf)
-  if (ARGUMENT_CODES.has(d.code)) return sdkRefusedLiteral(checker, chain, d.start, sf)
+  if (ARGUMENT_CODES.has(d.code))
+    return (
+      sdkRefusedLiteral(checker, chain, d.start, sf) ??
+      sdkControlOption(checker, chain, d.start, sf)
+    )
   return EXCESS_KEY_CODES.has(d.code) ? sdkExcessKey(checker, chain, d.start, sf) : null
 }
 

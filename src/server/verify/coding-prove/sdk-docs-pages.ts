@@ -118,7 +118,8 @@ const quickstart = (): readonly string[] =>
     '',
     "Some oracle modes read more recorded arms than one control: `kovo.control('<slot>', fn)` sends one request and fills",
     'that settlement slot, before the setup or after the probe if the oracle orders it there. The slots of each mode are in',
-    '`/kovo-sdk/oracles/<oracle>.md`; one request fills one slot.',
+    '`/kovo-sdk/oracles/<oracle>.md`; one request fills one slot. `kovo.control` takes only `{ observe }`: `{ after }` is a',
+    '`kovo.probe` option. Read the judged response as `const { probe } = await kovo.probe(fn); await probe.json()`.',
   )
 
 const usersAndFetch = (): readonly string[] =>
@@ -419,7 +420,9 @@ const syncAndConcurrency = (): readonly string[] =>
     ),
     '',
     'Partial barriers, too many arms, 5xx / 429 arms and a serial replay after release all fail closed with a',
-    'typed reason. Use `kovo.settle(read)` instead of sleeps to wait for an eventually consistent read.',
+    'typed reason. Use `kovo.settle(read)` to wait for an eventually consistent read. The standard `setTimeout` /',
+    '`clearTimeout` work too (`await new Promise(r => setTimeout(r, 200))` between two polls of a queued job); a wait',
+    "spends the round's time, and every timer still pending when the round ends is cleared.",
     '',
     'To prove a race, fire it from the probe: a `kovo.setup` block creates the raced record, the `kovo.probe` block calls',
     '`kovo.sync`, and no `kovo.control` is written. The host runs `setup` and the probe twice (the arms awaited one by one,',

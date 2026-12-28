@@ -203,7 +203,10 @@ interface KovoProbeOptions {
   /** Send every request of the phase as \`KovoHttpOptions.raw429\` does. */
   readonly raw429?: boolean
 }
-/** Each marked arm's response (\`null\`: not marked; a cross-site probe returns no \`before\` / \`after\`). */
+/**
+ * What \`kovo.probe\` returns: each marked arm's response (\`null\`: not marked; a cross-site probe returns no \`before\` /
+ * \`after\`). It is no response itself: \`const { probe } = await kovo.probe(fn); probe.status; await probe.json()\`.
+ */
 interface KovoProveResult {
   readonly probe: KovoResponse; readonly control: KovoResponse | null
   readonly before: KovoResponse | null; readonly after: KovoResponse | null

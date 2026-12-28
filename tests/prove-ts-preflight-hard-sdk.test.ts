@@ -105,7 +105,7 @@ describe('1. malformed SDK calls are refused in 0 broker hops', () => {
 
 describe('2. only SDK misuse reads sandbox_api_misuse', () => {
   for (const [name, script] of [
-    ['an undefined global', `await kovo.user('alice').fetch('/x')\nsetTimeout(() => 1, 5)`],
+    ['an undefined global', `await kovo.user('alice').fetch('/x')\nsetInterval(() => 1, 5)`],
     ['a syntax error', `await kovo.user('alice').fetch('/x')\nconst = 1`],
   ] as const)
     it(`${name} stays script_error`, async () => {
