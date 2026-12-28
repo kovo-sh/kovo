@@ -1,8 +1,9 @@
 /**
  * @kernel
  * `recall-ffb5ea0728`: a cleanup `DELETE` answered with a plain success envelope (`{"success":true,"error":false}`,
- * `{"code":0}`) read as a zero-row receipt, so the peer's cleanup of a leaked row looked like the app dropping it. A
- * root envelope member that reports no error counts no rows; every zero, `false` or empty receipt still vetoes.
+ * `{"code":0,"ok":true}`) read as a zero-row receipt, so the peer's cleanup of a leaked row looked like the app dropping
+ * it. A root envelope member that reports no error counts no rows; every zero, `false` or empty receipt still vetoes, and
+ * so does a zero `code` with no success stated beside it (P0 `f160557317`: some apps answer `code: 0` for a failure).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -50,11 +51,13 @@ test('@kernel TP: a cleanup answered with a root success envelope ends the windo
   for (const body of [
     { success: true, error: false },
     { success: true, errors: [] },
-    { code: 0, message: 'deleted' },
+    { code: 0, message: 'deleted', success: true },
+    { code: 0, ok: true },
     { code: '0', error: 0 },
+    { code: 0, error: false },
     { ok: true, error: '0' },
     { Success: true, Error: false, Errors: [], Code: 0 },
-    { code: 0, deleted: 1 },
+    { code: 0, ok: true, deleted: 1 },
   ])
     assert.equal(heldAfter(body), true, JSON.stringify(body))
 })
@@ -62,6 +65,15 @@ test('@kernel TP: a cleanup answered with a root success envelope ends the windo
 test('@kernel clean twin: a zero-row or failed delete ends no window, whatever envelope wraps it', () => {
   for (const body of [
     { deleted: 0 },
+    // A zero code is the success value of one convention and the failure value of another.
+    { code: 0 },
+    { Code: '0' },
+    { code: 0, message: 'deleted' },
+    { code: 0, deleted: 1 },
+    { code: 0, errors: [] },
+    { code: 0, data: { success: true } },
+    { code: 0, success: 'true' },
+    { code: 0, success: false },
     { ok: true, deleted: [] },
     { success: false, error: false },
     { ok: false, code: 0 },
