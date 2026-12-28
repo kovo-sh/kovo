@@ -254,14 +254,21 @@ function lifecycleMemberOf(path: string, status: number | null | undefined): Lif
   return { kind: 'other', leaf }
 }
 /**
- * Veto only: some member of `json`, past the walk ceiling included, is spelled as a lifecycle state. It reads no value
- * and credits nothing; a body too deep to serialize may hold one.
+ * Veto only: some lifecycle member of `json`, past the walk ceiling included, shows an intermediate value, or holds an
+ * object / array (never read here, so it may). It credits nothing: a finalized value elsewhere never clears the veto, and
+ * a body too deep to serialize may hold such a member.
  */
 function mayHoldLifecycleState(json: unknown, status: number | null | undefined): boolean {
   let held = false
   try {
     JSON.stringify(json, (key: string, value: unknown) => {
-      held ||= lifecycleMemberOf(key, status).kind !== 'other'
+      const member = lifecycleMemberOf(key, status)
+      if (member.kind !== 'other' && value !== null) {
+        const lv = typeof value === 'object' ? null : String(value).trim().toLowerCase()
+        held ||=
+          lv === null ||
+          (member.kind === 'flag' ? lv === member.pendingValue : INTERMEDIATE_STATES.has(lv))
+      }
       return held ? undefined : value
     })
   } catch {
@@ -288,8 +295,8 @@ export function intermediateLifecycleState(
     } else if (!state && member.kind === 'flag' && lv === member.pendingValue) state = 'unapproved'
     else if (existed && !COLLECTION_COUNT_KEY_RE.test(member.leaf)) existingMutated = true
   }
-  // A state past the walk ceiling is unseen, never absent: a clipped reading holds the intermediate-state veto unless the
-  // body has no lifecycle member at all.
+  // A state past the walk ceiling is unseen, never absent: a clipped reading holds the intermediate-state veto unless no
+  // lifecycle member anywhere in the body may show an intermediate value.
   if (
     !state &&
     collectJsonLeavesBounded(json).kind === 'exhausted' &&
