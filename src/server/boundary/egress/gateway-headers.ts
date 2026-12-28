@@ -355,9 +355,14 @@ export function unsupportedContentEncodingError(contentEncoding: string): Error 
 
 /**
  * Why the loopback proxy answered a plain-HTTP request itself, although it had let the request out: its own time limit ran
- * out, or the target refused, dropped or otherwise failed the connection.
+ * out, the target refused or dropped the connection or sent what no HTTP parser reads, or the exchange failed otherwise.
  */
-export type OwnAnswerReason = 'time_limit' | 'connection_refused' | 'connection_reset' | 'failed'
+export type OwnAnswerReason =
+  | 'time_limit'
+  | 'connection_refused'
+  | 'connection_reset'
+  | 'unreadable_answer'
+  | 'failed'
 
 /**
  * Marks such an answer, with its {@link OwnAnswerReason}. The proxy strips the name from every response it relays, so on a
@@ -365,9 +370,11 @@ export type OwnAnswerReason = 'time_limit' | 'connection_refused' | 'connection_
  */
 export const OWN_ANSWER_HEADER = 'x-kovo-own-answer'
 
-/** The reason a failed connection to the target states by its Node error code. */
+/** The reason a failed connection to the target states by its Node error code (`HPE_*`: Node's HTTP parser). */
 export function connectionFailureReason(error: unknown): Exclude<OwnAnswerReason, 'time_limit'> {
-  switch (error instanceof Error && 'code' in error ? error.code : undefined) {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined
+  if (typeof code === 'string' && code.startsWith('HPE_')) return 'unreadable_answer'
+  switch (code) {
     case 'ECONNREFUSED':
       return 'connection_refused'
     case 'ECONNRESET':
@@ -391,6 +398,7 @@ export function ownAnswerReason(
     case 'time_limit':
     case 'connection_refused':
     case 'connection_reset':
+    case 'unreadable_answer':
     case 'failed':
       return said
     default:

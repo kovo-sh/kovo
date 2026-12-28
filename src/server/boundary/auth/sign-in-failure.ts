@@ -28,6 +28,7 @@ import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-
 import {
   labAppNotRunning,
   labAppNotRunningMessage,
+  unansweredPage,
   type UnansweredNavigation,
 } from './sign-in-lab-reachability.ts'
 import { coverMessage, type ClickCover } from './sign-in-cover.ts'
@@ -84,6 +85,8 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     unanswered ?? (neverOpened ? blocks.unresolvedNavigation() : null),
     policy,
   )
+  // The app may well run: its page got Kovo's own error page, whose status is not the app's.
+  const noPage = notRunning === null ? unansweredPage(unanswered, policy, responderOf) : null
   const { exchanges } = await observer.settleCustody()
   // What either sign-in of a pair was issued may be a live token: an error answer never repeats it.
   const secrets = [
@@ -113,8 +116,8 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   const observation = await observeSignInPage(
     page,
     step,
-    navStatus,
-    pageLoad,
+    noPage === null ? navStatus : null,
+    noPage?.pageLoad ?? pageLoad,
     {
       identifier: emailField.selector,
       password: passwordField.selector,
@@ -130,6 +133,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   // No page opened, so nothing was refused, throttled or rejected: the app is down.
   if (notRunning !== null)
     return new PersonaAuthError('AUTH_FAILED', labAppNotRunningMessage(notRunning), observation)
+  if (noPage !== null) return new PersonaAuthError('AUTH_FAILED', noPage.message, observation)
   const lead = blocked === null ? refusedBeforeControl(observation) : `${blocked} `
   // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
   if (error instanceof PersonaRateLimitedError)

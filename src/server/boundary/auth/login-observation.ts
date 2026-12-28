@@ -3,14 +3,14 @@
  * body carried a value the driver typed (identifier, password or one-time code, by exact slot equality, the same
  * value flow as `observed-sign-in-operation.ts`) and whose response was an HTTP error from the app's own origins or a
  * registered identity provider. Each is reported with the responder, `origin + pathname`, the status and the
- * provider's own error code(s) and message, read from the standard JSON error envelopes (OAuth 2.0 RFC 6749 §5.2
- * `error` / `error_description`, RFC 9457 problem details `title` / `detail`, `errors[]` arrays, `{ error: {…} }`
- * objects and flat `{ code, message }`). Never a header, cookie, query or typed value: every vault secret is redacted
- * out of the provider's words before they leave this module.
+ * provider's own error code(s) and message: the fields of the published JSON error forms by name (`providerWords`), and in
+ * any other JSON answer its own short texts, whatever their names (`answerWords`). Never a header, cookie, query or typed
+ * value: every vault secret and typed value is redacted out of the provider's words before they leave this module.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { ownAnswerReason, type OwnAnswerReason } from '../egress/gateway-headers.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
+import { bearerCredentialValue, cookieCredentialValue, isTokenLike } from './credential-values.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { carriesTypedSecret, readSignInRequest } from './sign-in-write-surface.ts'
@@ -56,7 +56,9 @@ export function unansweredSignInRequest(
 }
 
 /** Why a sign-in failed whose request got no answer: never a refusal of the credentials. */
-export function unansweredSignInMessage(request: SignInUnansweredRequest): string {
+export function unansweredSignInMessage(
+  request: Pick<SignInUnansweredRequest, 'askedOf' | 'method' | 'url' | 'why'>,
+): string {
   const who = request.askedOf === 'app' ? 'The app' : "The app's identity provider"
   const what = `${request.method} ${request.url ?? 'request'}`
   switch (request.why) {
@@ -66,6 +68,8 @@ export function unansweredSignInMessage(request: SignInUnansweredRequest): strin
       return `${who} refused the connection for ${what}.`
     case 'connection_reset':
       return `${who} closed the connection before it answered ${what}.`
+    case 'unreadable_answer':
+      return `${who}'s answer to ${what} was not readable as HTTP.`
     case 'failed':
       return `Kovo got no answer from ${who.replace('The', 'the')} to ${what}.`
     default:
@@ -100,9 +104,13 @@ export async function answeredTypedSecret(
   return false
 }
 
-/** Identifier keys of a JSON error object (and of its direct child objects, e.g. `meta` / `extensions`). */
-const CODE_KEYS = ['code', 'kind', 'error', 'reason'] as const
-/** Message keys of a JSON error object, most descriptive first. */
+/** The error identifier: `code` of JSON-RPC 2.0 §5.1 and JSON:API, `error` of RFC 6749 §5.2. */
+const CODE_KEYS = ['code', 'error'] as const
+/**
+ * Where the error text is, most descriptive first: `error_description` of RFC 6749 §5.2, `detail` and `title` of
+ * RFC 9457 §3.1, `message` of JSON-RPC 2.0 §5.1 and GraphQL. The one vendor name is Clerk's `long_message`: its `message` is
+ * only a heading ("Action blocked"), and what to fix stands here.
+ */
 const MESSAGE_KEYS = ['long_message', 'error_description', 'detail', 'message', 'title'] as const
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -137,6 +145,7 @@ function identifiersOf(record: Record<string, unknown>): string[] {
   })
 }
 
+/** The codes and message of a JSON error body, from the named fields alone. */
 export function providerWords(body: unknown): { codes: string[]; message: string | null } {
   const error = errorObject(body)
   if (error === null) return { codes: [], message: null }
@@ -146,6 +155,50 @@ export function providerWords(body: unknown): { codes: string[]; message: string
     (value): value is string => typeof value === 'string' && value.length > 0,
   )
   return { codes, message: message ?? null }
+}
+
+/** The texts of `record`, also those in a list, without the ones a named field already gave. */
+function unnamedTexts(record: Record<string, unknown>, named: readonly string[]): string[] {
+  return Object.entries(record)
+    .filter(([key, value]) => typeof value !== 'string' || !named.includes(key))
+    .flatMap(([, value]) => value)
+    .filter((value): value is string => typeof value === 'string')
+}
+
+/** An error identifier such as `invalid_credentials`: joined words, so no token, id, date, path or address. */
+// @syntactic-regex: lexer `isWordCode` — two or more words of ASCII letters joined by an underscore or a hyphen
+const isWordCode = (text: string): boolean => /^[A-Za-z]+(?:[_-][A-Za-z]+)+$/.test(text)
+
+/** One line of several words, none of them a token: neither a stack trace, a page nor a credential. */
+function isSentence(text: string): boolean {
+  const words = text.trim().split(' ')
+  if (words.length < 2 || text.includes('\n') || text.trimStart().startsWith('<')) return false
+  return words.every(word => {
+    const value = bearerCredentialValue(word) ?? cookieCredentialValue(word)
+    return value === null || !isTokenLike(value)
+  })
+}
+
+/**
+ * The words of an error answer for a reader, not yet redacted. Beside the named fields, an answer gives its own short
+ * texts, whatever their names: the word codes, and for want of a named message its sentences (of its direct child objects
+ * when it has none itself).
+ */
+function answerWords(body: unknown): { codes: string[]; messages: string[] } {
+  const { codes, message } = providerWords(body)
+  const error = errorObject(body)
+  if (error === null) return { codes, messages: [] }
+  const own = unnamedTexts(error, [...CODE_KEYS, ...MESSAGE_KEYS])
+  const inner = Object.values(error)
+    .filter(isRecord)
+    .flatMap(child => unnamedTexts(child, CODE_KEYS))
+  const sentences = [own, inner]
+    .map(texts => texts.filter(isSentence))
+    .find(some => some.length > 0)
+  return {
+    codes: [...new Set([...codes, ...[...own, ...inner].filter(isWordCode)])],
+    messages: message === null ? (sentences ?? []) : [message],
+  }
 }
 
 /** The app's or provider's words with every one of `secrets` redacted. */
@@ -166,7 +219,12 @@ export function signInErrorResponses(input: {
   readonly secrets: readonly string[]
 }): SignInErrorResponse[] {
   const typed = new Set(input.typed.filter(value => value.length > 0))
-  const redact = (text: string): string => withoutSecrets(text, input.secrets)
+  // A text that is nothing but a hidden value says nothing.
+  const redact = (texts: readonly string[], hidden: readonly string[]): string[] =>
+    texts
+      .filter(text => !typed.has(text))
+      .map(text => withoutSecrets(text, hidden))
+      .filter(text => text !== '[redacted]')
   const out: SignInErrorResponse[] = []
   for (const exchange of input.exchanges) {
     if (exchange.status === undefined || exchange.status < 400) continue
@@ -181,13 +239,10 @@ export function signInErrorResponses(input: {
       out.push({ responder: 'kovo_proxy', askedOf: responder, ...asked, why })
       continue
     }
-    const words = providerWords(parseJson(exchange.responseBody))
-    out.push({
-      responder,
-      ...asked,
-      codes: words.codes.map(redact),
-      message: words.message === null ? null : redact(words.message),
-    })
+    const { codes, messages } = answerWords(parseJson(exchange.responseBody))
+    const message = redact(messages, [...input.secrets, ...typed]).join('; ') || null
+    // Only a whole code can be a typed value: the username `user` stands in `user_not_found` by chance.
+    out.push({ responder, ...asked, codes: redact(codes, input.secrets), message })
   }
   return out
 }
