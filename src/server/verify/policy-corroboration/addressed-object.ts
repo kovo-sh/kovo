@@ -34,39 +34,59 @@ function objectAddressOf(f: KisFact): ObjectAddress {
   return { kind: at === segments.length - 1 ? 'path_record' : 'path_parent', id }
 }
 
-interface IdentifiedRecord {
+const isZero = (value: unknown): boolean =>
+  value === 0 || (typeof value === 'string' && value.trim() !== '' && Number(value) === 0)
+
+/** The node counts nothing somewhere: a zero of its own, or a list whose every row does. */
+function statesZero(node: unknown): boolean {
+  if (node === null || typeof node !== 'object') return isZero(node)
+  if (Array.isArray(node)) return node.length > 0 && node.every(statesZero)
+  return Object.values(node).some(statesZero)
+}
+
+/**
+ * The one definition of a container any caller may be served without there being data: an empty one, or a list whose
+ * every row states a zero (`[{ id: 1, label: '0-30 days', count: 0 }]`), however those fixed rows are keyed.
+ */
+const isEmptyView = (node: object): boolean =>
+  Object.keys(node).length === 0 || (Array.isArray(node) && statesZero(node))
+
+const holdsEmptyView = (node: unknown): boolean =>
+  node !== null &&
+  typeof node === 'object' &&
+  (isEmptyView(node) || Object.values(node).some(holdsEmptyView))
+
+/** A record that states its own primary id and is no empty view; only `contentRecordsOf` makes one. */
+interface ContentRecord {
   readonly id: string
   readonly value: object
 }
 
 /**
- * The records under `members` that state their own primary id. An empty member of a record is a side field of it (no
- * tags); one beside a record may be the very list the caller asked for, with the record a mere label of that empty view
+ * The content records under `members`. An empty view inside a record is a side field of it (no tags), unless the record
+ * also states a zero: then it may be the labelled count of that very list (`{ id, name, rows: [], total: 0 }`). One
+ * beside a record may be the list the caller asked for, with the record a mere label of it
  * (`{ period: { id, name }, rows: [] }`), so it voids every record of its level.
  */
-function identifiedRecordsOf(members: readonly unknown[]): readonly IdentifiedRecord[] {
-  const records: IdentifiedRecord[] = []
-  let holdsEmpty = false
+function contentRecordsOf(members: readonly unknown[]): readonly ContentRecord[] {
+  const records: ContentRecord[] = []
+  let besideEmptyView = false
   const visit = (node: unknown): void => {
     if (node === null || typeof node !== 'object') return
-    const inner = Object.values(node)
-    if (inner.length === 0) holdsEmpty = true
+    if (isEmptyView(node)) besideEmptyView = true
     const id = Array.isArray(node) ? null : readOwnExactId(node as Record<string, unknown>)
-    if (id === null) inner.forEach(visit)
+    if (id === null) Object.values(node).forEach(visit)
     else records.push({ id, value: node })
   }
   members.forEach(visit)
-  if (holdsEmpty) return []
-  return records.flatMap(record => [record, ...identifiedRecordsOf(Object.values(record.value))])
+  if (besideEmptyView) return []
+  return records.flatMap(record => {
+    const inner = contentRecordsOf(Object.values(record.value))
+    return statesZero(record.value) && holdsEmptyView(record.value) ? inner : [record, ...inner]
+  })
 }
 
-const holdsEmptyCollection = (json: unknown): boolean => {
-  if (json === null || typeof json !== 'object') return false
-  const members = Object.values(json)
-  return members.length === 0 || members.some(holdsEmptyCollection)
-}
-
-/** A bucket or a column is keyed by a word (`open`, `title`); a row id of any generated kind holds a digit. */
+/** A column or a label is mostly keyed by a word (`title`); a row id of any generated kind holds a digit. */
 const isRowId = (id: string): boolean => [...id].some(c => c >= '0' && c <= '9')
 
 /**
@@ -81,14 +101,14 @@ export function servesAddressedObject(
   const address = objectAddressOf(probe)
   const json = probe.responseJson ?? tryParseJson(probe.responseBody)
   const describesRecord = (isAddressed: (id: string) => boolean): boolean =>
-    identifiedRecordsOf([json]).some(({ id, value }) => {
+    contentRecordsOf([json]).some(({ id, value }) => {
       const texts = [...(jsonPathLeaves(value)?.values() ?? [])]
       return isAddressed(id) && texts.some(text => text !== id && isNovelText(text))
     })
-  // The body states the path id under another name: nothing says which empty member would be that record's own.
+  // The body states the path id under another name: nothing says which empty view would be that record's own.
   const statesPathId = (id: string): boolean => {
     const values = [...leaves.values()]
-    return values.includes(id) && values.some(isNovelText) && !holdsEmptyCollection(json)
+    return values.includes(id) && values.some(isNovelText) && !holdsEmptyView(json)
   }
   switch (address.kind) {
     case 'no_free_argument':
