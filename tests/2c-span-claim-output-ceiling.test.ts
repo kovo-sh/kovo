@@ -17,23 +17,26 @@ import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 
-/** What the recorded run's profile rows stored, and the count every cut check stopped at. */
-const STORED_MAX_TOKENS = 16_384
-const FLASH_WINDOW = 1_048_576
+/** The recorded run's profile row; every cut check stopped at exactly its `maxTokens`. */
+const RECORDED_PROFILE = {
+  maxTokens: 16_384,
+  contextWindow: 1_048_576,
+  thinkingLevel: 'high',
+} as const
 
 describe('the output ceiling per call purpose', () => {
   const ceilingOf = (
     purpose: ProviderCallPurpose,
-    maxTokens = STORED_MAX_TOKENS,
-    contextWindow = FLASH_WINDOW,
+    maxTokens: number = RECORDED_PROFILE.maxTokens,
+    contextWindow: number = RECORDED_PROFILE.contextWindow,
   ): number =>
     resolveProviderRuntimePolicy(
-      { model: 'm', thinkingLevel: 'high', maxTokens, contextWindow },
+      { ...RECORDED_PROFILE, model: 'm', maxTokens, contextWindow },
       { purpose, env: {} },
     ).maxTokens
 
   test('the check gets its floor over a lower stored ceiling', () => {
-    assert.ok(SPAN_CLAIM_OUTPUT_FLOOR_TOKENS > STORED_MAX_TOKENS)
+    assert.ok(SPAN_CLAIM_OUTPUT_FLOOR_TOKENS > RECORDED_PROFILE.maxTokens)
     assert.equal(ceilingOf('dedupe-judge'), SPAN_CLAIM_OUTPUT_FLOOR_TOKENS)
   })
 
@@ -57,7 +60,7 @@ describe('the output ceiling per call purpose', () => {
       'patch-reviewer',
       'connection',
     ] as const)
-      assert.equal(ceilingOf(purpose), STORED_MAX_TOKENS, purpose)
+      assert.equal(ceilingOf(purpose), RECORDED_PROFILE.maxTokens, purpose)
   })
 })
 
@@ -81,7 +84,7 @@ test('on the wire: a real close asks for the floor on the check and the stored c
     s,
     liveBinder({
       ...profile,
-      ...{ maxTokens: STORED_MAX_TOKENS, contextWindow: FLASH_WINDOW, thinkingLevel: 'high' },
+      ...RECORDED_PROFILE,
     }),
   )
   const sent = bodies.map(body => {
@@ -92,7 +95,7 @@ test('on the wire: a real close asks for the floor on the check and the stored c
     return { isCheck: tools.some(tool => tool.name === SPAN_CLAIM_TOOL_NAME), max_output_tokens }
   })
   assert.deepEqual(sent, [
-    { isCheck: false, max_output_tokens: STORED_MAX_TOKENS },
+    { isCheck: false, max_output_tokens: RECORDED_PROFILE.maxTokens },
     { isCheck: true, max_output_tokens: SPAN_CLAIM_OUTPUT_FLOOR_TOKENS },
   ])
   const end = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
