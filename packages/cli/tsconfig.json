@@ -9,6 +9,7 @@
   },
   "include": [
     "src/background-job.mjs",
+    "src/persona-sign-in-observed.mjs",
     "src/setup-job-poll.mjs",
     "src/setup-job-report.mjs",
     "src/setup-jobs.mjs",

@@ -21,7 +21,7 @@ import {
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import { allowlistOrigins } from './persona-auth-cookies.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import type { SignInObservation } from './sign-in-observation.ts'
+import type { SignInObservation } from './sign-in-seen.ts'
 
 type ProofInput = Parameters<typeof proveIssuedSessionHeaders>[0]
 interface HeldCookies {

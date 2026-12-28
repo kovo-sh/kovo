@@ -14,10 +14,7 @@ import type { LabVendorRoutes } from '../src/domain.ts'
 import { resolveAuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
 import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { installFormLoginRouteGuard } from '../src/server/boundary/auth/persona-auth-browser.ts'
-import {
-  blockedSignInReason,
-  createSignInBlockRecorder,
-} from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
+import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { LabVendorSession } from '../src/server/boundary/egress/lab-vendor-route.ts'
 import { BrokerDenied, RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
@@ -28,6 +25,7 @@ import { authProxy, formPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { chattyLoginApp, POLL, PRESENCE, serveWriteLedger } from './helpers/chatty-login-app.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import type { ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
+import { blockedSignInReason } from './helpers/sign-in-cause.ts'
 
 // ---- the sign-in proxy -----------------------------------------------------------------------------
 
@@ -272,7 +270,7 @@ describe('a form login in a page that writes in the background', () => {
     const [blocked] = blocks.blockedRequests([])
     assert.equal(blocked?.code, 'redirect_blocked')
     assert.match(
-      blockedSignInReason(blocks.blockedRequests([]), []) ?? '',
+      blockedSignInReason(blocks.blockedRequests([])) ?? '',
       /^Kovo blocked a request .*\/login \(a 307 would have repeated the write at .*\/api\/mutate\)/,
     )
   })
@@ -398,7 +396,7 @@ describe('a form login in a page that writes in the background', () => {
     blocks.attach({
       on: (_event: string, listener: (request: unknown) => void) => paths.forEach(listener),
     } as unknown as Parameters<typeof blocks.attach>[0])
-    const reason = () => blockedSignInReason(blocks.blockedRequests([]), [])
+    const reason = () => blockedSignInReason(blocks.blockedRequests([]))
     await ask({ url: `${app}/ingest` })
     assert.equal(reason(), null, 'a background write before any step took nothing away')
     const [listed] = blocks.blockedRequests([])

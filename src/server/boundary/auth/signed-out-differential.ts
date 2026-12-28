@@ -16,6 +16,7 @@ import {
 } from '../transport/broker-response-custody.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import { stableAuthDocument } from './stable-auth-document.ts'
+import { NOTHING_TYPED } from './login-observation.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import type { RateLimitAnswer } from './sign-in-rate-limit.ts'
 
@@ -169,6 +170,7 @@ export function describeMadeUp(
             `the ${method} ${page} that compares a made-up credential`,
             compared.limit,
             compared.said,
+            NOTHING_TYPED,
           )
     default:
       return assertNever(compared)
@@ -209,6 +211,7 @@ export function describeDifferential(
             `the signed-out ${method} ${check.app.origin}${check.effectivePath}`,
             compared.limit,
             compared.said,
+            NOTHING_TYPED,
           )
     case 'differs': {
       const { by, signedOut } = compared

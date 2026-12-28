@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string): Promise<any> =>
@@ -579,7 +580,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
       status: typeof signIn.httpStatus === 'number' ? signIn.httpStatus : 0,
       durationMs: 0,
       authHint: `Could not locate an email/username or password input on ${LAB_ORIGIN}/sign-in.`,
-      signIn,
+      signIn: withCause(signIn),
     })
   const none = { identifier: false, password: false, oneTimeCode: false, ssoLink: false }
   fake.handlers.testPersonaAuthAction = failedAt({
@@ -601,6 +602,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
     blockedRequests: [],
     providerControl: null,
     notRunning: null,
+    cause: 'no_form',
   })
   assert.equal(env.data.check.httpStatus, 200)
   assert.match(
@@ -662,13 +664,13 @@ test("persona test: an identity provider's error answer to the sign-in names its
     status: 0,
     durationMs: 0,
     authHint: 'Browser login did not complete.',
-    signIn: {
+    signIn: withCause({
       step: 'completion',
       url: `${LAB_ORIGIN}/sign-in`,
       httpStatus: 200,
       inputs: { ...none, identifier: true },
       errorResponses: [errorResponse],
-    },
+    }),
   })
   // Synthetic body words in the shape of an identity provider refusing an outdated client SDK.
   const outdated = {

@@ -2,10 +2,8 @@ import type { AuthBrowserPage } from '../src/server/boundary/auth/auth-browser-d
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import {
-  blockedSignInReason,
-  createSignInBlockRecorder,
-} from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
+import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
+import { blockedSignInReason } from './helpers/sign-in-cause.ts'
 
 function pageAnnouncing(
   requests: ReadonlyArray<{ url: string; resourceType: string }>,
@@ -33,7 +31,7 @@ test('a refused HTTPS tunnel to a font host is presentational, never a Kovo-caus
   assert.equal(blocked.length, 1)
   assert.equal(blocked[0]?.resourceType, 'font')
   assert.equal(blocked[0]?.needed, false)
-  assert.equal(blockedSignInReason(blocked, []), null)
+  assert.equal(blockedSignInReason(blocked), null)
 })
 
 test('a refused HTTPS tunnel nothing on the page announced fails closed to not needed', () => {
@@ -48,7 +46,7 @@ test('a refused HTTPS tunnel nothing on the page announced fails closed to not n
   const blocked = recorder.blockedRequests([])
   assert.equal(blocked[0]?.resourceType, null)
   assert.equal(blocked[0]?.needed, false)
-  assert.equal(blockedSignInReason(blocked, []), null)
+  assert.equal(blockedSignInReason(blocked), null)
 })
 
 test('a refused HTTPS tunnel that carried a page script is named as the needed request', () => {
@@ -69,7 +67,7 @@ test('a refused HTTPS tunnel that carried a page script is named as the needed r
   assert.equal(blocked[0]?.resourceType, 'script')
   assert.equal(blocked[0]?.url, 'https://cdn.example.test/app.js')
   assert.equal(blocked[0]?.needed, true)
-  assert.match(blockedSignInReason(blocked, []) ?? '', /a script .*\/app\.js/)
+  assert.match(blockedSignInReason(blocked) ?? '', /a script .*\/app\.js/)
 })
 
 test('a plain-HTTP refusal joins its own request URL exactly', () => {
