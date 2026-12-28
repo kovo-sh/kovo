@@ -10,7 +10,8 @@
  *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (`sandbox_api_misuse`: an unknown member or option key, a
  *     refused string literal such as an unknown persona id, a missing required argument) and an unguarded call
  *     of a name the sandbox realm does not define (`setTimeout`, `new AbortController()`),
- *     `prove-ts-check.ts`; every other strict diagnostic is an advisory line of the refusal, or of the round's own
+ *     `prove-ts-check.ts`, or phase blocks every round refuses for their order (`prove-ts-phase-shape-lint.ts`);
+ *     every other strict diagnostic is an advisory line of the refusal, or of the round's own
  *     later `script_error` ({@link preflightAdvisoriesOf}).
  * An explore round's script passes the same compile + SDK surface check ({@link preflightExploreScript}).
  * Everything else (strictness, missing arms) is the round's own runtime error or the kernel's
@@ -254,6 +255,14 @@ function hardErrorTextOf(e: TsPreflightHardError): {
           'every kovo.* member, option key and argument exactly as /kovo-sdk/kovo.d.ts declares it',
         repair: 'fix the kovo.* call against /kovo-sdk/kovo.d.ts',
       }
+    case 'phase_shape':
+      return {
+        code: 'sandbox_api_misuse',
+        lead: 'phase block misuse',
+        expected:
+          'kovo.setup blocks, then at most one unnamed kovo.control(fn), then one kovo.probe(fn)',
+        repair: 'fix the block order',
+      }
     case 'undefined_global':
       return {
         code: 'script_error',
@@ -346,7 +355,7 @@ export async function preflightExploreScript(
   const [first, ...rest] = checked.hardErrors
   const { code, lead, repair } = hardErrorTextOf(first)
   return {
-    name: first.kind === 'sdk_misuse' ? 'TypeError' : 'ReferenceError',
+    name: first.kind === 'undefined_global' ? 'ReferenceError' : 'TypeError',
     message: [
       `preflight: ${lead} at line ${first.at.line}:${first.at.column}: ${first.message}; no round ran, no request sent`,
       ...rest.map(tsPreflightLineOf),
