@@ -22,6 +22,8 @@ type Res = { code: number; stdout: string; stderr: string }
 const ok = (stdout = ''): Res => ({ code: 0, stdout, stderr: '' })
 const fail = (stderr: string, code = 1): Res => ({ code, stdout: '', stderr })
 const GIB = 1024 ** 3
+const STOPPED_AT = '2026-12-01T00:00:05.5Z'
+const NO_CONTAINERS = { kind: 'known', rows: [] }
 
 const BUILD_OOM = {
   enomem:
@@ -44,7 +46,8 @@ function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Re
         calls.push(args.join(' '))
         if (args[0] === 'info') return ok(`${memTotal}\n`)
         if (args[0] === 'ps') return ok(containers.map((_, i) => `c${i}\n`).join(''))
-        if (args[0] === 'inspect') return ok(`${containers.join('\n')}\n`)
+        if (args[0] === 'inspect')
+          return ok(containers.map((row, i) => `c${i} ${row} ${STOPPED_AT}\n`).join(''))
         return assert.fail(`unexpected docker ${args.join(' ')}`)
       },
     }),
@@ -70,7 +73,7 @@ test('an OOM-killed or exit-137 lab container is memory exhaustion; a crashed on
   const killed = await diag.diagnoseOutOfMemory(oomKilled.engine, {
     what: 'The lab',
     texts: ['container web exited'],
-    project: 'kovo-lab-app',
+    boot: { project: 'kovo-lab-app', before: NO_CONTAINERS },
     host: vmHost,
   })
   assert.equal(killed.kind, 'out_of_memory')
@@ -84,7 +87,7 @@ test('an OOM-killed or exit-137 lab container is memory exhaustion; a crashed on
   const by137 = await diag.diagnoseOutOfMemory(sigkill.engine, {
     what: 'web',
     texts: [''],
-    project: 'p',
+    boot: { project: 'p', before: NO_CONTAINERS },
     host: vmHost,
   })
   assert.equal(by137.kind, 'out_of_memory')
@@ -94,7 +97,7 @@ test('an OOM-killed or exit-137 lab container is memory exhaustion; a crashed on
   const none = await diag.diagnoseOutOfMemory(crashed.engine, {
     what: 'web',
     texts: ['TypeError'],
-    project: 'p',
+    boot: { project: 'p', before: NO_CONTAINERS },
     host: vmHost,
   })
   assert.deepEqual(none, { kind: 'none' })
@@ -103,7 +106,7 @@ test('an OOM-killed or exit-137 lab container is memory exhaustion; a crashed on
   const noInspect = await diag.diagnoseOutOfMemory(build.engine, {
     what: 'x',
     texts: ['exit 1'],
-    project: null,
+    boot: null,
     host: vmHost,
   })
   assert.deepEqual(noInspect, { kind: 'none' }, 'a build never reads stale lab containers')
@@ -115,7 +118,7 @@ test('the memory hint reports both memory sizes, never blames the lab file, and 
   const res = await diag.diagnoseOutOfMemory(engine, {
     what: 'Building web',
     texts: [BUILD_OOM.enomem],
-    project: null,
+    boot: null,
     host: vmHost,
   })
   assert.match(res.hint, /^Building web ran out of memory in Kovo's sandbox/)
@@ -131,7 +134,7 @@ test('the memory hint reports both memory sizes, never blames the lab file, and 
   const blind = await diag.diagnoseOutOfMemory(unknown.engine, {
     what: 'x',
     texts: [BUILD_OOM.v8],
-    project: null,
+    boot: null,
     host: vmHost,
   })
   assert.match(blind.hint, /could not read the sandbox's memory size/)

@@ -39,13 +39,16 @@ import { validateLabCompose } from './lab-compose-validate.mjs'
 import {
   blamingDeadEngine,
   buildkitErrors,
+  containerStops,
   diagnoseOutOfMemory,
   diagnoseRegistryFault,
   existingLabVolumes,
   probeFailureHint,
+  refusedContainer,
   reusedVolumesNote,
   sandboxHost,
   silentEntryHint,
+  stoppedBeforeBoot,
 } from './lab-boot-diagnostics.mjs'
 import {
   checkLabNetworksSealed,
@@ -110,7 +113,8 @@ import { skippedMigrations } from './lab-supabase-migrations.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
-import { parseComposePs } from './stack.mjs'
+import { appendSetupLog } from './setup-log.mjs'
+import { dockerFailure, parseComposePs } from './stack.mjs'
 
 export {
   boundedLogTail,
@@ -312,8 +316,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const envArgs = envFiles.flatMap(segments => ['--env-file', engineJoin(labRoot, segments)])
   const base = ['-p', project, '-f', engineJoin(labRoot, shown.split('/')), ...envArgs]
   const lab = (args, options) => engine.compose([...base, ...args], { ...options, env: clerked.env })
-  const outOfMemory = (what, texts, inspect) =>
-    diagnoseOutOfMemory(engine, { what, texts, project: inspect ? project : null, host: sandboxHost(input.home) })
+  /** @param {import('./lab-boot-diagnostics.mjs').BootStops | null} boot null: no container of this boot exists yet */
+  const outOfMemory = (what, texts, boot) => diagnoseOutOfMemory(engine, { what, texts, boot, host: sandboxHost(input.home) })
 
   input.onProgress({ label: 'validating the lab file', step: 1, total: null })
   const normalized = await lab(['config', '--format', 'json'])
@@ -419,7 +423,7 @@ async function bootLab(ctx, input, secrets, egress) {
       )
       if (built.code !== 0) {
         const services = [{ name, healthy: false, logTail: buildFailureLog(output(built)) }]
-        const oom = await outOfMemory(`Building ${name}`, [output(built)], false)
+        const oom = await outOfMemory(`Building ${name}`, [output(built)], null)
         if (oom.kind === 'out_of_memory') return failed('build', oom.fixBy, services, oom.hint)
         const builder = gate === null ? null : await diagnoseBuilder(engine, gate, name, built)
         if (builder?.kind === 'builder_failed')
@@ -453,15 +457,16 @@ async function bootLab(ctx, input, secrets, egress) {
   stage('starting the lab')
   // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
   const idp = signInFile.kind === 'on' ? planLabIdp(repoDir, withSupabaseCallback(signInFile, supabase), targets.map(t => t.origin)) : null
-  const ext = await prepareLabExt(engine, project)
-  if (ext.kind === 'failed') return failed('start', 'kovo', [], ext.reason)
+  const extPlace = await prepareLabExt(engine, project)
+  if (extPlace.kind === 'failed') return failed('start', 'kovo', [], extPlace.reason)
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const full = withLabSupabase(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, supabase, own)
-  const aliases = withLabExt(full.aliases, full.model, ext.place, idp)
+  const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
+  const boot = { project, before: await containerStops(engine, project) }
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
   const oneShots = oneShotServices(full.model)
@@ -476,6 +481,20 @@ async function bootLab(ctx, input, secrets, egress) {
     })
   }
   if (up.code !== 0) {
+    logFailedUp(input.home, up, secrets)
+    // Docker refused one container: compose stopped there, so every other container's state says nothing about why.
+    const refused = refusedContainer(up.stderr, project, full.model)
+    if (refused.kind === 'refused') {
+      const down = refused.services.map(name => ({ name, healthy: false, logTail: boundedLogTail(up.stderr) }))
+      const oom = await outOfMemory('The lab', [refused.error], null)
+      if (oom.kind === 'out_of_memory') return failed('start', oom.fixBy, down, oom.hint)
+      const names = refused.services.join(' or ')
+      const said = dockerFailure(`Creating or starting the container of ${names}`, { code: up.code, stderr: refused.error }).message
+      if (refused.services.some(name => Object.hasOwn(model.services, name)))
+        return failed('start', 'compose_file', down, `${said} Fix ${names} in ${shown}, then retry.`)
+      const own = `${said} Kovo adds ${names} to the lab, so this is not your lab file: update Kovo with \`kovo setup --json\`, then retry.`
+      return failed('start', 'kovo', down, own)
+    }
     const states = await serviceStates(lab)
     const services = await failedServices(lab, model, states, up, oneShots)
     /** The log of a service only Kovo's override defines. */
@@ -483,14 +502,16 @@ async function bootLab(ctx, input, secrets, egress) {
       const logs = ['-f', '-', 'logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name]
       return boundedLogTail(output(await lab(logs, { input: Buffer.from(override) })))
     }
-    if (states.some(s => s.service === LAB_EXT_SERVICE && !(s.state === 'running' && s.health === 'healthy'))) {
+    const ext = states.find(s => s.service === LAB_EXT_SERVICE)
+    const extStopped = ext !== undefined && ext.state !== 'running' && ext.state !== 'created'
+    if (ext?.health === 'unhealthy' || (extStopped && !(await stoppedBeforeBoot(engine, boot, LAB_EXT_SERVICE)))) {
       const hint = "Kovo's mail catcher and sign-in provider did not start. If its log tail names a value of `signIn` in " +
         '.kovo/lab.json, fix that, then retry; if not, update Kovo with `kovo setup --json`.'
       const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail: await ownLogTail(LAB_EXT_SERVICE) }]
       return failed('start', idp === null ? 'kovo' : 'compose_file', down, hint)
     }
     const unhealthy = states.some(s => s.health === 'unhealthy')
-    const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], true)
+    const oom = await outOfMemory('The lab', [output(up), ...services.map(s => s.logTail.join('\n'))], boot)
     if (oom.kind === 'out_of_memory') return failed(unhealthy ? 'health' : 'start', oom.fixBy, services, oom.hint)
     const stack = await diagnoseSupabaseStart(states, ownLogTail, () => (supabase.kind === 'on' ? skippedMigrations(repoDir, supabase) : []))
     if (stack.kind === 'failed')
@@ -538,7 +559,7 @@ async function bootLab(ctx, input, secrets, egress) {
     for (const service of services) tails.set(service, await logTail(service))
     const hint = silentEntryHint(await serviceStates(lab), tails, settled.candidates) + reusedVolumesNote(volumes)
     const failedList = services.map(name => ({ name, healthy: false, logTail: tails.get(name) }))
-    const oom = await outOfMemory('The lab', [...tails.values()].map(t => t.join('\n')), true)
+    const oom = await outOfMemory('The lab', [...tails.values()].map(t => t.join('\n')), boot)
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, failedList, oom.hint)
     return failed('health', 'compose_file', failedList, hint)
   }
@@ -560,7 +581,7 @@ async function bootLab(ctx, input, secrets, egress) {
     const tail = await logTail(service)
     const state = (await serviceStates(lab)).find(s => s.service === service)
     const { fixBy, hint } = probeFailureHint(state, tail, { service, origin }, unreachable)
-    const oom = await outOfMemory(service, [tail.join('\n')], true)
+    const oom = await outOfMemory(service, [tail.join('\n')], boot)
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, [{ name: service, healthy: false, logTail: tail }], oom.hint)
     return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + reusedVolumesNote(volumes))
   }
@@ -629,6 +650,17 @@ async function bootLab(ctx, input, secrets, egress) {
     vendors: [...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase)],
     buildHosts: { kind: 'not_built' },
   }
+}
+
+/**
+ * Keep a failed `compose up`'s whole output in Kovo's log, without the lab's secrets: the result carries only its tail.
+ * @param {string} home @param {RunResult} up @param {LabBootSecrets} secrets
+ */
+function logFailedUp(home, up, secrets) {
+  const said = failed('start', 'compose_file', [], output(up).trim())
+  const scrubbed = scrubLabSecrets(scrubLabSecrets(said, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
+  const text = redactText(scrubbed.hint, { max: Number.POSITIVE_INFINITY })
+  appendSetupLog(home, `lab boot: \`docker compose up\` failed (exit ${up.code}):\n${text}`)
 }
 
 /** Healthy/unhealthy per service from `compose ps`; a one-shot (Kovo's `kovo-trust`, a migration) that exited 0 is done.

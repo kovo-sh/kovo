@@ -1,5 +1,6 @@
 // `~/.kovo/logs/setup.log`: one timestamped line per setup step, image prefetch and image load, so a slow
-// restart-to-healthy can be traced to the step that spent the time. Progress facts only: never secrets or URLs.
+// restart-to-healthy can be traced to the step that spent the time, and the whole output of a
+// lab's failed `docker compose up` (`lab-boot.mjs`, scrubbed of the lab's secrets). Never secrets.
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
