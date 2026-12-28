@@ -106,8 +106,9 @@ interface SignedOutPage {
 
 /** How the owner gets into a signed-out dashboard: the sentence above the token field, and the command below it. */
 function signInHelp(options: SignedOutPage): { subtitle: string; before: string; command: string } {
-  // `kovo login` mints a new link, whether or not the start token was used.
-  if (options.startedBy === 'kovo-cli')
+  // `kovo login` mints a new link, whether or not the start token was used. A host that is not pinned yet (`hostHint`)
+  // takes only the start token.
+  if (options.startedBy === 'kovo-cli' && options.hostHint === undefined)
     return {
       subtitle:
         'To sign in, ask your coding agent for a Kovo sign-in link, or run the command below in a terminal and open the link it prints.',

@@ -20,6 +20,7 @@ import {
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine } from './lab-engine.mjs'
+import { BUILD_LABEL } from './lab-egress.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { ALL_LABS, inScope, keptLabsNote, labProjectOf, labScope, labsDown } from './lab-scope.mjs'
 import { stopAndKeepLabs } from './lab-stop.mjs'
@@ -71,6 +72,9 @@ const commandOn = (ctx, runtime) => {
   return args => printedCommand('docker', [...host, ...args], ctx)
 }
 
+/** Commands to run one after the other. @param {string[]} commands */
+const inOrder = commands => commands.map(line => `\`${line}\``).join(', then ')
+
 /**
  * What the user reads about the labs a plain uninstall kept.
  * @param {import('./lab-stop.mjs').KeptLab[]} labs at least one
@@ -79,9 +83,8 @@ const commandOn = (ctx, runtime) => {
 function labsKeptNote(labs, remove) {
   const names = labs.map(({ project, repo }) => `the lab ${repo === null ? project : `of ${repo}`}`).join(', ')
   const [its, them] = labs.length === 1 ? ['its', 'it'] : ['their', 'them']
-  const commands = remove.map(line => `\`${line}\``).join(', then ')
   return `Stopped, and kept with ${its} data: ${names}. Install Kovo again and choose the same app to start its lab with that data.` +
-    (remove.length === 0 ? '' : ` To delete ${them} from your Docker instead: ${commands}; or run ` +
+    (remove.length === 0 ? '' : ` To delete ${them} from your Docker instead: ${inOrder(remove)}; or run ` +
       '`kovo uninstall --purge` after a new install.')
 }
 
@@ -217,18 +220,24 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     const running = labs.flatMap(({ project, repo, stop }) =>
       stop.kind === 'failed' ? [`the lab of ${repo ?? project} (${redactText(stop.reason)})`] : [])
     if (running.length > 0) return { kind: 'failed', detail: `Kovo could not stop ${running.join('; ')}.` }
-    // Compose finds what it made by the project alone. The build cache is no part of the project, and outlives `kovo lab down`.
-    const isCache = volume => {
-      const lab = labProjectOf(volume)
-      return lab !== undefined && volume.labels[PROJECT_LABEL] === undefined && inScope(scope, own => own === lab)
+    // Compose finds what it made by the project alone. The build cache is no part of the project, and outlives `kovo lab down`;
+    // so are the builder and the gate of a build that was cut off, which hold that cache and the network of the build.
+    const ofLab = thing => {
+      const lab = labProjectOf(thing)
+      return lab !== undefined && inScope(scope, own => own === lab)
     }
-    const caches = (state?.volumes ?? []).filter(isCache).map(v => v.name)
+    const besideCompose = thing => ofLab(thing) && thing.labels[PROJECT_LABEL] === undefined
+    const isBuildNetwork = network => ofLab(network) && network.labels[BUILD_LABEL] !== undefined
+    /** @param {string[]} rm @param {{ name: string }[]} things */
+    const removal = (rm, things) => (things.length === 0 ? [] : [[...rm, ...things.map(({ name }) => name)]])
     const remove = state === null ? [] : [
+      ...removal(['rm', '-f', '-v'], state.containers.filter(besideCompose)),
+      ...removal(['network', 'rm'], state.networks.filter(isBuildNetwork)),
       ...labs.map(({ project }) => ['compose', '-p', project, 'down', '--volumes']),
-      ...(caches.length === 0 ? [] : [['volume', 'rm', ...caches]]),
+      ...removal(['volume', 'rm'], state.volumes.filter(besideCompose)),
     ].map(commandOn(ctx, runtime))
     const kept = labs.length > 0 ? labsKeptNote(labs, remove)
-      : remove.length > 0 ? `Your Docker still has the build cache of earlier labs. To delete it: \`${remove.join(' ')}\`.` : null
+      : remove.length > 0 ? `Your Docker still has what earlier lab builds left. To delete it: ${inOrder(remove)}.` : null
     const others = keptLabsNote(scope)
     report.notes.push(...[kept, others].filter(note => note !== null))
     const and = others === null ? '' : ` ${others}`

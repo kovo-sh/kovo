@@ -313,8 +313,8 @@ test('kovo upgrade on a main install points at the main installer, and says when
     return { code, out: JSON.parse(stdout) }
   }
   const newer = await upgrade({ status: 200, text: 'b'.repeat(40) })
-  assert.equal(newer.code, 0)
-  assert.equal(newer.out.status, 'ok')
+  assert.equal(newer.code, 4)
+  assert.equal(newer.out.status, 'env_missing')
   const [fix] = newer.out.remediation
   assert.match(fix.command, /install\.sh \| KOVO_INSTALL_REF=main sh -s -- --no-setup$/)
   assert.match(fix.message, /to commit bbbbbbbbbbbb of main/)

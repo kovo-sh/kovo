@@ -4,8 +4,9 @@
 import { dropOutdatedReady, peekJob, readJob } from './background-job.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
+import { redactText } from './fix-prompt.mjs'
 import { isKeptByUninstall } from './lab-folders.mjs'
-import { PROJECT_LABEL } from './lab-network.mjs'
+import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
   appRepo, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask, START_JOB,
@@ -178,15 +179,22 @@ export const setupLabBoot = (state, repo) =>
 
 /**
  * What setup's lab step starts: the restore of a lab a plain uninstall kept, so that its data stays as it was (a boot runs
- * the seeds again), else a boot. One whose containers are gone, with the sandbox for example, is booted.
+ * the seeds again), else a boot. One whose containers are gone, with the sandbox for example, is booted; when Docker does not
+ * say whether they are, nothing starts. A job that runs or ended unread is what the caller polls, so Docker is not asked.
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {string} repo @param {JobDeps} deps
- * @returns {Promise<Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }>>}
+ * @returns {Promise<Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }> | JobError>}
  */
 export async function setupLabTask(ctx, home, state, repo, deps) {
   const project = labProjectName(repo)
   if (!isKeptByUninstall(home, project)) return setupLabBoot(state, repo)
+  const job = peekJob(home, labJobName(repo), ctx.now())
+  if (job !== null && job.kind !== 'crashed') return { kind: 'lab_restore', repo }
   const there = await deps.labEngine(ctx, home).docker(['ps', '-aq', '--filter', `label=${PROJECT_LABEL}=${project}`])
-  return there.code === 0 && there.stdout.trim() !== '' ? { kind: 'lab_restore', repo } : setupLabBoot(state, repo)
+  if (there.code !== 0) {
+    const reason = `Kovo did not start the lab it kept, because Docker did not list its containers: ${redactText(lastLine(there))}`
+    return { kind: 'error', reason, fixes: [] }
+  }
+  return there.stdout.trim() !== '' ? { kind: 'lab_restore', repo } : setupLabBoot(state, repo)
 }
 
 /**
