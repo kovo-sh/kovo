@@ -9,10 +9,9 @@ import { planLab } from './lab-plan.mjs'
 import { saveLabEntry } from './lab-state.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
-import { scopeVendorQuestions } from './lab-vendors.mjs'
 import { resolveHome } from './rpc.mjs'
 import { labProjectId, loadSetupState } from './setup-state.mjs'
-import { recordLabBoot } from './lab-boot-consent.mjs'
+import { recordLabBoot, recordOtherLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
@@ -107,13 +106,11 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
         [remediation('Check the lab boot again', LAB_BOOT)],
       )
     }
-    const finished = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
-    // Option commands in data.vendorQuestions keep `--repo`, like the remediation commands.
-    const result =
-      finished.kind === 'vendor_choice' ? { ...finished, questions: scopeVendorQuestions(lab, finished.questions) } : finished
+    const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
     const data = { ...labData(result), source }
     const outcome = labOutcome(result, data, ctx)
     if (selectedRepo === repo) recordLabBoot(home, outcome, ctx.now)
+    else recordOtherLabBoot(home, repo, outcome, ctx.now)
     if (result.kind === 'needs_human' || result.kind === 'vendor_choice')
       return emit('needs_human', result.reason, data, outcome.fixes)
     if (result.kind === 'lab_file_missing') return emit('lab_file_needed', outcome.reason, data, outcome.fixes)

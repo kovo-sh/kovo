@@ -44,7 +44,7 @@ function parseImageRef(image) {
 }
 
 /** Node's arch -> the OCI platform architecture of the Linux engine that will run the image. */
-const ociArch = (nodeArch = arch()) => (nodeArch === 'x64' ? 'amd64' : nodeArch)
+export const ociArch = (nodeArch = arch()) => (nodeArch === 'x64' ? 'amd64' : nodeArch)
 
 /** Anonymous bearer token from the registry's own `WWW-Authenticate` challenge (any OCI registry, no host list). */
 async function bearerToken(fetchImpl, challenge, repository) {
@@ -206,6 +206,36 @@ export async function imageDownloadMb(fetchImpl, image, platformArch = ociArch()
   } catch {
     return null
   }
+}
+
+/**
+ * @typedef {{ image: string, mb: number | null, older: boolean }} ImageDownload `mb`: null when nobody told the size; `older`:
+ *   the engine has another version of the image, whose layers it does not download again
+ */
+
+/** The repository of an image reference, without its tag and digest. @param {string} image */
+const repositoryOf = image => image.split('@')[0].replace(/:[^:/]*$/, '')
+
+/**
+ * The images of `images` the engine does not have yet, in their order.
+ * @param {(args: string[]) => Promise<{ code: number, stdout?: string }>} docker @param {string[]} images
+ * @param {(image: string) => number | null | Promise<number | null>} sizeMb the whole download of an image
+ * @returns {Promise<ImageDownload[]>}
+ */
+export async function missingImages(docker, images, sizeMb) {
+  const missing = []
+  for (const image of images) {
+    if ((await docker(['image', 'inspect', '--format', '{{.Id}}', image])).code === 0) continue
+    const others = await docker(['image', 'ls', '--quiet', repositoryOf(image)])
+    missing.push({ image, older: others.code === 0 && String(others.stdout ?? '').trim() !== '' })
+  }
+  return Promise.all(missing.map(async ({ image, older }) => ({ image, mb: await sizeMb(image), older })))
+}
+
+/** "downloading Kovo's images (1 of 2, 505 MB)" @param {string} what @param {ImageDownload[]} downloads @param {number} index */
+export function downloadLabel(what, downloads, index) {
+  const { mb, older } = downloads[index]
+  return `downloading ${what} (${index + 1} of ${downloads.length}${mb === null ? '' : `, ${older ? 'up to ' : ''}${mb} MB`})`
 }
 
 /**

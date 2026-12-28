@@ -171,7 +171,7 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
       { default: net },
       transparent,
     )
-    const pulled = await stack.pullSupabaseImages(engine, supabase)
+    const pulled = await stack.pullSupabaseImages(engine, supabase, () => {})
     assert.equal(pulled.kind, 'pulled', JSON.stringify(pulled))
     const built = await lab(['build'])
     assert.equal(built.code, 0, built.stderr)

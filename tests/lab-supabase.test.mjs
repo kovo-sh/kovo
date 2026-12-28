@@ -476,7 +476,7 @@ test('images are pulled before the lab starts, only when missing', async () => {
       return pull
     }
     return {
-      result: await pullSupabaseImages({ docker }, { postgres: 17 }),
+      result: await pullSupabaseImages({ docker }, { postgres: 17 }, () => {}),
       pulled: calls.filter(c => c[0] === 'pull').map(c => c[1]),
     }
   }

@@ -11,7 +11,7 @@ import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { imageDownloadMb, loadPrefetchedImages } from './image-prefetch.mjs'
+import { downloadLabel, imageDownloadMb, loadPrefetchedImages, missingImages } from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
@@ -119,7 +119,7 @@ export async function loadImages(local, home, onLabel) {
   })
 }
 
-/** @typedef {{ image: string, mb: number | null }} ImageDownload `mb`: null when the registry did not tell */
+/** @typedef {import('./image-prefetch.mjs').ImageDownload} ImageDownload */
 
 /**
  * Kovo's images the engine does not have yet, in the order `startStack` pulls them.
@@ -127,12 +127,8 @@ export async function loadImages(local, home, onLabel) {
  */
 export async function imageDownloads(local, home) {
   const config = resolveStackConfig(local, home, {}, { forUp: true })
-  const missing = []
-  for (const image of [config.kovoImage, config.workerImage]) {
-    const there = await runStackDocker(local, config, ['image', 'inspect', '--format', '{{.Id}}', image])
-    if (there.code !== 0) missing.push(image)
-  }
-  return Promise.all(missing.map(async image => ({ image, mb: await imageDownloadMb(fetch, image) })))
+  const docker = args => runStackDocker(local, config, args)
+  return missingImages(docker, [config.kovoImage, config.workerImage], image => imageDownloadMb(fetch, image))
 }
 
 /**
@@ -143,10 +139,7 @@ export async function imageDownloads(local, home) {
  */
 function tellDownloads(ctx, downloads, onDownload, onDone) {
   if (downloads.length === 0) return ctx
-  const tell = index => {
-    const { mb } = downloads[index]
-    onDownload(`downloading Kovo's images (${index + 1} of ${downloads.length}${mb === null ? '' : `, ${mb} MB`})`)
-  }
+  const tell = index => onDownload(downloadLabel("Kovo's images", downloads, index))
   tell(0)
   /** @type {JobCtx['runner']} */
   const runner = async (command, args, options) => {
