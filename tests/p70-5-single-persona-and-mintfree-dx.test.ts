@@ -74,6 +74,11 @@ function surface() {
     },
   }
 }
+/** `rows` in the order `ops` names them: the same rows whole, whatever order the board lists them in. */
+const inOrder = <R extends { method: string; pathTemplate: string }>(
+  rows: readonly R[],
+  ops: readonly string[],
+) => ops.map(op => rows.find(r => `${r.method} ${r.pathTemplate}` === op))
 const names = (rows: readonly { method: string; pathTemplate: string }[]): string[] =>
   rows.map(r => `${r.method} ${r.pathTemplate}`)
 
@@ -104,7 +109,7 @@ describe('the open work keeps one row per operation', () => {
   const APPROVE = 'POST /orders/:id?command=approve'
   const CANCEL = 'POST /orders/:id?command=cancel'
 
-  it('states the bare path and each variant as the ledger holds them, in first-seen order', () => {
+  it('states the bare path and each variant as the ledger holds them, by wire state', () => {
     const s = surface()
     s.source(APPROVE, 'GET /other', CANCEL, 'POST /orders/{id}')
     s.answer('POST /orders/7?command=approve', 'mia', 200)
@@ -114,7 +119,9 @@ describe('the open work keeps one row per operation', () => {
     s.judge(CANCEL, 'max', 'header_contract')
     s.judge(CANCEL, 'max', 'intra_tenant_rbac')
     const rows = s.queue()
-    assert.deepEqual(rows, s.open())
+    assert.equal(s.open().length, 4)
+    // The bare path is an unsent write beside a `2xx`; the two proved variants stand last.
+    assert.deepEqual(rows, inOrder(s.open(), ['POST /orders/:id', 'GET /other', APPROVE, CANCEL]))
     const byOp = new Map(rows.map(r => [`${r.method} ${r.pathTemplate}`, r]))
     assert.deepEqual([...byOp.keys()].sort(), ['GET /other', 'POST /orders/:id', APPROVE, CANCEL])
     assert.deepEqual(byOp.get(APPROVE)?.answeringPersonas, { mia: [200] })
@@ -133,8 +140,9 @@ describe('the open work keeps one row per operation', () => {
       assert.deepEqual(names(s.queue()), [stated])
       s.source(CANCEL)
       const rows = s.queue()
-      assert.deepEqual(names(rows), [stated, CANCEL])
-      assert.deepEqual(rows[1]?.answeringPersonas, {}, 'no request reached it')
+      // An unsent write on a path that answered `2xx` stands before the write one persona was served.
+      assert.deepEqual(names(rows), [CANCEL, stated])
+      assert.deepEqual(rows[0]?.answeringPersonas, {}, 'no request reached it')
     })
 
   it('a variant judged in every family leaves under its own spelling, and its sibling stands', () => {
@@ -164,7 +172,14 @@ describe('the open work keeps one row per operation', () => {
     s.answer('POST /graphql#gql:query:orders', 'mia', 200)
     s.answer('POST /graphql#gql:mutation:approve', 'mia', 200)
     assert.equal(s.open().length, 6)
-    assert.deepEqual(s.queue(), s.open())
+    const served = [
+      'POST /index.php?action=list',
+      'POST /index.php?action=edit',
+      'POST /graphql#gql:query:orders',
+      'POST /graphql#gql:mutation:approve',
+    ]
+    const unsent = [APPROVE, 'GET /orders/:id']
+    assert.deepEqual(s.queue(), inOrder(s.open(), [...served, ...unsent]))
   })
 })
 
