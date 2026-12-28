@@ -87,6 +87,7 @@ function fakeEngine(
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       if (args[0] === 'network' || args[0] === 'cp' || args[0] === 'exec' || args[0] === 'volume')
         return ok()
+      if (cmd.startsWith('ps -aq --filter label=com.docker.compose.project=')) return ok()
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }

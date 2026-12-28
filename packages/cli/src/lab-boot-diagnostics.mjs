@@ -7,6 +7,7 @@
 //   - the sandbox ran out of memory (a build or container killed for memory): say so with the sandbox's and the host's
 //     memory, never blame the lab file, and give the fixes in order (a lighter build, then a bigger sandbox)
 //   - the engine itself stopped answering (asked, never read from an error text): Kovo's problem, not the lab file's
+//   - Docker refused to create or start one container: name its service and show Docker's own error
 //   - the connection to an image registry broke (reset, timeout, a 5xx answer): a network fault to retry, not the lab file
 import { totalmem } from 'node:os'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -201,22 +202,105 @@ export function memoryEvidenceLine(texts) {
 }
 
 /**
- * Lab containers the engine killed for memory (`State.OOMKilled`) or with exit code 137.
- * @param {LabEngine} engine @param {string} project @returns {Promise<string | null>} the evidence, else null
+ * How each lab container last stopped. Docker keeps `FinishedAt`, and can keep `OOMKilled`, when a container starts
+ * again, so a mark counts for this boot only when `FinishedAt` changed since the boot began (the engine's own times are
+ * compared with each other: a VM's clock can differ from the host's).
+ * @typedef {{ id: string, service: string, oomKilled: boolean, exitCode: string, finishedAt: string }} ContainerStop
+ * @typedef {{ kind: 'known', rows: ContainerStop[] } | { kind: 'unknown', reason: string }} ContainerStops
+ * @typedef {{ project: string, before: ContainerStops }} BootStops `before`: read just before `compose up`
  */
-async function killedContainers(engine, project) {
+const STOP_FORMAT =
+  '{{.Id}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.FinishedAt}}'
+/** `FinishedAt` of a container that never stopped (Go's zero time). */
+const NEVER = '0001-01-01T00:00:00Z'
+
+/** @param {LabEngine} engine @param {string} project @returns {Promise<ContainerStops>} */
+export async function containerStops(engine, project) {
   const ids = await engine.docker(['ps', '-aq', '--filter', `label=${PROJECT_LABEL}=${project}`])
-  const list = ids.code === 0 ? ids.stdout.split(/\s+/).filter(Boolean) : []
-  if (list.length === 0) return null
-  const format = '{{index .Config.Labels "com.docker.compose.service"}} {{.State.OOMKilled}} {{.State.ExitCode}}'
-  const res = await engine.docker(['inspect', '--format', format, ...list])
-  if (res.code !== 0) return null
-  const rows = res.stdout.split(/\r?\n/).map(line => line.trim().split(/\s+/)).filter(row => row.length === 3)
-  const oom = rows.find(([, killed]) => killed === 'true')
-  if (oom !== undefined) return `the engine killed ${oom[0]} for running out of memory (OOMKilled)`
-  const sigkill = rows.find(([, , code]) => code === '137')
-  if (sigkill !== undefined) return `${sigkill[0]} was killed with exit code 137 (SIGKILL, what the out-of-memory killer sends)`
+  if (ids.code !== 0) return { kind: 'unknown', reason: lastLine(ids) }
+  const list = ids.stdout.split(/\s+/).filter(Boolean)
+  if (list.length === 0) return { kind: 'known', rows: [] }
+  const res = await engine.docker(['inspect', '--format', STOP_FORMAT, ...list])
+  if (res.code !== 0) return { kind: 'unknown', reason: lastLine(res) }
+  const rows = res.stdout.split(/\r?\n/).map(line => line.trim().split(/\s+/)).filter(row => row.length === 5)
+  return {
+    kind: 'known',
+    rows: rows.map(([id, service, oom, exitCode, finishedAt]) => ({ id, service, oomKilled: oom === 'true', exitCode, finishedAt })),
+  }
+}
+
+/**
+ * The lab containers that stopped during this boot.
+ * @param {LabEngine} engine @param {BootStops} boot @returns {Promise<ContainerStops>}
+ */
+async function stopsInBoot(engine, { project, before }) {
+  if (before.kind === 'unknown') return before
+  const after = await containerStops(engine, project)
+  if (after.kind === 'unknown') return after
+  const old = new Map(before.rows.map(row => [row.id, row.finishedAt]))
+  return { kind: 'known', rows: after.rows.filter(row => row.finishedAt !== NEVER && row.finishedAt !== old.get(row.id)) }
+}
+
+/**
+ * Whether a stopped `service` had already stopped before this boot, which then never got to start it.
+ * @param {LabEngine} engine @param {BootStops} boot @param {string} service
+ */
+export async function stoppedBeforeBoot(engine, boot, service) {
+  if (boot.before.kind === 'unknown' || !boot.before.rows.some(row => row.service === service)) return false
+  const stops = await stopsInBoot(engine, boot)
+  return stops.kind === 'known' && !stops.rows.some(row => row.service === service)
+}
+
+/**
+ * Lab containers the engine killed during this boot, for memory (`State.OOMKilled`) or with exit code 137.
+ * @param {LabEngine} engine @param {BootStops} boot @returns {Promise<string | null>} the evidence, else null
+ */
+async function killedContainers(engine, boot) {
+  const stops = await stopsInBoot(engine, boot)
+  if (stops.kind === 'unknown') return null
+  const oom = stops.rows.find(row => row.oomKilled)
+  if (oom !== undefined) return `the engine killed ${oom.service} for running out of memory (OOMKilled)`
+  const sigkill = stops.rows.find(row => row.exitCode === '137')
+  if (sigkill !== undefined) return `${sigkill.service} was killed with exit code 137 (SIGKILL, what the out-of-memory killer sends)`
   return null
+}
+
+// What `docker compose up` prints (plain progress) when the engine refuses a container: the engine's error alone on the
+// last line and, on a create, also after the container's label (`service:web:1`, or `Container <name>` when recreated).
+// A refused start has no such label: its container's last event stays `Starting`.
+const DAEMON_ERROR = 'Error response from daemon: '
+const REFUSED_CONTAINER = /^(?:service:(\S+):\d+|Container (\S+))\s+(?:Error\s+)?Error response from daemon: /
+const CONTAINER_EVENT = /^Container (\S+)\s+(\S+)/
+const UNFINISHED = new Set(['Creating', 'Recreate', 'Starting'])
+
+/**
+ * The services whose container Docker refused to create or start, with Docker's own error.
+ * @typedef {{ kind: 'none' } | { kind: 'refused', services: string[], error: string }} RefusedContainer `services` has
+ *   more than one name only when compose was busy with several and did not say which one was refused
+ * @param {string} stderr of `docker compose up` @param {string} project
+ * @param {{ services: Record<string, { container_name?: string }> }} model @returns {RefusedContainer}
+ */
+export function refusedContainer(stderr, project, model) {
+  const lines = stderr.split(/\r?\n/).map(line => line.trim())
+  const at = lines.findIndex(line => line.startsWith(DAEMON_ERROR))
+  if (at === -1) return { kind: 'none' }
+  const error = lines.slice(at).join('\n').trim()
+  /** @param {string} name of a container */
+  const serviceOf = name => {
+    const named = Object.keys(model.services).find(s => model.services[s].container_name === name)
+    if (named !== undefined) return named
+    return name.startsWith(`${project}-`) ? name.slice(project.length + 1).replace(/-\d+$/, '') : name
+  }
+  /** @type {Map<string, string>} */
+  const last = new Map()
+  for (const line of lines.slice(0, at)) {
+    const refused = REFUSED_CONTAINER.exec(line)
+    if (refused !== null) return { kind: 'refused', services: [refused[1] ?? serviceOf(refused[2])], error }
+    const event = CONTAINER_EVENT.exec(line)
+    if (event !== null) last.set(event[1], event[2])
+  }
+  const services = [...last].filter(([, event]) => UNFINISHED.has(event)).map(([name]) => serviceOf(name)).sort()
+  return services.length === 0 ? { kind: 'none' } : { kind: 'refused', services, error }
 }
 
 /** @param {LabEngine} engine @returns {Promise<SandboxMemory>} */
@@ -275,14 +359,14 @@ export function outOfMemoryHint(what, evidence, memory, host) {
 /**
  * Whether a failed boot ran out of memory, from the failing output and (with `project`) the lab containers' state.
  * @param {LabEngine} engine
- * @param {{ what: string, texts: string[], project: string | null, host: SandboxHost }} input `project` null for a
+ * @param {{ what: string, texts: string[], boot: BootStops | null, host: SandboxHost }} input `boot` null for a
  *   build (no lab container of this boot exists yet)
  * @returns {Promise<MemoryDiagnosis>}
  */
 export async function diagnoseOutOfMemory(engine, input) {
   const line = memoryEvidenceLine(input.texts)
   const evidence =
-    line !== null ? `its output shows ${quoted(line)}` : input.project === null ? null : await killedContainers(engine, input.project)
+    line !== null ? `its output shows ${quoted(line)}` : input.boot === null ? null : await killedContainers(engine, input.boot)
   if (evidence === null) return { kind: 'none' }
   const hint = outOfMemoryHint(input.what, evidence, await sandboxMemory(engine), input.host)
   return { kind: 'out_of_memory', fixBy: 'sandbox_memory', hint }
