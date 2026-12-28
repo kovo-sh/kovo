@@ -383,7 +383,10 @@ test('lab address without an address, a lab or a running Kovo says plainly what 
   lab.lab.kovo = 'no_engine'
   const noEngine = await ask([API])
   assert.deepEqual(outcome(noEngine), start)
-  assert.match(noEngine.message, /could not list its server container: Cannot connect to the Docker/)
+  assert.match(
+    noEngine.message,
+    /could not list its server container: Cannot connect to the Docker/,
+  )
   lab.lab.kovo = 'no_container'
   const stopped = await ask([API])
   assert.deepEqual(outcome(stopped), start)
@@ -395,7 +398,10 @@ test('lab address without an address, a lab or a running Kovo says plainly what 
     },
   })
   assert.deepEqual([unreachable.status, unreachable.exitCode], ['error', 1])
-  assert.match(unreachable.message, /^Cannot reach Kovo at http:\/\/127\.0\.0\.1:\d+ \(ECONNREFUSED\)/)
+  assert.match(
+    unreachable.message,
+    /^Cannot reach Kovo at http:\/\/127\.0\.0\.1:\d+ \(ECONNREFUSED\)/,
+  )
   assert.deepEqual(lab.origins(), [])
 })
 
