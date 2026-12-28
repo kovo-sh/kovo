@@ -3,7 +3,7 @@
  * can read runs on the live target, never on a fork the sensor is blind to. Real prove host, broker, canary broker, tap
  * statement log and untouched kernel over one loopback server per universe; the lab's fork checkout is the scripted edge.
  *   - callback canary: a lab admits callbacks of its live target containers only, so a fork's genuine one is `host_self`;
- *   - boolean pair: the lab's `kovo-db-tap` never sees a statement a fork's app sends to its own cloned server.
+ *   - boolean pair or operands: the lab's `kovo-db-tap` never sees a statement a fork's app sends to its own cloned server.
  * Minted before the first hop, the round checks no fork out; minted after it, the runner replays the round once live.
  */
 import assert from 'node:assert/strict'
@@ -169,6 +169,7 @@ async function proveStatement(
   twin: Twin,
   order: Order,
   journal: 'tapped' | 'untapped' = 'tapped',
+  mint: 'booleanPair' | 'booleanOperands' = 'booleanPair',
 ) {
   const lab = await labHostOf(t, twin, (_origin, log) => ({
     statementJournal: {
@@ -178,7 +179,11 @@ async function proveStatement(
   }))
   const script = scriptOf(
     order,
-    `const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })`,
+    mint === 'booleanPair'
+      ? `const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })`
+      : `const o = kovo.mint('booleanOperands')
+         const arm = b => \`7' AND '\${o.a}'='\${b}\`
+         const m = { base: '7', trueArm: arm(o.bEqual), falseArm: arm(o.bUnequal) }`,
     `for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
        await kovo.control(role, () => kovo.user('alice').fetch('/notes', { query: { q: v } }))`,
   )
@@ -186,10 +191,16 @@ async function proveStatement(
   return { ...lab, out: await lab.host.runProofScript(input) }
 }
 
-const SENSORS = { callback: proveCallback, statement: proveStatement } as const
+const proveOperands = (t: TestContext, twin: Twin, order: Order) =>
+  proveStatement(t, twin, order, 'tapped', 'booleanOperands')
+const SENSORS = {
+  callback: proveCallback,
+  statement: proveStatement,
+  operands: proveOperands,
+} as const
 
 describe('a round only a live-bound sensor can witness runs on the live target', () => {
-  for (const sensor of ['callback', 'statement'] as const) {
+  for (const sensor of ['callback', 'statement', 'operands'] as const) {
     const prove = SENSORS[sensor]
     it(`${sensor}: minted before the first hop, the vulnerable twin confirms with no fork`, async t => {
       const r = await prove(t, 'vulnerable', 'minted_first')

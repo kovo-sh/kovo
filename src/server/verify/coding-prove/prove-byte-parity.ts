@@ -207,7 +207,10 @@ function compareMaskedArms(
   return null
 }
 
-function jsonStringSpans(raw: string): Array<{ readonly start: number; readonly end: number }> {
+/** Every string literal of a JSON text (quotes included), in order. */
+export function jsonStringSpans(
+  raw: string,
+): Array<{ readonly start: number; readonly end: number }> {
   const spans: Array<{ readonly start: number; readonly end: number }> = []
   let i = 0
   while (i < raw.length) {

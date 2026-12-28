@@ -231,6 +231,7 @@ type ExploreForkRound = Pick<
   | 'mints'
   | 'oobMints'
   | 'booleanPairs'
+  | 'booleanOperands'
   | 'round'
 >
 

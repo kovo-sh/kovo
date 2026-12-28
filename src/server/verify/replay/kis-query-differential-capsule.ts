@@ -101,9 +101,9 @@ export function queryDiffFactOf(
 
 /** The round's host-minted operand words: each rides the wire on its own, so each is its own shielded canary. */
 function canariesOf(round: QueryDiffRound): KisCanary[] {
-  // A SQL containment round's breakout canary rides the wire whole (its host-placed quote included): one canary.
+  // A SQL containment round's breakout canary rides the wire whole (its host-placed quote or operator included): one canary.
   if ('kind' in round)
-    return round.canary.kind === 'host_minted' ? [operandCanary(round.canary.value)] : []
+    return round.canary.kind === 'model_supplied' ? [] : [operandCanary(round.canary.value)]
   const minted: readonly QuotientCanary[] =
     'arms' in round
       ? [round.roundCanaries.round_1, round.roundCanaries.round_2]
@@ -278,9 +278,9 @@ function sqlContainmentRoundParses(v: Readonly<Record<string, unknown>>): boolea
     v.others.every(isExchange) &&
     isRec(c) &&
     (c.kind === 'model_supplied' ||
-      (c.kind === 'host_minted' &&
+      (((c.kind === 'host_minted' && typeof c.quoteOffset === 'number') ||
+        (c.kind === 'host_minted_unquoted' && typeof c.operatorOffset === 'number')) &&
         typeof c.value === 'string' &&
-        typeof c.quoteOffset === 'number' &&
         typeof c.entropyBits === 'number' &&
         typeof c.mintedOrder === 'number')) &&
     isRec(j) &&
