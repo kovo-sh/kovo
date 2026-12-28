@@ -13,22 +13,26 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import { observedCustodyText } from '../../core/http/body-observation.ts'
+import { decodeRecordedBody, observedCustodyText } from '../../core/http/body-observation.ts'
 import { parseWireJsonText, spelledJsonReading } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+import { declaredBodyFormat } from '../wire-body-dispatch.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import {
+  collectJsonLeavesBounded,
+  leafVisitor,
+  walkJsonBounded,
+  type JsonLeaf,
+} from './bounded-json-walk.ts'
 import type { BindingStep } from './impact-target.ts'
 import { readBodyJson, stableCanonicalJson } from './json-leaves.ts'
 import { sameRecordOperation } from './observed-operation.ts'
-import { textCarriesPercentDecoded } from './percent-decode-run.ts'
+import { carriesAtAlnumEdge } from './percent-decode-run.ts'
 import {
   idempotencyHeaders,
-  idempotencyScalars,
   keysIn,
   namesIdempotency,
   requestIdempotencyKeys,
-  type RequestKeyPlanes,
 } from './request-idempotency-keys.ts'
 import { basePath, queryValues } from './resource-identity.ts'
 import { requestHeadersBound } from './v8-family-evidence.ts'
@@ -42,11 +46,11 @@ export interface BatchControlIds {
 /** `fresh`: neither arm may be a stored idempotent answer ({@link controlIdempotencyKeyOf}). */
 export type ControlIdempotencyKey = 'fresh' | 'reused'
 
-/** One request plane, every string / number leaf wire-spelled (`spelledJsonReading`: `s` / `n` tag, then the text). */
-type Plane = { readonly value: unknown }
-/** A body plane keeps its media kind: a form and a JSON body never match, whatever their leaves spell. */
-type BodyPlane = Plane & { readonly kind: 'none' | 'json' | 'form' }
-const NO_BODY: BodyPlane = { kind: 'none', value: null }
+/**
+ * A body plane, every string / number leaf wire-spelled (`spelledJsonReading`: `s` / `n` tag, then the text). It keeps
+ * its media kind: a form and a JSON body never match, whatever their leaves spell.
+ */
+type BodyPlane = { readonly kind: 'none' | 'json' | 'form'; readonly value: unknown }
 type Headers = BindingStep['requestHeaders']
 type SentBody = Pick<BindingStep, 'requestBody' | 'requestJson' | 'requestHeaders'>
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -69,20 +73,16 @@ function recordStem(key: string): string | null {
 }
 
 /** Whether `key` spells a list position (`op[]`, `op[0]`, `r[op][0]`, `op.0`), so its value belongs to one item. */
-const namesListItem = (key: string): boolean =>
-  key
-    .replaceAll(']', '')
-    .replaceAll('.', '[')
-    .split('[')
-    .slice(1)
-    .some(part => [...part].every(c => c >= '0' && c <= '9'))
+function namesListItem(key: string): boolean {
+  const [, ...parts] = key.replaceAll(']', '').replaceAll('.', '[').split('[')
+  return parts.some(part => [...part].every(c => c >= '0' && c <= '9'))
+}
 
 /**
  * Whether a repeated key of `text` may pair with a sibling by wire order, as record-list decoders read
- * `i[][id]=1&i[][op]=a&i[][id]=2`: two or more keys repeat, another key stands between the copies, another key is a
- * member of the same record ({@link recordStem}), however often that one is sent, or another key itself names
- * a list position, which index-pairing decoders zip with this one (`id[]=1&id[]=2&op[]=a`, or `op[0]=a`, gives `op` to
- * the first id alone).
+ * `i[][id]=1&i[][op]=a&i[][id]=2`: two or more keys repeat, another key stands between the copies or joins the same
+ * record ({@link recordStem}), or another key names a list position, which index-pairing decoders zip with this one
+ * (`id[]=1&id[]=2&op[]=a`, or `op[0]=a`, gives `op` to the first id alone).
  */
 function pairsByWireOrder(text: string, byKey: ReadonlyMap<string, readonly string[]>): boolean {
   const repeated = [...byKey].flatMap(([k, values]) => (values.length > 1 ? [k] : [])),
@@ -91,10 +91,8 @@ function pairsByWireOrder(text: string, byKey: ReadonlyMap<string, readonly stri
   if (repeated.length > 1 || [...byKey.keys()].some(k => k !== key && namesListItem(k))) return true
   const stem = recordStem(key)
   if (stem !== null && [...byKey.keys()].some(k => k !== key && k.startsWith(stem))) return true
-  const wire = text
-    .split('&')
-    .filter(Boolean)
-    .map(pair => queryValues(`?${pair}`)?.has(key) === true)
+  const sent = text.split('&').filter(Boolean),
+    wire = sent.map(pair => queryValues(`?${pair}`)?.has(key) === true)
   return wire.lastIndexOf(true) - wire.indexOf(true) >= byKey.get(key)!.length
 }
 
@@ -102,35 +100,26 @@ function pairsByWireOrder(text: string, byKey: ReadonlyMap<string, readonly stri
  * Decoded pairs by key, every value spelled as a string leaf and each key's values in wire order. A by-key reading loses
  * which values pair up, so a text that {@link pairsByWireOrder} stays one opaque leaf and binds only its identical twin.
  */
-const spelledPairs = (
-  text: string,
-  byKey: ReadonlyMap<string, readonly string[]>,
-): Record<string, unknown> =>
+const spelledPairs = (text: string, byKey: ReadonlyMap<string, readonly string[]>): unknown =>
   pairsByWireOrder(text, byKey)
     ? { wire: [`s${text}`] }
     : Object.fromEntries(
-        [...byKey].map(([k, texts]) => {
-          const values = texts.map(t => `s${t}`)
-          return [k, values.length > 1 ? values : values[0]] as const
-        }),
+        [...byKey].map(([k, v]) => [k, v.length > 1 ? v.map(t => `s${t}`) : `s${v[0]}`]),
       )
 
 /** Query pairs by key; `null` when the target has no single lossless reading. */
-function queryPlane(target: string): Plane | null {
+function queryPlane(target: string): unknown {
   const byKey = queryValues(target),
     sent = target.split('#')[0] ?? ''
-  return byKey === null
-    ? null
-    : { value: spelledPairs(sent.slice(basePath(sent).length + 1), byKey) }
+  return byKey && spelledPairs(sent.slice(basePath(sent).length + 1), byKey)
 }
 
-/** The parameters of a sole `Content-Type` declaring a urlencoded form; `null` for any other declaration. */
-function formParams(h: Headers): readonly string[] | null {
-  const hits = headerValues(h, 'content-type'),
-    declared = hits.length === 1 ? hits[0] : null
-  if (typeof declared !== 'string') return null
-  const [essence, ...params] = declared.split(';').map(lower)
-  return essence === 'application/x-www-form-urlencoded' ? params.filter(Boolean) : null
+/** The folded media type, then the parameters, of a sole `Content-Type`; empty when absent, repeated or not text. */
+function contentType(h: Headers): readonly string[] {
+  const [declared, ...more] = headerValues(h, 'content-type')
+  return typeof declared === 'string' && more.length === 0
+    ? declared.split(';').map(lower).filter(Boolean)
+    : []
 }
 
 /**
@@ -142,46 +131,44 @@ function formValues(text: string): Map<string, string[]> | null {
   if (json.kind !== 'invalid_or_truncated' || json.reason === 'budget_exceeded') return null
   return text.includes('#') ? null : queryValues(`?${text}`)
 }
-const isUtf8 = (params: readonly string[]): boolean => params.every(p => p === 'charset=utf-8')
 
 /**
  * The one reading of a sealed request body: none, one declared UTF-8 urlencoded form, or one lossless JSON document with
- * no repeated key; else `null`.
+ * no repeated key; else `null`. `sent` is the plain decoded body, whose pairs `value` may keep opaque.
  */
-function bodyPlane(s: SentBody): BodyPlane | null {
-  const sealed = stepRequestBody({ step: s }),
-    text = sealed === null ? null : observedCustodyText(sealed)
+function decodedBody(sealed: string | null, h: Headers): (BodyPlane & { sent: unknown }) | null {
+  const text = sealed === null ? null : observedCustodyText(sealed)
   if (text === null) return null
-  if (text === '') return NO_BODY
-  const form = formParams(s.requestHeaders)
-  if (form !== null) {
-    const byKey = isUtf8(form) ? formValues(text) : null
-    return byKey && { kind: 'form', value: spelledPairs(text, byKey) }
+  if (text === '') return { kind: 'none', value: null, sent: undefined }
+  const [type, ...params] = contentType(h)
+  if (type === 'application/x-www-form-urlencoded') {
+    const byKey = params.every(p => p === 'charset=utf-8') ? formValues(text) : null
+    return (
+      byKey && { kind: 'form', value: spelledPairs(text, byKey), sent: Object.fromEntries(byKey) }
+    )
   }
   const json = parseWireJsonText(text)
-  return json.kind === 'unique' ? { kind: 'json', value: spelledJsonReading(json) } : null
+  if (json.kind !== 'unique') return null
+  return { kind: 'json', value: spelledJsonReading(json), sent: json.value }
 }
+const bodyPlane = (s: SentBody): BodyPlane | null =>
+  decodedBody(stepRequestBody({ step: s }), s.requestHeaders)
 
 /** Whether a declared form body of `s` sends the record id `id` as a whole value, or as one item of a joined list. */
 export function formBodyNamesId(s: SentBody, id: string): boolean {
   const body = bodyPlane(s)
   if (body?.kind !== 'form' || !isRecord(body.value)) return false
-  const leaf = `s${id}`
-  return Object.values(body.value)
-    .flat()
-    .some(v => v === leaf || itemsOf(v)?.includes(leaf) === true)
+  const leaf = `s${id}`,
+    values = Object.values(body.value).flat()
+  return values.some(v => v === leaf || itemsOf(v)?.includes(leaf) === true)
 }
 
 /** The items of a list-shaped value: an array's elements, or a comma-joined string's parts. */
-const itemsOf = (v: unknown): readonly unknown[] | null =>
-  Array.isArray(v)
-    ? v
-    : typeof v === 'string' && v.startsWith('s') && v.includes(',')
-      ? v
-          .slice(1)
-          .split(',')
-          .map(part => `s${part.trim()}`)
-      : null
+function itemsOf(v: unknown): readonly unknown[] | null {
+  if (Array.isArray(v)) return v
+  if (typeof v !== 'string' || !v.startsWith('s') || !v.includes(',')) return null
+  return Array.from(v.slice(1).split(','), part => `s${part.trim()}`)
+}
 
 /** `v` with every leaf naming an id of `from` renamed to `to` (its string / number type kept). */
 function renameIds(v: unknown, from: ReadonlySet<string>, to: string): unknown {
@@ -223,6 +210,10 @@ function narrowsToForeign(b: unknown, c: unknown, ids: BatchControlIds): boolean
  * How many requested-ID carriers `c` narrows from `b`; `null` when they differ anywhere else. A list (comma-joined too)
  * narrowed beside another non-empty list of its record is no narrowing: an app that zips the two gives
  * `{"ids":[1,2],"ops":["a"]}` its `op` for the first id alone.
+ *
+ * Stated limit (recall-9a7181d326): any direct sibling list, an array or comma-joined, refuses, so a plain projection
+ * (`fields=id,title`) does too. The wire cannot tell it from a per-record operation or field mask zipped by index
+ * (`ops: ["delete", "read"]`, `fields: ["ssn", "title"]`).
  */
 function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number | null {
   if (same(b, c)) return 0
@@ -236,15 +227,10 @@ function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number 
   const members = isRecord(b) ? Object.entries(b) : [],
     cut = members.find(([k, v]) => itemsOf(v) !== null && !same(v, right[k]))?.[0]
   const zips = ([k, v]: readonly [string, unknown]): boolean =>
-    k !== cut && (Array.isArray(v) ? v.length > 0 : namesListItem(k))
+    k !== cut && ((itemsOf(v)?.length ?? 0) > 0 || namesListItem(k))
   if (cut !== undefined && members.some(zips)) return null
-  let total = 0
-  for (const [k, v] of Object.entries(b as Record<string, unknown>)) {
-    const n = narrowedCarriers(v, right[k], ids)
-    if (n === null) return null
-    total += n
-  }
-  return total
+  const counts = Object.entries(b as object).map(([k, v]) => narrowedCarriers(v, right[k], ids))
+  return counts.reduce((sum, n) => (sum === null || n === null ? null : sum + n), 0)
 }
 
 const targetOf = (s: BindingStep): string => s.pathAndQuery ?? s.route ?? '/'
@@ -257,30 +243,37 @@ const sameAddress = (a: BindingStep, b: BindingStep): boolean =>
 const IDEMPOTENCY_KEY = 'idempotency-key'
 /** The trimmed value of a sole, non-blank `Idempotency-Key`; `null` when absent, blank, repeated or not text. */
 function soleIdempotencyKey(h: Headers): string | null {
-  const hits = headerValues(h, IDEMPOTENCY_KEY),
-    only = hits.length === 1 ? hits[0] : null
-  return typeof only === 'string' && only.trim() ? only.trim() : null
+  const [only, ...more] = headerValues(h, IDEMPOTENCY_KEY)
+  return typeof only === 'string' && more.length === 0 ? only.trim() || null : null
+}
+
+const speaksOfReplay = (name: string): boolean => lower(name).includes('replay')
+/** Every scalar of a plane at or below a member that speaks of idempotency; `null`: the walk was cut. */
+function idempotencyLeaves(plane: unknown): readonly JsonLeaf[] | null {
+  const leaves = collectJsonLeavesBounded(plane)
+  return leaves.kind === 'ok' ? leaves.value.filter(x => namesIdempotency(x.path)) : null
 }
 
 /**
- * Whether `responseHeaders` holds any idempotency header other than a sole, verbatim echo of the request's own sole
- * `Idempotency-Key` header (unrecorded headers fail closed).
+ * Whether an answered idempotency entry declares no replay: a replay flag that says `false`, or a verbatim echo of the
+ * request's sole `Idempotency-Key`. `false` under another name (`idempotency_fresh`) may mean the reverse, and an echoed
+ * key spelled `true` reads as a flag.
  */
-function hasNonEchoIdempotencyResponseHeader(
-  requestHeaders: Headers,
-  responseHeaders: Headers,
-): boolean {
-  if (!responseHeaders) return true
-  const hits = Object.entries(responseHeaders).filter(([k]) => namesIdempotency(k))
-  if (hits.length === 0) return false
-  const sent = soleIdempotencyKey(requestHeaders)
-  return !(
-    sent !== null &&
-    hits.length === 1 &&
-    lower(hits[0]![0]) === IDEMPOTENCY_KEY &&
-    typeof hits[0]![1] === 'string' &&
-    hits[0]![1].trim() === sent
-  )
+function isBenignIdempotencyEntry({ key, path, value }: JsonLeaf, sent: string | null): boolean {
+  if (speaksOfReplay(key)) return lower(String(value)) === 'false'
+  if (speaksOfReplay(path) || typeof value !== 'string' || sent === null) return false
+  return lower(sent) !== 'true' && value.trim() === sent
+}
+
+/** Whether response headers may declare a replay: unrecorded, a name repeated by casing, or an entry not benign. */
+function headersMayDeclareReplay(request: Headers, response: Headers): boolean {
+  const names = Object.keys(response ?? {}).filter(namesIdempotency),
+    said = idempotencyLeaves(response),
+    benign = (x: JsonLeaf): boolean =>
+      (speaksOfReplay(x.key) || lower(x.key) === IDEMPOTENCY_KEY) &&
+      isBenignIdempotencyEntry(x, soleIdempotencyKey(request))
+  if (!response || said?.length !== names.length || !said.every(benign)) return true
+  return new Set(names.map(lower)).size !== names.length
 }
 
 /** The host transcript as the hydrator seals it (`transcript-host-view.ts`), for {@link controlIdempotencyKeyOf}. */
@@ -292,80 +285,61 @@ export interface SealedTranscriptReader {
   readonly requestText: (e: HydratableEntry) => string | null
 }
 
-/** The decoded request body of a host entry for the key scan; `unread` when custody holds no single whole reading. */
-function sentBodyOf(e: HydratableEntry, t: SealedTranscriptReader): RequestKeyPlanes['body'] {
-  const sealed = stepRequestBody(e),
-    text = sealed === null ? null : observedCustodyText(sealed)
-  if (text === '') return { kind: 'read', value: undefined }
-  // A body the sealed view does not hold whole (cut in transit) is unread, whatever its prefix spells.
-  if (text === null || t.requestText(e) === null) return { kind: 'unread' }
-  const form = formParams(e.step.requestHeaders)
-  if (form !== null) {
-    const byKey = isUtf8(form) ? formValues(text) : null
-    return byKey ? { kind: 'read', value: Object.fromEntries(byKey) } : { kind: 'unread' }
+/** Every idempotency entry of the JSON answer of `e`; `null`: an unread body may hide one. */
+function answeredLeaves(e: HydratableEntry): readonly JsonLeaf[] | null {
+  const answer = readBodyJson(e.step)
+  if (answer.kind === 'unread') return null
+  return answer.kind === 'parsed' ? idempotencyLeaves(answer.value) : []
+}
+
+/** Whether a body {@link decodedBody} cannot read is plain text: no encoding or escape hides what it spells. */
+function isPlainText(sealed: string, h: Headers): boolean {
+  const [type = '', ...params] = contentType(h),
+    format = declaredBodyFormat(type),
+    markup = format === 'xml' || format === 'ndjson' || format === 'multipart'
+  return (
+    (markup || type === 'text/plain') &&
+    params.every(p => !p.startsWith('charset') || p === 'charset=utf-8') &&
+    headerValues(h, 'content-encoding').every(v => lower(String(v)) === 'identity') &&
+    decodeRecordedBody(sealed).kind === 'text' &&
+    !sealed.includes('\\') &&
+    !sealed.includes('&#')
+  )
+}
+
+/**
+ * What a request sends, its body read once. `named`: the keys under names that speak of idempotency, which compare whole.
+ * `other`: its path, every name and every other value. `rawBody`: a plain text body no decoder reads. `null`: a plane is
+ * unread, or the sealed view does not hold the body whole (cut in transit), whatever its prefix spells.
+ */
+function earlierRequestPlanes(
+  e: HydratableEntry,
+  t: SealedTranscriptReader,
+): { named: ReadonlySet<string>; other: readonly string[]; rawBody: string | null } | null {
+  const { requestHeaders: headers, pathAndQuery, route } = e.step,
+    target = pathAndQuery ?? route,
+    sealed = stepRequestBody(e)
+  if (target === undefined || sealed === null) return null
+  if (sealed !== '' && t.requestText(e) === null) return null
+  const body = decodedBody(sealed, headers)
+  if (body === null && !isPlainText(sealed, headers)) return null
+  const read = { kind: 'read', value: body?.sent } as const,
+    named = requestIdempotencyKeys({ headers, target, body: read }),
+    other = [basePath(target), ...target.split('#').slice(1)]
+  const names = leafVisitor(() => undefined, { onEntry: k => (other.push(k), 'descend') })
+  for (const plane of [headers, Object.fromEntries(queryValues(target) ?? []), body?.sent]) {
+    const leaves = collectJsonLeavesBounded(plane)
+    if (leaves.kind !== 'ok' || walkJsonBounded(plane, names).kind !== 'complete') return null
+    for (const x of leaves.value) if (!namesIdempotency(x.path)) other.push(String(x.value))
   }
-  const json = parseWireJsonText(text)
-  return json.kind === 'unique' ? { kind: 'read', value: json.value } : { kind: 'unread' }
-}
-
-const keysOf = (e: HydratableEntry, t: SealedTranscriptReader): ReadonlySet<string> | null => {
-  const target = e.step.pathAndQuery ?? e.step.route
-  return target === undefined
-    ? null
-    : requestIdempotencyKeys({ headers: e.step.requestHeaders, target, body: sentBodyOf(e, t) })
-}
-
-/**
- * Whether the response of `e` may declare an idempotent replay, in a header or a JSON member. A body that is no JSON
- * declares nothing, nor does a header echoing the request's own key; unrecorded headers and an unread body may.
- */
-function mayDeclareReplay(e: HydratableEntry): boolean {
-  const headers = e.step.responseHeaders,
-    answer = readBodyJson(e.step)
-  if (hasNonEchoIdempotencyResponseHeader(e.step.requestHeaders, headers)) return true
-  if (answer.kind !== 'parsed') return answer.kind === 'unread'
-  const said = idempotencyScalars(answer.value)
-  return said === null || said.flatMap(keysIn).some(v => v !== 'false')
-}
-
-/**
- * Every text the request of `e` sends, folded as {@link keysIn} folds a key: its target and each
- * header, query and body name and value. `null`: a plane is unread or its walk was cut.
- */
-function sentTexts(e: HydratableEntry, t: SealedTranscriptReader): readonly string[] | null {
-  const target = e.step.pathAndQuery ?? e.step.route ?? '',
-    query = queryValues(target),
-    body = sentBodyOf(e, t)
-  if (query === null || body.kind === 'unread') return null
-  const texts = [
-    target,
-    ...Object.entries(e.step.requestHeaders ?? {})
-      .flat()
-      .map(String),
-  ]
-  const leaves = leafVisitor(value => void texts.push(String(value)), {
-    onEntry: name => {
-      texts.push(name)
-      return 'descend'
-    },
-  })
-  if (walkJsonBounded(body.value, leaves).kind !== 'complete') return null
-  return [...texts, ...[...query].flat(2)].map(text => text.replaceAll('"', '').toLowerCase())
-}
-
-/** Every key the answer of `e` names, in a header or a JSON member; `null`: unrecorded headers or an unread body may. */
-function answeredKeys(e: HydratableEntry): readonly string[] | null {
-  const headers = e.step.responseHeaders,
-    answer = readBodyJson(e.step)
-  if (!headers || answer.kind === 'unread') return null
-  const said = answer.kind === 'parsed' ? idempotencyScalars(answer.value) : []
-  return said && [...idempotencyHeaders(headers).map(String), ...said].flatMap(keysIn)
+  return named && { named, other, rawBody: body === null ? sealed : null }
 }
 
 /**
  * kernel-r305-qa-recall-337b09-4194cb44cd5c-p0-9c043c5bfb: whether `e` may have bound a key of `own`. A server may take
  * the key under an alias no name tells, so `e` also binds a key its answer names, and the arm's own header key `sent`
- * wherever its request holds it, also inside a longer text (a path segment, a cookie pair, `token k`). The other keys of `own` may be mere flags (`idempotent: true`), so they count by name.
+ * wherever its request holds it, also inside a longer text (a path segment, a cookie pair, `token k`). The other keys of
+ * `own` may be mere flags (`idempotent: true`), so they count by name, or anywhere in a body that tells no names.
  */
 function mayHaveBound(
   e: HydratableEntry,
@@ -373,12 +347,16 @@ function mayHaveBound(
   sent: string | null,
   t: SealedTranscriptReader,
 ): boolean {
-  const [used, answered, texts] = [keysOf(e, t), answeredKeys(e), sentTexts(e, t)]
-  if (used === null || answered === null || texts === null) return true
-  const header = sent === null ? [] : keysIn(sent)
+  const asked = earlierRequestPlanes(e, t),
+    answered = answeredLeaves(e),
+    headers = e.step.responseHeaders
+  if (asked === null || answered === null || !headers) return true
+  const said = [...idempotencyHeaders(headers), ...answered.map(x => x.value)].map(String),
+    { named, other, rawBody } = asked
   return (
-    [...used, ...answered].some(k => own.has(k)) ||
-    header.some(k => texts.some(text => textCarriesPercentDecoded(text, k) !== false))
+    [...named, ...said.flatMap(keysIn)].some(k => own.has(k)) ||
+    (rawBody !== null && [...own].some(k => carriesAtAlnumEdge(rawBody, k))) ||
+    (sent !== null && keysIn(sent).some(k => other.some(text => carriesAtAlnumEdge(text, k))))
   )
 }
 
@@ -399,18 +377,21 @@ export function controlIdempotencyKeyOf(
     differ = !!kc && !!kb && !same(keysIn(kc), keysIn(kb)),
     before = transcript.order()
   const live = (arm: HydratableEntry): boolean => {
-    const own = keysOf(arm, transcript)
+    const planes = earlierRequestPlanes(arm, transcript),
+      own = planes?.rawBody === null ? planes.named : null,
+      { requestHeaders, responseHeaders } = arm.step,
+      sent = soleIdempotencyKey(requestHeaders)
     // No key in sight to share. A key header beside an unread plane still counts: the binder may read a body custody
     // could not render as no body.
-    if (!differ && !own?.size && idempotencyHeaders(arm.step.requestHeaders).length === 0)
-      return true
-    if (own === null || mayDeclareReplay(arm)) return false
+    if (!differ && !own?.size && idempotencyHeaders(requestHeaders).length === 0) return true
+    if (own === null || headersMayDeclareReplay(requestHeaders, responseHeaders)) return false
+    if (!answeredLeaves(arm)?.every(x => isBenignIdempotencyEntry(x, sent))) return false
     return transcript.entries.every(e => {
       if (e.exchangeId === arm.exchangeId || before(arm, e)) return true
       // A refusal never replays as the batch's success, so a control sharing the batch's key does not prime it. A batch
       // not known to follow the control may have bound that key, and the control be refused for its unlike body alone.
       if (!differ && arm === batch && e.exchangeId === control.exchangeId) return true
-      return !mayHaveBound(e, own, soleIdempotencyKey(arm.step.requestHeaders), transcript)
+      return !mayHaveBound(e, own, sent, transcript)
     })
   }
   if (!live(control) || !live(batch)) return 'reused'
@@ -418,31 +399,24 @@ export function controlIdempotencyKeyOf(
 }
 
 /**
- * recall-c8f4727227: the arms agree on every header but their `Idempotency-Key`, and the control's refusal is its own:
- * both arms' keys are fresh, its observed response declares no idempotent replay, and neither key spells a tenant or record id.
+ * recall-c8f4727227: for two fresh keys, the arms agree on every header but their `Idempotency-Key`, and the control's
+ * refusal is its own: its observed response declares no idempotent replay, and neither key spells a tenant or record id.
  */
 function freshIdempotencyKeyBound(
   c: BindingStep,
   b: BindingStep,
   ids: BatchControlIds,
   tenants: ReadonlySet<string>,
-  controlKey: ControlIdempotencyKey | undefined,
 ): boolean {
   const [kc, kb] = [soleIdempotencyKey(c.requestHeaders), soleIdempotencyKey(b.requestHeaders)]
-  if (controlKey !== 'fresh' || kc === null || kb === null || kc === kb) return false
-  if (hasNonEchoIdempotencyResponseHeader(c.requestHeaders, c.responseHeaders)) return false
+  if (kc === null || kb === null || kc === kb) return false
+  if (headersMayDeclareReplay(c.requestHeaders, c.responseHeaders)) return false
   const scoped = [...tenants, ids.own, ids.foreign].map(lower).filter(Boolean)
   if ([kc, kb].some(key => scoped.some(id => key.toLowerCase().includes(id)))) return false
-  const masked = (s: BindingStep) => ({
-    step: {
-      requestHeaders: Object.fromEntries(
-        Object.entries(s.requestHeaders ?? {}).map(([k, v]) => [
-          k,
-          lower(k) === IDEMPOTENCY_KEY ? IDEMPOTENCY_KEY : v,
-        ]),
-      ),
-    },
-  })
+  const masked = ({ requestHeaders: h }: BindingStep) => {
+    const kept = Object.entries(h ?? {}).filter(([k]) => lower(k) !== IDEMPOTENCY_KEY)
+    return { step: { requestHeaders: Object.fromEntries(kept) } }
+  }
   return requestHeadersBound(masked(c), masked(b), tenants)
 }
 
@@ -460,12 +434,13 @@ export function batchControlBinds(
   if (controlKey === 'reused') return false
   if (!sameAddress(c, b)) return false
   const headersBound = requestHeadersBound({ step: c }, { step: b }, tenants)
-  if (!headersBound && !freshIdempotencyKeyBound(c, b, ids, tenants, controlKey)) return false
+  if (!headersBound && controlKey !== 'fresh') return false
+  if (!headersBound && !freshIdempotencyKeyBound(c, b, ids, tenants)) return false
   const [bodyC, bodyB] = [bodyPlane(c), bodyPlane(b)]
   if (!bodyC || !bodyB || bodyC.kind !== bodyB.kind) return false
   const plane = (s: BindingStep, body: BodyPlane): unknown => {
     const query = queryPlane(targetOf(s))
-    return query && { query: query.value, body: body.value }
+    return query === null ? null : { query, body: body.value }
   }
   const [pc, pb] = [plane(c, bodyC), plane(b, bodyB)]
   // The depth-bounded canonical text also bounds every recursive walk below: an over-deep request binds nothing.
