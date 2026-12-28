@@ -73,6 +73,8 @@ export interface DispatchJob
   readonly criticalReason?: CriticalReason | null
   readonly drum?: string
   readonly resliceOf?: string
+  /** CI heal only: the failed run's head sha (no-commits-outcome.mts). */
+  readonly alreadyFixedAfterSha?: string
   readonly extraRef?: string[]
   readonly attach?: string[]
   readonly sniperVerify?: SniperVerifySpec

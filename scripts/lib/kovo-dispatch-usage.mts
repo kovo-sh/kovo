@@ -101,6 +101,8 @@ export const HOOK_DRAIN_MS = MERGE_LOCK_TIMEOUT_MS
 /** Stream-name grammar and the 40-hex commit sha every module validates against. */
 export const STREAM_RE = DISPATCH_STREAM_RE
 export const SHA_RE = /^[0-9a-f]{40}$/
+/** ci-auto-heal -> job-done: the failed CI run's head sha (`alreadyFixedAfterSha`). */
+export const ALREADY_FIXED_AFTER_FLAG = '--already-fixed-after-sha'
 
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>|<agy>] [--service-tier <t>]
@@ -135,6 +137,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --lease <globs>        implement: the single job's file lease (comma-separated, repeatable; a DAG job sets "lease").
+  ${ALREADY_FIXED_AFTER_FLAG} <sha>  implement (ci-auto-heal): the failed CI run's head. An ALREADY_ON_MAIN claim may cite a main
+                         commit after it, even one the job's base already holds (scripts/lib/no-commits-outcome.mts).
   --model opus|${OPUS56_MODEL}|fable  opus -> claude-opus-5-6 (default in every mode and kernel lane); ${OPUS56_MODEL}: accepted synonym;
                          fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback;
                          ${OPUS_CYBER_MODEL} / ${FABLE_CYBER_MODEL}: Tier-1.5 cyber-verified Opus / Fable proxy (the node's

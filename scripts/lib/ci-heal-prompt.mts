@@ -2,6 +2,10 @@
  * ci-auto-heal worker briefs (scripts/ci-auto-heal.mjs): the heal / owned-fix prompt built from the bounded failure
  * dossier, and the fresh-session R3-05 kernel review prompt. Pure string builders.
  */
+import { MAX_FAILING_TESTS } from './ci-heal-dossier.mts'
+import { isAggregatorJob } from './ci-heal-local-verify.mts'
+import { failingFilesOf, uncoveredJobs } from './ci-heal-train-fate.mts'
+import { ALREADY_ON_MAIN_PREFIX } from './no-commits-outcome.mts'
 import { generatedRawFactsLine } from './raw-facts-justification.mts'
 
 const { neutralizeSecurityBriefText } = (await import(
@@ -23,6 +27,8 @@ interface HealDossier {
   }[]
   readonly suspectCommits: readonly { readonly sha: string; readonly subject: string }[]
   readonly newerInProgress?: { readonly runId: string; readonly headSha: string } | null
+  /** Set when the failed log was read incompletely: its test list may miss failures. */
+  readonly logUnreadable?: string
 }
 
 /** A bounded heal attempt, or the ONE owned fix after `maxAttempts` failed attempts (its history inlined). */
@@ -50,6 +56,33 @@ interface HealPromptInput {
  */
 export function buildHealPrompt(input: HealPromptInput): string {
   return neutralizeSecurityBriefText(rawHealPrompt(input))
+}
+
+/**
+ * The heal's `## Deliverable Check`: the failed run's test files pass. Declared only when those files are the whole
+ * failure (every failed job names its test files, the log was read in full) and reproduce off GitHub; otherwise the
+ * brief has none and an already-on-main claim stays unverified.
+ */
+function healDeliverableCheck(dossier: HealDossier, ciOnly: boolean): string[] {
+  const files = failingFilesOf(dossier.failedJobs)
+  const unnamed = uncoveredJobs(dossier.failedJobs, new Set(files), {
+    aggregates: isAggregatorJob,
+    maxTests: MAX_FAILING_TESTS,
+  })
+  if (ciOnly || dossier.logUnreadable || files.length === 0 || unnamed.length > 0) return []
+  const cmd = ['npx', 'tsx', '--test', ...files]
+  return [
+    '## Already fixed on main',
+    `If these tests already pass on your base because a commit after \`${dossier.headSha}\` fixed them, commit nothing and end with`,
+    `\`${ALREADY_ON_MAIN_PREFIX} <sha>\` naming that one main commit (it may be your base or older, never the failed head or its history).`,
+    'The host re-runs the check below: it must fail on the first parent of that commit and pass on main.',
+    '',
+    '## Deliverable Check',
+    '```json',
+    JSON.stringify({ exit_commands: [{ id: 'ci-failing-tests', cmd }] }, null, 2),
+    '```',
+    '',
+  ]
 }
 
 function rawHealPrompt({
@@ -118,6 +151,7 @@ function rawHealPrompt({
     '5. Validate with targeted `node --test` runs, `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`, and `bash scripts/sim-gate.sh`.',
     '6. Never print secrets, tokens, or raw probe strings.',
     '',
+    ...healDeliverableCheck(dossier, ciOnly),
   ].join('\n')
 }
 

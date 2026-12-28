@@ -24,7 +24,7 @@ import {
 } from './ci-heal-job.mts'
 import { buildHealPrompt } from './ci-heal-prompt.mts'
 import { healLockGate } from './ci-heal-red-lock-gate.mts'
-import { type OwnedFix, ownedFixOwnerAlive } from './ci-heal-state.mts'
+import { HEAL_ALREADY_ON_MAIN, type OwnedFix, ownedFixOwnerAlive } from './ci-heal-state.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
 
 /** Outcomes that hand a heal off (landed / on the train); `healHandoffFate` reads back whether it actually landed. */
@@ -92,7 +92,10 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
       const kernel = branchExists
         ? detectKernelFiles({ exec, root, base: opts.branch, head: healBranch })
         : null
-      const dispatchArgv = healDispatchArgv(stream, promptFile, { priority })
+      const dispatchArgv = healDispatchArgv(stream, promptFile, {
+        priority,
+        failedHeadSha: dossier.headSha,
+      })
       const plan = {
         dispatch: ['node', ...dispatchArgv],
         kernelReview: kernel ? kernel.files.length > 0 : 'after_dispatch',
@@ -186,7 +189,13 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
     )
     if (dry) {
       const plan = {
-        dispatch: ['node', ...healDispatchArgv(ownedStream, promptFile, { priority: 'critical' })],
+        dispatch: [
+          'node',
+          ...healDispatchArgv(ownedStream, promptFile, {
+            priority: 'critical',
+            failedHeadSha: dossier.headSha,
+          }),
+        ],
       }
       return {
         code: EXIT.OK,
@@ -213,7 +222,11 @@ export function runHealAttempts(tick: HealTick): HealOutcome {
     }
     const finish = (outcome: string, extra: JobNote = {}) =>
       settle(
-        HANDED_OFF.has(outcome) ? (outcome as 'merged' | 'enqueued') : 'failed',
+        outcome === HEAL_ALREADY_ON_MAIN
+          ? 'merged'
+          : HANDED_OFF.has(outcome)
+            ? (outcome as 'merged' | 'enqueued')
+            : 'failed',
         outcome,
         extra,
       )

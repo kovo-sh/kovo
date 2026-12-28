@@ -259,6 +259,14 @@ const onPinnedNode = (argv: readonly string[], selector: string) => [
 /** A verify.yml step that runs test suites; the `verify` aggregator step only echoes other jobs' results. */
 export const TEST_STEP_RE = /\b(?:test|tests|suites?|shard)\b/i
 export const AGGREGATOR_STEP_RE = /^require every verification job and matrix shard to succeed$/i
+/** A failed job that only reports other jobs' failures: no test of its own, every failed step the aggregator's. */
+export const isAggregatorJob = (j: {
+  readonly failingTests: readonly string[]
+  readonly failedSteps: readonly string[]
+}): boolean =>
+  j.failingTests.length === 0 &&
+  j.failedSteps.length > 0 &&
+  j.failedSteps.every(s => AGGREGATOR_STEP_RE.test(s))
 
 /** Split one `--log-failed` line (`<job>\t<step>\t<ts> <msg>`) into parts. */
 export function splitLogLine(line: string) {

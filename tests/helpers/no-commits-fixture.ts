@@ -78,7 +78,13 @@ export function noCommitsFixture(): NoCommitsFixture {
       writeFileSync(p, `# Stream: feat\n\nDo the thing.\n${block}`)
       return p
     },
-    job: (promptFile, lease) => ({ branch: 'agents/feat', baseSha: base, promptFile, lease }),
+    job: (promptFile, lease) => ({
+      branch: 'agents/feat',
+      baseSha: base,
+      promptFile,
+      lease,
+      alreadyFixedAfterSha: null,
+    }),
     dispose: () => rmSync(root, { recursive: true, force: true }),
   }
 }

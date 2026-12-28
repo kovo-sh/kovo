@@ -11,10 +11,13 @@
  *     integration branch, and its tip tree equals the tree at its merge-base with that branch (a merge repair that
  *     resolved cleanly to the integration branch's tree);
  *   - `cited_ancestor_and_deliverable`: the worker's `ALREADY_ON_MAIN: <sha>` names a commit made after the job's
- *     dispatch base (never the base or its history) that is an ancestor of the integration branch;
+ *     dispatch base (never the base or its history) that is an ancestor of the integration branch. A CI heal job
+ *     (`alreadyFixedAfterSha`) counts from the failed run's head instead: main may hold the fix before the heal's base;
  * and in both cases the same evidence: the landed commits (the branch's own commits, or the cited one) touch the
  * job's lease, and the brief's `## Deliverable Check` manifest (cutover-manifest-check.mts) passes on that tree. A
  * lease-less job or a brief without a manifest is `unverified` (exit 1): tree equality or a bare claim never settles.
+ * A CI heal has no lease (any file may hold the fix), so the host proves the cited commit IS the fix: the manifest
+ * fails on its first parent and passes on the integration branch.
  * An unreadable brief, an invalid manifest, a failed check, or a git error is `empty_unexpected`
  * (exit 1, fail closed). The other stop markers only name WHY the worker stopped; they stay failures.
  */
@@ -55,6 +58,11 @@ export interface NoCommitsJob extends ImplementBranchJob {
   readonly promptFile: string | null
   /** The stream's DAG lease globs (null = lease-less dispatch: an already-on-main claim stays unverified). */
   readonly lease: readonly string[] | null
+  /**
+   * CI heal jobs only: the failed run's head sha. A cited commit must have landed after it (instead of after `baseSha`);
+   * null = every other job. A sha that does not resolve, or is not on the integration branch, fails closed.
+   */
+  readonly alreadyFixedAfterSha: string | null
 }
 
 export interface NoCommitsDeps {
@@ -119,6 +127,12 @@ export function formatNoCommitsLine(stream: string, o: NoCommitsOutcome): string
         ? ` verified_by=${o.verifiedBy} tip=${o.tip}`
         : ` verified_by=${o.verifiedBy} cited=${o.citedSha}`
   return `[kovo-dispatch] NO_COMMITS_OUTCOME job=${stream} kind=${o.kind} exit=${r.exit}${proof} detail="${r.detail}"`
+}
+
+/** The `formatNoCommitsLine` line in a dispatcher's stderr that settled `stream` already-on-main, or null. */
+export function alreadyOnMainLine(stderr: string, stream: string): string | null {
+  const head = `[kovo-dispatch] NO_COMMITS_OUTCOME job=${stream} kind=already_on_main exit=0 `
+  return stderr.split(/\r?\n/).find(l => l.startsWith(head)) ?? null
 }
 
 /** Values of every `<prefix> value` line of the worker's final result (bullets and backticks tolerated). */
@@ -242,12 +256,29 @@ async function verifyCitedAncestor(
   if (!tip) return bad(`already-on-main claim: integration branch ${into} unresolvable`)
   if (git(repoRoot, ['merge-base', '--is-ancestor', sha, tip]).code !== 0)
     return bad(`already-on-main claim: ${claim} is not an ancestor of ${into}`)
-  // The base and everything before it was on main when the job was dispatched: citing it proves nothing.
-  if (git(repoRoot, ['merge-base', '--is-ancestor', sha, job.baseSha]).code === 0)
-    return bad(`already-on-main claim: ${claim} is not a commit made after base ${job.baseSha}`)
+  const isAncestor = (a: string, b: string) =>
+    git(repoRoot, ['merge-base', '--is-ancestor', a, b]).code
+  if (job.alreadyFixedAfterSha === null) {
+    // The base and everything before it was on main when the job was dispatched: citing it proves nothing.
+    if (isAncestor(sha, job.baseSha) === 0)
+      return bad(`already-on-main claim: ${claim} is not a commit made after base ${job.baseSha}`)
+  } else {
+    // A CI heal: the failed head and everything before it is red (or older than the red), so it proves nothing either.
+    const failed = resolveCommit(git, repoRoot, job.alreadyFixedAfterSha)
+    if (!failed)
+      return bad(`already-on-main claim: failed run head ${job.alreadyFixedAfterSha} unresolvable`)
+    if (isAncestor(failed, tip) !== 0)
+      return bad(`already-on-main claim: failed run head ${failed} is not an ancestor of ${into}`)
+    // Only git's explicit "not an ancestor" (exit 1) passes; a git error is no proof.
+    if (isAncestor(sha, failed) !== 1)
+      return bad(`already-on-main claim: ${claim} is not a commit made after failed head ${failed}`)
+  }
   const files = git(repoRoot, ['diff', '--name-only', `${sha}^1`, sha])
   if (files.code !== 0) return bad(`already-on-main claim: diff of ${claim} failed`)
-  const evidence = await alreadyOnMainEvidence(job, tip, lines(files.stdout), deps)
+  const evidence =
+    job.alreadyFixedAfterSha !== null && !job.lease?.length
+      ? await redToGreenEvidence(job, sha, tip, deps)
+      : await alreadyOnMainEvidence(job, tip, lines(files.stdout), deps)
   switch (evidence.kind) {
     case 'holds':
       return {
@@ -284,7 +315,8 @@ function resolveCommit(git: Git, repoRoot: string, rev: string): string {
 /** Host evidence for an already-on-main settlement: proven, disproven, or not provable (never ok by default). */
 type Evidence =
   | { readonly kind: 'holds' }
-  | { readonly kind: 'fails'; readonly why: string }
+  /** `checked`: the deliverable checker itself ruled FAIL (else the host could not run or read the check). */
+  | { readonly kind: 'fails'; readonly why: string; readonly checked?: true }
   | { readonly kind: 'unverified'; readonly why: string }
 
 /**
@@ -303,6 +335,27 @@ async function alreadyOnMainEvidence(
   if (!touched.some(f => deps.inLease(f, lease)))
     return { kind: 'fails', why: `landed commits touch no leased file (${lease.join(',')})` }
   return deliverableHolds(job, sha, deps)
+}
+
+/**
+ * The evidence of a lease-less CI heal: the brief's `## Deliverable Check` (the failed run's tests) passes on `tip` and
+ * is ruled FAIL on the first parent of the cited `sha`, so that commit turned it green. A test that never failed there
+ * (a flake, a GitHub-only failure, an unrelated commit) settles nothing.
+ */
+async function redToGreenEvidence(
+  job: NoCommitsJob,
+  sha: string,
+  tip: string,
+  deps: NoCommitsDeps,
+): Promise<Evidence> {
+  const green = await deliverableHolds(job, tip, deps)
+  if (green.kind !== 'holds') return green
+  const parent = resolveCommit(deps.git, deps.repoRoot, `${sha}^1`)
+  if (!parent) return { kind: 'fails', why: `first parent of ${sha} unresolvable` }
+  const before = await deliverableHolds(job, parent, deps)
+  if (before.kind === 'holds')
+    return { kind: 'fails', why: `deliverable check already passes before it (${parent}): not the fix` }
+  return before.kind === 'fails' && before.checked ? { kind: 'holds' } : before
 }
 
 /** The brief's declared `## Deliverable Check` holds on `sha` (absent = unverified; unreadable / invalid = fails). */
@@ -359,7 +412,8 @@ async function deliverableHolds(
   const why = failed.length
     ? failed.join('; ')
     : `exit=${run.status ?? run.signal} ${run.error?.message ?? ''}`.trim()
-  return { kind: 'fails', why: `deliverable check failed: ${why}` }
+  const failure = { kind: 'fails', why: `deliverable check failed: ${why}` } as const
+  return run.status === 1 && failed.length ? { ...failure, checked: true } : failure
 }
 
 const DELIVERABLE_CHECKER = fileURLToPath(new URL('../check-cutover-manifest.mts', import.meta.url))

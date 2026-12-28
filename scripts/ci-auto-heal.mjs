@@ -49,6 +49,8 @@
  *      a merge_batch_main_red lock this heal observed before dispatch is waived, never cleared; a lock replaced
  *      meanwhile blocks the landing) + `git push`; with no lock on disk the branch is enqueued on the merge train
  *      (lib/ci-heal-enqueue.mts; the train lands + pushes; HEAL_ENQUEUED, never waiting on merge-queue.lock);
+ *      a fix that landed after the failed head but before the heal started, proven by job-done (the failing tests fail
+ *      before the cited commit and pass on main), ends HEAL_ALREADY_ON_MAIN with nothing to land;
  *      a dispatch infra exit (quota-gated / no pool node / unreachable) defers (HEAL_DEFERRED) without burning an attempt;
  *      a landing CONFLICT merges main into the heal branch (lib/ci-heal-land.mts) and lands once more, same attempt;
  *   c. after `--max-attempts` consecutive failed heals: ONE owned fix job (`agents/ci-heal-<runId>-owned`, critical,
@@ -98,7 +100,7 @@ import { EXIT, USAGE, UsageError, parseArgs, resolvePaths } from './lib/ci-heal-
 import { runHealAttempts } from './lib/ci-heal-attempts.mts'
 import { MAX_FAILING_TESTS, MAX_SUSPECT_COMMITS, buildDossier, classifyRuns, clip, extractTimedOutTestFiles,
   isPureTimeoutFlake } from './lib/ci-heal-dossier.mts'
-import { AGGREGATOR_STEP_RE, verifyLocalFiles } from './lib/ci-heal-local-verify.mts'
+import { isAggregatorJob, verifyLocalFiles } from './lib/ci-heal-local-verify.mts'
 import { ciLockVerdict, healVerifyPlacement, reusableWorkerVerdict, verifyCiOnlyFailure } from './lib/ci-heal-local-verify.mts'
 import { closeExit } from './lib/merge-infra-verdict.mts'
 import { retireCiRedLock } from './lib/main-red-lock-ownership.mts'
@@ -488,9 +490,7 @@ export function runCiAutoHeal(opts, deps = {}) {
     const byHand = handFixedFiles({ exec, root, branch: opts.branch, failedHead: run.headSha, files: failingFilesOf(dossier.failedJobs) })
     if (byHand.kind === 'fault') return handoffStop(byHand)
     const queued = new Set([...byHand.files, ...fates.flatMap((f) => (pendingFix(f) ? f.files : []))])
-    const aggregates = (j) => j.failingTests.length === 0 && j.failedSteps.length > 0
-      && j.failedSteps.every((s) => AGGREGATOR_STEP_RE.test(s))
-    const open = queued.size ? uncoveredJobs(dossier.failedJobs, queued, { aggregates, maxTests: MAX_FAILING_TESTS }) : dossier.failedJobs
+    const open = queued.size ? uncoveredJobs(dossier.failedJobs, queued, { aggregates: isAggregatorJob, maxTests: MAX_FAILING_TESTS }) : dossier.failedJobs
     if (!open.length) {
       persist()
       const out = { status: 'NOOP_FIX_QUEUED', ...base, files: [...queued].sort() }

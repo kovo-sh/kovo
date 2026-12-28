@@ -91,6 +91,27 @@ describe('ALREADY_ON_MAIN bare claim', () => {
     assert.equal(noCommitsResult(out).exit, 0)
   })
 
+  it('a CI heal claim is never trusted bare: no manifest, a red main, or a commit that fixed nothing', async () => {
+    const f = fresh()
+    const landed = commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'the fix')
+    const later = commit(f.repo, 'src/c.ts', 'export const c = 3\n', 'not the fix')
+    const claim = (promptFile: string, sha: string) =>
+      classifyNoCommits(
+        { ...f.job(promptFile, null), baseSha: later, alreadyFixedAfterSha: f.base },
+        `ALREADY_ON_MAIN: ${sha}`,
+        f.deps,
+      )
+    assert.equal((await claim(f.brief(holdsB), landed)).kind, 'already_on_main')
+    assert.equal((await claim(f.brief(null), landed)).kind, 'unverified')
+    const red = { must_exist: [{ kind: 'file', path: 'src/nope.ts' }], must_not_exist: [] }
+    const stillRed = await claim(f.brief(red), landed)
+    assert.equal(stillRed.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(stillRed).detail, /deliverable check failed/)
+    const unrelated = await claim(f.brief(holdsB), later)
+    assert.equal(unrelated.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(unrelated).detail, /already passes before it .*not the fix/)
+  })
+
   it('a post-base commit that never reached main fails closed', async () => {
     const f = fresh()
     sh(f.repo, 'checkout', '-q', '-b', 'side')
