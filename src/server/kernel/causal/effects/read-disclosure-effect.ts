@@ -403,12 +403,27 @@ const contentLinesUnfolded = (text: string): string =>
 
 /**
  * `text` and every other text its format's own line folding may make of it: a calendar or contact card unfolded, a mail
- * part's quoted-printable decoded, or both. The format is never guessed: a reader must rule a value out of each.
+ * part's quoted-printable decoded, or both in either order (a card may fold inside an `=XX` escape). The format is never
+ * guessed: a reader must rule a value out of each.
  */
 function lineFoldReadings(text: string): readonly string[] {
   const decoded = quotedPrintableText(text)
-  return [...new Set([text, decoded, contentLinesUnfolded(text), contentLinesUnfolded(decoded)])]
+  const unfolded = contentLinesUnfolded(text)
+  return [
+    ...new Set([
+      text,
+      decoded,
+      unfolded,
+      contentLinesUnfolded(decoded),
+      quotedPrintableText(unfolded),
+    ]),
+  ]
 }
+/** Whether a text a JSON string holds shows `needle` under its own line folding (a text of one line has none). */
+const foldedScalarShows = (text: string, needle: string): boolean =>
+  text.includes('\n') || text.includes('\r')
+    ? lineFoldReadings(text).some(r => r.includes(needle))
+    : text.includes(needle)
 
 /**
  * Whether a mail header may continue one value over adjacent encoded words (RFC 2047) or numbered parameters (RFC
@@ -419,11 +434,38 @@ function mailHeaderValueSplit(surface: string): boolean {
   return run.includes('?==?') || run.includes('*1=') || run.includes('*1*=')
 }
 
+/**
+ * Whether a text holds a base64 mail part (RFC 2045). The part is a document of its own (a folded calendar, markup, an
+ * archive) that is not decoded here, so a text holding one never rules a value out.
+ */
+const holdsEncodedMailPart = (surface: string): boolean =>
+  withoutAsciiWhitespace(surface).toLowerCase().includes('content-transfer-encoding:base64')
+
+/** `text` with the line break and tab escapes of a quoted string decoded (JSON Lines, a script, a database dump). */
+const breakEscapesDecoded = (text: string): string =>
+  text.replaceAll('\\r', '\r').replaceAll('\\n', '\n').replaceAll('\\t', '\t')
+
+/** What a text without whitespace spells `needle` as: itself, or a base64 run holding it at any byte alignment. */
+const spellings = (needle: string): readonly string[] => [
+  withoutAsciiWhitespace(needle),
+  ...base64NeedleForms(needle),
+]
+
+/** Whether a text quoted inside another may hold one of the {@link spellings} under any line folding. */
+const quotedTextShows = (text: string, spelled: readonly string[]): boolean =>
+  mailHeaderValueSplit(text) ||
+  lineFoldReadings(text).some(reading => {
+    const run = withoutAsciiWhitespace(reading)
+    return spelled.some(s => run.includes(s))
+  })
+
 /** P71-1: whether one archive text surface may spell `needle`: an uncertain text, or any reading of it that shows it. */
 const surfaceShows = (surface: string, needle: string): boolean =>
   textReadingUncertain(surface) ||
   mailHeaderValueSplit(surface) ||
-  lineFoldReadings(surface).some(reading => readingShows(reading, needle))
+  holdsEncodedMailPart(surface) ||
+  lineFoldReadings(surface).some(reading => readingShows(reading, needle)) ||
+  quotedTextShows(breakEscapesDecoded(surface), spellings(needle))
 
 /**
  * Whether one reading of an archive text may spell `needle`: the raw or percent-decoded text, a decoded JSON key or
@@ -440,16 +482,9 @@ function readingShows(reading: string, needle: string): boolean {
   // Neither indentation between two runs nor a hard line wrap is character data to a reader.
   const joined = withoutAsciiWhitespace(decodeHtmlCharRefs(concat, 'text'))
   const wrapped = withoutAsciiWhitespace(reading)
-  const bare = withoutAsciiWhitespace(needle)
-  const spelled = [bare, ...base64NeedleForms(needle)]
+  const spelled = spellings(needle)
   if (spelled.some(s => joined.includes(s) || wrapped.includes(s))) return true
-  return (
-    json.kind === 'unique' &&
-    jsonSome(json.value, text => {
-      const run = withoutAsciiWhitespace(text)
-      return spelled.some(s => run.includes(s))
-    })
-  )
+  return json.kind === 'unique' && jsonSome(json.value, text => quotedTextShows(text, spelled))
 }
 
 /**
@@ -480,10 +515,10 @@ function heldBytesShow(p: FactEvidenceProjection, arm: CustodyArm, needle: strin
 }
 
 /**
- * Whether the arm's response may show `needle`: unobserved text, the raw text, any decoded JSON key or scalar, or a
- * non-JSON body spelling it under its escapes ({@link escapedTextShows}) or its line folding ({@link lineFoldReadings}).
- * A body cut from text because only its bytes are held is read as a whole archive ({@link heldBytesShow}). Only a
- * `false` rules it out.
+ * Whether the arm's response may show `needle`: unobserved text, the raw text, any decoded JSON key or scalar (its line
+ * folding joined: {@link foldedScalarShows}), or a non-JSON body spelling it under its escapes
+ * ({@link escapedTextShows}) or its line folding ({@link lineFoldReadings}). A body cut from text because only its
+ * bytes are held is read as a whole archive ({@link heldBytesShow}). Only a `false` rules it out.
  */
 export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
   const body = p.view.rawBodyText(arm.ref, 'response')
@@ -491,7 +526,7 @@ export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle
   const text = p.view.read(body)
   if (textCarriesPercentDecoded(text, needle) !== false) return true
   const doc = documentOf(p, arm)
-  if (doc.kind === 'json') return jsonCarries(doc.root, needle)
+  if (doc.kind === 'json') return jsonSome(doc.root, scalar => foldedScalarShows(scalar, needle))
   return escapedTextShows(text, needle) || lineFoldReadings(text).some(r => r.includes(needle))
 }
 

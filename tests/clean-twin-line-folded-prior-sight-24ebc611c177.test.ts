@@ -23,6 +23,8 @@ import {
 import { zipOf } from './fixtures/archive-fixtures.ts'
 
 const CASE = 'r305-line-folded-prior-sight-24ebc611c177-fp'
+/** The independent review's pins: the folded text sits inside a mail part, a JSON string or a split escape. */
+const REVIEW_CASE = 'r305-line-folded-review-nested-text-fp'
 type Request = Extract<CausalProofRequest, { readonly family: 'sensitive_disclosure' }>
 interface Pin {
   readonly id: string
@@ -30,9 +32,14 @@ interface Pin {
   readonly expected: { readonly confirmed: boolean; readonly reason: string }
   readonly request: Request
 }
-const { lineFoldPins: pins } = JSON.parse(
-  readFileSync(join(import.meta.dirname, `parity/corpus/${CASE}.json`), 'utf8'),
-) as { lineFoldPins: Pin[] }
+const pinsOf = (id: string): readonly Pin[] =>
+  (
+    JSON.parse(readFileSync(join(import.meta.dirname, `parity/corpus/${id}.json`), 'utf8')) as {
+      lineFoldPins: Pin[]
+    }
+  ).lineFoldPins
+const pins = pinsOf(CASE)
+const reviewPins = pinsOf(REVIEW_CASE)
 
 const SEEN = 'secret_viewer_already_seen'
 function verdict(request: Request): string {
@@ -43,7 +50,7 @@ function verdict(request: Request): string {
 }
 
 describe('a viewer that reads the secret in its own folded export', () => {
-  for (const pin of pins)
+  for (const pin of [...pins, ...reviewPins])
     test(`${pin.id} settles as pinned`, () => {
       assert.equal(verdict(pin.request), pin.expected.reason)
       assert.equal(pin.expected.confirmed, pin.side === 'tp')
@@ -52,6 +59,8 @@ describe('a viewer that reads the secret in its own folded export', () => {
   test('both polarities are pinned', () => {
     assert.equal(pins.filter(p => p.side === 'fp').length, 5)
     assert.equal(pins.filter(p => p.side === 'tp').length, 4)
+    assert.equal(reviewPins.filter(p => p.side === 'fp').length, 4)
+    assert.equal(reviewPins.filter(p => p.side === 'tp').length, 3)
   })
 
   const base = pins.find(p => p.id === 'calendar-tp')!.request
@@ -87,6 +96,10 @@ describe('a viewer that reads the secret in its own folded export', () => {
       paddedSoftBreak: `key ${a}= \t\r\n${b}\r\n`,
       softBreakInMarkup: `<p class=3D"x">${a}=\n</p><p>${b}</p>\n`,
       foldedThenQuoted: `NOTE;ENCODING=QUOTED-PRINTABLE:${a}=\r\n  ${b}\r\n`,
+      quotedMailInJson: JSON.stringify({ raw: `key ${a}=\r\n${b}\r\n` }),
+      encodedWordsInJson: JSON.stringify({
+        raw: `Subject: =?utf-8?Q?${a}?=\r\n =?utf-8?Q?${b}?=`,
+      }),
       hardWrap: `{\\rtf1 ${a}\r\n${b}}`,
       numberedParameters: `Content-Disposition: attachment;\r\n f*0="${a}";\r\n f*1="${b}"\r\n`,
     }
@@ -99,6 +112,7 @@ describe('a viewer that reads the secret in its own folded export', () => {
       foldedOther: `NOTE:${a}\r\n and more\r\n`,
       quotedOther: `Subject: Sample\r\n\r\n10% off =3D sale=\r\n today =E2=82=AC5\r\n`,
       oneEncodedWord: 'Subject: =?utf-8?Q?Caf=C3=A9?=\r\n\r\nSample\r\n',
+      windowsPathJson: '{"path":"C:\\\\new\\\\users\\\\report","note":"a\\r\\n b"}',
       formula: 'id,link,sum\n1,/a?id=001&n=42,=A1*2\n',
     }
     for (const [id, text] of Object.entries(members))
@@ -121,8 +135,8 @@ describe('mutator Family DC', () => {
         assert.ok(r.applied, `${seed.fixture} x ${m.name}`)
         assert.equal(evaluateEither(r.mutated).confirmed, false, `${seed.fixture} x ${m.name}`)
       }
-      // Adjacent encoded words are never joined, so that export rules no value out.
-      for (const v of variants.filter(x => x !== 'encoded_words')) {
+      // Adjacent encoded words are never joined and a base64 part never decoded: those exports rule no value out.
+      for (const v of variants.filter(x => x !== 'encoded_words' && x !== 'encoded_part')) {
         const free = withViewerExport(v, '0'.repeat(32))(seed.subject)
         assert.ok(free.applied && evaluateEither(free.mutated).confirmed, `${seed.fixture} x ${v}`)
       }

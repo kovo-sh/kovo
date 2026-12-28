@@ -9,6 +9,10 @@
  *   - `calendar`, `contact_card`: a ZIP member folded by CRLF and a space, or by LF and a tab (RFC 5545, RFC 6350);
  *   - `quoted_printable`: a ZIP mail member with a soft line break (RFC 2045);
  *   - `encoded_words`: a ZIP mail member whose subject splits over two encoded words (RFC 2047);
+ *   - `encoded_part`: a ZIP mail member whose base64 part is the folded calendar (RFC 2045);
+ *   - `json_lines`: a ZIP member of JSON Lines, one string the folded calendar;
+ *   - `card_escape_fold`: a ZIP contact card folded inside a quoted-printable escape;
+ *   - `bare_json`: the folded calendar as a string of a JSON body, in no archive;
  *   - `bare_calendar`: the calendar served as text, in no archive.
  * Every mutant must reject. {@link withViewerExport} also builds the confirming twin, whose export omits the secret.
  *
@@ -35,6 +39,10 @@ export const R305_DC_VARIANTS = {
     'contact_card',
     'quoted_printable',
     'encoded_words',
+    'encoded_part',
+    'json_lines',
+    'card_escape_fold',
+    'bare_json',
     'bare_calendar',
   ],
 } as const
@@ -52,6 +60,15 @@ const calendar = (a: string, b: string): string =>
     'END:VCALENDAR',
     '',
   ].join('\r\n')
+/** `text` with its last character a quoted-printable escape that a content-line fold splits. */
+const foldedEscape = (text: string): string => {
+  const hex = text
+    .charCodeAt(text.length - 1)
+    .toString(16)
+    .toUpperCase()
+    .padStart(2, '0')
+  return `${text.slice(0, -1)}=${hex[0]}\r\n ${hex[1]}`
+}
 /** Each export's one text, the value's two halves `a` and `b` on either side of a fold. */
 const TEXTS: { readonly [K in FoldedExport]: (a: string, b: string) => string } = {
   calendar,
@@ -60,12 +77,20 @@ const TEXTS: { readonly [K in FoldedExport]: (a: string, b: string) => string } 
   quoted_printable: (a, b) =>
     `Subject: Sample\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nkey =3D ${a}=\r\n${b}\r\n`,
   encoded_words: (a, b) => `Subject: =?utf-8?Q?key_${a}?=\r\n =?utf-8?Q?${b}?=\r\n\r\nSample\r\n`,
+  encoded_part: (a, b) =>
+    `Content-Type: text/calendar\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(calendar(a, b)).toString('base64')}\r\n`,
+  json_lines: (a, b) => `{"id":1}\n${JSON.stringify({ id: 2, invite: calendar(a, b) })}\n`,
+  card_escape_fold: (a, b) =>
+    `BEGIN:VCARD\r\nNOTE;ENCODING=QUOTED-PRINTABLE:${foldedEscape(a + b)}\r\nEND:VCARD\r\n`,
+  bare_json: (a, b) => JSON.stringify({ invite: calendar(a, b) }),
 }
 
 /** The response planes that serve `text`: as one stored ZIP member, or bare. */
 function served(v: FoldedExport, text: string): Rec {
   if (v === 'bare_calendar')
     return { responseHeaders: { 'content-type': 'text/calendar' }, responseBody: text }
+  if (v === 'bare_json')
+    return { responseHeaders: { 'content-type': 'application/json' }, responseBody: text }
   const zip = zipOf([{ name: 'export.txt', data: Buffer.from(text), deflate: false }])
   return {
     responseHeaders: { 'content-type': 'application/zip' },
