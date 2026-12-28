@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { createMemoryLeaseStore, readLeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
+import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import { memoryBoard, type WaiterBoard } from '../scripts/lib/pool-scheduler-priority.mts'
 
 type Row = Record<string, unknown>
@@ -67,7 +67,8 @@ function pool(demand: boolean) {
   if (demand) {
     const gate = pick([node(FULL, {}, 6), slow()], 'merge-gate')
     assert.equal(gate.action, 'wait', JSON.stringify(gate))
-    assert.ok(readLeaseSnapshot({ store }).gateDemand, 'the wait records gate demand')
+    const worker = pick([node(FAST)], 'coding-worker')
+    assert.equal(worker.reason, 'gate_priority', 'the wait records fresh gate demand')
   }
   return pick
 }
