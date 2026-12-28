@@ -194,7 +194,8 @@ describe('scope-native reviewer contract', () => {
   // the same-resource owner rank, the inherited and unfiltered-option checks, and the acquittal evidence that replaced the
   // structured no-group answer, the create that only a create rule restricts, and, in the claim check alone, the relied-on
   // restriction a cited span has to establish and the conceded runtime grant, then the host-stated pre-write owner and wire
-  // order of the actor, why a restriction denies this actor, the isolated forks and the tagged report), not re-measured on held-out decoys. The inherited and unfiltered-option checks are now
+  // order of the actor, why a restriction denies this actor, the isolated forks and the tagged report), not
+  // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const { system, tool, span } = textsOf('access_control')

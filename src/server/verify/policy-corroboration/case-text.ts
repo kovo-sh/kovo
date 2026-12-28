@@ -197,7 +197,8 @@ const actorOrderLines = ({ above, below }: CaseActorOrder): readonly string[] =>
   return above.length === 0 && below.length === 0
     ? []
     : [
-        'actor order on the wire (host-recorded: on a read that names no object, the higher persona was served what refused the lower one):',
+        'actor order on the wire (host-recorded: on a read that names no object, the higher persona was served what refused the',
+        'lower one):',
         `  above the actor: ${listed(above)}`,
         `  below the actor: ${listed(below)}`,
       ]
