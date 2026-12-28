@@ -65,15 +65,15 @@ async function reviewed(
   const session = s.open()
   await close(s, liveBinder(profile), { session })
   const settled = s.storage.eventsAfter(s.runId, 0).find(e => e.kind === TIER2_JUDGED_EVENT.settled)
-  const count = (name: string): number => session.graph.trace.get(`policy.review.${name}`) ?? 0
+  const { trace } = session.graph
   return {
     bodies,
     end: {
       outcomes: settled?.detail['outcomes'],
       persisted: s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length,
       requests: bodies.length,
-      sentBack: count('span_claim.sent_back'),
-      retried: count('insufficient.retried'),
+      sentBack: trace.get('policy.review.span_claim.sent_back') ?? 0,
+      retried: trace.get('policy.review.insufficient.retried') ?? 0,
     },
   }
 }

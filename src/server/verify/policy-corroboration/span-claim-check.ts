@@ -126,7 +126,7 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
 /** The check's settled report: only `consistent` lets either tier mint a verdict. */
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
-  /** The cited lines or the probe refute a claim. The reviewer may correct it once, then all is checked again; never the check alone. */
+  /** The cited lines or the probe refute a claim. The reviewer may correct it once, then all is checked again. */
   | { readonly kind: 'contradicted'; readonly detail: string }
   /** Any other verdict, or none, that still lists contradictions. Final: asking again could launder a contradiction. */
   | { readonly kind: 'self_inconsistent'; readonly detail: string }
