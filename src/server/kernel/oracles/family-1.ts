@@ -437,7 +437,8 @@ export function scanTenantMarkers(
       return m && isTKey(m[1]!) ? [[cleanV(m[1]!), m[2]!.toLowerCase()]] : []
     }
     // Tenant cells of a body that is one whole RFC 4180 table, by column. A quoted cell may hold newlines, so no raw line
-    // is a row. A blank row, a repeated header cell or a single-quoted cell may mean another section or dialect: no cells.
+    // is a row. A blank row, a repeated header cell, a word in a numeric column (a footer, a second header) or a
+    // single-quoted cell may mean another section or dialect: no cells.
     const tableCells = (text: string, delim: string): (readonly [key: string, value: string])[] => {
       const type = delim === '\t' ? 'text/tab-separated-values' : 'text/csv',
         table = parseDelimitedTable(type, text),
@@ -452,22 +453,37 @@ export function scanTenantMarkers(
       )
         return []
       const { header, rows } = table,
+        isNum = (c: string | undefined): boolean => !!c?.trim() && !Number.isNaN(Number(c)),
         torn = (r: readonly string[]): boolean =>
           r.every(c => !c.trim()) ||
-          r.some((c, i) => c === header[i] || c.trimStart().startsWith("'"))
+          r.some(
+            (c, i) =>
+              c === header[i] ||
+              c.trimStart().startsWith("'") ||
+              (isNum(rows[0]?.[i]) && !!c.trim() && !isNum(c)),
+          )
       if (rows.some(torn)) return []
       const at = header.flatMap((c, i) => (isTKey(c) ? [i] : []))
       return rows.flatMap(r => at.map(i => [`${i}`, cleanV(r[i]!)] as const))
     }
     // Tenant pairs of the lines made only of pairs. An indented line may continue the value above it, and a quote left
-    // open on any line may run over the next ones: the first is not read, the second reads nothing.
+    // open or a trailing backslash on any line may run over the next ones: the first is not read, the others read nothing.
+    // A separator inside quotes or in a URL query separates no pairs.
     const pairCells = (text: string): (readonly [key: string, value: string])[] => {
-      const lines = text.split('\n'),
-        odd = (l: string, q: string): boolean =>
-          l.replaceAll(`\\${q}`, '').split(q).length % 2 === 0
-      if (lines.some(l => odd(l, '"') || odd(l, "'"))) return []
+      const lines = text
+          .split('\n')
+          .map(l => l.trimEnd().replaceAll('\\"', '').replaceAll("\\'", '')),
+        odd = (l: string, q: string): boolean => l.split(q).length % 2 === 0,
+        fuse = (l: string, q: string): string =>
+          l
+            .split(q)
+            .map((p, i) => (i % 2 === 0 ? p : segsOf(`=${p}`).join(' ').slice(1)))
+            .join(q)
+      if (lines.some(l => odd(l, '"') || odd(l, "'") || l.endsWith('\\'))) return []
       return lines
         .filter(l => l !== '' && l === l.trimStart())
+        .map(l => fuse(fuse(l, '"'), "'"))
+        .filter(l => !(l.includes('?') && l.includes('&')))
         .map(segsOf)
         .filter(segs => segs.every(seg => seg.includes('=') || seg.includes(':')))
         .flatMap(segs => segs.flatMap(pairOf))

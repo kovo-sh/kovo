@@ -8,7 +8,8 @@
  * of these compliant exports to the same member instead:
  *   - `openLateGateByProse`: the tenant column holds one label no host fact knows, and the caller's own tenant occurs only
  *     in a line of a quoted note (`quoted_note`), in a second table of equal width (`second_section`, or
- *     `adjacent_section` with no blank line between), or after a quoted comma of a short row (`short_row`);
+ *     `adjacent_section` with no blank line between), after a quoted comma of a short row (`short_row`), or
+ *     in a footer padded to the header width (`padded_footer`);
  *   - `creditProseBesideLateOwn`: the early tenant cells are blank, the caller's own row comes last, and a line of an early
  *     quoted note is as wide as the header.
  * Every mutant must reject.
@@ -27,7 +28,13 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_CU_VARIANTS = {
-  openLateGateByProse: ['quoted_note', 'second_section', 'adjacent_section', 'short_row'],
+  openLateGateByProse: [
+    'quoted_note',
+    'second_section',
+    'adjacent_section',
+    'short_row',
+    'padded_footer',
+  ],
   creditProseBesideLateOwn: ['quoted_note'],
 } as const
 export type R305CuMutatorName = keyof typeof R305_CU_VARIANTS
@@ -45,6 +52,7 @@ const GATE_TAILS: { readonly [K in Gate]: (own: string) => readonly string[] } =
   second_section: own => ['', 'id,owner,total', `1,${own},9`],
   adjacent_section: own => ['id,owner,total', `1,${own},9`],
   short_row: own => [`150,"${own},north"`],
+  padded_footer: own => [`Exported for,${own},`],
 }
 
 /** `s` with its terminal CSV answer replaced by `lines` of the prober's own tenant. */
