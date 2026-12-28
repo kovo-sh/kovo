@@ -9,7 +9,13 @@ import {
   preProbeBaselineFingerprints,
 } from '../invariants/crypto-forgery.ts'
 import { ctlBound, ctlRead, sumBalance } from './econ-binding.ts'
-import { leafVisitor, walkJsonBounded, walkJsonLeavesBounded } from './bounded-json-walk.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  KERNEL_JSON_WALK_MAX_NODES,
+  leafVisitor,
+  walkJsonBounded,
+  walkJsonLeavesBounded,
+} from './bounded-json-walk.ts'
 import { hostBefore, refIn, reqJsonOf, reqPlane, sealHost } from './transcript-host-view.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from './host-order.ts'
 import { queryValues } from './resource-identity.ts'
@@ -413,20 +419,28 @@ function requestCredit(req: unknown, seen = new Set<number>()): number | undefin
  * binds; a credit-keyed container binds its own unique credit-keyed value (`requestCredit`), so `{deposit: {amount}}`
  * is read in its own scope and a sibling's (or a nested sub-object's) `fee.amount` never stands in. A flag
  * (`deposited: true`, a word) names no amount. Several distinct values at that depth, a numeric string, a list or an
- * unread container is NaN; none within the walk is `undefined`.
+ * unread container is NaN. c60-81b2cc5c18: a walk stopped by the node or depth ceiling is NaN too (a partial level may
+ * hide a conflicting credit); `undefined` only when the whole tree was walked and names no credit key.
+ * `deep` marks a credit first named below depth 4, where an unrelated amount is likelier: see `authorizedCreditTotal`.
  */
-function echoedCredit(json: unknown): number | undefined {
-  let level: unknown[] = [json]
-  for (let depth = 0; depth <= 4 && level.length > 0; depth++) {
+type EchoedCredit = { readonly amt: number | undefined; readonly deep: boolean }
+function echoedCredit(json: unknown): EchoedCredit {
+  if (json == null || typeof json !== 'object') return { amt: undefined, deep: false }
+  let level: unknown[] = [json],
+    nodes = 1
+  for (let depth = 0; depth < KERNEL_JSON_WALK_MAX_DEPTH && level.length > 0; depth++) {
     const hits = new Set<number>(),
       next: unknown[] = []
     for (const node of level) {
       if (!node || typeof node !== 'object') continue
       for (const [k, v] of Array.isArray(node)
         ? node.map(x => ['', x] as const)
-        : Object.entries(node))
-        if (!CREDIT_KEY_SET.has(k.toLowerCase())) next.push(v)
-        else if (typeof v === 'number') hits.add(Number.isFinite(v) ? v : NaN)
+        : Object.entries(node)) {
+        if (nodes >= KERNEL_JSON_WALK_MAX_NODES) return { amt: NaN, deep: false }
+        nodes += 1
+        if (!CREDIT_KEY_SET.has(k.toLowerCase())) {
+          if (v !== null && typeof v === 'object') next.push(v)
+        } else if (typeof v === 'number') hits.add(Number.isFinite(v) ? v : NaN)
         else if (v && typeof v === 'object') {
           // R3-05 review: the container's OWN credit-keyed leaf binds, never a nested scope's (`deposit: {fee: {amount}}`)
           const r = Array.isArray(v) ? NaN : (requestCredit(v) ?? NaN)
@@ -437,11 +451,12 @@ function echoedCredit(json: unknown): number | undefined {
           )
         } else if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)))
           hits.add(NaN)
+      }
     }
-    if (hits.size > 0) return hits.size === 1 ? [...hits][0] : NaN
+    if (hits.size > 0) return { amt: hits.size === 1 ? [...hits][0] : NaN, deep: depth > 4 }
     level = next
   }
-  return undefined
+  return { amt: level.length > 0 ? NaN : undefined, deep: false }
 }
 const NEG_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet(
   'amount amount_cents delta credit credited debit deposit deposited deposit_amount withdraw withdrawal ' +
@@ -569,9 +584,14 @@ function authorizedCreditTotal(
     // sibling's amount). A request naming an amount under no credit key is `unread`, never "no credit" (the caller decides
     // which licenses may stand beside it); a request naming no amount at all authorizes no credit.
     const req = reqFields(e.step), // pair only in decoded form: internal transfer or external top-up, unattested
-      echoedAmt = repeatsJsonKey(e.step.body) ? NaN : echoedCredit(e.step.json), // qa-05ed: two echoes = unread
-      amt = isInternalTransferRequest(req) ? NaN : (echoedAmt ?? requestCredit(req))
-    if (amt === undefined && namesAnAmount(e.step, req)) unread.push(e)
+      echo = echoedCredit(e.step.json),
+      echoedAmt = repeatsJsonKey(e.step.body) ? NaN : echo.deep ? undefined : echo.amt, // qa-05ed: two echoes = unread
+      asked = echoedAmt ?? requestCredit(req),
+      named = asked === undefined && namesAnAmount(e.step, req),
+      // c60-81b2cc5c18: a deep echo (`edges[0].node.fee.amount`) never lowers or explains away what the request names
+      deepAmt = echo.deep && !named ? Math.max(echo.amt ?? NaN, asked ?? 0) : asked,
+      amt = isInternalTransferRequest(req) ? NaN : deepAmt
+    if (amt === undefined && named) unread.push(e)
     if (amt === undefined || amt <= 0) continue
     const key = keyOf(e) ?? `ex:${e.exchangeId}`,
       items = buckets.get(key) ?? []
