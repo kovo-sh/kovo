@@ -27,6 +27,7 @@ import {
   startTier2JudgedPass,
   type Tier2AttorneyBinder,
 } from '../../src/server/orchestration/run-session-judged.ts'
+import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import type {
   AttorneyInvocation,
   AttorneyPort,
@@ -174,10 +175,10 @@ export const backendOf = (shell: () => string) =>
       }),
   })
 
-/** The production binder on the loopback model. */
+/** The production binder on the loopback model; more than one profile is a failover pool in priority order. */
 export const liveBinder =
   (
-    profile: Awaited<ReturnType<typeof modelServer>>['profile'],
+    profile: ResolvedModelProfile | readonly ResolvedModelProfile[],
     shell: () => string = () => '',
   ): Tier2AttorneyBinder =>
   input =>
@@ -188,7 +189,7 @@ export const liveBinder =
         graph: {
           value: Object.create(input.session.graph, {
             backend: { value: backendOf(shell) },
-            profiles: { value: [profile] },
+            profiles: { value: [profile].flat() },
           }),
         },
       }),
