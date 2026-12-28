@@ -53,6 +53,8 @@ function tempDir(t: TestContext) {
 /** One shell for every page; `/api/*` takes only POST. `ada` signs in through the form, `cookie` holds a session. */
 async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' = 'local-lab') {
   const asked: Sent[] = []
+  /** Whose session cookies the app issued. */
+  const users = new Set<string>()
   const { origin: loopback } = await listenDisposable(t, async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
@@ -61,12 +63,13 @@ async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' =
     const json = (status: number, value: unknown) =>
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
     if (path === '/auth/sign_in') return void json(200, {})
-    if (path === '/inbox' && !req.headers.cookie) return void json(401, {})
+    const named = /sid=session_(\w+)/.exec(req.headers.cookie ?? '')?.[1]
+    const user = named !== undefined && users.has(named) ? named : undefined
+    if (path === '/inbox' && user === undefined) return void json(401, {})
     if (path === '/gone') return void json(404, { error: 'not_found' })
     if (!path.startsWith('/api/'))
       return void res.writeHead(200, { 'content-type': 'text/html' }).end('<div id="app"></div>')
     if (req.method !== 'POST') return void json(405, { error: 'method_not_allowed' })
-    const user = /sid=session_(\w+)/.exec(req.headers.cookie ?? '')?.[1]
     if (path === '/api/config') return void json(200, { name: 'App A' })
     if (user === undefined) return void json(401, { error: 'authentication_required' })
     if (path === '/api/teams.info') return void json(200, { data: { id: JSON.parse(body).id } })
@@ -80,8 +83,9 @@ async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' =
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'POST-only app', seeds: [origin], environment },
   })
-  const add = (handle: string, kind: 'login' | 'cookie') =>
-    createProjectPersona(storage, {
+  const add = (handle: string, kind: 'login' | 'cookie') => {
+    users.add(handle)
+    return createProjectPersona(storage, {
       ...{ requestId: randomUUID(), projectId, handle, roleLabel: 'Member', canaryMarkers: [] },
       originAllowlist: [origin],
       ...(kind === 'login'
@@ -91,6 +95,7 @@ async function postOnlyApp(t: TestContext, environment: 'local-lab' | 'public' =
           }
         : { authKind: 'cookie', secret: `sid=session_${handle}` }),
     }).id
+  }
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, {
       signedIn: async () => {},
@@ -122,14 +127,24 @@ test('a POST-only app confirms an account against the identical signed-out reque
     checked.authHint,
   )
   const sent = app.asked.filter(({ path }) => path === info.path)
-  // The held session, then two signed-out controls.
-  const [signedIn, signedOut, control] = [sent.at(-3)!, sent.at(-2)!, sent.at(-1)!]
+  // The held session, two signed-out controls, then a made-up session and the held one again.
+  const [signedIn, signedOut, control, madeUp, again] = sent.slice(-5) as [
+    Sent,
+    Sent,
+    Sent,
+    Sent,
+    Sent,
+  ]
   assert.deepEqual(control, signedOut)
   assert.match(String(signedIn.headers.cookie), /sid=session_ada/)
   assert.equal(signedOut.headers.cookie, undefined)
   const { cookie: _session, ...rest } = signedIn.headers
   assert.deepEqual({ ...signedIn, headers: rest }, signedOut)
   assert.deepEqual([signedOut.method, signedOut.body], ['POST', info.body])
+  assert.deepEqual(again, signedIn)
+  const { cookie: nobody, ...sameRest } = madeUp.headers
+  assert.match(String(nobody), /^sid=session_[a-z]{16}$/)
+  assert.deepEqual({ ...madeUp, headers: sameRest }, signedOut)
 
   // Kovo records the request with the agent's word, and a plain check sends it from now on.
   const { signInCheck, verifyRequest, loginConfig } = app.persona(ada)

@@ -3,6 +3,10 @@
  * answer without one BECAUSE of the session. A page may answer every request differently (a timestamp in each script URL),
  * so a difference is evidence only when the app answers repeated signed-out requests the same way in the respect that
  * differs. Every check, `GET` or `POST`, is judged here.
+ *
+ * An answer that differs from the signed-out one is no proof yet: an app may take any credential at all, so the same request
+ * goes out once more with a made-up one (`compareMadeUp`). That holds for a cookie the app issued itself as well, because
+ * issuing one is not checking it: a stand-in in a lab may sign anybody in and take every cookie for its administrator.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -107,6 +111,67 @@ export async function compareSignedOut(
     }
     default:
       return assertNever(by)
+  }
+}
+
+/** How the app answered a made-up credential of the account's own form. */
+export type MadeUpDifferential =
+  | { readonly kind: 'differs' }
+  /** The app answers it like the account: it does not check the credential, so the account proves nobody. */
+  | { readonly kind: 'same' }
+  /** The account itself is no longer answered as before, so the difference proves nothing. */
+  | { readonly kind: 'varies' }
+  | Unreadable
+
+/**
+ * Whether the app tells the account from a made-up one. That request is sent once, as the same read, with a value nobody was
+ * issued (`made-up-credential.ts`), so it is no failed attempt on anybody's account. The account is asked again after it: an
+ * app that limits attempts may refuse everybody from then on, with or without saying so, and a page with a clock differs
+ * each time. A made-up credential the app takes for nobody (the signed-out answer) needs no equal page from the account.
+ */
+export async function compareMadeUp(
+  signedIn: CheckAnswer,
+  signedOut: CheckAnswer,
+  ask: {
+    readonly signedIn: () => Promise<CheckAnswer>
+    readonly madeUp: () => Promise<CheckAnswer>
+  },
+): Promise<MadeUpDifferential> {
+  const madeUp = await ask.madeUp()
+  const by = differenceOf(signedIn, madeUp)
+  if (typeof by === 'object') return by
+  if (by === 'none') return { kind: 'same' }
+  const again = differenceOf(signedIn, await ask.signedIn())
+  if (typeof again === 'object' && again.why === 'throttled') return again
+  if (again === 'status' || again === 'redirect') return { kind: 'varies' }
+  if (by !== 'body' || again === 'none') return { kind: 'differs' }
+  return differenceOf(signedOut, madeUp) === 'none' ? { kind: 'differs' } : { kind: 'varies' }
+}
+
+/** What the made-up credential showed, as the check's hint; null when the app told it from the account. */
+export function describeMadeUp(
+  compared: MadeUpDifferential,
+  method: string,
+  page: string,
+): string | null {
+  switch (compared.kind) {
+    case 'differs':
+      return null
+    case 'same':
+      return `Inconclusive: the app gave a made-up credential the same answer to ${method} ${page}, so it does not check it there`
+    case 'varies':
+      return `Inconclusive: after a made-up credential ${method} ${page} no longer answered the account as before`
+    case 'unreadable':
+      return compared.why === 'truncated'
+        ? 'Inconclusive: the answer to a made-up credential was truncated'
+        : describeRateLimit(
+            'The app',
+            `the ${method} ${page} that compares a made-up credential`,
+            compared.limit,
+            compared.said,
+          )
+    default:
+      return assertNever(compared)
   }
 }
 

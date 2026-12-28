@@ -250,8 +250,11 @@ test('persona test opens the verify path saved with the persona; --verify-path a
     seeds: [ORIGIN],
     environment: 'local-lab',
   })
-  const add = (handle: string, saved: { verifyPath?: string; verifyOrigin?: string }) =>
-    createProjectPersona(storage, {
+  const issued: string[] = []
+  const add = (handle: string, saved: { verifyPath?: string; verifyOrigin?: string }) => {
+    const secret = `sid=session_${handle}_77`
+    issued.push(secret)
+    return createProjectPersona(storage, {
       requestId: randomUUID(),
       projectId,
       handle,
@@ -259,13 +262,15 @@ test('persona test opens the verify path saved with the persona; --verify-path a
       originAllowlist: [ORIGIN],
       authKind: 'login',
       loginConfig: { adapter: 'imported', ...saved },
-      secret: `sid=session_${handle}_77`,
+      secret,
       canaryMarkers: [],
     }).id
+  }
   // A single-page app: every page is the same shell signed in or out; only the API tells them apart.
   const broker = new RequestBroker({
     transport: async (url, _addr, _sig, opts) => {
-      const signedIn = JSON.stringify(opts?.headers ?? {}).includes('_77')
+      const sent = JSON.stringify(opts?.headers ?? {})
+      const signedIn = issued.some(cookie => sent.includes(`"${cookie}"`))
       if (!new URL(url).pathname.startsWith('/api/'))
         return { status: 200, headers: { 'content-type': 'text/html' }, body: '<div id="root">' }
       return {
