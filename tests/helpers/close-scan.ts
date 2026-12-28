@@ -149,18 +149,20 @@ export async function closeScan(
   cpSync(sourceRepoTemplate(), repo, { recursive: true, verbatimSymlinks: true })
 
   /** `signal`: the operator's own abort of the session's run. */
-  const open = (
+  const compose = (
     deadline: 'ahead' | 'passed' = 'ahead',
     signal: AbortSignal = new AbortController().signal,
+    /** The reviewer's outer edges; without a backend a session streams no review. */
+    edges: Pick<Parameters<typeof composeRun>[0], 'backend' | 'profiles'> = { profiles: [] },
   ) => {
     storage.updateRun(runId, { status: 'running', phase: 'investigation' })
-    const graph = composeRun(
+    return composeRun(
       {
         storage,
         broker,
         personaAuth: new PersonaAuthManager(),
         canaryBroker: new CanaryBroker({ storage }),
-        profiles: [],
+        ...edges,
         signal,
         maxDurationMs: 60_000,
         permitted: () => true,
@@ -170,8 +172,9 @@ export async function closeScan(
       },
       storage.run(runId),
     )
-    return openRunSession(graph, storage.run(runId), createLlmTurnSource())
   }
+  const open = (...edges: Parameters<typeof compose>) =>
+    openRunSession(compose(...edges), storage.run(runId), createLlmTurnSource())
   /** Closes `session`; returns the lead ids argued, and the close's own `v9.lead.settled` detail (`null`: none). */
   const close = async (
     session: ReturnType<typeof open>,
@@ -261,5 +264,5 @@ export async function closeScan(
   const leads = () => storage.listVerificationLeadsForRun(runId, { includeSuperseded: true })
   const abstained = () =>
     storage.eventsAfter(runId, 0).filter(e => e.kind === TIER2_JUDGED_EVENT.leadAbstained)
-  return { storage, runId, open, close, seal, record, leads, abstained }
+  return { storage, runId, compose, open, close, seal, record, leads, abstained }
 }

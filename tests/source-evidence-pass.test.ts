@@ -31,9 +31,7 @@ import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-lead
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
-import {
-  closeRunSession,
-} from '../src/server/orchestration/run-session-close.ts'
+import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { createLlmTurnSource } from '../src/server/orchestration/run-session-turn-sources.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'

@@ -289,11 +289,16 @@ export function createStreamingTier2Coordinator(
       const busy = new Set(
         known.flatMap(r => (r.state === 'open' ? [operationIdOf(r.sealed.lead)] : [])),
       )
-      const argued = new Set(known.map(r => r.sealed.effect.probeExchangeId))
+      // One batched exchange may carry several operations: the question is the probe of this one.
+      const questionOf = (lead: ReviewedLead, probe: string): string =>
+        JSON.stringify([operationIdOf(lead), probe])
+      const argued = new Set(
+        known.map(({ sealed: { lead, effect } }) => questionOf(lead, effect.probeExchangeId)),
+      )
       const next = leads.filter(lead => {
         const choice = settledChoices.get(lead)
         const probe = choice === undefined ? null : probeOf(choice)
-        if (probe === null || argued.has(probe)) return false
+        if (probe === null || argued.has(questionOf(lead, probe))) return false
         const operation = operationIdOf(lead)
         if (busy.has(operation)) {
           unread = true

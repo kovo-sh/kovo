@@ -582,7 +582,9 @@ export class Store {
     return this.kernelSnapshots.published(insertStoredKernelInputSnapshot(this, r))
   }
   /** Be told of every capsule persisted for `runId`; returns the unsubscribe. */
-  observeKernelSnapshots(runId: string, listener: KernelSnapshotListener): () => void { return this.kernelSnapshots.observe(runId, listener) }
+  observeKernelSnapshots(runId: string, listener: KernelSnapshotListener): () => void {
+    return this.kernelSnapshots.observe(runId, listener)
+  }
   /** One run's `kis_exchanges` body by digest (`null` = absent); the reader re-digests it (never trusted as stored). */
   readKisExchange(runId: string, sha256: string): string | null { return readStoredKisExchange(this, runId, sha256) }
   /** The pass-scoped memoized form of `readKisExchange` (see `KisExchangeReader`); the caller disposes it. */
