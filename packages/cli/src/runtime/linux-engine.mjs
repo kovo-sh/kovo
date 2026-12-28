@@ -5,10 +5,10 @@ import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
 import { labWallScript, walledDockerd } from './lab-wall.mjs'
 import { managedDocker } from './linux-clients.mjs'
 import { dockerdDns } from './linux-dns.mjs'
-import { servesAnother } from './linux-engine-folder.mjs'
+import { askFolder, folderOf, sameFolder, servesAnother } from './linux-engine-folder.mjs'
 import {
-  commandPath, exists, isKovoEngine, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run, runtimeDir, SERVICE_NAME, shQuote,
-  systemPath,
+  commandLineOrNull, commandPath, exists, isKovoEngine, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run, runtimeDir,
+  SERVICE_NAME, shQuote, systemPath,
 } from './linux-host.mjs'
 import { firewallTool } from './linux-root-fixes.mjs'
 import { cgroupDriverArgs, stopDockerd, waitForUserManager } from './linux-session.mjs'
@@ -428,14 +428,15 @@ export async function engineIsOn(ctx, endpoint, dataRoot) {
 
 /**
  * Is it shown that the engine that answers at `endpoint` is the one Kovo just started on `dataRoot`? Another engine can answer on
- * the same socket, so an engine that cannot be asked, or a started process that has ended, shows nothing.
+ * the same socket, so an engine that cannot be asked, or a started process that has ended, shows nothing. It is asked once: a
+ * second question can fail on a busy computer, and then what the engine said first would be lost.
  * @param {RuntimeCtx} ctx @param {string} endpoint @param {string} dataRoot
  */
 async function startedOneAnswers(ctx, endpoint, dataRoot) {
   const p = linuxPaths(ctx.homedir)
-  const [cmd, ...base] = managedDocker(p)
-  const asked = await run(ctx, cmd, [...base, 'info', '--format', '{{.DockerRootDir}}'], engineEnv(ctx, endpoint))
-  if (asked.code !== 0 || !(await engineIsOn(ctx, endpoint, dataRoot))) return false
+  const asked = await askFolder(ctx, managedDocker(p), engineEnv(ctx, endpoint))
+  const folder = asked.code === 0 ? await folderOf(ctx, asked) : null
+  if (folder === null || !sameFolder(folder, dataRoot)) return false
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   return pid !== undefined && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))
 }
@@ -496,6 +497,6 @@ export async function restartEngine(ctx, ident) {
 
 /** Is `pid` our dockerd-rootless (its cmdline names Kovo's runtime dir)? Guards against a recycled pid. */
 export async function isOurPid(ctx, pid) {
-  const cmdline = await readOrNull(ctx, `/proc/${pid}/cmdline`)
+  const cmdline = await commandLineOrNull(ctx, pid)
   return cmdline !== null && isKovoEngine(linuxPaths(ctx.homedir), cmdline)
 }

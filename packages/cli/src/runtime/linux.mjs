@@ -45,6 +45,7 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {{
  *   readFile(path: string, enc: 'utf8'): Promise<string>,
  *   readdir(path: string): Promise<string[]>,
+ *   readlink(path: string): Promise<string>,
  *   writeFile(path: string, data: string | Uint8Array, opts?: { mode?: number }): Promise<void>,
  *   mkdir(path: string, opts: { recursive: true, mode?: number }): Promise<unknown>,
  *   rm(path: string, opts: { recursive: true, force: true }): Promise<void>,

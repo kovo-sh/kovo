@@ -105,7 +105,8 @@ function stoppedDocker(t, { bootMs, damaged = false }) {
         const answers =
           options?.env?.DOCKER_HOST === `unix://${join(xdg, 'docker.sock')}` &&
           (owner()?.answersAt ?? Infinity) <= clock.now()
-        return answers ? ok('29.0.0\n') : fail('Cannot connect')
+        if (!answers) return fail('Cannot connect')
+        return ok(args.includes('{{.DockerRootDir}}') ? `${owner()?.dataRoot}\n` : '29.0.0\n')
       }
       return fail('')
     }
