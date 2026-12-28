@@ -101,6 +101,8 @@ const REMOVAL_NOTICE_MS = 15_000
 /** `dev.kovo.run`: the label the server puts on every container of a scan (`LAB_LABELS.run`, `runNamespace`). */
 const CONTAINER_OWNER = `{{.ID}}|{{.Label "${PROJECT_LABEL}"}}|{{.Label "dev.kovo.run"}}`
 const USERNS_DENIED = 'fork/exec /proc/self/exe: permission denied'
+/** How rootlesskit's parent process says that it could not make its user namespace: the command it was given never ran. */
+const NO_USERNS = ['failed to start the child', 'failed to setup UID/GID map']
 
 /** Which docker CLI to drive: the system one unless it is a podman shim, else ours when installed. */
 async function dockerClients(ctx) {
@@ -608,7 +610,14 @@ async function removeEngineData(ctx) {
   try {
     if (await exists(ctx, p.rootlesskit)) {
       const rm = await ctx.exec(p.rootlesskit, ['rm', '-rf', p.removedData], { env: ctx.env })
-      if (rm.code !== 0) throw new Error(`could not delete ${p.removedData}: ${rm.stderr.trim() || `rootlesskit exited ${rm.code}`}`)
+      if (rm.code !== 0) {
+        const said = rm.stderr.trim()
+        if (!NO_USERNS.some(text => said.includes(text))) {
+          throw new Error(`could not delete ${p.removedData}: ${said || `rootlesskit exited ${rm.code}`}`)
+        }
+        ctx.log(`linux runtime: rootlesskit cannot make a user namespace, deleting without it: ${said}`)
+        await removeWithoutRootlesskit(ctx, p.removedData)
+      }
     } else {
       await removeWithoutRootlesskit(ctx, p.removedData)
     }
@@ -617,7 +626,10 @@ async function removeEngineData(ctx) {
   }
 }
 
-/** An uninstall by an older Kovo could delete rootlesskit and leave the data: only root can delete what is not the user's. */
+/**
+ * rootlesskit is gone (an uninstall by an older Kovo could delete it and leave the data) or this computer denies it a user
+ * namespace: the user's own files still go, and only root can delete the rest.
+ */
 async function removeWithoutRootlesskit(ctx, path) {
   try {
     await ctx.fs.rm(path, { recursive: true, force: true })
