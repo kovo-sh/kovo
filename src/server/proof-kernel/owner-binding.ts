@@ -262,14 +262,23 @@ function decodeBackslashEscapes(text: string, read: typeof escapeAt): string {
 
 const foldBackslashes = (text: string): string => decodeBackslashEscapes(text, foldedEscapeAt)
 
-// kovo-cap: physical:OWNER_BINDING_DECODED_CHARS — characters of decoded spellings read per exchange across every escape
-// level; an exchange past it is unread (fail closed). A level can peel one escape off the whole text, so it bounds time.
+// kovo-cap: physical:OWNER_BINDING_DECODED_CHARS — characters of deep decoded spellings read per exchange across every
+// escape level; an exchange past it is unread (fail closed). A level can peel one escape off the whole text, so it bounds
+// time.
 const MAX_DECODED_CHARS = 16 * MAX_WIRE_BODY_CHARS
+// kovo-cap: physical:OWNER_BINDING_DECODED_CHARS — decoded spellings each text reads before it draws on the shared budget
+// above, so size alone never makes a body unread: they cost time linear in the body. JSON in the string literals of a
+// script, beside percent-encoded links, has 14.
+const LINEAR_SPELLINGS = 16
 
-/** What reading one exchange has cost: JSON nodes (documents inside strings included) and decoded spellings of texts. */
+/**
+ * What reading one exchange has cost: JSON nodes (documents inside strings included) and the deep decoded spellings of
+ * texts. `spellings` holds every one already read into the exchange's values, so no text is read twice.
+ */
 interface WalkBudget {
   nodes: number
   decodedChars: number
+  readonly spellings: Set<string>
 }
 
 /**
@@ -290,28 +299,36 @@ const percentDecoded = (text: string): string[] =>
  * backslash, and so does the grammar-free fold. `false` past the budget: the escapes left may hide a value.
  */
 function addText(out: CarriedValues, text: string, budget: WalkBudget): boolean {
-  const spellings = new Set([text])
-  // A `Set` also visits what is added while it is iterated. Each decoding shortens the text or turns `+` into a space.
-  for (const spelling of spellings) {
-    addRendered(out, spelling)
-    // The fold spells every level at once, so it is compared and not decoded further.
-    const folded = foldBackslashes(spelling)
-    if (!spellings.has(folded)) {
-      budget.decodedChars += folded.length
-      if (budget.decodedChars > MAX_DECODED_CHARS) return false
-      addRendered(out, folded)
-    }
+  const { spellings } = budget
+  if (spellings.has(text)) return true
+  spellings.add(text)
+  const added = [text],
+    folds = new Set<string>()
+  const withinBudget = (decoded: string): boolean => {
+    if (added.length + folds.size > LINEAR_SPELLINGS) budget.decodedChars += decoded.length
+    return budget.decodedChars <= MAX_DECODED_CHARS
+  }
+  // `for...of` also visits what is pushed while it runs. Each decoding shortens the text or turns `+` into a space.
+  for (const spelling of added)
     for (const next of [
       decodeBackslashEscapes(spelling, escapeAt),
       decodeBackslashEscapes(spelling, lenientEscapeAt),
       ...percentDecoded(spelling),
     ]) {
       if (spellings.has(next)) continue
-      budget.decodedChars += next.length
-      if (budget.decodedChars > MAX_DECODED_CHARS) return false
+      if (!withinBudget(next)) return false
       spellings.add(next)
+      added.push(next)
     }
+  // The fold spells every level at once, so it is compared and not decoded further. Most folds are a spelling read above.
+  for (const spelling of added) {
+    const folded = foldBackslashes(spelling)
+    if (spellings.has(folded) || folds.has(folded)) continue
+    if (!withinBudget(folded)) return false
+    folds.add(folded)
   }
+  // Rendering costs the most, so a text past the budget is never rendered.
+  for (const spelling of [...added, ...folds]) addRendered(out, spelling)
   return true
 }
 
@@ -618,7 +635,7 @@ function addResponse(out: CarriedValues, step: ImpactStep, budget: WalkBudget): 
 function carried(step: ImpactStep, isUnread: (step: ImpactStep) => boolean): CarriedValues | null {
   const request = wholeRequestBody(step),
     out = noValues(),
-    budget: WalkBudget = { nodes: 0, decodedChars: 0 }
+    budget: WalkBudget = { nodes: 0, decodedChars: 0, spellings: new Set() }
   if (request === null || isUnread(step)) return null
   const whole =
     addTarget(out, step.pathAndQuery ?? step.route ?? '', budget) &&
