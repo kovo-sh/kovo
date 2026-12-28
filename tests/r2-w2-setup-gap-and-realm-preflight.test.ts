@@ -19,7 +19,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { HOST_REJECT_CODES } from '../src/server/verify/leads/reject-codes/host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -125,17 +125,14 @@ describe('4. kovo.mint requires its kind', () => {
 
   it('both kinds pass the preflight', () => {
     for (const kind of ['victimCanary', 'mutationCanary'])
-      assert.equal(
-        preflightProofTypeScript(`kovo.mint('${kind}')`, 'body', UNBOUND_PERSONAS).ok,
-        true,
-      )
+      assert.equal(checkProofTypeScript(`kovo.mint('${kind}')`, 'body', UNBOUND_PERSONAS).ok, true)
   })
 })
 
 describe('5. realm-exact preflight globals', () => {
   /** The names among `names` the preflight reports as undefined in the realm. */
   const undefinedOf = (names: readonly string[]): string[] => {
-    const { warnings } = preflightProofTypeScript(
+    const { warnings } = checkProofTypeScript(
       names.map(n => `void ${n}`).join('\n'),
       'body',
       UNBOUND_PERSONAS,
@@ -175,7 +172,7 @@ await new Promise(r => setTimeout(r, 500))`)
 
   it('refuses a non-realm constructor and a member call on a non-realm root', () => {
     for (const script of ['new AbortController()', 'performance.now()', "new Request('/x')"]) {
-      const { hardErrors } = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+      const { hardErrors } = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS)
       assert.deepEqual(
         hardErrors.map(e => e.kind),
         ['undefined_global'],
@@ -194,7 +191,7 @@ await new Promise(r => setTimeout(r, 500))`)
       `later = () => 1\nlater()`,
       `const w = window`,
     ])
-      assert.equal(preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS).ok, true, script)
+      assert.equal(checkProofTypeScript(script, 'body', UNBOUND_PERSONAS).ok, true, script)
   })
 
   it('a later script_error carries the advisory warnings of the admitted script', async () => {

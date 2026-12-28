@@ -6,7 +6,7 @@
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 
 const SEND = `await kovo.user('alice').fetch('/items')`
 
@@ -24,7 +24,7 @@ describe('undefined_global refuses only reached, uncaught calls', () => {
       `await (async () => { new AbortController() })().catch(() => null)\n${SEND}`,
       `try { await new Promise(r => setTimeout(r, 1)) } catch { console.log('none') }`,
     ]) {
-      const out = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+      const out = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS)
       assert.equal(out.ok, true, `${script}\n${JSON.stringify(out.hardErrors)}`)
       assert.ok(
         out.warnings.some(w => /is not defined in the proof-script realm/.test(w.message)),
@@ -44,7 +44,7 @@ describe('undefined_global refuses only reached, uncaught calls', () => {
       `try { performance.now() } finally { console.log('done') }`,
       `const r = ${SEND.slice(6)}\nawait kovo.probe(() => fetch(new Request('/x')))`,
     ]) {
-      const out = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+      const out = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS)
       assert.deepEqual(
         out.hardErrors.map(e => e.kind),
         ['undefined_global'],

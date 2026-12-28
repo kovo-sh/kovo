@@ -23,7 +23,7 @@ import {
   plainRejectHintOf,
   REJECT_EXAMPLES,
 } from '../src/server/verify/coding-prove/prove-reject-plain-text.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import type { StoredTwinParityDrift } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -343,7 +343,7 @@ describe('kovo.control receives what kovo.setup returned', () => {
 
 describe('an unknown kovo.probe option is refused before the round', () => {
   const refusalOf = (opts: string): string => {
-    const found = preflightProofTypeScript(
+    const found = checkProofTypeScript(
       `await kovo.probe(() => kovo.users.anon.fetch('/x'), ${opts})`,
       'body',
       UNBOUND_PERSONAS,

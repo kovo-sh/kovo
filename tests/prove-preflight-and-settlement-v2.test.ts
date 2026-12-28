@@ -222,7 +222,7 @@ const ROUTES = {
   peerPairTenantCount: 0,
 }
 const lint = (script: string, oracle = 'csrf_bypass', mode?: string) =>
-  lintProofScriptBeforeRun({ oracle, script, ...(mode ? { mode } : {}) }, ROUTES)
+  lintProofScriptBeforeRun({ oracle, script, ...(mode ? { mode } : {}) }, ROUTES, undefined)
 
 /** A prove host whose transport counts sends (a preflight / dry run must never reach it). */
 function countingHost() {
@@ -245,7 +245,7 @@ function countingHost() {
 const median = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!
 
 describe('preflight (static, 0 sends)', () => {
-  it('never statically refuses kovo.args writes (a frozen-object runtime fact) or unawaited kovo.* requests', () => {
+  it('never statically refuses kovo.args writes (a frozen-object runtime fact) or unawaited kovo.* requests', async () => {
     for (const script of [
       `kovo.args.statePath = '/coupon/balance'`,
       `kovo.args['effect'] = 'payout'`,
@@ -257,11 +257,11 @@ describe('preflight (static, 0 sends)', () => {
       `kovo.user('alice').newPage()`,
       `kovo.ws('alice', '/socket')`,
     ]) {
-      assert.equal(lint(script), null, script)
+      assert.equal(await lint(script), null, script)
     }
   })
 
-  it('never blocks dynamic or legitimately extra shapes (Law #3)', () => {
+  it('never blocks dynamic or legitimately extra shapes (Law #3)', async () => {
     for (const script of [
       `const r = kovo.args.role\nawait kovo.control(r, () => kovo.user('a').fetch('/p'))`,
       `await kovo.probe(() => kovo.user('a').fetch('/p'))\nawait kovo.user('a').fetch('/p')`,
@@ -273,7 +273,7 @@ describe('preflight (static, 0 sends)', () => {
       `const opts = { method: 'GET' }\nawait kovo.user('a').fetch('/p', opts)`,
       `await kovo.control('beforeRead', () => kovo.user('alice').fetch('/p'))\nawait kovo.user('alice').fetch('/p')`,
     ])
-      assert.equal(lint(script), null, script)
+      assert.equal(await lint(script), null, script)
   })
 
   it('an unawaited kovo.* request runs and its exchange is recorded (drained before settlement)', async () => {
@@ -304,12 +304,13 @@ describe('preflight (static, 0 sends)', () => {
       (_, i) =>
         `await kovo.probe(() => kovo.user('alice').fetch('/r${i}', { method: 'POST', json: { n: ${i} } }))`,
     ).join('\n')
-    lint(script)
-    const ms = Array.from({ length: 15 }, () => {
+    await lint(script)
+    const ms: number[] = []
+    for (let i = 0; i < 15; i++) {
       const t0 = performance.now()
-      lint(script)
-      return performance.now() - t0
-    })
+      await lint(script)
+      ms.push(performance.now() - t0)
+    }
     assert.ok(median(ms) < 15, `median preflight ${median(ms).toFixed(2)}ms`)
   })
 })

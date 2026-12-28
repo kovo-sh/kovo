@@ -80,6 +80,7 @@ import {
   preflightExploreScript,
   ORACLE_CAPABILITY_UNAVAILABLE,
   proofRegistryContractOf,
+  type ProvePreflightOracles,
   tenantCountOf,
 } from './prove-script-preflight.ts'
 import type { KovoPersonaBinding } from './sdk-persona-ids.ts'
@@ -409,12 +410,13 @@ export class CodingProveHost {
    * a quiesce lease is touched; apply the route's default `mode`. `scriptOptional` (a `--dry-run` only) admits an
    * empty script: the dry run lists the registry contract either way.
    */
-  private preflightProofScript(
+  private async preflightProofScript(
     input: ProofScriptInput,
     scriptOptional: boolean,
-  ):
+  ): Promise<
     | { readonly rejected: ProofScriptOutcome }
-    | { readonly input: ProofScriptInput; readonly route: ProveOracleRoute | null } {
+    | { readonly input: ProofScriptInput; readonly route: ProveOracleRoute | null }
+  > {
     const reject = (
       reasonCode: string,
       hint: string,
@@ -442,13 +444,14 @@ export class CodingProveHost {
         'script must be a non-empty string of async JS using user.fetch / kovo.mint / afterEach / console.log.',
       )
     }
-    const lint = lintProofScriptBeforeRun(input, {
+    const oracles: ProvePreflightOracles = {
       routesOracle: name => this.routesOracle(name),
       oracleCapabilityStatus: (name, mode) => this.oracleCapabilityStatus(name, mode),
       tenantCount: tenantCountOf(this.core.personaMap.values()),
       peerPairTenantCount: peerPairTenantCountOf(this.core.personaMap.values()),
       personas: this.personaBinding(),
-    })
+    }
+    const lint = await lintProofScriptBeforeRun(input, oracles, this.core.onCounter)
     if (lint) {
       const { diagnostic: d } = lint
       if (d.code === ORACLE_CAPABILITY_UNAVAILABLE)
@@ -495,7 +498,8 @@ export class CodingProveHost {
         reasonCode: HOST_PROMISE_HOOKS_ACTIVE,
       })
     }
-    const refused = preflightExploreScript(input?.script, this.personaBinding())
+    const { onCounter } = this.core
+    const refused = await preflightExploreScript(input?.script, this.personaBinding(), onCounter)
     if (refused !== null) {
       this.core.onCounter?.('coding_prove.explore.preflight_refused')
       return refusedExploreOutcome(refused)
@@ -588,9 +592,9 @@ export class CodingProveHost {
    * (oracle, mode) call, verbatim (never checked against the script text). No round, sandbox, mint, broker session,
    * quiesce lease or request; never a verdict (always `confirmed: false`, never tapped to `onOutcome`).
    */
-  private dryRunProofScript(rawInput: ProofScriptInput): ProofScriptOutcome {
+  private async dryRunProofScript(rawInput: ProofScriptInput): Promise<ProofScriptOutcome> {
     this.core.onCounter?.('coding_prove.dry_run')
-    const preflight = this.preflightProofScript(rawInput, true)
+    const preflight = await this.preflightProofScript(rawInput, true)
     if ('rejected' in preflight) return preflight.rejected
     const { input } = preflight
     const contract = proofRegistryContractOf(input)
@@ -654,7 +658,7 @@ export class CodingProveHost {
   ): Promise<ProofScriptOutcome> {
     decisive.hostGap = null // a fresh re-proof supersedes the rejection it retries
     this.core.onCounter?.('coding_prove.calls')
-    const preflight = this.preflightProofScript(rawInput, false)
+    const preflight = await this.preflightProofScript(rawInput, false)
     if ('rejected' in preflight) {
       this.core.onCounter?.(`coding_prove.rejected.${preflight.rejected.reasonCode}`)
       return preflight.rejected
@@ -676,7 +680,7 @@ export class CodingProveHost {
     }
     const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
     const usedPlaintexts = new Set<string>()
-    const rejected = (
+    const rejected = async (
       r: RoundExecutionResult,
       notes: Map<string, ProveScriptNote>,
       record: RejectedProofRounds,
@@ -690,6 +694,8 @@ export class CodingProveHost {
       // A lone-credential re-proof that fails leaves round 1's rejection, already reported, as the answer.
       if (rounds.vaultAtomReads.kind === 'whole_login')
         this.onRejected?.(roundRejection(input, record.round, r, recorded))
+      const { onCounter } = this.core
+      const personas = this.personaBinding()
       return rejectedProofOutcome({
         ...record,
         input,
@@ -697,7 +703,7 @@ export class CodingProveHost {
         notes,
         onCounter: this.core.onCounter,
         detail: [
-          ...preflightAdvisoriesOf(input.script, r.reasonCode, this.personaBinding()),
+          ...(await preflightAdvisoriesOf(input.script, r.reasonCode, personas, onCounter)),
           ...proveRejectionDetailOf({
             result: r,
             exchanges,
@@ -719,7 +725,7 @@ export class CodingProveHost {
     const round1 = roundRecordOf(ex1, attempt1.out)
     const cleanupRows = (...a: ProveRoundAttempt[]) => a.flatMap(x => x.out.cleanupWarnings)
     if (!r1.confirmed) {
-      const settledR1 = rejected(r1, attempt1.notes, { round: 1, round1 }, attempt1.hostGap)
+      const settledR1 = await rejected(r1, attempt1.notes, { round: 1, round1 }, attempt1.hostGap)
       // C93 M4: an RBAC peer pivot on bound peer owner custody re-proves as a FRESH 2-round tenancy proof.
       const count = (n: string) => this.core.onCounter?.(n)
       const fresh = freshPeerTenancyProofOf(rawInput, r1, count)
@@ -744,7 +750,7 @@ export class CodingProveHost {
     const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
     if (!r2.confirmed) {
       return withCleanupWarnings(
-        rejected(r2, attempt2.notes, { round: 2, round1, round2 }, attempt2.hostGap),
+        await rejected(r2, attempt2.notes, { round: 2, round1, round2 }, attempt2.hostGap),
         cleanupRows(attempt1, attempt2),
       )
     }

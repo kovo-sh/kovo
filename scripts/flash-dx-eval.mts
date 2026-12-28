@@ -226,7 +226,7 @@ async function gradeTrial(
   const reasoningChannelRecovered = shape.kind === 'recovered_from_reasoning'
   const text = reasoningChannelRecovered ? shape.code : res.text
   const failures = [
-    ...runChecks(scenario.checks, text, shape.code),
+    ...(await runChecks(scenario.checks, text, shape.code)),
     ...(spec.grader
       ? await customGraderFailures(spec.grader, { ...base, text, code: shape.code })
       : []),

@@ -23,7 +23,7 @@ import {
   KOVO_PAGE_POLICY,
   renderKovoPagePolicyDts,
 } from '../src/server/verify/coding-prove/prove-page-policy.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -350,7 +350,7 @@ describe('(b) refusals say what to run instead', () => {
   })
 
   const refusal = (script: string): string => {
-    const out = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+    const out = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS)
     assert.equal(out.ok, false, script)
     return out.hardErrors.map(e => e.message).join('\n')
   }
@@ -379,7 +379,7 @@ describe('(b) refusals say what to run instead', () => {
   })
 
   it('standard calls pass the preflight', () => {
-    const out = preflightProofTypeScript(
+    const out = checkProofTypeScript(
       `${PAGE}await page.goto('/x', { timeout: 5, waitUntil: 'commit' })
 page.on('console', m => console.log(m.text(), m.location().url)); page.on('pageerror', e => console.log(e.message))
 page.on('dialog', d => d.accept())

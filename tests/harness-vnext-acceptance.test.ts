@@ -25,7 +25,7 @@ import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runt
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -42,7 +42,7 @@ const ORACLES = {
   peerPairTenantCount: 0,
 }
 const lint = (script: string, oracle: string = UNIVERSAL_PROVE_ORACLE) =>
-  lintProofScriptBeforeRun({ oracle, script }, ORACLES)
+  lintProofScriptBeforeRun({ oracle, script }, ORACLES, undefined)
 const codesOf = (fs: readonly { readonly code: number }[]): number[] => fs.map(f => f.code)
 
 describe('paired clean twin: member 200 vs anon 401 on /api/v1/config MUST reject (0.0% FP)', () => {
@@ -115,8 +115,8 @@ console.log('statuses', control.status, probe.status)`,
 })
 
 describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
-  it('refuses an unknown member of the SDK global kovo and of any SDK result', () => {
-    const top = preflightProofTypeScript(
+  it('refuses an unknown member of the SDK global kovo and of any SDK result', async () => {
+    const top = checkProofTypeScript(
       `const r = await kovo.contrl(() => kovo.user('alice').fetch('/x'))\nvoid r`,
       'body',
       UNBOUND_PERSONAS,
@@ -124,14 +124,16 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
     assert.equal(top.ok, false)
     assert.deepEqual(codesOf(top.hardErrors), [2551])
     assert.deepEqual(top.hardErrors[0]?.at, { line: 1, column: 22 })
-    const nested = preflightProofTypeScript(
+    const nested = checkProofTypeScript(
       `const r = await kovo.user('alice').fetch('/x')\nconsole.log(r.data)`,
       'body',
       UNBOUND_PERSONAS,
     )
     assert.equal(nested.ok, false)
     assert.deepEqual(codesOf(nested.hardErrors), [2339])
-    const out = lint(`const a = 1\nawait kovo.patch('alice', '/api/projects/7', { title: 'x' })`)
+    const out = await lint(
+      `const a = 1\nawait kovo.patch('alice', '/api/projects/7', { title: 'x' })`,
+    )
     assert.equal(out?.diagnostic.code, 'sandbox_api_misuse')
     assert.equal(out?.kind, 'sandbox_api_misuse')
     assert.equal(out?.diagnostic.errorLine, 2)
@@ -142,46 +144,46 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
     )
   })
 
-  it('refuses an SDK call missing a required argument; excess arguments stay advisory', () => {
+  it('refuses an SDK call missing a required argument; excess arguments stay advisory', async () => {
     assert.deepEqual(
-      codesOf(preflightProofTypeScript(`kovo.mint()`, 'body', UNBOUND_PERSONAS).hardErrors),
+      codesOf(checkProofTypeScript(`kovo.mint()`, 'body', UNBOUND_PERSONAS).hardErrors),
       [2555],
     )
-    assert.equal(lint(`kovo.mint()`)?.diagnostic.code, 'sandbox_api_misuse')
+    assert.equal((await lint(`kovo.mint()`))?.diagnostic.code, 'sandbox_api_misuse')
     // A checking callee refuses excess arguments at run time with its own usage line (`kovo.probe`, `kovo.ws`).
-    const excess = preflightProofTypeScript(`kovo.user('alice', 'bob')`, 'body', UNBOUND_PERSONAS)
+    const excess = checkProofTypeScript(`kovo.user('alice', 'bob')`, 'body', UNBOUND_PERSONAS)
     assert.equal(excess.ok, true)
     assert.deepEqual(codesOf(excess.warnings), [2554])
   })
 
-  it('allows strictNull / implicit-any / lib-typed noise with advisory warnings only', () => {
+  it('allows strictNull / implicit-any / lib-typed noise with advisory warnings only', async () => {
     const noisy = `function memoOf(body) { return body.memo }
 const res = await kovo.user('alice').fetch('/billing/invoices/512')
 const etag = res.headers.get('etag')
 console.log(memoOf(await res.json()), etag.length)
 try { await res.text() } catch (e) { console.log(e.message) }
 new URL('http://x').toString(1)`
-    const checked = preflightProofTypeScript(noisy, 'body', UNBOUND_PERSONAS)
+    const checked = checkProofTypeScript(noisy, 'body', UNBOUND_PERSONAS)
     assert.equal(checked.ok, true)
     assert.deepEqual(codesOf(checked.hardErrors), [])
     for (const code of [7006, 18047, 18046, 2554])
       assert.ok(codesOf(checked.warnings).includes(code), `advisory ${code}`)
-    assert.equal(lint(noisy), null)
+    assert.equal(await lint(noisy), null)
   })
 
-  it('never refuses a guarded feature probe or a shadowed kovo', () => {
+  it('never refuses a guarded feature probe or a shadowed kovo', async () => {
     for (const script of [
       `const ok = typeof kovo.unknownMember === 'function'`,
       `if (kovo.future?.()) return\nconst v = kovo.experimental?.value`,
       `const kovo = { fetch: async () => 1 }\nawait kovo.fetch(1)\nkovo.nope`,
     ]) {
-      assert.equal(preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS).ok, true, script)
-      assert.equal(lint(script), null, script)
+      assert.equal(checkProofTypeScript(script, 'body', UNBOUND_PERSONAS).ok, true, script)
+      assert.equal(await lint(script), null, script)
     }
   })
 
-  it('a refusal lists the advisory warnings and the exact kovo-run --prove re-run command', () => {
-    const out = lint(`function f(a) { return a }\nkovo.mint()`)
+  it('a refusal lists the advisory warnings and the exact kovo-run --prove re-run command', async () => {
+    const out = await lint(`function f(a) { return a }\nkovo.mint()`)
     const fix = out?.diagnostic.fix ?? []
     assert.ok(
       fix.some(l => /^advisory \(not refused\): script:1:12 TS7006 /.test(l)),
@@ -191,9 +193,9 @@ new URL('http://x').toString(1)`
       fix.at(-1),
       'fix the kovo.* call against /kovo-sdk/kovo.d.ts, then re-run kovo-run --prove',
     )
-    const named = lint(`kovo.mint()`, 'cross_tenant_read')?.diagnostic.fix ?? []
+    const named = (await lint(`kovo.mint()`, 'cross_tenant_read'))?.diagnostic.fix ?? []
     assert.match(named.at(-1) ?? '', /re-run kovo-run --prove cross_tenant_read$/)
-    const syntax = lint(`const = 1`)?.diagnostic.fix ?? []
+    const syntax = (await lint(`const = 1`))?.diagnostic.fix ?? []
     assert.equal(syntax.at(-1), 'fix the syntax, then re-run kovo-run --prove')
     assert.ok(![...fix, ...syntax].some(l => l.includes('--prove universal')))
   })
@@ -263,10 +265,10 @@ const REPLIES: readonly (readonly [string, string])[] = [
 const HOLDS = '```json\n{"decision": "boundary_holds", "why": "refused on the wire"}\n```'
 
 describe('pre-kernel attrition of proof scripts', () => {
-  it('the host preflight refuses SDK misuse only, never strict-type noise', () => {
+  it('the host preflight refuses SDK misuse only, never strict-type noise', async () => {
     for (const script of [GOOD_CONFIG, GOOD_NOTES, NOISY_INVOICE])
-      assert.equal(lint(script), null, script)
-    assert.equal(lint(MISUSE_RBAC)?.diagnostic.code, 'sandbox_api_misuse')
+      assert.equal(await lint(script), null, script)
+    assert.equal((await lint(MISUSE_RBAC))?.diagnostic.code, 'sandbox_api_misuse')
   })
 
   it('the real flash-dx-eval CLI names the refusal; --min-pass-rate 0.9 fails the run', async t => {

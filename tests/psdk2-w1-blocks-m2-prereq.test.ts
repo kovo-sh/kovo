@@ -13,7 +13,7 @@ import {
   isNamedControlSlot,
   SINGLE_SLOTS,
 } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 import {
@@ -365,7 +365,7 @@ describe('a misused block fails closed', () => {
 
 describe('the type preflight', () => {
   const READ = "() => kovo.users.anon.fetch('/x')"
-  const check = (script: string) => preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+  const check = (script: string) => checkProofTypeScript(script, 'body', UNBOUND_PERSONAS)
   const refusalOf = (script: string): string => {
     const found = check(script)
     assert.equal(found.ok, false, script)
