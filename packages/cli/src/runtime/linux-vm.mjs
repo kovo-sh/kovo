@@ -19,7 +19,7 @@ import {
 } from './linux-vm-disk.mjs'
 import { ENDS_AT_LOGOUT, outliveLogin } from './linux-vm-session.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
-import { NOT_RESTARTED, restarted } from './sick-vm.mjs'
+import { holdRestart, NOT_RESTARTED, restarted } from './sick-vm.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -48,8 +48,10 @@ import { NOT_RESTARTED, restarted } from './sick-vm.mjs'
  *   env: Record<string, string | undefined>,
  *   sleep(ms: number): Promise<void>,
  *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
+ *   serverReachesDocker(): Promise<boolean>,
  *   log(line: string): void,
- * }} VmCtx `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine
+ * }} VmCtx `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine; `serverReachesDocker`: the
+ *   Kovo server, which runs in the VM, says that Docker answers it
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
  * @typedef {import('./vm-artifacts.mjs').VmArch} VmArch
  * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,
@@ -77,7 +79,8 @@ const SSH_HOST_ALIAS = 'kovo-vm'
 const GUEST_DOCKER_SOCKET = '/var/run/docker.sock'
 /** Guest login: the guest is Kovo's own single-purpose VM, and Docker access is root-equivalent anyway. */
 const GUEST_USER = 'root'
-const READY_CHECK = "docker info --format '{{.ServerVersion}}' && docker compose version --short"
+/** Docker only: compose runs on the host, and a guest without it is no reason to restart the VM. */
+const READY_CHECK = "docker info --format '{{.ServerVersion}}'"
 
 const LOGIN_CHECK = 'true'
 
@@ -98,6 +101,7 @@ const SSH_TIMEOUT_MS = 30_000
 const POWERDOWN_POLLS = 60
 const POWERDOWN_POLL_MS = 1_000
 const KILL_POLLS = 10
+const PING_TIMEOUT_MS = 5_000
 const LOG_TAIL_LINES = 15
 
 /** All Kovo VM paths, derived from the home directory. */
@@ -171,6 +175,9 @@ async function startInTurn(ctx, p, artifacts, opts) {
     return attached.kind === 'sick' ? restartSick(ctx, p, artifacts, opts, disk, attached.reason) : attached
   }
   if (status.kind === 'running') {
+    const why = 'Kovo has no record that its first start was completed'
+    const held = await heldByScan(ctx, p, why, await ctx.interruptedScans())
+    if (held !== null) return held
     opts.onProgress('Restarting an unfinished VM.')
     const stopped = await stopVm(ctx)
     if (stopped.kind === 'failed') return failed(stopped.reason, retry())
@@ -178,13 +185,22 @@ async function startInTurn(ctx, p, artifacts, opts) {
   return boot(ctx, p, artifacts, opts, disk)
 }
 
+/** @param {import('./linux.mjs').ScanUse} scans @returns {Promise<StartResult | null>} null: the VM may stop ({@link holdRestart}) */
+async function heldByScan(ctx, p, why, scans) {
+  const dockerAnswers = (await ctx.serverReachesDocker()) || (await socketAnswers(ctx, p))
+  const hold = holdRestart({ why, dockerAnswers, scans })
+  return hold === null ? null : failed(hold.reason, [hold.remediation])
+}
+
 /**
  * The VM runs, but Kovo cannot use it, and waiting did not help: shut it down and start it again, once. When that does not help
- * either, {@link boot} has stopped it, so the next command starts it afresh.
+ * either, {@link boot} has stopped it, so the next command starts it afresh. Not while Docker in it answers and a scan may run.
  * @param {import('./linux-vm-disk.mjs').VmDisk} disk @param {string} why @returns {Promise<StartResult>}
  */
 async function restartSick(ctx, p, artifacts, opts, disk, why) {
   const scans = await ctx.interruptedScans()
+  const held = await heldByScan(ctx, p, why, scans)
+  if (held !== null) return held
   opts.onProgress(`Restarting the Kovo VM (${why}).`)
   const stopped = await stopVm(ctx)
   if (stopped.kind === 'failed') {
@@ -804,6 +820,33 @@ async function ensureDockerForward(ctx, p, sshPort) {
   }
   await ctx.fs.chmod(p.dockerSocket, 0o600)
   return { kind: 'ok' }
+}
+
+/** Does Docker answer through the forward an earlier command made? That connection can outlive the ssh server's new logins. */
+async function socketAnswers(ctx, p) {
+  let stream
+  try {
+    stream = await ctx.net.connectUnix(p.dockerSocket)
+  } catch {
+    return false
+  }
+  let timer
+  try {
+    return await new Promise(resolve => {
+      let text = ''
+      timer = setTimeout(() => resolve(false), PING_TIMEOUT_MS)
+      stream.on('error', () => resolve(false))
+      stream.on('close', () => resolve(false))
+      stream.on('data', chunk => {
+        text += chunk
+        if (text.includes('\n')) resolve(/^HTTP\/1\.[01] 200 /.test(text))
+      })
+      stream.write('GET /_ping HTTP/1.0\r\nHost: docker\r\n\r\n')
+    })
+  } finally {
+    clearTimeout(timer)
+    stream.destroy()
+  }
 }
 
 async function stopDockerForward(ctx, p) {

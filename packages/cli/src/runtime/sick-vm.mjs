@@ -1,5 +1,6 @@
 // Kovo's own VM (QEMU on Linux, Colima on macOS) that runs although Docker or ssh in it is dead: each runtime shuts it down and
-// starts it again by itself, once per command. This module has what both tell the user about that.
+// starts it again by itself, once per command, unless that would interrupt a scan that still can go on. This module has that
+// decision and what both tell the user.
 import { join } from 'node:path'
 import { appendSetupLog } from '../setup-log.mjs'
 import { kovoCommand } from '../user-command.mjs'
@@ -19,6 +20,40 @@ export const restartNotice = runtime =>
 
 /** Sentences for the user as one text; undefined without any. @param {(string | null | undefined)[]} notices */
 export const joinNotices = notices => notices.filter(Boolean).join(' ') || undefined
+
+/**
+ * May Kovo restart its VM although something in it does not work? A scan needs Docker, not Kovo's own way into the VM: while
+ * Docker answers, a scan that runs goes on, so it is not interrupted, nor is one Kovo cannot rule out.
+ * @param {{ why: string, dockerAnswers: boolean, scans: ScanUse }} vm `why`: what does not work
+ * @returns {{ reason: string, remediation: { title: string, command: string } } | null} null: restart it
+ */
+export function holdRestart({ why, dockerAnswers, scans }) {
+  if (!dockerAnswers) return null
+  const what = `Kovo's VM runs, but something in it does not work: ${why.replace(/\.$/, '')}. Docker in the VM still answers`
+  const command = 'kovo setup --json'
+  switch (scans.kind) {
+    case 'none':
+      return null
+    case 'unfinished': {
+      const stops = scans.ids.map(id => `\`${kovoCommand(['runs', 'stop', id])}\``).join(', ')
+      const one = scans.ids.length === 1
+      return {
+        reason: `${what}, and ${one ? 'a scan has' : 'scans have'} not finished (${scans.ids.join(', ')}), so Kovo did not restart the VM. ` +
+          `When ${one ? 'it has' : 'they have'} finished, or you stopped ${one ? 'it' : 'them'} (${stops}), run \`${command}\`: ` +
+          'Kovo then restarts the VM.',
+        remediation: { title: 'When no scan is running any more, run setup: it restarts the VM', command },
+      }
+    }
+    case 'unknown':
+      return {
+        reason: `${what}, but Kovo could not check whether a scan is running (${scans.reason.replace(/\.$/, '')}), so Kovo did not restart ` +
+          `the VM. When no scan is running, restart this computer, then run \`${command}\`.`,
+        remediation: { title: 'When no scan is running, restart this computer, then run setup', command },
+      }
+    default:
+      throw new Error(`unhandled scan use: ${JSON.stringify(scans)}`)
+  }
+}
 
 /** @param {ScanUse} scans asked before the VM stopped */
 function scansText(scans) {
