@@ -36,7 +36,7 @@ import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
-import { labEnvProblem, labSecretsToHide, readLabManifest, scrubLabSecrets } from './lab-repo-config.mjs'
+import { labCompose, labEnvProblem, labSecretsToHide, readLabManifest, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { readLabSignIn, signInReports } from './lab-idp.mjs'
 import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
@@ -114,7 +114,7 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
   for (const port of record.hostPorts)
     if (!(await hostPortOpen(port)))
       return { kind: 'down', reason: `The lab port 127.0.0.1:${port} is no longer forwarded from the Kovo VM.` }
-  if (record.restore !== null && (await lostSeededData(engine, labProjectName(repo), record.restore)))
+  if (record.restore !== null && (await lostSeededData(engine, repo, record.restore)))
     return { kind: 'down', reason: 'Part of the lab was restarted, which emptied the data it keeps in memory.' }
   return { kind: 'live' }
 }
@@ -122,11 +122,13 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
 /**
  * Whether a lab that answers lost what its seeds wrote: under a `restart:` policy Docker brings the whole lab back after a
  * computer restart, so without this nothing would ever restore it. When compose or the engine does not say, the answer of
- * the app stands. @param {LabEngine} engine @param {string} project
+ * the app stands. @param {LabEngine} engine @param {string} repo
  * @param {NonNullable<NonNullable<ReturnType<typeof readLabRecord>>['restore']>} spec
  */
-async function lostSeededData(engine, project, spec) {
-  const config = await engine.compose([...spec.args, '-f', '-', 'config', '--format', 'json'], { input: Buffer.from(spec.override) })
+async function lostSeededData(engine, repo, spec) {
+  const project = labProjectName(repo)
+  const lab = labCompose(engine, { repo, project, args: spec.args, env: {} })
+  const config = await lab(['-f', '-', 'config', '--format', 'json'], { input: Buffer.from(spec.override) })
   if (config.code !== 0 || config.stdout.trim() === '') return false
   const refill = await oneShotsToRefill(engine, project, JSON.parse(config.stdout))
   return refill.kind === 'known' && refill.services.length > 0
@@ -209,7 +211,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
       return { ...fail('start', 'kovo', [], redactText(source.reason)), fixes: normalizeRemediation(source.remediation) }
     clearCopyDue(input.home, project)
   }
-  const lab = (args, options) => engine.compose([...spec.args, ...args], { ...options, env })
+  const lab = labCompose(engine, { repo: input.repo, project, args: spec.args, env })
   const total = supabase.kind === 'on' ? 4 : 3
   input.onProgress({ label: 'restarting the lab', step: 1, total })
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS

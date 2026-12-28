@@ -94,6 +94,7 @@ import { readLabRecord, writeLabRecord } from './lab-record.mjs'
 import { registerLabProject } from './lab-register.mjs'
 import {
   checkLabSourcesCommittable,
+  labCompose,
   LAB_ENV_FILES,
   labModelSources,
   scrubLabSecrets,
@@ -329,7 +330,7 @@ async function bootLab(ctx, input, secrets, egress) {
   })
   const envArgs = envFiles.flatMap(segments => ['--env-file', engineJoin(labRoot, segments)])
   const base = ['-p', project, '-f', engineJoin(labRoot, shown.split('/')), ...envArgs]
-  const lab = (args, options) => engine.compose([...base, ...args], { ...options, env: clerked.env })
+  const lab = labCompose(engine, { repo: repoDir, project, args: base, env: clerked.env })
   /** @param {import('./lab-boot-diagnostics.mjs').BootStops | null} boot null: no container of this boot exists yet */
   const outOfMemory = (what, texts, boot) => diagnoseOutOfMemory(engine, { what, texts, boot, host: sandboxHost(input.home) })
 

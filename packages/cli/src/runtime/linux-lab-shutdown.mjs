@@ -55,7 +55,8 @@ case $1 in
     [ -n "$ids" ] || exit 0
     # shellcheck disable=SC2086
     "$docker" inspect --format '{{if eq .HostConfig.RestartPolicy.Name "unless-stopped"}}{{.Id}}{{end}}' $ids | grep . >"$again"
-    # Each in the order of its services, as \`kovo down\` does it.
+    # Each in the order of its services, as \`kovo down\` does it, whatever a .env in this folder says.
+    export COMPOSE_DISABLE_ENV_FILE=1
     for lab in $labs; do "$docker" compose -p "$lab" stop & done
     wait
     ;;

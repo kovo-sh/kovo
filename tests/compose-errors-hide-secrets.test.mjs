@@ -1,0 +1,412 @@
+/**
+ * No error of Docker Compose shows a part of a secret. Compose reads the env files of a lab on every call and quotes what it does
+ * not understand in them, so Kovo runs it on a lab only through `labCompose`. Here every command and every step that uses Compose
+ * meets a `.kovo/.env` with a broken line: one that was broken before, and one that the user breaks while Compose is at work.
+ *
+ * Hermetic: temp homes and a Docker made here whose Compose is worse than the real one: it quotes the whole file. What the real one
+ * quotes was looked up in Docker Compose 5.6.1. An assertion never prints the output it judges, which could hold the value.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { runCli } from '../packages/cli/src/cli.mjs'
+import {
+  labAlias,
+  labBoot,
+  LAB_COMPOSE_FILE,
+  labProjectName,
+} from '../packages/cli/src/lab-boot.mjs'
+import { refusedContainer } from '../packages/cli/src/lab-boot-diagnostics.mjs'
+import { labEngine } from '../packages/cli/src/lab-engine.mjs'
+import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
+import { labCompose } from '../packages/cli/src/lab-repo-config.mjs'
+import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { stopLab } from '../packages/cli/src/lab-stop.mjs'
+import { guestLabsScript, labsScript } from '../packages/cli/src/runtime/linux-lab-shutdown.mjs'
+import { materializeStack, writeState } from '../packages/cli/src/stack.mjs'
+import { createContext } from '../packages/cli/src/util.mjs'
+import { harness } from './helpers/cli-setup-harness.ts'
+import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+
+/** Made up, and of no known token shape: only knowing the env file tells that they are secrets. */
+const PARTS = ['harbor-lantern-42', 'plum-orchid-77']
+const GOOD = `A=1\nAPP_PASSWORD="${PARTS.join(' ')}"\n`
+const BROKEN = {
+  'a quote that closes early': `A=1\nAPP_PASSWORD="${PARTS[0]}"${PARTS[1]}"\n`,
+  'a quote that is never closed': `A=1\nAPP_PASSWORD="${PARTS[0]}\n${PARTS[1]}\n`,
+}
+const [[, EARLY]] = Object.entries(BROKEN)
+const NAMES_THE_LINE = /line 2 of \.kovo\/\.env/
+
+const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+/** A clock that only waiting moves. */
+function newClock() {
+  let now = 0
+  return { now: () => now, sleep: async ms => void (now += ms), platform: 'linux' }
+}
+
+/** @param {string} what @param {unknown} said */
+function assertHidden(what, said) {
+  const text = typeof said === 'string' ? said : JSON.stringify(said)
+  const shown = PARTS.filter(part => text.includes(part)).length
+  assert.equal(shown, 0, `${what} shows ${shown} part(s) of the secret`)
+}
+
+/** Every file Kovo wrote below its home, its logs too. */
+function assertHomeClean(what, home) {
+  for (const rel of readdirSync(home, { recursive: true })) {
+    const file = join(home, String(rel))
+    if (statSync(file).isFile()) assertHidden(`${what}: ${rel}`, readFileSync(file, 'utf8'))
+  }
+}
+
+const after = (args, flag) => args.filter((_, i) => args[i - 1] === flag)
+
+/**
+ * Compose, as far as it reads env files: those it is given, else the `.env` of the project folder or of the folder it runs in. Null
+ * when it can read them. @param {string[]} args @param {{ cwd?: string, env?: Record<string, string> }} options
+ */
+function quotedByCompose(args, { cwd, env = {} } = {}) {
+  const [folder = cwd] = after(args, '--project-directory')
+  const byItself =
+    env.COMPOSE_DISABLE_ENV_FILE === '1' || folder === undefined ? [] : [join(folder, '.env')]
+  const given = after(args, '--env-file')
+  for (const file of (given.length > 0 ? given : byItself).filter(f => existsSync(f))) {
+    const text = readFileSync(file, 'utf8')
+    if (Object.values(BROKEN).includes(text))
+      return { code: 1, stdout: text, stderr: `failed to read ${file}: line 2: unexpected ${text}` }
+  }
+  return null
+}
+
+/**
+ * A computer with Kovo's stack in the user's Docker and a booted lab. `state.breakAt`: the
+ * Compose command during which the user saves a broken file; `state.silent`: the app does not answer, so Kovo reads its log.
+ */
+function computer(t) {
+  const h = harness(t)
+  const homedir = join(h.home, '..')
+  const envFile = join(h.repo, '.kovo', '.env')
+  mkdirSync(join(h.repo, '.kovo'))
+  writeFileSync(join(h.repo, LAB_COMPOSE_FILE), 'services:\n  web:\n    image: app-a\n')
+  writeFileSync(envFile, GOOD)
+  mkdirSync(h.home, { recursive: true })
+  materializeStack(h.home)
+  writeState(h.home, { project: 'kovo' })
+  const project = labProjectName(h.repo)
+  const alias = labAlias(project, 'web')
+  const service = { image: 'app-a', expose: ['3000'], networks: { default: null } }
+  const model = {
+    name: project,
+    services: { web: service, api: service },
+    networks: { default: { name: `${project}_default` } },
+  }
+  writeLabRecord(h.home, project, {
+    ...{
+      projectId: '11111111-1111-4111-8111-111111111111',
+      origin: `http://${alias}:3000`,
+      hostPorts: [],
+    },
+    restore: {
+      args: ['-p', project, '-f', join(h.repo, LAB_COMPOSE_FILE), '--env-file', envFile],
+      ...{ override: '{"services":{}}', service: 'web', root: h.repo },
+      ...{ network: `${project}_default`, alias, composeFile: LAB_COMPOSE_FILE },
+    },
+  })
+  const state = { silent: false, breakAt: null, text: EARLY, quoted: 0, composed: [] }
+  const compose = (args, options) => {
+    state.composed.push(args)
+    if (state.breakAt !== null && args.includes(state.breakAt)) writeFileSync(envFile, state.text)
+    const quoted = quotedByCompose(args, options)
+    if (quoted !== null) {
+      state.quoted++
+      return quoted
+    }
+    if (args.includes('version')) return ok('2.40.0\n')
+    if (args.includes('--services')) return ok('kovo\ndocker-proxy\n')
+    if (args.includes('config')) return ok(JSON.stringify(model))
+    if (args.includes('ps'))
+      return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
+    return ok()
+  }
+  let running = true
+  const docker = (args, options) => {
+    const [group] = args
+    if (group === 'compose') return compose(args.slice(1), options)
+    if (group === 'context') return ok('unix:///var/run/docker.sock\n')
+    if (group === 'info') return ok('[]\n')
+    if (group === 'version') return ok('29.0.0\n')
+    if (group === 'logs') return ok('2026-01-01T00:00:00.000000000Z listening\n')
+    if (group === 'stop') running = false
+    const said = args.join(' ')
+    if (said.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+    if (said.includes('.NetworkSettings.Networks')) return ok('{}\n')
+    if (group === 'exec')
+      return state.silent ? { code: 1, stdout: '', stderr: 'no answer' } : ok('200\n')
+    if (group !== 'ps') return ok()
+    if (said.includes(`project=kovo --filter`)) return ok('kovo0000f00d\n')
+    if (said.includes('project=kovo') && !said.includes(project)) return ok()
+    if (said.includes('{{.Label "com.docker.compose.project"}}'))
+      return ok(running ? `${project}\n` : '')
+    if (said.includes('{{.Status}}')) return ok('lab0000web web Up 2 minutes\n')
+    return ok(
+      running && said.includes(`=${project}`) && !said.includes('sh.kovo') ? 'lab0000web\n' : '',
+    )
+  }
+  const bin = join(homedir, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'docker'), '')
+  chmodSync(join(bin, 'docker'), 0o755)
+  const host = {
+    ...{ env: { PATH: bin }, homedir, cwd: h.repo, platform: 'linux', sleep: async () => {} },
+    runner: async (command, args, options) =>
+      command === 'docker'
+        ? docker(args, options)
+        : { code: 127, stdout: '', stderr: 'no such program' },
+    request: async () => Promise.reject(new Error('no network')),
+  }
+  const kovo = async (...args) => {
+    let out = ''
+    const say = text => (out += text)
+    const setup = { ...h.setup, labBoot, gitTopLevel: async () => null }
+    const onLab = args[0] === 'lab' ? ['--repo', h.repo] : []
+    const code = await runCli([...args, ...onLab], { ...host, stdout: say, stderr: say, setup })
+    return { out, code }
+  }
+  const ctx = createContext({ ...host, stdout: () => {}, stderr: () => {} })
+  return {
+    ...{ home: h.home, repo: h.repo, envFile, project, state, kovo, ctx },
+    engine: withEgressFakes(labEngine(ctx, h.home)),
+  }
+}
+
+/**
+ * Every command that runs Compose, or tells of a lab whose env file is broken. `names`: it needs the file, and says which line to
+ * fix; `does`: what else shows that it got as far as the lab.
+ */
+const COMMANDS = [
+  { args: ['lab', 'address', 'http://api:3001'], names: true },
+  { args: ['lab', 'boot'], names: true },
+  { args: ['lab', 'logs'], does: /listening/ },
+  { args: ['lab', 'down'], does: /lab is down|Removed|removed/ },
+  { args: ['down'], does: /Stopped the lab of/ },
+  { args: ['uninstall'], does: /lab/ },
+]
+
+for (const [what, text] of Object.entries(BROKEN))
+  for (const { args, names = false, does = /./ } of COMMANDS)
+    test(`kovo ${args.join(' ')} shows no part of a secret when .kovo/.env has ${what}`, async t => {
+      for (const json of [['--json'], []]) {
+        const pc = computer(t)
+        writeFileSync(pc.envFile, text)
+        const { out } = await pc.kovo(...args, ...json)
+        const form = json.length > 0 ? 'the JSON answer' : 'the plain text'
+        assertHidden(form, out)
+        assert.ok(does.test(out), `${form} does not say that the command did its work`)
+        assert.equal(
+          pc.state.quoted,
+          0,
+          `${form}: Compose was asked although it cannot read the file`,
+        )
+        if (names) assert.ok(NAMES_THE_LINE.test(out), `${form} does not name the line`)
+        if (existsSync(pc.home)) assertHomeClean(form, pc.home)
+      }
+    })
+
+test('a file the user breaks while Compose reads it shows no part of a secret in the answer of lab address', async t => {
+  for (const text of Object.values(BROKEN))
+    for (const json of [['--json'], []]) {
+      const pc = computer(t)
+      Object.assign(pc.state, { breakAt: 'config', text })
+      const { out } = await pc.kovo('lab', 'address', 'http://api:3001', ...json)
+      assert.equal(pc.state.quoted, 1)
+      assertHidden('the answer', out)
+      assert.ok(NAMES_THE_LINE.test(out), 'the answer does not name the line')
+    }
+})
+
+const bootInput = pc => ({
+  ...{
+    repo: pc.repo,
+    engine: pc.engine,
+    home: pc.home,
+    composeFile: LAB_COMPOSE_FILE,
+    service: 'web',
+    port: 3000,
+  },
+  labSource: async () => ({ kind: 'host', path: pc.repo }),
+  rpc: async name => (name === 'workspaceData' ? { projects: [] } : {}),
+  enableLocalLab: async () => assert.fail('consent given'),
+  ...{ onProgress: () => {}, knownProjectId: null, learnBuildHosts: false },
+  fetch: async () => assert.fail('no network'),
+})
+
+test('a boot and a restore show no part of a secret when the file breaks while they run, in the result or the log', async t => {
+  for (const [name, start] of [
+    ['boot', pc => labBoot({ ...pc.ctx, ...newClock() }, bootInput(pc))],
+    ['restore', pc => labRestore(newClock(), bootInput(pc))],
+  ])
+    for (const breakAt of ['config', 'up', 'logs']) {
+      const pc = computer(t)
+      Object.assign(pc.state, { breakAt, silent: breakAt === 'logs' })
+      const result = await start(pc)
+      assert.equal(result.kind, 'failed')
+      assert.ok(pc.state.quoted > 0, `${name}: Compose never quoted the file at ${breakAt}`)
+      assertHidden(`${name}, broken at ${breakAt}`, result)
+      assert.ok(
+        NAMES_THE_LINE.test(JSON.stringify(result)),
+        `${name} does not name the line at ${breakAt}`,
+      )
+      assertHomeClean(`${name}, broken at ${breakAt}`, pc.home)
+    }
+})
+
+test('the check whether a lab runs, and its stop, are not held up by a broken file', async t => {
+  const pc = computer(t)
+  writeFileSync(pc.envFile, EARLY)
+  // The folder a command of Kovo's runs in may have such a file as well.
+  writeFileSync(join(pc.home, '.env'), EARLY)
+  assertHidden(
+    'the check',
+    await labLive(newClock(), pc.engine, pc.home, pc.repo, async () => true, 0),
+  )
+  const stopped = await stopLab(newClock(), pc.engine, pc.home, pc.project)
+  assert.deepEqual(stopped, { kind: 'stopped' })
+  assert.ok(
+    pc.state.composed.some(args => args.at(-1) === 'stop'),
+    'the lab was not stopped in order',
+  )
+  assert.equal(pc.state.quoted, 0)
+})
+
+test("a broken .env of Kovo's own home is named by line in kovo down, status and uninstall", async t => {
+  for (const command of ['down', 'status', 'uninstall'])
+    for (const json of [['--json'], []]) {
+      const pc = computer(t)
+      writeFileSync(join(pc.home, '.env'), EARLY)
+      const { out } = await pc.kovo(
+        command,
+        ...(command === 'status' ? ['--url', 'http://127.0.0.1:8000'] : []),
+        ...json,
+      )
+      assertHidden(`kovo ${command} ${json}`, out)
+      assert.equal(pc.state.quoted, 0, `kovo ${command}: Compose was asked`)
+      if (command !== 'uninstall') assert.match(out.replaceAll(pc.home, ''), /line 2 of \/\.env/)
+    }
+})
+
+/** `labCompose` over a Compose that answers `result`, with `envText` in `.kovo/.env`. */
+function bound(t, envText, result) {
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-shop-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  mkdirSync(join(repo, '.kovo'))
+  writeFileSync(join(repo, '.kovo', '.env'), envText)
+  const project = labProjectName(repo)
+  const seen = []
+  const engine = {
+    compose: async (args, options) => {
+      seen.push({ args, env: options.env })
+      options.onLine?.(result(project).stderr)
+      return { stdout: '', ...result(project) }
+    },
+  }
+  return {
+    project,
+    seen,
+    lab: labCompose(engine, { repo, project, args: ['-p', project], env: { KEY: 'k' } }),
+  }
+}
+
+test('what Compose says of a file it can read has no value either, also around a variable in the value', async t => {
+  const said = [
+    [`P=${PARTS[0]}\n`, `invalid IP address: ${PARTS[0]}`],
+    // Compose takes `$plum` for a variable, warns about it by name and goes on with the rest.
+    [
+      `P=harbor-lantern-42$plum-orchid-77\n`,
+      'The "plum" variable is not set. invalid hostPort: harbor-lantern-42-orchid-77',
+    ],
+    [`P="${PARTS[0]}\${${PARTS[1]} x}"\n`, `Invalid template: "${PARTS[0]}\${${PARTS[1]} x}"`],
+    [`P=${PARTS[0]}\${NO:?${PARTS[1]}}\n`, `required variable NO is missing a value: ${PARTS[1]}`],
+  ]
+  for (const [env, stderr] of said) {
+    const { lab } = bound(t, env, () => ({ code: 1, stderr }))
+    const lines = []
+    const result = await lab(['config'], { onLine: line => lines.push(line) })
+    assertHidden('the error', result)
+    assertHidden('a line while it runs', lines.join('\n'))
+    assert.ok(!/"plum"|orchid/.test(result.stderr), 'the error shows a piece around the variable')
+    assert.ok(
+      result.stderr.includes('[P from .kovo/.env]'),
+      'the error does not say what was left out',
+    )
+  }
+})
+
+test('the names Compose makes up stay whole when a value is the same word, so Kovo still finds the failed service', async t => {
+  const error = 'Error response from daemon: no such image'
+  const model = { services: { web: {}, db: {} } }
+  for (const line of [() => 'service:db:1', project => `Container ${project}-db-1`]) {
+    const { lab } = bound(t, 'DB_HOST=db\nAPP=kovo\n', project => ({
+      code: 1,
+      stderr: ` ${line(project)} Error ${error}\n${error}`,
+    }))
+    const { stderr } = await lab(['up'])
+    const { project } = bound(t, '', () => ({ code: 0, stderr: '' }))
+    assert.deepEqual(refusedContainer(stderr, project, model).kind, 'refused')
+  }
+})
+
+test('a call that works gets its answer as it is, with the lab arguments and only the variables Kovo gives it', async t => {
+  const stdout = JSON.stringify({ services: { web: { environment: { P: PARTS[0] } } } })
+  const { lab, seen, project } = bound(t, `P=${PARTS[0]}\n`, () => ({
+    code: 0,
+    stdout,
+    stderr: '',
+  }))
+  assert.equal((await lab(['config'])).stdout === stdout, true, 'the model changed')
+  assert.deepEqual(seen, [{ args: ['-p', project, 'config'], env: { KEY: 'k' } }])
+})
+
+test("the engine's stop script stops the labs in a folder whose .env Compose cannot read, and prints nothing of it", t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-stop-script-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const docker = join(root, 'docker')
+  // Like Compose: `.env` of this folder unless it is told not to.
+  const program = `#!/bin/sh
+case "$1 $*" in
+  *"compose "*) [ "$COMPOSE_DISABLE_ENV_FILE" = 1 ] || { cat .env >&2; exit 1; }; echo "$3" >>stopped ;;
+  "ps "*" -q "*) echo id1 ;;
+  "ps "*) echo kovo-lab-shop-1a2b ;;
+esac
+`
+  writeFileSync(docker, program, { mode: 0o755 })
+  writeFileSync(join(root, '.env'), EARLY)
+  const labsToStart = join(root, 'again')
+  for (const [name, text] of [
+    ['native', labsScript({ root, docker, labsToStart })],
+    ['guest', guestLabsScript(labsToStart)],
+  ]) {
+    rmSync(join(root, 'stopped'), { force: true })
+    const env = { PATH: `${root}:/usr/bin:/bin`, XDG_RUNTIME_DIR: root }
+    const { stdout, stderr } = spawnSync('/bin/sh', ['-c', text, 'sh', 'stop'], {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+    })
+    assertHidden(name, stdout + stderr)
+    assert.equal(readFileSync(join(root, 'stopped'), 'utf8'), 'kovo-lab-shop-1a2b\n', name)
+  }
+})

@@ -39,6 +39,9 @@ function charPattern(char) {
 /** A line end, whichever of the two kinds the file has and the app prints. */
 const LINE_END = `(?:${charPattern('\r')})?${charPattern('\n')}`
 
+/** @param {string} text */
+const literalPattern = text => text.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')
+
 /** One value as a pattern source. @param {string} value */
 function valuePattern(value) {
   const chars = [...value.replaceAll('\r\n', '\n')].map(char => (char === '\n' ? LINE_END : charPattern(char))).join('')
@@ -57,7 +60,8 @@ export function secretLines(value) {
 
 /**
  * Replaces every secret in a text with `[NAME from <where>]`, longest first. A value of several lines is also replaced line by
- * line, and so is one with `\n` written in it (a PEM key on one line), as the app prints it. @param {NamedSecret[]} secrets
+ * line, and so is one with `\n` written in it (a PEM key on one line), as the app prints it. What already stands in for a secret
+ * stays, so a text can go through twice. @param {NamedSecret[]} secrets
  * @param {(secret: NamedSecret) => string} [shown] what stands in for a secret
  * @returns {(text: string) => string}
  */
@@ -71,6 +75,10 @@ export function labSecretScrub(secrets, shown = ({ name, from }) => `[${name} fr
     .filter(secret => secret.value !== '')
     .sort((a, b) => b.value.length - a.value.length)
   if (parts.length === 0) return text => text
-  const pattern = new RegExp(parts.map(part => `(${valuePattern(part.value)})`).join('|'), 'g')
-  return text => text.replace(pattern, (_match, ...groups) => shown(parts[groups.findIndex(group => group !== undefined)]))
+  const done = [...new Set(parts.map(part => shown(part)))].filter(text => text !== '').map(literalPattern)
+  const pattern = new RegExp([...done, ...parts.map(part => `(${valuePattern(part.value)})`)].join('|'), 'g')
+  return text => text.replace(pattern, (match, ...groups) => {
+    const part = parts[groups.findIndex(group => group !== undefined)]
+    return part === undefined ? match : shown(part)
+  })
 }
