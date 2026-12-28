@@ -25,9 +25,6 @@ const within = (alphabet: string, text: Iterable<string>): boolean =>
 
 export const hasDigit = (text: string): boolean => [...text].some(char => DIGITS.includes(char))
 
-// @syntactic-regex: rfc RFC 9562 §4 UUID text form, versions 1 to 8
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-
 /** The words before the secret (`sk_live_`): as many as leave an unguessable rest, and the first one in any case. */
 function prefixOf(value: string): string {
   let prefix = ''
@@ -45,13 +42,11 @@ function prefixOf(value: string): string {
 const classOf = (part: string): string | null =>
   [DIGITS, LOWER, UPPER].find(alphabet => part.length === 1 && alphabet.includes(part)) ?? null
 
-// @syntactic-regex: rfc RFC 3986 §2.1 pct-encoded, or any other single character
-const ESCAPE_OR_CHAR_RE = /%[0-9A-Fa-f]{2}|[\s\S]/g
-
 /** Every letter and digit random, separators and percent-escapes in place (a changed escape would no longer decode). */
 function madeUpText(value: string): string {
   const prefix = prefixOf(value)
-  const parts = value.slice(prefix.length).match(ESCAPE_OR_CHAR_RE) ?? []
+  // @syntactic-regex: rfc RFC 3986 §2.1 pct-encoded, or any other single character
+  const parts = value.slice(prefix.length).match(/%[0-9A-Fa-f]{2}|[\s\S]/g) ?? []
   const own = parts.filter(part => classOf(part) !== null)
   // A short word such as `ada` is no hexadecimal token.
   const isHex = own.length >= UNGUESSABLE_CHARS && hasDigit(own.join(''))
@@ -96,7 +91,8 @@ function madeUpJwt(token: string): string {
 /** A made-up value of the form of `value`: one token, key or cookie value. */
 export function madeUpLike(value: string): string {
   if (isJwtShaped(value)) return madeUpJwt(value)
-  if (UUID_RE.test(value)) return randomUUID()
+  // @syntactic-regex: rfc RFC 9562 §4 UUID text form
+  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) return randomUUID()
   return madeUpText(value)
 }
 
@@ -108,7 +104,7 @@ export function madeUpHeaderLike(value: string): string {
   const kept = text.slice(0, text.length - rest.length)
   const credentials = parseAuthCredentials(text)
   if (credentials !== null && 'params' in credentials) {
-    // JSON escapes `"` and `\\` as an RFC 9110 §5.6.4 quoted-string does.
+    // JSON escapes `"` and `\` as an RFC 9110 §5.6.4 quoted-string does.
     const params = credentials.params.map(
       ({ name, value: own }) => `${name}=${JSON.stringify(madeUpText(own))}`,
     )
