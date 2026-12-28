@@ -126,9 +126,9 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
 /** The check's settled report: only `consistent` lets either tier mint a verdict. */
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
-  /** The cited lines or the probe refute a claim. Final: never asked again, never sent back. */
+  /** The cited lines or the probe refute a claim. The reviewer may correct it once, then all is checked again; never the check alone. */
   | { readonly kind: 'contradicted'; readonly detail: string }
-  /** Any other verdict, or none, that still lists contradictions. Final too: asking again could launder a contradiction. */
+  /** Any other verdict, or none, that still lists contradictions. Final: asking again could launder a contradiction. */
   | { readonly kind: 'self_inconsistent'; readonly detail: string }
   /** The evidence neither shows nor refutes a claim. The reviewer may drop or re-support it once, then all is checked again. */
   | { readonly kind: 'not_established'; readonly detail: string }
@@ -318,7 +318,8 @@ platform-global authority flag the steelmanDefense`),
 tenant_private_or_state_change yet the PROBE is a read whose recorded body holds only non-sensitive lookup labels,
 static defaults or metadata`),
   everyReview(`; when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a
-different entity or only writes; when restrictionBasis is same_entity_same_operation_restricted yet `),
+different entity or only writes, or the operation is a create and no cited restriction is a create rule for that entity or
+container; when restrictionBasis is same_entity_same_operation_restricted yet `),
   wireReview('the PROBE is a read, or\n'),
   everyReview(`every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,

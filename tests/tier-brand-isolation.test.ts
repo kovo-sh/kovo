@@ -450,7 +450,7 @@ describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
     for (const kind of ['self_inconsistent', 'decode_failed'] as const)
       assert.equal(
         reason(replied({}, undefined, { kind, detail: 'x' })),
-        'span_claim_check_failed',
+        `span_claim_${kind}`,
         kind,
       )
   })

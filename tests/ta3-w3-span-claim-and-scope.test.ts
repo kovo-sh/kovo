@@ -148,7 +148,7 @@ describe('2. the overturning rules stand', () => {
           'widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a ' +
           'deliberate open override',
         'when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a different entity or ' +
-          'only writes',
+          'only writes, or the operation is a create and no cited restriction is a create rule for that entity or container;',
         'when restrictionBasis is same_entity_same_operation_restricted yet',
         'every cited restriction guards a different entity, only reads, a write that covers more fields or actions than ' +
           'the unguarded_path lines change',

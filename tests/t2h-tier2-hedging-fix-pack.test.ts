@@ -150,12 +150,13 @@ describe('2. a conversation that still ends there earns one fresh one', () => {
     assert.equal(new Set(r.page.turns.map(({ transcript }) => transcript.branch)).size, 2)
   })
 
-  test('CLEAN: a retry whose conviction the check contradicts abstains at once', async t => {
+  test('CLEAN: a retry whose conviction the check contradicts twice abstains, and nothing after counts', async t => {
     const r = await reviewed(t, [
-      ...[submits(hedge()), submits(NAMED), submits(WRONG), REFUTED, submits(RIGHT), CONSISTENT],
+      ...[submits(hedge()), submits(NAMED), submits(WRONG), REFUTED, submits(RIGHT), REFUTED],
+      ...[submits(CONVICTS), CONSISTENT],
     ])
     assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0])
-    assert.deepEqual([r.bodies.length, r.retried], [4, 1])
+    assert.deepEqual([r.bodies.length, r.retried], [6, 1])
   })
 
   test('CLEAN: two conversations are the most a case ever gets', async t => {
@@ -212,8 +213,8 @@ describe('3. no other end is asked or retried', () => {
       [hedge({ citations: [BOTH[0], cite(40, 'restriction')] })],
       'label_insufficient_evidence',
     ],
-    ['an unusable check', [RIGHT, UNREADABLE, UNREADABLE], 'span_claim_check_failed'],
-    ['a refuted conviction', [WRONG, REFUTED], 'span_claim_mismatch'],
+    ['an unusable check', [RIGHT, UNREADABLE, UNREADABLE], 'span_claim_decode_failed'],
+    ['a conviction refuted twice', [WRONG, REFUTED, RIGHT, REFUTED], 'span_claim_mismatch'],
     [
       'a conviction with an unestablished claim withdrawn',
       [WRONG, UNESTABLISHED, hedge()],
