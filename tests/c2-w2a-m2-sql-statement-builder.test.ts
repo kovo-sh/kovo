@@ -331,6 +331,20 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
       )
   })
 
+  it('an unread Postgres journal beside a whole MySQL tap: only a breakout the tap read confirms', async () => {
+    const attach = { csvlog: true, tap: 'mysql' } as const
+    const beside =
+      (mysql: AppDb): AppDb =>
+      q => ({ rows: APPS.pg_superuser_interpolated(q).rows, wireSql: mysql(q).wireSql })
+    const vuln = await prove(beside(APPS.mysql_interpolated), attach)
+    assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))
+    assertOneRequestRounds(vuln.lab)
+    // Clean MySQL twin: the unread engine's own breakout never counts, and the miss is never told as a clean read.
+    const clean = await prove(beside(APPS.mysql_escaped), attach)
+    assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
+    assert.match(clean.out.hint ?? '', /sql_containment -> sensor_record_unread/)
+  })
+
   it('MySQL / MariaDB kovo-db-tap: an interpolated COM_QUERY confirms, a backslash-escaped one rejects', async () => {
     const vuln = await prove(APPS.mysql_interpolated, { csvlog: false, tap: 'mysql' })
     assert.equal(vuln.out.confirmed, true, JSON.stringify(vuln.out))

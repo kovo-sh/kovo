@@ -21,11 +21,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob } from '../packages/cli/src/background-job.mjs'
-import { dockerDownCheck, hostNeeds } from '../packages/cli/src/doctor-engine-down.mjs'
+import { dockerDownCheck, hostNeeds, refusalOf } from '../packages/cli/src/doctor-engine-down.mjs'
 import { reinstallCommand } from '../packages/cli/src/install-behind.mjs'
 import * as linux from '../packages/cli/src/runtime/linux.mjs'
 import { createVmRuntime, VM_PORTS } from '../packages/cli/src/runtime/linux-vm-runtime.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import { managedEngineError } from '../packages/cli/src/stack-engine.mjs'
 import { createContext, defaultRunner } from '../packages/cli/src/util.mjs'
 import { parseAgentEnvelope } from '../src/shared/agent-contract/envelope.ts'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -48,12 +49,12 @@ function put(file, text = '') {
   writeFileSync(file, text)
 }
 
-/** Kovo's VM as `kovo setup` drives it, on the fake computer. */
-function vmRuntime(pc) {
+/** Kovo's VM as `kovo setup` drives it, on the fake computer. `programs`: Kovo's docker, compose and buildx run. */
+function vmRuntime(pc, { programs = true } = {}) {
   const runtime = createVmRuntime({
     ...VM_PORTS,
     ensureVmArtifacts: async () => pc.artifacts,
-    clientsInstalled: async () => true,
+    clientsInstalled: async () => programs,
     installClients: async () => {},
     net: () => pc.ctx.net,
     size: () => ({ cpus: 2, memoryMb: 2048, diskGb: 64 }),
@@ -240,17 +241,22 @@ test('the doctor row carries the whole cause, and tells a VM that is gone from o
     return dockerDownCheck(answer, await hostNeeds(ctx, home, answer))
   }
   const cause = `QEMU did not start: ${'a long line of QEMU. '.repeat(20)}\nCannot allocate memory`
-  assert.equal((await row({ refused: cause })).detail, `Kovo's VM does not work. ${cause}`)
+  const refused = refusalOf(managedEngineError({ kind: 'blocked', reason: cause }))
+  assert.equal((await row({ refused })).detail, `Kovo's VM does not work. ${cause}`)
   const inside = await row({ stderr: 'Cannot connect to the Docker daemon' })
   assert.match(
     inside.detail,
     /^Kovo's VM does not work\. Docker in it does not answer: Cannot conn/,
   )
 
-  const { plan } = await vmRuntime(computer(t, homedir)).detect()
-  assert.match((await row({ refused: plan })).detail, /VM is no longer on this computer/)
+  const pc = computer(t, homedir)
+  const stopped = async programs => {
+    const result = await vmRuntime(pc, { programs }).ensureRunning()
+    return (await row({ refused: refusalOf(managedEngineError(result)) })).detail
+  }
+  assert.match(await stopped(true), /VM is no longer on this computer/)
   put(join(home, 'vm', 'disk.qcow2'), 'qcow2')
-  assert.match((await row({ refused: plan })).detail, /Programs .* missing, but its data is still/)
+  assert.match(await stopped(false), /Programs .* missing or damaged, but its data is still/)
 })
 
 // ---- Kovo's rootless Docker

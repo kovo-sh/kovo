@@ -40,7 +40,8 @@ The case file also states, when recorded, what the host itself settled about thi
 - "actor is pre-write owner" / "actor is not pre-write owner": whether the record a write changed was this actor's own before
   the write. A scope that hides other principals' records restricts nothing for the owner of this one, so such a write is a
   violation only when a restriction of the same action denies the owner too (e.g. a delete or a change of its own rank that
-  its role may not make), or when the write moves the record where this actor may not.
+  its role may not make), when the case file states that the application refused the owner's own read of this record and
+  the code that refused it restricts by role, or when the write moves the record where this actor may not.
 - "actor order on the wire": who the application itself served what it refused another. When every other persona is listed below this
   actor and was refused the operation that served it, a check that refuses them worked: it does not restrict this actor.
 `),

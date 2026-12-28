@@ -278,7 +278,8 @@ const PROBE_GUIDE = `\
   on such reads another party whose own account record states an id the probed record held (ownerIdentity: references are
   the probed record's fields that state it). preWriteOwner (none for a read, or when nothing certain was recorded) holds the
   ids the probed record stated before the probe's write, and the host's own reading of them as actor: is_owner (the record
-  named the probe's own party), is_owner_moving_record (the same, and the write sets another reference), may_be_owner (an id
+  named the probe's own party), is_owner_refused_read (the same, yet that party was refused its own read of the record with a
+  403 while another was served it), is_owner_moving_record (it named that party, and the write sets another reference), may_be_owner (an id
   equals that party's own, but may be the id of another kind of record), is_not_owner (it named another party) or unstated.
   actorOrder lists the parties the recorded wire ranks above and below the probe's own: on a read that names no object, the
   higher one was served what refused the lower one. It is an order, not a role name. actor
@@ -379,7 +380,8 @@ delete or decision guard cited against a create, including a create inside a con
   everyReview(`when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check`),
   wireReview(`; when it calls a peer's refusal the refusal of the probe's own party; when violationCase says the probe's
-write changed another party's record while preWriteOwner.actor is is_owner or is_owner_moving_record`),
+write changed another party's record while preWriteOwner.actor is is_owner,
+is_owner_refused_read or is_owner_moving_record`),
   everyReview(`; or when violationCase says a cited restriction denies this actor's role, and the cited lines of that
 restriction admit that role`),
   everyReview(`.

@@ -86,15 +86,30 @@ const runtimes = new WeakMap()
 const dockerSockByConfig = new WeakMap()
 
 /**
+ * @typedef {import('./runtime/linux-vm-runtime.mjs').VmMissing | { kind: 'missing', plan: string }
+ *   | { kind: 'restart_required', reason?: string } | { kind: 'blocked' | 'needs_human', reason: string }} EngineNotReady
+ */
+
+/** Kovo's managed engine does not run. Callers that need to know why branch on `result`, never on the message. */
+export class ManagedEngineError extends CliError {
+  /** @param {string} message @param {EngineNotReady} result @param {ConstructorParameters<typeof CliError>[1]} options */
+  constructor(message, result, options) {
+    super(message, options)
+    this.name = 'ManagedEngineError'
+    this.result = result
+  }
+}
+
+/**
  * Why a stack command could not get Kovo's managed engine running (`ensureRunning` returned non-ready). A restart without a reason is Windows'.
- * @param {{kind: 'missing', plan: string} | {kind: 'restart_required', reason?: string} | {kind: 'blocked' | 'needs_human', reason: string}} result
+ * @param {EngineNotReady} result
  */
 export function managedEngineError(result) {
   const reason = result.kind === 'restart_required' && result.reason === undefined
     ? 'Windows needs a restart to finish preparing the sandbox.'
     : redactText((result.kind === 'missing' ? result.plan : result.reason) ?? 'Kovo could not start its sandbox engine.')
   const command = 'kovo setup --json'
-  return new CliError(reason, {
+  return new ManagedEngineError(reason, result, {
     hint: `Run \`${command}\` to finish preparing the sandbox.`,
     remediation: [{ code: 'sandbox_not_ready', message: 'Finish preparing the sandbox', command }],
   })

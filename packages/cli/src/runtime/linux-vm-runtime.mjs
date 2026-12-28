@@ -26,7 +26,9 @@ const MB = 1024 * 1024
  * }} VmReady
  * @typedef {VmReady & { session: import('./linux-vm-session.mjs').VmSession, restart: import('./sick-vm.mjs').Restart }} VmStarted
  * @typedef {{ title: string, command: string }} Remediation
- * @typedef {{ kind: 'missing', plan: string } | { kind: 'blocked', reason: string, remediation: Remediation[] }} NotReady
+ * @typedef {{ kind: 'missing', state: 'no_disk' | 'programs_damaged', plan: string }} VmMissing what a start finds missing:
+ *   the VM itself, or only Kovo's docker, compose or buildx, with the VM's disk still there. `plan` is for people only
+ * @typedef {VmMissing | { kind: 'blocked', reason: string, remediation: Remediation[] }} NotReady
  * @typedef {{ cpus: number, memoryMb: number, diskGb: number }} VmSize
  * @typedef {{
  *   vmStatus: typeof vm.vmStatus, startVm: typeof vm.startVm, stopVm: typeof vm.stopVm, removeVm: typeof vm.removeVm,
@@ -101,12 +103,12 @@ export function createVmRuntime(ports) {
   }
 
   return {
-    /** @param {VmHost} host @returns {Promise<VmReady | NotReady>} */
+    /** @param {VmHost} host @returns {Promise<VmReady | VmMissing | { kind: 'missing', state: 'stopped', plan: string }>} */
     async detect(host) {
       const status = await ports.vmStatus(vmCtx(host))
-      if (status.kind === 'absent') return { kind: 'missing', plan: VM_INSTALL_PLAN }
-      if (status.kind !== 'running') return { kind: 'missing', plan: 'The Kovo VM is stopped; Kovo will start it.' }
-      if (!(await ports.clientsInstalled(host))) return { kind: 'missing', plan: CLIENTS_PLAN }
+      if (status.kind === 'absent') return NO_DISK
+      if (status.kind !== 'running') return { kind: 'missing', state: 'stopped', plan: 'The Kovo VM is stopped; Kovo will start it.' }
+      if (!(await ports.clientsInstalled(host))) return PROGRAMS_DAMAGED
       return ready(host)
     },
     /**
@@ -116,8 +118,8 @@ export function createVmRuntime(ports) {
      */
     async ensureRunning(host) {
       const status = await ports.vmStatus(vmCtx(host))
-      if (status.kind === 'absent') return { kind: 'missing', plan: VM_INSTALL_PLAN }
-      if (!(await ports.clientsInstalled(host))) return { kind: 'missing', plan: CLIENTS_PLAN }
+      if (status.kind === 'absent') return NO_DISK
+      if (!(await ports.clientsInstalled(host))) return PROGRAMS_DAMAGED
       return boot(host, await artifactsFor(host), 1, { onlyExisting: true })
     },
     /** First install: download + verify the VM, install the client tools, boot and provision. @param {VmHost} host */
@@ -153,11 +155,20 @@ export function createVmRuntime(ports) {
   }
 }
 
-const CLIENTS_PLAN = 'Kovo\'s Docker client tools are missing or damaged; Kovo will put them back.'
+/** @type {VmMissing} */
+const PROGRAMS_DAMAGED = Object.freeze({
+  kind: 'missing',
+  state: 'programs_damaged',
+  plan: 'Kovo\'s Docker client tools are missing or damaged; Kovo will put them back.',
+})
 
-export const VM_INSTALL_PLAN =
-  'Kovo will download QEMU and an Alpine Linux guest (official Alpine packages, pinned and SHA-256 verified) into ' +
-  '~/.kovo and start a small VM with Docker inside (no password needed).'
+/** @type {VmMissing} */
+const NO_DISK = Object.freeze({
+  kind: 'missing',
+  state: 'no_disk',
+  plan: 'Kovo will download QEMU and an Alpine Linux guest (official Alpine packages, pinned and SHA-256 verified) into ' +
+    '~/.kovo and start a small VM with Docker inside (no password needed).',
+})
 
 /** @returns {NotReady} */
 function vmBlocked(reason, remediation) {

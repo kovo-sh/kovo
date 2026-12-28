@@ -52,10 +52,18 @@ interface Hit {
   readonly method?: string
   readonly sent?: object
   readonly body: unknown
+  readonly status?: number
   readonly universe?: StateUniverse
 }
 const factOf = (h: Hit, exchangeId: string, seq: number | null): KisFact => ({
-  ...{ exchangeId, seq, origin: ORIGIN, method: h.method ?? 'GET', path: h.path, status: 200 },
+  ...{
+    exchangeId,
+    seq,
+    origin: ORIGIN,
+    method: h.method ?? 'GET',
+    path: h.path,
+    status: h.status ?? 200,
+  },
   ...{ actorPersona: h.who, actorTenant: 'tenant-a', responseHeaders: {} },
   ...(h.sent === undefined
     ? {}
@@ -106,6 +114,9 @@ const read = (record: object): Hit => ({
 const DELETE: Hit = { who: ACTOR, path: '/records/5', method: 'DELETE', body: { deleted: true } }
 const patch = (sent: object): Hit => ({ ...DELETE, method: 'PATCH', sent, body: { id: 5 } })
 
+/** The actor's own read of the record, refused. */
+const REFUSED: Hit = { who: ACTOR, path: '/records/5', status: 403, body: { error: 'forbidden' } }
+
 type Relation = ReturnType<typeof actorOwnerRelationOf>
 
 describe('1. whether the written record was the actor own', () => {
@@ -140,6 +151,11 @@ describe('1. whether the written record was the actor own', () => {
         [created(OWNER, { user: { id: 1 } }), DELETE],
         'is_not_owner',
       ],
+      [
+        'the application refused it its own read',
+        [created(ACTOR, { userId: 2 }), REFUSED, read({ userId: 2 }), DELETE],
+        'is_owner_refused_read',
+      ],
       ['nobody recorded is named', [read({ user: { id: 9 } }), DELETE], 'unstated'],
     ]
   for (const [name, round, relation, id] of CASES)
@@ -160,7 +176,11 @@ describe('1. whether the written record was the actor own', () => {
     })
 
   /** What the mint makes of one write conviction on `basis`, over the record of `round`. */
-  function settledOn(round: readonly Hit[], basis: RestrictionBasis): 'judged' | AbstainReason {
+  function settledOn(
+    round: readonly Hit[],
+    basis: RestrictionBasis,
+    id?: unknown,
+  ): 'judged' | AbstainReason {
     const cite = { path: 'src/a.ts', startLine: 1, endLine: 1 }
     const span = {
       ...{ ...cite, spanId: 's', path: repoPath('src/a.ts'), commitSha: 'c' },
@@ -169,7 +189,7 @@ describe('1. whether the written record was the actor own', () => {
     const citations = bothRoles(cite)
     const settled = settleTier2Assessment({
       ...{ operation: 'op', packetSha256: '', intakeCommitSha: 'c', premise: WRITE_PREMISE },
-      ...{ thinWire: LIVE_EFFECT, preWriteOwner: shownOf(round).doc.preWriteOwner },
+      ...{ thinWire: LIVE_EFFECT, preWriteOwner: shownOf(round, id).doc.preWriteOwner },
       outcome: {
         kind: 'replied',
         reply: {
@@ -187,6 +207,55 @@ describe('1. whether the written record was the actor own', () => {
     return settled.tier === 'judged' ? 'judged' : settled.reason
   }
   const OWN = created(ACTOR, { userId: 2, projectId: 7 })
+  const PEER_READ = read({ userId: 2, projectId: 7 })
+  const at = (hit: Hit, path: string): Hit => ({ ...hit, path })
+
+  test('TP: an owner refused its own read of the record stays convicted on that read restriction', () => {
+    for (const round of [
+      [OWN, REFUSED, PEER_READ, DELETE],
+      [OWN, PEER_READ, REFUSED, patch({ title: 'x' })],
+      [OWN, REFUSED, PEER_READ, at(DELETE, '/records/5/archive')],
+    ]) {
+      assert.equal(settledOn(round, 'same_entity_read_restricted'), 'judged')
+    }
+  })
+
+  test('CLEAN: a refusal that proves no role line against the owner leaves its own write acquitted', () => {
+    const handover: Hit = { ...patch({ userId: UUID }), who: OWNER, body: { id: 5, userId: UUID } }
+    const inOther = '/teams/9/records/5'
+    const rounds: readonly (readonly [string, readonly Hit[], id?: unknown])[] = [
+      [
+        'the owner was served it too',
+        [OWN, REFUSED, PEER_READ, { ...PEER_READ, who: ACTOR }, DELETE],
+      ],
+      [
+        'the owner was served it under a query',
+        [OWN, REFUSED, PEER_READ, { ...at(PEER_READ, '/records/5?view=own'), who: ACTOR }, DELETE],
+      ],
+      [
+        'a refused view of it',
+        [OWN, at(REFUSED, '/records/5?audit=1'), at(PEER_READ, '/records/5?audit=1'), DELETE],
+      ],
+      ['nobody else was served it', [OWN, REFUSED, DELETE]],
+      ['a missing record', [OWN, { ...REFUSED, status: 404 }, PEER_READ, DELETE]],
+      ['a lapsed session', [OWN, { ...REFUSED, status: 401 }, PEER_READ, DELETE]],
+      ['another record', [OWN, at(REFUSED, '/records/6'), at(PEER_READ, '/records/6'), DELETE]],
+      ['another container', [OWN, at(REFUSED, inOther), at(PEER_READ, inOther), DELETE]],
+      [
+        'a sub-resource',
+        [OWN, at(REFUSED, '/records/5/log'), at(PEER_READ, '/records/5/log'), DELETE],
+      ],
+      ['refused before it was the owner', [REFUSED, PEER_READ, handover, DELETE], UUID],
+      ['refused before it created it', [REFUSED, OWN, PEER_READ, DELETE]],
+      [
+        'refused on another fork',
+        [OWN, { ...REFUSED, universe: { kind: 'fork', forkId: 'f1' } }, PEER_READ, DELETE],
+      ],
+      ['refused a write alone', [OWN, { ...REFUSED, method: 'PUT' }, PEER_READ, DELETE]],
+    ]
+    for (const [name, round, id] of rounds)
+      assert.equal(settledOn(round, 'same_entity_read_restricted', id), 'actor_owns_record', name)
+  })
 
   test('CLEAN: a read scope restricts nothing for the owner of the written record', () => {
     for (const write of [DELETE, patch({ title: 'x' })])
@@ -237,6 +306,23 @@ function madeByOwner(
   }
 }
 const EVERY_PEER = ['member_a', 'viewer_a', 'editor_a']
+
+/** `madeByOwner`, but the one persona refused the rotation belongs to another tenant; every same-tenant peer still ranks below. */
+function refusedToForeignTenantOnly(): KernelInputSnapshotV1 {
+  const s = madeByOwner([...EVERY_PEER, 'outsider_b'])
+  const [peer] = s.personas
+  assert.ok(peer)
+  const outsider = { ...peer, handle: 'outsider_b', tenantRef: 'tenant-b' }
+  return {
+    ...s,
+    personas: [...s.personas, outsider],
+    facts: s.facts.map(f =>
+      f.exchangeId === 'peer_rotate'
+        ? { ...f, actorPersona: 'outsider_b', actorTenant: 'tenant-b' }
+        : f,
+    ),
+  }
+}
 
 /** The same write on the one record `creator` owns, as the round's setup slot or the record's own answer attests it. */
 function onRecordOf(creator: string, attestedBy: 'setup' | 'record'): KernelInputSnapshotV1 {
@@ -309,6 +395,7 @@ describe('2. the highest-ranked persona, over the real close', () => {
   for (const [name, snapshot] of [
     ['a persona the wire did not rank', madeByOwner(['member_a', 'editor_a'])],
     ['a lower persona the write served too', madeByOwner(EVERY_PEER, { editorStatus: 200 })],
+    ['a write refused to another tenant alone', refusedToForeignTenantOnly()],
     ['a cross-tenant claim', madeByOwner(EVERY_PEER, { oracle: 'tenancy_canary' })],
   ] as const)
     test(`TP: ${name} leaves the case to the reviewer`, async t => {
