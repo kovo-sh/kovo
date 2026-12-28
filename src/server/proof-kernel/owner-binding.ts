@@ -184,12 +184,19 @@ function escapeAt(text: string, at: number): { char: string; end: number } {
   return end > at + 1 ? { char: String.fromCharCode(code), end } : { char: '', end: at + 1 }
 }
 
-/** One left-to-right pass over the backslash escapes of a string or template literal. */
-function decodeBackslashEscapes(text: string): string {
+/** The same under a grammar (Python, PHP, lenient JSON) that keeps a backslash it gives no meaning: `C:\qux` is as sent. */
+function lenientEscapeAt(text: string, at: number): { char: string; end: number } {
+  const simple = SIMPLE_ESCAPES.get(text[at + 1] ?? '')
+  if (simple !== undefined) return { char: simple, end: at + 2 }
+  return hexEscapeAt(text, at) ?? { char: '\\', end: at + 1 }
+}
+
+/** One left-to-right pass over the backslash escapes of a string or template literal, as `read` reads each. */
+function decodeBackslashEscapes(text: string, read: typeof escapeAt): string {
   let out = '',
     from = 0
   for (let at = text.indexOf('\\'); at >= 0; at = text.indexOf('\\', from)) {
-    const escape = escapeAt(text, at)
+    const escape = read(text, at)
     out += text.slice(from, at) + escape.char
     from = escape.end
   }
@@ -206,13 +213,15 @@ interface WalkBudget {
   decodedChars: number
 }
 
-/** Every delimited run percent-decoded, `+` kept and as a space: the parts of a URL in a text are encoded once more. */
+/**
+ * Every run of percent escapes decoded where it stands, `+` kept and as a space: the parts of a URL in a text are encoded
+ * once more. In place, a raw delimiter `encodeURI` leaves in a value and a stray `%` beside it hide nothing.
+ */
 const percentDecoded = (text: string): string[] =>
   text.includes('%') || text.includes('+')
     ? [text, text.replaceAll('+', ' ')].map(reading =>
-        rawTokens(reading)
-          .map(t => decodeComponentOrNull(t) ?? t)
-          .join('\n'),
+        // @syntactic-regex: wire-grammar RFC 3986 §2.1 pct-encoded
+        reading.replace(/(?:%[0-9a-f]{2})+/gi, run => decodeComponentOrNull(run) ?? run),
       )
     : []
 
@@ -223,10 +232,14 @@ const percentDecoded = (text: string): string[] =>
  */
 function addText(out: CarriedValues, text: string, budget: WalkBudget): boolean {
   const spellings = new Set([text])
-  // A `Set` also visits what is added while it is iterated. Each decoding shortens the text or removes delimiters.
+  // A `Set` also visits what is added while it is iterated. Each decoding shortens the text or turns `+` into a space.
   for (const spelling of spellings) {
     addRendered(out, spelling)
-    for (const next of [decodeBackslashEscapes(spelling), ...percentDecoded(spelling)]) {
+    for (const next of [
+      decodeBackslashEscapes(spelling, escapeAt),
+      decodeBackslashEscapes(spelling, lenientEscapeAt),
+      ...percentDecoded(spelling),
+    ]) {
       if (spellings.has(next)) continue
       budget.decodedChars += next.length
       if (budget.decodedChars > MAX_DECODED_CHARS) return false

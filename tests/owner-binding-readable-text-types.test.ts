@@ -269,3 +269,24 @@ for (const [name, escape] of Object.entries(JS_ESCAPES)) {
   test(`TP: a script holding other values with ${name} keeps both`, () =>
     assert.equal(kept(script({ title: 'Autre `idée` 9', note: 'Costs $12' }), TICKED), 2))
 }
+
+/** Spellings no ECMA-262 or `encodeURIComponent` reading gives back: a kept lone backslash, a raw delimiter, a stray `%`. */
+const LONE = { title: 'Zéphyr C:\\qux 7731', note: 'Café 2024\\12 plan' }
+const DELIMITED = { title: 'Zephyr Q3/Q4 7731', note: 'Kestrel a=b 5512' }
+const escapedAscii = (v: string): string => v.replace(/é/g, '\\u00e9')
+const MIXED: Record<string, [Record<string, string>, (v: string) => string]> = {
+  'a lone backslash beside unicode escapes': [LONE, v => `x = "${escapedAscii(v)}"\n`],
+  'encodeURI and a stray percent sign': [
+    DELIMITED,
+    v => `go("/new?q=${encodeURI(v)}", "50% off")\n`,
+  ],
+}
+for (const [name, [record, spell]] of Object.entries(MIXED))
+  for (const type of ['text/plain', JS]) {
+    const page = (note: Record<string, string>) =>
+      answer(type, Object.values(note).map(spell).join(''))
+    test(`clean twin: ${type} holding the values with ${name} removes both`, () =>
+      assert.equal(kept(page(record), record), 0))
+    test(`TP: ${type} holding other values with ${name} keeps both`, () =>
+      assert.equal(kept(page(OTHER_LITERAL), record), 2))
+  }
