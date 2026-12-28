@@ -39,8 +39,8 @@ export async function startVm(ctx, paths, args, ask) {
   let endTurn
   try {
     endTurn = await takeTurn(paths.startLock, ctx.sleep, () => {
+      if (!waited) log(ctx, 'waiting for another start of the Kovo VM')
       waited = true
-      log(ctx, 'waiting for another start of the Kovo VM')
     })
   } catch (error) {
     return blocked(paths, `Kovo could not write ${paths.startLock}: ${errText(error)}`)

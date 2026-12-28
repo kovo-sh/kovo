@@ -29,17 +29,31 @@ DefaultDependencies=no
 export const labsScript = p =>
   stopAndStart(p, `export DOCKER_CONFIG=${shQuote(p.root)} DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"\n`)
 
-/** {@link labsScript} for a machine whose own Docker it is: the guest of Kovo's VM. @param {string} labsToStart */
-export const guestLabsScript = labsToStart => stopAndStart({ docker: 'docker', labsToStart }, '')
+/**
+ * {@link labsScript} for a machine whose own Docker it is: the guest of Kovo's VM.
+ * @param {string} labsToStart @param {string} stopTimes
+ */
+export const guestLabsScript = (labsToStart, stopTimes) => stopAndStart({ docker: 'docker', labsToStart, stopTimes }, '')
 
-/** @param {{ docker: string, labsToStart: string }} p @param {string} environment shell lines */
+/** `docker inspect` of what stops: a line per container for `readStopTimes` (`stop-wait.mjs`). */
+export const STOP_TIME_FORMAT = '{{json .Config.StopTimeout}}'
+
+/**
+ * Before the first lab stops, both files are whole, and the list is on the disk: whatever cuts the stop off, the next start finds it.
+ * The first `docker` has no time limit: nothing here tells a Docker that never answers from a slow one, and a busy computer that
+ * shuts down is slow. A limit would then take the orderly stop from a database, and gain nothing: the engine that hangs does not
+ * end by itself either. Kovo says so while it waits, with the command that ends both (`stop-wait.mjs`).
+ * @param {{ docker: string, labsToStart: string, stopTimes: string }} p @param {string} environment shell lines
+ */
 const stopAndStart = (p, environment) => `#!/bin/sh
 # Kovo: stops the running labs with \`stop\` before Docker ends, and starts them again with \`start\`.
 ${environment}docker=${shQuote(p.docker)}
 again=${shQuote(p.labsToStart)}
+times=${shQuote(p.stopTimes)}
 label=${PROJECT_LABEL}
 case $1 in
   start)
+    rm -f "$times"
     [ -s "$again" ] || exit 0
     ids=$(cat "$again")
     rm -f "$again"
@@ -48,13 +62,20 @@ case $1 in
     exec "$docker" start $ids
     ;;
   stop)
+    rm -f "$times"
     projects=$("$docker" ps --filter "label=$label" --format "{{.Label \\"$label\\"}}") || exit
     labs=$(echo "$projects" | grep '^${LAB_PROJECT_PREFIX}' | sort -u)
     ids=$(for lab in $labs; do "$docker" ps -q --filter "label=$label=$lab"; done)
+    all=$("$docker" ps -q)
+    # A container that has just gone makes \`inspect\` fail, after it has printed the others.
+    # shellcheck disable=SC2086
+    { date +%s; [ -z "$all" ] || "$docker" inspect --format '${STOP_TIME_FORMAT}' $all; } >"$times.new"
+    mv "$times.new" "$times"
     rm -f "$again"
     [ -n "$ids" ] || exit 0
     # shellcheck disable=SC2086
     "$docker" inspect --format '{{if eq .HostConfig.RestartPolicy.Name "unless-stopped"}}{{.Id}}{{end}}' $ids | grep . >"$again"
+    sync "$again"
     # Each in the order of its services, as \`kovo down\` does it.
     for lab in $labs; do "$docker" compose -p "$lab" stop & done
     wait
