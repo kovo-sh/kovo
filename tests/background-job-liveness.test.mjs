@@ -263,8 +263,13 @@ test('build progress follows the step at work and its last line, and never shows
   assert.equal(follower.read('#7 [builder 2/9] RUN echo expanded-arg && bundle install'), false)
   follower.read('#7 DONE 61.2s')
   assert.deepEqual(follower.activity(), { step: 'builder 2/9', output: 'Installing pg 1.5.4' })
+  // The image is saved once each stage's last step ended.
+  follower.read('#8 [builder 9/9] RUN true')
+  follower.read('#8 DONE 0.1s')
+  follower.read('#10 [web 4/4] RUN true')
+  follower.read('#10 DONE 0.1s')
   follower.read('#12 exporting to image')
-  assert.deepEqual(follower.activity(), { step: 'exporting to image', output: null })
+  assert.deepEqual(follower.activity(), { step: 'saving the image', output: null })
 })
 
 test('build arg and env values are masked in build output, and a version number is not mistaken for one', () => {

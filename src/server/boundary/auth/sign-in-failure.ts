@@ -23,7 +23,12 @@ import {
   labAppNotRunningMessage,
   type UnansweredNavigation,
 } from './sign-in-lab-reachability.ts'
-import { observeSignInPage, refusedBeforeControl, type SignInStep } from './sign-in-observation.ts'
+import {
+  observeSignInPage,
+  refusedBeforeControl,
+  type SignInPageLoad,
+  type SignInStep,
+} from './sign-in-observation.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 
 /** The sign-in as it stood when it failed. */
@@ -32,6 +37,7 @@ interface FailedSignIn {
   readonly page: AuthBrowserPage
   readonly step: SignInStep
   readonly navStatus: number | null
+  readonly pageLoad: SignInPageLoad
   /** The opening navigation, when Kovo's egress proxy got no address or no answer for it. */
   readonly unanswered: UnansweredNavigation | null
   readonly policy: AuthOriginPolicy
@@ -55,7 +61,7 @@ interface FailedSignIn {
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
   const { error, page, step, navStatus, unanswered, policy, observer, blocks, typed, responderOf } =
     failed
-  const { candidatesIn, pass, vendorSecrets, providerSearch } = failed
+  const { pageLoad, candidatesIn, pass, vendorSecrets, providerSearch } = failed
   const { emailField, passwordField, validatedLoginUrl } = failed
   // The router stops a host without an address before the proxy sees it: then no answer of any kind opened the page.
   const neverOpened = step === 'open_sign_in' && navStatus === null
@@ -89,6 +95,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     page,
     step,
     navStatus,
+    pageLoad,
     {
       identifier: emailField.selector,
       password: passwordField.selector,

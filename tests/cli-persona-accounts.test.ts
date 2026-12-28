@@ -595,6 +595,7 @@ test("persona test: a browser sign-in that stopped on a step shows what Kovo saw
     step: 'open_sign_in',
     url: `${LAB_ORIGIN}/sign-in`,
     httpStatus: 200,
+    pageLoad: null,
     inputs: none,
     errorResponses: [],
     blockedRequests: [],
