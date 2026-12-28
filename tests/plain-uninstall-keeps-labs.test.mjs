@@ -3,7 +3,8 @@
 // with lab files stay on the list until a purge has named them.
 // Hermetic: the real CLI over a temp home and an in-memory Docker that, like the real one, removes whatever it is told to.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { publishJob, JOB_SCHEMA } from '../packages/cli/src/background-job.mjs'
@@ -243,10 +244,42 @@ test("a plain uninstall in the user's Docker keeps the labs too, and says which 
   for (const repo of [pc.repo, pc.second])
     assert.ok(data.message.includes(`the lab of ${repo}`), data.message)
   for (const lab of pc.labs) {
-    assert.ok(data.message.includes(`\`docker compose -p ${lab} down --volumes\``), data.message)
+    assert.match(data.message, new RegExp(`\`docker rm -f -v [^\`]*${lab}-web-1`))
+    assert.match(data.message, new RegExp(`\`docker network rm [^\`]*${lab}_default`))
+    assert.match(data.message, new RegExp(`\`docker volume rm [^\`]*${lab}_db`))
     assert.match(data.message, new RegExp(`\`docker volume rm [^\`]*${cacheOf(lab)}`))
   }
   assert.match(data.message, /or run `kovo uninstall --purge` after a new install/)
+})
+
+test('the advised commands delete the labs, and read nothing of the folder they are run in', async t => {
+  const pc = computer(t)
+  const { data } = await pc.kovo('uninstall')
+  const advised = [...data.message.matchAll(/`(docker [^`]+)`/g)].map(match => match[1])
+  const folder = join(pc.home, '..', 'any folder')
+  mkdirSync(folder)
+  // Like Compose, which quotes a broken `.env` of the folder it runs in; and it keeps what it was asked.
+  const program = `#!/bin/sh
+case " $* " in *" compose "*) cat .env >&2; exit 1 ;; esac
+echo "$@" >>asked
+`
+  writeFileSync(join(folder, 'docker'), program, { mode: 0o755 })
+  const secret = 'harbor-lantern-42'
+  writeFileSync(join(folder, '.env'), `PASSWORD="${secret}\${bad x}\nCOMPOSE_FILE=other.yml\n`)
+  for (const command of advised) {
+    const env = { PATH: `${folder}:/usr/bin:/bin` }
+    const ran = spawnSync('/bin/sh', ['-c', command], { cwd: folder, env, encoding: 'utf8' })
+    assert.equal((ran.stdout + ran.stderr).includes(secret), false, 'a command quotes the file')
+    assert.equal(ran.status, 0, 'a command fails over the file')
+  }
+  const asked = readFileSync(join(folder, 'asked'), 'utf8').trim().split('\n')
+  assert.equal(asked.length, advised.length)
+  for (const args of asked) assert.equal(pc.engine.run(args.split(' ')).code, 0)
+  const left = labThings(pc.engine).map(({ name }) => name)
+  assert.deepEqual(
+    left,
+    pc.engine.state.image.map(({ name }) => name),
+  )
 })
 
 test('a builder and a build gate that a stopped boot left running are stopped too', async t => {
