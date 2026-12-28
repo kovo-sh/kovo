@@ -499,8 +499,9 @@ export async function runCli(argv, overrides = {}) {
   // Test seam for the passive "newer release" hint (doctor/status/upgrade); see maybePrintUpdateHint.
   if (typeof overrides.latestRelease === 'function') ctx.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
-  // With --json every command answers with one envelope, whatever goes wrong (never stderr text alone).
-  const json = rest.includes('--json')
+  // With --json every command answers with one envelope, whatever goes wrong (never stderr text alone). A name that is no
+  // command has none to answer for: exit 1 and stderr, as without --json.
+  const json = rest.includes('--json') && Object.hasOwn(COMMANDS, command)
   // Before a command runs, an error is one of its arguments.
   let running = false
   try {
