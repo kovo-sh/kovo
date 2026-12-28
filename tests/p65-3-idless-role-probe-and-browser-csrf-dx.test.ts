@@ -281,7 +281,10 @@ describe('the SDK pages show both patterns', () => {
     assert.match(users, /## List and search routes \(no object id\)/)
     assert.ok(users.includes(LIST_ROLE_PROBE_RECIPE))
     const browser = pages.get('07-browser-playwright.md') ?? ''
-    assert.ok(browser.includes(REJECT_EXAMPLES.stored_form_script))
+    const forms = pages.get('04-dom-and-forms.md') ?? ''
+    assert.match(forms, /## Stored payload behind a form token/)
+    assert.ok(forms.includes(REJECT_EXAMPLES.stored_form_script))
+    assert.match(browser, /Whole script: `04-dom-and-forms\.md`/)
     assert.match(browser, /read the form in `kovo\.setup`/)
   })
 
