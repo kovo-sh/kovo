@@ -45,6 +45,7 @@ import { all, evaluateObligationTree, need } from '../../primitives/obligation-c
 import type { CodesOf } from '../../primitives/obligation-types.ts'
 import {
   foldSealedOutcome,
+  foldStatus,
   outcomeAdmits,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -593,16 +594,32 @@ function selfServiceGate(
  * A page really deleted after the replay is refused too: that round ends inconclusive.
  */
 function refusesRead(p: FactEvidenceProjection, later: CustodyArm): boolean {
-  const status = p.view.read(p.view.status(later.ref))
-  if (status >= 400 && status < 500) return status !== 429
-  if (status >= 300 && status < 400) {
-    const locs = p.view.wireHeaders(later.ref, 'response', 'location')
-    return 'kind' in locs || locs.length > 0
+  const wire = foldStatus(p.view.read(p.view.status(later.ref)))
+  switch (wire.kind) {
+    case 'unauthenticated':
+    case 'forbidden':
+    case 'not_found':
+    case 'refused':
+      return true
+    case 'ambiguous':
+      return wire.band === 'client'
+    case 'throttled':
+    case 'error':
+      return false
+    case 'redirect': {
+      const locs = p.view.wireHeaders(later.ref, 'response', 'location')
+      return 'kind' in locs || locs.length > 0
+    }
+    case 'ok': {
+      const o = foldSealedOutcome(p.view, later.ref)
+      if (o.kind === 'denied') return true
+      if (o.kind !== 'other' || o.outcome.kind !== 'error') return false
+      const { servedRefusal } = o.outcome
+      return servedRefusal === 'unauthenticated' || servedRefusal === 'forbidden'
+    }
+    default:
+      return assertNever(wire)
   }
-  const o = foldSealedOutcome(p.view, later.ref)
-  if (o.kind === 'denied') return true
-  if (o.kind !== 'other' || o.outcome.kind !== 'error') return false
-  return o.outcome.servedRefusal === 'unauthenticated' || o.outcome.servedRefusal === 'forbidden'
 }
 
 /** Sealed broker custody attests the request carried no credential and withheld none, so it is never G0's read. */
@@ -617,7 +634,8 @@ const attestedAnonymous = (arm: CustodyArm): boolean => {
  * (`mayRelate`): only a wire contradiction on the surface or the credential, or an attested credential-free request, rules
  * a refusal ({@link refusesRead}) out; its other headers never do (a `Cache-Control: no-cache` re-read is the same read).
  * A `5xx` or an exchange not provably later is no later refusal, and a write replay is never judged here (its repeat is
- * refused for its own reasons, as a consumed token is). A grant / share read replay never confirms at all (`read_replay_unrevoked`).
+ * refused for its own reasons, as a consumed token is). A grant / share read replay never confirms at all
+ * (`read_replay_unrevoked`).
  */
 function deniedAfterReplay(p: FactEvidenceProjection, replay: CustodyArm): boolean {
   if (!servedOk(p, replay) || !decodedRead(p, replay)) return false
