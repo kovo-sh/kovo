@@ -320,6 +320,13 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     assert.equal((await box.update('', list)).code, 0)
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).ips, ['100.64.0.7'])
 
+    const Tags = ['tag:employee', 'tag:kovo-worker']
+    const both = { ...Peer, b: { TailscaleIPs: ['100.64.0.8'], Tags } }
+    const mixed = JSON.stringify({ Self: { TailscaleIPs: ['100.64.0.9'] }, Peer: both })
+    program('tailscale', `echo '${mixed}'`)
+    assert.equal((await box.update('', list)).code, 0)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).ips, ['100.64.0.7'])
+
     program('ssh', 'echo 0.012')
     const { code, output } = await box.update('', list)
     assert.equal(code, 0)

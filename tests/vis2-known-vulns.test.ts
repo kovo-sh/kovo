@@ -3,6 +3,7 @@
  * that it reads nothing before it is opened, and that a scan cannot get at it. Every app, route and flaw here is made up.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -10,7 +11,9 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { request } from 'node:http'
@@ -26,6 +29,7 @@ import {
   allowListText,
   callerIpOf,
   checkWorkerReachability,
+  DENIED_TAGS,
   extractAllowedIpsFromTailscaleStatus,
   isListedCaller,
   READER_TAGS,
@@ -38,6 +42,8 @@ import type {
   KnownVulns,
   RunPage,
 } from '../tools/run-viewer/shared.ts'
+import { indentedJson } from '../tools/run-viewer/ui/indented-json.ts'
+import { sayRequests } from '../tools/run-viewer/ui/known-vulns-wording.ts'
 import {
   LOAN,
   LOGIN,
@@ -123,6 +129,7 @@ test('"No request was sent" needs as many saved requests as were let out', async
   assert.equal(less('loan').records.proofs.text, 'No record of a proof')
   assert.equal(less('loan').records.kernel.text, 'No record of reaching the kernel')
   assert.equal(less('loan').records.leads.text, 'No record of a lead')
+  assert.equal(less('loan').records.review.text, 'Review')
 
   const nothing = await pageOf(t, makeRun(t), LOAN)
   assert.equal(nothing.of('loan').headline, 'No record of a request')
@@ -136,7 +143,7 @@ test('"No request was sent" needs as many saved requests as were let out', async
   }
 })
 
-test('requests are grouped by persona, path and status, in the order they were first sent', async t => {
+test('requests are grouped by user, path and status, in the order they were first sent', async t => {
   const run = makeRun(t)
   run.send(
     { id: 'x1', path: '/api/loans/1' },
@@ -148,7 +155,7 @@ test('requests are grouped by persona, path and status, in the order they were f
   const { of } = await pageOf(t, run, LOAN)
   const { headline, records, similarRoutes } = of('loan')
   assert.equal(headline, 'Furthest step on record: a request')
-  assert.equal(records.requests, 'Requests: 4')
+  assert.equal(records.requests, '4 requests from 2 users and with no user recorded, 3 successful')
   assert.deepEqual(
     records.groups.map(({ persona, route, status, requests }) => [
       ...[persona, route, status],
@@ -157,7 +164,7 @@ test('requests are grouped by persona, path and status, in the order they were f
     [
       ['owner_a', 'GET /api/loans/1', 200, 'x1,x3'],
       ['owner_b', 'GET /api/loans/1', 403, 'x2'],
-      ['persona not recorded', 'GET /api/loans/2', 200, 'x4'],
+      ['user not recorded', 'GET /api/loans/2', 200, 'x4'],
     ],
   )
   const agents = records.groups[0]!.requests.map(({ agent }) => agent)
@@ -167,6 +174,90 @@ test('requests are grouped by persona, path and status, in the order they were f
   ])
   // Another method is another route.
   assert.deepEqual(similarRoutes, ['DELETE /api/loans/:id: 1'])
+})
+
+test('a flaw says who asked, how often and with what result, in its row and in its detail', async t => {
+  const path = '/api/loans/1'
+  const run = makeRun(t)
+  run.send(
+    { id: 'x1', path },
+    { id: 'x2', path, persona: 'owner_b', status: 403 },
+    { id: 'x3', path, persona: null, fingerprint: 'anon', status: 401 },
+    { id: 'x4', path, persona: 'anonymous', status: 401 },
+    // A login Kovo had no name for is no missing login.
+    { id: 'x5', path, persona: null, fingerprint: 'ab'.repeat(16) },
+  )
+  run.proof({ targetExchangeId: 'x1', rejectedBy: 'made_up_code' })
+  run.proof({ targetExchangeId: 'x1', rejectedBy: 'made_up_code' })
+  run.kernel({ probe: 'x1' }, null, 'made_up_code')
+  run.kernel({ probe: 'x1' }, null)
+  const { of } = await pageOf(t, run, LOAN, flaw('user', 'GET', '/api/users/{id}'))
+  const { counts, records } = of('loan')
+  assert.equal(
+    records.requests,
+    '5 requests from 2 users, without login and with no user recorded, 2 successful',
+  )
+  assert.equal(counts, '5 requests · 2 proofs · rejected 2 times')
+  assert.equal(records.kernel.text, 'Reached the kernel 2 times')
+  assert.deepEqual(
+    records.groups.map(({ persona, requests }) => [persona, requests.length]),
+    [
+      ['owner_a', 1],
+      ['owner_b', 1],
+      ['No login', 2],
+      ['user not recorded', 1],
+    ],
+  )
+  // Its headline already says that nothing was sent.
+  assert.deepEqual([of('user').headline, of('user').counts], ['No request was sent', null])
+
+  const one = makeRun(t)
+  one.send({ id: 'x1', path, persona: null, fingerprint: 'anon', status: 401 })
+  one.kernel({ probe: 'x1' }, null)
+  const single = (await pageOf(t, one, LOAN)).of('loan')
+  assert.equal(single.records.requests, '1 request without login, none successful')
+  assert.equal(single.counts, '1 request')
+  assert.equal(single.records.kernel.text, 'Reached the kernel 1 time')
+
+  const unsent = makeRun(t)
+  unsent.proof({ targetMethod: 'GET', targetPath: path, rejectedBy: 'made_up_code' })
+  const { counts: withoutRequest } = (await pageOf(t, unsent, LOAN)).of('loan')
+  assert.equal(withoutRequest, 'No record of a request · 1 proof · rejected 1 time')
+})
+
+test('requests are summed up in plain words, whoever sent them', () => {
+  const some = { requests: 13, users: 2, hasNoLogin: true, hasUnknownUser: false, successful: 3 }
+  assert.equal(sayRequests(some), '13 requests from 2 users and without login, 3 successful')
+  assert.equal(
+    sayRequests({ ...some, hasNoLogin: false }),
+    '13 requests from 2 users, 3 successful',
+  )
+  assert.equal(sayRequests({ ...some, users: 0 }), '13 requests without login, 3 successful')
+})
+
+test('a class and a check are said in plain words beside their code', async t => {
+  const known = { vulnClass: 'cross_tenant_write', expectedCheck: 'missing_authentication' }
+  const { of } = await pageOf(
+    t,
+    makeRun(t),
+    { ...LOAN, ...known },
+    flaw('other', 'GET', '/a', { vulnClass: 'made_up_class', expectedCheck: null }),
+  )
+  assert.deepEqual(of('loan').vulnClass, {
+    ...{ code: 'cross_tenant_write', text: "Changes another customer's data" },
+  })
+  assert.equal(of('loan').expectedCheck?.text, 'Works without a login')
+  assert.deepEqual(of('other').vulnClass, { code: 'made_up_class', text: null })
+  assert.equal(of('other').expectedCheck, null)
+})
+
+test('a saved JSON body is indented without changing any of its values', () => {
+  const value = { a: [1, { b: 'x: {"y", [z]} \\"' }], empty: {}, none: [], c: null }
+  assert.equal(indentedJson(JSON.stringify(value)), JSON.stringify(value, null, 2))
+  assert.equal(indentedJson(JSON.stringify(value, null, 7)), JSON.stringify(value, null, 2))
+  assert.equal(indentedJson('{"id":12345678901234567890}'), '{\n  "id": 12345678901234567890\n}')
+  for (const text of ['{"cut":', 'plain text', '"text"', '12', 'null', ''])
+    assert.equal(indentedJson(text), text)
 })
 
 test('a proof without a kernel record, and one that names no route', async t => {
@@ -247,7 +338,9 @@ test('a lead is shown as skipped, cleared or upheld, with a link to its review',
   const { headline, records } = of('loan')
   assert.equal(headline, 'Furthest step on record: a review')
   assert.equal(records.leads.text, 'Leads: 5')
-  assert.deepEqual(textsOf(records.leads), [
+  assert.deepEqual(textsOf(records.leads), Array(5).fill('Lead (idor)'))
+  assert.equal(records.review.text, 'Review')
+  assert.deepEqual(textsOf(records.review), [
     'Lead (idor): Skipped: The user only saw their own data [own_object_disclosed]',
     'Lead (idor): Skipped: unclassified [made_up_skip]',
     'Lead (idor): Cleared: no violation',
@@ -255,7 +348,7 @@ test('a lead is shown as skipped, cleared or upheld, with a link to its review',
     'Lead (idor): No record of a review',
   ])
   assert.deepEqual(
-    records.leads.items.map(({ reviewId }) => reviewId),
+    records.review.items.map(({ reviewId }) => reviewId),
     [null, null, `close-1.${packets[0]}`, `close-1.${packets[1]}`, null],
   )
 })
@@ -265,8 +358,9 @@ test('a run from before plans were kept says so', async t => {
   run.lead('l1', 'GET /api/loans/:id', 'made_up_code')
   const { of } = await pageOf(t, run, LOAN)
   assert.equal(of('loan').headline, 'Furthest step on record: a lead')
-  assert.deepEqual(textsOf(of('loan').records.leads), [
-    'Lead (idor): No record of a review: unclassified [made_up_code]',
+  assert.deepEqual(textsOf(of('loan').records.leads), ['Lead (idor): unclassified [made_up_code]'])
+  assert.deepEqual(textsOf(of('loan').records.review), [
+    'Lead (idor): No record of a review',
     'What the review did with each lead: not recorded for this run',
   ])
 })
@@ -334,7 +428,7 @@ test('a fixed segment goes before a parameter, and near routes are listed but no
     'GET /api/loans/template: 1',
     'GET /api/loans/:id/notes: 1',
   ])
-  assert.equal(of('loan').records.requests, 'Requests: 1')
+  assert.equal(of('loan').records.requests, '1 request from 1 user, 1 successful')
 })
 
 test('other addresses of the same flaw count, and flaws on one route say so', async t => {
@@ -343,7 +437,7 @@ test('other addresses of the same flaw count, and flaws on one route say so', as
   run.send({ id: 'x1', path: '/v2/loans/7' })
   const twin = flaw('twin', 'GET', '/api/loans/{loan_id}')
   const { of } = await pageOf(t, run, { ...LOAN, ...alias }, twin)
-  assert.equal(of('loan').records.requests, 'Requests: 1')
+  assert.equal(of('loan').records.requests, '1 request from 1 user, 1 successful')
   assert.equal(of('twin').records.requests, 'No request was sent')
   assert.deepEqual(of('loan').notices, [
     'Shares its route with Flaw twin; the records cannot tell them apart.',
@@ -356,7 +450,7 @@ test('a single-address API is matched by operation name, or not at all', async t
   run.send({ id: 'x1', method: 'POST', path: '/graphql', body })
   const named = flaw('named', 'POST', '/graphql#gql:mutation:closeLoan')
   const { of } = await pageOf(t, run, named)
-  assert.equal(of('named').records.requests, 'Requests: 1')
+  assert.equal(of('named').records.requests, '1 request from 1 user, 1 successful')
 
   const { page } = await pageOf(t, run, flaw('unnamed', 'POST', '/graphql'))
   const [unnamed] = page.cases
@@ -465,6 +559,72 @@ test('a solution is shown only when it is known to be this flaw’s', async t =>
   assert.deepEqual(await answerOf('missing'), hidden)
 })
 
+test('a key as the exporter writes it, with nulls and unlinked solutions, is used whole', async t => {
+  const solution = { parameter: 'loan_ref', solutionRef: 'loans.md', solutionText: 'Check it.' }
+  const nothing = { solutionRef: null, solutionText: null, parameter: null, expectedCheck: null }
+  const key = answerKey([
+    { ...flaw('unlinked', 'GET', '/a'), ...solution, solutionMatch: 'none', expectedCheck: null },
+    { ...flaw('by_number', 'GET', '/b'), ...solution, solutionMatch: 'number_only' },
+    { ...flaw('unsaid', 'GET', '/c'), ...solution, solutionMatch: null },
+    { ...flaw('empty', 'GET', '/d'), ...nothing, solutionMatch: 'none' },
+    { ...flaw('no_text', 'GET', '/e'), ...nothing, solutionMatch: 'exact_id' },
+  ])
+  const { get, known } = await openViewer(t, makeRun(t), keysDirWith(t, key))
+  const { cases } = await known()
+  assert.equal(cases.length, 5)
+  assert.deepEqual(new Set(cases.map(({ parameter }) => parameter)), new Set([null]))
+  const answerOf = (id: string) => get<KnownVulnAnswer>(`/known-vulnerabilities/${id}/answer`)
+  const hidden = { note: 'Solution not confirmed for this flaw', ref: null, text: null }
+  for (const id of ['unlinked', 'by_number', 'unsaid', 'empty'])
+    assert.deepEqual(await answerOf(id), hidden, id)
+  assert.deepEqual(await answerOf('no_text'), {
+    ...{ note: 'The answer key has no solution text for this flaw.', ref: null, text: null },
+  })
+})
+
+test('a key that is added, changed, damaged or taken away counts at once, without a restart', async t => {
+  const logged = t.mock.method(console, 'error', () => {})
+  const keysDir = tempDir(t)
+  const { ask, known } = await openViewer(t, makeRun(t), keysDir)
+  assert.equal((await ask('/known-vulnerabilities')).status, 404)
+  const file = join(keysDir, 'app-a.json')
+  const titles = async () => (await known()).cases.map(({ title }) => title)
+
+  write(file, JSON.stringify(answerKey([LOAN])))
+  assert.deepEqual(await titles(), ['Flaw loan'])
+  // As long as before, and with its old time.
+  const { atime, mtime } = statSync(file)
+  write(file, JSON.stringify(answerKey([{ ...LOAN, title: 'Flaw LOAN' }])))
+  utimesSync(file, atime, mtime)
+  assert.deepEqual(await titles(), ['Flaw LOAN'])
+
+  logged.mock.resetCalls()
+  write(file, '{"schema":')
+  assert.equal((await ask('/known-vulnerabilities')).status, 404)
+  assert.equal((await ask('/known-vulnerabilities')).status, 404)
+  assert.equal(logged.mock.callCount(), 1)
+  assert.match(String(logged.mock.calls[0]!.arguments[0]), /app-a\.json is not used/)
+
+  write(file, JSON.stringify(answerKey([LOAN])))
+  assert.deepEqual(await titles(), ['Flaw loan'])
+  rmSync(keysDir, { recursive: true })
+  assert.equal((await ask('/known-vulnerabilities')).status, 404)
+})
+
+test('a keys folder that becomes a link into the runs is not read', async t => {
+  t.mock.method(console, 'error', () => {})
+  const run = makeRun(t)
+  const link = join(tempDir(t), 'keys')
+  symlinkSync(keysDirWith(t, answerKey([LOAN])), link)
+  const { ask } = await openViewer(t, run, link)
+  assert.equal((await ask('/known-vulnerabilities')).status, 200)
+  const inside = join(dirname(run.dataDir), 'keys')
+  write(join(inside, 'app-a.json'), JSON.stringify(answerKey([LOAN])))
+  rmSync(link)
+  symlinkSync(inside, link)
+  assert.equal((await ask('/known-vulnerabilities')).status, 404)
+})
+
 test('a clean twin and an app without a key have no page', async t => {
   const keysDir = keysDirWith(t, answerKey([LOAN]))
   for (const [app, has] of [
@@ -561,7 +721,11 @@ test('only a listed address gets the page, whatever the client writes in front o
   rmSync(file)
   await expect(403, { 'x-forwarded-for': LAPTOP })
   const nobody = await openSocket(t, run, { kind: 'nobody' })
-  assert.equal((await nobody(pages[0]!, { 'x-forwarded-for': LAPTOP })).status, 403)
+  const refused = await nobody(pages[0]!, { 'x-forwarded-for': LAPTOP })
+  assert.equal(refused.status, 403)
+  assert.deepEqual(JSON.parse(refused.text), {
+    error: "This page opens only on people's own devices.",
+  })
 })
 
 test('on a network address the connection says who asks, and no header does', t => {
@@ -596,6 +760,22 @@ test('only peers with a reader tag are listed', () => {
   assert.throws(() => extractAllowedIpsFromTailscaleStatus('{"Peer":[1]}', READER_TAGS))
 })
 
+test('a peer with a denied tag is refused whatever other tags it has', () => {
+  const listed = (Tags: readonly string[]) =>
+    extractAllowedIpsFromTailscaleStatus(
+      JSON.stringify({ Peer: { a: { TailscaleIPs: [LAPTOP], Tags } } }),
+      READER_TAGS,
+    )
+  assert.deepEqual(listed(['tag:employee', 'tag:kovo-worker']), [])
+  assert.deepEqual(listed(['tag:admin-laptop', 'tag:devbox']), [])
+  for (const denied of DENIED_TAGS)
+    for (const reader of READER_TAGS) {
+      assert.deepEqual(listed([denied, reader]), [], `${denied} ${reader}`)
+      assert.deepEqual(listed([reader, denied]), [], `${reader} ${denied}`)
+    }
+  assert.deepEqual(listed(['tag:dyad-dev-laptop', 'tag:underclass-inference-consumer']), [LAPTOP])
+})
+
 test('one worker that can connect, or cannot be asked, closes the page', async t => {
   const server = createServer(socket => socket.end())
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
@@ -621,7 +801,8 @@ test('one worker that can connect, or cannot be asked, closes the page', async t
 
 test('the updater writes the list only when every worker says it cannot connect', async t => {
   const bin = tempDir(t)
-  const file = join(tempDir(t), 'ips.json')
+  // Its folder is not there yet.
+  const file = join(tempDir(t), 'viewer-access/ips.json')
   const program = (name: string, body: string) => {
     write(join(bin, name), `#!/usr/bin/env bash\n${body}\n`)
     chmodSync(join(bin, name), 0o755)
@@ -649,6 +830,7 @@ test('the updater writes the list only when every worker says it cannot connect'
   curlSays(28, '0.000')
   assert.equal(await refresh(), null)
   assert.ok(isListed())
+  assert.equal(statSync(dirname(file)).mode & 0o777, 0o700)
   // Each worker tries the viewer's own addresses, so a name it cannot look up vouches for nothing.
   assert.ok(readFileSync(join(bin, 'asked'), 'utf8').includes(`${HOST}:443:${DEVBOX},[fd7a::9]`))
   for (const [code, time, why] of [
@@ -656,6 +838,9 @@ test('the updater writes the list only when every worker says it cannot connect'
     [60, '0.012', /w2 can connect/],
     [6, '0.000', /w2 .*could not be checked/],
     [255, '', /w2 .*could not be checked/],
+    // Not curl's own words, so nothing says that it ran.
+    [28, '', /w2 .*could not be checked/],
+    [7, 'curl: command not found', /w2 .*could not be checked/],
   ] as const) {
     curlSays(7, '0.000')
     assert.equal(await refresh(), null)
@@ -668,4 +853,45 @@ test('the updater writes the list only when every worker says it cannot connect'
   program('tailscale', 'exit 1')
   assert.match(String(await refresh()), /could not be made/)
   assert.equal(existsSync(file), false)
+})
+
+test('the command itself writes the list or takes it away, and says which', t => {
+  const [bin, home] = [tempDir(t), tempDir(t)]
+  const file = join(home, 'viewer-access/ips.json')
+  const program = (name: string, body: string) => {
+    write(join(bin, name), `#!/usr/bin/env bash\n${body}\n`)
+    chmodSync(join(bin, name), 0o755)
+  }
+  program('tailscale', `cat <<'END'\n${statusJson}\nEND`)
+  const command = (...args: readonly string[]) =>
+    spawnSync(
+      process.execPath,
+      [join(REPO, 'tools/run-viewer/deploy/known-vulns-access.ts'), ...args],
+      { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+    )
+  const url = ['--url', `https://${HOST}`]
+  const whole = ['--file', file, '--workers', 'w1,w2', ...url]
+
+  program('ssh', 'echo 0.000; exit 28')
+  const written = command(...whole)
+  assert.equal(written.status, 0, written.stderr)
+  assert.deepEqual(JSON.parse(written.stdout), { ok: true, file })
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).ips, [LAPTOP, 'fd7a::7'])
+
+  program('ssh', 'exit 255')
+  const refused = command(...whole)
+  assert.equal(refused.status, 1)
+  const { ok, error } = JSON.parse(refused.stdout)
+  assert.equal(ok, false)
+  assert.match(error, /w1 .*could not be checked.* w2 .*could not be checked/)
+  assert.equal(existsSync(file), false)
+
+  for (const wrong of [
+    ['--file', file, ...url],
+    ['--workers', 'w1', ...url],
+    ['--file', file, '--workers', '-oProxyCommand=x', ...url],
+    ['--file', file, '--workers', 'w1', '--url', `http://${HOST}`],
+    [...whole, '--else'],
+  ])
+    assert.equal(command(...wrong).status, 2, wrong.join(' '))
 })

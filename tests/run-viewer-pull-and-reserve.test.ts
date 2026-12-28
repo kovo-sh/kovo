@@ -202,6 +202,44 @@ test('runs are cleaned on their worker, fetched, listed, and only then removed f
   assert.deepEqual(readManifest(dest), manifest)
 })
 
+test('a report that turns up after its run was fetched is fetched alone, once, and only when it names the run', t => {
+  const { dest, home, calls, pull } = fleet(t)
+  const app = join(home('worker-1'), 'nightly/app-a')
+  const id = addRun(app, 'white_box/agentic')
+  const report = (runId: string) =>
+    writeFileSync(join(app, 'report.json'), JSON.stringify({ apps: [{ runId, note: LOGIN }] }))
+  const here = join(dest, 'runs', id, 'report.json')
+  report(randomUUID())
+  assert.equal(pull(['worker-1']).workers[0]!.pulled, 1)
+  assert.equal(existsSync(here), false)
+  const before = lstatSync(join(dest, 'runs', id, 'kovo.sqlite')).ino
+
+  report(id)
+  const from = calls.length
+  const { workers, problems } = pull(['worker-1'])
+  assert.deepEqual([workers[0]!.pulled, problems], [0, []])
+  const text = readFileSync(here, 'utf8')
+  assert.equal(JSON.parse(text).apps[0].runId, id)
+  assert.ok(!text.includes(LOGIN))
+  assert.equal(lstatSync(here).mode & 0o777, 0o600)
+  assert.equal(lstatSync(join(dest, 'runs', id, 'kovo.sqlite')).ino, before)
+  assert.ok(calls.slice(from).every(call => !call.includes(`/runs/${id}/ `)))
+
+  // It is neither cleaned nor sent again.
+  const staged = join(home('worker-1'), STAGING, 'reports', `${id}.json`)
+  const { mtimeMs } = lstatSync(staged)
+  const next = calls.length
+  assert.deepEqual(pull(['worker-1']).problems, [])
+  assert.ok(calls.slice(next).every(call => !call.includes(`${id}.json`)))
+  assert.equal(lstatSync(staged).mtimeMs, mtimeMs)
+
+  // One that is about another run is not taken over.
+  rmSync(here)
+  writeFileSync(staged, JSON.stringify({ apps: [{ runId: randomUUID() }] }))
+  assert.match(pull(['worker-1']).problems.join(), /does not name it/)
+  assert.equal(existsSync(here), false)
+})
+
 test('a run another machine delivered first is kept once, and older-format lines are not taken over', t => {
   const { dest, home, pull } = fleet(t)
   const id = addRun(join(home('worker-1'), 'nightly'), 'cell-1')

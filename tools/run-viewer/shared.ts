@@ -118,6 +118,11 @@ export interface ReasonText {
   readonly code: string
   readonly text: string
 }
+/** A code from the answer key with what it means. Null: no sentence is known for it, so the code stands alone. */
+export interface CodeLabel {
+  readonly code: string
+  readonly text: string | null
+}
 /** How the review of a lead ended: `LeadReviewRow['result']['kind']`. */
 export type ReviewResultKind =
   | 'flaw_seen_live'
@@ -147,8 +152,9 @@ export interface KnownVulnRequest {
   /** What kernel records that cite this request say. */
   readonly kernel: readonly string[]
 }
-/** Requests by the same persona to the same path with the same status, oldest first. */
+/** Requests by the same user to the same path with the same status, oldest first. */
 export interface KnownVulnRequestGroup {
+  /** Its name, or that there was no login, or that it was not recorded. */
   readonly persona: string
   readonly route: string
   readonly status: number
@@ -174,22 +180,28 @@ export interface KnownVuln {
   readonly title: string
   readonly description: string
   readonly severity: string
-  readonly vulnClass: string
-  readonly expectedCheck: string
+  readonly vulnClass: CodeLabel
+  /** Null: the key names none. */
+  readonly expectedCheck: CodeLabel | null
   /** Null: the key names none, or its solution is not confirmed to be this flaw's. */
   readonly parameter: string | null
   readonly routes: readonly string[]
   readonly score: { readonly kind: 'found' | 'missed' | 'not_scored'; readonly text: string }
   /** The furthest step with a record. */
   readonly headline: string
+  /** Such as `13 requests · 2 proofs · rejected 2 times`. Null: the headline says all there is. */
+  readonly counts: string | null
   readonly notices: readonly string[]
   /** Null: the records cannot be matched to this flaw. */
   readonly records: {
+    /** Such as `13 requests from 2 users and without login, 3 successful`. */
     readonly requests: string
     readonly groups: readonly KnownVulnRequestGroup[]
     readonly proofs: KnownVulnFacts
     readonly kernel: KnownVulnFacts
     readonly leads: KnownVulnFacts
+    /** What the review did with each of the leads, in their order. */
+    readonly review: KnownVulnFacts
   } | null
   /** Routes that are close but not the same. They count for nothing. */
   readonly similarRoutes: readonly string[]

@@ -2,7 +2,8 @@
 /**
  * Fetch finished runs from the machines that made them, for a shared machine they cannot reach themselves. On each one,
  * `sweep.mts` first cleans the runs into a staging folder there; only cleaned copies then travel. A staged copy is removed
- * once it is in the list here. The staging folder keeps its own list, so a run is not cleaned twice.
+ * once it is in the list here. The staging folder keeps its own list, so a run is not cleaned twice. A report that turned up
+ * only after its run was fetched is fetched on its own.
  *
  * Exits 0 when all went through or the disk is down to its floor, 1 when a machine or run failed, 2 on wrong usage or an
  * unsafe destination. A machine that fails never stops the ones after it.
@@ -11,7 +12,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
@@ -19,7 +20,7 @@ import { resolveKovoTmpDir } from '../../../scripts/lib/kovo-tmpdir.mjs'
 import { resolveKovoPaths } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
 import type { DiskReserve } from '../shared.ts'
-import { realTarget } from './collect-run.ts'
+import { lateReportPath, placeReport, realTarget } from './collect-run.ts'
 import { isMachineName, receiveDeliveries } from './deliver.ts'
 import {
   dropOlderFormat,
@@ -31,7 +32,8 @@ import {
   readManifest,
   withCollectionLock,
 } from './manifest.ts'
-import { CLEANED_MARKER } from './redact-copy.ts'
+import { CLEANED_MARKER, readRegularFile } from './redact-copy.ts'
+import { namesRun, REPORT_FILE } from './run-report.ts'
 import {
   checkDiskReserve,
   DEFAULT_DEST,
@@ -206,7 +208,9 @@ class WorkerSession {
           `${gone.length} runs are neither here nor staged as cleaned copies, first ${gone[0]!.runId}`,
         )
       for (const entry of collected) {
-        if (!staged.has(entry.runId)) continue
+        const isStaged = staged.has(entry.runId)
+        if (entry.hasReport && this.isHere(entry.runId)) this.fetchReport(entry.runId, isStaged)
+        if (!isStaged) continue
         if (this.isHere(entry.runId)) this.alreadyCollected += 1
         else {
           const reserve = reserveReached(dest, checkReserve)
@@ -294,6 +298,21 @@ class WorkerSession {
     }
     rmSync(copy, { recursive: true, force: true })
     return false
+  }
+
+  /** The cleaned report of a run that is here without one. It stays there, so that it is not cleaned again. */
+  private fetchReport(runId: string, isStaged: boolean): void {
+    const { dest } = this.request
+    const place = join('runs', runId, REPORT_FILE)
+    if (existsSync(join(dest, place))) return
+    const from = isStaged ? place : lateReportPath(runId)
+    const arrived = join(this.inbox, '.reports', runId)
+    succeeded('rsync', this.rsync(from, arrived, ['--ignore-missing-args']))
+    const file = join(arrived, basename(from))
+    if (!existsSync(file)) return
+    const text = readRegularFile(file).toString('utf8')
+    if (namesRun(text, runId)) withCollectionLock(dest, () => placeReport(dest, runId, place, text))
+    else this.report(`the report for run ${runId} does not name it`)
   }
 
   /** Name what has arrived whole, so that it is checked and moved in. Returns whether there were problems. */

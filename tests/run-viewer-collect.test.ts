@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -26,6 +27,7 @@ import { Store } from '../src/server/store.ts'
 import { collectRun, type CollectRequest } from '../tools/run-viewer/collect/collect-run.ts'
 import { type ManifestEntry, readManifest } from '../tools/run-viewer/collect/manifest.ts'
 import { cleanFileText, cleanText } from '../tools/run-viewer/collect/redact-copy.ts'
+import { sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
 
 const LOGIN = 'planted-login-7f3a9c21e4b8d605'
 const ORIGIN = 'https://app-a.example.test'
@@ -217,6 +219,87 @@ test('a copy whose collection died before listing it is listed by the next one',
   rmSync(join(f.dest, 'manifest.json'))
   assert.equal(collectRun(f.request).status, 'already_collected')
   assert.equal(readManifest(f.dest).runs[f.runId]?.status, 'collected')
+})
+
+/** The run's folder as a large app's benchmark has it, `<app>/white_box/agentic/data`; the result files stay behind. */
+function deepRun(t: TestContext) {
+  const f = fixture(t)
+  const app = join(dirname(f.source), 'nightly/app-a')
+  const source = join(app, 'white_box/agentic')
+  mkdirSync(source, { recursive: true })
+  renameSync(f.data, join(source, 'data'))
+  const report = (runId: string, at = app) =>
+    write(join(at, 'report.json'), JSON.stringify({ orgBench: { apps: [{ runId, note: LOGIN }] } }))
+  const copied = join(f.dest, 'runs', f.runId, 'report.json')
+  return { ...f, app, report, copied, request: { ...f.request, source } }
+}
+
+test('a report above the run is copied clean when it names the run, from the run folder or from its data folder', t => {
+  for (const below of ['', 'data']) {
+    const f = deepRun(t)
+    f.report(f.runId)
+    const source = join(f.request.source, below)
+    assert.equal(collectRun({ ...f.request, source }).status, 'collected')
+    const text = readFileSync(f.copied, 'utf8')
+    assert.equal(JSON.parse(text).orgBench.apps[0].runId, f.runId)
+    assert.ok(!text.includes(LOGIN))
+    assert.equal(lstatSync(f.copied).mode & 0o777, 0o600)
+  }
+})
+
+test('a report above the run that is about another run, cut short or a link is left alone', t => {
+  const f = deepRun(t)
+  f.report(randomUUID())
+  // The ID in some other field says nothing about whose report it is.
+  write(join(f.app, 'white_box/report.json'), JSON.stringify({ comparedWith: f.runId }))
+  assert.equal(collectRun(f.request).status, 'collected')
+  assert.equal(existsSync(f.copied), false)
+
+  const cut = deepRun(t)
+  write(join(cut.app, 'report.json'), `{"runId":"${cut.runId}"`)
+  const elsewhere = join(dirname(cut.source), 'elsewhere')
+  cut.report(cut.runId, elsewhere)
+  symlinkSync(join(elsewhere, 'report.json'), join(cut.app, 'white_box/report.json'))
+  assert.equal(collectRun(cut.request).status, 'collected')
+  assert.equal(existsSync(cut.copied), false)
+
+  // The nearest one that names the run counts, past one that does not.
+  const both = deepRun(t)
+  both.report(randomUUID(), join(both.app, 'white_box'))
+  both.report(both.runId)
+  assert.equal(collectRun(both.request).status, 'collected')
+  assert.equal(existsSync(both.copied), true)
+})
+
+test('a sweep adds the report a collected run lacks, and copies nothing else again', t => {
+  const f = deepRun(t)
+  const root = join(f.app, '..')
+  const { dest, workRoot } = f.request
+  const checkReserve = () => ({
+    ...{ diskReserveReached: false, freeBytes: 1, minFreeBytes: 0, checkedAt: '' },
+  })
+  const sweep = () =>
+    [...sweepRoots({ roots: [root], dest, from: 'worker-1', workRoot, checkReserve })].map(
+      ({ status }) => status,
+    )
+  f.report(randomUUID())
+  assert.deepEqual(sweep(), ['collected'])
+  const before = snapshot(join(dest, 'runs', f.runId))
+  assert.deepEqual(sweep(), ['already_collected'])
+  assert.deepEqual(snapshot(join(dest, 'runs', f.runId)), before)
+
+  f.report(f.runId)
+  assert.deepEqual(sweep(), ['already_collected'])
+  const after = snapshot(join(dest, 'runs', f.runId))
+  assert.deepEqual(
+    after.filter(line => !line.startsWith('report.json ')),
+    before,
+  )
+  assert.equal(after.length, before.length + 1)
+  assert.ok(!readFileSync(f.copied, 'utf8').includes(LOGIN))
+  assert.deepEqual(readdirSync(workRoot), [])
+  assert.deepEqual(sweep(), ['already_collected'])
+  assert.deepEqual(snapshot(join(dest, 'runs', f.runId)), after)
 })
 
 test('a run whose logins cannot be loaded is listed as not copied, then copied once they can be', t => {

@@ -11,8 +11,16 @@ import { assertNever } from '../../../src/shared/run-status.ts'
 import type { DiskReserve } from '../shared.ts'
 import { openUntouched } from '../server/open-untouched.ts'
 import { columnsOf, dataDirOf, runDbOf } from '../server/run-index.ts'
-import { collectRun, hasEnded, isInside, isOlderFormat, realTarget } from './collect-run.ts'
+import {
+  addLateReport,
+  collectRun,
+  hasEnded,
+  isInside,
+  isOlderFormat,
+  realTarget,
+} from './collect-run.ts'
 import { findRunFolders, labelsFromPath } from './find-run-folders.ts'
+import { REPORT_FILE } from './run-report.ts'
 import {
   type Manifest,
   OLDER_FORMAT,
@@ -143,8 +151,18 @@ function sweepRun(
       ? { status: 'older_format', runId }
       : { status: 'not_copied', runId, reason: 'the run has no valid ID', detail: source }
   // Read anew each time: another machine may have delivered the run meanwhile.
-  if (readManifest(request.dest).runs[runId]?.status === 'collected')
+  const listed = readManifest(request.dest).runs[runId]
+  if (listed?.status === 'collected') {
+    const hasReport = listed.hasReport || existsSync(join(request.dest, 'runs', runId, REPORT_FILE))
+    if (!hasReport && !older)
+      try {
+        addLateReport({ source, dest: request.dest, runId, workRoot: request.workRoot })
+      } catch (error) {
+        const reason = 'the report of this collected run could not be added'
+        return { status: 'not_copied', runId, reason, detail: `${source}: ${messageOf(error)}` }
+      }
     return { status: 'already_collected', runId }
+  }
   if (older) return { status: 'older_format', runId }
   if (status !== null && !hasEnded(source, status)) return { status: 'unfinished', runId }
   const labels = {

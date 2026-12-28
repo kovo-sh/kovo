@@ -134,7 +134,8 @@ node tools/run-viewer/server.mts ... --keys-dir ~/answer-keys --allowed-client-i
 node tools/run-viewer/deploy/update-devbox.mts ... --allowed-client-ips-file ~/viewer-access/ips.json --workers w1,w2
 ```
 
-`--keys-dir` holds one JSON file per app, or per version of its key, read once at start:
+`--keys-dir` holds one JSON file per app, or per version of its key. A file that is added, changed or taken away counts from the
+next request on, without a restart. One that cannot be read as a key is left out, and the log says why:
 
 ```json
 {
@@ -162,7 +163,8 @@ node tools/run-viewer/deploy/update-devbox.mts ... --allowed-client-ips-file ~/v
 }
 ```
 
-A solution and its `parameter` are shown only with `solutionMatch` `exact_id` or `unique_route`. An operation of a single-address API is written
+A solution and its `parameter` are shown only with `solutionMatch` `exact_id` or `unique_route`, not with `number_only` or
+`none`. `expectedCheck`, `parameter` and the `solution...` fields may be `null`. An operation of a single-address API is written
 `/graphql#gql:mutation:closeLoan`.
 
 Scans must not read the keys:
@@ -172,7 +174,11 @@ Scans must not read the keys:
   or damaged, gets a 403. Behind `tailscale serve` the address is the last one in `X-Forwarded-For`, which the proxy writes;
   on a network address it is the connection's own.
 - The updater writes that file at every update, from the tags in `tailscale status`. It first has each of `--workers` (every
-  machine that runs scans) try to connect to the viewer, and removes the file when one can, or cannot be asked.
+  machine that runs scans) try to connect to the viewer, and removes the file when one can, or cannot be asked. A machine with
+  a tag of `DENIED_TAGS` (`server/known-vulns-guard.ts`) is never listed, whatever other tags it has.
+- To write the file without an update:
+  `node tools/run-viewer/deploy/known-vulns-access.ts --file ~/viewer-access/ips.json --workers w1,w2 --url https://<viewer>/`.
+  It exits 1 and removes the file when the page must stay closed.
 
 ## Who can read the copies
 
