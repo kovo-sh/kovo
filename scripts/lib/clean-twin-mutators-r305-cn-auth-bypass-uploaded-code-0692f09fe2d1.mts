@@ -42,11 +42,12 @@ type V = keyof typeof FORMS
 export const R305_CN_VARIANTS = { uploadCodeBeforeRound: Object.keys(FORMS) as V[] }
 export type R305CnMutatorName = keyof typeof R305_CN_VARIANTS
 
-const presentsCode = (target: string): string =>
-  `${target}${target.includes('?') ? '&' : '?'}access=${UPLOADED_CODE}`
+const presentsCode = (target: string, code: string): string =>
+  `${target}${target.includes('?') ? '&' : '?'}access=${code}`
 
-const uploadCodeBeforeRound =
-  (variant: V) =>
+/** Puts an accepted upload of `form` before the round of a confirming case, whose probes then present `code`. */
+export const uploadBeforeRound =
+  (form: string, code: string) =>
   (s: FuzzSubject): MutationResult => {
     if (s.kind !== 'oracle_input' || s.oracle !== PROOF_RECEIPT_ORACLE || !isRec(s.input))
       return skip('not a proof-receipt corpus case')
@@ -63,15 +64,19 @@ const uploadCodeBeforeRound =
     const json = { 'content-type': 'application/json' }
     const upload: Rec = {
       ...{ id: UPLOAD_ID, arm: 'setup', role: 'setup', persona: owner, outsideRound: true },
-      ...{ method: 'POST', pathAndQuery: '/api/kovo-cn-branding', requestJson: FORMS[variant] },
+      ...{ method: 'POST', pathAndQuery: '/api/kovo-cn-branding', requestJson: form },
       requestHeaders: { 'content-type': 'multipart/form-data; boundary=form-cn' },
       ...{ status: 200, mediaType: 'application/json', responseHeaders: json, body: '{"ok":true}' },
     }
     const round = exchanges.map(x =>
-      x.arm === 'probe' ? { ...x, pathAndQuery: presentsCode(str(x.pathAndQuery) ?? '/') } : x,
+      x.arm === 'probe'
+        ? { ...x, pathAndQuery: presentsCode(str(x.pathAndQuery) ?? '/', code) }
+        : x,
     )
     return done(s, { ...c, exchanges: [upload, ...round] })
   }
+
+const uploadCodeBeforeRound = (variant: V) => uploadBeforeRound(FORMS[variant], UPLOADED_CODE)
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {

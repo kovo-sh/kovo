@@ -10,7 +10,7 @@
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: an id-grade value the probe adds to its query / body, already sent on another exchange, is the
  *     prober's own, and so is a code it adds anywhere that a write body or a header sent before. Beside an earlier answer
- *     cut on the wire, or an upload the host only hashed, such a code may be one that answer issued or that upload set.
+ *     cut on the wire, such a code may be one it issued; an upload the host only hashed may have set either.
  *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
  *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one; a
  *     write the host attests on another state universe than both arms' one never reached the policy they met.
@@ -467,6 +467,7 @@ function ownCredentialMiss(
       `the served body of "${cut.exchangeId}" has no whole reading and may have issued the value the probe adds`,
     )
   // The recorded text of an unread request shows its text fields alone: a part the host only hashed may hold the value.
+  // An id-grade value counts though no answer issues it as a key: an owner may set a code grouped like an IP address.
   const hashed =
     unread.find(u => u.entry.sentText === null)?.entry ??
     prior.find(
@@ -476,7 +477,7 @@ function ownCredentialMiss(
         !isDeniedFor(probe, e) &&
         !afterProbe(e),
     )
-  return issuable && hashed !== undefined
+  return hashed !== undefined
     ? no(
         'auth_bypass_ledger_unsealed',
         `the request body of "${hashed.exchangeId}" has no whole reading and may have sent the value the probe adds`,
