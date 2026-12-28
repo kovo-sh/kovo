@@ -351,7 +351,7 @@ test(
 
     const model = JSON.parse(compose(['config', '--format', 'json']))
     const names = labImageNames(model, project)
-    compose(['build', 'web'], labBuildOverride(null, model, names))
+    compose(['build', 'web'], labBuildOverride(null, model, names, {}))
     assert.deepEqual([idOf(mine), idOf(extra)], before)
     compose(['create', '--no-build'], withLabImages('{}', model, names))
     const ran = realDocker([

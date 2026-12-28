@@ -26,6 +26,9 @@ saves a boot per missing variable.
 an integration on as soon as its variable has any value. Give one a made-up placeholder (such as `lab-placeholder`) only
 when the app refuses to build or start without it.
 
+Look too for parts of the app that are switched off by default (feature switches, in settings or in the database), and
+turn on the ones the user uses, in the lab file or the seed: a scan never sees a part that is off.
+
 **The app's own public URL** (such as `APP_URL`, `FRONTEND_URL` or `NEXTAUTH_URL`) must be the address Kovo opens, or
 sign-in redirects, cookies and links lead away from the lab. Ask Kovo for that address before the first boot, with the
 app's service name in the lab file and the port the app listens on in its container (the lab file need not exist yet):
@@ -39,6 +42,31 @@ in the same pass as the other variables (and in `build.args` when the build read
 `remediation[].command` it returns. The address stays the same on later boots of this folder; renaming the service or
 changing its port changes it, and another clone has its own, so whoever boots that one sets it again. Put it directly in
 the lab file, not in `.kovo/.env`: Kovo hides every value of that file in what it reports.
+
+## When the app has no Dockerfile
+
+Write one in `.kovo/`, not in the app's own folders, and build the whole app folder with it:
+`build: { context: .., dockerfile: .kovo/Dockerfile }`. For a Next.js app with npm:
+
+```dockerfile
+FROM node:22-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+CMD ["npm", "start"]
+```
+
+If the app has no `.dockerignore`, list `node_modules`, `.next` and `.git` in `.kovo/Dockerfile.dockerignore`.
+
+**When the build reads the app's database** (pages rendered at build time), it fails: no lab service runs during a build.
+Build when the app starts instead: leave out `RUN npm run build`, set `command: ['sh', '-c', 'npm run build && npm start']`
+on the service, and let it wait for the seed with `depends_on`. That build counts toward the 5 minutes a lab has to start.
+
+An image gets a file in `.kovo/` only when the Dockerfile, the lab file or the app's code names its path
+(`.kovo/build.sh`), and never `.env`, `lab.json` or the lab file. Changing any other file there does not build the app
+again, so mount test data and seed scripts (`./seed.sql:/seed.sql:ro`) instead of running them from the image.
 
 ## Seed test data with a one-shot service
 
@@ -153,8 +181,9 @@ git tracks, plus untracked files `.gitignore` does not exclude; never `.git` or 
 also enables local-lab targets on the Kovo server (the `KOVO_ALLOW_LOCAL_LAB=1` consent) and restarts it once; later
 boots skip that. Do not edit the lab file while a boot is still running. Only one boot of a lab runs at a time:
 `kovo setup` and `kovo lab boot` share it, so running either one again only checks on the boot that is already
-running. When files in `.kovo/` changed after setup started (or after the lab last booted), `kovo setup` does not boot
-the lab on its own: finish writing them, then run `kovo lab boot --json`.
+running. Once the lab is healthy and nothing it is made of changed, `kovo lab boot --json` only answers that it is healthy;
+add `--force` to start it again anyway. When files in `.kovo/` changed after setup started (or after the lab last
+booted), `kovo setup` does not boot the lab on its own: finish writing them, then run `kovo lab boot --json`.
 
 The lab cannot reach this computer: not its services, not other containers' published ports, on any Docker engine. Kovo
 checks that from inside the lab before the app starts, and stops the boot (`data.fixBy` `kovo`) if this computer answers.
