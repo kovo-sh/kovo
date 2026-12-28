@@ -186,20 +186,20 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
 }
 
 describe('scope-native reviewer contract', () => {
-  // Only `tool` is still the text 0% FP was measured on: `system` and the three claim checks changed since (the
+  // None of these is still the text 0% FP was measured on: `system`, `tool` and the three claim checks changed since (the
   // `WIRE_READING_GUIDE` data-scope and unexecuted-scope sentences, the probe's parties and exchange ids, the surplus 404
   // note, the no-group fallback, the second unscoped sibling, the identity-read role, the unassigned record, the filled
   // form, the probe step that refers to the top-level probe, the harness tenant label, the empty contradictions list
-  // of a consistent report, the sibling access helpers and the cited scope no steelman answers), not re-measured on
-  // held-out decoys.
+  // of a consistent report, the sibling access helpers, the cited scope no steelman answers, the structured
+  // no-group answer, the redirected outcome and the owner-filtered listing), not re-measured on held-out decoys.
   test('the access_control texts are pinned byte for byte', () => {
     const { system, tool, span, spanSource, spanClaim } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, tool, span, spanSource, spanClaim].map(sha), [
-      'be93e604d5d625c412705cb2623d58f140b159b132cc48d0ebf406a823f8426d',
-      'b2a2c6627197f21f381ca36f86f4fe07d9427ff9f66047c178ffd4a6662e1b75',
-      '0543f1cdd3f7afa07620d65330f64e22c24eb2a59fef24a79e549461b74fefab',
-      '7330f8a58576243e4333f76c00e7ec6deb12448e4174d03b149767e33be91b72',
+      '5d5b94440ff89f4d3aa092dcebeac3d9979638925a2598293af0ce1719b9e92b',
+      '2958509f64a3385bea7a854c592ad67db12b94698e52f70b0a688461412ea54e',
+      '93db664f1b8a95128be35b7962db916b0ef466f555d4728c2e4aa8114fb931bc',
+      '4ab35b7413ae6e4d9eeb7da25ffb7857d6ff9680a734b9489e290a1b5a92e200',
       'bbc9f55df534ca8a877369567590699754415057f7ec8328c8a7547ac23f27cf',
     ])
   })

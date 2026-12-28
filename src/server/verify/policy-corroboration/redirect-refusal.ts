@@ -2,7 +2,7 @@
  * Whether a recorded `302` withheld from one persona the object the identical request served another: the refusal of an
  * application that sends a reader without access back to a page of its own instead of answering `403`. A redirect states
  * no reason, so all of this must hold on the wire (any doubt is no refusal):
- *   - a REST `GET` naming an object, answered `2xx` to the other persona for the very same path and query;
+ *   - a REST read naming an object, answered `2xx` to the other persona for the very same path and query;
  *   - the `Location` stays on the origin and is neither a login page nor the object: not its own path, nothing under that
  *     path, and no path segment or query value equal to an id the request names (a canonical move, a return-to link);
  *   - the redirect's own body is whole and shows nothing of what the other persona was served (a handler that redirects
@@ -92,11 +92,12 @@ export function redirectRefusalOf(
   refused: KisFact,
   served: KisFact,
 ): RedirectRefusal | null {
-  if (refused.method.toUpperCase() !== 'GET' || served.method.toUpperCase() !== 'GET') return null
+  const request = decodedRequestOf(refused)
+  if (request.transport !== 'rest' || !request.isReadOperation) return null
+  if (refused.method !== served.method) return null
   if (!isRefusingRedirectStatus(refused.status) || !outcomeIsOk(foldStatus(served.status)))
     return null
   if (kisLosslessPathOf(refused) !== kisLosslessPathOf(served)) return null
-  if (!decodedRequestOf(refused).isReadOperation) return null
   if (requestObjectOf(routeTemplate, kisLosslessPathOf(refused)).objectKeys.length === 0)
     return null
   if (authDenialOf(foldOutcome(outcomeExchangeOf(refused))).kind === 'denied') return null
