@@ -1,11 +1,16 @@
 /**
- * A sign-in page that never opened because its lab app is down. The decision rests only on what the sign-in browser's own
+ * Two ways a lab address gives the sign-in browser nothing.
+ *
+ * A page asks for it over https, where the lab answers only http (`httpsAskedOfLab`).
+ *
+ * The sign-in page never opened because its lab app is down. The decision rests only on what the sign-in browser's own
  * gates observed of the page's navigation: its host resolved to no address, or Kovo's egress proxy got no answer from it.
  * A page that did load, and any origin that is not one of the persona's lab origins, is never this.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import type { SignInResponse } from './sign-in-page-activity.ts'
 import { isLabCredentialOrigin, type AuthOriginPolicy } from './auth-origin-policy.ts'
 
 /** The page's own navigation that reached no app, and what was observed of it. */
@@ -19,6 +24,33 @@ export interface LabAppNotRunning {
   readonly reason: 'lab_app_not_running'
   readonly origin: string
   readonly observed: UnansweredNavigation['observed']
+}
+
+/** CSP `upgrade-insecure-requests` (W3C): the browser asks for every http address of the page over https instead. */
+export function upgradesToHttps(page: Pick<SignInResponse, 'headers'>): boolean {
+  return headerCI(page.headers(), 'content-security-policy')
+    .split(',')
+    .flatMap(policy => policy.split(';'))
+    .some(directive => directive.trim().toLowerCase() === 'upgrade-insecure-requests')
+}
+
+/**
+ * Why a request for `url` cannot be answered when it asks over https for one of the persona's own http lab origins, or null
+ * when it is no such request. The name exists there; https does not. `upgraded`: the page's answer carried the rule.
+ */
+export function httpsAskedOfLab(
+  url: URL,
+  policy: AuthOriginPolicy,
+  upgraded: boolean,
+): string | null {
+  if (url.protocol !== 'https:' || policy.isExactAllowlisted(url.origin)) return null
+  // The upgrade keeps every port but 80, which becomes 443: both are the default, which `host` leaves out.
+  const lab = `http://${url.host}`
+  if (!whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin))(lab)) return null
+  const why = upgraded
+    ? "the app's Content-Security-Policy has the rule upgrade-insecure-requests, so the browser asked"
+    : 'the page asked, as one with the rule upgrade-insecure-requests in its Content-Security-Policy does,'
+  return `${why} for ${url.origin}, but the lab's address ${lab} answers only http`
 }
 
 /** The navigation Kovo's egress proxy answered itself because the host gave it no address or no answer, or null. */

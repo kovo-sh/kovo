@@ -9,6 +9,7 @@ import type { CapturedExchange } from './credential-provenance.ts'
 import type { SignInPass } from './issued-session-custody.ts'
 import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import {
+  answeredTypedSecret,
   signInErrorResponses,
   unansweredSignInMessage,
   unansweredSignInRequest,
@@ -29,6 +30,7 @@ import {
   labAppNotRunningMessage,
   type UnansweredNavigation,
 } from './sign-in-lab-reachability.ts'
+import { coverMessage, type ClickCover } from './sign-in-cover.ts'
 import {
   observeSignInPage,
   refusedBeforeControl,
@@ -51,6 +53,11 @@ interface FailedSignIn {
   readonly blocks: SignInBlockRecorder
   /** Every value typed into the page. */
   readonly typed: readonly string[]
+  /** The password and codes among them, and the account they are for. */
+  readonly typedSecrets: readonly string[]
+  readonly account: string
+  /** What lay over the form when it was submitted, or null. */
+  readonly cover: ClickCover | null
   /** Kovo had a one-time code and typed it. */
   readonly codeTyped: boolean
   readonly responderOf: (origin: string) => SignInResponder | null
@@ -95,12 +102,14 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   const blocked = blockedSignInReason(blockedRequests, errorResponses)
   // The app refused what Kovo typed into its password form: the account may be one of the lab's sign-in provider.
   const noAnswer = unansweredSignInRequest(errorResponses)
-  const formRefused =
+  const stayedOnForm =
     blocked === null &&
     noAnswer === null &&
     typed.length > 0 &&
     error instanceof PersonaAuthError &&
     error.code === 'INVALID_CREDENTIALS'
+  const formRefused =
+    stayedOnForm && (await answeredTypedSecret(exchanges, failed.account, failed.typedSecrets))
   const observation = await observeSignInPage(
     page,
     step,
@@ -156,6 +165,16 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     // The page stayed on its form because nothing answered it, so no one refused the credentials.
     if (noAnswer !== null && error.code === 'INVALID_CREDENTIALS')
       return new PersonaAuthError('AUTH_FAILED', unansweredSignInMessage(noAnswer), observation)
+    // The app never had the password to judge, so whatever kept the page on its form, it was no refusal.
+    if (stayedOnForm && !formRefused)
+      return new PersonaAuthError(
+        'AUTH_FAILED',
+        `${lead}Browser login on ${validatedLoginUrl} did not complete, and Kovo saw no answer to a request that carried the ` +
+          'password or code: the app refused nobody. The form may have sent nothing, or an interactive challenge blocked the ' +
+          'submit (Kovo never bypasses CAPTCHA / anti-bot challenges; use a cookie-based or token-based persona instead).' +
+          (failed.cover === null ? '' : ` ${coverMessage(failed.cover)}`),
+        observation,
+      )
     return new PersonaAuthError(error.code, `${lead}${error.message}`, observation)
   }
   const reason = error instanceof Error ? error.message : String(error)

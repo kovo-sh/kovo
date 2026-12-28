@@ -44,6 +44,7 @@ import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { httpsAskedOfLab, upgradesToHttps } from './sign-in-lab-reachability.ts'
 import { SessionLivenessError } from './session-liveness.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
@@ -140,17 +141,30 @@ export async function installFormLoginRouteGuard(
     if (guard.policy.isExactAllowlisted(url.origin)) return 'exact'
     return guard.policy.idpOrigins.has(url.origin) || isVendor(url) ? 'idp' : 'other'
   }
+  let signInPage: AuthBrowserPage | null = null
+  /** The page the sign-in is on came with the rule that makes its browser ask for https. */
+  let upgraded = false
+  context.on?.('response', response => {
+    const at = navigatedPage(response.request())
+    if (at !== null && at.page === signInPage) upgraded = upgradesToHttps(response)
+  })
   /** Why the policy or the DNS pins refuse a hop, or null. */
   const refusesHop = async (hop: {
     readonly url: URL
     readonly method: string
     readonly document: boolean
     readonly redirected: boolean
-  }): Promise<(Pick<RefusedHop, 'reason' | 'refusedBy'> & { unresolved: boolean }) | null> => {
+  }): Promise<
+    (Pick<RefusedHop, 'reason' | 'refusedBy' | 'overHttps'> & { unresolved: boolean }) | null
+  > => {
     const { url, method, document, redirected } = hop
-    const refused = (refusedBy: RefusedHop['refusedBy'], reason: string, unresolved = false) => ({
-      ...{ refusedBy, reason, unresolved },
-    })
+    const refused = (refusedBy: RefusedHop['refusedBy'], reason: string, unresolved = false) => {
+      // Whichever check stops it, https at the lab's own address is the cause.
+      const https = httpsAskedOfLab(url, guard.policy, upgraded)
+      return https === null
+        ? { refusedBy, reason, unresolved, overHttps: false }
+        : { refusedBy: 'kovo' as const, reason: https, unresolved: false, overHttps: true }
+    }
     const { origin } = url
     // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a routed
     // in-scope (non-exact) request must additionally be a subresource, never a document navigation. The app itself may
@@ -166,7 +180,9 @@ export async function installFormLoginRouteGuard(
     if (!safety.safe)
       return refused(
         'kovo',
-        `"${origin}" does not resolve to an address the sign-in may reach`,
+        safety.addresses.length === 0
+          ? `"${origin}" does not resolve to an address the sign-in may reach`
+          : `"${origin}" is at an address the sign-in may not reach`,
         safety.addresses.length === 0,
       )
     const pinned = guard.pinnedHosts.get(normalizeHostname(url.hostname))
@@ -184,7 +200,6 @@ export async function installFormLoginRouteGuard(
     onRefusedWrite: guard.onRefusedWrite,
   })
   let routedHops = 0
-  let signInPage: AuthBrowserPage | null = null
   /** A request Playwright routed here, as the CDP gate reads the ones that get past this router. */
   const readRouted = async (
     request: PlaywrightRequest,
@@ -320,11 +335,11 @@ export async function installFormLoginRouteGuard(
       if (why !== null) {
         const asked = await readRouted(route.request(), method, parsed, destinationOf(parsed))
         const carriesSecret = writes.carriesSecret(asked)
-        const { reason, refusedBy, unresolved } = why
+        const { reason, refusedBy, unresolved, overHttps } = why
         const unresolvedNavigation = unresolved && asked.target === 'page_navigation'
         guard.onRefusedHop({
           ...{ reason, refusedBy, url: parsed, resourceType, carriesSecret },
-          unresolvedNavigation,
+          ...{ unresolvedNavigation, overHttps },
         })
       }
       if (unjudged || why !== null) {

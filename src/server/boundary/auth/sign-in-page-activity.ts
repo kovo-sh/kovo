@@ -55,6 +55,7 @@ export class SignInPageActivity {
   #loading: object | null = null
   #typed: string | null = null
   #submitted = false
+  #sent = false
   #changed: () => void = () => undefined
 
   constructor(timers: SignInTimers) {
@@ -98,6 +99,12 @@ export class SignInPageActivity {
     this.#loading = null
     this.#typed = typed
     this.#submitted = false
+    this.#sent = false
+  }
+
+  /** The page sent anything at all since the step started. */
+  sentAnything(): boolean {
+    return this.#sent
   }
 
   /** The page went elsewhere, or sent the typed value: the step submitted, whoever pressed the button. */
@@ -106,6 +113,7 @@ export class SignInPageActivity {
   }
 
   #started(request: RoutedSignInRequest): void {
+    this.#sent = true
     const at = navigatedPage(request)
     if (at !== null && at.page === this.#page) {
       // The document that asked for these is going away, and may never say how they ended.

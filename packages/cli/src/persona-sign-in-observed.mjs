@@ -348,7 +348,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
         : `No email/username or password field appeared on ${o.url ?? 'the sign-in page'} within the sign-in step timeout`
       return removeEach(handles, projectId,
         `${lead}: open the app's sign-in page (the one with the email/username or password field), then remove `
-          + 'the persona and add it again with --login-url <absolute URL of that page>')
+          + 'the persona and add it again with --login-url <absolute URL of that page>. If the app has no such page (its form '
+          + 'opens from a button), do what the message says instead')
     }
     case 'provider_control':
       return removeEach(handles, projectId,

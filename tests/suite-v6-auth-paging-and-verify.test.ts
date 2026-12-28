@@ -553,7 +553,9 @@ describe('v6-auth', () => {
       await assert.rejects(
         manager.authenticatePersona(storage, projectId, persona.id),
         (err: unknown) =>
-          err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS' && /interactive challenge/.test(err.message),
+          // Nothing carried the password to the app, so the app refused nobody.
+          err instanceof PersonaAuthError && err.code === 'AUTH_FAILED' && /interactive challenge/.test(err.message)
+          && /refused nobody/.test(err.message),
       )
       assert.equal(resolvedPersona(storage, projectId, persona.id).session ?? null, null, 'no session is written')
     }

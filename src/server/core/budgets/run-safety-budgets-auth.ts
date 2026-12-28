@@ -14,8 +14,14 @@ export const PERSONA_SESSION_KEEPER_LIMITS = Object.freeze({
 /**
  * One step of a scripted sign-in. `quietSettleMs`: a page with no request under way for this long has nothing more to
  * send (Playwright's own `networkidle` interval). `mailPollMs`: how often a sign-in by mail looks into the lab's catcher.
+ * `formSettleMs`: the silence after which a page that shows controls but no form is taken not to render one by itself;
+ * longer than a step's, because a client-rendered form may still wait for a timer.
  */
-export const SIGN_IN_STEP_BUDGET = Object.freeze({ quietSettleMs: 500, mailPollMs: 250 })
+export const SIGN_IN_STEP_BUDGET = Object.freeze({
+  quietSettleMs: 500,
+  mailPollMs: 250,
+  formSettleMs: 2_000,
+})
 
 /**
  * Generic credential discovery over a login response, and over each web-storage entry of a signed-in page (a clipped

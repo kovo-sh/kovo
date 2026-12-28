@@ -20,7 +20,7 @@ import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { firstReached, SSO_HANDOFF_LINK } from './sign-in-fields.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
-/** A followed control has done all it does once the page asked for nothing more for this long. */
+/** A control followed to a provider has done all it does once the page asked for nothing more for this long. */
 const CONTROL_QUIET_MS = 1_000
 const POLL_MS = 50
 
@@ -58,12 +58,11 @@ const ELSEWHERE = ['#', '//', 'http:', 'https:', 'mailto:', 'tel:']
   .map(start => `[href^="${start}" i]`)
   .join(', ')
 
-/** Selectors of the controls to follow, the surest first: every one is a control of this page, whatever it says. */
-export function controlSelectors(loginUrl: string, signIn: PersonaSignIn): string[] {
-  const { vendorRoutes, idpOrigins } = signIn
-  const hosts = vendorRoutes.kind === 'gate' ? vendorRoutes.hosts.map(h => h.host) : []
-  // Only a guess at the order: where the link really leads is seen when it is followed.
-  const direct = [...idpOrigins, ...hosts.flatMap(host => [`https://${host}`, `http://${host}`])]
+/** The page's own controls, whatever they say, without the submit button of a password form. */
+export function ownControls(loginUrl: string): {
+  readonly buttons: readonly string[]
+  readonly links: readonly string[]
+} {
   const buttons = [
     'button:enabled',
     'input[type="submit"]:enabled',
@@ -72,10 +71,20 @@ export function controlSelectors(loginUrl: string, signIn: PersonaSignIn): strin
     '[role="button"]:not(a, button, input)',
     '[role="link"]:not(a)',
   ].map(control => `${control}:not(${OWN_SUBMIT}, ${UNTYPED_SUBMIT})`)
-  const ownLinks = [`a[href]:not(${ELSEWHERE})`, `a[href^="${new URL(loginUrl).origin}/"]`]
+  const links = [`a[href]:not(${ELSEWHERE})`, `a[href^="${new URL(loginUrl).origin}/"]`]
+  return { buttons, links }
+}
+
+/** Selectors of the controls to follow, the surest first: every one is a control of this page, whatever it says. */
+export function controlSelectors(loginUrl: string, signIn: PersonaSignIn): string[] {
+  const { vendorRoutes, idpOrigins } = signIn
+  const hosts = vendorRoutes.kind === 'gate' ? vendorRoutes.hosts.map(h => h.host) : []
+  // Only a guess at the order: where the link really leads is seen when it is followed.
+  const direct = [...idpOrigins, ...hosts.flatMap(host => [`https://${host}`, `http://${host}`])]
+  const { buttons, links } = ownControls(loginUrl)
   return [
     [SSO_HANDOFF_LINK, ...direct.flatMap(o => [`a[href^="${o}/"]`, `a[href^="${o}:"]`])].join(', '),
-    [...buttons, ...ownLinks].join(', '),
+    [...buttons, ...links].join(', '),
     UNTYPED_SUBMIT,
   ].map(selector => `${selector} >> visible=true`)
 }
@@ -114,7 +123,7 @@ function watchPage(page: AuthBrowserPage, signIn: PersonaSignIn) {
   return {
     /** The provider the page's main frame was sent to. */
     provider: (): string | null => provider,
-    quiet: (): boolean => open.size === 0 && Date.now() - lastMs >= CONTROL_QUIET_MS,
+    quiet: (forMs: number): boolean => open.size === 0 && Date.now() - lastMs >= forMs,
     navigated: (): boolean => navigated,
     /** The page wrote something, or the app sent it on from where the control led: more than opening another page. */
     acted: (): boolean => acted,
@@ -126,13 +135,17 @@ async function until(page: AuthBrowserPage, done: () => boolean, timeoutMs: numb
   while (!done() && Date.now() < deadlineMs) await page.waitForTimeout(POLL_MS)
 }
 
-const pathOf = (raw: string): string | null => {
+export const pathOf = (raw: string): string | null => {
   const url = URL.parse(raw)
   return url === null ? null : url.origin + url.pathname
 }
 
 /** Wait until the page shows a control and has loaded. */
-async function settled(page: AuthBrowserPage, selectors: readonly string[], timeoutMs: number) {
+export async function settled(
+  page: AuthBrowserPage,
+  selectors: readonly string[],
+  timeoutMs: number,
+): Promise<void> {
   await firstReached(
     page,
     selectors.map(selector => ({ selector, state: 'visible' })),
@@ -169,6 +182,45 @@ async function signedSomebodyIn(
   return pathOf(page.url()) !== before.signInPage
 }
 
+/** How long to wait for one followed control: for its click, and for the page to do what it does. */
+interface FollowLimits {
+  readonly clickMs: number
+  readonly quietMs: number
+  readonly timeoutMs: number
+}
+
+/**
+ * Click one control of `tab`'s page, outside every sign-in step: what the page sends then is judged as its own, and
+ * commits nothing. Waits until `reached`, or until the page has done all it does.
+ */
+export async function followControl(
+  tab: SignInTab,
+  control: string,
+  { signIn, blocks }: Pick<ProviderSearch, 'signIn' | 'blocks'>,
+  { clickMs, quietMs, timeoutMs }: FollowLimits,
+  reached: (provider: string | null) => boolean,
+) {
+  const { page } = tab
+  const before = { signInPage: pathOf(page.url()), held: await heldBy(tab) }
+  const forgetRefusals = blocks.checkpoint()
+  const watch = watchPage(page, signIn)
+  await page
+    .locator(control)
+    .click({ timeout: clickMs })
+    .catch((error: unknown) => {
+      const reason = error instanceof Error ? error.name : typeof error
+      console.info(JSON.stringify({ type: 'auth.provider_control.click_failed', control, reason }))
+    })
+  await until(page, () => reached(watch.provider()) || watch.quiet(quietMs), timeoutMs)
+  return {
+    provider: watch.provider(),
+    /** The sign-in did not go through this control: what was refused since cost it nothing. */
+    forgetRefusals,
+    signedSomebodyIn: (openAgain: () => Promise<void>) =>
+      signedSomebodyIn(tab, before, watch, openAgain),
+  }
+}
+
 /**
  * Follow the controls of the sign-in page until one leads to a provider; its page is then on its way there. With `none`,
  * the page left open is a new sign-in page nothing was followed on, or the one of a browser that a control signed in.
@@ -177,7 +229,7 @@ async function followProviderControl<Tab extends SignInTab>(
   first: Tab,
   search: ProviderSearch<Tab>,
 ): Promise<ProviderControl<Tab>> {
-  const { loginUrl, signIn, timeoutMs, blocks, assertLive, openSignInPage } = search
+  const { loginUrl, signIn, timeoutMs, assertLive, openSignInPage } = search
   const selectors = controlSelectors(loginUrl, signIn)
   let tab = first
   await settled(tab.page, selectors, timeoutMs)
@@ -187,26 +239,17 @@ async function followProviderControl<Tab extends SignInTab>(
       assertLive()
       const { page } = tab
       if (i >= (await page.locator(selector).count())) break
-      const before = { signInPage: pathOf(page.url()), held: await heldBy(tab) }
-      const forgetRefusals = blocks.checkpoint()
-      const watch = watchPage(page, signIn)
       followed++
-      await page
-        .locator(`${selector} >> nth=${i}`)
-        .click({ timeout: 5_000 })
-        .catch((error: unknown) => {
-          const reason = error instanceof Error ? error.name : typeof error
-          console.info(JSON.stringify({ type: 'auth.provider_control.click_failed', i, reason }))
-        })
-      await until(page, () => watch.provider() !== null || watch.quiet(), timeoutMs)
-      const origin = watch.provider()
-      if (origin !== null) return { kind: 'followed', origin, tab }
+      const limits = { clickMs: 5_000, quietMs: CONTROL_QUIET_MS, timeoutMs }
+      const control = `${selector} >> nth=${i}`
+      const went = await followControl(tab, control, search, limits, origin => origin !== null)
+      if (went.provider !== null) return { kind: 'followed', origin: went.provider, tab }
       assertLive()
-      const stop = await signedSomebodyIn(tab, before, watch, async () => {
+      const stop = await went.signedSomebodyIn(async () => {
         await page.goto(loginUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
         await settled(page, selectors, timeoutMs)
       })
-      forgetRefusals()
+      went.forgetRefusals()
       if (stop) return { kind: 'none', followed, tab }
       tab = await openSignInPage()
       await settled(tab.page, selectors, timeoutMs)

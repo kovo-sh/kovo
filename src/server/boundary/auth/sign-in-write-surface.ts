@@ -9,7 +9,7 @@ import {
   type RawCallerHeaders,
 } from '../../core/http/header-planes.ts'
 import type { LabPublicHeader } from '../../../domain.ts'
-import { credentialRemainder } from '../../core/http/auth-credentials.ts'
+import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
 import { jsonLeaves } from './issued-session-headers.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
@@ -113,6 +113,30 @@ export async function readSignInRequest(input: {
     ...{ id, method, url, destination, target, carried },
     ...{ headers: toLosslessHeaderList(headers), body: body.kind },
   }
+}
+
+/** What Kovo typed for an account: the secret and the account's name. */
+interface TypedAccount {
+  readonly typed: string
+  readonly account: string
+}
+
+/** RFC 7617: the typed account, exactly. */
+export function isTypedBasic(value: string, { typed, account }: TypedAccount): boolean {
+  if (parseAuthCredentials(value)?.scheme !== 'basic') return false
+  const pair = Buffer.from(credentialRemainder(value) ?? '', 'base64').toString('utf8')
+  return pair === `${account}:${typed}`
+}
+
+/** Whether `request` hands over the typed secret: as a value of its query or body, or as RFC 7617 `Basic`. */
+export function carriesTypedSecret(
+  { carried, headers }: Pick<SignInRequest, 'carried' | 'headers'>,
+  account: TypedAccount,
+): boolean {
+  return (
+    carried.has(account.typed) ||
+    headers.some(([name, value]) => name === 'authorization' && isTypedBasic(value, account))
+  )
 }
 
 /** Every `Cookie` pair the browser attached. */

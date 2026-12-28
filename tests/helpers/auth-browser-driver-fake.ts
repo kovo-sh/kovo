@@ -28,11 +28,18 @@ export interface AuthBrowserDriverFake {
 export const asAuthBrowserDriver = (fake: AuthBrowserDriverFake): AuthBrowserDriver =>
   fake as unknown as AuthBrowserDriver
 
-/** `locator.evaluateAll` of a fake's one input: only its form owner is scripted. */
+/** `locator.evaluateAll` of a fake's one input: only its form owner is scripted, and nothing lies over it. */
 export const evaluateFieldOf =
   (form: object | null): AuthBrowserLocator['evaluateAll'] =>
   async fn =>
-    fn([{ form }] as unknown as Element[])
+    fn([
+      {
+        form,
+        scrollIntoView: () => {},
+        getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }),
+        ownerDocument: { elementFromPoint: () => null },
+      },
+    ] as unknown as Element[])
 
 /** What a fake input inside a `<form>` answers besides its script; one that asks for a code types it itself. */
 export const inFormField: Pick<AuthBrowserLocator, 'evaluateAll' | 'pressSequentially'> = {
