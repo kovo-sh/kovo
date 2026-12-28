@@ -80,6 +80,7 @@
     "src/server/kernel/causal/adapters/jwt-forgery-gate.ts",
     "src/server/kernel/causal/adapters/ledger-write-floor.ts",
     "src/server/kernel/causal/adapters/missing-authn-causal-adapter.ts",
+    "src/server/kernel/causal/adapters/mixed-op-race-target-order.ts",
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
     "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
     "src/server/kernel/causal/adapters/off-wire-handle-hop.ts",
@@ -1987,6 +1988,17 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/mixed-op-race-target-order.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
