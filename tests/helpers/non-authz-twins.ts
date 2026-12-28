@@ -190,6 +190,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
       repo,
       leads: [leadOf(pair)],
       snapshotOf: () => capsule(pair.oracle, answer, pair.method),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       source: NO_SOURCE_FACTS,
       effects: WIRE_ONLY,

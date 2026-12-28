@@ -134,6 +134,7 @@ describe('review intake', () => {
       {
         leads: [],
         witnessesOf: () => leadWitnessesOf([]),
+        settledChoices: new Map(),
         observedDenialsOf: () => [],
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,

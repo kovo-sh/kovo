@@ -136,6 +136,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
       repo: { ...repo, intakeHeadSha: opts.sha ?? repo.intakeHeadSha },
       leads: [{ ...lead, ...opts.lead }],
       snapshotOf: () => snapshot,
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       source: { ...NO_SOURCE_FACTS, acquitted },
       attorney: {

@@ -21,12 +21,23 @@ function isIntLexeme(v: string): boolean {
   return digits.length > 0 && [...digits].every(isDigit)
 }
 
-/** Holds a digit run long enough to be an unsafe 64-bit integer lexeme. */
+/** `v` holds an ASCII digit (`0`-`9`, code units 48-57) at `i`. */
+const isDigitAt = (v: string, i: number): boolean => {
+  const code = v.charCodeAt(i)
+  return code >= 48 && code <= 57
+}
+
+/**
+ * Holds a digit run long enough to be an unsafe 64-bit integer lexeme. Each window of that length is read from its end: a
+ * non-digit rules out every window that covers it, so the next one starts right after it.
+ */
 function hasLongDigitRun(v: string): boolean {
-  let run = 0
-  for (let i = 0; i < v.length; i += 1) {
-    run = isDigit(v[i]!) ? run + 1 : 0
-    if (run >= UNSAFE_INTEGER_MIN_DIGITS) return true
+  let start = 0
+  while (start + UNSAFE_INTEGER_MIN_DIGITS <= v.length) {
+    let i = start + UNSAFE_INTEGER_MIN_DIGITS - 1
+    while (i >= start && isDigitAt(v, i)) i -= 1
+    if (i < start) return true
+    start = i + 1
   }
   return false
 }

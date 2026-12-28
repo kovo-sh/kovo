@@ -463,6 +463,7 @@ async function judgeRun(
     leads: leads.map(l => storedLeadOf(run.runId, l)),
     snapshotOf: (_lead, witness) =>
       witness.kind === 'sealed' ? (snapshots.get(witness.kisSnapshotId) ?? null) : null,
+    settledChoices: new Map(),
     observedDenialsOf: () => [], // replayed capsules carry no run broker exchanges
     record: () => undefined, // replay is read-only: the summary carries every judged count
     attorney: judge.attorney,

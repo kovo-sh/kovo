@@ -61,6 +61,7 @@ function intakeKinds(post: BoardLeadPost): string[] {
     {
       leads: [lead],
       witnessesOf: () => leadWitnessesOf([leadWitness(lead, snapshot, 'kis-1')]),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

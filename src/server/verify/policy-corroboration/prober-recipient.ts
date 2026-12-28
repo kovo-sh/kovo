@@ -25,6 +25,7 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { spellsConfigRole } from '../replay/kis-config-roles.ts'
 import { readOwnExactId } from './exact-id.ts'
+import { perFact } from './per-fact-memo.ts'
 import {
   decodedRequestOf,
   isAnonymousKisFact,
@@ -57,8 +58,11 @@ const identifierOf = (value: string): ProberIdentifier => ({
 
 type JsonRecord = Readonly<Record<string, unknown>>
 
-/** The records of a JSON body that stand alone, by path: an array holds a listing, never the caller's own record. */
-export function standaloneRecordsOf(f: KisFact): ReadonlyMap<string, JsonRecord> {
+/**
+ * The records of a JSON body that stand alone, by path: an array holds a listing, never the caller's own record. Decoded
+ * once per fact.
+ */
+export const standaloneRecordsOf = perFact((f): ReadonlyMap<string, JsonRecord> => {
   const parsed = f.responseJson === undefined ? parseJsonSafe(f.responseBody) : null
   const root: unknown = parsed?.ok === true ? parsed.value : f.responseJson
   const out = new Map<string, JsonRecord>()
@@ -70,7 +74,7 @@ export function standaloneRecordsOf(f: KisFact): ReadonlyMap<string, JsonRecord>
     for (const [key, value] of Object.entries(node)) pending.push([`${path}.${key}`, value])
   }
   return out
-}
+})
 
 /** A whole served read whose request names no object: it can only answer for its caller, or the same for everyone. */
 export const isSelectorlessRead = (f: KisFact): boolean => {

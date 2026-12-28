@@ -376,6 +376,7 @@ async function proveOn(
     {
       leads: leads.map(l => storedLeadOf('run', l)),
       witnessesOf: lead => leadWitnessesOf([leadWitness(lead, byId.get(lead.kisSnapshotId!)!)]),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

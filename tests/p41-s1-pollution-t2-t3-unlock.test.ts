@@ -336,6 +336,7 @@ function intakeOf(
             leadWitness(lead, snapshot, i === 0 ? lead.kisSnapshotId : `kis-${i + 1}`),
           ),
         ),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority,
       effects: WIRE_ONLY,

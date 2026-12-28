@@ -182,6 +182,7 @@ async function passOf(
       pathTemplate: item.pathTemplate,
     })),
     snapshotOf: () => snapshot,
+    settledChoices: new Map(),
     observedDenialsOf: () => observedDenials,
     record: () => undefined,
     attorney: {

@@ -213,6 +213,7 @@ async function runPass(
     repo,
     leads: [...(input.source ? ['source'] : []), ...ids].map(id => ({ ...base, id })),
     snapshotOf: ({ id }) => (id === 'source' ? servedOnlyCapsule(snapshot) : snapshot),
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,

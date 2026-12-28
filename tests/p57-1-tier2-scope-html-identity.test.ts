@@ -219,6 +219,7 @@ describe('3. an excluded lead keeps what polluted it', () => {
         leads: [LEAD],
         witnessesOf: lead =>
           leadWitnessesOf(attempts.map((s, i) => leadWitness(lead, s, `kis-${i}`))),
+        settledChoices: new Map(),
         ...{ observedDenialsOf: () => [], authority, effects: WIRE_ONLY, secrets: [] },
         source: NO_SOURCE_FACTS,
       },
@@ -296,6 +297,7 @@ describe('3. an excluded lead keeps what polluted it', () => {
       {
         leads: [],
         witnessesOf: () => assert.fail('no stored lead'),
+        settledChoices: new Map(),
         ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
         ...{ secrets: [], source },
       },

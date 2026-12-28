@@ -64,6 +64,7 @@ import type { DefenseAttorneyReply } from '../verify/policy-corroboration/review
 import {
   oneReviewPerProbeExchange,
   type BoardLeadPost,
+  type SettledChoice,
   type SourceReviewFactsOfRun,
 } from '../verify/policy-corroboration/unified-intake.ts'
 import { SOURCE_FACT_KEYS } from '../verify/policy-corroboration/verdict-facts-shared.ts'
@@ -320,6 +321,8 @@ export interface Tier2JudgedPlan extends ReviewedRun {
   /** The reviewable leads of `leadSet`, one per argued probe exchange (never empty). */
   readonly leads: readonly StoredVerificationLead[]
   readonly boardLeads: readonly BoardLeadPost[]
+  /** What the dedup settled of `leads`, which the briefs are built from; emptied once they are (it holds capsules). */
+  readonly settledChoices: Map<StoredVerificationLead, SettledChoice>
   /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and `leads`; opened after the seal). */
   readonly maxWallMs: number
 }
@@ -388,10 +391,10 @@ function distinctReviewsOf(
   evidence: RunEvidence,
   open: readonly StoredVerificationLead[],
   intakeHeadSha: string,
-): readonly StoredVerificationLead[] {
-  if (open.length < 2) return open
+): Pick<Tier2JudgedPlan, 'leads' | 'settledChoices'> {
+  if (open.length < 2) return { leads: open, settledChoices: new Map() }
   const routes = judgedRoutesOf(session)
-  const { leads, duplicates } = oneReviewPerProbeExchange(
+  const { leads, duplicates, settledChoices } = oneReviewPerProbeExchange(
     {
       witnessesOf: lead => witnessesOf({ snapshotOf: (_, w) => evidence.snapshotOf(w) }, lead),
       observedDenialsOf: observedDenialsReaderOf(session, evidence, routes),
@@ -410,7 +413,7 @@ function distinctReviewsOf(
       'Another review argues the probe exchange of this lead.',
       { leadId: lead.id, reviewedAs: reviewedAs.id, probeExchangeId, ciExitPolicy: 0 },
     )
-  return leads
+  return { leads, settledChoices }
 }
 
 /**
@@ -445,13 +448,13 @@ export function planTier2JudgedPass(
   open: readonly StoredVerificationLead[],
   intake: RepoIntakePin,
 ): Tier2JudgedPlan {
-  const leads =
+  const { leads, settledChoices } =
     intake.kind === 'pinned'
       ? distinctReviewsOf(session, evidence, open, intake.repo.intakeHeadSha)
-      : open
+      : { leads: open, settledChoices: new Map() }
   const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
   const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, leads.length)
-  return { leadSet, leads, evidence, timeline, boardLeads, maxWallMs }
+  return { leadSet, leads, settledChoices, evidence, timeline, boardLeads, maxWallMs }
 }
 
 /** What the run left besides its leads, read at pass time. */
@@ -473,7 +476,7 @@ export async function startTier2JudgedPass(
   wall: ReviewWall,
   binder: Tier2AttorneyBinder,
 ): Promise<void> {
-  const { leads, evidence, timeline, maxWallMs } = plan
+  const { leads, settledChoices, evidence, timeline, maxWallMs } = plan
   const caseCount = leads.length
   const { signal, deadlineMs } = wall
   if (intake.kind !== 'pinned') {
@@ -492,6 +495,8 @@ export async function startTier2JudgedPass(
       spendUsd: spendUsd(),
       ciExitPolicy: 0,
     })
+  } finally {
+    settledChoices.clear() // a pass that bound no reviewer built no brief
   }
 
   /** The pass over the sealed intake (returns at once when no attorney binds: the skip or failure is recorded). */
@@ -599,6 +604,7 @@ export async function startTier2JudgedPass(
       const settling = runTier2JudgedPass({
         repo,
         leads,
+        settledChoices,
         source: sourceFactsOf(session, plan, routes),
         snapshotOf: (_lead, witness) => evidence.snapshotOf(witness),
         authority: evidence.authority,
@@ -621,6 +627,7 @@ export async function startTier2JudgedPass(
     }
     const releaseEvidence = (): void => {
       denialsOf = null
+      settledChoices.clear()
       evidence.release()
     }
     const end = await reviewAll().catch((error: unknown): PassEnd => ({ kind: 'faulted', error }))

@@ -199,6 +199,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       leads: [aggregateLead],
       snapshotOf: (_, w) =>
         w.kind === 'sealed' && w.kisSnapshotId === 'kis-aggregate' ? snapshot : null,
+      settledChoices: new Map(),
       observedDenialsOf: () => UNRELATED_REFUSALS,
       record: l => void recorded.push(l.id),
       attorney: {

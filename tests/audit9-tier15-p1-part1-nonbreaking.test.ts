@@ -191,6 +191,7 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
       } as StoredVerificationLead,
     ],
     snapshotOf: snapshot,
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     record: () => undefined,
     attorney: {
