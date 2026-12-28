@@ -247,7 +247,12 @@ export class SignInCustodyGate {
   ): Promise<T> {
     this.#assertSigningIn()
     const step: HostStep = {
-      ...{ kind: 'submitting', intent, over: new AbortController(), stopped: new AbortController() },
+      ...{
+        kind: 'submitting',
+        intent,
+        over: new AbortController(),
+        stopped: new AbortController(),
+      },
       ...{ latch: { kind: 'open' }, press: 'awaited', wroteSincePress: false },
       ...{ wrote: false, wroteUncommitted: false, spent: false, closing: false },
     }

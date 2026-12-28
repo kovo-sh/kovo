@@ -152,8 +152,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     // a code step may mean is no second cause.
     const stayed =
       error.code === 'INVALID_CREDENTIALS' || (error.code === 'MFA_REQUIRED' && codeTyped)
-    if (blocked !== null && stayed)
-      return new PersonaAuthError('AUTH_FAILED', blocked, observation)
+    if (blocked !== null && stayed) return new PersonaAuthError('AUTH_FAILED', blocked, observation)
     // The page stayed on its form because nothing answered it, so no one refused the credentials.
     if (noAnswer !== null && error.code === 'INVALID_CREDENTIALS')
       return new PersonaAuthError('AUTH_FAILED', unansweredSignInMessage(noAnswer), observation)

@@ -166,7 +166,10 @@ describe('a page that ends its sign-in with a POST to the app, in Chromium', () 
     const failed = await lab.signIn()
     assert.ok(failed instanceof PersonaAuthError, String(failed))
     assert.equal(failed.code, 'AUTH_FAILED')
-    assert.match(failed.message, /^Kovo blocked a request the sign-in page needs, \/login \(its headers/)
+    assert.match(
+      failed.message,
+      /^Kovo blocked a request the sign-in page needs, \/login \(its headers/,
+    )
     assert.match(failed.message, /the identity provider accepted what Kovo typed/i)
     assert.doesNotMatch(failed.message, /MFA|factor|credentials/i)
     const [blocked] = failed.observation?.blockedRequests ?? []
@@ -226,7 +229,9 @@ describe('what the gate remembers of a provider that said yes', () => {
     })
     return ruling
   }
-  const typed = (intent: SignInStepIntent) => ({ body: 'typed' in intent ? { t: intent.typed } : {} })
+  const typed = (intent: SignInStepIntent) => ({
+    body: 'typed' in intent ? { t: intent.typed } : {},
+  })
   const JAR = `client_token=${CLIENT}`
   /** The provider knows the browser before anything is typed, as it does when the page loads. */
   const known = async () => {

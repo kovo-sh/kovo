@@ -703,7 +703,18 @@ export async function browserLoginStrategy(
     if (browser === undefined || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, step, navStatus, pageLoad, unanswered, blocks, typed, codeTyped, responderOf, candidatesIn },
+      ...{
+        error,
+        step,
+        navStatus,
+        pageLoad,
+        unanswered,
+        blocks,
+        typed,
+        codeTyped,
+        responderOf,
+        candidatesIn,
+      },
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })
