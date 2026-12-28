@@ -8,7 +8,7 @@
 // Docker never touches the INPUT chain, so the rules outlast a restart of Docker. What puts them back after a restart of the
 // machine, before Docker starts any container:
 //   Kovo VM, Colima VM   a boot service in the guest ({@link guestWallCommand}: OpenRC on Alpine, systemd on Ubuntu)
-//   WSL distro           the CLI, which is the only thing that starts dockerd there (`windows.mjs`)
+//   WSL distro           the CLI, which is the only thing that starts dockerd there (`windows-engine.mjs`)
 //   rootless Docker      the program RootlessKit runs as dockerd ({@link walledDockerd}), in the network the engine makes
 const CHAIN = 'KOVO-LABS'
 const NFT_TABLE = 'kovo_labs'

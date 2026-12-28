@@ -1,0 +1,159 @@
+// The life of Kovo's WSL distro: finding the disk of an earlier one and registering it again, provisioning, starting, and copying
+// a Windows-side repo into it. `windows.mjs` downloads and imports a new one.
+import { createHash } from 'node:crypto'
+import { basename, dirname, join } from 'node:path'
+import { folderPlace, placeRefusal } from '../folder-place.mjs'
+import { hideDistro } from './windows-desktop.mjs'
+import { dockerdFailedMarker, ensureDistroDockerd, toWslPath, wslRuntime } from './windows-engine.mjs'
+import { ASSETS, blocked, DISTRO, distroDir, distroDisk, kovoDir, RESUME_COMMAND, run, wslFailure, wslText } from './windows-host.mjs'
+
+/**
+ * @typedef {import('./windows-host.mjs').RuntimeCtx} RuntimeCtx
+ * @typedef {import('./windows-host.mjs').Remediation} Remediation
+ * @typedef {import('./windows-host.mjs').Blocked} Blocked
+ * @typedef {import('./windows-host.mjs').InstallResult} InstallResult
+ */
+
+/**
+ * Windows lists its distros in the registry. When Kovo's is not listed but its disk is still there, that disk holds Kovo's
+ * data: register it again as it is. WSL leaves the file alone when that fails, and so does Kovo.
+ * @param {RuntimeCtx} ctx @returns {Promise<InstallResult>}
+ */
+export async function adoptDistro(ctx) {
+  const disk = distroDisk(ctx)
+  ctx.log(`windows: ${disk} is there but not registered: registering it again`)
+  const added = await run(ctx, 'wsl', ['--import-in-place', DISTRO, disk])
+  if (added.code !== 0) {
+    return blocked(`The disk of Kovo's WSL distro is still at ${disk}, but WSL could not use it: ` +
+      `${wslFailure(added).replace(/\.$/, '')}. Setup left it ` +
+      'as it is and made no new one. Run setup again; if it says the same, restart Windows first. To start with a new, empty ' +
+      'sandbox instead, move that file to another folder, then run setup again.')
+  }
+  // A failure from before the distro was lost says nothing about this start.
+  await ctx.fs.rm(dockerdFailedMarker(ctx), { recursive: true, force: true })
+  const started = await startAdopted(ctx)
+  if (started.kind !== 'blocked') return started
+  return { ...started, reason: `Kovo's earlier data is still in ${disk}, but its sandbox did not start from it. ${started.reason}` }
+}
+
+/** @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
+async function startAdopted(ctx) {
+  // provision.sh writes this line last. Running the script again on a distro with data changes none of the data.
+  const provisioned = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'grep', '-q', '^appendWindowsPath', '/etc/wsl.conf'])
+  if (provisioned.code !== 0) return provisionDistro(ctx, { title: 'Retry Kovo setup', command: RESUME_COMMAND })
+  return startDistro(ctx)
+}
+
+/**
+ * The disk of an earlier distro. `unreachable`: a link on the way to it leads nowhere, such as a folder moved to a drive that
+ * is not connected. Only "no such file" without such a link means that there is none.
+ * @param {RuntimeCtx} ctx @returns {Promise<'none' | 'there' | 'unreachable'>}
+ */
+export async function earlierDisk(ctx) {
+  const noFile = path => ctx.fs.access(path).then(() => false, error => error?.code === 'ENOENT')
+  if (!(await noFile(distroDisk(ctx)))) return 'there'
+  for (const path of [kovoDir(ctx), distroDir(ctx), distroDisk(ctx)]) {
+    const link = await ctx.fs.lstat(path).then(stat => stat.isSymbolicLink(), error => {
+      if (error?.code === 'ENOENT') return false
+      throw error
+    })
+    if (link && (await noFile(path))) return 'unreachable'
+  }
+  return 'none'
+}
+
+/** @param {RuntimeCtx} ctx @param {Remediation} fix what to do when it fails @returns {Promise<InstallResult>} */
+export async function provisionDistro(ctx, fix) {
+  const script = await ctx.fs.readFile(join(ASSETS, 'provision.sh'), 'utf8')
+  const prov = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-s'], { input: script })
+  if (prov.code !== 0 || !prov.stdout.includes('KOVO_PROVISIONED')) {
+    return blocked(`Provisioning the kovo distro failed (code ${prov.code}): ${wslText(prov.stderr).trim().slice(-400)}`, [fix])
+  }
+  // Restart the distro so the wsl.conf written by provisioning takes effect.
+  await run(ctx, 'wsl', ['--terminate', DISTRO])
+  return startDistro(ctx)
+}
+
+/** @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
+async function startDistro(ctx) {
+  const engine = await ensureDistroDockerd(ctx)
+  if (engine.kind !== 'up') return engine
+  // WSL has just registered it, whatever an earlier one was.
+  await hideDistro(ctx)
+  ctx.log('windows: kovo distro ready')
+  return wslRuntime()
+}
+
+/**
+ * Make the given files (NUL-separated on stdin, via xargs) executable. A tracked file may be absent from the copy
+ * (deleted, or under node_modules), so only regular files are touched. With `-f` and an empty IFS an unquoted `$f`
+ * stays one word, and the script needs no double quotes to survive the Windows command line.
+ */
+const CHMOD_EXEC = 'set -f; IFS=; for f do if [ -f $f ] && [ ! -L $f ]; then chmod 0755 $f || exit 1; fi; done'
+
+/**
+ * Set the executable bit on every file git records as 100755 in the checkout at `winPath`. A folder that is not a
+ * readable git checkout (or a Windows without git) has no recorded modes to restore.
+ * @param {RuntimeCtx} ctx @param {string} winPath @param {string} distroPath
+ * @returns {Promise<{ kind: 'restored', files: number } | Blocked>}
+ */
+async function restoreExecBits(ctx, winPath, distroPath) {
+  const listed = await run(ctx, 'git', ['-C', winPath, '-c', 'core.fsmonitor=false', 'ls-files', '-s', '-z'])
+  if (listed.code !== 0) {
+    ctx.log(`windows: no git file modes for the repo copy (code ${listed.code}): ${listed.stderr.trim()}`)
+    return { kind: 'restored', files: 0 }
+  }
+  const files = listed.stdout.split('\0').filter(entry => entry.startsWith('100755 '))
+    .map(entry => `${distroPath}/${entry.slice(entry.indexOf('\t') + 1)}`)
+  if (files.length === 0) return { kind: 'restored', files: 0 }
+  const input = files.map(file => `${file}\0`).join('')
+  const set = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'xargs', '-0', 'sh', '-c', CHMOD_EXEC, 'sh'], { input })
+  if (set.code !== 0) return blocked(`Restoring the repo's executable files in the distro failed (code ${set.code}): ${wslFailure(set).slice(-400)}`)
+  ctx.log(`windows: restored the executable bit on ${files.length} file(s)`)
+  return { kind: 'restored', files: files.length }
+}
+
+/**
+ * Copy a Windows-side repo into the distro (reading C: from inside WSL is ~15x slower). Windows' bundled
+ * tar.exe reads the tree natively into one archive that busybox tar inside the distro unpacks. Windows files carry no
+ * executable bit, so the ones git records are set again on the copy.
+ * @param {RuntimeCtx} ctx @param {string} winPath
+ * @returns {Promise<{ kind: 'imported', distroPath: string } | Blocked>}
+ */
+export async function importRepo(ctx, winPath) {
+  // Setup refuses these when the app is chosen; an app an older version recorded, or one named with --repo, ends here.
+  const refusal = placeRefusal(folderPlace({ platform: 'win32', cwd: 'C:\\' }, winPath))
+  if (refusal !== null) return blocked(`${refusal.reason} ${refusal.hint}`, [])
+  if (!/^[A-Za-z]:\\[^"%^&|<>\r\n]*$/.test(winPath)) {
+    return blocked(`Unsupported repo path for import (need an absolute drive path without " % ^ & | < >): ${winPath}`)
+  }
+  const trimmed = winPath.replace(/\\+$/, '')
+  const slug = basename(trimmed.replaceAll('\\', '/')).replace(/[^A-Za-z0-9._-]/g, '_') || 'app'
+  const id = createHash('sha256').update(trimmed.toLowerCase()).digest('hex').slice(0, 8)
+  const distroPath = `/var/lib/kovo/apps/${slug}-${id}`
+  const engine = await ensureDistroDockerd(ctx)
+  if (engine.kind !== 'up') return engine
+  // Each step runs its program directly (`--exec`): the path is an argv entry, never part of a shell script.
+  for (const step of [['rm', '-rf', distroPath], ['mkdir', '-p', distroPath]]) {
+    const prep = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', ...step])
+    if (prep.code !== 0) return blocked(`Could not prepare ${distroPath} in the distro (${step[0]}): ${wslFailure(prep)}`)
+  }
+  // No cmd.exe pipe: cmd re-quotes the path (tar then cannot chdir to `"C:\..."`). Windows' tar.exe writes an archive
+  // under ~/.kovo with Node quoting each argv entry, and busybox tar unpacks it via `--exec` (no Linux shell).
+  const archive = join(kovoDir(ctx), 'run', `repo-import-${id}.tar`)
+  await ctx.fs.mkdir(dirname(archive), { recursive: true })
+  try {
+    const pack = await run(ctx, 'tar.exe', ['-cf', archive, '--exclude=node_modules', '-C', trimmed, '.'])
+    if (pack.code !== 0) return blocked(`Packing the repo failed (code ${pack.code}): ${pack.stderr.trim().slice(-400)}`)
+    const unpack = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'tar', '-xf', toWslPath(archive), '-C', distroPath])
+    if (unpack.code !== 0) {
+      return blocked(`Copying the repo into the distro failed (code ${unpack.code}): ${wslFailure(unpack).slice(-400)}`)
+    }
+  } finally {
+    await ctx.fs.rm(archive, { recursive: true, force: true })
+  }
+  const modes = await restoreExecBits(ctx, trimmed, distroPath)
+  if (modes.kind === 'blocked') return modes
+  ctx.log(`windows: imported repo into ${distroPath}`)
+  return { kind: 'imported', distroPath }
+}
