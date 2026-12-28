@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { folderPlace, placeRefusal } from '../folder-place.mjs'
+import { MERGE_NEXT, mergeContainer, mergeProgram } from '../lab-copy.mjs'
 import { hideDistro } from './windows-desktop.mjs'
 import { dockerdFailedMarker, ensureDistroDockerd, toWslPath, wslRuntime } from './windows-engine.mjs'
 import { ASSETS, blocked, DISTRO, distroDir, distroDisk, kovoDir, RESUME_COMMAND, run, wslFailure, wslText } from './windows-host.mjs'
@@ -116,11 +117,13 @@ async function restoreExecBits(ctx, winPath, distroPath) {
 /**
  * Copy a Windows-side repo into the distro (reading C: from inside WSL is ~15x slower). Windows' bundled
  * tar.exe reads the tree natively into one archive that busybox tar inside the distro unpacks. Windows files carry no
- * executable bit, so the ones git records are set again on the copy.
+ * executable bit, so the ones git records are set again. The archive is unpacked beside the copy the engine reads and then
+ * merged into it (`lab-copy.mjs`): containers may be running on that copy, and what the lab wrote there stays.
  * @param {RuntimeCtx} ctx @param {string} winPath
+ * @param {{ image: string, mode: import('../lab-copy.mjs').CopyMode }} merge `image`: the Kovo server image, already in the distro
  * @returns {Promise<{ kind: 'imported', distroPath: string } | Blocked>}
  */
-export async function importRepo(ctx, winPath) {
+export async function importRepo(ctx, winPath, merge) {
   // Setup refuses these when the app is chosen; an app an older version recorded, or one named with --repo, ends here.
   const refusal = placeRefusal(folderPlace({ platform: 'win32', cwd: 'C:\\' }, winPath))
   if (refusal !== null) return blocked(`${refusal.reason} ${refusal.hint}`, [])
@@ -130,12 +133,15 @@ export async function importRepo(ctx, winPath) {
   const trimmed = winPath.replace(/\\+$/, '')
   const slug = basename(trimmed.replaceAll('\\', '/')).replace(/[^A-Za-z0-9._-]/g, '_') || 'app'
   const id = createHash('sha256').update(trimmed.toLowerCase()).digest('hex').slice(0, 8)
-  const distroPath = `/var/lib/kovo/apps/${slug}-${id}`
+  const apps = '/var/lib/kovo/apps'
+  const distroPath = `${apps}/${slug}-${id}`
+  const next = `${apps}/.${slug}-${id}.next`
+  const inDistro = (argv, opts) => run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', ...argv], opts)
   const engine = await ensureDistroDockerd(ctx)
   if (engine.kind !== 'up') return engine
   // Each step runs its program directly (`--exec`): the path is an argv entry, never part of a shell script.
-  for (const step of [['rm', '-rf', distroPath], ['mkdir', '-p', distroPath]]) {
-    const prep = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', ...step])
+  for (const step of [['rm', '-rf', next], ['mkdir', '-p', next]]) {
+    const prep = await inDistro(step)
     if (prep.code !== 0) return blocked(`Could not prepare ${distroPath} in the distro (${step[0]}): ${wslFailure(prep)}`)
   }
   // No cmd.exe pipe: cmd re-quotes the path (tar then cannot chdir to `"C:\..."`). Windows' tar.exe writes an archive
@@ -145,15 +151,22 @@ export async function importRepo(ctx, winPath) {
   try {
     const pack = await run(ctx, 'tar.exe', ['-cf', archive, '--exclude=node_modules', '-C', trimmed, '.'])
     if (pack.code !== 0) return blocked(`Packing the repo failed (code ${pack.code}): ${pack.stderr.trim().slice(-400)}`)
-    const unpack = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'tar', '-xf', toWslPath(archive), '-C', distroPath])
+    const unpack = await inDistro(['tar', '-xf', toWslPath(archive), '-C', next])
     if (unpack.code !== 0) {
       return blocked(`Copying the repo into the distro failed (code ${unpack.code}): ${wslFailure(unpack).slice(-400)}`)
     }
+    const modes = await restoreExecBits(ctx, trimmed, next)
+    if (modes.kind === 'blocked') return modes
+    const place = { copy: distroPath, state: `${apps}/.${slug}-${id}.state`, mounts: ['-v', `${next}:${MERGE_NEXT}:ro`] }
+    const merged = await inDistro(['docker', 'run', '--rm', ...mergeContainer({ ...place, ...merge })], { input: mergeProgram() })
+    if (merged.code !== 0) {
+      return blocked(`Updating the copy of the app in the distro failed (code ${merged.code}): ${wslFailure(merged).slice(-400)}`)
+    }
   } finally {
     await ctx.fs.rm(archive, { recursive: true, force: true })
+    const cleared = await inDistro(['rm', '-rf', next])
+    if (cleared.code !== 0) ctx.log(`windows: ${next} is left over: ${wslFailure(cleared)}`)
   }
-  const modes = await restoreExecBits(ctx, trimmed, distroPath)
-  if (modes.kind === 'blocked') return modes
   ctx.log(`windows: imported repo into ${distroPath}`)
   return { kind: 'imported', distroPath }
 }

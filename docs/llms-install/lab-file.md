@@ -69,6 +69,9 @@ as a one-shot: exiting 0 means done. A seed that exits non-zero fails the boot, 
 Keep the app's data (such as a database file) in a named volume, not in memory (`tmpfs`): a computer restart would
 empty it.
 
+Files the lab writes into a mounted folder of the app (such as `../data`) stay through every boot and restart, also when
+the app's own files changed: Kovo replaces such a file only when the app itself has a new version of it.
+
 A seed that signs accounts up through the running app has no service waiting on it: make it wait for the app
 (`depends_on: { web: { condition: service_healthy } }`, or retry until the app answers) and mark it with the label
 `sh.kovo.one-shot: 'true'` (`labels: { sh.kovo.one-shot: 'true' }`). `kovo lab boot` then waits for it to exit once

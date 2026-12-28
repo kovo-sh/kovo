@@ -16,7 +16,7 @@ import { harness } from './helpers/cli-setup-harness.ts'
 const SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
 const load = rel => import(pathToFileURL(join(SRC, rel)).href)
 const { labProjectName } = await load('lab-boot.mjs')
-const { labSecretScrub } = await load('lab-logs.mjs')
+const { labSecretScrub } = await load('lab-secret-scrub.mjs')
 
 /** @param {number} second */
 const at = second => `2026-01-31T09:30:${String(second).padStart(2, '0')}.000000000Z`

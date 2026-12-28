@@ -1,27 +1,59 @@
-// A minimal dotenv reader for the lab's own `.kovo/.env` and the app's local env files: `NAME=value` lines, optional
-// `export`, quotes and ` #` comments as compose reads them. No variable expansion, no command execution, one line per
-// value.
+// Reads an env file as compose does (compose-go's `dotenv/parser.go`): `NAME=value` or `NAME: value`, an optional `export`,
+// ` #` comments, and quoted values that may span lines. No variable expansion (`$NAME` stays as written) and no command
+// execution. A line compose would refuse is skipped: compose itself says what is wrong with it.
 
-const ENV_ASSIGNMENT = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/
+/** Everything before the value, on one line. */
+const ASSIGNMENT = /[^\S\n]*(?:export[^\S\n]+)?([\w.[\]-]+)[^\S\n]*[=:][^\S\n]*/y
+/** The escapes compose replaces in a double-quoted value. */
+const ESCAPE = /\\(?:0([0-7]{3})|([abfnrtv$"\\]))/g
+const ESCAPED = Object.freeze({ a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', $: '$', '"': '"', '\\': '\\' })
 
-/** One line's assignment, or null for a comment, a blank or anything else. @param {string} line */
-export function parseDotenvLine(line) {
-  const match = ENV_ASSIGNMENT.exec(line.trim())
-  return match === null ? null : { name: match[1], value: unquote(match[2].trim()) }
-}
-
-/** Every assignment in file order, empty values included. @param {string} text @returns {{ name: string, value: string }[]} */
-export function parseDotenv(text) {
-  return text.split(/\r?\n/).flatMap(line => parseDotenvLine(line) ?? [])
-}
-
-/** A dotenv value as compose reads it: quotes removed, or an unquoted value cut at ` #`. */
-function unquote(raw) {
-  const quote = raw[0]
-  if ((quote === '"' || quote === "'") && raw.length > 1) {
-    const end = raw.indexOf(quote, 1)
-    if (end > 0) return raw.slice(1, end)
+/**
+ * Every assignment in file order, empty values included, with its place in the text (`end`: just after the value).
+ * @param {string} text @returns {{ name: string, value: string, start: number, end: number }[]}
+ */
+export function dotenvEntries(text) {
+  const entries = []
+  let at = 0
+  while (at < text.length) {
+    const newline = text.indexOf('\n', at)
+    const lineEnd = newline === -1 ? text.length : newline
+    ASSIGNMENT.lastIndex = at
+    const match = ASSIGNMENT.exec(text)
+    if (match === null) {
+      at = lineEnd + 1
+      continue
+    }
+    const from = ASSIGNMENT.lastIndex
+    const quoted = readQuoted(text, from)
+    const read = quoted ?? { value: unquoted(text.slice(from, lineEnd)), end: lineEnd }
+    entries.push({ name: match[1], value: read.value, start: at, end: read.end })
+    at = quoted === null ? lineEnd + 1 : read.end
   }
-  const comment = raw.search(/\s#/)
-  return (comment === -1 ? raw : raw.slice(0, comment)).trim()
+  return entries
+}
+
+/** The names and values of {@link dotenvEntries}. @param {string} text @returns {{ name: string, value: string }[]} */
+export const parseDotenv = text => dotenvEntries(text).map(({ name, value }) => ({ name, value }))
+
+/** The quoted value that starts at `from`, or null when there is none or its quote is never closed. */
+function readQuoted(text, from) {
+  const quote = text[from]
+  if (quote !== '"' && quote !== "'") return null
+  for (let i = from + 1; i < text.length; i++) {
+    if (text[i] === '\\') i++
+    else if (text[i] === quote) return { value: unescaped(text.slice(from + 1, i), quote), end: i + 1 }
+  }
+  return null
+}
+
+function unescaped(raw, quote) {
+  if (quote === "'") return raw.replaceAll("\\'", "'")
+  return raw.replace(ESCAPE, (_all, octal, char) => (octal === undefined ? ESCAPED[char] : String.fromCharCode(parseInt(octal, 8))))
+}
+
+/** A value without quotes ends at ` #`. One whose quote is never closed is its first line, as compose names it. */
+function unquoted(raw) {
+  const value = /^["']/.test(raw) ? raw.slice(1) : raw
+  return value.split(' #')[0].trimEnd()
 }

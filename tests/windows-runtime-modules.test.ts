@@ -82,7 +82,11 @@ interface FeaturesModule {
 interface DistroModule {
   adoptDistro(ctx: Ctx): Promise<Outcome>
   earlierDisk(ctx: Ctx): Promise<string>
-  importRepo(ctx: Ctx, winPath: string): Promise<Outcome & { distroPath?: string }>
+  importRepo(
+    ctx: Ctx,
+    winPath: string,
+    merge: { image: string; mode: 'merge' | 'fresh' },
+  ): Promise<Outcome & { distroPath?: string }>
   provisionDistro(ctx: Ctx, fix: Fix): Promise<Outcome>
 }
 
@@ -306,11 +310,12 @@ test('distro: provisioning needs its marker, and an import refuses a path cmd wo
   assert.deepEqual([failed.kind, failed.remediation], ['blocked', [fix]])
   assert.equal(half.calls.length, 1, 'a half-provisioned distro is not started')
 
+  const merge = { image: 'kovo:test', mode: 'merge' } as const
   const refused = context(t)
-  assert.equal((await distro.importRepo(refused.ctx, 'C:\\a&b')).kind, 'blocked')
+  assert.equal((await distro.importRepo(refused.ctx, 'C:\\a&b', merge)).kind, 'blocked')
   assert.equal(refused.calls.length, 0)
   const copied = context(t)
-  const result = await distro.importRepo(copied.ctx, 'C:\\src\\my app\\')
+  const result = await distro.importRepo(copied.ctx, 'C:\\src\\my app\\', merge)
   assert.equal(result.kind, 'imported')
   assert.match(result.distroPath ?? '', /^\/var\/lib\/kovo\/apps\/my_app-[0-9a-f]{8}$/)
   const pack = copied.calls.find(call => call.cmd === 'tar.exe')

@@ -17,6 +17,7 @@ import { labEngine } from './lab-boot.mjs'
 import { runningEmulate } from './lab-emulate.mjs'
 import { lastLine } from './lab-network.mjs'
 import { readLabSecrets } from './lab-repo-config.mjs'
+import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { labVendorDecision } from './lab-vendors.mjs'
 import { connect, personaLab, personaProject, personaRef, pickPersona, textEmit, usage } from './persona-context.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
@@ -160,8 +161,9 @@ async function fakeStripe(engine, lab) {
       .filter(h => typeof h?.secret === 'string' && h.secret !== '')
       .map(h => ({ name: 'webhook secret', value: h.secret })),
     ...readLabSecrets(lab.repo),
-  ].sort((a, b) => b.value.length - a.value.length)
-  const scrub = text => redactText(secrets.reduce((out, s) => out.replaceAll(s.value, `[${s.name}]`), String(text)))
+  ].map(secret => ({ ...secret, from: 'the lab' }))
+  const hide = labSecretScrub(secrets, ({ name }) => `[${name}]`)
+  const scrub = text => redactText(hide(String(text)))
   /** @type {FakeStripe['call']} */
   const call = async (method, path, params = {}) => {
     const form = new URLSearchParams(params).toString()
