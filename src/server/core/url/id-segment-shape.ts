@@ -8,7 +8,6 @@
 
 const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NUMERIC_SEGMENT_RE = /^\d+$/
-const ORDINAL_SEGMENT_RE = /^(?:[a-z]+[-_]?)?\d+$/i
 const LONG_HEX_SEGMENT_RE = /^[0-9a-f]{16,}$/i
 const PREFIXED_ID_SEGMENT_RE = /^[a-z]{2,10}_(?=[a-z]*[A-Z0-9]|[a-z]{16})[a-zA-Z0-9]{8,}$/
 const REDACTED_PLACEHOLDER_SEGMENT_RE = /\[redacted(?::[^\]]*)?\]/i
@@ -24,9 +23,19 @@ export function isNumericSegment(segment: string): boolean {
   return NUMERIC_SEGMENT_RE.test(segment)
 }
 
+const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
+const isAsciiLetter = (ch: string): boolean =>
+  (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+
 /** A counter, bare or behind one run of letters (`7048323`, `inv_42`, `ORD-1042`): it names a row and holds no secret. */
 export function isOrdinalSegment(segment: string): boolean {
-  return ORDINAL_SEGMENT_RE.test(segment)
+  let start = segment.length
+  while (start > 0 && isDigitCode(segment.charCodeAt(start - 1))) start -= 1
+  if (start === segment.length) return false
+  if (start === 0) return true
+  const joined = segment[start - 1] === '-' || segment[start - 1] === '_'
+  const prefix = segment.slice(0, joined ? start - 1 : start)
+  return prefix !== '' && [...prefix].every(isAsciiLetter)
 }
 
 /** Hex run of 16+ characters (covers 24-hex document IDs and 32/40/64-hex digests). */
