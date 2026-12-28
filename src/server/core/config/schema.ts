@@ -208,6 +208,11 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
     summary:
       "Tier 2 Judged attorney model: a saved model profile id (any provider family), unset = the run's tactical pool, `off` = skip.",
   },
+  kovoVersion: {
+    env: 'KOVO_VERSION',
+    kind: 'operational',
+    summary: 'Version label of a packaged Kovo build (the image build arg); "dev" means unknown.',
+  },
 } as const satisfies Record<string, ConfigKeyDescriptor>)
 
 export interface SafetyConfig {
@@ -341,6 +346,12 @@ function parsePositiveNumber(raw: string | undefined): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
+/** A version label, trimmed; `null` when it is blank, not a string, or the Docker build default `dev`. */
+export function parseKovoVersion(raw: unknown): string | null {
+  const version = typeof raw === 'string' ? raw.trim() : ''
+  return version === '' || version.toLowerCase() === 'dev' ? null : version
+}
+
 // kovo-cap: physical: Linux `sockaddr_un.sun_path` is 108 bytes including the trailing NUL.
 const UNIX_SOCKET_PATH_MAX_BYTES = 107
 
@@ -445,6 +456,11 @@ export function buildTier2AttorneyConfig(env: ConfigEnv): Readonly<Tier2Attorney
   if (raw === 'off') return Object.freeze({ kind: 'off' })
   assertTier2AttorneyNotAnthropic('profile id', raw)
   return Object.freeze({ kind: 'profile', profileId: raw })
+}
+
+/** Parse only the build's own version label (`KOVO_VERSION`); `null` when unknown. */
+export function buildKovoVersion(env: ConfigEnv): string | null {
+  return parseKovoVersion(env[KOVO_CONFIG_KEYS.kovoVersion.env])
 }
 
 /** Pure: env snapshot → deeply frozen, typed `KovoConfig`. Never reads `process.env` itself. */

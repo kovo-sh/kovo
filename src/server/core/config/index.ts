@@ -15,6 +15,7 @@ import {
   buildTier2AttorneyConfig,
   buildEngineRunConfig,
   buildKovoConfig,
+  buildKovoVersion,
   buildModelEnvBootstrapConfig,
   buildSafetyConfig,
 } from './schema.ts'
@@ -32,6 +33,7 @@ export {
   buildKovoConfig,
   EnvSecret,
   MODEL_ENV_BOOTSTRAP_KEYS,
+  parseKovoVersion,
   TARGET_LOAD_ENV_KEYS,
 } from './schema.ts'
 export type {
@@ -95,6 +97,11 @@ export function readCanaryRelayConfig(env?: ConfigEnv): Readonly<CanaryRelayConf
 /** Tier 2 Judged attorney model slice from `env`, else the live env (rebuilt per call). */
 export function readTier2AttorneyConfig(env?: ConfigEnv): Readonly<Tier2AttorneyConfig> {
   return buildTier2AttorneyConfig(env ?? runtimeEnv())
+}
+
+/** `KOVO_VERSION` from `env`, else the live env (rebuilt per call); `null` when unset, blank or `dev`. */
+export function readKovoVersion(env?: ConfigEnv): string | null {
+  return buildKovoVersion(env ?? runtimeEnv())
 }
 
 /** A fresh frozen `KovoConfig` built from the live runtime env. */

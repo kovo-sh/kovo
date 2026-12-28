@@ -15,6 +15,8 @@ import {
   type OracleExchange,
 } from '../replay/kernel-input-snapshot.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
+import { spelledRestActionOf, surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
+import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
@@ -40,8 +42,14 @@ import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
-import { rejectingOracleOf } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx, isReadOperationRequest, requestTargetsOf } from './prove-request-targets.ts'
+import { rejectingOracleOf, type RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import {
+  dispatchIdentityOf,
+  isHttp2xx,
+  isReadOperationRequest,
+  protocolOpOf,
+  requestTargetsOf,
+} from './prove-request-targets.ts'
 import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
 import {
@@ -52,6 +60,7 @@ import {
 } from './prove-round-state.ts'
 import { hostMintLedgerOf } from './support/prove-exchange-custody-leaves.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { wireRouteOf } from './prove-wire-diff.ts'
 import { isMultiStepAuthRound } from './projector/builders/auth-state-machine.ts'
 
 /** One closed round: its verdict and the wire facts of a rejection the host settled (`null`: none noted). */
@@ -307,9 +316,45 @@ function withReviewStanding(
   }
 }
 
+/** The operation of a recorded exchange as `kovo-board` names it (`null`: no route is safe to surface). */
+function boardNameOf(e: RecordedProveExchange): string | null {
+  const route = wireRouteOf(e)
+  if (route === null) return null
+  const { method, dispatch } = dispatchIdentityOf(e)
+  // The script's own spelling of the query: a mint there is a handle, never its plaintext.
+  const query = dispatch || spelledRestActionOf(method, e.rawRequestUrl)
+  const path = withOperationSuffix(`${route}${query}`, protocolOpOf(e) ?? '')
+  const at = surfaceOperationOf(method, path, 'concrete')
+  return at === null ? null : `${at.key} @${e.origin}`
+}
+
 /**
- * Close one settled round: apply the laundering check, then note the round's wire facts when the host rejected it. A
- * script defect (`errorClass`) judged nothing and is never noted; a host with no KIS port has nowhere to seal one.
+ * Names the writes the round was answered `2xx` on beside the one operation its verdict judged: the rejection says nothing
+ * about them, and the surface ledger keeps each one open. A fact for the author only, never evidence or a verdict.
+ */
+function withUnjudgedWrites(state: RoundState, result: RoundExecutionResult): RoundExecutionResult {
+  const probe = roundProbeOf(state)
+  const judged = probe === undefined ? null : boardNameOf(probe)
+  if (judged === null) return result
+  const personas = new Map<string, Set<string>>()
+  for (const e of state.exchanges) {
+    if (!isHttp2xx(e.status) || isReadOperationRequest(e)) continue
+    const name = boardNameOf(e)
+    if (name === null || name === judged) continue
+    personas.set(name, (personas.get(name) ?? new Set()).add(e.actorPersona))
+  }
+  if (personas.size === 0) return result
+  const writes = [...personas].map(([name, who]) => `${name} (as ${[...who].join(', ')})`)
+  const line =
+    `served 2xx in this round but not judged: ${writes.join('; ')}. This verdict is only about ${judged}; ` +
+    'to have such a write judged, make it the kovo.probe of its own round.'
+  return { ...result, hint: result.hint ? `${result.hint}\n${line}` : line }
+}
+
+/**
+ * Close one settled round: apply the laundering check, then note the round's wire facts when the host rejected it and name
+ * the served writes it left unjudged. A script defect (`errorClass`) judged nothing and is never noted; a host with no KIS
+ * port has nowhere to seal one.
  */
 export function closeSettledRound(
   core: ProveHostCore,
@@ -319,10 +364,12 @@ export function closeSettledRound(
 ): ClosedRound {
   const result = adjudicatedLaunderingReject(core, state, input, settled)
   if (result.confirmed || result.errorClass !== undefined) return { result, hostGap: null }
-  if (core.kernelSnapshots.kind === 'unavailable') return { result, hostGap: null }
+  if (core.kernelSnapshots.kind === 'unavailable')
+    return { result: withUnjudgedWrites(state, result), hostGap: null }
   try {
     const hostGap = hostGapOf(core, state, input, result)
-    return { result: withReviewStanding(core, state, result, hostGap), hostGap }
+    const told = withReviewStanding(core, state, result, hostGap)
+    return { result: withUnjudgedWrites(state, told), hostGap }
   } catch (err) {
     // Diagnostic custody never decides a round: an unprojectable transcript is counted, and the verdict stands.
     core.onCounter?.(

@@ -129,6 +129,9 @@ host name is refused with a link to the first name in the list, so put the addre
 
 - Chat and file text only for a copy the collect command marked as cleaned, or for a run whose test logins it can read in
   place and take out of the text. Any other run shows names and times only.
+- The commit the viewer was built from, on the runs list. After pulling a newer Kovo, build the pages again and restart the
+  viewer (the devbox does this by itself): a run newer than the viewer may hold records it cannot read, and its page says
+  so.
 - "not recorded" for whatever a run does not say. Runs in an older format, damaged runs and runs that were not copied are
   listed with the reason but cannot be opened.
 - Working files that were not copied, in their place in the list and wherever a step names them.

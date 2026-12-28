@@ -1,4 +1,4 @@
-/** Which Kovo made a run: resolved from Kovo's own checkout or package, once per process, and recorded with the run. */
+/** Which Kovo made a run: resolved from Kovo's own checkout, package or `KOVO_VERSION`, once per process, and recorded with the run. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -10,6 +10,7 @@ import {
   ensureEffectiveConfigRecorded,
   resolveKovoVersion,
 } from '../src/server/orchestration/execution-lanes.ts'
+import { readKovoVersion } from '../src/server/core/config/index.ts'
 import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -48,7 +49,9 @@ function makeCheckout(dir: string): string {
   return git(['rev-parse', 'HEAD']).slice(0, 10)
 }
 
-const versionOf = (appRoot: string) => resolveKovoVersion({ appRoot, git: gitIn(appRoot) })
+/** The version of the Kovo in `appRoot` when the environment holds `env`. */
+const versionOf = (appRoot: string, env: { KOVO_VERSION?: string } = {}) =>
+  resolveKovoVersion({ appRoot, git: gitIn(appRoot), configuredVersion: readKovoVersion(env) })
 
 test('a checkout is named by its commit, and marked when it has uncommitted changes', t => {
   const dir = tempDir(t)
@@ -73,13 +76,62 @@ test('without a checkout the package version is used, and none is made up', t =>
 test('a missing git falls back to the package; a repository around Kovo is not its checkout', t => {
   const dir = tempDir(t)
   makeCheckout(dir)
-  assert.equal(resolveKovoVersion({ appRoot: dir, git: () => null }), '9.9.9')
+  const source = { appRoot: dir, configuredVersion: null }
+  assert.equal(resolveKovoVersion({ ...source, git: () => null }), '9.9.9')
   const noStatus = (args: readonly string[]) => (args[0] === 'status' ? null : gitIn(dir)(args))
-  assert.equal(resolveKovoVersion({ appRoot: dir, git: noStatus }), '9.9.9')
+  assert.equal(resolveKovoVersion({ ...source, git: noStatus }), '9.9.9')
   const installed = join(dir, 'vendor')
   mkdirSync(installed)
   writePackage(installed, { version: '1.2.3' })
   assert.equal(versionOf(installed), '1.2.3')
+})
+
+test('a stale KOVO_VERSION never names a checkout', t => {
+  const dir = tempDir(t)
+  const commit = makeCheckout(dir)
+  const stale = { KOVO_VERSION: '156579f44f' }
+  assert.equal(versionOf(dir, stale), commit)
+  writePackage(dir, {})
+  assert.equal(versionOf(dir, stale), `${commit}-dirty`)
+  const unreadable = { appRoot: dir, git: () => null, configuredVersion: readKovoVersion(stale) }
+  assert.equal(resolveKovoVersion(unreadable), null, 'not even when git cannot read it')
+})
+
+test('without a checkout the package version wins over KOVO_VERSION', t => {
+  const dir = tempDir(t)
+  writePackage(dir, { version: '1.2.3' })
+  assert.equal(versionOf(dir, { KOVO_VERSION: '156579f44f' }), '1.2.3')
+  writePackage(dir, { version: 'dev' })
+  assert.equal(versionOf(dir, { KOVO_VERSION: '156579f44f' }), '156579f44f')
+  assert.equal(versionOf(dir), null)
+})
+
+test('without a checkout or package version KOVO_VERSION is used, unless it is blank or dev', t => {
+  const dir = tempDir(t)
+  const check = () => {
+    for (const version of ['156579f44f', '156579f44f-dirty'])
+      assert.equal(versionOf(dir, { KOVO_VERSION: version }), version)
+    assert.equal(versionOf(dir, { KOVO_VERSION: ' 156579f44f\n' }), '156579f44f')
+    for (const unknown of ['dev', 'DEV', ' Dev ', '', ' '])
+      assert.equal(versionOf(dir, { KOVO_VERSION: unknown }), null, JSON.stringify(unknown))
+    assert.equal(versionOf(dir), null)
+  }
+  check() // no package.json at all
+  writePackage(dir, {})
+  check()
+})
+
+test('a run of a packaged copy records the KOVO_VERSION of its process', t => {
+  const app = tempDir(t)
+  writePackage(app, {})
+  const lanes = new URL('../src/server/orchestration/execution-lanes.ts', import.meta.url).href
+  const code = `import { resolveKovoVersion } from ${JSON.stringify(lanes)}
+console.log(JSON.stringify(resolveKovoVersion()))`
+  const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+    ...{ encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    env: { ...process.env, KOVO_APP_ROOT: app, KOVO_VERSION: '156579f44f-dirty' },
+  })
+  assert.equal(stdout.trim(), '"156579f44f-dirty"')
 })
 
 test('each run records the version, and git is asked only once per process', t => {

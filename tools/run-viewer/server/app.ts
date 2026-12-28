@@ -14,7 +14,8 @@ import { runTimelineResponse } from '../../../src/server/api/routes/run-timeline
 import { TEXT_WITHHELD } from '../../../src/server/observability/step-record.ts'
 import { redact, redactExactValues } from '../../../src/server/redact.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
-import type { RunPage, TextState } from '../shared.ts'
+import type { RunPage, RunsList, TextState } from '../shared.ts'
+import { builtCommit } from './build-stamp.ts'
 import { databaseStamp } from './open-untouched.ts'
 import { COMMIT_HEADER, readRelease } from './release.ts'
 import { listRunFiles, readRunFile } from './run-files.ts'
@@ -154,12 +155,14 @@ export class RunViewer {
   private readonly signIn: SignIn
   private readonly pages: ReturnType<typeof loadPages>
   private readonly workRoot: string
+  private readonly viewerCommit: string | null
 
   constructor({ roots, auth, pagesDir, workRoot }: ViewerOptions) {
     this.index = new RunIndex(roots, workRoot)
     this.signIn = signInFor(auth)
     this.pages = loadPages(pagesDir)
     this.workRoot = workRoot
+    this.viewerCommit = builtCommit(pagesDir)
   }
 
   /** Token sign-in only: anyone who reaches a network address can write the Tailscale header, or any host name. */
@@ -268,7 +271,10 @@ export class RunViewer {
       user = access.user
     }
     if (pathname === '/sign-in' && signIn.kind === 'none') return problem(404, NOT_FOUND)
-    if (pathname === '/api/runs') return Response.json(this.index.list())
+    if (pathname === '/api/runs') {
+      const { viewerCommit } = this
+      return Response.json({ ...this.index.list(), viewerCommit } satisfies RunsList)
+    }
     if (isApi) return this.runAnswer(pathname, searchParams, headers, user)
     const page =
       this.pages.get(pathname) ?? (extname(pathname) ? null : this.pages.get('/index.html'))

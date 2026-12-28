@@ -25,10 +25,6 @@ import {
 } from '../shared.ts'
 import { useJson } from './use-json.ts'
 
-/** The commit this page was built from; undefined outside a release. */
-const VIEWER_COMMIT = globalThis.document?.querySelector<HTMLMetaElement>(
-  'meta[name="kovo-viewer-commit"]',
-)?.content
 const REFRESH_MS = 10_000
 const CELL = 'border-b border-line px-2.5 py-1.5 align-top'
 /** A short value that stays on one line. */
@@ -61,14 +57,9 @@ export function RunsPage({
   const state = useJson<RunsList>('/api/runs', REFRESH_MS)
   return (
     <main className="flex h-screen min-w-0 flex-col overflow-clip bg-panel text-fg">
-      <header className="flex h-11 flex-none items-center justify-between border-b border-line px-[18px]">
-        <h1 className="m-0 text-[13px] font-medium">Runs</h1>
-        {VIEWER_COMMIT && (
-          <span className="text-[12.5px] text-fg-subtle" title={VIEWER_COMMIT}>
-            Viewer {VIEWER_COMMIT.slice(0, 9)}
-          </span>
-        )}
-      </header>
+      <h1 className="m-0 flex h-11 flex-none items-center border-b border-line px-[18px] text-[13px] font-medium">
+        Runs
+      </h1>
       {state.kind === 'loading' ? (
         <p className="m-0 px-[18px] py-4 text-[12.5px] text-fg-subtle">Loading…</p>
       ) : state.kind === 'failed' ? (
@@ -103,6 +94,15 @@ export function DiskReserveNotice({ reserve }: { reserve: DiskReserve }) {
       {gib(reserve.minFreeBytes)} is kept in reserve. No runs were deleted. Checked{' '}
       {fmtFullDateTime(Date.parse(reserve.checkedAt))}.
     </Notice>
+  )
+}
+
+/** Which build of the viewer this is, to tell an old one by. */
+export function ViewerCommit({ commit }: { commit: string | null }) {
+  return (
+    <small className="ml-auto text-[11px] text-fg-subtle">
+      Viewer commit: {commit === null ? NOT_RECORDED : <code className="font-mono">{commit}</code>}
+    </small>
   )
 }
 
@@ -188,7 +188,8 @@ function LoadedRuns({
             Clear filters
           </button>
         )}
-        <span role="status" className="ml-auto text-[12.5px] text-fg-subtle">
+        <ViewerCommit commit={list.viewerCommit} />
+        <span role="status" className="text-[12.5px] text-fg-subtle">
           {isFiltered
             ? `${fmtN(shown.length)} of ${plural(list.runs.length, 'run')}`
             : plural(list.runs.length, 'run')}

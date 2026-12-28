@@ -30,7 +30,7 @@ const DEPLOY = 'tools/run-viewer/deploy'
 const HOST = 'viewer.tailnet.example'
 
 /**
- * A viewer in one file. `MODE`: `ok`; `500` fails to list runs; `bad_run` fails to open one; `down` works on the updater's
+ * A viewer in one file. `MODE`: `ok`; `500` fails to list runs; `bad_run` fails to open one; `other_pages` has pages of another commit; `down` works on the updater's
  * socket but not as the service.
  */
 const server = (mode: string) => `
@@ -45,11 +45,13 @@ const { values } = parseArgs({ options: { roots: string, socket: string, auth: s
 if (MODE === 'down' && values['allowed-hosts'] === '${HOST}') throw new Error('does not come up')
 const { commit } = JSON.parse(readFileSync(import.meta.dirname + '/release.json', 'utf8'))
 const page = readFileSync(import.meta.dirname + '/dist/index.html', 'utf8')
+const built = JSON.parse(readFileSync(import.meta.dirname + '/dist/viewer-build.json', 'utf8')).commit
+const viewerCommit = MODE === 'other_pages' ? 'another commit' : built
 createServer(({ url }, response) => {
   const status = (MODE === '500' && url === '/api/runs') || (MODE === 'bad_run' && url === '/api/runs/r1') ? 500 : 200
   const runs = [{ runId: 'r1', state: { kind: 'open', running: false } }]
   response.writeHead(status, { 'x-kovo-viewer-commit': commit })
-  response.end(url === '/' ? page : JSON.stringify(url === '/api/runs' ? { runs } : { kind: 'open' }))
+  response.end(url === '/' ? page : JSON.stringify(url === '/api/runs' ? { runs, viewerCommit } : { kind: 'open' }))
 }).listen(values.socket, () => console.log('Run viewer: up'))
 process.on('SIGTERM', () => process.exit(0))
 `
@@ -58,7 +60,8 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 if (existsSync('tools/run-viewer/ui/broken.ts')) { console.error('broken.ts: Unexpected token'); process.exit(1) }
 mkdirSync('tools/run-viewer/dist')
 const commit = process.env.KOVO_RUN_VIEWER_COMMIT
-writeFileSync('tools/run-viewer/dist/index.html', '<meta name="kovo-viewer-commit" content="' + commit + '">')
+writeFileSync('tools/run-viewer/dist/index.html', '<title>pages</title>')
+writeFileSync('tools/run-viewer/dist/viewer-build.json', JSON.stringify({ commit }))
 writeFileSync('tools/run-viewer/ui-modules.json', JSON.stringify(['src/components/shared-part.ts']))
 `
 
@@ -186,8 +189,10 @@ async function assertLive(box: Devbox, commit: string) {
     await new Promise(done => setTimeout(done, 20))
   const page = await box.ask('/')
   assert.deepEqual([page.code, page.commit], [200, commit])
-  assert.ok(page.text.includes(`<meta name="kovo-viewer-commit" content="${commit}"`), page.text)
-  assert.equal((await box.ask('/api/runs')).code, 200)
+  assert.match(page.text, /<title>/)
+  const list = await box.ask('/api/runs')
+  assert.equal(list.code, 200)
+  assert.equal(JSON.parse(list.text).viewerCommit, commit, 'the pages are from the same commit')
 }
 
 /** A devbox whose viewer runs the first commit of a small repository. */
@@ -275,6 +280,10 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
       [
         { 'tools/run-viewer/server.mts': server('bad_run') },
         ...(['smoke', /\/api\/runs\/r1 was answered with 500/] as const),
+      ],
+      [
+        { 'tools/run-viewer/server.mts': server('other_pages') },
+        ...(['smoke', /The pages were built from another commit, not/] as const),
       ],
       [
         { 'tools/run-viewer/server.mts': "throw new Error('will not start')" },

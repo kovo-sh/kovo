@@ -11,7 +11,8 @@
 //   get      an image the engine has is used as it is, like `docker build` does: pulling it again could move the user's tag
 //            to a newer image and leave the old one without a name. Only a missing one is pulled (`docker pull <ref>`), and
 //            only that is recorded as Kovo's (`stack-files.mjs` `pulled-images`). One that is there but cannot be used
-//            (another processor type, damaged) fails the boot with what to do; Kovo never replaces it
+//            (another processor type, damaged) fails the boot with what to do; Kovo never replaces it. Only an image Kovo
+//            pulled itself is pulled again, when the engine has it for another platform than the `FROM` needs
 //            `FROM --platform=<os/arch>` is pulled and exported for that platform; one written with a variable is left to
 //            the engine's own choice (`$BUILDPLATFORM` is this engine), never passed on
 //   export   `docker save` into `<kovo home>/lab-images/<project>/`, unpacked into an OCI layout (the engine's images are
@@ -497,7 +498,8 @@ const unusable = (ref, why, asked) =>
 
 /**
  * Export every planned image as an OCI layout for the sealed build, pulling through the engine (its normal network) only
- * the ones it does not have. On failure the partial layouts are removed.
+ * the ones it does not have, or that an earlier pull of Kovo's got for another platform. On failure the partial layouts
+ * are removed.
  * @param {LabEngine} engine @param {{ home: string, project: string, plan: Extract<BaseImagePlan, { kind: 'planned' }> }}
  *   where `home`: the Kovo home (the lab compose working directory)
  * @param {(missing: string[]) => void} onRead called with the images to pull, once Kovo knows what the engine has
@@ -528,49 +530,96 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
   const wanted = plan.refs.flatMap(ref =>
     [...new Set(every.filter(u => u.ref === ref).map(u => u.platform))].map(asked => ({ ref, asked })),
   )
-  /** @type {{ ref: string, asked: string | undefined, image: Exclude<EngineImage, { kind: 'unreadable' }> }[]} */
+  const recorded = new Set(pulledImages(home).map(imageKey))
+  /** @param {string} ref whether Kovo pulled it, in an earlier boot or this one */
+  const isKovos = ref => recorded.has(imageKey(ref))
+  /**
+   * Whether a FROM line without a platform needs Kovo's own image pulled again: it is not for this engine's processor.
+   * @param {string} ref @param {EngineImage} image
+   */
+  const isForOther = async (ref, image) => {
+    if (!isKovos(ref) || image.kind !== 'present' || image.platform === null) return false
+    const own = await enginePlatform(engine)
+    return own !== null && osArch(own) !== osArch(image.platform)
+  }
+  /** @type {{ ref: string, asked: string | undefined, image: Exclude<EngineImage, { kind: 'unreadable' }>, again: boolean }[]} */
   const images = []
   for (const { ref, asked } of wanted) {
     const image = await engineImage(engine, ref)
     if (image.kind === 'unreadable') return fail(unusable(ref, image.reason, asked), image.logTail)
     const platform = image.kind === 'present' ? image.platform : null
-    // What Kovo pulled is what the registry has for this engine, so there is no better one to ask for; a platform the
-    // Dockerfile names is the user's choice, and the export below finds whether the engine has it.
-    if (asked === undefined && platform !== null && !pulledImages(home).includes(ref)) {
+    // A platform the Dockerfile names is the user's choice, and the export below finds whether the engine has it.
+    if (asked === undefined && platform !== null && !isKovos(ref)) {
       const own = await cannotRun(engine, platform)
       if (own !== null) return fail(otherProcessor(ref, platform, own), [])
     }
-    images.push({ ref, asked, image })
+    images.push({ ref, asked, image, again: asked === undefined && (await isForOther(ref, image)) })
   }
-  onRead([...new Set(images.filter(({ image }) => image.kind === 'missing').map(({ ref }) => ref))])
+  onRead([...new Set(images.filter(({ image, again }) => again || image.kind === 'missing').map(({ ref }) => ref))])
+  /** The images this boot pulled: their tag may name another platform's image than the one read above. */
+  const moved = new Set()
+  /** @param {string} ref @param {string | undefined} asked */
+  const pull = async (ref, asked) => {
+    const res = await engine.docker(['pull', ...platformArgs(asked), ref])
+    if (res.code === 0) {
+      recorded.add(imageKey(ref))
+      moved.add(imageKey(ref))
+    }
+    return res
+  }
+  /** @param {string} ref @param {string | undefined} asked @param {import('./lab-network.mjs').RunResult} res */
+  const pullFailed = (ref, asked, res) => {
+    const tail = boundedLogTail(output(res))
+    const what = asked === undefined ? ref : `${ref} for ${asked}`
+    const why = `Kovo could not pull the base image ${what} through the sandbox engine: ${tail.at(-1) ?? `exit ${res.code}`}. `
+    const fix = ref === GATE_IMAGE
+      ? "It is the base of Kovo's own fake vendor container, so the lab file is not wrong: check that this computer can " +
+        `download from Docker Hub, ${RETRY}`
+      : `Check the image name${asked === undefined ? ' and tag' : ', tag and platform'} in the Dockerfile (a private image ` +
+        `needs the engine signed in to its registry), ${RETRY}`
+    return fail(why + fix, tail, ref === GATE_IMAGE ? 'kovo' : 'compose_file')
+  }
   /** @type {{ ref: string, asked: string | undefined, layout: string }[]} */
   const layouts = []
-  for (const [i, { ref, asked, image }] of images.entries()) {
-    const platform = image.kind === 'present' ? image.platform : null
-    const pulled = image.kind === 'missing' ? await engine.docker(['pull', ...platformArgs(asked), ref]) : null
-    if (pulled !== null && pulled.code !== 0) {
-      const tail = boundedLogTail(output(pulled))
-      const what = asked === undefined ? ref : `${ref} for ${asked}`
-      const why = `Kovo could not pull the base image ${what} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. `
-      const fix = ref === GATE_IMAGE
-        ? "It is the base of Kovo's own fake vendor container, so the lab file is not wrong: check that this computer can " +
-          `download from Docker Hub, ${RETRY}`
-        : `Check the image name${asked === undefined ? ' and tag' : ', tag and platform'} in the Dockerfile (a private image ` +
-          `needs the engine signed in to its registry), ${RETRY}`
-      return fail(why + fix, tail, ref === GATE_IMAGE ? 'kovo' : 'compose_file')
+  for (const [i, { ref, asked, image: read, again }] of images.entries()) {
+    const stale = read.kind === 'present' && moved.has(imageKey(ref))
+    const image = stale ? await engineImage(engine, ref) : read
+    if (image.kind === 'unreadable') return fail(unusable(ref, image.reason, asked), image.logTail)
+    let platform = image.kind === 'present' ? image.platform : null
+    const refit = stale ? asked === undefined && (await isForOther(ref, image)) : again
+    let fresh = image.kind === 'missing' || refit
+    if (fresh) {
+      const pulled = await pull(ref, asked)
+      if (pulled.code !== 0) {
+        // Without the registry, an image this engine emulates still builds, unless another FROM line's platform is why it is there.
+        const shared = wanted.some(w => imageKey(w.ref) === imageKey(ref) && w.asked !== undefined)
+        if (!refit || shared || platform === null || (await cannotRun(engine, platform)) !== null) return pullFailed(ref, asked, pulled)
+        fresh = false
+      } else if (refit) {
+        // What the engine has now: the export below may name this platform, never the one that was replaced.
+        const now = await engineImage(engine, ref)
+        platform = now.kind === 'present' ? now.platform : null
+      }
     }
     const archive = join(dir, `${i}.tar`)
     // Docker's containerd image store exports a multi-platform image that is there for another processor type only when
     // that platform is named. A Docker before 28 cannot name one, and has only the image that was pulled.
-    const isAsked = asked !== undefined && (image.kind === 'missing' || (platform !== null && covers(platform, asked)))
-    const saved = await saveImage(
+    const isAsked = asked !== undefined && (fresh || (platform !== null && covers(platform, asked)))
+    let saved = await saveImage(
       engine, archive, ref,
       asked === undefined ? [null, ...(platform === null ? [] : [platform])] : [asked, ...(isAsked ? [null] : [])],
     )
+    // The engine has only another platform of it. The user's own image stays; Kovo's own is pulled for this one.
+    if (saved.code !== 0 && asked !== undefined && platform !== null && !isAsked) {
+      if (!isKovos(ref)) return fail(otherThanAsked(ref, platform, asked), boundedLogTail(output(saved)))
+      const pulled = await pull(ref, asked)
+      if (pulled.code !== 0) return pullFailed(ref, asked, pulled)
+      fresh = true
+      saved = await saveImage(engine, archive, ref, [asked, null])
+    }
     if (saved.code !== 0) {
       const tail = boundedLogTail(output(saved))
-      if (asked !== undefined && platform !== null && !isAsked) return fail(otherThanAsked(ref, platform, asked), tail)
-      if (image.kind === 'present') return fail(unusable(ref, lastLine(saved), asked), tail)
+      if (!fresh) return fail(unusable(ref, lastLine(saved), asked), tail)
       return fail(`Kovo could not export the base image ${ref} for its sealed build: ${tail.at(-1) ?? `exit ${saved.code}`}`, tail)
     }
     const layout = join(dir, String(i))
@@ -579,7 +628,7 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
     rmSync(archive, { force: true })
     if (digest.kind === 'failed') {
       const pulledBad = `Kovo could not read the exported base image ${ref}: ${digest.reason}`
-      return fail(image.kind === 'present' ? unusable(ref, digest.reason, asked) : pulledBad, [])
+      return fail(fresh ? pulledBad : unusable(ref, digest.reason, asked), [])
     }
     layouts.push({ ref, asked, layout: `oci-layout://${LAB_IMAGES_DIR}/${project}/${i}@${digest.digest}` })
   }

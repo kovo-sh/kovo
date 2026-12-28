@@ -62,9 +62,12 @@ async function expect(
 
 async function checkPages(viewer: Viewer, commit: string): Promise<void> {
   const get = (path: string) => expect(viewer, path, { commit, status: 200 })
-  if (!(await get('/')).includes(`<meta name="kovo-viewer-commit" content="${commit}"`))
-    throw new Error('The pages were not built from the commit of the server.')
-  const { runs } = JSON.parse(await get('/api/runs')) as RunsList
+  await get('/')
+  const { runs, viewerCommit } = JSON.parse(await get('/api/runs')) as RunsList
+  if (viewerCommit !== commit)
+    throw new Error(
+      `The pages were built from ${viewerCommit ?? 'no known commit'}, not ${commit}.`,
+    )
   const ids = runs.flatMap(({ runId, state }) => (state.kind === 'open' && runId ? [runId] : []))
   for (const id of ids) {
     const path = `/api/runs/${encodeURIComponent(id)}`

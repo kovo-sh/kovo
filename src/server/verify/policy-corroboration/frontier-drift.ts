@@ -4,22 +4,18 @@
  * the app's own background jobs, so every frontier row that differs across the probe is classified alone (`LinkMove`) and
  * one that may be a grant is never credited to the probe:
  *   - `rewalked`: the write moved the judged row's own FKs (an audit FK), so one read walked where the other did not;
- *   - `appended`: a row born across the probe that joins no actor to the judged frame (an activity row naming its author
- *     or its subject). It may name one side alone: a row naming both is spelled exactly as a share of the row is, so it
- *     stays a `possible_grant` (fail closed), an audit row carrying both keys included;
- *   - `possible_grant`: anything else, a changed or removed row included.
- * Whether a row names a party is the kernel's one judge (`evaluateActorLink`) under the read's signed link catalog; no
- * table or column name is ever read for meaning. A role written as bare text beside the actor's key alone (no FK, no
- * standing row it shares a value with) is not told from an activity row, as in that judge.
+ *   - `possible_grant`: anything else. A row born where the read before the probe also looked was written inside the
+ *     window, and no recorded fact says by whom or what it means: an activity row naming its subject or its author is
+ *     spelled exactly as a public share of that row or a text role of that actor is. No arm clears such a row.
+ * No table or column name is ever read for meaning.
  */
 import { bracketMutationsOf } from '../../runtime/lab/lab-db-mutation-delta.ts'
 import { mayName } from '../../runtime/lab/db-catalog-facts.ts'
-import { evaluateActorLink, rowKeySpellings } from '../../kernel/causal/db-row-actor-link.ts'
+import { rowKeySpellings } from '../../kernel/causal/db-row-actor-link.ts'
 import {
   holds,
   norm,
   type Owner,
-  type PartyIdentities,
   type PartyMatchScope,
 } from '../../kernel/causal/db-row-diff-parties.ts'
 import { quiesced } from '../../kernel/causal/db-row-diff-run-vetoes.ts'
@@ -31,7 +27,6 @@ import {
   type IndexedSnapshot,
 } from '../../kernel/causal/db-row-ownership.ts'
 import { frameStable, frontierRowStable } from '../../kernel/causal/frame-stable.ts'
-import { isValidBaselineObjectId } from '../../kernel/support/value-provenance.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 
 /** Two reads hold the same bracket rows, each in presence, owner custody and every cell. */
@@ -91,110 +86,32 @@ function linkNames(link: IndexedRow, to: IndexedRow, { fact }: IndexedSnapshot):
   })
 }
 
-/** The probe's actor and the judged row's owner before the probe, and how far a row's holder matches either. */
-interface DriftParties {
-  readonly actor: Owner
-  readonly owner: Owner
+/** The probe's actor, and how far a row's holder matches it. */
+interface DriftActor {
+  readonly who: Owner
   readonly scope: PartyMatchScope
 }
 
-/** `null`: the host attests no actor, or no owner of the judged row, so no appended row can be cleared. */
-function driftPartiesOf(
+/** `null`: the host attests no actor, so any row born across the probe may name it. */
+function driftActorOf(
   { claims, facts }: KernelInputSnapshotV1,
   { targetTable, targetPk }: DbRowDiffBracket,
   before: IndexedSnapshot,
-): DriftParties | null {
+): DriftActor | null {
   const probe = facts.find(f => f.exchangeId === claims.probe)
+  if (!probe?.actorPersona || !probe.actorTenant) return null
+  const who = { principal: norm(probe.actorPersona), tenant: norm(probe.actorTenant) }
   const held = before.rows.get(rowKey(targetTable, targetPk))?.row.owner
-  if (!probe?.actorPersona || !probe.actorTenant || held?.kind !== 'owned') return null
-  const actor = { principal: norm(probe.actorPersona), tenant: norm(probe.actorTenant) }
-  const owner = { principal: norm(held.principal), tenant: norm(held.tenant) }
   // Under one tenant every row is of both parties' tenant: only the principal tells them apart.
-  const scope = actor.tenant === owner.tenant ? 'principal_only' : 'principal_or_tenant'
-  return { actor, owner, scope }
+  const oneTenant = held?.kind === 'owned' && norm(held.tenant) === who.tenant
+  return { who, scope: oneTenant ? 'principal_only' : 'principal_or_tenant' }
 }
 
-/** A party by its handles alone; any mailbox may be its own (`null`: fail closed). */
-function handlesOf({ principal, tenant }: Owner, scope: PartyMatchScope): PartyIdentities {
-  const names = scope === 'principal_only' ? [principal] : [principal, tenant]
-  return {
-    ids: names.filter(isValidBaselineObjectId),
-    names: new Set(names),
-    mailboxes: null,
-    ownMailboxes: new Set(),
-  }
-}
-
-/** The probe window: the read right before the probe, the one right after it, and the parties a born row may join. */
+/** The probe window: the read right before the probe, the one right after it, and the probe's actor. */
 interface ProbeWindow {
   readonly before: IndexedSnapshot
   readonly after: IndexedSnapshot
-  readonly parties: DriftParties | null
-}
-
-/** A foreign key `born` declares leads to a row that is not one of `held` (a role or a group the read never showed). */
-function referencesBeyond(
-  born: IndexedRow,
-  held: readonly IndexedRow[],
-  after: IndexedSnapshot,
-): boolean {
-  const spelled = (r: IndexedRow, column: string): string | null => {
-    const v = r.cells.get(column)?.value
-    return v?.kind === 'text' ? v.spelling : null
-  }
-  const table = after.fact.linkCatalog?.tables.find(t => t.table === born.row.table)
-  return (table?.foreignKeys ?? []).some(({ columns, refTable, refColumns }) => {
-    const values = columns.map(c => spelled(born, c))
-    if (values.includes(null)) return false
-    return !held.some(
-      r => r.row.table === refTable && refColumns.every((c, i) => spelled(r, c) === values[i]),
-    )
-  })
-}
-
-/**
- * `born`, a frontier row only the read after the probe holds, may let the actor reach the judged row: it links to the
- * actor, and to the owner, to a row the frontier was walked around, or to a row nobody showed to be the actor's. A row no
- * signed catalog types may name anything (fail closed).
- */
-function mayGrant(born: IndexedRow, { before, after, parties }: ProbeWindow): boolean {
-  const catalog = after.fact.linkCatalog
-  if (parties === null || catalog === undefined || catalog.sqliteFkCheckPassed === false)
-    return true
-  if (!catalog.tables.some(t => t.table === born.row.table)) return true
-  const { actor, owner, scope } = parties
-  const ofActor = ({ row }: IndexedRow): boolean => holds(row, actor, scope)
-  // Rows born together may chain (a new group and its member), so the actor's side walks all of them.
-  const actorSide = [...after.links].filter(([key, r]) => ofActor(r) || !before.links.has(key))
-  const otherSide = [...before.links].filter(([, r]) => !ofActor(r))
-  const linksTo = (
-    who: Owner,
-    other: Owner,
-    links: readonly (readonly [string, IndexedRow])[],
-  ): boolean =>
-    evaluateActorLink(
-      { fact: after.fact, rows: before.rows, links: new Map(links) },
-      [born],
-      {
-        actor: who,
-        owner: other,
-        actorIds: handlesOf(who, scope),
-        ownerIds: handlesOf(other, scope),
-      },
-      scope,
-    ).kind === 'linked'
-  if (!linksTo(actor, owner, actorSide)) return false
-  const walked = walkedRowsOf(before, after)
-  return (
-    walked === null ||
-    [...walked.values()].some(row => linkNames(born, row, after)) ||
-    linksTo(owner, actor, otherSide) ||
-    referencesBeyond(
-      born,
-      [...after.links.values()].filter(r => ofActor(r) && r !== born),
-      after,
-    )
-  )
+  readonly actor: DriftActor | null
 }
 
 /**
@@ -211,20 +128,20 @@ function outOfReach(link: IndexedRow, at: IndexedSnapshot, other: IndexedSnapsho
 }
 
 /**
- * `born` names a row of the actor's the read before the probe held: the host reads every row around the actor's identity
- * in each read, wherever the judged row leads, so `born` was not merely out of reach (a role written beside an audit FK).
+ * `born` may name a row of the actor's the read before the probe held: the host reads every row around the actor's
+ * identity in each read, wherever the judged row leads, so `born` was not merely out of reach (a role written beside an
+ * audit FK).
  */
-const namesStandingActorRow = (born: IndexedRow, { before, after, parties }: ProbeWindow) =>
-  parties !== null &&
+const namesStandingActorRow = (born: IndexedRow, { before, after, actor }: ProbeWindow): boolean =>
+  actor === null ||
   [...before.links.values()].some(
-    r => holds(r.row, parties.actor, parties.scope) && linkNames(born, r, after),
+    r => holds(r.row, actor.who, actor.scope) && linkNames(born, r, after),
   )
 
 /** What moved one frontier row across the probe (module doc). */
 type LinkMove =
   | { readonly kind: 'unmoved' }
   | { readonly kind: 'rewalked' }
-  | { readonly kind: 'appended' }
   | { readonly kind: 'possible_grant' }
 
 function linkMoveOf(key: string, window: ProbeWindow): LinkMove {
@@ -235,9 +152,8 @@ function linkMoveOf(key: string, window: ProbeWindow): LinkMove {
   if (was !== undefined)
     return { kind: outOfReach(was, before, after) ? 'rewalked' : 'possible_grant' }
   if (is === undefined) return { kind: 'unmoved' }
-  if (!namesStandingActorRow(is, window) && outOfReach(is, after, before))
-    return { kind: 'rewalked' }
-  return { kind: mayGrant(is, window) ? 'possible_grant' : 'appended' }
+  const rewalked = !namesStandingActorRow(is, window) && outOfReach(is, after, before)
+  return { kind: rewalked ? 'rewalked' : 'possible_grant' }
 }
 
 function assertNever(value: never): never {
@@ -249,7 +165,6 @@ function isProbeOwnMove(move: LinkMove): boolean {
   switch (move.kind) {
     case 'unmoved':
     case 'rewalked':
-    case 'appended':
       return true
     case 'possible_grant':
       return false
@@ -282,7 +197,7 @@ export function isProbeOwnFrontierDrift(snapshot: KernelInputSnapshotV1): boolea
   })
   if (!ordered || facts.some(f => f.catalogDigest !== s0.fact.catalogDigest)) return false
   if (!unmovedBetween(s0, s1) || !unmovedBetween(s2, s3)) return false
-  const window = { before: s1, after: s2, parties: driftPartiesOf(snapshot, bracket, s1) }
+  const window = { before: s1, after: s2, actor: driftActorOf(snapshot, bracket, s1) }
   const linkKeys = new Set([...s1.links.keys(), ...s2.links.keys()])
   if (![...linkKeys].every(key => isProbeOwnMove(linkMoveOf(key, window)))) return false
   const [before, after] = [s1.fact.capture, s2.fact.capture]

@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import ts from 'typescript-v6'
+import { BUILD_STAMP, checkoutCommit, stampOf } from './server/build-stamp.ts'
 
 /**
  * The timeline pages share a few parts with Kovo's run page, whose modules also import Kovo's server functions. The viewer
@@ -38,17 +39,32 @@ function withoutServerFunctions(): Plugin {
   }
 }
 
+/** Set for a release, whose folder is no git checkout. */
+const releaseCommit = process.env.KOVO_RUN_VIEWER_COMMIT
+
+/** Writes the commit beside the pages. A build outside a git checkout has none, and says so. */
+function buildStamp(): Plugin {
+  return {
+    name: 'run-viewer:build-stamp',
+    generateBundle() {
+      try {
+        const source = stampOf(releaseCommit ?? checkoutCommit(import.meta.dirname))
+        this.emitFile({ type: 'asset', fileName: BUILD_STAMP, source })
+      } catch (error) {
+        this.warn(`The viewer's commit is not recorded: ${String(error)}`)
+      }
+    },
+  }
+}
+
 /**
- * For a release only: names its commit in the page, and lists the modules the pages were built from in `ui-modules.json`
- * beside `dist/`, so that the updater knows which changes concern them.
+ * For a release only: lists the modules the pages were built from in `ui-modules.json` beside `dist/`, so that the updater
+ * knows which changes concern them.
  */
-function releaseStamp(commit: string): Plugin {
+function moduleList(): Plugin {
   const repo = join(import.meta.dirname, '../..')
   return {
-    name: 'run-viewer:release-stamp',
-    transformIndexHtml: () => [
-      { tag: 'meta', attrs: { name: 'kovo-viewer-commit', content: commit }, injectTo: 'head' },
-    ],
+    name: 'run-viewer:module-list',
     generateBundle() {
       const modules = [...this.getModuleIds()]
         .filter(id => id.startsWith(`${repo}/`) && !id.includes('/node_modules/'))
@@ -57,11 +73,16 @@ function releaseStamp(commit: string): Plugin {
     },
   }
 }
-const commit = process.env.KOVO_RUN_VIEWER_COMMIT
 
 export default defineConfig({
   root: import.meta.dirname,
   publicDir: false,
-  plugins: [withoutServerFunctions(), react(), tailwindcss(), commit ? releaseStamp(commit) : null],
+  plugins: [
+    withoutServerFunctions(),
+    react(),
+    tailwindcss(),
+    buildStamp(),
+    releaseCommit ? moduleList() : null,
+  ],
   build: { outDir: 'dist', emptyOutDir: true },
 })

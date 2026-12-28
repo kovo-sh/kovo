@@ -14,6 +14,7 @@ import {
   parseOpen,
   serializeOpen,
 } from './run-timeline/model.ts'
+import { MissingRecords } from './run-timeline/missing-records.tsx'
 import {
   LiveContent,
   Notice,
@@ -23,11 +24,11 @@ import { isKeyboardInTable, SidePanel } from './run-timeline/side-panel.tsx'
 import { StepDetailView } from './run-timeline/step-detail.tsx'
 import { TimelineTable } from './run-timeline/timeline-table.tsx'
 import { useLiveJson, useTicker } from './run-timeline/use-live-json.ts'
-import { plural, runLabel } from '../../../src/components/run/format.ts'
 import { Icon } from '../../../src/components/run/icons.tsx'
 import { runBtn, runIconBtn } from '../../../src/components/run/tw.ts'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import type { RunHeader, RunPage as RunAnswer } from '../shared.ts'
+import { runTitleOf } from './run-title.ts'
 import { FileView, RunFilesView } from './run-files.tsx'
 import { lastSeenFilters } from './runs-page.tsx'
 import { useJson } from './use-json.ts'
@@ -104,6 +105,8 @@ interface RunPageProps {
 export function RunPage(props: RunPageProps) {
   const { run, search, onSearch } = props
   const showsFiles = search.view === 'files'
+  const { title, permissionLevel } = runTitleOf(run)
+  const permission = permissionLevel === null ? null : `Permission level ${permissionLevel}`
   const tab = (label: string, isOpen: boolean, view: 'files' | undefined) =>
     isOpen ? (
       <span aria-current="page" className="flex-none font-medium text-fg">
@@ -125,13 +128,13 @@ export function RunPage(props: RunPageProps) {
     <TimelineFrame
       back={<RunsLink />}
       runId={run.runId}
-      runName={runLabel(run.name)}
+      runName={title}
       trail={
         <>
           {tab('Timeline', !showsFiles, undefined)}
           {tab('Working files', showsFiles, 'files')}
           <span className="ml-auto flex-none text-fg-subtle">
-            {[run.app, run.status].filter(Boolean).join(' · ')}
+            {[run.app, permission, run.status].filter(Boolean).join(' · ')}
           </span>
         </>
       }
@@ -201,14 +204,9 @@ function LoadedTimeline({
   )
   const backToChat = useCallback(() => void onSearch({ step: undefined }), [onSearch])
   const showTurn = useCallback((turn: number) => void onSearch({ turn }), [onSearch])
-  const missing = timeline.lostWrites + timeline.unreadableRecords
   return (
     <>
-      {missing > 0 && (
-        <Notice>
-          {plural(missing, 'timeline record')} could not be saved or read, so rows may be missing.
-        </Notice>
-      )}
+      <MissingRecords {...timeline} />
       <div className="flex min-h-0 min-w-0 flex-1">
         <TimelineTable
           timeline={timeline}

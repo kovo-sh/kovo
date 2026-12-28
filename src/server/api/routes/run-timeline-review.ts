@@ -55,7 +55,7 @@ interface ReviewedLeadOrigin {
 /** What surrounds a reviewer's turns. */
 export interface ReviewOutline
   extends
-    Pick<PostLoopReviewPage, 'opening' | 'verdict' | 'factCheck'>,
+    Pick<PostLoopReviewPage, 'opening' | 'second' | 'verdict' | 'factCheck'>,
     Pick<LeadReviewRow, 'result' | 'advisoryFlaw'> {
   /** Verdicts sent back are in the turns that gave them. False: an older run did not record them. */
   readonly sentBackRecorded: boolean
@@ -111,7 +111,7 @@ export function reviewChat(
   const { events, clean, executing } = context
   const page = buildPostLoopStepPage(events, reviewId, clean, executing)
   if (!page || !('opening' in page)) return null
-  const { row, opening, verdict, factCheck, sentBack } = page
+  const { row, opening, second, verdict, factCheck, sentBack } = page
   const turns = page.turns.map((turn, index) => ({ turn, index })).slice(...range)
   const names = new Set(turns.map(({ turn }) => turn.transcript.file))
   const files = new Map([...names].map(name => [name, readReviewFile(context, name)]))
@@ -123,7 +123,8 @@ export function reviewChat(
     }),
     ...{ opening: [], closing: [] },
     review: {
-      ...{ opening, verdict, factCheck, result: row.result, advisoryFlaw: row.advisoryFlaw },
+      ...{ opening, second, verdict, factCheck },
+      ...{ result: row.result, advisoryFlaw: row.advisoryFlaw },
       sentBackRecorded: Array.isArray(sentBack),
       teamOnly: originOf(context, reviewId, row),
     },
