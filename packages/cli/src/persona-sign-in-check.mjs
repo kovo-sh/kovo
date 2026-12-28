@@ -120,8 +120,9 @@ const SESSION_TEXT = Object.freeze({
 })
 
 /** A check that never opened a page. @param {string} outcome @returns {SignInCheck} */
-const unopenedCheck = outcome =>
-  ({ outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, session: null, signIn: null, stillGoodAt: null })
+const unopenedCheck = outcome => ({
+  outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, session: null, signIn: null, stillGoodAt: null,
+})
 
 /**
  * The verdict of a persona whose sign-in email or username another persona already has: Kovo asks for no sign-in, which

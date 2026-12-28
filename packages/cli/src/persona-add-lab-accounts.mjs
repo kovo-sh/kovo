@@ -83,7 +83,9 @@ function differs({ tenant, privilege, role }, persona) {
 export async function addLabAccounts(ctx, flags, conn, { project, detail, origins, reader }, emit) {
   const home = resolveHome(ctx, flags.dir)
   const lab = await personaLab(ctx, home, project)
-  if (lab === null) throw usage('--all-lab-accounts reads .kovo/lab.json of a lab Kovo booted: run it in that lab\'s repo.', 'kovo lab boot --json')
+  if (lab === null) {
+    throw usage('--all-lab-accounts reads .kovo/lab.json of a lab Kovo booted: run it in that lab\'s repo.', 'kovo lab boot --json')
+  }
   const accounts = readLabAccounts(lab.repo)
   if (accounts.length === 0) {
     throw usage('.kovo/lab.json lists no accounts: --all-lab-accounts adds those of `signIn.accounts`, `signIn.mail` and '
@@ -112,7 +114,8 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
     const secret = password ?? mailPassword(email)
     try {
       await rpcCall(ctx, conn, 'registerPersona', {
-        ...newPersona(project, { ...labels, handle }, origins), authKind: 'login', secret, loginConfig: loginConfigOf(flags, { email }, via),
+        ...newPersona(project, { ...labels, handle }, origins), authKind: 'login', secret,
+        loginConfig: loginConfigOf(flags, { email }, via),
       })
       used.add(handle)
       rows.push({ email, handle, result: 'added', tenantRef: labels.tenant, privilege: labels.privilege })
@@ -127,7 +130,9 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
   const again = 'run this command again'
   return emit(failed.length === 0 ? 'ok' : 'error', summary(rows, project.projectId, changed, reader),
     { projectId: project.projectId, accounts: rows, coverage }, [
-      ...(failed.length === 0 ? [] : [{ text: `Fix what stopped ${failed.map(r => r.email).join(', ')}, then ${again}: it adds only what is missing`, command: null }]),
+      ...(failed.length === 0 ? [] : [{
+        text: `Fix what stopped ${failed.map(r => r.email).join(', ')}, then ${again}: it adds only what is missing`, command: null,
+      }]),
       ...removeEach(changed, project.projectId, `To take the lab file's tenant or role, remove the account, then ${again}`),
       ...coverageFixes(coverage, project.projectId, ctx),
     ])
@@ -147,10 +152,12 @@ function summary(rows, projectId, changed, reader) {
   const failed = rows.flatMap(r => (r.result === 'failed' ? [r] : []))
   const unlabelled = rows.flatMap(r => (r.result === 'added' && r.tenantRef === null && r.privilege === null ? [r.handle] : []))
   return [
-    `Added ${added.length} of the ${rows.length} accounts in .kovo/lab.json to project ${projectId}${added.length === 0 ? '' : `: ${added.join(', ')}`}.`,
+    `Added ${added.length} of the ${rows.length} accounts in .kovo/lab.json to project ${projectId}`
+      + `${added.length === 0 ? '' : `: ${added.join(', ')}`}.`,
     there.length === 0 ? '' : `Already there, not changed: ${there.join(', ')}.`,
     changed.length === 0 ? '' : `The lab file now gives another tenant or role to ${changed.join(', ')}.`,
-    unlabelled.length === 0 ? '' : `The lab file gives no tenant or privilege for ${unlabelled.join(', ')}: they go in the account's \`persona\` there.`,
+    unlabelled.length === 0 ? '' : `The lab file gives no tenant or privilege for ${unlabelled.join(', ')}: `
+      + "they go in the account's `persona` there.",
     failed.length === 0 ? '' : `Not added: ${reader === 'terminal'
       ? failed.map(r => `${r.email} (${r.reason})`).join('; ')
       : `${failed.map(r => r.email).join(', ')} (data.accounts has each reason)`}.`,

@@ -101,7 +101,10 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const origins = personaOrigins(detail, (flags.origin ?? []).map(o => normalizeOrigin(o)), app)
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
     checkLoginUrlOrigin(ctx, flags['login-url'], origins)
-    if (kind === 'lab_accounts') return addLabAccounts(ctx, flags, conn, { project, detail, origins, reader: agentEmit === null ? 'terminal' : 'envelope' }, emit)
+    if (kind === 'lab_accounts') {
+      const reader = agentEmit === null ? 'terminal' : 'envelope'
+      return addLabAccounts(ctx, flags, conn, { project, detail, origins, reader }, emit)
+    }
     const clerk = await labClerk(ctx, resolveHome(ctx, flags.dir), project)
     if (flags['create-in-clerk'] && clerk.kind === 'none') {
       throw usage('--create-in-clerk needs a lab that runs Clerk in test mode (`kovo lab vendor clerk --use test`, then '

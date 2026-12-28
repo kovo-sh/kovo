@@ -169,8 +169,9 @@ function checkAllLabAccountsFlags(flags) {
   const example = 'kovo persona add --all-lab-accounts'
   const other = ONE_ACCOUNT_FLAGS.find(name => flags[name] !== undefined && flags[name] !== false)
   if (other !== undefined) {
-    throw usage(`--${other} is about one account, and --all-lab-accounts adds every account .kovo/lab.json lists. It takes only --login-url, `
-      + '--verify-path and --origin, for all of them; handle, tenant, privilege and role go in the `persona` of each account in that file.', example)
+    throw usage(`--${other} is about one account, and --all-lab-accounts adds every account .kovo/lab.json lists. It takes only `
+      + '--login-url, --verify-path and --origin, for all of them; handle, tenant, privilege and role go in the `persona` of each '
+      + 'account in that file.', example)
   }
   checkVerifyPath(flags['verify-path'], example)
   checkLoginUrl(flags['login-url'], example)
