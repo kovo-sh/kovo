@@ -24,8 +24,7 @@ export function isNumericSegment(segment: string): boolean {
 }
 
 const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
-const isAsciiLetter = (ch: string): boolean =>
-  (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
 
 /** A counter, bare or behind one run of letters (`7048323`, `inv_42`, `ORD-1042`): it names a row and holds no secret. */
 export function isOrdinalSegment(segment: string): boolean {
