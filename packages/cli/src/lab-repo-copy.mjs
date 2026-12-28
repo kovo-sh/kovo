@@ -3,7 +3,7 @@
 // packed as a tar stream that
 // `docker cp -a -` extracts into the server's data volume, owned by the server user. Zero dependencies: a minimal
 // POSIX ustar writer with PAX records for long or non-ASCII paths.
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs'
 import { join, posix } from 'node:path'
 
 /**
@@ -24,6 +24,9 @@ const FOLDER_SKIP_DIRS = Object.freeze(['.git', 'node_modules'])
 const BLOCK = 512
 /** ustar's 11-digit octal size field. */
 const MAX_TAR_ENTRY_BYTES = 8 ** 11 - 1
+
+/** One read of the code copy: WSL's own message size for a Windows drive (drvfs.cpp, `msize=262144`). */
+const READ_PIECE_BYTES = 256 * 1024
 
 /** The exit code of a program that could not be started, from the CLI's runner and from a shell alike. */
 const NOT_FOUND = 127
@@ -135,7 +138,7 @@ export function repoTar(repo, files, { prefix, uid, gid }) {
     const st = lstatSync(path)
     if (st.size > MAX_TAR_ENTRY_BYTES)
       throw new Error(`${file} is too large to copy (${st.size} bytes).`)
-    const data = readFileSync(path)
+    const data = readInPieces(path, file, st.size)
     const mode = st.mode & 0o111 ? 0o755 : 0o644
     chunks.push(
       ...entry(`${prefix}/${file}`, {
@@ -152,6 +155,31 @@ export function repoTar(repo, files, { prefix, uid, gid }) {
   }
   chunks.push(Buffer.alloc(BLOCK * 2))
   return Buffer.concat(chunks)
+}
+
+/**
+ * A file's bytes. One read of a large file can fail with ENOMEM on a Windows drive inside WSL, so it is read in pieces.
+ * @param {string} path @param {string} name how the user knows the file @param {number} size @returns {Buffer}
+ */
+function readInPieces(path, name, size) {
+  try {
+    const data = Buffer.alloc(size)
+    const fd = openSync(path, 'r')
+    try {
+      let at = 0
+      while (at < size) {
+        const got = readSync(fd, data, at, Math.min(READ_PIECE_BYTES, size - at), at)
+        // The file got shorter since its size was read.
+        if (got === 0) break
+        at += got
+      }
+      return data.subarray(0, at)
+    } finally {
+      closeSync(fd)
+    }
+  } catch (error) {
+    throw new Error(`Kovo could not read ${name} to copy the app: ${error?.message ?? error}`, { cause: error })
+  }
 }
 
 const pad = size => Buffer.alloc((BLOCK - (size % BLOCK)) % BLOCK)

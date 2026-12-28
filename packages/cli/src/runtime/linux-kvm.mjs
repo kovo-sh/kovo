@@ -4,6 +4,7 @@ import { userInfo } from 'node:os'
 import { idNamespace } from './linux-container.mjs'
 import { distroIds, linuxPaths, readOrNull, rootRunner, run, shQuote } from './linux-host.mjs'
 import { startedSinceChange } from './linux-restart.mjs'
+import { insideWsl2 } from './wsl-guest.mjs'
 
 /**
  * @typedef {Pick<import('./linux.mjs').RuntimeCtx, 'exec' | 'env'> & { fs: {
@@ -22,6 +23,7 @@ const KVM_MODULES = Object.freeze({ vmx: 'kvm_intel', svm: 'kvm_amd' })
 /** SUSE's docs: minimal images ship `kernel-default-base`, and `kernel-default` has the full set of modules. */
 const SUSE_IDS = Object.freeze(['opensuse', 'suse', 'sles'])
 const SUSE_FULL_KERNEL = 'kernel-default'
+const DOCKER_INSTEAD = 'There is nothing to do: Kovo uses Docker instead.'
 const USE_VM = 'then run `kovo setup --runtime vm --json`'
 
 /**
@@ -109,16 +111,18 @@ export async function probeKvm(ctx) {
   // Neither a group nor a kernel module can be added from in there.
   const ids = await idNamespace(ctx)
   if (ids.kind === 'some_ids') return { kind: 'no_kvm', reason: `Kovo runs inside ${ids.where} that cannot use /dev/kvm.` }
+  const wsl = await insideWsl2(ctx)
   switch (access.kind) {
     case 'absent':
-      return { kind: 'no_kvm', reason: await absentReason(ctx) }
+      return { kind: 'no_kvm', reason: await (wsl ? absentInWsl(ctx) : absentReason(ctx)) }
     case 'denied': {
       const user = userInfo().username
       return {
         kind: 'no_kvm',
         reason:
-          `Your user (${user}) cannot open /dev/kvm. To use the Kovo VM, ${await kvmGroupSteps(ctx, user)}; ` +
-          `logging into this machine's desktop session as ${user} also grants access.`,
+          `Your user (${user}) cannot open /dev/kvm. To use the Kovo VM, ${await kvmGroupSteps(ctx, user)}` +
+          // WSL has no desktop login.
+          (wsl ? '.' : `; logging into this machine's desktop session as ${user} also grants access.`),
       }
     }
     case 'error':
@@ -128,14 +132,33 @@ export async function probeKvm(ctx) {
   }
 }
 
+/** The KVM module for this processor; null when it does not offer virtualization here. @param {KvmCtx} ctx */
+async function kvmModuleName(ctx) {
+  const flag = /^flags\s*:.*\b(vmx|svm)\b/m.exec((await readOrNull(ctx, '/proc/cpuinfo')) ?? '')?.[1]
+  return flag === undefined ? null : KVM_MODULES[/** @type {'vmx' | 'svm'} */ (flag)]
+}
+
+const loadModule = async (ctx, name) => `have an admin run \`${(await rootRunner(ctx)).command(`modprobe ${name}`)}\`, ${USE_VM}`
+
+/**
+ * {@link absentReason} inside WSL 2. That is a VM itself, so virtualization is on in the firmware whenever this runs, and
+ * Microsoft builds the kernel. @param {KvmCtx} ctx
+ */
+async function absentInWsl(ctx) {
+  const name = await kvmModuleName(ctx)
+  if (name === null) return `Windows does not offer nested virtualization to this Linux (WSL 2), so it has no /dev/kvm. ${DOCKER_INSTEAD}`
+  const module = await kvmModule(ctx, name, (await run(ctx, 'uname', ['-r'])).stdout.trim())
+  const optional = module.kind === 'not_loaded' ? ` Optional, to use the Kovo VM: ${await loadModule(ctx, name)}.` : ''
+  return `This Linux (WSL 2) has no /dev/kvm, because its kernel does not run KVM. ${DOCKER_INSTEAD}${optional}`
+}
+
 /** Why there is no /dev/kvm: the firmware only when the processor does not offer virtualization. @param {KvmCtx} ctx */
 async function absentReason(ctx) {
-  const flag = /^flags\s*:.*\b(vmx|svm)\b/m.exec((await readOrNull(ctx, '/proc/cpuinfo')) ?? '')?.[1]
-  if (flag === undefined) {
+  const name = await kvmModuleName(ctx)
+  if (name === null) {
     return 'This machine has no /dev/kvm: hardware virtualization is off in the firmware (BIOS/UEFI) settings or ' +
       'not offered to this machine.'
   }
-  const name = KVM_MODULES[/** @type {'vmx' | 'svm'} */ (flag)]
   const release = (await run(ctx, 'uname', ['-r'])).stdout.trim()
   const module = await kvmModule(ctx, name, release)
   const lead = 'This machine has no /dev/kvm. Its processor supports virtualization, but'
@@ -144,9 +167,8 @@ async function absentReason(ctx) {
       return `${lead} the device is missing although the running kernel has KVM: this system hides it (containers do), or ` +
         'hardware virtualization is off in the firmware (BIOS/UEFI) settings.'
     case 'not_loaded': {
-      const command = (await rootRunner(ctx)).command(`modprobe ${name}`)
-      return `${lead} the running kernel's KVM module (${name}) is not loaded. Optional, to use the Kovo VM: have an admin run ` +
-        `\`${command}\`, ${USE_VM}. If the module refuses to load, hardware virtualization is off in the firmware ` +
+      return `${lead} the running kernel's KVM module (${name}) is not loaded. Optional, to use the Kovo VM: ` +
+        `${await loadModule(ctx, name)}. If the module refuses to load, hardware virtualization is off in the firmware ` +
         '(BIOS/UEFI) settings.'
     }
     case 'not_installed': {

@@ -16,7 +16,7 @@ import {
 import { startImagePrefetch } from './image-prefetch.mjs'
 import { testModelProfile } from './model-credit.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
-import { runtimeCommandContext } from './runtime/index.mjs'
+import { allowWslUp, appDriveNote, runtimeCommandContext, wslNews } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { scanWorkerReady, scanWorkerRemembered } from './scan-worker.mjs'
@@ -128,6 +128,9 @@ export const setupDeps = {
   stopSignInListener,
   recordListenerFailure,
   promptKey: () => promptOpenRouterKey({ input: process.stdin, output: process.stderr }),
+  allowWslUp,
+  wslNews,
+  appDriveNote,
   scanWorkerReady,
   scanWorkerRemembered,
   pickApp,

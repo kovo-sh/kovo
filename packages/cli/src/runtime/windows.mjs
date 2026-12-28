@@ -126,7 +126,7 @@ const desktopComposeArgv = args => desktopDockerArgv(['compose', ...args])
 /** wsl.exe prints UTF-16LE; decoded as UTF-8 that leaves NULs between characters. */
 const wslText = s => String(s).replaceAll('\0', '').replace(/^\uFEFF/, '')
 /** Why a `wsl` call failed: its stderr, else its stdout, else its exit code (never an empty reason). */
-const wslFailure = r => wslText(r.stderr).trim() || wslText(r.stdout).trim() || `wsl exited with code ${r.code}`
+export const wslFailure = r => wslText(r.stderr).trim() || wslText(r.stdout).trim() || `wsl exited with code ${r.code}`
 
 async function run(ctx, cmd, args, opts) {
   try {
@@ -604,9 +604,12 @@ export async function importRepo(ctx, winPath) {
   return { kind: 'imported', distroPath }
 }
 
+/** The variable that hands {@link openDashboard}'s link to PowerShell. */
+export const OPEN_URL_ENV = 'KOVO_OPEN_URL'
+
 /** Open the dashboard in the default browser. The URL may carry a sign-in token, so it goes via env, not argv. */
 export async function openDashboard(ctx, url) {
-  const r = await run(ctx, 'powershell', [...PS, '-Command', 'Start-Process $env:KOVO_OPEN_URL'], { env: { KOVO_OPEN_URL: url } })
+  const r = await run(ctx, 'powershell', [...PS, '-Command', `Start-Process $env:${OPEN_URL_ENV}`], { env: { [OPEN_URL_ENV]: url } })
   return r.code === 0 ? { kind: 'opened' } : { kind: 'fallback', message: `Open this URL in your browser: ${url}` }
 }
 

@@ -8,7 +8,7 @@ import { sessionPath } from './rpc.mjs'
 import { linuxPaths, SERVICE_NAME } from './runtime/linux.mjs'
 import { isKovoEngine } from './runtime/linux-host.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
-import { linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
+import { endWslKeeper, linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 import { dropRuntimeReady, installRuntimeJob, stepJobStatus } from './setup-jobs.mjs'
 import { completed, failed, remediation, runtimeOutcome, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
@@ -216,10 +216,12 @@ async function stopSandbox(ctx, home, engine) {
   if (engine === 'vm') {
     const stopped = await stopLinuxVm(ctx)
     if (stopped.kind === 'failed') throw new CliError(`Kovo could not stop its VM: ${stopped.reason}`)
+    await endWslKeeper(ctx)
     return
   }
   if (existsSync(stackPaths(home).compose)) await cmdDown({ ...ctx, err: () => {} }, { dir: home, json: true })
   await stopNativeDaemon(ctx)
+  await endWslKeeper(ctx)
 }
 
 /** systemd stops dockerd (and its containers) within its own stop timeout; this bounds a hung user manager. */

@@ -18,6 +18,7 @@ import {
   engineCgroups, engineLimits, kvmGroupRoute, limitDelegation, sessionRuns, USER_BUS_HINT, userBus,
 } from './linux-session.mjs'
 import { DOCKER_GROUP_POWER, installedDockerGap, joinDockerGroup } from './linux-system-docker.mjs'
+import { insideWsl2 } from './wsl-guest.mjs'
 
 /**
  * @typedef {import('./linux.mjs').RootFollowUp} RootFollowUp
@@ -298,6 +299,23 @@ async function systemdBlocked(ctx, user) {
   if (kvm.kind === 'kvm') {
     const remediation = [{ title: 'Use the Kovo VM, which works on this computer', command: 'kovo setup --runtime vm --json' }]
     return { kind: 'blocked', reason: why, remediation, reasons: [], steps: [], because: 'no_systemd' }
+  }
+  if (await insideWsl2(ctx)) {
+    return {
+      kind: 'blocked',
+      reason: `${why} WSL can run this Linux with systemd.`,
+      remediation: [
+        {
+          title: 'Have an administrator of this Linux put `systemd=true` under `[boot]` in /etc/wsl.conf, then run `wsl --shutdown` ' +
+            'in Windows (it stops every WSL distro) and open this Linux again',
+          command: null,
+        },
+        { title: 'Then continue setup', command: RESUME_COMMAND },
+      ],
+      reasons: [],
+      steps: [],
+      because: 'no_systemd',
+    }
   }
   return {
     kind: 'blocked',

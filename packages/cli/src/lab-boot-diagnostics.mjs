@@ -11,6 +11,7 @@
 //   - the connection to an image registry broke (reset, timeout, a 5xx answer): a network fault to retry, not the lab file
 import { totalmem } from 'node:os'
 import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { insideWsl2Now } from './runtime/wsl-guest.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
 
 /**
@@ -167,7 +168,9 @@ export function diagnoseRegistryFault(what, text) {
 
 /**
  * The sandbox Kovo drives on this host, as far as memory advice goes: on Linux the engine setup selected.
- * @typedef {{ kind: 'linux', engine: 'vm' | 'native' } | { kind: 'darwin' } | { kind: 'win32' } | { kind: 'other', platform: string }} SandboxKind
+ * `wsl2`: Kovo itself runs inside a WSL 2 distro, whose memory limit bounds either engine.
+ * @typedef {{ kind: 'linux', engine: 'vm' | 'native' } | { kind: 'wsl2' } | { kind: 'darwin' } | { kind: 'win32' }
+ *   | { kind: 'other', platform: string }} SandboxKind
  * @typedef {{ sandbox: SandboxKind, hostMemoryBytes: number }} SandboxHost
  * @typedef {{ kind: 'none' } | { kind: 'out_of_memory', fixBy: 'sandbox_memory', hint: string }} MemoryDiagnosis
  * @typedef {{ kind: 'known', bytes: number } | { kind: 'unknown', reason: string }} SandboxMemory
@@ -179,7 +182,9 @@ export function sandboxHost(kovoHome) {
   /** @type {SandboxKind} */
   const sandbox =
     platform === 'linux'
-      ? { kind: 'linux', engine: selectedLinuxEngine(kovoHome) }
+      ? insideWsl2Now()
+        ? { kind: 'wsl2' }
+        : { kind: 'linux', engine: selectedLinuxEngine(kovoHome) }
       : platform === 'darwin' || platform === 'win32'
         ? { kind: platform }
         : { kind: 'other', platform }
@@ -316,6 +321,9 @@ async function sandboxMemory(engine) {
 
 const gib = bytes => `${(bytes / 1024 ** 3).toFixed(1)} GiB`
 
+const RAISE_WSL_LIMIT =
+  'set `memory=` under `[wsl2]` in `%UserProfile%\\.wslconfig`, run `wsl --shutdown` in Windows (it stops every WSL distro)'
+
 /** How (and whether) the user can give the sandbox more memory. @param {SandboxKind} sandbox */
 function biggerSandbox(sandbox) {
   switch (sandbox.kind) {
@@ -330,9 +338,11 @@ function biggerSandbox(sandbox) {
       return "Kovo has no setting for it: Kovo's own Colima VM is created with a fixed 4 GiB, and a Docker engine Kovo " +
         "reuses (such as Docker Desktop) sets its memory in that engine's own settings, which only the user can change."
     case 'win32':
-      return 'Kovo has no setting for it, but the sandbox runs on WSL2, whose memory limit the user can raise: set ' +
-        '`memory=` under `[wsl2]` in `%UserProfile%\\.wslconfig`, run `wsl --shutdown` (it stops every WSL distro), ' +
+      return `Kovo has no setting for it, but the sandbox runs on WSL2, whose memory limit the user can raise: ${RAISE_WSL_LIMIT}, ` +
         'then run `kovo lab boot --json` again.'
+    case 'wsl2':
+      return "this Linux runs in WSL 2, and the memory shown above is WSL's own limit (half of the computer's memory unless it is " +
+        `set), which the user can raise: ${RAISE_WSL_LIMIT}, then run \`kovo setup --json\` here again.`
     case 'other':
       return `Kovo has no supported way to change it on ${sandbox.platform}.`
     default:

@@ -1,7 +1,9 @@
 // Host ports used by `kovo setup`: terminal prompts, the default browser (the OpenRouter sign-in) and the Windows boot id.
+import * as fsp from 'node:fs/promises'
 import { createInterface } from 'node:readline/promises'
 import { runWindowsPowerShell, runtimeCommandContext } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
+import { insideWsl2, windowsProgram } from './runtime/wsl-guest.mjs'
 import { CliError } from './util.mjs'
 
 export async function ask(question) {
@@ -29,17 +31,35 @@ const WINDOWS_OPENER_SETTLE_MS = 30_000
  */
 export async function openBrowser(ctx, url) {
   if (ctx.platform === 'win32') {
-    const host = runtimeCommandContext(ctx)
-    const exec = (command, args, options) => host.exec(command, args, { ...options, handOffMs: WINDOWS_OPENER_SETTLE_MS })
-    const result = await windows.openDashboard({ ...host, exec }, url)
-    if (result.kind === 'opened') return
+    if (await openOnWindows(ctx, url, 'powershell', {})) return
     throw new Error('Windows could not open the default browser.')
   }
+  if (ctx.platform === 'linux' && (await insideWsl2({ fs: fsp })) && (await openFromWsl(ctx, url))) return
   const result = await ctx.runner(ctx.platform === 'darwin' ? 'open' : 'xdg-open', [url], {
     env: ctx.env,
     handOffMs: OPENER_SETTLE_MS,
   })
   if (result.code !== 0) throw new Error('Could not open the default browser.')
+}
+
+/** @param {string} powershell the program to run @param {Record<string, string>} more environment for it */
+async function openOnWindows(ctx, url, powershell, more) {
+  const host = runtimeCommandContext(ctx)
+  const exec = (_command, args, options) =>
+    host.exec(powershell, args, { ...options, env: { ...options.env, ...more }, handOffMs: WINDOWS_OPENER_SETTLE_MS })
+  return (await windows.openDashboard({ ...host, exec }, url)).kind === 'opened'
+}
+
+/**
+ * The Windows browser from inside a WSL 2 distro, which seldom has one of its own. False when Windows interop is off. The link
+ * stays out of every command line: `WSLENV` hands the variable that holds it to Windows as it is (`/w`: in that direction only).
+ */
+async function openFromWsl(ctx, url) {
+  const host = /** @type {any} */ ({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp })
+  const powershell = await windowsProgram(host, 'WindowsPowerShell\\v1.0\\powershell.exe')
+  if (powershell === null) return false
+  const WSLENV = [ctx.env.WSLENV, `${windows.OPEN_URL_ENV}/w`].filter(Boolean).join(':')
+  return openOnWindows(ctx, url, powershell, { WSLENV })
 }
 
 /**
