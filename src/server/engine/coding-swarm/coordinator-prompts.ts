@@ -123,6 +123,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
     'Unowned rows: no worker is assigned to an unproved_* row, unproved_delete_beside_collection_403 and the writes ' +
       'included, until you spawn one on it. The served_2xx leads beside open_leads are unclaimed too: each names a ' +
       'verified source line and a route the wire already answered 2xx.',
+    'Negative notes: a "dead" or "skip" note counts only for the exact fixtures / object instances it lists. It never ' +
+      'rules out an unsent_mutating_ops row while another fixture or instance is untested; ask for the list in each brief.',
     'Worker briefs: give each worker one cohesive module or directory (not a bundle of several) and concrete starting ' +
       'points, taken from the unvisited_graph_dirs and unsent operations of route-coverage.json. As workers exit, spawn ' +
       'replacements for the disjoint unvisited_graph_dirs left while idle_worker_slots > 0.',

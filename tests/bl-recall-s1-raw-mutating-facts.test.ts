@@ -93,7 +93,7 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
     h.hop('GET', `${B}/jobs`, 200)
     h.hop('OPTIONS', `${A}/orders`, 204, { allow: 'GET, POST, OPTIONS' })
     assert.deepEqual(h.shown(), [
-      `unsent_mutating_ops=3 (sibling_2xx=1) [PATCH /items/:id @${A}; POST /items @${A}; DELETE /jobs/:id @${B}]`,
+      `unsent_mutating_ops=3 (sibling_2xx=1) [PATCH /items/:id @${A}; DELETE /jobs/:id @${B}; POST /items @${A}]`,
       'get_only_paths=2',
       'unsent_allowed_methods=1',
     ])
@@ -111,10 +111,10 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
       [[A, '/orders', ['GET', 'POST']]],
     )
     assert.deepEqual(coverage.unsent_mutating_ops, [
-      // The one on a path that already answered a persona 2xx leads; the others keep first-seen order.
+      // Writes on one object lead, the one on a path that already answered a persona 2xx first.
       { op: 'PATCH /items/:id', origin: A, sibling2xxPersonas: ['alice'] },
-      { op: 'POST /items', origin: A, sibling2xxPersonas: [] },
       { op: 'DELETE /jobs/:id', origin: B, sibling2xxPersonas: [] },
+      { op: 'POST /items', origin: A, sibling2xxPersonas: [] },
     ])
     assert.deepEqual(siblings.unsentMutating, coverage.unsent_mutating_ops)
     assert.deepEqual(siblings.getOnlyPaths, coverage.get_only_paths)

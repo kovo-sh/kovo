@@ -9,7 +9,11 @@ import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import type { SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { operationPartsOf, type CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  operationPartsOf,
+  parseCanonicalOperationKey,
+  type CanonicalOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
@@ -153,10 +157,13 @@ const anomalyKeyOf = (kind: WireAnomalyKind, at: PlacedOperation): string =>
 
 /** Whether two placed operations are one: origin, method, dispatch and protocol op exact, templates matching. */
 function sameOperation(a: PlacedOperation, b: PlacedOperation): boolean {
-  const [x, y] = [operationPartsOf(a.route), operationPartsOf(b.route)]
+  // A verdict's operation names no REST action (`?command=`), so it answers every action on its path, as a lead's does.
+  const [x, y] = [a.route, b.route].map(parseCanonicalOperationKey)
+  if (!x || !y) return false
+  const [p, q] = [operationPartsOf(x), operationPartsOf(y)]
   return (
-    x.opId === y.opId &&
-    x.dispatch === y.dispatch &&
+    p.opId === q.opId &&
+    p.dispatch === q.dispatch &&
     operationMatchesLeadRoute(a, { origin: b.origin, operationKey: b.route })
   )
 }

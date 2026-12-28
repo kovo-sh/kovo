@@ -43,7 +43,7 @@ import type {
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
-import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import { sentSpellingOf, type CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -248,7 +248,7 @@ const publishedSpecKeyOf = (key: ScopedOperationKey, { pathTemplate }: NamedRout
 const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   origin: hop.origin,
   method: hop.method,
-  path: hop.opId.slice(hop.opId.indexOf(' ') + 1),
+  path: hop.surfacePath,
 })
 
 /**
@@ -784,7 +784,7 @@ export function recordProveVerdict(
   if (fact === undefined || operation === null) return bump('surface.prove_outcomes_unkeyed')
   const verdict = proofSettlementStateOf(outcome)
   const recorded = ledger.recordProve({
-    ...spelledOperation(operation),
+    ...sentSpellingOf(operation, fact.pathAndQuery),
     origin: fact.origin,
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
     persona: fact.actor ?? ANONYMOUS_PERSONA,

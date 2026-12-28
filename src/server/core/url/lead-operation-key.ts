@@ -19,7 +19,7 @@
  */
 import { canonicalMethod } from '../http/method-semantics.ts'
 import { requestMethodOf } from '../http/request-method.ts'
-import { dispatchQueryOf } from '../http/request-dispatch-identity.ts'
+import { dispatchQueryOf, restActionQueryOf } from '../http/request-dispatch-identity.ts'
 import {
   mintOperationKey,
   protocolOpIdOf,
@@ -223,6 +223,35 @@ export const confirmedOperationKeyCovers = (confirmedKey: string, operationKey: 
     key => leadOperationKeyCovers(key, operationKey) || leadOperationKeyCovers(operationKey, key),
   )
 
+/** What `read` finds in the query of `transport`, sent to `template`; one carrying a host marker is dropped (`''`). */
+function hostFreeQueryOf(
+  transport: string,
+  template: string,
+  read: (url: URL) => string,
+): string {
+  const at = transport.indexOf('?')
+  const query = at < 0 ? '' : read(new URL(transport.slice(at), `http://host${template}`))
+  return foldHostMarkers(query) === query ? query : ''
+}
+
+/** The literal `?command=` / `?action=` a REST path is spelled with (`restActionQueryOf`; `''`: none, or a protocol op). */
+export function spelledRestActionOf(method: string, path: string): string {
+  const { path: transport, opId } = splitOperationSuffix(path)
+  if (opId !== '') return ''
+  const template = normalizePathTemplate(foldHostMarkers(transport))
+  return hostFreeQueryOf(transport, template, url => restActionQueryOf(method, url))
+}
+
+/** `operation` as the surface ledger reads it off the request that was sent: with that request's REST action query. */
+export function sentSpellingOf(
+  operation: CanonicalOperationKey,
+  pathAndQuery: string,
+): { method: string; path: string } {
+  const { method, path } = splitLeadOperationKey(operation)
+  if (splitOperationSuffix(path).opId !== '') return { method, path }
+  return { method, path: `${path}${spelledRestActionOf(method, pathAndQuery)}` }
+}
+
 /**
  * `/template[?dispatch][#protocol-op]` of one path under a canonical method. A protocol op or dispatch query carrying a
  * host marker is dropped, as the hop tap drops it.
@@ -230,14 +259,8 @@ export const confirmedOperationKeyCovers = (confirmedKey: string, operationKey: 
 export function operationTemplateOf(method: string, path: string): string {
   const { path: transport, opId } = splitOperationSuffix(path)
   const template = normalizePathTemplate(foldHostMarkers(transport))
-  const query = transport.includes('?')
-    ? dispatchQueryOf(
-        method,
-        new URL(transport.slice(transport.indexOf('?')), `http://host${template}`),
-      )
-    : ''
-  const route = `${template}${foldHostMarkers(query) === query ? query : ''}`
-  return withOperationSuffix(route, foldHostMarkers(opId) === opId ? opId : '')
+  const query = hostFreeQueryOf(transport, template, url => dispatchQueryOf(method, url))
+  return withOperationSuffix(`${template}${query}`, foldHostMarkers(opId) === opId ? opId : '')
 }
 
 /**
@@ -296,7 +319,8 @@ export interface SurfaceOperation extends OperationParts {
 /**
  * {@link parseCanonicalOperationKey} with parameter names erased, so `/orgs/{orgId}`, `/orgs/:org` and `/orgs/42` are one
  * operation; dispatch query and protocol op stay part of it. Only a `concrete` path also folds opaque-token ids, so the
- * template `/rpc/getUserByIdV2` stays literal. `null`: `method path` names no operation (fail closed).
+ * template `/rpc/getUserByIdV2` stays literal. Unlike the keys above, `dispatch` also holds the literal action of a REST
+ * path (`POST /orders/:id?command=approve`). `null`: `method path` names no operation (fail closed).
  */
 export function surfaceOperationOf(
   method: string,
@@ -305,7 +329,8 @@ export function surfaceOperationOf(
 ): SurfaceOperation | null {
   const parsed = parseCanonicalOperationKey(`${method} ${path}`)
   if (parsed === null) return null
-  const parts = operationPartsOf(parsed)
+  const named = operationPartsOf(parsed)
+  const parts = { ...named, dispatch: named.dispatch || spelledRestActionOf(method, path).slice(1) }
   const template = normalizeRouteTemplate(parts.template, {
     collapseConcreteIds: reading === 'concrete',
     literalDigitBearingWords: true,
