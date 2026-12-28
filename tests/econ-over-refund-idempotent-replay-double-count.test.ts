@@ -151,6 +151,19 @@ rejects(
   pair({ id: 're_1', amount: 40 }, { id: 're_2', amount: 60 }),
 )
 
+rejects(
+  'a fresh envelope id around one scalar refund',
+  pair({ id: 'evt_1', amount: 60, refund: 're_1' }, { id: 'evt_2', amount: 60, refund: 're_1' }),
+)
+rejects(
+  'a fresh envelope id around a refund_id the baseline already showed',
+  pair(
+    { id: 'evt_1', amount: 60, refund_id: 're_1' },
+    { id: 'evt_2', amount: 60, refund_id: 're_1' },
+  ),
+  { base: { last_refund: { id: 're_1' } } },
+)
+
 confirms(
   'distinct server-minted refund ids',
   pair({ id: 're_1', amount: 60 }, { id: 're_2', amount: 60 }),
