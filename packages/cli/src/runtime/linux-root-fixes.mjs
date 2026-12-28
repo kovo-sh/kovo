@@ -21,6 +21,11 @@ import { kvmGroupRoute, userBus } from './linux-session.mjs'
  *   Kovo's script already loads it at every start
  * @typedef {'newuidmap' | 'nft' | 'userBus'} RootTool what the root script can install: a missing program, or the systemd
  *   user units of the D-Bus session bus
+ * @typedef {{ kind: 'fixes', reasons: string[], steps: RootStep[] }} HostFixes what the root script can fix (no steps: nothing)
+ * @typedef {{ kind: 'blocked', reason: string, remediation: import('./linux.mjs').Remediation[], reasons: string[],
+ *   steps: RootStep[] }} HostBlocked something Kovo's root script cannot fix; `reasons` and `steps` are the rest, which it can
+ * @typedef {{ reasons: string[], steps: RootStep[], missing: RootTool[] }} ToolNeed `missing`: Kovo knows no package manager
+ *   here, so an administrator has to install these by hand
  * @typedef {{ name: string, distros: string[], packages: Record<RootTool, string>, install: (pkg: string) => string[],
  *   remove: (pkg: string) => string, installed: (pkg: string) => string }} PackageManager `name` is its command, `distros`
  *   the os-release ids whose own manager it is, `packages` the package providing each tool, `remove` the undo command (it
@@ -82,7 +87,57 @@ const PACKAGE_MANAGERS = Object.freeze([
     remove: pkg => `dnf remove ${pkg}`,
     installed: rpmInstalled,
   },
+  {
+    // Commands from Gentoo's own documentation:
+    // - emerge(1), https://dev.gentoo.org/~zmedico/portage/doc/man/emerge.1.html: `--ask=n` wins over an `--ask` in the
+    //   user's EMERGE_DEFAULT_OPTS; `--depclean <package>` removes it only when no installed package needs it.
+    // - https://wiki.gentoo.org/wiki/Handbook:AMD64/Installation/Base: `emerge-webrsync` fetches the package list (the
+    //   Gentoo repository), which a fresh image does not have.
+    // - https://wiki.gentoo.org/wiki/Gentoo_Binary_Host_Quickstart: a binary package host is set up in
+    //   /etc/portage/binrepos.conf (new installs come with it). `--getbinpkg` uses it for this one command and compiles
+    //   what it does not have. Kovo never writes that file or make.conf.
+    name: 'emerge',
+    distros: ['gentoo'],
+    packages: { newuidmap: 'sys-apps/shadow', nft: 'net-firewall/nftables', userBus: 'sys-apps/dbus' },
+    install: pkg => hinted([
+      '[ -e "$(portageq get_repo_path / gentoo 2>/dev/null)/profiles/repo_name" ] || emerge-webrsync',
+      "if grep -rqs '^[[:space:]]*sync-uri' /etc/portage/binrepos.conf; then kovo_bin=--getbinpkg; else kovo_bin=; fi",
+      `emerge --ask=n $kovo_bin ${pkg}`,
+    ].join('\n'), `Kovo: could not install package ${pkg}. The emerge output above says why. Fix that as root, then re-run this script.`),
+    remove: pkg => `emerge --ask --depclean ${pkg}`,
+    installed: pkg => `portageq has_version / ${pkg} >/dev/null 2>&1`,
+  },
 ])
+
+/**
+ * What the sandbox needs from the distro: why (`missing`), the program an administrator looks for when Kovo knows no
+ * package manager here, and the plain words for the root step that installs it (one short line).
+ * @type {Readonly<Record<RootTool, { missing: string, program: string, change: (pkg: string, manager: string) => string }>>}
+ */
+const TOOLS = Object.freeze({
+  newuidmap: {
+    missing: 'newuidmap/newgidmap are missing',
+    program: 'newuidmap and newgidmap',
+    change: (pkg, manager) => `installs the system package ${pkg} (newuidmap, newgidmap) with ${manager}`,
+  },
+  nft: {
+    missing: "no firewall tool (iptables or nft) is installed, and Docker needs one to keep Kovo's lab networks isolated",
+    program: 'nft',
+    change: (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox keep lab networks isolated`,
+  },
+  userBus: {
+    missing: "the D-Bus session bus Docker needs to limit each container's memory and CPU is not installed",
+    program: 'the systemd user unit dbus.socket',
+    change: (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox limit each container's memory and CPU`,
+  },
+})
+
+/** A package name without its Gentoo category. @param {string} pkg */
+const shortName = pkg => pkg.split('/').at(-1)
+
+/** The names the package providing `tool` has on the distros Kovo knows. @param {RootTool} tool */
+const usualPackages = tool =>
+  [...new Set(PACKAGE_MANAGERS.map(manager => shortName(manager.packages[tool])))].join(', ')
 
 /**
  * `commands` with an EXIT trap armed around them that prints a plain hint (no quotes in it) when `set -e` aborts, and still
@@ -145,36 +200,23 @@ export function apparmorProfile(rootlesskitPath) {
 }
 
 /**
- * Host prerequisites rootless Docker needs and only root can fix. Returns the root-fix script steps (empty when
- * none) plus human reasons, or a blocked result when no fix is known (no known package manager to install newuidmap or nft).
+ * Host prerequisites rootless Docker needs and only root can fix: everything that is missing, in one result. Returns the
+ * root-fix script steps (empty when none) plus human reasons, or a blocked result when an administrator has to install
+ * programs by hand (no known package manager). `kovo setup` and `kovo doctor` both read it.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {{ user: string, uid: string }} ident
+ * @returns {Promise<HostFixes | HostBlocked>}
  */
 export async function hostFixes(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
-  const reasons = []
-  /** @type {RootStep[]} */
-  const steps = []
-  if (!(await hasCommand(ctx, 'newuidmap')) || !(await hasCommand(ctx, 'newgidmap'))) {
-    reasons.push('newuidmap/newgidmap are missing')
-    const step = await packageStep(ctx, 'newuidmap',
-      (pkg, manager) => `installs the system package ${pkg} (newuidmap, newgidmap) with ${manager}`)
-    if (step !== null) steps.push(step)
-    else {
-      return {
-        kind: 'blocked',
-        reason: 'newuidmap/newgidmap are missing and Kovo does not know this distro\'s package manager.',
-        remediation: [
-          { title: 'Install the package providing newuidmap (uidmap, shadow-utils or shadow), then re-run setup', command: RESUME_COMMAND },
-        ],
-      }
-    }
-  }
-  const firewall = await firewallToolFix(ctx)
-  if (firewall.kind === 'blocked') return firewall
-  reasons.push(...firewall.reasons)
-  steps.push(...firewall.steps)
-  const bus = await userBusFix(ctx, ident.uid)
-  reasons.push(...bus.reasons)
-  steps.push(...bus.steps)
+  const hasUidmap = (await hasCommand(ctx, 'newuidmap')) && (await hasCommand(ctx, 'newgidmap'))
+  const needs = [
+    hasUidmap ? NO_NEED : await toolNeed(ctx, 'newuidmap'),
+    await firewallToolNeed(ctx),
+    await userBusNeed(ctx, ident.uid),
+  ]
+  const reasons = needs.flatMap(need => need.reasons)
+  const steps = needs.flatMap(need => need.steps)
+  const missing = needs.flatMap(need => need.missing)
   const [subuid, subgid] = await Promise.all([readOrNull(ctx, '/etc/subuid'), readOrNull(ctx, '/etc/subgid')])
   const subuidOk = hasSubidEntry(subuid, ident.user, ident.uid)
   const subgidOk = hasSubidEntry(subgid, ident.user, ident.uid)
@@ -205,7 +247,76 @@ export async function hostFixes(ctx, ident) {
     steps.push(rootlesskitStep(p.rootlesskit))
   }
   const chromium = await chromiumFix(ctx)
-  return { kind: 'fixes', reasons: [...reasons, ...chromium.reasons], steps: [...steps, ...chromium.steps] }
+  reasons.push(...chromium.reasons)
+  steps.push(...chromium.steps)
+  // Without the user bus alone the sandbox still runs, only without container limits: no reason to stop.
+  return missing.some(tool => tool !== 'userBus') ? installByHand(ctx, missing, reasons, steps) : { kind: 'fixes', reasons, steps }
+}
+
+/**
+ * What only the user can do comes first and has no command; continuing setup is the step after it.
+ * @param {string} title @returns {import('./linux.mjs').Remediation[]}
+ */
+export const userThenSetup = title => [
+  { title, command: null },
+  { title: 'When that is done, continue setup', command: RESUME_COMMAND },
+]
+
+/** @type {ToolNeed} */
+const NO_NEED = Object.freeze({ reasons: [], steps: [], missing: [] })
+
+/** What a missing `tool` needs: the root step that installs it, or an administrator. @returns {Promise<ToolNeed>} */
+async function toolNeed(ctx, tool) {
+  const step = await packageStep(ctx, tool, TOOLS[tool].change)
+  return step === null ? { ...NO_NEED, missing: [tool] } : { reasons: [TOOLS[tool].missing], steps: [step], missing: [] }
+}
+
+/**
+ * Kovo knows no package manager here: one result with every program an administrator has to install and, for the root
+ * script, everything else. The firewall's kernel module joins it, so that it is no surprise after the install.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {RootTool[]} missing @param {string[]} reasons
+ * @param {RootStep[]} steps @returns {Promise<HostBlocked>}
+ */
+async function installByHand(ctx, missing, reasons, steps) {
+  const module = await firewallModule(ctx)
+  const fix = await firewallModuleFix(ctx, module)
+  const loads = fix.kind === 'step' ? { reasons: [`the kernel module ${module} is not loaded`], steps: [fix.step] } : NO_NEED
+  const programs = numbered(missing.map(tool => `${TOOLS[tool].program} (usual package names: ${usualPackages(tool)})`))
+  return {
+    kind: 'blocked',
+    reason: `This computer has a problem Kovo cannot fix itself: ${missing.map(tool => TOOLS[tool].missing).join('; ')}. ` +
+      `Kovo does not know this distro's package manager, so an administrator of this computer has to install: ${programs}.`,
+    remediation: userThenSetup(`Ask an administrator of this computer to install these with its package manager: ${programs}`),
+    reasons: [...reasons, ...loads.reasons],
+    // Last: a module that does not load stops the script, and by then the other changes are made.
+    steps: [...steps, ...loads.steps],
+  }
+}
+
+/**
+ * A {@link HostBlocked} as the plain result of a check that writes nothing (`detect`, `kovo doctor`).
+ * @param {HostBlocked} found @returns {Extract<import('./linux.mjs').DetectResult, { kind: 'blocked' }>}
+ */
+export function describeBlocked({ reason, remediation, reasons }) {
+  const more = reasons.length === 0 ? '' : ` Also needed, with one root script that Kovo setup writes: ${reasons.join('; ')}.`
+  return { kind: 'blocked', reason: `${reason}${more}`, remediation }
+}
+
+/**
+ * A {@link HostBlocked} for setup: the root script for the parts it can do comes right after what only the
+ * administrator can do, so both are one visit.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {HostBlocked} found
+ * @returns {Promise<Extract<import('./linux.mjs').InstallResult, { kind: 'blocked' }>>}
+ */
+export async function blockedWithScript(ctx, { reason, remediation: [byHand, ...after], reasons, steps }) {
+  if (steps.length === 0) return { kind: 'blocked', reason, remediation: [byHand, ...after] }
+  const { root, command, about, script } = await writeRootScript(ctx, reasons, steps)
+  return {
+    kind: 'blocked',
+    reason: `${reason} The sandbox also needs a one-time system change: ${about}`,
+    remediation: [byHand, { title: `Then run \`${command}\` (${root.how}) to allow Kovo's sandbox`, command: null }, ...after],
+    script,
+  }
 }
 
 /**
@@ -218,34 +329,21 @@ export async function firewallTool(ctx) {
   return (await hasCommand(ctx, 'nft')) ? 'nft' : null
 }
 
-/** The root step installing nft on a host with no firewall tool (minimal RHEL-family images); no steps otherwise. */
-async function firewallToolFix(ctx) {
-  if ((await firewallTool(ctx)) !== null) return { kind: 'fixes', reasons: [], steps: [] }
-  const missing = "no firewall tool (iptables or nft) is installed, and Docker needs one to keep Kovo's lab networks isolated"
-  const step = await packageStep(ctx, 'nft',
-    (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox keep lab networks isolated`)
-  if (step !== null) return { kind: 'fixes', reasons: [missing], steps: [step] }
-  return {
-    kind: 'blocked',
-    reason: `This computer has a problem Kovo cannot fix itself: ${missing}. Kovo does not know this distro's package manager.`,
-    remediation: [{ title: 'Install the package providing nft (usually nftables), then re-run setup', command: RESUME_COMMAND }],
-  }
-}
+/** What a host with no firewall tool (minimal RHEL-family images) needs. @returns {Promise<ToolNeed>} */
+const firewallToolNeed = async ctx => ((await firewallTool(ctx)) === null ? toolNeed(ctx, 'nft') : NO_NEED)
+
+/** The user bus, when the systemd user manager will run the engine but has no unit for that bus. @returns {Promise<ToolNeed>} */
+const userBusNeed = async (ctx, uid) =>
+  ((await userBus(ctx, await runtimeDir(ctx, uid))).kind === 'not_installed' ? toolNeed(ctx, 'userBus') : NO_NEED)
 
 /**
- * The root step installing the user bus, when the systemd user manager will run the engine but has no unit for that bus
- * (stock Debian server images). No steps when Kovo knows no package for it: the engine then runs without container limits.
- * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid
- * @returns {Promise<{ kind: 'fixes', reasons: string[], steps: RootStep[] }>}
+ * The root step installing the user bus, when it is missing (stock Debian server images). No steps when Kovo knows no
+ * package for it: the engine then runs without container limits.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid @returns {Promise<HostFixes>}
  */
 export async function userBusFix(ctx, uid) {
-  const none = { kind: /** @type {const} */ ('fixes'), reasons: [], steps: [] }
-  if ((await userBus(ctx, await runtimeDir(ctx, uid))).kind !== 'not_installed') return none
-  const step = await packageStep(ctx, 'userBus',
-    (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox limit each container's memory and CPU`)
-  if (step === null) return none
-  const reason = "the D-Bus session bus Docker needs to limit each container's memory and CPU is not installed"
-  return { ...none, reasons: [reason], steps: [step] }
+  const { reasons, steps } = await userBusNeed(ctx, uid)
+  return { kind: 'fixes', reasons, steps }
 }
 
 /**
@@ -253,14 +351,16 @@ export async function userBusFix(ctx, uid) {
  * kernel module that is not loaded, the same two checks as Docker's rootless setup tool), a restart when the running
  * kernel's modules are gone, else a blocked result naming the firewall error. `other` when the last start failed for another reason.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} log
+ * @returns {Promise<HostFixes | HostBlocked | { kind: 'other' } | Extract<ModuleFix, { kind: 'restart_required' }>>}
  */
 export async function firewallFailure(ctx, log) {
   const fatal = log.split('\n').findLast(line => line.includes(DAEMON_FATAL))?.trim()
   if (fatal === undefined || !FIREWALL_ERRORS.some(text => fatal.includes(text))) return { kind: 'other' }
-  const tool = await firewallToolFix(ctx)
-  if (tool.kind === 'blocked' || tool.steps.length > 0) return tool
+  const { reasons, steps, missing } = await firewallToolNeed(ctx)
+  if (missing.length > 0) return installByHand(ctx, missing, reasons, steps)
+  if (steps.length > 0) return { kind: 'fixes', reasons, steps }
   const module = await firewallModule(ctx)
-  const fix = await moduleFix(ctx, module, `loads firewall module ${module} at every start, to keep lab networks isolated`)
+  const fix = await firewallModuleFix(ctx, module)
   if (fix.kind === 'restart_required') return fix
   if (fix.kind === 'step') {
     const reason = `Docker could not set up its firewall and the kernel module ${module} is not loaded`
@@ -270,9 +370,15 @@ export async function firewallFailure(ctx, log) {
     kind: 'blocked',
     reason: "Kovo's rootless Docker did not start because it could not set up the firewall that keeps lab networks isolated. " +
       `A firewall tool is installed, so installing packages will not fix it, and Kovo's root script has no fix for this error: ${fatal}`,
-    remediation: [{ title: 'Show the user this firewall error; once the firewall works, re-run setup', command: RESUME_COMMAND }],
+    remediation: userThenSetup('Show the user this firewall error: the firewall of this computer has to work first'),
+    reasons: [],
+    steps: [],
   }
 }
+
+/** @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} module */
+const firewallModuleFix = (ctx, module) =>
+  moduleFix(ctx, module, `loads firewall module ${module} at every start, to keep lab networks isolated`)
 
 /** @returns {Promise<string>} the kernel module the installed firewall tool needs */
 async function firewallModule(ctx) {
@@ -368,7 +474,7 @@ async function packageManager(ctx) {
 }
 
 /**
- * Install the package providing `tool` with this host's package manager; null when Kovo does not know it. The script itself
+ * Install the package providing `tool` with this host's package manager; null when Kovo does not know that. The script itself
  * records the package, and only when it was missing before and is there after: only the script knows who added it.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {RootTool} tool
  * @param {(pkg: string, manager: string) => string} change the plain words the user reads (one short line)
@@ -382,7 +488,7 @@ async function packageStep(ctx, tool, change) {
   const ledger = `${manager.name}:${pkg}`
   const record = `echo ${ledger} >> ${shQuote(linuxPaths(ctx.homedir).rootLedger)}`
   return {
-    change: change(pkg, manager.name),
+    change: change(/** @type {string} */ (shortName(pkg)), manager.name),
     undo: removeStep(root, manager, pkg),
     lines: [
       `kovo_had=yes; ${manager.installed(pkg)} || kovo_had=no`,
@@ -401,34 +507,45 @@ const removeStep = (root, manager, pkg) => `run \`${root.command(manager.remove(
 const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; ')
 
 /**
- * Write the one root-fix script and hand it to the human ({@link rootRunner}). The message and `script.changes` come from
- * the same steps as the script, so they always say what it does. The same script still on disk means it was offered before
- * and the need is still there ({@link dropOfferedScript} removes it once the sandbox works).
+ * Write the one root-fix script. `about` and `script.changes` come from the same steps as the script, so they always say
+ * what it does. The same script still on disk means it was offered before and the need is still there
+ * ({@link dropOfferedScript} removes it once the sandbox works).
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string[]} reasons @param {RootStep[]} steps
  */
-export async function needsHuman(ctx, reasons, steps) {
-  const user = (await identity(ctx)).user
+async function writeRootScript(ctx, reasons, steps) {
   const p = linuxPaths(ctx.homedir)
-  const script = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu',
+  const text = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu',
     ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]), ''].join('\n')
-  const again = (await readOrNull(ctx, p.enableScript)) === script ? ' If the script printed an error, show it to your agent.' : ''
+  const again = (await readOrNull(ctx, p.enableScript)) === text ? ' If the script printed an error, show it to your agent.' : ''
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
-  await ctx.fs.writeFile(p.enableScript, script, { mode: 0o700 })
+  await ctx.fs.writeFile(p.enableScript, text, { mode: 0o700 })
   // Made here, so it stays the user's file when the root script appends to it.
   if (steps.some(step => step.ledger !== undefined) && !(await exists(ctx, p.rootLedger))) await ctx.fs.writeFile(p.rootLedger, '')
   ctx.log(`linux runtime: wrote ${p.enableScript} (${reasons.join('; ')})`)
   const root = await rootRunner(ctx)
-  const command = root.command(`sh ${shQuote(p.enableScript)}`)
-  const fix = `Run \`${command}\` (${root.how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.`
+  return {
+    root,
+    command: root.command(`sh ${shQuote(p.enableScript)}`),
+    about: `${reasons.join('; ')}. The script makes only the changes Kovo's sandbox needs: ${numbered(steps.map(s => s.change))}. ` +
+      `To undo them later: ${numbered(steps.map(s => s.undo))}.${again}`,
+    script: { changes: steps.map(({ change, undo }) => ({ change, undo })) },
+  }
+}
+
+/**
+ * Write the root-fix script and hand it to the human ({@link rootRunner}).
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string[]} reasons @param {RootStep[]} steps
+ */
+export async function needsHuman(ctx, reasons, steps) {
+  const user = (await identity(ctx)).user
+  const { root, command, about, script } = await writeRootScript(ctx, reasons, steps)
   const kvm = await kvmGroupRoute(ctx, user)
   await recordKvmGroupAsk(ctx, user)
   return {
     kind: 'needs_human',
-    reason:
-      `The sandbox needs a one-time system change: ${reasons.join('; ')}. The script makes only the changes ` +
-      `Kovo's sandbox needs: ${numbered(steps.map(s => s.change))}. To undo them later: ${numbered(steps.map(s => s.undo))}.${again}`,
-    script: { changes: steps.map(({ change, undo }) => ({ change, undo })) },
-    action: fix,
+    reason: `The sandbox needs a one-time system change: ${about}`,
+    script,
+    action: `Run \`${command}\` (${root.how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.`,
     resumeCommand: RESUME_COMMAND,
     // Its command works only after an admin step and a new login, so it never leads.
     later: kvm.kind === 'kvm_group'

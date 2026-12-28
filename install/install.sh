@@ -599,6 +599,10 @@ mv "$BIN_DIR/kovo.tmp" "$BIN_DIR/kovo"
 
 MARK_BEGIN='# >>> kovo >>>'
 MARK_END='# <<< kovo <<<'
+# Remember an rc file this installer makes, so `kovo uninstall` can delete it when nothing else is in it.
+record_created() { # <rc file>
+  [ -e "$1" ] || [ -L "$1" ] || printf '%s\n' "$1" >> "$KOVO_DIR/created-rc-files"
+}
 add_path_block() { # <rc file> <path line>: append a block (profiles and fish have no interactive guard)
   rc="$1"
   if [ -f "$rc" ] && grep -qF "$MARK_BEGIN" "$rc"; then
@@ -606,6 +610,7 @@ add_path_block() { # <rc file> <path line>: append a block (profiles and fish ha
     return 0
   fi
   mkdir -p "$(dirname "$rc")"
+  record_created "$rc"
   {
     [ -s "$rc" ] && printf '\n'
     printf '%s\n%s\n%s\n' "$MARK_BEGIN" "$2" "$MARK_END"
@@ -632,6 +637,7 @@ prepend_path_block() { # <rc file> <path line>
       awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0 == b { skip = 1; next } skip && $0 == e { skip = 0; next } !skip' "$rc"
     fi
   } > "$tmp"
+  record_created "$rc"
   # Rewrite in place (keeps the file's mode, owner and any symlink).
   cat "$tmp" > "$rc"
   rm -f "$tmp"

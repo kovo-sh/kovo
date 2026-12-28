@@ -163,11 +163,33 @@ async function spawnBackground(ctx, ident, launch) {
   return { mode: 'background', xdg }
 }
 
-export async function waitForEngine(ctx, endpoint) {
+/**
+ * Has the engine Kovo started ended for good, so that waiting longer cannot help? A service is given up by systemd in
+ * SubState `failed` or `dead` only: between two automatic restarts it has another SubState. A failed query says nothing.
+ * @param {RuntimeCtx} ctx @param {string} mode how it was started ({@link startEngine})
+ */
+async function engineEnded(ctx, mode) {
+  if (mode === 'systemd') {
+    const state = await run(ctx, 'systemctl', ['--user', 'show', SERVICE_NAME, '--property=SubState', '--value'])
+    return state.code === 0 && ['failed', 'dead'].includes(state.stdout.trim())
+  }
+  const pid = (await readOrNull(ctx, linuxPaths(ctx.homedir).pidfile))?.trim()
+  return pid !== undefined && /^\d+$/.test(pid) && !(await isOurPid(ctx, pid))
+}
+
+/**
+ * Wait until the engine answers; false at the limit, or as soon as it has ended for good.
+ * @param {RuntimeCtx} ctx @param {string} endpoint @param {string} mode @returns {Promise<boolean>}
+ */
+export async function waitForEngine(ctx, endpoint, mode) {
   const [cmd, ...base] = managedDocker(linuxPaths(ctx.homedir))
   const env = engineEnv(ctx, endpoint)
   for (let i = 0; i < ENGINE_START_POLLS; i++) {
     if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code === 0) return true
+    if (await engineEnded(ctx, mode)) {
+      ctx.log(`linux runtime: the engine (${mode}) has stopped; not waiting for it any longer`)
+      return false
+    }
     await ctx.sleep(ENGINE_START_POLL_MS)
   }
   return false

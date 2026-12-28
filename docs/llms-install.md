@@ -30,6 +30,9 @@ a raw URL to fetch at that moment.
   (the envelope has no top-level `message`).
 - When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written, except a line Kovo says the
   user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
+- Work through `remediation` in order. An entry whose `command` is `null` is something the user (or an admin of this
+  computer) has to do: write its `message` out in full in your reply and wait until they say it is done. Only then run the
+  `command` of the entry after it; running that first only brings the same answer again.
 - Never put secrets on argv, and never ask the user to paste a key, password or token into the chat.
 - Kovo never blocks waiting for the user, so call `kovo setup --json` again whenever it asks you to check back. A call
   that checks on work already running, or on a finished setup, returns within a few seconds. A call that starts long
@@ -96,7 +99,7 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 | ---- | ----------------- | ----------------------------------------------------------------------------------------- |
 | `0`  | `ok`              | `data.complete` is `true`: setup is done, go to step 5. Otherwise: still working (below). |
 | `3`  | `needs_human`     | Tell the user the one action in plain words. Re-run `kovo setup --json` (below).          |
-| `4`  | `env_missing`     | Run `remediation[].command`. Re-run `kovo setup`.                                         |
+| `4`  | `env_missing`     | Run `remediation[].command`. An entry without one comes first: the user does it. Re-run.  |
 | `5`  | `lab_boot_failed` | Fix the lab file (step 4). Re-run `kovo lab boot --json`, then `kovo setup --json`.       |
 | `10` | `lab_file_needed` | Not a failure: the lab file is not written yet. Write it (step 4), then boot the lab.     |
 | `11` | `rate_limited`    | Not a failure: the app is throttling sign-ins (step 5). Wait, then test again.            |

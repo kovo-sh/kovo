@@ -89,10 +89,18 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
    new text and ask what the script printed.
 
 The script installs missing packages with the distro's own package manager: `apt-get` (Debian, Ubuntu), `dnf` (Fedora,
-RHEL family), `pacman` (Arch) or `zypper` (openSUSE). With any other one, setup stops and names what is missing. On Arch
-the script never updates the system. If its package list is out of date, the install fails and the script says so: the
-user decides when to run the full update (`pacman -Syu` as root). If that update installed a new kernel, they restart
-the computer. Then they run the script again.
+RHEL family), `pacman` (Arch), `zypper` (openSUSE) or `emerge` (Gentoo). On Gentoo it fetches the package list only when
+there is none, and uses binary packages only when a binary package host is already set up; otherwise it compiles, which
+can take several minutes.
+
+With any other package manager, setup returns `env_missing` and names every missing program at once, with the usual
+package names. The first `remediation[]` entry has no `command`: relay it, because an admin has to install those programs.
+If Kovo's script can make the other changes, the next entry holds its line for the same admin, and `data.message` lists
+the changes. Run `kovo setup --json` only when the user says all of it is done. `kovo doctor` names the same items.
+
+On Arch the script never updates the system. If its package list is out of date, the install fails and the script says
+so: the user decides when to run the full update (`pacman -Syu` as root). If that update installed a new kernel, they
+restart the computer. Then they run the script again.
 
 If setup says the system was updated and the files of the running kernel are gone, no script can help: the update removed
 the kernel modules the sandbox needs. Ask the user to restart the computer, then run `kovo setup --json`; setup carries
@@ -201,3 +209,6 @@ macOS, the `kovo` Colima VM and its data disk in `~/.colima`). An existing Docke
 If the one-time sandbox script installed system packages, `--purge` keeps them and `message` names the command that
 removes each one. That is optional and not a leftover problem: relay it, and never run it yourself. `needs_human` comes
 back only when the script also changed system settings; relay its command.
+
+Uninstall takes the Kovo PATH block out of the shell files. A shell file that the installer had to create (such as
+`~/.profile`) is deleted too, if nothing else is in it.

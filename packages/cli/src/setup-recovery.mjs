@@ -201,6 +201,11 @@ export function runtimeOutcome(result) {
         result.reuse?.kind === 'reused' ? { engine: result.engine, notice: result.reuse.notice } : { engine: result.engine },
       )
     case 'blocked':
+      // With a root script the reason lists its changes and their undo: never cut short.
+      if ('script' in result) {
+        const reason = redactText(result.reason, { max: Number.POSITIVE_INFINITY })
+        return { ...failed(reason, normalizeRemediation(result.remediation)), data: { sandboxScript: result.script } }
+      }
       return failed(redactText(result.reason), normalizeRemediation(result.remediation))
     case 'needs_human':
       return {
