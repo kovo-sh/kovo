@@ -291,6 +291,7 @@
     "src/server/kernel/support/ascii-class.ts",
     "src/server/kernel/support/auth-refusal.ts",
     "src/server/kernel/support/bare-object-action-get.ts",
+    "src/server/kernel/support/batch-control-binding.ts",
     "src/server/kernel/support/binding-ledger-types.ts",
     "src/server/kernel/support/body-presence.ts",
     "src/server/kernel/support/boolean-base-scalar.ts",
@@ -4518,6 +4519,14 @@
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/batch-control-binding.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/binding-ledger-types.ts",

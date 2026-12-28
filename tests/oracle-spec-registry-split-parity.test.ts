@@ -107,6 +107,8 @@
  * auth_state_machine, the rest of its spec byte-identical.
  * The note asking for a bystander page that repeats (one with a field moving on every read is refused) re-pinned
  * forced_session_invalidation, the rest of its spec byte-identical.
+ * The batch_partial_authz example whose denied control is the batch request narrowed to the foreign id (c60-6278ec4627)
+ * re-pinned dual_tenant_abac.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -157,13 +159,13 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:browser_cswsh', '266a485fad08bdf7'],
   ['route:xss_stored', '9ff017723d406548'],
   ['route:economic_conservation', '33dd77d139b9a824'],
-  ['v8_family:dual_tenant_abac', '42e4d8d96f266ecf'],
+  ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
   ['v8_family:temporal_revocation', 'daea67efe054ff81'],
   ['v8_family:cryptographic_scope_replay', '0d651e603feaef39'],
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '86046cbd446151d7bbd83544328c1fcf9577b63a0eea3237273f17b42b08debe'
+const PRE_SPLIT_REGISTRY_SHA256 = '353959eb496e8b7229cacea9fab62b2e0fb9d84ffffbfb40c1f31dd7e200597a'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
