@@ -13,8 +13,8 @@
  * kind that admits a candidate on a mint-free replayed round (derived from the generated index, never a hand list),
  * i.e. an author declaring that witness on the clean-twin transcript.
  *
- * Sharding: a round is ~5 ms of real host CPU (a fresh proof realm, the sandbox toolkit, settlement) and the corpus x
- * variants product is ~31k rounds, so no single file fits the fast gate. Shard `k` of `N` (`SHARD_COUNT`) owns the FP
+ * Sharding: a round is ~13 ms of real host CPU (a fresh proof realm, the sandbox toolkit, settlement) and the corpus x
+ * variants product is ~41k rounds, so no single file fits the fast gate. Shard `k` of `N` (`SHARD_COUNT`) owns the FP
  * fixtures whose corpus file name hashes (sha256, first 32 bits) to `k` modulo `N`, and replays each under EVERY
  * variant. A shard replays in-process (no per-shard worker threads): the fast-test scheduler already runs the shard
  * files in parallel, so a per-shard fan-out would oversubscribe the host N x. `tests/dj-prove-cross-oracle-parity.test.ts`
@@ -203,13 +203,29 @@ function taggedArms(fx: CorpusFixture): MarkedArms {
 }
 
 /**
- * The proof script: the recorded transcript in order, the fixture's probe / control / setup marked ONCE. A v8 family
- * fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers (control
- * legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays its
- * method, path and body. The text is the fixture's alone: the variant's witness is a `kovo.probe` option (`variantArgs`), so
- * the variants of one fixture are re-proofs of one script, as a live author retries one.
+ * The proof script, one text for the whole corpus: it sends the transcript its `args` carry, in order, with the
+ * fixture's probe / control / setup marked ONCE. A transcript inlined in the text would make every fixture a new script,
+ * and the host's `tsc` preflight would check each on its worker thread; as data, a shard's process checks one script.
  */
-function replayScript(fx: CorpusFixture): string {
+const REPLAY_SCRIPT = [
+  'const { calls, marks, order, probeOptions } = kovo.args.replay;',
+  'for (const i of order) {',
+  '  const { persona, url, init } = calls[i];',
+  '  const send = () => kovo.user(persona).fetch(url, init);',
+  '  if (i === marks.setup) await kovo.setup(send);',
+  '  else if (i === marks.control) await kovo.control(send);',
+  '  else if (i === marks.probe) await kovo.probe(send, probeOptions);',
+  '  else await send();',
+  '}',
+].join('\n')
+
+/**
+ * The proof call's `args`: the fixture's transcript and marked arms, and the `kovo.probe` witness the variant declares.
+ * A v8 family fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers
+ * (control legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays
+ * its method, path and body.
+ */
+function replayArgs(fx: CorpusFixture, v: Variant): Record<string, unknown> {
   const v8 = v8CandidateArms(fx)
   const calls = fx.exchanges.map(e => ({
     persona: e.persona ?? ANON,
@@ -224,27 +240,14 @@ function replayScript(fx: CorpusFixture): string {
           : {}),
     },
   }))
-  const { setup, control, probe } = v8 ?? taggedArms(fx)
+  const marks = v8 ?? taggedArms(fx)
+  const { setup, control } = marks
   // The blocks run `setup < control`: a transcript that sent its control read first has the setup read hoisted ahead of it.
   const order = calls.map((_, i) => i).filter(i => i !== setup)
   if (setup >= 0) order.splice(control >= 0 ? Math.min(setup, control) : setup, 0, setup)
-  return [
-    `const calls = ${JSON.stringify(calls)};`,
-    `const marks = ${JSON.stringify({ setup, control, probe })};`,
-    `for (const i of ${JSON.stringify(order)}) {`,
-    '  const { persona, url, init } = calls[i];',
-    '  const send = () => kovo.user(persona).fetch(url, init);',
-    '  if (i === marks.setup) await kovo.setup(send);',
-    '  else if (i === marks.control) await kovo.control(send);',
-    '  else if (i === marks.probe) await kovo.probe(send, kovo.args);',
-    '  else await send();',
-    '}',
-  ].join('\n')
+  const probeOptions = v.kind === 'declared' ? { witness: { kind: v.of } } : {}
+  return { replay: { calls, marks, order, probeOptions } }
 }
-
-/** The variant as the proof call's `args`: the `kovo.probe` witness it declares, or nothing. */
-const variantArgs = (v: Variant): Record<string, unknown> =>
-  v.kind === 'declared' ? { witness: { kind: v.of } } : {}
 
 export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
   const factLog = new HostFactLog()
@@ -319,8 +322,8 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
   })
   const out = await host.runProofScript({
     oracle: UNIVERSAL_PROVE_ORACLE,
-    script: replayScript(fx),
-    args: variantArgs(v),
+    script: REPLAY_SCRIPT,
+    args: replayArgs(fx, v),
   })
   const rejected = /^universal candidates rejected \(([^)]*)\)/m.exec(out.hint ?? '')?.[1]
   const lines =
@@ -339,7 +342,7 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
 const SHARD_FILE = /^dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
 
 /** Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). */
-export const SHARD_COUNT = 24
+export const SHARD_COUNT = 72
 
 /** The shard indices present in `tests/`, ascending (the partition pin requires them to be exactly 0..N-1). */
 export function discoverShardIndices(): readonly number[] {
@@ -375,8 +378,7 @@ const candidateConfirmed = (r: RoundRow): boolean =>
 /**
  * Register shard `shardFileUrl`'s pins: one replay test per FP fixture, then one test per variant over the replayed
  * rows, all in-process and in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round
- * against its round clock). A replay test runs every variant of its fixture in a row: they share its script, so the
- * host's static preflight checks each script once instead of once per variant. The replay is never one hook or test: the
+ * against its round clock). A replay test runs every variant of its fixture in a row. The replay is never one hook or test: the
  * runner's per-test timeout then bounds one fixture (and names it), not the whole shard. A fixture whose replay fails or
  * times out fails its own test and adds no partial rows.
  */
