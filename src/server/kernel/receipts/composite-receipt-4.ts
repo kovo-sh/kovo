@@ -696,7 +696,8 @@ export function verifyAttackerProvenance(
 }
 /**
  * QA-7D9F4030B veto polarity: the first terminal-evidence tenant where an upstream attacker-arm actor holds owner/admin
- * standing. An unreadable request keeps its host path tenants and, its response tenants unknowable, can never rule a
+ * standing. An unreadable request keeps its host path tenants and, its response tenants unknowable (a clipped response
+ * likewise keeps the tenants it showed), can never rule a
  * privileged tenant out: it vetoes whenever such standing exists (fail closed), never reading as "no tenant".
  */
 function privilegedVictimTenantHit(c: ReceiptCtx, privTenants: ReadonlySet<string>): string | null {
@@ -713,6 +714,12 @@ function privilegedVictimTenantHit(c: ReceiptCtx, privTenants: ReadonlySet<strin
         const hit = [...m.pathMarkers].find(t => privTenants.has(t))
         if (hit || privTenants.size > 0)
           return `"${hit ?? [...privTenants].sort().join('", "')}" (unreadable request body)`
+        break
+      }
+      case 'clipped': {
+        const hit = [...m.seenMarkers].find(t => privTenants.has(t))
+        if (hit || privTenants.size > 0)
+          return `"${hit ?? [...privTenants].sort().join('", "')}" (response past the read ceiling)`
         break
       }
       default:

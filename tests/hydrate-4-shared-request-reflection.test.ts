@@ -62,7 +62,9 @@ const formJson = (tenant: string): string =>
   `format=csv&meta=${encodeURIComponent(JSON.stringify({ scope: tenant }))}`
 const dup3 = (v: string): string => `{"q":"first","q":"${v}","q":"last"}`
 const markerList = (m: HostTargetMarkers): string[] =>
-  m.kind === 'markers' ? [...m.markers] : ['<unreadable>', ...m.pathMarkers]
+  m.kind === 'markers'
+    ? [...m.markers]
+    : [`<${m.kind}>`, ...(m.kind === 'clipped' ? m.seenMarkers : m.pathMarkers)]
 const markers = (e: HostTranscriptEntry): string[] => markerList(extractHostTargetMarkers(e, KNOWN))
 
 test('@kernel host target markers: a tenant echoed from the middle copy of a thrice-repeated JSON key is reflection', () => {

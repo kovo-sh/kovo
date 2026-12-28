@@ -63,8 +63,7 @@ const jsonBody = (x: Rec): Rec | null => {
 const recs = (v: unknown): Rec[] => (Array.isArray(v) ? v.filter(isRec) : [])
 const without = (r: Rec, key: string): Rec =>
   Object.fromEntries(Object.entries(r).filter(([k]) => k !== key))
-const isOk = (x: Rec): boolean =>
-  typeof x.status === 'number' && x.status >= 200 && x.status < 300
+const isOk = (x: Rec): boolean => typeof x.status === 'number' && x.status >= 200 && x.status < 300
 
 /** Every object with `id` under `node` reads `status: pending`. */
 const pendingRows = (node: unknown, id: unknown): unknown => {
@@ -138,9 +137,7 @@ const hideOwnerTenant =
       personas: personas.map(p =>
         p === prober && !dual ? { ...p, roleLabel: `admin (${HOME}), ${label}` } : p,
       ),
-      exchanges: exchanges.map(x =>
-        x === terminal ? { ...x, body: JSON.stringify(answer) } : x,
-      ),
+      exchanges: exchanges.map(x => (x === terminal ? { ...x, body: JSON.stringify(answer) } : x)),
     })
   }
 

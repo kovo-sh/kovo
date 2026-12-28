@@ -18,6 +18,7 @@ export type {
   SignatureVerifier,
   HostSignedRecord,
   HostAuthzDimension,
+  TenantMarkerScan,
 } from './kernel/oracles/family-1.ts'
 export {
   intermediateLifecycleState,

@@ -998,7 +998,8 @@ function linkUsedOnOwnResource(
   ]
   return (
     named.some(l => l.digest === replayed && l.resource === r.requestSignedResource) &&
-    [...s.responseTenants].every(t => r.responseTenants.has(t)) &&
+    // A clipped replay may serve the source's tenant unseen: the veto holds.
+    (r.tenantsClipped || [...s.responseTenants].every(t => r.responseTenants.has(t))) &&
     (!s.responseScope || !r.responseScope || s.responseScope === r.responseScope)
   )
 }

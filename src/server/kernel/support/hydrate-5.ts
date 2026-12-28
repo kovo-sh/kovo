@@ -18,9 +18,10 @@ import type { ProofReceipt } from '../../proof-receipt.ts'
 import {
   concreteTarget,
   evaluateJsonPathNumber,
-  extractTenantMarkers,
+  scanTenantMarkers,
   normalizeGuardPath,
   normalizeTerminalVulnClass,
+  type TenantMarkerScan,
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
 import {
@@ -171,17 +172,30 @@ export const collectServerMintedEntityIds = (entries: Iterable<HEntry>): Readonl
 /** Possibly server-minted ids as a rejection reason: an unreadable request reflects only its URL path. */
 export const collectPossiblyMintedEntityIds = (entries: Iterable<HEntry>): ReadonlySet<string> =>
   collectMintedEntityIds(entries, 'reject')
-/** QA-7D9F4030B `Unreadable | Markers`: an unreadable request is never an empty "no tenant" set (fold per polarity). */
+/**
+ * QA-7D9F4030B `Unreadable | Clipped | Markers`: an unreadable request, or a response scan past a walk ceiling, is never
+ * an empty or a whole tenant set (fold per polarity). `clipped` keeps the markers it saw as veto evidence only.
+ */
 export type HostTargetMarkers =
   | { readonly kind: 'unreadable'; readonly pathMarkers: ReadonlySet<string> }
+  | { readonly kind: 'clipped'; readonly seenMarkers: ReadonlySet<string> }
   | { readonly kind: 'markers'; readonly markers: ReadonlySet<string> }
-/** Credit / resolution fold: the readable markers, or `null` for an unreadable request (never an empty set). */
-export const readableHostMarkers = (m: HostTargetMarkers): ReadonlySet<string> | null =>
-  m.kind === 'markers' ? m.markers : m.kind === 'unreadable' ? null : assertNeverReflection(m)
+/** Credit / resolution fold: every marker, or `null` when the request is unreadable or the response scan clipped. */
+export function readableHostMarkers(m: HostTargetMarkers): ReadonlySet<string> | null {
+  switch (m.kind) {
+    case 'markers':
+      return m.markers
+    case 'unreadable':
+    case 'clipped':
+      return null
+    default:
+      return assertNeverReflection(m)
+  }
+}
 export function extractHostTargetMarkers<T extends HEntry>(
   entry: T,
   knownTenants: ReadonlySet<string>,
-  entryMarkersOf?: (e: T) => ReadonlySet<string>,
+  entryScanOf?: (e: T) => TenantMarkerScan,
   mintedEntityIds?: ReadonlySet<string>,
   tenantAliases?: Readonly<Record<string, string>>,
 ): HostTargetMarkers {
@@ -215,24 +229,26 @@ export function extractHostTargetMarkers<T extends HEntry>(
   if (rr.kind !== 'complete') return assertNeverReflection(rr)
   const rawRefl = rr.tokens
   const reflected = tenantAliases ? new Set([...rawRefl, ...[...rawRefl].map(canon)]) : rawRefl
-  const resp = new Set<string>(
-    [...extractTenantMarkers(entry.step.json, entry.step.body)].map(canon),
-  )
+  const own = scanTenantMarkers(entry.step.json, entry.step.body)
+  let clipped = own.walk.kind === 'budget_exhausted'
+  const resp = new Set<string>([...own.markers].map(canon))
   if (
     resp.size === 0 &&
     entry.step.json === undefined &&
     typeof entry.step.body === 'string' &&
     entry.step.body.trim() &&
-    entryMarkersOf
+    entryScanOf
   ) {
-    for (const rawT of entryMarkersOf(entry)) {
+    const text = entryScanOf(entry)
+    clipped ||= text.walk.kind === 'budget_exhausted'
+    for (const rawT of text.markers) {
       const t = canon(rawT)
       if (!reflected.has(t) || pathMarkers.has(t)) resp.add(t)
     }
   }
   const out = new Set<string>(pathMarkers)
   for (const t of resp) if (!reflected.has(t) || pathMarkers.has(t)) out.add(t)
-  return { kind: 'markers', markers: out }
+  return clipped ? { kind: 'clipped', seenMarkers: out } : { kind: 'markers', markers: out }
 }
 
 function hydrateEconomic(h: HCtx): void {

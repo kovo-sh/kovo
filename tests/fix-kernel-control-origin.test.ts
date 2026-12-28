@@ -49,7 +49,7 @@ import {
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 import { canonicalNonAuthQuery, collectHostKnownTenants, extractHostTargetMarkers, hasAuthorityInTenant, readableHostMarkers, resolveHostTargetTenant, toOracleRecord, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
-import { extractEntryTenantMarkers } from '../src/server/composite-terminal.ts'
+import { scanEntryTenantMarkers } from '../src/server/composite-terminal.ts'
 import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const EDGE = 'https://edge.example.test'
@@ -351,7 +351,7 @@ function resolveTarget(pathAndQuery: string, json?: unknown, body?: string): str
   const known = collectHostKnownTenants({ dual_member: DUAL_LABEL }, [], () => [])
   const entry = signed('t', step({ id: 't', arm: 'probe', method: 'GET', status: 200, pathAndQuery, actor: DUAL, ...(json !== undefined ? { json } : {}), ...(body !== undefined ? { body } : {}) }))
   return resolveHostTargetTenant([[entry]], e =>
-    readableHostMarkers(extractHostTargetMarkers(e, known, x => extractEntryTenantMarkers(x, known))) ?? new Set<string>())
+    readableHostMarkers(extractHostTargetMarkers(e, known, x => scanEntryTenantMarkers(x, known))) ?? new Set<string>())
 }
 
 test('@kernel tenant authority: export/file/download/blob/bucket path owners and response bodies resolve a third tenant outside the persona labels', () => {
@@ -503,7 +503,7 @@ test('@kernel R3-05 Neon Bugs 3.1, 3.2, 3.3, 3.4: body-echo spoofing, dot/matrix
   const resolveWithReq = (pathAndQuery: string, json: unknown, requestJson?: unknown, body?: string) => {
     const entry = signed('t', step({ id: 't', arm: 'probe', method: 'POST', status: 200, pathAndQuery, actor: DUAL, ...(json !== undefined ? { json } : {}), ...(body !== undefined ? { body } : {}), ...(requestJson !== undefined ? { requestJson } : {}) }))
     return resolveHostTargetTenant([[entry]], e =>
-      readableHostMarkers(extractHostTargetMarkers(e, known, x => extractEntryTenantMarkers(x, known))) ?? new Set<string>())
+      readableHostMarkers(extractHostTargetMarkers(e, known, x => scanEntryTenantMarkers(x, known))) ?? new Set<string>())
   }
 
   // Bug 3.1: requestJson body echo & nested query JSON/KV never spoof a third tenant

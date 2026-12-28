@@ -17,6 +17,8 @@ import {
   isJobOrHandleStub,
   normalizeGuardPath,
   originsAgree,
+  scanTenantMarkers,
+  type TenantMarkerScan,
 } from '../../v8-oracle-families.ts'
 import {
   buildCapOriginIndex,
@@ -543,17 +545,26 @@ export function extractRouteTenantMarkers(
   return out
 }
 /** Response JSON markers plus host-known CSV/TSV/KV text markers (text fallback is inert without `known`). */
-export const respTenants = (e: Entry, known?: StrSet): Set<string> =>
-  extractTenantMarkers(e.step.json, e.step.body, false, known)
+export const respTenants = (e: Entry, known?: StrSet): TenantMarkerScan =>
+  scanTenantMarkers(e.step.json, e.step.body, false, known)
 /** Veto-scope known set: every CSV/TSV/KV body token counts, so a non-host-known text tenant value stays a marker. */
 export const withTextTokens = (known: StrSet, e: Entry): StrSet =>
   e.step.json === undefined && typeof e.step.body === 'string'
     ? new Set([...known, ...e.step.body.toLowerCase().split(/[^\w.@-]+/)])
     : known
-/** Extract host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. */
-export function extractEntryTenantMarkers(entry: Entry, knownTenants?: StrSet): Set<string> {
-  const resp = respTenants(entry, knownTenants)
-  return resp.size > 0 ? resp : extractRouteTenantMarkers(rawPath(entry), knownTenants)
+/**
+ * Scan host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. `walk` stays the
+ * response's own; `respKnown` widens only the response text scan.
+ */
+export function scanEntryTenantMarkers(
+  entry: Entry,
+  knownTenants?: StrSet,
+  respKnown = knownTenants,
+): TenantMarkerScan {
+  const resp = respTenants(entry, respKnown)
+  return resp.markers.size > 0
+    ? resp
+    : { ...resp, markers: extractRouteTenantMarkers(rawPath(entry), knownTenants) }
 }
 export interface ExchangeTenantPrivilegeResult {
   forbidden: boolean

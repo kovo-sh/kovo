@@ -533,7 +533,9 @@ export function extractIssuedSignedUrl(rec: StepJsonSource): string {
 }
 export interface HostAuthzDimension {
   tenant: string
+  /** Empty when `tenantsClipped`: markers past a walk ceiling are unseen, so the set is unread, never partial. */
   responseTenants: Set<string>
+  tenantsClipped: boolean
   personaTenant: string
   responseScope: string
   issuedSignedResource: string
@@ -553,12 +555,15 @@ export function deriveRecordAuthzDimension(
     return {
       tenant: '',
       responseTenants: new Set(),
+      tenantsClipped: false,
       personaTenant: '',
       responseScope: '',
       issuedSignedResource: '',
       requestSignedResource: '',
     }
-  let responseTenants = extractTenantMarkers(rec.json, rec.body, true)
+  const scan = scanTenantMarkers(rec.json, rec.body, true),
+    tenantsClipped = scan.walk.kind === 'budget_exhausted'
+  let responseTenants = tenantsClipped ? new Set<string>() : scan.markers
   const rawPq = rec.pathAndQuery ?? rec.route ?? ''
   if (opts?.stripUrlTokens && responseTenants.size > 0 && rawPq) {
     const [p, q] = splitPq(rawPq),
@@ -579,6 +584,7 @@ export function deriveRecordAuthzDimension(
   return {
     tenant,
     responseTenants,
+    tenantsClipped,
     personaTenant,
     responseScope: extractResponseScope(rec),
     issuedSignedResource: canonicalSignedResource(extractIssuedSignedUrl(rec)),

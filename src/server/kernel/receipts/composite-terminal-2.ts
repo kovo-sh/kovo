@@ -19,7 +19,7 @@ import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
 import { reqPlane } from '../support/transcript-host-view.ts'
 import { parseRoleMemberships } from '../../oracle-invariants.ts'
-import { originsAgree, scanTenantMarkers } from '../../v8-oracle-families.ts'
+import { originsAgree } from '../../v8-oracle-families.ts'
 import {
   canonicalNonAuthQuery,
   cleanExactPath,
@@ -37,7 +37,7 @@ import {
   extractRouteTenantMarkers,
   rawPath,
   respTenants,
-  extractEntryTenantMarkers,
+  scanEntryTenantMarkers,
   withTextTokens,
   rawActor,
   tl,
@@ -83,31 +83,28 @@ export function evaluateExchangeTenantPrivilege(
   const routeTs = new Set(
     [...extractRouteTenantMarkers(rawPath(entry), profile.allTenants)].map(canon),
   )
-  const rTs = new Set([...respTenants(entry, profile.allTenants)].map(canon))
-  // QA-7D9F4030B: an unreadable request resolves no tenant (`null`), and fails closed below once no admin tenant hits.
+  const rTs = new Set([...respTenants(entry, profile.allTenants).markers].map(canon))
+  // QA-7D9F4030B: an unreadable request or a clipped response resolves no tenant (`null`), and fails closed below once no
+  // admin tenant hits.
   const hostTs = readableHostMarkers(
     extractHostTargetMarkers(
       entry,
       profile.allTenants,
-      e => extractEntryTenantMarkers(e, profile.allTenants),
+      e => scanEntryTenantMarkers(e, profile.allTenants),
       opts.mintedEntityIds,
       al,
     ),
   )
   // Host-known gating narrows only resolution: the ambiguity veto also counts non-host-known text tenant values (as the
   // JSON path does), so an unknown CSV/KV tenant beside a host-bound tenant fails closed.
-  const vetoTs = readableHostMarkers(
-    extractHostTargetMarkers(
+  const vetoMs = extractHostTargetMarkers(
       entry,
       profile.allTenants,
-      e => {
-        const r = respTenants(e, withTextTokens(profile.allTenants, e))
-        return r.size > 0 ? r : extractRouteTenantMarkers(rawPath(e), profile.allTenants)
-      },
+      e => scanEntryTenantMarkers(e, profile.allTenants, withTextTokens(profile.allTenants, e)),
       opts.mintedEntityIds,
       al,
     ),
-  )
+    vetoTs = readableHostMarkers(vetoMs)
   const capTs = new Set<string>(),
     rawA = rawActor(entry)
   for (const c of [
@@ -125,14 +122,16 @@ export function evaluateExchangeTenantPrivilege(
     return !opts.isTermHop && opts.allowDualAbacPrimeHop
       ? allow(adminHit)
       : forbid(adminMsg(adminHit), adminHit)
-  if (!hostTs || !vetoTs) return forbid(ambig(' (unreadable request body)'))
+  if (!hostTs || !vetoTs)
+    return forbid(
+      ambig(
+        vetoMs.kind === 'clipped'
+          ? ' (response past the read ceiling)'
+          : ' (unreadable request body)',
+      ),
+    )
   const ambigTs = new Set([...hostTs, ...vetoTs])
   if (ambigTs.size > 1) return forbid(ambig(` (${[...ambigTs].sort().join(', ')})`))
-  // A tenant marker past the walk ceiling is unseen, never absent: a clipped response names no single tenant.
-  const vetoKnown = withTextTokens(profile.allTenants, entry)
-  const seen = scanTenantMarkers(entry.step.json, entry.step.body, false, vetoKnown)
-  if (seen.walk.kind === 'budget_exhausted')
-    return forbid(ambig(' (response past the read ceiling)'))
   if (hostTs.size === 1) return allow([...hostTs][0]!)
   if (opts.isTermHop || !opts.isDualTenantAbac)
     return forbid(ambig(' (no host-bound route or response tenant)'))

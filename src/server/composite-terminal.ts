@@ -9,7 +9,7 @@ export {
   isHighEntropyBindingToken,
   collectCitedReceiptExchanges,
   parsePersonaPrivilegeProfile,
-  extractEntryTenantMarkers,
+  scanEntryTenantMarkers,
   matchesNormalizedCtrlPath,
 } from './kernel/receipts/composite-terminal-1.ts'
 export type {

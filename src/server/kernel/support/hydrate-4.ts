@@ -32,7 +32,7 @@ import {
   concreteTarget,
   containsExactTenantToken,
   deniedControlBindsAction,
-  extractTenantMarkers,
+  scanTenantMarkers,
   findNonErrorBatchRecord,
   hostKnownTenants,
 } from '../../v8-oracle-families.ts'
@@ -212,9 +212,15 @@ export function hydrateDualTenant(h: HCtx): void {
     const recView = (e: HEntry | undefined, r: StrRec | null): RecView => {
       if (!e || !r) return emptyView
       const top = Object.fromEntries(Object.entries(r).filter(([, v]) => typeof v === 'string')),
-        tM = extractTenantMarkers(top, '', true),
-        m = tM.size ? tM : extractTenantMarkers(r, '', true)
-      if ((own && m.has(own)) || (m.size > 1 && [...m].some(hasEnt)))
+        topScan = scanTenantMarkers(top, '', true),
+        tM = topScan.markers,
+        { markers: m, walk } = tM.size ? topScan : scanTenantMarkers(r, '', true)
+      // An own marker past a walk ceiling is unseen, never absent: a clipped record holds the veto.
+      if (
+        walk.kind === 'budget_exhausted' ||
+        (own && m.has(own)) ||
+        (m.size > 1 && [...m].some(hasEnt))
+      )
         return { markers: [], all: m, vetoed: true }
       const refl = reflectedRequestTokensOf(e)
       switch (refl.kind) {
