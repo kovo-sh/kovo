@@ -357,7 +357,11 @@ export function makeFetch(
           const errText = errorBody.kind === 'read' ? errorBody.text : ''
           // Self-bounding: a rejected knob is dropped, a rejected effort value replaced at most twice before that.
           const strippedWire = withoutRejectedKnob(settings, wire, response.status, errText, a =>
-            options.onReasoningAdaptation?.({ ...a, model: settings.model, protocol: settings.protocol }),
+            options.onReasoningAdaptation?.({
+              ...a,
+              model: settings.model,
+              protocol: settings.protocol,
+            }),
           )
           if (strippedWire !== null) {
             wire = strippedWire

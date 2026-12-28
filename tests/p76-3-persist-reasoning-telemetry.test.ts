@@ -191,7 +191,11 @@ describe('reasoning adaptations are durable run events', () => {
   })
 
   test('an accepted effort records nothing', async t => {
-    const s = await swarm(t, profile(), wire(() => served(TOKENS), notFound))
+    const s = await swarm(
+      t,
+      profile(),
+      wire(() => served(TOKENS), notFound),
+    )
     await s.ask()
     assert.deepEqual(s.events(), [])
   })
@@ -352,7 +356,7 @@ describe('upstream provider from the OpenRouter generation record', () => {
       [ORIGIN, null],
     ] as const)
       assert.equal(await resolveOpenRouterGenerationMeta(origin, KEY, id, fetchFn), null)
-    assert.deepEqual(sent, [])
+    assert.equal(sent.length, 0)
 
     const meta = await resolveOpenRouterGenerationMeta(ORIGIN, KEY, 'gen-1', fetchFn)
     assert.ok(meta)
