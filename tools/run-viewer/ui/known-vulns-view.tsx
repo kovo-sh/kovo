@@ -1,0 +1,393 @@
+/** A run's records beside the flaws its app is known to have. Every sentence comes from `known-vulns-wording.ts`. */
+import { Link } from '@tanstack/react-router'
+import { type ReactNode, useCallback, useState } from 'react'
+import { Icon } from '../../../src/components/run/icons.tsx'
+import { cn, runBtn, runIconBtn } from '../../../src/components/run/tw.ts'
+import { say } from './known-vulns-wording.ts'
+import type {
+  KnownVuln,
+  KnownVulnAnswer,
+  KnownVulnExchange,
+  KnownVulnFacts,
+  KnownVulnRequestGroup,
+  KnownVulns,
+  ReasonText,
+  SavedBody,
+} from '../shared.ts'
+import { Block, Explained, Facts, NOTE, PRE } from './run-timeline/detail-parts.tsx'
+import { fmtClock } from './run-timeline/model.ts'
+import { Notice } from './run-timeline/page-frame.tsx'
+import { SidePanel } from './run-timeline/side-panel.tsx'
+import { useJson } from './use-json.ts'
+
+const pathOf = (runId: string, ...rest: readonly string[]): string =>
+  `/api/runs/${[runId, 'known-vulnerabilities', ...rest].map(encodeURIComponent).join('/')}`
+
+/** What the side panel shows of a flaw: one request, or its answer. */
+type Shown =
+  | { readonly kind: 'request'; readonly caseId: string; readonly id: string }
+  | { readonly kind: 'answer'; readonly caseId: string }
+
+export function KnownVulnsView({
+  runId,
+  flaw,
+  onOpen,
+}: {
+  runId: string
+  /** The open flaw. */
+  flaw: string | null
+  onOpen: (caseId: string | undefined) => void
+}) {
+  const state = useJson<KnownVulns>(pathOf(runId))
+  const [shown, setShown] = useState<Shown | null>(null)
+  const close = useCallback(() => setShown(null), [])
+  if (state.kind === 'loading') return <p className={cn(NOTE, 'p-[18px]')}>{say('loading')}</p>
+  if (state.kind === 'failed') return <p className={cn(NOTE, 'p-[18px]')}>{state.message}</p>
+  const { summary, notices, cases } = state.data
+  return (
+    <>
+      {notices.map(notice => (
+        <Notice key={notice}>{notice}</Notice>
+      ))}
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <section
+          aria-label={say('tab')}
+          tabIndex={0}
+          className="min-w-0 flex-1 overflow-auto outline-none"
+        >
+          <h1 className="m-0 border-b border-line px-[18px] py-3 text-[13px] font-medium text-fg">
+            {summary.join(' · ')}
+          </h1>
+          <ul className="m-0 list-none p-0">
+            {cases.map(known => (
+              <FlawRow
+                key={known.id}
+                runId={runId}
+                known={known}
+                isOpen={known.id === flaw}
+                onToggle={() => {
+                  close()
+                  onOpen(known.id === flaw ? undefined : known.id)
+                }}
+                onShow={setShown}
+              />
+            ))}
+          </ul>
+        </section>
+        {shown !== null && (
+          <SidePanel onClose={close}>
+            <ShownPanel key={JSON.stringify(shown)} runId={runId} shown={shown} onClose={close} />
+          </SidePanel>
+        )}
+      </div>
+    </>
+  )
+}
+
+const SCORE_COLOR = { found: 'text-ok-text', missed: 'text-danger', not_scored: 'text-fg-subtle' }
+
+function FlawRow({
+  runId,
+  known,
+  isOpen,
+  onToggle,
+  onShow,
+}: {
+  runId: string
+  known: KnownVuln
+  isOpen: boolean
+  onToggle: () => void
+  onShow: (shown: Shown) => void
+}) {
+  const { score, title, headline, notices } = known
+  return (
+    <li className="border-b border-line text-[12.5px]" data-flaw={known.id}>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={onToggle}
+        className={cn(
+          'flex h-auto w-full items-baseline gap-3 rounded-none border-0',
+          'bg-transparent px-[18px] py-2 text-left font-normal text-fg shadow-none hover:bg-hover',
+        )}
+      >
+        <span aria-hidden="true" className="flex-none text-fg-subtle">
+          {isOpen ? '▾' : '▸'}
+        </span>
+        <span className={cn('w-[150px] flex-none', SCORE_COLOR[score.kind])}>{score.text}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <span className="block font-medium">{title}</span>
+          <span className="block text-fg-muted">{headline}</span>
+          {notices.map(notice => (
+            <span key={notice} className="block text-warn-text">
+              {notice}
+            </span>
+          ))}
+        </span>
+      </button>
+      {isOpen && <FlawDetail runId={runId} known={known} onShow={onShow} />}
+    </li>
+  )
+}
+
+function FlawDetail({
+  runId,
+  known,
+  onShow,
+}: {
+  runId: string
+  known: KnownVuln
+  onShow: (shown: Shown) => void
+}) {
+  const {
+    id: caseId,
+    description,
+    severity,
+    vulnClass,
+    expectedCheck,
+    routes,
+    records,
+    parameter,
+  } = known
+  const showRequest = (id: string) => onShow({ kind: 'request', caseId, id })
+  return (
+    <div className="flex flex-col gap-4 px-[18px] pb-4 pl-[46px] pt-2">
+      <p className="m-0 max-w-[900px] whitespace-pre-wrap">{description}</p>
+      <Facts
+        rows={[
+          [say('severity'), severity],
+          [say('vulnClass'), vulnClass],
+          [say('expectedCheck'), expectedCheck],
+          [say('routes'), routes.map(route => <Route key={route} text={route} />)],
+          ...(parameter === null
+            ? []
+            : [[say('parameter'), <Route key="parameter" text={parameter} />] as const]),
+        ]}
+      />
+      <div>
+        <button
+          type="button"
+          className={runBtn({ size: 'xs' })}
+          onClick={() => onShow({ kind: 'answer', caseId })}
+        >
+          {say('showAnswer')}
+        </button>
+      </div>
+      {records !== null && (
+        <>
+          <Block title={records.requests}>
+            {records.groups.map(group => (
+              <RequestGroup
+                key={JSON.stringify([group.persona, group.route, group.status])}
+                runId={runId}
+                group={group}
+                onShow={showRequest}
+              />
+            ))}
+          </Block>
+          {[records.proofs, records.kernel, records.leads].map((facts, index) => (
+            <FactList key={index} runId={runId} facts={facts} onShow={showRequest} />
+          ))}
+        </>
+      )}
+      {known.similarRoutes.length > 0 && (
+        <Block title={say('similarRoutes')}>
+          <ul className="m-0 list-none p-0">
+            {known.similarRoutes.map(route => (
+              <li key={route}>
+                <Route text={route} />
+              </li>
+            ))}
+          </ul>
+        </Block>
+      )}
+    </div>
+  )
+}
+
+const Route = ({ text }: { text: string }) => (
+  <span className="block font-mono text-[12px] [overflow-wrap:anywhere]">{text}</span>
+)
+
+/** An agent's chat or a review's, on the timeline. */
+const ChatLink = ({ runId, id, children }: { runId: string; id: string; children: ReactNode }) => (
+  <Link
+    to="/runs/$runId"
+    params={{ runId }}
+    search={{ agent: id }}
+    className="text-accent-text no-underline hover:underline"
+  >
+    {children}
+  </Link>
+)
+
+function RequestGroup({
+  runId,
+  group: { persona, route, status, requests },
+  onShow,
+}: {
+  runId: string
+  group: KnownVulnRequestGroup
+  onShow: (id: string) => void
+}) {
+  return (
+    <details className="max-w-[900px] rounded-control border border-line">
+      <summary className="cursor-pointer px-2.5 py-1.5 [overflow-wrap:anywhere]">
+        <span className="font-mono text-[12px]">{route}</span> · {persona} · {status} ·{' '}
+        {say('requestCount', { count: requests.length })}
+      </summary>
+      <ul className="m-0 list-none border-t border-line p-0">
+        {requests.map(({ id, at, agent, kernel }) => (
+          <li key={id} className="flex flex-wrap items-baseline gap-x-3 px-2.5 py-1">
+            <span className="tabular-nums text-fg-subtle">{fmtClock(at)}</span>
+            <span>
+              {agent.id === null ? (
+                agent.name
+              ) : (
+                <ChatLink runId={runId} id={agent.id}>
+                  {agent.name}
+                </ChatLink>
+              )}
+            </span>
+            {kernel.map(text => (
+              <span key={text} className="rounded-control border border-line px-1.5 text-fg-muted">
+                {text}
+              </span>
+            ))}
+            <ShowRequest onClick={() => onShow(id)} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+const ShowRequest = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" className={runBtn({ size: 'xs' })} onClick={onClick}>
+    {say('showRequest')}
+  </button>
+)
+
+const Reason = ({ reason: { text, code } }: { reason: ReasonText }) => (
+  <span>
+    <Explained text={text} code={code} />
+  </span>
+)
+
+function FactList({
+  runId,
+  facts: { text, items },
+  onShow,
+}: {
+  runId: string
+  facts: KnownVulnFacts
+  onShow: (id: string) => void
+}) {
+  return (
+    <Block title={text}>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+        {items.map(({ text: fact, reason, note, requestId, reviewId }, index) => (
+          <li key={index} className="flex flex-wrap items-baseline gap-x-3">
+            <span>{fact}</span>
+            {reason !== null && <Reason reason={reason} />}
+            {note !== null && <span className="text-fg-muted">{note}</span>}
+            {reviewId !== null && (
+              <ChatLink runId={runId} id={reviewId}>
+                {say('openReview')}
+              </ChatLink>
+            )}
+            {requestId !== null && <ShowRequest onClick={() => onShow(requestId)} />}
+          </li>
+        ))}
+      </ul>
+    </Block>
+  )
+}
+
+function ShownPanel({
+  runId,
+  shown,
+  onClose,
+}: {
+  runId: string
+  shown: Shown
+  onClose: () => void
+}) {
+  const title = shown.kind === 'answer' ? say('answer') : say('exchange')
+  return (
+    <section aria-label={title} className="absolute inset-0 z-[3] flex flex-col bg-panel">
+      <header className="flex h-9 flex-none items-center gap-2 border-b border-line-2 bg-sunk pl-3.5 pr-1.5 text-[12.5px]">
+        <span className="min-w-0 flex-1 truncate font-medium text-fg">{title}</span>
+        <button
+          type="button"
+          aria-label="Close"
+          className={runIconBtn({ size: 'sm' })}
+          onClick={onClose}
+        >
+          <Icon name="x" size={13} />
+        </button>
+      </header>
+      <div
+        role="region"
+        aria-label={title}
+        tabIndex={0}
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-3.5 outline-none"
+      >
+        {shown.kind === 'answer' ? (
+          <Answer path={pathOf(runId, shown.caseId, 'answer')} />
+        ) : (
+          <Exchange path={pathOf(runId, shown.caseId, 'requests', shown.id)} />
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Answer({ path }: { path: string }) {
+  const state = useJson<KnownVulnAnswer>(path)
+  if (state.kind !== 'ready') return <Waiting state={state} />
+  const { note, ref, text } = state.data
+  return (
+    <>
+      {ref !== null && <Route text={ref} />}
+      {note !== null && <p className={NOTE}>{note}</p>}
+      {text !== null && <pre className={PRE}>{text}</pre>}
+    </>
+  )
+}
+
+function Exchange({ path }: { path: string }) {
+  const state = useJson<KnownVulnExchange>(path)
+  if (state.kind !== 'ready') return <Waiting state={state} />
+  const { route, status, request, response } = state.data
+  return (
+    <>
+      <p className="m-0 text-[12.5px]">
+        <span className="font-mono text-[12px] [overflow-wrap:anywhere]">{route}</span> · {status}
+      </p>
+      <Body title={say('requestBody')} body={request} />
+      <Body title={say('responseBody')} body={response} />
+    </>
+  )
+}
+
+const Waiting = ({
+  state,
+}: {
+  state: { readonly kind: 'loading' } | { readonly kind: 'failed'; readonly message: string }
+}) => <p className={NOTE}>{state.kind === 'loading' ? say('loading') : state.message}</p>
+
+function Body({ title, body }: { title: string; body: SavedBody }) {
+  return (
+    <Block title={title}>
+      {body.kind === 'none' ? (
+        <p className={NOTE}>{body.reason}</p>
+      ) : (
+        <>
+          {body.note !== null && <p className={NOTE}>{body.note}</p>}
+          <pre className={PRE}>{body.text}</pre>
+        </>
+      )}
+    </Block>
+  )
+}

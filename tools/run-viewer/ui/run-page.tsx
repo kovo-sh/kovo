@@ -5,18 +5,9 @@ import type { ReactNode } from 'react'
 import type { RunTimeline } from '../../../src/actions/run-timeline.ts'
 import type { LoopStepPage, TimelineStepPage } from './run-timeline/shown-answers.ts'
 import { AgentChat } from './run-timeline/agent-chat.tsx'
-import {
-  chatTitleOf,
-  hasRunningRow,
-  parseOpen,
-  serializeOpen,
-} from './run-timeline/model.ts'
+import { chatTitleOf, hasRunningRow, parseOpen, serializeOpen } from './run-timeline/model.ts'
 import { MissingRecords } from './run-timeline/missing-records.tsx'
-import {
-  LiveContent,
-  Notice,
-  TimelineFrame,
-} from './run-timeline/page-frame.tsx'
+import { LiveContent, Notice, TimelineFrame } from './run-timeline/page-frame.tsx'
 import { isKeyboardInTable, SidePanel } from './run-timeline/side-panel.tsx'
 import { StepDetailView } from './run-timeline/step-detail.tsx'
 import { TimelineTable } from './run-timeline/timeline-table.tsx'
@@ -26,6 +17,8 @@ import { runBtn, runIconBtn } from '../../../src/components/run/tw.ts'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import type { RunHeader, RunPage as RunAnswer } from '../shared.ts'
 import { runTitleOf } from './run-title.ts'
+import { say } from './known-vulns-wording.ts'
+import { KnownVulnsView } from './known-vulns-view.tsx'
 import { FileView, RunFilesView } from './run-files.tsx'
 import { useJson } from './use-json.ts'
 import { lastSeenSearch } from './use-runs-list.ts'
@@ -33,15 +26,16 @@ import { lastSeenSearch } from './use-runs-list.ts'
 /**
  * `open`: the open rows. `agent`: whose chat is open. `turn`: the 1-based place of the turn in view in that chat. `step`:
  * the step whose details are open; with an `agent`, over that agent's chat. `view` and `file`: the working files, and the
- * one being read.
+ * one being read. `flaw`: the open one of the known vulnerabilities.
  */
 export interface RunSearch {
   open?: string
   agent?: string
   turn?: number
   step?: string
-  view?: 'files'
+  view?: 'files' | 'known'
   file?: string
+  flaw?: string
 }
 
 function hrefOf(path: string, search: RunSearch): string {
@@ -101,11 +95,12 @@ interface RunPageProps {
 
 export function RunPage(props: RunPageProps) {
   const { run, search, onSearch } = props
-  const showsFiles = search.view === 'files'
+  // A link to a page this reader does not have opens the timeline.
+  const view = search.view === 'known' && !run.hasKnownVulnerabilities ? undefined : search.view
   const { title, permissionLevel } = runTitleOf(run)
   const permission = permissionLevel === null ? null : `Permission level ${permissionLevel}`
-  const tab = (label: string, isOpen: boolean, view: 'files' | undefined) =>
-    isOpen ? (
+  const tab = (label: string, to: RunSearch['view']) =>
+    view === to ? (
       <span aria-current="page" className="flex-none font-medium text-fg">
         {label}
       </span>
@@ -113,7 +108,7 @@ export function RunPage(props: RunPageProps) {
       <Link
         to="/runs/$runId"
         params={{ runId: run.runId }}
-        search={{ ...search, view, file: undefined }}
+        search={{ ...search, view: to, file: undefined, flaw: undefined }}
         // Both tabs share a path, so the router must tell them apart by `view`.
         activeOptions={{ exact: true, includeSearch: true, explicitUndefined: true }}
         className={PLAIN_LINK}
@@ -128,15 +123,22 @@ export function RunPage(props: RunPageProps) {
       runName={title}
       trail={
         <>
-          {tab('Timeline', !showsFiles, undefined)}
-          {tab('Working files', showsFiles, 'files')}
+          {tab('Timeline', undefined)}
+          {tab('Working files', 'files')}
+          {run.hasKnownVulnerabilities && tab(say('tab'), 'known')}
           <span className="ml-auto flex-none text-fg-subtle">
             {[run.app, permission, run.status].filter(Boolean).join(' · ')}
           </span>
         </>
       }
     >
-      {showsFiles ? (
+      {view === 'known' ? (
+        <KnownVulnsView
+          runId={run.runId}
+          flaw={search.flaw ?? null}
+          onOpen={flaw => void onSearch({ flaw })}
+        />
+      ) : view === 'files' ? (
         <RunFilesView
           runId={run.runId}
           file={search.file ?? null}

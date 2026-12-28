@@ -307,6 +307,33 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     await noop({ 'src/shared/deep.ts': 'export {}' })
   })
 
+  test('each update writes who may open the known vulnerabilities, or takes the list away', async t => {
+    const { box } = await running(t)
+    const file = join(box.home, 'ips.json')
+    const list = ['--allowed-client-ips-file', file, '--workers', 'w1']
+    const program = (name: string, body: string) =>
+      writeFileSync(join(box.home, 'bin', name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 })
+    const Peer = { a: { TailscaleIPs: ['100.64.0.7'], Tags: ['tag:employee'] } }
+    const status = JSON.stringify({ Self: { TailscaleIPs: ['100.64.0.9'] }, Peer })
+    program('tailscale', `echo '${status}'`)
+    program('ssh', 'echo 0.000; exit 28')
+    assert.equal((await box.update('', list)).code, 0)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).ips, ['100.64.0.7'])
+
+    program('ssh', 'echo 0.012')
+    const { code, output } = await box.update('', list)
+    assert.equal(code, 0)
+    assert.match(output, /closed to everyone: w1 can connect to the viewer/)
+    assert.equal(existsSync(file), false)
+
+    for (const wrong of [
+      list.slice(0, 2),
+      list.slice(2),
+      [...list.slice(0, 3), '-oProxyCommand=x'],
+    ])
+      assert.notEqual((await box.update('', wrong)).code, 0, wrong.join(' '))
+  })
+
   test('a release that cannot be built or fails its check never touches the running viewer', async t => {
     const { box, first } = await running(t)
     const pid = box.pid()

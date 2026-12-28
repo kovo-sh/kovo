@@ -123,6 +123,57 @@ read the viewer through a teammate's browser, it answers only to the names in `-
 `host:port`) and refuses requests other sites make, except a clicked link that opens a page in a tab. A request for another
 host name is refused with a link to the first name in the list, so put the address people use first, with its port.
 
+## Known vulnerabilities
+
+Off by default. A run of an app with an answer key gets a "Known vulnerabilities" page: which known flaws the run's own
+`report.json` counts as found or missed, and what the run recorded of each: requests, proofs, kernel records, leads and
+reviews. No model is asked, and every sentence is in `ui/known-vulns-wording.ts`.
+
+```sh
+node tools/run-viewer/server.mts ... --keys-dir ~/answer-keys --allowed-client-ips-file ~/viewer-access/ips.json
+node tools/run-viewer/deploy/update-devbox.mts ... --allowed-client-ips-file ~/viewer-access/ips.json --workers w1,w2
+```
+
+`--keys-dir` holds one JSON file per app, or per version of its key, read once at start:
+
+```json
+{
+  "schema": "kovo.known-vulns.v1",
+  "app": "app-a",
+  "keyCommit": "1a2b3c4",
+  "keyDate": "2026-12-01",
+  "cases": [
+    {
+      "caseId": "loan-read",
+      "title": "Loans of others can be read",
+      "description": "...",
+      "severity": "high",
+      "vulnClass": "idor",
+      "expectedCheck": "bola",
+      "method": "GET",
+      "pathTemplate": "/api/loans/{id}",
+      "matchEndpoints": [{ "method": "GET", "pathTemplate": "/v2/loans/{id}" }],
+      "solutionRef": "loans.md",
+      "solutionText": "...",
+      "solutionMatch": "exact_id",
+      "parameter": "id"
+    }
+  ]
+}
+```
+
+A solution and its `parameter` are shown only with `solutionMatch` `exact_id` or `unique_route`. An operation of a single-address API is written
+`/graphql#gql:mutation:closeLoan`.
+
+Scans must not read the keys:
+
+- The folder must be apart from the runs and from the viewer's checkout, or the page stays off and the log says why.
+- Only the addresses in `--allowed-client-ips-file` get the page. Everyone else, and everyone when the file is missing, empty
+  or damaged, gets a 403. Behind `tailscale serve` the address is the last one in `X-Forwarded-For`, which the proxy writes;
+  on a network address it is the connection's own.
+- The updater writes that file at every update, from the tags in `tailscale status`. It first has each of `--workers` (every
+  machine that runs scans) try to connect to the viewer, and removes the file when one can, or cannot be asked.
+
 ## Who can read the copies
 
 - Copies are owner-only (folders `0700`, files `0600`). `sweep.mts` refuses a destination inside a checkout, a benchmark
@@ -148,7 +199,7 @@ host name is refused with a link to the first name in the list, so put the addre
 ## Links
 
 `/runs/<run>`, `/runs/<run>?agent=<agent>`, `/runs/<run>?agent=<agent>&turn=<turn>`, `/runs/<run>?step=<step>` and
-`/runs/<run>?view=files&file=<path>` can be shared with anyone who can open the viewer. So can a page of the runs list with its filters,
+`/runs/<run>?view=files&file=<path>` and `/runs/<run>?view=known&flaw=<case>` can be shared with anyone who can open the viewer. So can a page of the runs list with its filters,
 `/?app=<app>&page=<page>`. An older
 `/runs/<run>/steps/<step>` link opens the timeline with that step beside it.
 
@@ -158,7 +209,7 @@ host name is refused with a link to the first name in the list, so put the addre
 node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
 node --test tests/run-viewer-pull-and-reserve.test.ts tests/run-viewer-tailscale-signin.test.ts
 node --test tests/run-viewer-load-list-pages.test.ts tests/run-viewer-load-compress-cache.test.ts
-node --test tests/run-viewer-devbox-no-signin.test.ts tests/vis2-catchup-updater.test.ts
+node --test tests/run-viewer-devbox-no-signin.test.ts tests/vis2-catchup-updater.test.ts tests/vis2-known-vulns.test.ts
 node --test tests/ui/run-viewer.test.ts tests/ui/run-timeline*.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```
