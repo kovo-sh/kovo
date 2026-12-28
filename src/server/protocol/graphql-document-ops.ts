@@ -100,8 +100,8 @@ function decodedPostEffect(wire: ProtocolRequestInput): RequestStateEffect {
 }
 
 /**
- * pmr-4b2c1d9debb5: padding never changes what a `POST` does. `unknown` is not fail-closed for every caller (a labelled
- * `unknown` exchange may be credited as a readback), so a JSON body past the codec's parse bound is decoded from its
+ * pmr-4b2c1d9debb5: padding never changes what a `POST` does. `unknown` is not fail-closed for every caller (a read
+ * veto keeps it, a write credit drops it), so a JSON body past the codec's parse bound is decoded from its
  * whole wire value, as the same body without its padding is: a REST write or a GraphQL mutation still writes. A GraphQL
  * read, or a text no reader here can type, stays `unknown`, never `read`. A document past the parser's own bound is typed
  * by its outline (`documentOutline`).
@@ -145,11 +145,19 @@ function stringEnd(source: string, at: number): number {
 /**
  * R3-05: padding inside a document past the parser's own bound hid its operations too. The outline keeps every
  * definition head (kind, name, order) and empties each selection set, argument list, string and comment, so the ONE
- * parser still types and selects the operation. Text with an open string or bracket, or without a selection set, is no
+ * parser still types and selects the operation. A run of ignored characters (GraphQL 2.1.7: whitespace, line ends, BOM,
+ * commas) and comments between tokens is one space. Text with an open string or bracket, or without a selection set, is no
  * executable document (`''`): a long REST `query` term.
  */
 function documentOutline(source: string): string {
   let out = ''
+  // `out` ends in a space (kept beside it: reading the end of a growing string copies it each time).
+  let spaced = false
+  const add = (text: string): void => {
+    if (text === ' ' && spaced) return
+    out += text
+    spaced = text.endsWith(' ')
+  }
   let depth = 0
   let i = 0
   while (i < source.length) {
@@ -157,21 +165,21 @@ function documentOutline(source: string): string {
     if (c === '"') {
       i = stringEnd(source, i)
       if (i < 0) return ''
-      if (depth === 0) out += '"" '
+      if (depth === 0) add('"" ')
       continue
     }
     if (c === '#') {
       while (i < source.length && source[i] !== '\n' && source[i] !== '\r') i += 1
-      if (depth === 0) out += ' '
+      if (depth === 0) add(' ')
       continue
     }
     if (c === '{' || c === '(' || c === '[') {
-      if (depth === 0) out += c === '{' ? '{ a }' : ' '
+      if (depth === 0) add(c === '{' ? '{ a }' : ' ')
       depth += 1
     } else if (c === '}' || c === ')' || c === ']') {
       depth -= 1
       if (depth < 0) return ''
-    } else if (depth === 0 && !(c.trim() === '' && out.endsWith(' '))) out += c
+    } else if (depth === 0) add(c === ',' || c.trim() === '' ? ' ' : c)
     i += 1
   }
   return depth === 0 && out.includes('{') ? out : ''
