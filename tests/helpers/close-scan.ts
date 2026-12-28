@@ -6,8 +6,7 @@ import { brokerHeaderFields } from '../../src/server/boundary/transport/broker-t
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { composeRun } from '../../src/server/app/compose/compose-run.ts'
@@ -27,7 +26,6 @@ import { createLlmTurnSource } from '../../src/server/orchestration/run-session-
 import { openRunSession } from '../../src/server/orchestration/run-session.ts'
 import { projectReposDir } from '../../src/server/remediation/github-repo-sync-api.ts'
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
-import { Store } from '../../src/server/store.ts'
 import { recordWireExchange } from '../../src/server/verify/exchange-recorder.ts'
 import type {
   AttorneyBrief,
@@ -40,6 +38,8 @@ import {
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { setupApprovedRun, type ApprovedRunPersona } from '../v4-tier-helpers.ts'
 import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './review-lead-premise-fixture.ts'
+import { storeScratchDir } from './store-scratch-root.ts'
+import { openPrimedStore } from './store-template.ts'
 import { withEnv } from './with-env.ts'
 
 export const REVOKE = '/api/orgs/org-a/api-keys/revoke'
@@ -103,14 +103,36 @@ const SOURCE =
   'export const rotate = (req, res) => res.json({})\n' +
   "export const list = (req, res) => (req.user.role === 'owner' ? res.json(keys) : res.status(403).end())\n"
 
+/** The committed `SOURCE` repo, built once by real git; every scan gets its own copy. */
+let sourceRepo: string | null = null
+
+function sourceRepoTemplate(): string {
+  // A warm runner process removes each file's TMPDIR, so a template from an earlier file may be gone.
+  if (sourceRepo !== null && existsSync(sourceRepo)) return sourceRepo
+  const dir = storeScratchDir('kovo-clead-repo-tpl-')
+  process.once('exit', () => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'app')
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  writeFileSync(join(repo, 'src/keys.js'), SOURCE)
+  const identity = ['-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa']
+  for (const args of [
+    ['init', '-q'],
+    ['add', '.'],
+    ['commit', '-qm', 'fixture'],
+  ])
+    execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
+  sourceRepo = repo
+  return repo
+}
+
 /** One approved run over a real store and git intake: seal or record evidence, open sessions, close them. */
 export async function closeScan(
   t: TestContext,
   { personas = [] }: { readonly personas?: readonly ApprovedRunPersona[] } = {},
 ) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-clead-reconcile-'))
-  const storage = new Store(dir)
+  const dir = storeScratchDir('kovo-clead-reconcile-')
+  const storage = openPrimedStore(dir)
   const { run, runId } = await setupApprovedRun(storage, {
     seeds: [ORIGIN],
     personas: [...personas],
@@ -124,15 +146,7 @@ export async function closeScan(
     env[Symbol.dispose]()
   })
   const repo = join(projectReposDir(storage.directory, storage.run(runId).projectId), 'acme', 'app')
-  mkdirSync(join(repo, 'src'), { recursive: true })
-  writeFileSync(join(repo, 'src/keys.js'), SOURCE)
-  const identity = ['-c', 'user.email=qa@kovo.test', '-c', 'user.name=qa']
-  for (const args of [
-    ['init', '-q'],
-    ['add', '.'],
-    ['commit', '-qm', 'fixture'],
-  ])
-    execFileSync('git', ['-C', repo, ...identity, ...args], { stdio: 'ignore' })
+  cpSync(sourceRepoTemplate(), repo, { recursive: true, verbatimSymlinks: true })
 
   /** `signal`: the operator's own abort of the session's run. */
   const open = (
