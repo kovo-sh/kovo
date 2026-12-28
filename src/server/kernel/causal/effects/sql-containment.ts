@@ -30,7 +30,8 @@
  *      a predicate, projection or statement position an intended filter DSL or SQL console hands the client;
  *  U4. no client text outside `S`, on any plane of rule 4, carries the SQL that leads into `S` or opens the statement: that
  *      context is the application's, never a second console field's. A client text with no certain SQL reading (a
- *      statement template's `$x` variables) is searched all the same.
+ *      statement template's `$x` variables) is searched all the same, as is one inside a JSON document a leaf holds; a
+ *      value beside the slot may itself be a template variable's, so the SQL that leads into that value counts too.
  * Attribution: the canary is minted on the shared host order counter strictly before the probe was sent, no other
  * host exchange overlaps `[mint, probe done]`, every credited statement lies strictly inside the probe's span, and no
  * statement carries `V` before the probe was sent. Fail closed: a truncated journal or statement text, an unreadable
@@ -257,6 +258,18 @@ function decodedStrings(text: string): readonly string[] | null {
       }
   }
   return out
+}
+/**
+ * `texts` under every layer of percent-decoding and JSON encoding (a form field may hold a whole JSON document, whose
+ * escapes hide the SQL in its strings). No decoding lengthens a text, and a JSON string is shorter than its document.
+ */
+function decodedTexts(texts: readonly string[]): readonly string[] {
+  const seen = new Set(texts)
+  for (const t of seen) {
+    seen.add(percentDecodeFixpoint(t))
+    for (const s of decodedStrings(t) ?? []) seen.add(s)
+  }
+  return [...seen]
 }
 /**
  * The client keys of a JSON leaf path (`$`, then `.ident`, `[index]` or `["json key"]` segments; `wire-body-dispatch.ts`
@@ -584,16 +597,32 @@ function tokenEndAt(text: string, i: number, b: LexedText, k: number): number {
   if (runs(text.charAt(i)) && runs(text.charAt(i - 1))) return -1
   return runs(text.charAt(end - 1)) && runs(text.charAt(end)) ? -1 : end
 }
+/** Whether a token is a value, so a template variable may have put it there. */
+function isValueToken(kind: SqlToken['kind'] | undefined): boolean {
+  return kind === 'numeric_literal' || kind === 'string_literal' || kind === 'bound_param'
+}
 /**
- * Whether client text `c` holds the last two or first two tokens of `before` side by side. Read from the raw text, never
+ * The token pairs of `before` (each by its first index) that show whose SQL leads into the slot: the last two, the first
+ * two and, when the token before the last is a scalar a template variable may have filled in (`"a" = 4 LIMIT`, sent as
+ * `"a" = $x LIMIT $y`), the nearest pair before that scalar holding no value.
+ */
+function contextPairs(before: LexedText): readonly number[] {
+  const { tokens } = before
+  const last = tokens.length - 1
+  if (last < 1) return []
+  if (!isScalarToken(tokens[last - 1]?.kind)) return [last - 1, 0]
+  let k = last - 3
+  while (k > 0 && (isValueToken(tokens[k]?.kind) || isValueToken(tokens[k + 1]?.kind))) k -= 1
+  return k > 0 ? [last - 1, 0, k] : [last - 1, 0]
+}
+/**
+ * Whether client text `c` holds one of the {@link contextPairs} `pairs` of `before` side by side. Read from the raw text, never
  * from a lexed one: a statement template (`"a" = $x AND "b" = $y`) or a stray quote leaves a client text with no certain
  * SQL reading, and that must never pass for "no client context".
  */
-function carriesPair(c: ClientText, before: LexedText): boolean {
-  const last = before.tokens.length - 1
-  if (last < 1) return false
+function carriesPair(c: ClientText, before: LexedText, pairs: readonly number[]): boolean {
   for (let i = 0; i < c.text.length; i++)
-    for (const k of [last - 1, 0]) {
+    for (const k of pairs) {
       const end = tokenEndAt(c.text, i, before, k)
       if (end >= 0 && tokenEndAt(c.text, c.gaps[end]!, before, k + 1) >= 0) return true
     }
@@ -666,7 +695,8 @@ function unquotedAt(
     return 'contained'
   const before = { text: sql, tokens: withoutComments(tokens.filter(t => t.end <= sAt)) }
   if (!opensScalarValue(before.tokens, dialect)) return 'contained'
-  return texts.some(c => carriesPair(c, before)) ||
+  const pairs = contextPairs(before)
+  return texts.some(c => carriesPair(c, before, pairs)) ||
     readings(dialect).some(r => isLastOperator(r, before))
     ? 'client_context'
     : 'breakout'
@@ -703,7 +733,7 @@ function occurrenceJudge(
         prefix === '' ||
         (prefix === prefix.trim() && booleanPairBaseValueRejection(prefix, 'numeric') === null)
       if (!scalar || slot.value.length !== prefix.length + c.value.length) return null
-      const texts = [...new Set(offSlotTexts.flatMap(t => [t, percentDecodeFixpoint(t)]))]
+      const texts = decodedTexts(offSlotTexts)
       const clientTexts = texts.map(text => ({ text, gaps: gapEnds(text) }))
       const read = new Map<SqlDialect, readonly LexedText[]>()
       const readings = (dialect: SqlDialect): readonly LexedText[] => {

@@ -3,7 +3,7 @@
  * R3-05 closed loop for P0s pmr-d967745323a6 and kernel-r305-p70-2a-sql-conta-c41eadea9c70-p0-3bf02d6a8a: an application that filters a parameter down to digits and signs (or an
  * arithmetic or slug alphabet) and interpolates it unquoted never confirms SQL Token-Containment, and neither does a
  * console whose client sent the statement template. Runs the pins of
- * `tests/parity/corpus/r305-sql-containment-{digit-sign-slot,client-template}-d967745323a6-fp.json` and mutator Family DB
+ * `tests/parity/corpus/r305-sql-containment-{digit-sign-slot,client-template,wrapped-template}-d967745323a6-fp.json` and mutator Family DB
  * (`scripts/lib/clean-twin-mutators-r305-db-sql-digit-sign-slot-d967745323a6.mts`) over every confirming unquoted seed.
  */
 import assert from 'node:assert/strict'
@@ -25,7 +25,7 @@ interface Pin {
   readonly expected: { readonly reasonCode: string }
   readonly round: SqlContainmentRound
 }
-const pins = ['digit-sign-slot', 'client-template'].flatMap(name => {
+const pins = ['digit-sign-slot', 'client-template', 'wrapped-template'].flatMap(name => {
   const file = `parity/corpus/r305-sql-containment-${name}-d967745323a6-fp.json`
   const parsed = JSON.parse(readFileSync(join(import.meta.dirname, file), 'utf8')) as {
     sqlContainmentPins: Pin[]
