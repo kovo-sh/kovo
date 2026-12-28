@@ -1133,6 +1133,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/oracle-invariants.ts::assessMarkupImpact",
@@ -1155,6 +1156,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMarkupImpact",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
@@ -1177,6 +1179,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -5358,6 +5361,8 @@
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },

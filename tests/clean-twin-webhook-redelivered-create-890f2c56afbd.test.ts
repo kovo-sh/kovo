@@ -69,8 +69,7 @@ test('FP: family r305_dm_webhook_redelivered_create, every mutant of a confirmin
 
 const fact = (method: string, pathAndQuery: string, over: object) => {
   const built = recordedFact({
-    ...{ id: 'x', arm: 'setup', method, pathAndQuery, route: pathAndQuery, status: 200 },
-    actor: { handle: 'owner-a', role: null, tenant: null, auth: 'bearer', sameSite: null },
+    ...{ method, pathAndQuery, route: pathAndQuery, status: 200 },
     ...{ origin: 'https://app-a.example.test', startedAt: 1, endedAt: 2 },
     ...{ requestHeaders: { 'content-type': 'application/json' } },
     ...{ responseHeaders: { 'content-type': 'application/json' }, ...over },
@@ -96,7 +95,7 @@ const explains = (method: string, path: string, before: unknown): boolean =>
     ...{ targetId: null, leakedRowId: '7' },
   })
 
-test('a rewrite explains a change only of a record the probe did not create', () => {
+test('TP twin: a rewrite of a record that was there before the probe explains its change; a create sent again does not', () => {
   const held = { items: [{ id: 7, note: 'old' }] }
   const absent = { items: [{ id: 3, note: 'x' }] }
   const otherKind = { items: [{ id: 3, note: 'x', customer: { id: 7 } }] }

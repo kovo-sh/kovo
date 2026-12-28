@@ -384,45 +384,62 @@ const ownIdsOf = (record: Record<string, unknown>): readonly string[] =>
 // @syntactic-regex: wire-grammar WHATWG HTML §4.4.8 `li` and §4.9.8 `tr` — closed set
 const ROW_ELEMENTS: ReadonlySet<string> = new Set(['li', 'tr'])
 
+/** The id the link `s` of `page` names: an item directly or further below the page's own path (`null`: no item link). */
+function linkedItemOf(page: FactExchange, s: HtmlElementSpan): string | null {
+  const href = s.name === 'a' ? s.attributes.find(a => a.name === 'href')?.value : undefined
+  if (href === undefined) return null
+  let url: URL
+  try {
+    url = new URL(decodeHtmlWireCharRefs(href), new URL(page.pathAndQuery, page.origin))
+  } catch {
+    return null // an unparseable link names no item
+  }
+  const [base, at] = [segmentsOf(page), url.pathname.split('/').filter(Boolean)]
+  if (url.origin !== page.origin || !isPrefix(base, at)) return null
+  return at[base.length] ?? null
+}
+
+/** The whole text and elements of a server-rendered `page` (`null`: cut, unbalanced, or it sets its own link base). */
+function renderedPage(
+  page: FactExchange,
+): { readonly text: string; readonly spans: readonly HtmlElementSpan[] } | null {
+  const { response } = principalPlanesOf(page)
+  if (response.kind !== 'whole') return null
+  const spans = htmlElementSpans(response.text)
+  if (spans === null || spans.some(s => s.name === 'base')) return null
+  return { text: response.text, spans }
+}
+
 /**
- * The ids of the rows that show `canary` on a server-rendered `page` (`recall-e53bf073c9`), as its own links spell them: an
- * item link points directly or further below the page's own path (`/app/contacts/41` on `/app/contacts`). Each occurrence
- * of `canary` must sit in the text or attributes of an item link, or else in the innermost row element, which must nest no
- * other row and whose item links must all name one id. `null` for unbalanced markup, a page that sets its own link base, or any
- * occurrence that no row names (a flash message beside the list).
+ * The ids of the rows that show `canary` on a server-rendered `page` (`recall-e53bf073c9`), as its own links spell them
+ * ({@link linkedItemOf}). Each occurrence of `canary` must sit in the text or attributes of an item link, or else in the
+ * innermost row element, which must nest no other row and whose item links must all name one id. `null` for a page
+ * {@link renderedPage} cannot read, or any occurrence that no row names (a flash message beside the list). An id that
+ * another row links too is a reference to that record, never the row's own (a pending row that links a related contact).
  */
 function linkedRowIdsOf(page: FactExchange, canary: string): readonly string[] | null {
-  const { response } = principalPlanesOf(page)
-  if (response.kind !== 'whole' || canary === '') return null
-  const { text } = response
-  const spans = htmlElementSpans(text)
-  if (spans === null || spans.some(s => s.name === 'base')) return null
-  const base = segmentsOf(page)
-  const itemOf = (s: HtmlElementSpan): string | null => {
-    const href = s.name === 'a' ? s.attributes.find(a => a.name === 'href')?.value : undefined
-    if (href === undefined) return null
-    let url: URL
-    try {
-      url = new URL(decodeHtmlWireCharRefs(href), new URL(page.pathAndQuery, page.origin))
-    } catch {
-      return null // an unparseable link names no item
-    }
-    const at = url.pathname.split('/').filter(Boolean)
-    if (url.origin !== page.origin || !isPrefix(base, at)) return null
-    return at[base.length] ?? null
-  }
-  const within = (outer: HtmlElementSpan): readonly HtmlElementSpan[] =>
-    spans.filter(s => s !== outer && s.start >= outer.start && s.end <= outer.end)
+  const rendered = renderedPage(page)
+  if (rendered === null || canary === '') return null
+  const { text, spans } = rendered
+  const isRow = (s: HtmlElementSpan): boolean => ROW_ELEMENTS.has(s.name)
+  const holds = (outer: HtmlElementSpan, s: HtmlElementSpan): boolean =>
+    s.start >= outer.start && s.end <= outer.end
+  const links = spans.flatMap(s => {
+    const id = linkedItemOf(page, s)
+    return id === null ? [] : [{ s, id, inRow: spans.some(row => isRow(row) && holds(row, s)) }]
+  })
   const ids = new Set<string>()
   for (let at = text.indexOf(canary); at >= 0; at = text.indexOf(canary, at + 1)) {
     const around = spans.filter(s => s.start <= at && at + canary.length <= s.end)
-    const holder = around.findLast(s => ROW_ELEMENTS.has(s.name) || itemOf(s) !== null)
+    const holder = around.findLast(s => isRow(s) || links.some(l => l.s === s))
     if (holder === undefined) return null
-    const inside = within(holder)
-    if (inside.some(s => ROW_ELEMENTS.has(s.name))) return null
-    const named = new Set([holder, ...inside].flatMap(s => itemOf(s) ?? []))
+    if (spans.some(s => s !== holder && holds(holder, s) && isRow(s))) return null
+    const named = new Set(links.flatMap(l => (holds(holder, l.s) ? [l.id] : [])))
     if (named.size !== 1) return null
-    for (const id of named) ids.add(id)
+    const [id] = [...named] as [string]
+    const row = around.findLast(isRow) ?? holder
+    if (links.some(l => l.id === id && l.inRow && !holds(row, l.s))) return null
+    ids.add(id)
   }
   return ids.size > 0 ? [...ids] : null
 }
@@ -810,9 +827,22 @@ const rewritesShownRow = (
   return named(w).some(path => own.includes(path))
 }
 
+/**
+ * `row` is the id of an item link on a server-rendered readback, and the page before the probe may have linked it already
+ * while the probe never named it: the credited row may then only refer to that older record, whose own row a new one
+ * pushed off the page.
+ */
+const mayBeOlderRecord = ({ probe, before, readback }: ShownRowArms, row: string): boolean => {
+  if (before === null || jsonReadingsOf(readback) !== null) return false
+  const page = renderedPage(before)
+  if (page !== null && page.spans.every(s => linkedItemOf(before, s) !== row)) return false
+  return !segmentsOf(probe).includes(row) && argLeavesOf(probe).every(l => String(l.value) !== row)
+}
+
 /** `w` cleans up the row `row` the readback shows: it deletes it, or writes it again where the probe changed it. */
 const changesShownRow = (w: FactExchange, arms: ShownRowArms, row: string): boolean =>
-  deletesLeakedRow(w, arms.readback, arms.probe, row) || rewritesShownRow(w, arms, row)
+  (deletesLeakedRow(w, arms.readback, arms.probe, row) && !mayBeOlderRecord(arms, row)) ||
+  rewritesShownRow(w, arms, row)
 
 /**
  * The path prefix, strictly below the readback's own path, that names the item `target`: where the probe's path carries
