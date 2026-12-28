@@ -139,8 +139,13 @@ kovo persona add --handle ada --tenant org-a --privilege admin --kind login --em
 Use a real-looking domain such as `example.com`: Clerk refuses `.test` addresses. Kovo signs the user up as a Clerk test
 address (`ada+clerk_test@example.com`), so when Clerk asks a new device for an email code after the password, Kovo's
 sign-in answers with Clerk's fixed development code and no email is sent. Kovo's sign-in browser may reach the app's
-Clerk Frontend API (registered by `kovo lab boot` as the persona's sign-in provider) only to sign in; it is never
-scanned and never receives other credentials.
+Clerk Frontend API (registered by `kovo lab boot` as the persona's sign-in provider) and the hosted sign-in page of that same
+Clerk instance (`https://<instance>.accounts.dev`, when the app redirects there) only to sign in; they are never
+scanned and never receive other credentials.
+
+Clerk's Next.js library ends a sign-in with a POST to the app. Kovo does not send it, as it sends no write of a signed-in page:
+it opens the app's first page again, where the library picks up the session. So the app needs its `ClerkProvider` on that page
+(in the root layout, as Clerk's own guide has it).
 
 **Admins named by user id.** Some apps list their admins by Clerk user id in a setting (for example `ADMIN_USER_IDS`), and that id
 exists only once the user is made. So, in this order: add the account, put its id (`data.clerkUserId` in the answer) in that
@@ -323,7 +328,9 @@ and replace `<path>` in the suggested command; ask the user for one if the code 
 request answers the same, so Kovo then reuses the session of its last sign-in instead of signing in again. Another request, a
 new lab boot or `--fresh` makes it sign in again. If the app's API does not read the browser session at all, use a token account: see
 "Token accounts for an API that ignores cookies" above. When `message` says Kovo blocked a request the sign-in page needs, the problem is
-in Kovo: do not change `--login-url` or the secret. When it says Kovo did not let the page send the credentials to an origin, the account
+in Kovo: do not change `--login-url` or the secret. Follow `remediation`: when Kovo's rule for what a sign-in page may send refused
+it (`refusedBy` `write_gate` in `data.check.signIn.blockedRequests`), an update may not help, so add the account another way: remove
+it, then add it again with `--storage-state <file>` or `--kind cookie` (see "Add each missing account" above). When it says Kovo did not let the page send the credentials to an origin, the account
 was added without that origin: remove it and add it again without `--origin`. When it says the account signed in but the page refused the session,
 the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account. Status `rate_limited` (exit 11) is not an

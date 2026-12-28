@@ -15,7 +15,7 @@ import { installUpdate } from '../packages/cli/src/install-update.mjs'
 import { diagnoseSupabaseStart } from '../packages/cli/src/lab-supabase.mjs'
 import { diagnoseFailedUp } from '../packages/cli/src/lab-up-failure.mjs'
 import { createVmRuntime, VM_PORTS } from '../packages/cli/src/runtime/linux-vm-runtime.mjs'
-import { signInObservationFix } from '../packages/cli/src/persona-sign-in-observed.mjs'
+import { parseSignInObservation, signInObservationFix } from '../packages/cli/src/persona-sign-in-observed.mjs'
 import { maybePrintUpdateHint } from '../packages/cli/src/stack-release.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -246,6 +246,26 @@ test('a sign-in Kovo itself refused gives the update command, and none for an in
   const pinned = await fix(git(COMMIT))
   assert.equal(pinned.command, null)
   assert.match(pinned.text, /This Kovo is pinned to commit .*--storage-state/)
+})
+
+test('a write the sign-in gate refused gives another way to add the account first, and an update only when there is one', () => {
+  const observation = parseSignInObservation({
+    ...{ step: 'completion', url: 'http://web:3000/', httpStatus: 200, inputs: null, errorResponses: [] },
+    blockedRequests: [
+      {
+        ...{ resourceType: 'fetch', url: 'http://web:3000/login', code: 'scope_denied', reason: 'r' },
+        ...{ needed: true, refusedBy: 'write_gate' },
+      },
+    ],
+  })
+  const fixes = update => signInObservationFix(observation, ['ada', 'bob'], 'project-1', update)
+  const newer = { kind: 'available', what: 'Kovo v9.9.9', command: 'kovo upgrade' }
+  const [first, second] = fixes(newer)
+  assert.match(first.text, /Add the account another way: .*--storage-state <file>.*Kovo v9\.9\.9 is out .*`kovo upgrade`$/)
+  assert.match(first.command, /^kovo persona remove ada /)
+  assert.match(second.command, /^kovo persona remove bob /)
+  for (const update of [{ kind: 'current' }, { kind: 'unknown', command: 'kovo upgrade' }])
+    assert.doesNotMatch(fixes(update)[0].text, /upgrade|update/i)
 })
 
 test('a VM package that is gone from its server comes with the update command; another failure does not', async t => {

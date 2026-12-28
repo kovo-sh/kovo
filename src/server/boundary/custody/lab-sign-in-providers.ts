@@ -9,7 +9,9 @@
  *   admission of `originAllowlist` (`vault-scope-anchors.ts`) is untouched: a provider is never a credential origin.
  * - Sign-in (`personaSignIn`): the persona's providers that are still registered, as auth-only origins the sign-in
  *   browser may navigate and submit to, their declared asset origins (subresource loads only), plus the vendor's
- *   documented development email code when it applies.
+ *   documented development email code when it applies. A Clerk development instance has a second address, the hosted
+ *   sign-in page an app may redirect to: it follows from the registered origin and from nothing else, under the same
+ *   limits, and is never stored, so nobody can ask for it by name.
  */
 import type {
   LabPublicHeader,
@@ -31,6 +33,8 @@ import { projectLabVendorRoutes } from './lab-vendor-routes.ts'
 const CLERK_DEV_KEY_PREFIX = 'pk_test_'
 /** The host suffix of every Clerk development instance's Frontend API. */
 const CLERK_DEV_FRONTEND_SUFFIX = '.clerk.accounts.dev'
+/** The host suffix of the same instance's hosted sign-in page (its Account Portal). */
+const CLERK_DEV_HOSTED_SUFFIX = '.accounts.dev'
 /** The subaddress Clerk development instances treat as a test email address. */
 const CLERK_TEST_EMAIL_TAG = '+clerk_test'
 /** Clerk's documented fixed verification code for test email addresses on a development instance. */
@@ -90,6 +94,16 @@ function clerkDevFrontendOrigin(publishableKey: string): string | null {
   // @syntactic-regex: rfc RFC 1123 §2.1 DNS label — the development instance name, structural host syntax only
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(instance)) return null
   return `https://${host}`
+}
+
+/**
+ * Where a registered provider signs people in: its Frontend API, and the hosted page of that same development instance
+ * (`<instance>.clerk.accounts.dev` has its page at `<instance>.accounts.dev`).
+ */
+function providerSignInOrigins({ origin }: LabSignInProvider): string[] {
+  if (!origin.endsWith(CLERK_DEV_FRONTEND_SUFFIX)) return [origin]
+  const instance = origin.slice(0, -CLERK_DEV_FRONTEND_SUFFIX.length)
+  return [origin, `${instance}${CLERK_DEV_HOSTED_SUFFIX}`]
 }
 
 /**
@@ -236,7 +250,7 @@ export function personaSignIn(
     .filter(p => wanted.has(p.origin))
   const testCode = isClerkTestAddress(email) && providers.some(p => p.vendor === 'clerk')
   return {
-    idpOrigins: providers.map(p => p.origin),
+    idpOrigins: providers.flatMap(providerSignInOrigins),
     assetOrigins: [...new Set(providers.flatMap(p => p.assetOrigins))],
     emailCode: isMailSignIn(config.signInVia)
       ? {

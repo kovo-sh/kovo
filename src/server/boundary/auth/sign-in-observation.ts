@@ -81,7 +81,7 @@ const findsControl = (step: SignInStep): boolean =>
 
 /** Kovo refused a request of the page that the page may have needed to show its controls. */
 const mayHideControls = ({ refusedBy, resourceType }: SignInBlockedRequest): boolean =>
-  refusedBy === 'kovo' && resourceType !== null && canStopSignIn(resourceType)
+  refusedBy !== 'origin_limit' && resourceType !== null && canStopSignIn(resourceType)
 
 /** A Playwright navigation response's status, or null when the driver gave none. */
 export function navigationStatus(response: unknown): number | null {

@@ -51,6 +51,8 @@ interface FailedSignIn {
   readonly blocks: SignInBlockRecorder
   /** Every value typed into the page. */
   readonly typed: readonly string[]
+  /** Kovo had a one-time code and typed it. */
+  readonly codeTyped: boolean
   readonly responderOf: (origin: string) => SignInResponder | null
   readonly candidatesIn: (
     exchanges: readonly CapturedExchange[],
@@ -67,7 +69,7 @@ interface FailedSignIn {
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
   const { error, page, step, navStatus, unanswered, policy, observer, blocks, typed, responderOf } =
     failed
-  const { pageLoad, candidatesIn, pass, vendorSecrets, providerSearch } = failed
+  const { codeTyped, pageLoad, candidatesIn, pass, vendorSecrets, providerSearch } = failed
   const { emailField, passwordField, validatedLoginUrl } = failed
   // The router stops a host without an address before the proxy sees it: then no answer of any kind opened the page.
   const neverOpened = step === 'open_sign_in' && navStatus === null
@@ -146,8 +148,11 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
   if (error instanceof UnprovenSessionHeadersError)
     return new UnprovenSessionHeadersError(`${lead}${error.message}`, observation)
   if (error instanceof PersonaAuthError) {
-    // The page stayed on its form because Kovo stopped the sign-in: what a refused form may mean is no second cause.
-    if (blocked !== null && error.code === 'INVALID_CREDENTIALS')
+    // The page stayed on its form, or on the code Kovo had typed, because Kovo stopped the sign-in: what a refused form or
+    // a code step may mean is no second cause.
+    const stayed =
+      error.code === 'INVALID_CREDENTIALS' || (error.code === 'MFA_REQUIRED' && codeTyped)
+    if (blocked !== null && stayed)
       return new PersonaAuthError('AUTH_FAILED', blocked, observation)
     // The page stayed on its form because nothing answered it, so no one refused the credentials.
     if (noAnswer !== null && error.code === 'INVALID_CREDENTIALS')

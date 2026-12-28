@@ -284,7 +284,7 @@ test('kovo persona add --create-in-clerk against the real server: provider regis
   assert.deepEqual(
     personaSignIn(store(), projectId, stored!.loginConfig!, 'ada+clerk_test@example.com'),
     {
-      idpOrigins: [FAPI_ORIGIN],
+      idpOrigins: [FAPI_ORIGIN, 'https://happy-lab-12.accounts.dev'],
       assetOrigins: [`https://${CLERK_ASSETS}`],
       emailCode: { kind: 'vendor_test_code', code: '424242' },
       vendorRoutes: { kind: 'none' },
