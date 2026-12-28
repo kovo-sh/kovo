@@ -130,7 +130,7 @@ const clientTemplate =
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 204,
+  order: 100,
   variants: R305_DB_VARIANTS,
   factories: {
     filterCanary: (a: Alphabet) => filtered(a, true),
