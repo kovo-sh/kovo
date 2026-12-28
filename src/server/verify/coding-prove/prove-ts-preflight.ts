@@ -5,6 +5,7 @@
  * a retried proof, or the advisories of a round that threw re-check nothing.
  */
 import { TS_PREFLIGHT_CACHE_MAX_BYTES } from '../../run-safety-budgets.ts'
+import { resolveAppAsset } from '../../runtime/app-paths.ts'
 import { UntrustedComputePool } from '../../runtime/sandbox/untrusted-compute-pool.ts'
 import type { ScriptForm, TsPreflightResult, TsPreflightTask } from './prove-ts-check.ts'
 import { proveTypeSurface } from './prove-type-surface.ts'
@@ -56,7 +57,10 @@ let pool: UntrustedComputePool | undefined
 /** One thread, spawned on the first check: its warm compiler serves every script, and it is unref'd while idle. */
 const preflightPool = (): UntrustedComputePool =>
   (pool ??= new UntrustedComputePool({
-    workerEntry: new URL('./prove-ts-preflight-worker.ts', import.meta.url),
+    workerEntry: resolveAppAsset(
+      'src/server/verify/coding-prove/prove-ts-preflight-worker.ts',
+      import.meta.url,
+    ),
     workerData: proveTypeSurface(),
     maxConcurrency: 1,
     maxQueueSize: POOL_HARD_MAX,
