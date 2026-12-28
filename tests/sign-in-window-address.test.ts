@@ -1,0 +1,161 @@
+/**
+ * Real Chromium: a sign-in that opens a window (a provider's popup) at an address that gives no page. The failure names the
+ * address, and why. Also what a form that stayed on its page says of the password, by what the wire shows.
+ *
+ * Defensive QA verification only: loopback-only benign sign-in lab.
+ */
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
+import { typedSecretAnswer } from '../src/server/boundary/auth/login-observation.ts'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import {
+  ACCOUNT,
+  FORM,
+  ON_SUBMIT,
+  signInAt,
+  type DriveOptions,
+} from './helpers/form-login-driver.ts'
+import { chromiumGap } from './helpers/real-sign-in-browser.ts'
+import { signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const SKIP = await chromiumGap()
+
+/** `host:port` of a loopback port on which nobody listens any more. */
+async function deadAddress(t: TestContext): Promise<string> {
+  const { origin, close } = await listenDisposable(t, () => {}, { host: '127.0.0.1' })
+  await close()
+  return new URL(origin).host
+}
+
+async function failedSignIn(
+  t: TestContext,
+  routes: Record<string, FlowRoute>,
+  drive: DriveOptions = {},
+): Promise<PersonaAuthError> {
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const app = await signInFlowApp(t, routes)
+  const ended = await signInAt(app.origin, { timeoutMs: 8_000, ...drive })
+  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  return ended
+}
+
+const opens = (url: string) =>
+  `<button type="button" onclick="window.open('${url}', 'w', 'width=400')">Sign in with a window</button>`
+
+test('a window that opens where nobody answers is named, without its query', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const at = await deadAddress(t)
+  const { message, code } = await failedSignIn(
+    t,
+    { 'GET /login': { body: opens(`http://${at}/emulator/handler?apiKey=q-1#f-1`) } },
+    { gateway: { origin: `http://${at}`, publicHeaders: [] } },
+  )
+  assert.equal(code, 'AUTH_FAILED')
+  assert.ok(
+    message.includes(`The sign-in opened ${at}/emulator/handler, but nothing answered there`),
+    message,
+  )
+  assert.match(message, /refused the connection/)
+  assert.doesNotMatch(message, /q-1|f-1|apiKey/)
+})
+
+test('each address a control led to that the account may not go to is named with the reason', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const { message } = await failedSignIn(t, {
+    'GET /login': {
+      body:
+        opens('http://localhost:9099/emulator/handler?apiKey=q-1') +
+        `<button type="button" onclick="location.href='/start?s=q-2'">Other</button>`,
+    },
+    'GET /start': {
+      status: 302,
+      headers: { location: 'https://accounts.example.test/o/authorize?state=q-3#f-3' },
+    },
+  })
+  assert.match(
+    message,
+    /The sign-in opened localhost:9099\/emulator\/handler, but Kovo did not allow/,
+  )
+  assert.match(
+    message,
+    /The sign-in opened accounts\.example\.test\/o\/authorize, but Kovo did not/,
+  )
+  assert.doesNotMatch(message, /q-\d|f-\d/)
+})
+
+test('a frame of the page is no window of the sign-in', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const body = '<iframe src="https://ads.example.test/banner"></iframe><button>Nothing</button>'
+  const { message } = await failedSignIn(t, { 'GET /login': { body } })
+  assert.doesNotMatch(message, /ads\.example\.test/)
+})
+
+/** The page sends a digest, and shows its form again whatever the app says. */
+const DIGEST = `${FORM}${ON_SUBMIT(`
+  const digest = [...fields.get('password')].reverse().join('') + '-digest'
+  await write('/api/session', JSON.stringify({ proof: digest }), { 'content-type': 'application/json' })
+`)}`
+
+test('a refusal of a request that sent a digest is no "refused nobody"', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const { message, code } = await failedSignIn(t, {
+    'GET /login': { body: DIGEST },
+    'POST /api/session': { status: 401, json: {} },
+  })
+  assert.equal(code, 'AUTH_FAILED')
+  assert.match(message, /the app answered POST http:\S+\/api\/session with HTTP 401/)
+  assert.match(message, /nothing shows whether that request carried the password/)
+  assert.doesNotMatch(message, /refused nobody/)
+})
+
+test('a refusal from before the password was typed is none of the sign-in', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const { message } = await failedSignIn(t, {
+    'GET /login': {
+      body: `${FORM}<script>fetch('/api/me?v=1')</script>${ON_SUBMIT('return')}`,
+    },
+    'GET /api/me': { status: 401, json: {} },
+  })
+  assert.match(message, /the app refused nobody/)
+})
+
+const APP = 'http://app-a:3000'
+const exchange = (over: Partial<CapturedExchange>): CapturedExchange => ({
+  ...{ method: 'POST', url: `${APP}/login`, resourceType: 'fetch', requestHeaders: {} },
+  ...{ status: 401, responseHeaders: {}, requestBody: { kind: 'empty' } },
+  ...over,
+})
+const answerTo = (exchanges: CapturedExchange[], whole = true, before: CapturedExchange[] = []) =>
+  typedSecretAnswer({
+    ...{ exchanges: [...before, ...exchanges], sinceTyped: { exchanges, whole } },
+    ...{ account: ACCOUNT.email, secrets: [ACCOUNT.password] },
+    responderOf: origin => (origin === APP ? 'app' : null),
+  })
+
+test('what became of the typed password is one of three things', async () => {
+  const text = (value: string) => ({ kind: 'text', text: value }) as const
+  const typed = exchange({ requestBody: text(JSON.stringify({ p: ACCOUNT.password })) })
+  assert.deepEqual(await answerTo([typed]), { kind: 'secret_answered' })
+  const unread = exchange({ requestBody: { kind: 'unobserved', why: 'unread' } })
+  const digest = exchange({ requestBody: text('{"proof":"a1"}'), status: 200 })
+  for (const [seen, status] of [
+    [[unread], 401],
+    [[digest], 200],
+    [[unread, digest], 401],
+  ] as const) {
+    const request = { responder: 'app', method: 'POST', url: `${APP}/login`, status }
+    assert.deepEqual(await answerTo([...seen]), { kind: 'unseen', request })
+  }
+  assert.deepEqual(await answerTo([], false), { kind: 'unseen', request: null })
+  const nothing = { kind: 'nothing_sent' }
+  assert.deepEqual(await answerTo([], true, [unread]), nothing, 'it was sent before')
+  assert.deepEqual(await answerTo([exchange({})]), nothing, 'an empty body carries nothing')
+  const missing = exchange({ method: 'GET', url: `${APP}/a.js?v=1`, resourceType: 'script' })
+  assert.deepEqual(await answerTo([missing]), nothing)
+  const elsewhere = { ...unread, url: 'https://stats.example.test/e' }
+  assert.deepEqual(await answerTo([elsewhere]), nothing)
+})

@@ -77,6 +77,8 @@ export interface AuthBrowserRoute {
     /** Playwright `request.frame()`: throws while the navigating page has no frame yet. */
     frame?(): { parentFrame(): unknown; page?(): unknown }
     allHeaders?(): Promise<Record<string, string>>
+    /** Playwright `request.failure()`: why a request that failed did, or null. */
+    failure?(): { readonly errorText: string } | null
   }
   abort(errorCode?: string): Promise<void>
   continue(): Promise<void>

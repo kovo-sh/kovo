@@ -47,6 +47,7 @@ test('without a configured login URL the browser login opens the app root', asyn
   const NO_SIGN_IN = {
     idpOrigins: [],
     assetOrigins: [],
+    listedOrigins: [],
     emailCode: { kind: 'none' },
     vendorRoutes: { kind: 'none' },
     publicHeaders: [],

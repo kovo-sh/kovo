@@ -20,10 +20,11 @@ import { assertNever } from './util.mjs'
  *   proxy made one; `status` is that page's, never the app's
  * @typedef {SignInResponderError | SignInUnansweredRequest} SignInErrorResponse
  * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string,
- *   needed: boolean, refusedBy: 'kovo' | 'write_gate' | 'redirect_address' | 'origin_limit' }} SignInBlockedRequest a request of the sign-in browser that Kovo
+ *   needed: boolean, refusedBy: 'kovo' | 'write_gate' | 'redirect_address' | 'origin_limit', overHttps: boolean }} SignInBlockedRequest a request of the sign-in browser that Kovo
  *   itself refused; the server's message leads with it when it is `needed` (its loss can stop the sign-in). `origin_limit`:
- *   it went to an origin the persona was not added with; `write_gate`: Kovo's rule for what a sign-in page may write;
- *   `redirect_address`: a redirect led to an address the sign-in may not go to (`reason` says why)
+ *   it went to an origin the persona was not added with; `write_gate`: Kovo's rule for what a sign-in page may send;
+ *   `redirect_address`: a redirect led to an address the sign-in may not go to (`reason` says why); `overHttps`: the app
+ *   asked over https for a lab address that answers only http
  * @typedef {{ reason: 'lab_app_not_running', origin: string, observed: 'host_unresolved' | 'no_answer' }} LabAppNotRunning
  *   the sign-in page never opened because the lab app at `origin` is down
  * @typedef {'finished' | 'timed_out' | 'failed'} SignInPageLoad how opening the sign-in page went, whichever step asked for it
@@ -80,6 +81,7 @@ function parseBlockedRequest(raw) {
     url: typeof r.url === 'string' ? r.url : null, code: r.code, reason: r.reason,
     needed: r.needed === true,
     refusedBy: REFUSERS.find(who => who === r.refusedBy) ?? 'kovo',
+    overHttps: r.overHttps === true,
   }
 }
 
@@ -292,6 +294,25 @@ function addAnotherWay(handles, projectId, update) {
 }
 
 /**
+ * Scripts of the page that Kovo blocked because no one allowed their host: its controls may do nothing without them, whatever
+ * page it is. Only a lab has a file to list a host in, and only https is ever loaded.
+ * @param {SignInObservation} o @returns {Fix[]}
+ */
+function listScriptHosts(o) {
+  const hosts = o.blockedRequests.flatMap(b => {
+    const url = b.resourceType === 'script' && b.refusedBy === 'origin_limit' && b.url !== null ? URL.parse(b.url) : null
+    return url?.protocol === 'https:' ? [url.host] : []
+  })
+  if (hosts.length === 0) return []
+  return [{
+    text: `The page asks for scripts from ${[...new Set(hosts)].join(', ')}, which Kovo's sign-in browser blocked. In a lab, list each `
+      + 'host the sign-in needs under `externalServices` in .kovo/lab.json (`{ "name": ..., "host": ..., "mode": "test" }`; leave '
+      + 'out analytics and ads), boot the lab again, then test again',
+    command: 'kovo lab boot --json',
+  }]
+}
+
+/**
  * The concrete next step for a sign-in that failed at the observed step, or for the app's or identity provider's error
  * answer when there was one. `null`: the outcome's own remediation applies (the completion check is a refusal of the
  * credentials, which `rejected` already handles).
@@ -358,22 +379,22 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       const lead = o.httpStatus !== null && o.httpStatus >= 400
         ? `The sign-in page answered HTTP ${o.httpStatus}`
         : `No email/username or password field appeared on ${o.url ?? 'the sign-in page'} within the sign-in step timeout`
-      return removeEach(handles, projectId,
+      return [...listScriptHosts(o), ...removeEach(handles, projectId,
         `${lead}: open the app's sign-in page (the one with the email/username or password field), then remove `
           + 'the persona and add it again with --login-url <absolute URL of that page>. If the app has no such page (its form '
-          + 'opens from a button), do what the message says instead')
+          + 'opens from a button), do what the message says instead')]
     }
     case 'provider_control':
-      return removeEach(handles, projectId,
+      return [...listScriptHosts(o), ...removeEach(handles, projectId,
         "The sign-in page does not lead to the lab's sign-in provider: remove the persona and add it again with "
           + "--login-url set to the app's page or URL that starts that sign-in. An account that signs in with the app's own "
-          + 'password form does not belong in `signIn.accounts` of .kovo/lab.json')
+          + 'password form does not belong in `signIn.accounts` of .kovo/lab.json')]
     case 'identifier':
-      return removeEach(handles, projectId,
+      return [...listScriptHosts(o), ...removeEach(handles, projectId,
         'Kovo submitted the email/username, but no password or one-time-code field followed: make sure the user '
           + 'exists in the app and signs in with a password (in a lab running Clerk in test mode, remove the persona and '
           + 'add it again with --create-in-clerk). If the app mails a sign-in link or code instead of asking for a password, '
-          + 'remove the persona and add it again with --sign-in-via mail-link or --sign-in-via mail-code')
+          + 'remove the persona and add it again with --sign-in-via mail-link or --sign-in-via mail-code')]
     case 'mail':
       return [{
         text: 'See what the app mailed. With no new message, check that the user exists in the app and what its log says about '

@@ -3,6 +3,7 @@ import type { LabPublicHeader, LabVendorRoutes, PersonaLoginConfig } from '../..
 import type { SignInMail } from '../../src/server/boundary/auth/sign-in-mail.ts'
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import type { VirtualUpstreamMap } from '../../src/server/boundary/egress/gateway-virtual-upstream.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
   PersonaAuthManager,
@@ -15,8 +16,19 @@ import type {
 
 /** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
 class LabManager extends PersonaAuthManager {
-  deps(timers: SignInTimers | undefined) {
-    return timers === undefined ? this.strategyDeps : { ...this.strategyDeps, signInTimers: timers }
+  deps(timers: SignInTimers | undefined, upstreams: VirtualUpstreamMap) {
+    const { strategyDeps } = this
+    return {
+      ...strategyDeps,
+      ...(timers === undefined ? {} : { signInTimers: timers }),
+      createFormLoopbackProxy: (
+        params: Parameters<typeof strategyDeps.createFormLoopbackProxy>[0],
+      ) =>
+        strategyDeps.createFormLoopbackProxy({
+          ...params,
+          labVendorUpstreams: new Map([...params.labVendorUpstreams, ...upstreams]),
+        }),
+    }
   }
 }
 
@@ -36,6 +48,10 @@ export interface DriveOptions {
   readonly plaintext?: 'https_only' | 'local_lab'
   /** What the lab's hosts resolve to (loopback unless a test says otherwise). */
   readonly resolveHost?: (hostname: string) => Promise<string[]>
+  /** `https://<host>` of each outside host the lab file lists. */
+  readonly listedOrigins?: readonly string[]
+  /** Where the browser's proxy dials an outside host of a test. */
+  readonly upstreams?: VirtualUpstreamMap
   /** The lab's gateway, one more origin of the account, and its public client headers. */
   readonly gateway?: { readonly origin: string; readonly publicHeaders: readonly LabPublicHeader[] }
 }
@@ -58,7 +74,7 @@ export async function signInAt(
     ...(launchBrowser ? { launchBrowser } : {}),
   })
   return await runSignInPair(
-    manager.deps(timers),
+    manager.deps(timers, options.upstreams ?? new Map()),
     {
       ...{ kind: 'credential', persona, email: ACCOUNT.email, password: ACCOUNT.password },
       config: {
@@ -70,6 +86,7 @@ export async function signInAt(
       ...{ targetOrigin: origin, plaintext, afterSignIn: CLOSE_AFTER_SIGN_IN },
       signIn: {
         ...{ idpOrigins: [], assetOrigins: [], vendorRoutes },
+        listedOrigins: options.listedOrigins ?? [],
         publicHeaders: gateway?.publicHeaders ?? [],
         emailCode: mail ?? { kind: 'vendor_test_code', code: '424242' },
       },

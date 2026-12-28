@@ -368,6 +368,7 @@ test('a refused write stays listed after the control it came from led nowhere, a
   } as unknown as Parameters<typeof blocks.attach>[0])
   const refuse = (query: string, lostSignIn: boolean) =>
     blocks.onRefusedWrite({
+      kind: 'write',
       ...{ url: `http://app-a:3000/api/start${query}`, origin: 'http://app-a:3000' },
       ...{ code: 'scope_denied', reason: 'why', lostSignIn },
     })

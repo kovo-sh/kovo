@@ -88,12 +88,20 @@ async function failedSignIn(exchange: CapturedExchange) {
   const hidden = { first: () => hidden, count: async () => 0 }
   const page = { url: () => `${new URL(exchange.url).origin}/login`, locator: () => hidden }
   const field = { kind: 'default', selector: 'input' }
+  const sinceTyped = { exchanges: [exchange], whole: true }
   const failed = {
     error: new PersonaAuthError('INVALID_CREDENTIALS', 'The app refused the credentials.'),
     ...{ page, step: 'completion', navStatus: 200, pageLoad: 'finished', unanswered: null },
     policy: {},
-    observer: { settleCustody: async () => ({ exchanges: [exchange], truncated: false }) },
-    blocks: { unresolvedNavigation: () => null, blockedRequests: () => [] },
+    observer: {
+      settleCustody: async () => ({ exchanges: [exchange], truncated: false, sinceTyped }),
+    },
+    blocks: {
+      unresolvedNavigation: () => null,
+      blockedRequests: () => [],
+      failedWindows: () => [],
+    },
+    ...{ typedSecrets: [], account: EMAIL },
     ...{ typed: [EMAIL], responderOf: () => 'app', candidatesIn: () => new Map() },
     ...{ pass: { kind: 'first' }, vendorSecrets: [] },
     // A lab with a sign-in provider: nothing may look for that way in after an unanswered request.

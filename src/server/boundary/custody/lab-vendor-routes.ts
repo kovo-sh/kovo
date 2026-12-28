@@ -26,7 +26,7 @@ function assertLabCa(caPem: string): void {
 }
 
 /**
- * `kovo lab boot`: replace the project's faked vendor routes. Returns the routed host names. Every boot registers them, so
+ * `kovo lab boot`: replace the project's faked vendor routes and the outside hosts its lab lists. Returns the routed host names. Every boot registers them, so
  * this is also where the server learns of a new boot ({@link forgetUndecidedChecks}).
  */
 export function registerLabVendorRoutes(
@@ -43,6 +43,7 @@ export function registerLabVendorRoutes(
     const routes: LabVendorRoutes = input.routes
     if (routes.kind === 'gate' && routes.caPem !== null) assertLabCa(routes.caPem)
     storage.boundaryRows.setProjectLabVendorRoutes(project.id, routes)
+    storage.boundaryRows.setProjectLabListedHosts(project.id, input.listedHosts)
     forgetUndecidedChecks(storage, project.id)
     const hosts = routes.kind === 'gate' ? routes.hosts.map(h => h.host) : []
     storage.event(
@@ -52,6 +53,7 @@ export function registerLabVendorRoutes(
       {
         projectId: project.id,
         hosts,
+        listedHosts: input.listedHosts,
       },
     )
     return { id: project.id, hosts }

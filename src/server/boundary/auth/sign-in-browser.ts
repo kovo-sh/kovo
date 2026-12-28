@@ -8,7 +8,7 @@ import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { AuthBrowserSession } from './auth-browser-session.ts'
 import { openAuthBrowserSession } from './auth-browser-session.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
-import { resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import { resolveAuthOriginPolicy, validateAndNormalizeOriginEntry } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import type { SignInCustodyGate } from './form-login-write-guard.ts'
@@ -48,6 +48,14 @@ export interface SignInBrowserRequest {
 export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<SignInBrowser> {
   const { deps, loginUrl, declaredHeaders, vendorSecrets, blocks, signal } = opening
   const { persona, targetOrigin, plaintext, tenantId, signIn } = opening.request
+  // What a sign-in provider's own widget loads keeps that provider's rule.
+  const listed = signIn.listedOrigins.filter(
+    origin =>
+      !signIn.assetOrigins.includes(origin) &&
+      // A lab may list a host that no browser of a sign-in ever asks (a private address): it is just not loaded from.
+      validateAndNormalizeOriginEntry(origin, false, 'listed host', false) === origin,
+  )
+  const assetOrigins = [...signIn.assetOrigins, ...listed]
   // The persona's own origins carry its credentials; the host-registered lab sign-in providers are auth-only.
   const policy = resolveAuthOriginPolicy({
     profile: 'form_login',
@@ -55,7 +63,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
     allowlist: persona.originAllowlist,
     allowLocalLab: plaintext === 'local_lab',
     idpOrigins: signIn.idpOrigins,
-    assetOrigins: signIn.assetOrigins,
+    assetOrigins,
     scopePolicy: undefined,
     custodyManifest: undefined,
     declaredRefreshUrl: undefined,
@@ -84,7 +92,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       extraHosts: [
         loginUrl.hostname,
         new URL(targetOrigin).hostname,
-        ...allowedHostnames([...persona.originAllowlist, ...signIn.assetOrigins]),
+        ...allowedHostnames([...persona.originAllowlist, ...assetOrigins]),
       ],
       contextOptions: {},
       openProxy: pinnedHosts =>
@@ -99,11 +107,12 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
           ...{ policy, pinnedHosts, observer, declaredHeaders },
           vendor: { routes: signIn.vendorRoutes, session: vendorSession, secrets: vendorSecrets },
           ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
-          onDenied: blocks.onDenied,
+          listedOrigins: new Set(listed),
         })
       },
     })
     blocks.attach(session.page)
+    blocks.attachWindows(session.context)
     const close = async (): Promise<void> => {
       await session.close()
       await relay.close()

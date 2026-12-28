@@ -116,6 +116,7 @@ async function signIn(next: SignInAnswer) {
       signIn: {
         idpOrigins: [],
         assetOrigins: [],
+        listedOrigins: [],
         emailCode: { kind: 'none' },
         vendorRoutes: { kind: 'none' },
         publicHeaders: [],

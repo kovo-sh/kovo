@@ -36,6 +36,16 @@ export function navigatedPage(request: RoutedSignInRequest): { readonly page: un
   }
 }
 
+/** Whether `request` navigates a whole window: the page, or a popup, which may have no frame yet. */
+export function navigatesWindow(request: RoutedSignInRequest): boolean {
+  if (request.isNavigationRequest?.() !== true) return false
+  try {
+    return request.frame?.().parentFrame() === null
+  } catch {
+    return true
+  }
+}
+
 /** An answer that opens no document (RFC 9110 §15.3.5, §15.3.6; RFC 6266): the page stays, and never says `load`. */
 function opensNoDocument(response: SignInResponse): boolean {
   const status = response.status()

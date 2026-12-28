@@ -934,6 +934,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
       signIn: {
         idpOrigins: [],
         assetOrigins: [],
+        listedOrigins: [],
         emailCode: { kind: 'none' },
         vendorRoutes: { kind: 'none' },
         publicHeaders: [],

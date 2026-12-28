@@ -560,9 +560,9 @@ test("the sign-in browser's route guard answers faked vendor pages through the g
       }),
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       vendor: { routes: lab.routes, session: new LabVendorSession(), secrets: [PERSONA_PASSWORD] },
-      onRefusedWrite: () => assert.fail('no write is refused'),
+      onRefusedWrite: () => assert.fail('no write or redirect is refused'),
       onRefusedHop: () => assert.fail('no hop is refused'),
-      onDenied: () => assert.fail('no redirect is refused'),
+      listedOrigins: new Set(),
     },
   )
   const out: { fulfilled: { status?: number; body?: unknown } | null; aborted: string | null } = {

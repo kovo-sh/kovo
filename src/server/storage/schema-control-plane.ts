@@ -161,6 +161,11 @@ export const projects = sqliteTable(
       .$type<LabVendorRoutes>()
       .default({ kind: 'none' })
       .notNull(),
+    /** The outside hosts the lab file lists (`externalServices`), as the last `kovo lab boot` registered them. */
+    labListedHosts: text('lab_listed_hosts', { mode: 'json' })
+      .$type<string[]>()
+      .default([])
+      .notNull(),
     /** The lab's API gateway `kovo lab boot` registered (`domain/lab-gateway.ts`); `{kind:'none'}` until then. */
     labGateway: text('lab_gateway', { mode: 'json' })
       .$type<LabGateway>()

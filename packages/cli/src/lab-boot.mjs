@@ -635,7 +635,11 @@ async function bootLab(ctx, input, secrets, egress) {
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
   // Kovo's browsers reach the faked vendor hosts through this gate, as the app does (`lab-vendor-routes.mjs`).
-  const visited = vendorRoutesRequest(registered.projectId, transparent, entryGate, labIssuerHosts(signInFile))
+  const visited = {
+    ...vendorRoutesRequest(registered.projectId, transparent, entryGate, labIssuerHosts(signInFile)),
+    // The sign-in browser loads scripts, styles and fonts from the outside hosts the lab lists.
+    listedHosts: externalServices.map(s => s.host),
+  }
   const routed = await registerLabVendorRoutes(input.rpc, visited)
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)

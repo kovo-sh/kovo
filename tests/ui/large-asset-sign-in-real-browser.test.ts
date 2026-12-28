@@ -44,6 +44,7 @@ const LARGE_SCRIPT = Buffer.concat([
 const NO_VENDOR: PersonaSignIn = {
   idpOrigins: [],
   assetOrigins: [],
+  listedOrigins: [],
   emailCode: { kind: 'none' },
   vendorRoutes: { kind: 'none' },
   publicHeaders: [],

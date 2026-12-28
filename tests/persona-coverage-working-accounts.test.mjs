@@ -138,6 +138,7 @@ test('a request Kovo refused owns the fix, unless the app answered an error', ()
         reason: 'denied',
         needed: true,
         refusedBy: 'kovo',
+        overHttps: false,
       },
     ],
   }

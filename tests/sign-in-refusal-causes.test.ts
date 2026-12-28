@@ -21,6 +21,7 @@ import {
   createSignInBlockRecorder,
 } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import { attachSignInCdpGate } from '../src/server/boundary/auth/sign-in-cdp-gate.ts'
+import { ListedHostGate } from '../src/server/boundary/auth/sign-in-listed-hosts.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -97,10 +98,11 @@ async function gatedBrowser() {
     ...{ writes, timeoutMs: 1_000 },
     destinationOf: url => (url.origin === APP ? 'exact' : 'other'),
     refusesHop: async ({ url }) =>
-      url.href === ELSEWHERE ? { reason: WHY, refusedBy: 'origin_limit' } : null,
+      url.href === ELSEWHERE ? { reason: WHY, refusedBy: 'origin_limit', overHttps: false } : null,
     declaredHeaders: NO_HEADERS,
     observeRefusedWrite: () => undefined,
-    ...{ onRefusedWrite: blocks.onRefusedWrite, onDenied: blocks.onDenied },
+    onRefusedWrite: blocks.onRefusedWrite,
+    listedHosts: new ListedHostGate(new Set(), 1_000),
   })
   return { ask, blocks, writes }
 }
@@ -123,7 +125,7 @@ async function routedBrowser(addresses: readonly string[], pinned: readonly stri
       }),
       vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: [] },
       ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
-      onDenied: blocks.onDenied,
+      listedOrigins: new Set(),
     },
   )
   return { ask, blocks }
@@ -165,7 +167,12 @@ test('a redirect to the https form of the lab address is not advised to add that
     blocked.map(({ url: at, refusedBy, needed }) => ({ at, refusedBy, needed })),
     [{ at: url, refusedBy: 'kovo', needed: true }],
   )
-  assert.match(blockedSignInReason(blocked, []) ?? '', /http:\/\/app-a:3000 answers only http/)
+  const said = blockedSignInReason(blocked, []) ?? ''
+  assert.match(
+    said,
+    /http:\/\/app-a:3000 answers only http\)\. The app has to use its http address/,
+  )
+  assert.doesNotMatch(said, /Kovo problem/)
   const advice = adviceFor(blocked)
   assert.doesNotMatch(advice, /--origin/)
   assert.match(
@@ -213,10 +220,22 @@ test('a refused write stays the write rule, also beside a refused redirect to th
   assert.deepEqual([refused?.refusedBy, refused?.needed, more.length], ['write_gate', true, 0])
   assert.match(adviceFor([refused]), /what a sign-in page may send/)
   // Two rules about one address are two refusals.
-  blocks.onRefusedWrite({ kind: 'redirect_address', url: new URL(order.url), reason: WHY })
+  const redirect = { kind: 'redirect', refusedBy: 'origin_limit', overHttps: false } as const
+  blocks.onRefusedWrite({ ...redirect, url: new URL(order.url), reason: WHY })
   assert.deepEqual(
     blocks.blockedRequests([]).map(({ refusedBy }) => refusedBy),
     ['write_gate', 'redirect_address'],
+  )
+})
+
+test('a redirect that a control led to stays listed, whatever refused it, and cost the sign-in nothing', async () => {
+  const { ask, blocks } = await routedBrowser([], ['10.0.0.5'])
+  const undo = blocks.checkpoint()
+  await ask({ url: `${APP}/home`, redirectedFrom: 'job-0' })
+  undo()
+  assert.deepEqual(
+    blocks.blockedRequests([]).map(({ refusedBy, needed }) => [refusedBy, needed]),
+    [['kovo', false]],
   )
 })
 

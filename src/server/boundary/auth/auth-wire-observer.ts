@@ -22,6 +22,7 @@ import { mainFrameNavigationResponse } from './browser-session-auth-document.ts'
 import type { BrowserDocumentResponse } from './browser-session-auth-document.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { createCustodyExchangeRecorder } from './observed-custody-manifest.ts'
+import type { SettledExchanges } from './observed-custody-manifest.ts'
 import { observeWireBearer, storageStateTokenCandidates } from './session-wire-truth.ts'
 import { isLabPublicHeader } from './sign-in-write-surface.ts'
 
@@ -72,7 +73,9 @@ export interface AuthWireObserver {
     headers: LosslessHeaderList,
   ): void
   snapshot(): AuthWireObservation
-  settleCustody(): Promise<{ readonly exchanges: CapturedExchange[]; readonly truncated: boolean }>
+  /** The host is about to type a value: later answers may be answers to it (`SettledExchanges.sinceTyped`). */
+  observeTyping(): void
+  settleCustody(): Promise<SettledExchanges>
 }
 
 /**
@@ -174,6 +177,7 @@ export function createAuthWireObserver(p: {
     },
     observeRouted: observe,
     observeRefusedWrite: (request, headers) => custody?.onRefused(request, headers),
+    observeTyping: () => custody?.onTyped(),
     snapshot: () => ({
       requestOrigins,
       headersByOrigin,

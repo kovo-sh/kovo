@@ -209,6 +209,7 @@ export async function browserLoginStrategy(
   const fill = async (field: AuthBrowserLocator, value: string): Promise<void> => {
     assertNotContained()
     opened().writes.beforeTyping()
+    opened().observer.observeTyping()
     typed.push(value)
     await field.fill(value, { timeout: 5_000 })
   }
@@ -216,6 +217,7 @@ export async function browserLoginStrategy(
   const typeCode = async (field: AuthBrowserLocator, code: string): Promise<void> => {
     assertNotContained()
     opened().writes.beforeTyping()
+    opened().observer.observeTyping()
     typed.push(code)
     codeTyped = true
     await field.fill('', { timeout: 5_000 })
