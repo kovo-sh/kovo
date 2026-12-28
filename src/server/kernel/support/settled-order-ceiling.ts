@@ -73,7 +73,8 @@ function amountOf(v: unknown): number | undefined {
     : Number(`${whole.replace(GROUPING, '')}${fraction}`)
 }
 
-const isCents = (key: string): boolean => key.toLowerCase().endsWith('cents')
+/** A key that labels its amount in cents: `cents`, `*_cents`, `*Cents`. */
+export const isCents = (key: string): boolean => key.toLowerCase().endsWith('cents')
 /** An amount without a cents label may be in major units, so its larger reading counts. */
 const inCents = (key: string, n: number): number =>
   isCents(key) ? n : Math.max(n, Math.round(n * 100))

@@ -20,10 +20,12 @@ import {
 } from '../../core/json/wire-json.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import {
+  isCents,
   settledOrderCeiling,
   type SettledCeilingKeys,
   type SettledOrderCeiling,
 } from './settled-order-ceiling.ts'
+import { parseStrictAmount, readMoneyObject } from './refund-total-amounts.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { restReadbackOnTarget } from './evidence-binding.ts'
 import {
@@ -352,7 +354,8 @@ function resolveParserCacheMode(raw: StrRec): {
 }
 const PAID_CENTS = 'paid_cents paid_amount_cents amount_paid_cents total_paid_cents',
   PAID = 'paid_amount amount_paid total_paid paid',
-  REFUNDED = 'refunded_total baseline_refunded refunded_amount refunded total_refunded',
+  REFUNDED =
+    'refunded_total baseline_refunded refunded_amount refunded total_refunded amount_refunded',
   ACT_REFUND = 'refund_amount credited amount',
   inCents = (s: string): string => `${s.split(' ').join('_cents ')}_cents`
 export const ECON_KEYS = {
@@ -465,11 +468,34 @@ function labelledCents(
   centsKeys: readonly string[],
   plainKeys: readonly string[],
 ): number | undefined {
-  const [cents, ...others] = heldUnder(o, centsKeys)
+  return agreedCents(heldUnder(o, centsKeys), heldUnder(o, plainKeys))
+}
+function agreedCents(
+  [cents, ...others]: readonly number[],
+  plain: readonly number[],
+): number | undefined {
   const agrees =
-    others.every(n => n === cents) &&
-    heldUnder(o, plainKeys).every(n => n === cents || Math.round(n * 100) === cents)
+    others.every(n => n === cents) && plain.every(n => n === cents || Math.round(n * 100) === cents)
   return agrees ? cents : undefined
+}
+/**
+ * c60-3b17094b16: the amounts of the money objects `o` itself holds under its refund total keys. One under a cents key is
+ * in cents throughout. `undefined` when one of them states a total nobody can read.
+ */
+function refundMoneyObjects(
+  o: object,
+): { readonly cents: readonly number[]; readonly plain: readonly number[] } | undefined {
+  const cents: number[] = [],
+    plain: number[] = []
+  for (const [k, v] of Object.entries(o)) {
+    if (!isPlainRec(v) || !ECON_KEYS.refTotal.includes(k.toLowerCase())) continue
+    const money = readMoneyObject(v, ECON_KEYS.actRefund)
+    if (money.kind === 'unreadable') return undefined
+    if (money.kind === 'none') continue
+    cents.push(...money.cents)
+    ;(isCents(k) ? cents : plain).push(...money.plain)
+  }
+  return { cents, plain }
 }
 /** The order's cumulative refund totals in cents; `undefined` = that read shows no refund total at all. */
 export interface RefundReadTotals {
@@ -482,6 +508,7 @@ export interface RefundReadTotals {
  * ever compared. `undefined` (fail closed) unless every paid amount shows cents (`paidShownInCents`) and each read shows
  * either no refund total, or one the order owns (`ownsRefundTotal`) that is labelled in cents. An unlabelled total, or
  * one of another record only, may contradict the echoed refund amounts, so it refuses the window.
+ * c60-3b17094b16: a total written as a money object is read the same way, and one nobody can read refuses the window.
  */
 export function refundTotalReader(
   baseJson: unknown,
@@ -489,7 +516,9 @@ export function refundTotalReader(
 ): RefundReadTotals | undefined {
   if (!paidShownInCents([baseJson, finJson])) return undefined
   const isTotal = (v: unknown): boolean =>
-    Number.isFinite(typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
+    isPlainRec(v)
+      ? readMoneyObject(v, ECON_KEYS.actRefund).kind !== 'none'
+      : Number.isFinite(typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
   const totalOf = (root: unknown): number | 'ambiguous' | undefined => {
     const nodeWhere = (accept: (n: object) => boolean) =>
       findBfsField(
@@ -499,8 +528,13 @@ export function refundTotalReader(
         true,
       )
     const own = nodeWhere(n => ownsRefundTotal(root, n))
-    if (own !== undefined)
-      return labelledCents(own, ECON_KEYS.refundedCents, ECON_KEYS.refunded) ?? 'ambiguous'
+    if (own !== undefined) {
+      const money = refundMoneyObjects(own)
+      if (money === undefined) return 'ambiguous'
+      const cents = [...heldUnder(own, ECON_KEYS.refundedCents), ...money.cents],
+        plain = [...heldUnder(own, ECON_KEYS.refunded), ...money.plain]
+      return agreedCents(cents, plain) ?? 'ambiguous'
+    }
     return nodeWhere(() => true) === undefined ? undefined : 'ambiguous'
   }
   const baseline = totalOf(baseJson),
@@ -686,15 +720,6 @@ export function refundAmountsInCents(
   const known = amounts.every(a => a.labelled || a.value !== undefined)
   return known && growth === sum ? values : responses.map(() => undefined)
 }
-/** Decimal text every parser reads as the same number; `undefined` for any other text, or one a double cannot carry. */
-function parseStrictAmount(raw: string): number | undefined {
-  // @syntactic-regex: wire-grammar RFC 8259 non-negative decimal numeral (no leading zero, sign, exponent or whitespace)
-  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw)) return undefined
-  const wj = parseWireJsonText(raw)
-  return wj.kind === 'unique' && typeof wj.value === 'number' && wj.exactNumerals.size === 0
-    ? wj.value
-    : undefined
-}
 /** Whether every refund amount in the query of `target` is `amount`; an ambiguous or unrecorded target never agrees. */
 function queryAgreesOnRefund(target: string | undefined, amount: number): boolean {
   if (target === undefined) return false
@@ -776,6 +801,7 @@ export function requestedRefund(e: HEntry | undefined): number | undefined {
 /**
  * The smallest cumulative refund total a refund response shows: it only caps the refund amounts, whatever its unit.
  * c60-4c7a535f2d: decimal text counts as its number; any other text is a total nobody can read, so it caps them at 0.
+ * c60-3b17094b16: a money object counts as the amounts it shows, and one that nobody can read caps them at 0 too.
  */
 export function responseRefundTotal(response: unknown): number | undefined {
   const shown: number[] = []
@@ -786,8 +812,11 @@ export function responseRefundTotal(response: unknown): number | undefined {
       return typeof v === 'number' && Number.isFinite(v) ? [v] : []
     })
   const onObjectEnd = (o: object): void => {
-    const cents = totalsUnder(o, ECON_KEYS.refundedCents)
-    shown.push(...(cents.length > 0 ? cents : totalsUnder(o, ECON_KEYS.refunded)))
+    const money = refundMoneyObjects(o) ?? { cents: [0], plain: [] },
+      cents = [...totalsUnder(o, ECON_KEYS.refundedCents), ...money.cents]
+    shown.push(
+      ...(cents.length > 0 ? cents : [...totalsUnder(o, ECON_KEYS.refunded), ...money.plain]),
+    )
   }
   walkJsonBounded(
     response,
