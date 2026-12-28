@@ -7,31 +7,36 @@
  * lies in a new folder of the engine's `/var/tmp`, not at the app's own path: here both are on one computer.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { mergeContainer, mergeProgram } from '../packages/cli/src/lab-copy.mjs'
-import { GATE_IMAGE } from '../packages/cli/src/lab-egress.mjs'
-import { mirrorRepo } from '../packages/cli/src/lab-vm.mjs'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
-const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
+const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
+const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
+const { mergeContainer, mergeProgram }: any = await cli('lab-copy.mjs')
+const { GATE_IMAGE }: any = await cli('lab-egress.mjs')
+const { mirrorRepo }: any = await cli('lab-vm.mjs')
 
+const REQUIRE_DOCKER = process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
+type Res = { code: number; stdout: string; stderr: string }
+
+const execFileAsync = promisify(execFile)
 /** One docker command run to its end, whatever its exit code. */
-function docker(args, { input } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn('docker', args)
-    let stdout = ''
-    let stderr = ''
-    child.stdout.on('data', chunk => (stdout += chunk))
-    child.stderr.on('data', chunk => (stderr += chunk))
-    child.on('error', reject).on('close', code => resolve({ code: code ?? 1, stdout, stderr }))
-    child.stdin.on('error', () => {}).end(input)
-  })
+async function docker(args: string[], options: { input?: string | Buffer } = {}): Promise<Res> {
+  const running = execFileAsync('docker', args, { maxBuffer: Infinity })
+  // A command that ends before it read all its input says why in its exit code and stderr.
+  running.child.stdin?.on('error', () => {}).end(options.input)
+  return running.then(
+    ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+    error => ({ code: Number(error.code) || 1, stdout: error.stdout, stderr: error.stderr }),
+  )
 }
-async function done(...args) {
+async function done(...args: string[]): Promise<string> {
   const res = await docker(args)
   assert.equal(res.code, 0, `docker ${args.slice(0, 3).join(' ')}: ${res.stderr}`)
   return res.stdout.trim()
@@ -70,7 +75,7 @@ test(
     writeFileSync(join(repo, 'server.js'), 'v1')
     writeFileSync(join(repo, 'data/seed.json'), '[]')
 
-    const onEngine = (args, options) =>
+    const onEngine = (args: string[], options?: { input?: Buffer }) =>
       docker(
         args.map(arg => arg.replace(new RegExp(`^${base}`), engineDir)),
         options,
@@ -103,7 +108,7 @@ test(
       '-e',
       WRITER,
     )
-    const inside = script => done('exec', name, 'node', '-p', script)
+    const inside = (script: string) => done('exec', name, 'node', '-p', script)
     const rows = async () =>
       (await inside("require('node:fs').readFileSync('/app/data/rows', 'utf8')"))
         .split('\n')
