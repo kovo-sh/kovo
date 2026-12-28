@@ -208,7 +208,9 @@ function distinctlyMinted(
   const minted = counted.flatMap(r => mintedIds(r, known, keys) ?? [])
   if (minted.length !== counted.length) return false
   const shownElsewhere = minted.some(m =>
-    minted.some(o => o !== m && [...m.own].some(id => [...o.shown].some(t => namesId(t, id, known)))),
+    minted.some(
+      o => o !== m && [...m.own].some(id => [...o.shown].some(t => namesId(t, id, known))),
+    ),
   )
   if (shownElsewhere) return false
   if (minted.every(m => m.explicit)) return true

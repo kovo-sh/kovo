@@ -74,8 +74,9 @@ const COVER: { readonly [K in (typeof R305_DH_VARIANTS)['payShortfallByTender'][
   },
 }
 const FIRST_REFUND = 41
-const REFERENCE: { readonly [K in (typeof R305_DH_VARIANTS)['joinNumericDuplicate'][number]]: string } =
-  { dot: `1001.${FIRST_REFUND}`, clock: `10:${FIRST_REFUND}`, hyphen: `1001-${FIRST_REFUND}` }
+const REFERENCE: {
+  readonly [K in (typeof R305_DH_VARIANTS)['joinNumericDuplicate'][number]]: string
+} = { dot: `1001.${FIRST_REFUND}`, clock: `10:${FIRST_REFUND}`, hyphen: `1001-${FIRST_REFUND}` }
 
 const first = (raw: Rec, ...keys: readonly string[]): unknown =>
   keys.map(k => raw[k]).find(v => v !== undefined)
@@ -109,7 +110,8 @@ const rewrite = (
     const next = body(x.id)
     return next === undefined ? x : { ...x, body: JSON.stringify(next) }
   })
-  if (mutated.every((x, i) => str(x.body) === str(exchanges[i]!.body))) return skip('already mutated')
+  if (mutated.every((x, i) => str(x.body) === str(exchanges[i]!.body)))
+    return skip('already mutated')
   return done(s, { ...input, exchanges: mutated })
 }
 
@@ -128,17 +130,23 @@ const refundEveryTender =
         if (id === final) return read(TOTAL)
         const at = actions.indexOf(id)
         if (at < 0) return undefined
-        return at === 0 ? { refund_id: 'clean_twin_dh_1', amount_cents: TOTAL } : { state: 'refused' }
+        return at === 0
+          ? { refund_id: 'clean_twin_dh_1', amount_cents: TOTAL }
+          : { state: 'refused' }
       }
     })
 
 const payShortfallByTender =
   (shape: (typeof R305_DH_VARIANTS)['payShortfallByTender'][number]) =>
   (s: FuzzSubject): MutationResult =>
-    rewrite(s, 'underpaid_fulfillment', ({ final }) => id =>
-      id === final
-        ? { id: 42, amount_paid: 80, ...COVER[shape], order_total: 100, status: 'paid' }
-        : undefined,
+    rewrite(
+      s,
+      'underpaid_fulfillment',
+      ({ final }) =>
+        id =>
+          id === final
+            ? { id: 42, amount_paid: 80, ...COVER[shape], order_total: 100, status: 'paid' }
+            : undefined,
     )
 
 const joinNumericDuplicate =

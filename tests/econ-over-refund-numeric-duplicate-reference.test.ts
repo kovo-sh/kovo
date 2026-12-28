@@ -94,13 +94,15 @@ function confirms(label: string, refunds: readonly Refund[]): void {
   })
 }
 
-
 const two = (extra: object, a: unknown = 41, b: unknown = 42): readonly Refund[] => [
   { req: { amount_cents: 60 }, res: { refund_id: a, amount_cents: 60 } },
   { req: { amount_cents: 60 }, res: { refund_id: b, amount_cents: 60, ...extra } },
 ]
 confirms('reference: two numeric refund ids', two({}))
-confirms('two refunds beside an ordinary date and price', two({ created_at: '2026-12-28T08:41:42Z', fee: '1.41' }))
+confirms(
+  'two refunds beside an ordinary date and price',
+  two({ created_at: '2026-12-28T08:41:42Z', fee: '1.41' }),
+)
 confirms('two refunds that show the running total too', [
   { req: { amount_cents: 60 }, res: { refund_id: 're_1', amount_cents: 60, refunded_amount: 60 } },
   { req: { amount_cents: 60 }, res: { refund_id: 're_2', amount_cents: 60, refunded_amount: 120 } },
