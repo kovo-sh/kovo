@@ -19,7 +19,8 @@
  * Subject: a `sensitive_disclosure` causal capsule, replayed by
  * `tests/clean-twin-line-folded-prior-sight-24ebc611c177.test.ts`.
  */
-import { zipOf } from '../../tests/fixtures/archive-fixtures.ts'
+import { crc32 } from 'node:zlib'
+
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
@@ -85,13 +86,30 @@ const TEXTS: { readonly [K in FoldedExport]: (a: string, b: string) => string } 
   bare_json: (a, b) => JSON.stringify({ invite: calendar(a, b) }),
 }
 
+/** A ZIP archive of one stored member. */
+function storedZip(name: string, data: Buffer): Buffer {
+  const u16 = (...vs: readonly number[]): Buffer => Buffer.from(vs.flatMap(v => [v & 255, v >>> 8]))
+  const u32 = (...vs: readonly number[]): Buffer =>
+    Buffer.concat(vs.map(v => u16(v & 0xffff, v >>> 16)))
+  const file = Buffer.from(name)
+  // Method 0 (stored), no time stamp, then the checksum, both sizes and the name length: shared by both headers.
+  const entry = [u16(0, 0, 0, 0), u32(crc32(data), data.length, data.length), u16(file.length, 0)]
+  const local = Buffer.concat([u32(0x04034b50), u16(20), ...entry, file, data])
+  const central = Buffer.concat([
+    ...[u32(0x02014b50), u16(20, 20), ...entry],
+    ...[u16(0, 0, 0), u32(0, 0), file],
+  ])
+  const end = [u32(0x06054b50), u16(0, 0, 1, 1), u32(central.length, local.length), u16(0)]
+  return Buffer.concat([local, central, ...end])
+}
+
 /** The response planes that serve `text`: as one stored ZIP member, or bare. */
 function served(v: FoldedExport, text: string): Rec {
   if (v === 'bare_calendar')
     return { responseHeaders: { 'content-type': 'text/calendar' }, responseBody: text }
   if (v === 'bare_json')
     return { responseHeaders: { 'content-type': 'application/json' }, responseBody: text }
-  const zip = zipOf([{ name: 'export.txt', data: Buffer.from(text), deflate: false }])
+  const zip = storedZip('export.txt', Buffer.from(text))
   return {
     responseHeaders: { 'content-type': 'application/zip' },
     responseBody: zip.toString('latin1'),
