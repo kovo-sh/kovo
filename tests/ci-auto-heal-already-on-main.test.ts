@@ -14,6 +14,7 @@ import { it, type TestContext } from 'node:test'
 import { parseDeliverableCheck } from '../scripts/lib/cutover-manifest-check.mts'
 import { buildHealPrompt } from '../scripts/lib/ci-heal-prompt.mts'
 import { formatNoCommitsLine } from '../scripts/lib/no-commits-outcome.mts'
+import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const RUN_ID = 50377221448
@@ -112,7 +113,12 @@ it('a proven ALREADY_ON_MAIN ends the heal: anchored dispatch, nothing enqueued,
 })
 
 it('the dispatcher carries the flag into the job plan and refuses anything but a full sha', t => {
-  const promptFile = join(scratch(t), 'brief.md')
+  const dir = scratch(t)
+  const promptFile = join(dir, 'brief.md')
+  // Its own registry: a gate host's compute-pool.json may disable `local`.
+  const env = hermeticHostEnv(join(dir, 'host'), {
+    KOVO_COMPUTE_POOL: JSON.stringify([{ name: 'local' }]),
+  })
   writeFileSync(promptFile, '# Stream: x\n\nFix the failing test.\n')
   const sha = 'a'.repeat(40)
   const dry = (value: string) =>
@@ -123,7 +129,7 @@ it('the dispatcher carries the flag into the job plan and refuses anything but a
         ...['--stream', 'x', '--prompt-file', promptFile, '--pool', 'local', '--hold'],
         ...['--already-fixed-after-sha', value, '--dry-run', '--json'],
       ],
-      { cwd: REPO_ROOT, env: { ...baseEnv(), KOVO_POOL_OFF: '1' }, encoding: 'utf8' },
+      { cwd: REPO_ROOT, env, encoding: 'utf8' },
     )
   const ok = dry(sha)
   assert.equal(ok.status, 0, ok.stderr)
