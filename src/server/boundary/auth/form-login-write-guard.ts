@@ -36,7 +36,6 @@
  *    whatever it is: one write per visit to the provider.
  */
 import { isReplaySafeReadMethod, canonicalMethod } from '../../core/http/method-semantics.ts'
-import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriedForms } from './issued-session-headers.ts'
 import {
@@ -44,6 +43,7 @@ import {
   credentialHeaderLines,
   fragmentValues,
   headerCarriedValues,
+  isTypedBasic,
   type SignInDestination,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
@@ -191,12 +191,8 @@ function opensMailedLink(request: SignInRequest, { intent, press }: HostStep): b
   return asked.href === mailed.href
 }
 
-/** RFC 7617: the typed account, exactly. */
-function isTypedBasic(value: string, intent: SignInStepIntent): boolean {
-  if (intent.kind !== 'secret' || parseAuthCredentials(value)?.scheme !== 'basic') return false
-  const pair = Buffer.from(credentialRemainder(value) ?? '', 'base64').toString('utf8')
-  return pair === `${intent.account}:${intent.typed}`
-}
+const signsWithTyped = (value: string, intent: SignInStepIntent): boolean =>
+  intent.kind === 'secret' && isTypedBasic(value, intent)
 
 /** The writes of ONE scripted sign-in: its driver says what it does, the CDP gate and the proxy ask. */
 export class SignInCustodyGate {
@@ -438,7 +434,7 @@ export class SignInCustodyGate {
     return (
       request.carried.has(intent.typed) ||
       request.headers.some(
-        ([name, value]) => name === 'authorization' && isTypedBasic(value, intent),
+        ([name, value]) => name === 'authorization' && signsWithTyped(value, intent),
       )
     )
   }
@@ -517,7 +513,7 @@ export class SignInCustodyGate {
       return this.#refuse(null, 'only the mailed link signs this account in')
     const typed = this.#carriesTyped(request, step)
     const signed = credentialHeaderLines(request).find(
-      ([, value]) => !(typed && isTypedBasic(value, step.intent)),
+      ([, value]) => !(typed && signsWithTyped(value, step.intent)),
     )
     if (signed) return this.#refuse(signedWith(signed[0]))
     // The secret itself says more than any other value beside it.

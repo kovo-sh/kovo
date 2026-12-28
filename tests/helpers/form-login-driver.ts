@@ -32,6 +32,8 @@ export interface DriveOptions {
   /** The lab's sign-in provider the account belongs to. */
   readonly provider?: Extract<PersonaLoginConfig['signInVia'], 'sso' | 'google' | 'oidc'>
   readonly timers?: SignInTimers
+  /** `https_only`: the app is no local lab. */
+  readonly plaintext?: 'https_only' | 'local_lab'
   /** What the lab's hosts resolve to (loopback unless a test says otherwise). */
   readonly resolveHost?: (hostname: string) => Promise<string[]>
   /** The lab's gateway, one more origin of the account, and its public client headers. */
@@ -44,6 +46,7 @@ export async function signInAt(
   options: DriveOptions = {},
 ): Promise<MintedPersonaSession | Error> {
   const { vendorRoutes = { kind: 'none' }, timeoutMs = 5_000, verifyPath, launchBrowser } = options
+  const { plaintext = 'local_lab' } = options
   const { gateway, mail, provider, timers, resolveHost = async () => ['127.0.0.1'] } = options
   const originAllowlist = gateway === undefined ? [origin] : [origin, gateway.origin]
   const persona = {
@@ -64,7 +67,7 @@ export async function signInAt(
         ...(mail ? { signInVia: `mail-${mail.secret}` as const } : {}),
         ...(provider ? { signInVia: provider } : {}),
       },
-      ...{ targetOrigin: origin, plaintext: 'local_lab', afterSignIn: CLOSE_AFTER_SIGN_IN },
+      ...{ targetOrigin: origin, plaintext, afterSignIn: CLOSE_AFTER_SIGN_IN },
       signIn: {
         ...{ idpOrigins: [], assetOrigins: [], vendorRoutes },
         publicHeaders: gateway?.publicHeaders ?? [],

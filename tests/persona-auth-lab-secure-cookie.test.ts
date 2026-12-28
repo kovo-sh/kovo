@@ -200,7 +200,7 @@ async function signInDroppingCookie(
       method: () => 'POST',
       resourceType: () => 'document',
       isNavigationRequest: () => false,
-      postData: () => null,
+      postData: () => 'username=alice@lab.test&password=lab-pass-1',
       headers: () => ({}),
     }),
   }

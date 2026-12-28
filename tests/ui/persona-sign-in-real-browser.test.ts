@@ -3,7 +3,8 @@
  * Chromium launcher and the form-login egress proxy) against local fixture pages (`tests/fixtures/sign-in-pages/`),
  * each one structural shape of a real auth widget: hidden submit decoys before the visible control, an untyped submit
  * button, a late-rendered form, an identifier → password → one-time-code flow, an Enter-only form, a sign-in API that
- * answers 403 with a JSON error envelope, a form that never renders and a submit control a click cannot reach.
+ * answers 403 with a JSON error envelope, a form that never renders, a submit control that never holds still and one that
+ * another element covers.
  * Fake locators cannot catch a driver assumption about how a real page renders; this suite runs the real thing.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
@@ -283,9 +284,26 @@ test('a form that never renders fails opening the sign-in page with what the bro
 
 test('a browser error (a click that times out) keeps the observation at the step it happened on', async t => {
   if (chromiumMissing) return t.skip(chromiumMissing)
-  const error = await signInFailure('covered-submit.html')
+  const error = await signInFailure('moving-submit.html')
   assert.equal(error.code, 'AUTH_FAILED')
   assert.match(error.message, /failed at step password .*Timeout/s)
+  assert.equal(error.observation?.step, 'password')
+  assert.deepEqual(error.observation?.inputs, {
+    identifier: true,
+    password: true,
+    oneTimeCode: false,
+    ssoLink: false,
+  })
+})
+
+test('a submit control under another element names that element at the step it happened on', async t => {
+  if (chromiumMissing) return t.skip(chromiumMissing)
+  const error = await signInFailure('covered-submit.html')
+  assert.equal(error.code, 'AUTH_FAILED')
+  assert.match(
+    error.message,
+    /^Kovo could not submit the sign-in form.* takes the click: <div> lies over/,
+  )
   assert.equal(error.observation?.step, 'password')
   assert.deepEqual(error.observation?.inputs, {
     identifier: true,

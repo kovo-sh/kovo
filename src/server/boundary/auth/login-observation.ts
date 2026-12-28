@@ -11,7 +11,9 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { ownAnswerReason, type OwnAnswerReason } from '../egress/gateway-headers.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
+import { carriesTypedSecret, readSignInRequest } from './sign-in-write-surface.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 
 /** Who answered: one of the persona's own app origins, or a registered lab sign-in identity provider. */
@@ -69,6 +71,33 @@ export function unansweredSignInMessage(request: SignInUnansweredRequest): strin
     default:
       return assertNever(request.why)
   }
+}
+
+/**
+ * Whether the app or its identity provider answered a request that carried one of `secrets`, the password or code Kovo typed.
+ * Only then can an account have been refused: a form that sent nothing, or an answer of Kovo's own proxy, refused nobody.
+ */
+export async function answeredTypedSecret(
+  exchanges: readonly CapturedExchange[],
+  account: string,
+  secrets: readonly string[],
+): Promise<boolean> {
+  for (const exchange of exchanges) {
+    const { status, requestBody, requestHeaders } = exchange
+    const url = URL.parse(exchange.url)
+    if (url === null || status === undefined) continue
+    if (ownAnswerReason(exchange.url, exchange.responseHeaders) !== null) continue
+    const headers = asRawCallerHeaders(requestHeaders)
+    const bytes = requestBody.kind === 'text' ? Buffer.from(requestBody.text) : null
+    const request = await readSignInRequest({
+      ...{ id: exchange.url, method: exchange.method, url, headers },
+      ...{ destination: 'exact', target: 'subresource' },
+      body: bytes === null ? { kind: 'none' } : { kind: 'bytes', bytes },
+      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+    })
+    if (secrets.some(typed => carriesTypedSecret(request, { typed, account }))) return true
+  }
+  return false
 }
 
 /** Identifier keys of a JSON error object (and of its direct child objects, e.g. `meta` / `extensions`). */

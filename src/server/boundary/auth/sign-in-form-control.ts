@@ -1,0 +1,315 @@
+/**
+ * The control of an app's page that opens its sign-in form, for an app whose form has no address of its own. It is found the
+ * way a provider's control is (`provider-control.ts`): Kovo presses the page's visible controls one by one, each on the
+ * sign-in page of a new, empty browser, and what a control says decides nothing. The right one is the one after which the
+ * app shows a sign-in form. Buttons come first; the page's links are followed only when no button opened one.
+ *
+ * A press is no step of the sign-in: nothing is typed yet, so what the page sends is judged as nobody's
+ * (`form-login-write-guard.ts`). The whole search ends within the time the page had to show a form by itself.
+ */
+import type { AuthBrowserPage } from './auth-browser-driver.ts'
+import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { PersonaAuthError } from './persona-auth-types.ts'
+import {
+  followControl,
+  ownControls,
+  pathOf,
+  settled,
+  type ProviderSearch,
+  type SignInTab,
+} from './provider-control.ts'
+import { clearPath, coverMessage, type ClickCover } from './sign-in-cover.ts'
+import { firstReached, type StepWait } from './sign-in-fields.ts'
+import type { SignInPageActivity } from './sign-in-page-activity.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
+
+interface FormTab extends SignInTab {
+  readonly activity: Pick<SignInPageActivity, 'quiet'>
+}
+
+export interface FormSearch<Tab extends FormTab> extends ProviderSearch<Tab> {
+  readonly identifier: string
+  readonly password: string
+  /** Whether the account types a password; one that signs in by mail needs a field for its address. */
+  readonly typesPassword: boolean
+  /** What the page may show by itself that starts a sign-in. */
+  readonly starts: readonly StepWait[]
+  /** `none`: the page has no button that hands over to the lab's sign-in provider. */
+  readonly handOff:
+    | { readonly kind: 'none' }
+    | { readonly kind: 'one_button'; readonly shown: (page: AuthBrowserPage) => Promise<boolean> }
+  /** Kovo presses a control it does not know on a local lab only: elsewhere it may act on somebody's live site. */
+  readonly pressesControls: boolean
+  /** What the sign-in says when it has no form. */
+  readonly noForm: string
+}
+
+/** `pressed`: Kovo opened the form, so closing what holds it would take it away. */
+interface ReachedForm<Tab> {
+  readonly tab: Tab
+  readonly by: 'itself' | 'pressed'
+}
+
+interface PageControl {
+  /** The selector of exactly this control. */
+  readonly control: string
+  readonly name: string
+}
+
+/** A form, and the first control found to open it. */
+interface FoundForm {
+  readonly asks: 'password' | 'identifier'
+  readonly by: PageControl
+}
+
+const visible = (selector: string): StepWait => ({ selector, state: 'visible' })
+const isShown = async (page: AuthBrowserPage, selector: string): Promise<boolean> =>
+  (await page.locator(selector).filter({ visible: true }).count()) > 0
+
+/** Runs in the page: each control's accessible name (its markup when it has none) and where a link leads. */
+function describeControls(elements: Element[]): { name: string; to: string | null }[] {
+  return elements.map(element => {
+    const { value = '' } = element as HTMLInputElement
+    const said = [
+      element.getAttribute('aria-label'),
+      (element as HTMLElement).innerText,
+      element.tagName === 'INPUT' ? value : '',
+      element.getAttribute('title'),
+      element.querySelector('img[alt]')?.getAttribute('alt'),
+    ].find(text => text?.trim())
+    const id = element.id === '' ? '' : ` id="${element.id}"`
+    const href = element.getAttribute('href')
+    return {
+      name: said?.replace(/\s+/g, ' ').trim() ?? `<${element.tagName.toLowerCase()}${id}>`,
+      to: href === null || href.startsWith('#') ? null : (element as HTMLAnchorElement).href,
+    }
+  })
+}
+
+/** Runs in the page: what a person sees of the form, so that two controls that open the same one count as one. */
+function describeForm(fields: Element[]): string {
+  const inputs = fields.map(field =>
+    ['type', 'name', 'autocomplete', 'placeholder'].map(name => field.getAttribute(name)),
+  )
+  const holders = fields.map(
+    field =>
+      (field as HTMLInputElement).form ??
+      field.closest<HTMLElement>('dialog, [role="dialog"], [aria-modal="true"]') ??
+      field.ownerDocument.body,
+  )
+  return JSON.stringify([inputs, [...new Set(holders)].map(holder => holder.innerText)])
+}
+
+async function controlsOf(page: AuthBrowserPage, selector: string): Promise<PageControl[]> {
+  const found = await page.locator(selector).evaluateAll(describeControls)
+  const seen = new Set<string>()
+  return found.flatMap(({ name, to }, i) => {
+    // Links to one address are one way.
+    if (to !== null && seen.has(to)) return []
+    if (to !== null) seen.add(to)
+    return [{ control: `${selector} >> nth=${i}`, name }]
+  })
+}
+
+/** The sign-in form the page shows, or null. One that asks for a new password (HTML autofill token) makes an account. */
+async function shownForm<Tab extends FormTab>(
+  { page, isApp }: Tab,
+  { identifier, password, typesPassword }: FormSearch<Tab>,
+): Promise<{ readonly asks: FoundForm['asks']; readonly key: string } | null> {
+  if (!isApp(URL.parse(page.url())?.origin ?? '')) return null
+  const passwords = await page.locator(password).filter({ visible: true }).count()
+  const created = page.locator('input[autocomplete~="new-password" i]').filter({ visible: true })
+  const making = await created.count()
+  if (making > 0 && making >= passwords) return null
+  const asksIdentifier = await isShown(page, identifier)
+  if (typesPassword ? passwords === 0 && !asksIdentifier : !asksIdentifier) return null
+  const fields = page.locator(`${identifier}, ${password}`).filter({ visible: true })
+  return {
+    asks: typesPassword && passwords > 0 ? 'password' : 'identifier',
+    key: JSON.stringify([pathOf(page.url()), await fields.evaluateAll(describeForm)]),
+  }
+}
+
+const quoted = (controls: readonly PageControl[]): string =>
+  controls.map(({ name }) => JSON.stringify(name)).join(', ')
+
+/** What the search came to when it opened no form to sign in at, in words. */
+function searchFailure(
+  noForm: string,
+  seen: {
+    readonly found: readonly FoundForm[]
+    readonly pressed: readonly PageControl[]
+    readonly cover: ClickCover | null
+    readonly ended: SearchEnd
+  },
+): PersonaAuthError {
+  const { found, pressed, cover, ended } = seen
+  const say = (what: string) => new PersonaAuthError('AUTH_FAILED', `${noForm} ${what}`)
+  const byHand = 'sign in by hand and add the account with `--storage-state <file>`.'
+  if (found.length > 1) {
+    const names = quoted(found.map(({ by }) => by))
+    return say(
+      `${found.length} of its controls open different sign-in forms: ${names}. Kovo cannot tell which one is this ` +
+        `account's, so it typed nothing. Give the address that shows the right form as the sign-in URL, or ${byHand}`,
+    )
+  }
+  const covered = cover === null ? '' : ` ${coverMessage(cover)}`
+  if (pressed.length === 0) return new PersonaAuthError('AUTH_FAILED', `${noForm}${covered}`)
+  const why = {
+    all_tried: '',
+    out_of_time: ' Its time was over before it had tried them all.',
+    signed_in: ' It stopped there because the last one signed somebody in without a form.',
+  }[ended]
+  return say(
+    `Kovo pressed ${pressed.length} of its controls (each in a new browser), and none opened a sign-in form: ` +
+      `${quoted(pressed)}.${why}${covered} If the app has a page with the form, give its address as the sign-in URL. If not, ${byHand}`,
+  )
+}
+
+type SearchEnd = 'all_tried' | 'out_of_time' | 'signed_in'
+
+async function openForm<Tab extends FormTab>(
+  first: Tab,
+  search: FormSearch<Tab>,
+  groups: readonly string[],
+  deadlineMs: number,
+): Promise<Tab> {
+  const { loginUrl, timeoutMs, assertLive, openSignInPage, identifier, password } = search
+  const forms = new Map<string, FoundForm>()
+  const pressed: PageControl[] = []
+  let cover: ClickCover | null = null
+  let ended: SearchEnd = 'all_tried'
+  let tab = first
+  /** The page of `tab` is as it opened: no control was pressed on it. */
+  let untouched = true
+  /** The form `tab` shows now. */
+  let showing: string | null = null
+  let slowestMs = 0
+  /** What was refused since the last press cost the sign-in nothing, once its page is left. */
+  let forgetRefusals = (): void => {}
+  const left = (): number => Math.max(1, deadlineMs - Date.now())
+
+  const openAgain = async (): Promise<void> => {
+    forgetRefusals()
+    tab = await openSignInPage()
+    await settled(tab.page, groups, left())
+    untouched = true
+    showing = null
+  }
+  /** Press `control` on a page nothing was pressed on, and see which form that shows. */
+  const press = async ({ control }: PageControl) => {
+    if (!untouched) await openAgain()
+    const path = await clearPath(tab.page, tab.page.locator(control), 'none')
+    if (path.kind === 'covered') return path
+    untouched = false
+    let shows = false
+    void firstReached(tab.page, [visible(identifier), visible(password)], left()).then(
+      reached => (shows = reached !== null),
+    )
+    const limits = {
+      clickMs: Math.min(5_000, left()),
+      quietMs: SIGN_IN_STEP_BUDGET.quietSettleMs,
+      timeoutMs: left(),
+    }
+    const went = await followControl(tab, control, search, limits, () => shows)
+    forgetRefusals = went.forgetRefusals
+    const form = await shownForm(tab, search)
+    showing = form?.key ?? null
+    if (form !== null) return { kind: 'form', form } as const
+    const signedIn = await went.signedSomebodyIn(async () => {
+      await tab.page.goto(loginUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
+      await settled(tab.page, groups, left())
+    })
+    forgetRefusals()
+    return { kind: signedIn ? 'signed_in' : 'nothing' } as const
+  }
+
+  search: for (const group of groups) {
+    if (!untouched) await openAgain()
+    for (const next of await controlsOf(tab.page, group)) {
+      assertLive()
+      const startedMs = Date.now()
+      // A form already found needs one more press to be opened again.
+      if (startedMs + slowestMs * (forms.size > 0 ? 2 : 1) > deadlineMs) {
+        ended = 'out_of_time'
+        break search
+      }
+      const outcome = await press(next)
+      slowestMs = Math.max(slowestMs, Date.now() - startedMs)
+      if (outcome.kind === 'covered') {
+        cover = outcome.cover
+        continue
+      }
+      pressed.push(next)
+      if (outcome.kind === 'form') {
+        const { key, asks } = outcome.form
+        if (!forms.has(key)) forms.set(key, { asks, by: next })
+      }
+      if (outcome.kind === 'signed_in') {
+        ended = 'signed_in'
+        break search
+      }
+    }
+    if (forms.size > 0) break
+  }
+  const withPassword = [...forms].filter(([, { asks }]) => asks === 'password')
+  // An address field alone may be a newsletter's or the first step of a sign-in: it counts when no form asks for more.
+  const fitting = withPassword.length > 0 ? withPassword : [...forms]
+  const [[key, form] = [null, null], ...others] = fitting
+  const failed = () =>
+    searchFailure(search.noForm, { found: fitting.map(([, f]) => f), pressed, cover, ended })
+  if (form === null || others.length > 0) throw failed()
+  const { by } = form
+  console.info(
+    JSON.stringify({
+      ...{ type: 'auth.sign_in_form.opened', control: by.name, pressed: pressed.length, ended },
+    }),
+  )
+  if (showing === key) return tab
+  await openAgain()
+  if ((await press(by)).kind === 'form') return tab
+  throw failed()
+}
+
+/**
+ * Wait until the just-opened page shows what a sign-in starts with, and return the browser that shows it: the page itself,
+ * or a new one in which Kovo pressed the control that opens the form. A page that shows no control at all keeps its whole
+ * time, and comes back as it is when nothing appeared.
+ */
+export async function reachSignInForm<Tab extends FormTab>(
+  first: Tab,
+  search: FormSearch<Tab>,
+): Promise<ReachedForm<Tab>> {
+  const { loginUrl, timeoutMs, blocks, starts, handOff, pressesControls } = search
+  const deadlineMs = Date.now() + timeoutMs
+  const { page, activity } = first
+  const itself = { tab: first, by: 'itself' } as const
+  const started = firstReached(page, starts, timeoutMs)
+  if (handOff.kind === 'one_button') {
+    // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
+    const loaded = page.waitForLoadState?.('networkidle', { timeout: timeoutMs })
+    await Promise.race([started, loaded?.catch(reportCustodyFailure('page_settle')) ?? started])
+    if (await handOff.shown(page)) return itself
+  }
+  if (!pressesControls) {
+    await started
+    return itself
+  }
+  const { buttons, links } = ownControls(loginUrl)
+  const groups = [[...buttons, 'a:not([href])', 'a[href="#"]'], links].map(
+    group => `:is(${group.join(', ')}) >> visible=true`,
+  )
+  const idle = async (): Promise<void> => {
+    const control = await firstReached(page, groups.map(visible), timeoutMs)
+    if (control === null) return void (await started)
+    const never = new AbortController().signal
+    await activity.quiet(never, timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
+  }
+  await Promise.race([started, idle()])
+  for (const { selector } of starts) if (await isShown(page, selector)) return itself
+  const shown = await Promise.all(groups.map(group => isShown(page, group)))
+  if (!shown.includes(true)) return itself
+  // The page lacks something Kovo refused it: its controls may do nothing, and that refusal is what to say.
+  if (blocks.blockedRequests([]).some(({ needed }) => needed)) return itself
+  return { tab: await openForm(first, search, groups, deadlineMs), by: 'pressed' }
+}

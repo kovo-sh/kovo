@@ -90,6 +90,9 @@ import {
   signInThrough,
 } from './lab-idp-sign-in.ts'
 import { reachSignInProvider } from './provider-control.ts'
+import { reachSignInForm } from './sign-in-form-control.ts'
+import { clearPath, coveredFormError, coverOf, type ClickCover } from './sign-in-cover.ts'
+import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /**
@@ -196,6 +199,11 @@ export async function browserLoginStrategy(
   let unanswered: UnansweredNavigation | null = null
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
+  // What stayed over the control of the step under way, after Kovo tried to close it.
+  let cover: ClickCover | null = null
+  let coverMs = 0
+  // Kovo opened the form with a press: Escape would close it again.
+  let formPressedOpen = false
   const fill = async (field: AuthBrowserLocator, value: string): Promise<void> => {
     assertNotContained()
     opened().writes.beforeTyping()
@@ -212,7 +220,16 @@ export async function browserLoginStrategy(
   }
   // The one actionable submit control to click; with none (or several) Enter in the field just filled.
   const submitOf = async (p: AuthBrowserPage, filled: AuthBrowserLocator) => {
-    const choice = await chooseSubmitControl(p, await submitControlsOf(filled))
+    const startedMs = Date.now()
+    const untilMs = startedMs + 5_000
+    const controls = await submitControlsOf(filled)
+    let choice = await chooseSubmitControl(p, controls)
+    const target = choice.kind === 'click' ? choice.control : filled
+    const path = await clearPath(p, target, formPressedOpen ? 'keep_open' : filled)
+    cover = path.kind === 'covered' ? path.cover : null
+    coverMs = Date.now() - startedMs
+    // A window that hides the page behind it from assistive technology hid the form's button too.
+    if (path.kind === 'opened') choice = await chooseSubmitControl(p, controls)
     return async (submitting: SignInStepHandle): Promise<void> => {
       console.info(
         JSON.stringify({
@@ -225,7 +242,16 @@ export async function browserLoginStrategy(
         }),
       )
       // Until the control takes a click, whatever the page submits is its own doing and not the press.
-      if (choice.kind === 'click') await choice.control.hover?.({ timeout: 5_000 })
+      if (choice.kind === 'click') {
+        const { control } = choice
+        const timeout = Math.max(1, untilMs - Date.now())
+        await control.hover?.({ timeout }).catch(async (error: unknown) => {
+          const element = await coverOf(control)
+          if (element === null) throw error
+          throw coveredFormError({ element, escape: cover?.escape ?? 'not_pressed' })
+        })
+        cover = null
+      }
       submitting.press()
       await (choice.kind === 'click'
         ? choice.control.click({ timeout: 5_000 })
@@ -242,10 +268,22 @@ export async function browserLoginStrategy(
     act: (submitting: SignInStepHandle) => Promise<void>,
     next: readonly StepWait[],
   ): Promise<void> => {
+    if (intent.kind === 'handoff' || intent.kind === 'mailed_link') cover = null
     activity.begin(intent.kind === 'mfa' ? intent.typed : null)
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
-      const reached = await firstReached(p, next, deps.timeoutMs)
+      // What trying to close the window took counts as the step's.
+      const spentMs = cover === null ? 0 : coverMs
+      const showing = firstReached(p, next, Math.max(1, deps.timeoutMs - spentMs))
+      if (cover !== null) {
+        // Enter in a covered field may still submit it; a page that then sends nothing kept the key to its window.
+        const shown = new AbortController()
+        void showing.then(() => shown.abort())
+        const over = AbortSignal.any([submitting.over, shown.signal])
+        await activity.quiet(over, deps.timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
+        if (!over.aborted && !activity.sentAnything()) throw coveredFormError(cover)
+      }
+      const reached = await showing
       if (next.length === 0 || reached?.state === 'hidden')
         await activity.quiet(submitting.over, deps.timeoutMs)
     })
@@ -344,10 +382,35 @@ export async function browserLoginStrategy(
       renders(passwordSelector),
       ...(labIdp ? [renders(LAB_IDP_FORM)] : []),
     ]
+    const hasCredentialInput = async (p: AuthBrowserPage): Promise<boolean> =>
+      (await p.locator(emailSelector).first().count()) > 0 ||
+      (await p.locator(passwordSelector).first().count()) > 0
+    // In such a lab the hand-off may also be the page's one submit button (a "continue with the provider" form).
+    const continueButton = async (p: AuthBrowserPage) => {
+      if (!labIdp || (await hasCredentialInput(p))) return null
+      const only = await chooseSubmitControl(p, LOGIN_AFFORDANCES.submitControls)
+      return only.kind === 'click' ? only.control : null
+    }
+    const noForm =
+      mail === null
+        ? `Could not locate an email/username or password input on ${validatedLoginUrl}.`
+        : `Could not locate an email input on ${validatedLoginUrl} to ask for the account's mail.`
     if (viaProvider) step = 'provider_control'
+    const reachForm = async (): Promise<SignInBrowser> => {
+      const { tab, by } = await reachSignInForm(landed, {
+        ...{ ...providerSearch, identifier: emailSelector, password: passwordSelector, noForm },
+        ...{ typesPassword: mail === null, pressesControls: plaintext === 'local_lab' },
+        starts: [...signInInputs, renders(SSO_HANDOFF_LINK)],
+        handOff: labIdp
+          ? { kind: 'one_button', shown: async p => (await continueButton(p)) !== null }
+          : { kind: 'none' },
+      })
+      formPressedOpen = by === 'pressed'
+      return tab
+    }
     const signInBrowser = viaProvider
       ? await reachSignInProvider(landed, providerSearch, signInInputs)
-      : landed
+      : await reachForm()
     const { context, activity, page, observer, writes } = signInBrowser
     // A declared field the page does not render fails closed (never a fallback guess or an empty credential).
     const assertDeclaredFieldRendered = async (
@@ -361,31 +424,14 @@ export async function browserLoginStrategy(
         `Declared login ${label} "${field.name}" was not found on ${page.url()}; refusing to submit credentials.`,
       )
     }
-    const hasCredentialInput = async (): Promise<boolean> =>
-      (await page.locator(emailSelector).first().count()) > 0 ||
-      (await page.locator(passwordSelector).first().count()) > 0
     const atLabIdp = () => labIdpRequest(vendorRoutes, page.url())
-    // In such a lab the hand-off may also be the page's one submit button (a "continue with the provider" form).
-    const continueButton = async () => {
-      if (!labIdp || (await hasCredentialInput())) return null
-      const only = await chooseSubmitControl(page, LOGIN_AFFORDANCES.submitControls)
-      return only.kind === 'click' ? only.control : null
-    }
     if (!viaProvider) {
-      const reached = [...signInInputs, renders(SSO_HANDOFF_LINK)]
-      const started = firstReached(page, reached, deps.timeoutMs)
-      if (labIdp) {
-        // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
-        const loaded = page.waitForLoadState?.('networkidle', { timeout: deps.timeoutMs })
-        await Promise.race([started, loaded?.catch(reportCustodyFailure('page_settle')) ?? started])
-      }
-      if ((await continueButton()) === null) await started
       // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page that
       // already renders a login form is never derailed into a side IdP link, such as a social sign-in button (an account
       // that signs in there says so: `signInVia`).
-      if (atLabIdp() === null && !(await hasCredentialInput())) {
+      if (atLabIdp() === null && !(await hasCredentialInput(page))) {
         const ssoLink = page.locator(SSO_HANDOFF_LINK).first()
-        const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton()
+        const handOff = (await ssoLink.count()) > 0 ? ssoLink : await continueButton(page)
         if (handOff !== null) {
           const go = async ({ press }: SignInStepHandle): Promise<void> => {
             press()
@@ -405,11 +451,7 @@ export async function browserLoginStrategy(
     } else if (mail !== null) {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       const emailInput = page.locator(emailSelector).first()
-      if (!(await isRenderedInput(emailInput)))
-        throw new PersonaAuthError(
-          'AUTH_FAILED',
-          `Could not locate an email input on ${validatedLoginUrl} to ask for the account's mail.`,
-        )
+      if (!(await isRenderedInput(emailInput))) throw new PersonaAuthError('AUTH_FAILED', noForm)
       step = 'identifier'
       await fill(emailInput, email)
       const submit = await submitOf(page, emailInput)
@@ -442,12 +484,7 @@ export async function browserLoginStrategy(
         )
     } else {
       await assertDeclaredFieldRendered(emailField, 'emailField')
-      if (!(await hasCredentialInput())) {
-        throw new PersonaAuthError(
-          'AUTH_FAILED',
-          `Could not locate an email/username or password input on ${validatedLoginUrl}.`,
-        )
-      }
+      if (!(await hasCredentialInput(page))) throw new PersonaAuthError('AUTH_FAILED', noForm)
 
       const emailInput = page.locator(emailSelector).first()
       if ((await emailInput.count()) > 0) {
@@ -681,6 +718,7 @@ export async function browserLoginStrategy(
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
       ...{ error, step, navStatus, pageLoad, unanswered, blocks, typed, responderOf, candidatesIn },
+      ...{ typedSecrets: typed.filter(value => value !== email), account: email, cover },
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })

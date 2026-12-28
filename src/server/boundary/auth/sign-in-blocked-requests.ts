@@ -23,7 +23,8 @@ export interface SignInBlockedRequest {
   readonly reason: string
   /**
    * Losing it can stop the sign-in (a script or an API call), not only change how the page looks. Of what an origin limit
-   * refused, only the request that handed over the secret: a page calls many outside hosts it signs in well without.
+   * refused, only the request that handed over the secret: a page calls many outside hosts it signs in well without. Of
+   * the lab's own address asked for over https, every script and API call.
    * On a page that then showed no control at all, every such request is needed (`observeSignInPage`).
    */
   readonly needed: boolean
@@ -43,6 +44,8 @@ export interface RefusedHop {
   readonly carriesSecret: boolean
   /** It was the sign-in page's own navigation, and its host resolved to no address at all. */
   readonly unresolvedNavigation: boolean
+  /** It asked for the lab's own http address over https (`httpsAskedOfLab`): the page gets nothing of the app there. */
+  readonly overHttps: boolean
 }
 
 interface ProxyDenial {
@@ -174,10 +177,11 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       const redacted = (reason: string): string =>
         present.reduce((out, secret) => out.replaceAll(secret, '[redacted]'), reason)
       const stopped = [...hops.values()].map((hop): SignInBlockedRequest => {
-        const { url, resourceType, reason, refusedBy, carriesSecret } = hop
+        const { url, resourceType, reason, refusedBy, carriesSecret, overHttps } = hop
+        const needed = carriesSecret || (overHttps && canStopSignIn(resourceType))
         return {
           ...{ resourceType, url: sanitizedOriginPath(url.href), code: 'scope_denied' },
-          ...{ reason: redacted(reason), needed: carriesSecret, refusedBy },
+          ...{ reason: redacted(reason), needed, refusedBy },
         }
       })
       const refused = [

@@ -56,6 +56,8 @@ export interface AuthBrowserPage {
   locator(selector: string): AuthBrowserLocator
   /** Playwright `page.getByRole`: accessible, non-hidden buttons (the sign-in submit choice). */
   getByRole(role: 'button', options: { disabled: false }): AuthBrowserLocator
+  /** Playwright `page.keyboard`: a key for whatever holds the focus (Escape, for a window over the form). */
+  keyboard?: { press(key: string): Promise<void> }
   frames?(): Array<{ url(): string }>
   mainFrame?(): unknown
   /** Playwright page events: the auth wire observer records `response` custody exchanges through it. */
