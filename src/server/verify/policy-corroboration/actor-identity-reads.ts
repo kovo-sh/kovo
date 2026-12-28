@@ -1,9 +1,9 @@
 /**
- * Which recorded reads show who the application says the probe's actor is: a profile, a session bootstrap, a settings
- * document. Selected by structure and value alone, never by a route or a field name: a whole served read that names no
+ * Which recorded reads show who the application says a persona is (the probe's actor, or the persona a reference of the
+ * probed record names): a profile, a session bootstrap, a settings document. Selected by structure and value alone, never by a route or a field name: a whole served read that names no
  * object (`isSelectorlessRead`) answering one document (a JSON record, never a listing, or any other text, e.g. a
  * server-rendered page), where either
- *   - it states one of the actor's attested identities (JSON: in a standalone record) and no other persona read it, or
+ *   - it states one of the persona's attested identities (JSON: in a standalone record) and no other persona read it, or
  *   - another persona was answered a different document for the same request.
  * One read per request. A fork's state may have moved since it was copied, so the probe's own universe is preferred, then
  * the live target, then any other fork; within one, broker record order.
@@ -16,9 +16,10 @@ import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { isJsonText } from '../replay/kis-wire-fidelity.ts'
 import { sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
+import type { OwnerReference } from './pre-write-owner.ts'
 import {
-  attestedIdentitiesOf,
   isSelectorlessRead,
+  namingIdentitiesOf,
   standaloneRecordsOf,
 } from './prober-recipient.ts'
 
@@ -43,10 +44,13 @@ const universeRankOf = (probe: KisFact, read: KisFact): number => {
   return universe.kind === 'canonical' ? 1 : 2
 }
 
-/** The reads among `reads` (any persona's, in broker record order) that show `probe`'s actor to itself. */
-export function actorIdentityReadsOf(
+type PersonaProbe = KisFact & { readonly actorPersona: string }
+
+/** The reads among `reads` (any persona's, in broker record order) that show `persona` to itself. */
+function identityReadsOf(
   snapshot: KernelInputSnapshotV1,
-  probe: KisFact & { readonly actorPersona: string },
+  probe: PersonaProbe,
+  persona: string,
   reads: readonly KisFact[],
 ): readonly KisFact[] {
   const origin = normalizeOrigin(probe.origin)
@@ -58,10 +62,10 @@ export function actorIdentityReadsOf(
       isSelectorlessRead(f) &&
       (standaloneRecordsOf(f).size > 0 || plainTextOf(f) !== null),
   )
-  const attested = attestedIdentitiesOf(snapshot, probe.actorPersona)
+  const attested = namingIdentitiesOf(snapshot, persona)
   // In running text a bare number is a count or a price as much as an id, so only a distinctive identity names anyone.
   const distinctive = [...attested].filter(identity => !isNumericSegment(identity))
-  const namesActor = (f: KisFact): boolean => {
+  const namesPersona = (f: KisFact): boolean => {
     const text = plainTextOf(f)?.toLowerCase()
     return text === undefined
       ? [...standaloneRecordsOf(f).values()].some(record =>
@@ -74,15 +78,55 @@ export function actorIdentityReadsOf(
       f => f.actorPersona !== own.actorPersona && requestKeyOf(f) === requestKeyOf(own),
     )
     const differing = others.filter(f => answerOf(f) !== answerOf(own))
-    return differing.length > 0 || (others.length === 0 && namesActor(own))
+    return differing.length > 0 || (others.length === 0 && namesPersona(own))
   }
   const picked = new Map<string, KisFact>()
   const mine = documents
-    .filter(f => f.actorPersona === probe.actorPersona)
+    .filter(f => f.actorPersona === persona)
     .toSorted((a, b) => universeRankOf(probe, a) - universeRankOf(probe, b))
   for (const read of mine) {
     const key = requestKeyOf(read)
     if (!picked.has(key) && isPersonal(read)) picked.set(key, read)
   }
   return [...picked.values()]
+}
+
+/** The reads that show `probe`'s actor to itself. */
+export const actorIdentityReadsOf = (
+  snapshot: KernelInputSnapshotV1,
+  probe: PersonaProbe,
+  reads: readonly KisFact[],
+): readonly KisFact[] => identityReadsOf(snapshot, probe, probe.actorPersona, reads)
+
+/** A recorded persona whose own self record states an id the probed record held, and the reads that show it to itself. */
+export interface OwnerIdentityFact {
+  readonly persona: string
+  /** Every reference of the probed record that states this persona's id. */
+  readonly references: readonly OwnerReference[]
+  readonly reads: readonly KisFact[]
+}
+
+/**
+ * The personas the probed record's `references` name, by the primary ids their own self records state. An id two personas
+ * state names neither, and the actor's own reads are shown as its own. Which reference is the owner is the reviewer's to read:
+ * a number may be the id of another kind of record too.
+ */
+export function ownerIdentityFactsOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: PersonaProbe,
+  references: readonly OwnerReference[],
+  principalIds: ReadonlyMap<string, ReadonlySet<string>>,
+  reads: readonly KisFact[],
+): readonly OwnerIdentityFact[] {
+  const namedBy = ({ value }: OwnerReference): string | null => {
+    const [handle, ...others] = [...principalIds].flatMap(([h, ids]) => (ids.has(value) ? [h] : []))
+    return handle === undefined || others.length > 0 ? null : handle
+  }
+  return [...principalIds.keys()].flatMap(persona => {
+    if (persona === probe.actorPersona) return []
+    const named = references.filter(reference => namedBy(reference) === persona)
+    if (named.length === 0) return []
+    const own = identityReadsOf(snapshot, probe, persona, reads)
+    return own.length === 0 ? [] : [{ persona, references: named, reads: own }]
+  })
 }

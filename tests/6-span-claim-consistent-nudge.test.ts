@@ -204,10 +204,14 @@ describe('a scan closed for real over the provider transport', () => {
   })
 
   test('CLEAN: a revised or a repeated report judges nothing', async t => {
-    for (const second of [CONTRADICTED, NOTED_ENTRY]) {
+    // A contradicted verdict goes back to its reviewer once; the same verdict again is not checked again.
+    for (const [second, requests] of [
+      [CONTRADICTED, 4],
+      [NOTED_ENTRY, 3],
+    ] as const) {
       const { bodies, outcomes } = await settledOver(t, NOTED_ENTRY, second)
       assert.equal(outcomes['judged'], undefined)
-      assert.equal(bodies.length, 3)
+      assert.equal(bodies.length, requests)
     }
   })
 })

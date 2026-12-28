@@ -174,15 +174,17 @@ export interface PinnedReviewBrief {
   }
 }
 
+type SubmissionAnswer<End> =
+  | { readonly kind: 'accepted'; readonly end: End }
+  | { readonly kind: 'rejected'; readonly toolResult: string }
+
 /** One conversation's verdict handling, owned by the caller: an accepted call ends it, a rejected one is a tool result. */
 export interface ReviewSubmissions<End> {
   /** One raw verdict call of a turn that made `turnToolCalls` tool calls in total. */
   readonly submit: (
     turnToolCalls: number,
     rawArguments: string,
-  ) =>
-    | { readonly kind: 'accepted'; readonly end: End }
-    | { readonly kind: 'rejected'; readonly toolResult: string }
+  ) => SubmissionAnswer<End> | Promise<SubmissionAnswer<End>>
   /** One turn's tool calls are all answered; `explored`: a `bash` call was among them. */
   readonly turnEnded: (explored: boolean) => void
   /** What the conversation settles with when it ends without an accepted call. */
@@ -505,7 +507,7 @@ export function bindPinnedRepoReviewer(
           let content: string
           if (name === verdictTool.name) {
             // A rejected verdict is the tool result (the model resubmits); only a valid one ends the conversation.
-            const checked = submissions.submit(res.toolCalls.length, raw)
+            const checked = await submissions.submit(res.toolCalls.length, raw)
             if (checked.kind === 'accepted') {
               conversation.accepted(call)
               return checked.end

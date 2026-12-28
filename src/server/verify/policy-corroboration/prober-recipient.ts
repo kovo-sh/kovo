@@ -137,20 +137,27 @@ export function attestedIdentitiesOf(
   ])
 }
 
-/** The primary ids the self records of the recorded personas state, `reads` (any persona's) beside the capsule's own. */
+/** The identities that name any recorded persona: what the host attests for the probe's own, the handle of any other. */
+export function namingIdentitiesOf(
+  snapshot: KernelInputSnapshotV1,
+  handle: string,
+): ReadonlySet<string> {
+  const actor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)?.actorPersona
+  return handle === actor
+    ? attestedIdentitiesOf(snapshot, handle)
+    : identitySetOf(namingHandleOf(snapshot, handle))
+}
+
+/** The primary ids each recorded persona's own self records state, `reads` (any persona's) beside the capsule's own. */
 export function recordedPrincipalIdsOf(
   snapshot: KernelInputSnapshotV1,
   reads: readonly KisFact[],
-): ReadonlySet<string> {
+): ReadonlyMap<string, ReadonlySet<string>> {
   const beside = { ...snapshot, facts: [...snapshot.facts, ...reads] }
-  const actor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)?.actorPersona
-  return new Set(
-    snapshot.personas.flatMap(({ handle }) => {
-      const attested =
-        handle === actor
-          ? attestedIdentitiesOf(snapshot, handle)
-          : identitySetOf(namingHandleOf(snapshot, handle))
-      return selfRecordIdsOf(beside, handle, attested).filter(id => !isMailbox(id))
+  return new Map(
+    snapshot.personas.map(({ handle }) => {
+      const ids = selfRecordIdsOf(beside, handle, namingIdentitiesOf(snapshot, handle))
+      return [handle, new Set(ids.filter(id => !isMailbox(id)))]
     }),
   )
 }

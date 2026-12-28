@@ -107,7 +107,8 @@ test('anchor: no RBAC capsule carries one, and the thin wire refuses no violatio
 test('truth stub: an open reply claims no restriction; only a conviction carries the read basis', async () => {
   const brief = { leadId: 'lead' } as AttorneyBrief
   const basisOf = async (item: (typeof BASE)[number]) => {
-    const reply = await truthStubAttorney(() => item).argue(brief, new AbortController().signal)
+    const { argue } = truthStubAttorney(() => item)
+    const reply = await argue(brief, new AbortController().signal, async () => null)
     assert.equal(reply.kind, 'submitted')
     return reply.kind === 'submitted'
       ? (reply.args as { restrictionBasis: string }).restrictionBasis

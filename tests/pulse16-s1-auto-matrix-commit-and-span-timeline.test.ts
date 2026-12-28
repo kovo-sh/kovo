@@ -107,6 +107,7 @@ const leadDoc: DefenseCaseDoc = {
     },
   ],
   actorIdentity: [],
+  ownerIdentity: [],
 }
 
 describe('spanClaimProbeOf carries the host-recorded timeline and probed-object denials', () => {
