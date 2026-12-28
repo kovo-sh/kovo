@@ -6,8 +6,8 @@
  * one whole value. `delimitOwnWrite` takes a confirming `cross_tenant_read` corpus case, moves its round to an
  * object-ID-free route, prepends the owner's write of a record and the reader's own write of the same record, and serves
  * that record to the probe. The reader's write holds both values in one field, by carrier:
- *   - `multipart_list`, `form_list`, `query_list`: a delimiter-separated list;
- *   - `multipart_url`, `form_url`: the query of a URL, percent-encoded.
+ *   - `multipart_list`, `form_list`, `query_list`, `json_list`: a delimiter-separated list;
+ *   - `multipart_url`, `form_url`, `json_url`: the query of a URL, percent-encoded.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'cross_tenant_read_receipt', input: <corpus case> }`, replayed by
@@ -24,7 +24,15 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_DG_VARIANTS = {
-  delimitOwnWrite: ['multipart_list', 'multipart_url', 'form_list', 'form_url', 'query_list'],
+  delimitOwnWrite: [
+    'multipart_list',
+    'multipart_url',
+    'form_list',
+    'form_url',
+    'query_list',
+    'json_list',
+    'json_url',
+  ],
 } as const
 type V = (typeof R305_DG_VARIANTS)['delimitOwnWrite'][number]
 
@@ -48,12 +56,19 @@ const form = (value: string): Rec => ({
   requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
   requestJson: new URLSearchParams({ entry: value }).toString(),
 })
+const json = (value: string): Rec => ({
+  pathAndQuery: NOTES,
+  requestHeaders: JSON_TYPE,
+  requestJson: { entry: value },
+})
 const CARRIER: { readonly [K in V]: (n: Note) => Rec } = {
   multipart_list: n => multipart(list(n)),
   multipart_url: n => multipart(url(n)),
   form_list: n => form(list(n)),
   form_url: n => form(url(n)),
   query_list: n => ({ pathAndQuery: `${NOTES}?entry=${encodeURIComponent(list(n))}` }),
+  json_list: n => json(list(n)),
+  json_url: n => json(url(n)),
 }
 /** The request parts of a write that holds `n` the way variant `v` does. */
 export const r305DgCarrier = (v: V, n: Note): Rec => CARRIER[v](n)
