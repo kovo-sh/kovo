@@ -22,6 +22,8 @@ export interface HealStatePaths {
   readonly stateDir: string
   readonly stateFile: string
 }
+/** A heal attempt's outcome when the dispatcher proved a main commit after the failed head already fixed the red. */
+export const HEAL_ALREADY_ON_MAIN = 'already_on_main'
 interface Stamped {
   readonly at?: string
 }
@@ -45,7 +47,7 @@ export interface HealRun {
 /**
  * The ONE owned fix job a red run gets once its heal attempts are exhausted. `running` names its owner (the
  * ci-auto-heal process that dispatches and lands it): while that owner is alive nothing escalates. `deferred` never ran
- * (dispatch infra unavailable: the next tick starts it again); `failed` escalates; `merged` healed the run; `enqueued`
+ * (dispatch infra unavailable: the next tick starts it again); `failed` escalates; `merged` healed the run (or main already held the fix); `enqueued`
  * handed it to the merge train (which lands and pushes it).
  */
 interface OwnedFixOwner {
@@ -147,7 +149,7 @@ export function saveState(paths: HealStatePaths, state: HealState): void {
  * `enqueued` is only a hand-off: ci-heal-train-fate.mts reads the train ticket back to decide whether it landed.
  */
 function outcomeRank(outcome: string): number {
-  if (outcome === 'merged' || outcome === 'enqueued') return 2
+  if (outcome === 'merged' || outcome === 'enqueued' || outcome === HEAL_ALREADY_ON_MAIN) return 2
   return outcome === 'dispatching' ? 0 : 1
 }
 

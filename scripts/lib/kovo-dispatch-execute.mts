@@ -189,6 +189,7 @@ export async function executePlan(
         out: j.out ?? null,
         promptFile: j.promptFile ?? null, // the brief's `## Deliverable Check` (no-commits-outcome.mts already-on-main)
         lease: j.lease ?? null, // already-on-main evidence: the landed commits must touch the stream's lease
+        alreadyFixedAfterSha: j.alreadyFixedAfterSha ?? null, // CI heal: a cited fix counts from the failed run's head
         autoMerge: Boolean(j.autoMerge),
         postJobPool: opts.postJobPool ?? 'auto', // decoupled from --pool (local-only CLIs)
         landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too

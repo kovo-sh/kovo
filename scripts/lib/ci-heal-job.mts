@@ -17,11 +17,12 @@ import {
 import { execVerdict } from './ci-heal-local-verify.mts'
 import { buildKernelReviewPrompt } from './ci-heal-prompt.mts'
 import { mergeBlockedRedMain } from './ci-heal-red-lock-gate.mts'
-import type { HealRun, HealState } from './ci-heal-state.mts'
+import { HEAL_ALREADY_ON_MAIN, type HealRun, type HealState } from './ci-heal-state.mts'
 import { HEAL_STOPPED_RED_LOCK_EVENT } from './ci-red-status.mts'
 import { generatedBriefRawTerms, rawTermsArgv } from './generated-brief-raw-terms.mts'
 import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
 import { redact } from './log-redact.mts'
+import { ALREADY_FIXED_AFTER_FLAG, SHA_RE } from './kovo-dispatch-usage.mts'
 import { readRedLock } from './main-red-lock-ownership.mts'
 import {
   type ChildExit,
@@ -29,6 +30,7 @@ import {
   inconclusive,
   verdictExits,
 } from './merge-infra-verdict.mts'
+import { alreadyOnMainLine } from './no-commits-outcome.mts'
 
 const DISPATCH_USAGE_EXIT_CODE = 2
 // Dispatch never ran a heal (quota-gated / no pool node / remote unreachable): defer, never burn an attempt.
@@ -120,11 +122,17 @@ type Inconclusive = Extract<InfraVerdict<never>, { kind: 'inconclusive' }>
  * itself (detectKernelFiles -> fresh Opus R3-05 review dispatch -> merge-stream check-kernel-review).
  * `--hold`: this script lands the branch itself, so the dispatcher's auto-merge default must not.
  * The review brief has no log excerpts, so it never takes `--allow-raw-security-terms`.
+ * `failedHeadSha` (the red run's head) lets a heal whose fix landed before its base settle ALREADY_ON_MAIN; a malformed
+ * one is not passed, so the claim keeps the strict after-base rule. A review never claims it.
  */
 export function healDispatchArgv(
   stream: string,
   promptFile: string,
-  { review = false, priority }: { review?: boolean; priority: string },
+  {
+    review = false,
+    priority,
+    failedHeadSha,
+  }: { review?: boolean; priority: string; failedHeadSha: string },
 ): string[] {
   // The shared raw-terms rule (generated-brief-raw-terms.mts): flag only for a verbatim span that still trips the lint.
   const rawTerms = review
@@ -147,6 +155,7 @@ export function healDispatchArgv(
     // GitHub red never locks main: a bounded heal attempt rides the normal lane; the owned fix (escalation) is critical.
     '--merge-priority',
     priority,
+    ...(!review && SHA_RE.test(failedHeadSha) ? [ALREADY_FIXED_AFTER_FLAG, failedHeadSha] : []),
     ...rawTerms,
   ]
 }
@@ -260,9 +269,10 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
   // merge_batch_main_red lock is retired by our own gates, never by a GitHub-run heal.
   const mergeEnv = { ...process.env, ...env, KOVO_DEFER_RED_LOCK_CLEAR: '1' }
   const healBranch = `agents/${job.stream}`
+  const failedHeadSha = dossier.headSha
   const d = exec(
     'node',
-    healDispatchArgv(job.stream, job.promptFile, { priority: job.priority }),
+    healDispatchArgv(job.stream, job.promptFile, { priority: job.priority, failedHeadSha }),
     dispatchOpts,
   )
   const dv = dispatch(d, 'heal dispatch')
@@ -273,6 +283,15 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
     return job.defer('dispatch', d, dv, reason)
   }
   if (dv.value !== 0) return job.finish('dispatch_failed', dispatchFailure(d))
+  // job-done proved a main commit after the failed head already fixed it: the heal branch is empty, nothing to land.
+  const settled = alreadyOnMainLine(d.stderr, job.stream)
+  if (settled !== null) {
+    job.finish(HEAL_ALREADY_ON_MAIN, { reason: settled })
+    return {
+      code: EXIT.OK,
+      result: { status: 'HEAL_ALREADY_ON_MAIN', ...base, attempt: job.attempt },
+    }
+  }
   const kernel = detectKernelFiles({ exec, root, base: opts.branch, head: healBranch })
   if (!kernel.ok) return job.finish('kernel_check_failed', { reason: kernel.reason })
   if (kernel.files.length > 0) {
@@ -288,7 +307,11 @@ export function runHealJob(tick: HealTick, job: HealJob, waiveLock: string): Hea
     )
     const rv = exec(
       'node',
-      healDispatchArgv(job.stream, reviewFile, { review: true, priority: job.priority }),
+      healDispatchArgv(job.stream, reviewFile, {
+        review: true,
+        priority: job.priority,
+        failedHeadSha,
+      }),
       dispatchOpts,
     )
     const review = dispatch(rv, 'kernel review')

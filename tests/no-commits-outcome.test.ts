@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
   ALREADY_ON_MAIN_DETAIL,
+  alreadyOnMainLine,
   classifyNoCommits,
   noCommitsResult,
   type NoCommitsJob,
@@ -86,6 +87,7 @@ const job = (base: string, promptFile: string | null): NoCommitsJob => ({
   baseSha: base,
   promptFile,
   lease: ['src/**'],
+  alreadyFixedAfterSha: null,
 })
 const deps = (f: ReturnType<typeof fixture>) => ({
   repoRoot: f.repo,
@@ -196,6 +198,68 @@ describe('no-commits outcome', () => {
     }
   })
 
+  /** main: init -> `failed` (the red run's head) -> `fix` (adds src/fix.ts) -> `base` (the heal's dispatch base). */
+  function healFixture() {
+    const f = fixture()
+    const failed = commit(f.repo, 'src/a.ts', 'export const a = 0\n', 'break a')
+    const fix = commit(f.repo, 'src/fix.ts', 'export const fix = 1\n', 'fix a')
+    const base = commit(f.repo, 'src/later.ts', 'export const later = 1\n', 'unrelated')
+    sh(f.repo, 'branch', '-f', 'agents/feat', base)
+    const promptFile = brief(f.root, {
+      must_exist: [{ kind: 'file', path: 'src/fix.ts' }],
+      must_not_exist: [],
+    })
+    const heal: NoCommitsJob = { ...job(base, promptFile), alreadyFixedAfterSha: failed }
+    return { ...f, init: f.base, failed, fix, base, heal }
+  }
+
+  it('(d) a CI heal settles on a fix after the failed head that its base already holds; other jobs never do', async () => {
+    const f = healFixture()
+    const claim = `ALREADY_ON_MAIN: ${f.fix}`
+    const settled = {
+      kind: 'already_on_main',
+      verifiedBy: 'cited_ancestor_and_deliverable',
+      citedSha: f.fix,
+    }
+    assert.deepEqual(await classifyNoCommits(f.heal, claim, deps(f)), settled)
+    // The real heal dispatch has no lease: the check fails before the fix and passes on main.
+    assert.deepEqual(await classifyNoCommits({ ...f.heal, lease: null }, claim, deps(f)), settled)
+
+    const normal = await classifyNoCommits(
+      { ...f.heal, alreadyFixedAfterSha: null },
+      claim,
+      deps(f),
+    )
+    assert.equal(normal.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(normal).detail, /not a commit made after base/)
+  })
+
+  it('(d) a CI heal citing the failed head, its history, or with an unusable failed head fails closed', async () => {
+    const f = healFixture()
+    for (const sha of [f.failed, f.init]) {
+      const out = await classifyNoCommits(f.heal, `ALREADY_ON_MAIN: ${sha}`, deps(f))
+      assert.equal(out.kind, 'empty_unexpected')
+      assert.match(noCommitsResult(out).detail, /not a commit made after failed head/)
+    }
+    const claim = `ALREADY_ON_MAIN: ${f.fix}`
+    for (const bad of ['deadbeef'.repeat(5), 'no-such-ref', '']) {
+      const out = await classifyNoCommits({ ...f.heal, alreadyFixedAfterSha: bad }, claim, deps(f))
+      assert.equal(out.kind, 'empty_unexpected', bad)
+      assert.match(noCommitsResult(out).detail, /failed run head .*unresolvable/)
+    }
+    sh(f.repo, 'checkout', '-q', '-b', 'side', f.init)
+    const offMain = commit(f.repo, 'src/s.ts', 'export const s = 1\n', 'never on main')
+    sh(f.repo, 'checkout', '-q', 'main')
+    const off = await classifyNoCommits(
+      { ...f.heal, alreadyFixedAfterSha: offMain },
+      claim,
+      deps(f),
+    )
+    assert.match(noCommitsResult(off).detail, /failed run head .* is not an ancestor of main/)
+    const uncited = await classifyNoCommits(f.heal, `ALREADY_ON_MAIN: ${offMain}`, deps(f))
+    assert.match(noCommitsResult(uncited).detail, /not an ancestor of main/)
+  })
+
   it('(c) blocked_lease / blocked_missing_prereq / non_repro surface typed reasons, exit 1', async () => {
     const f = fixture()
     const d = deps(f)
@@ -242,7 +306,7 @@ describe('no-commits outcome', () => {
     const resultsDir = join(f.root, 'results')
     mkdirSync(state, { recursive: true })
     mkdirSync(resultsDir, { recursive: true })
-    const run = (resultText: string) => {
+    const run = (resultText: string, heal: object = {}) => {
       const ctxJob = {
         stream: 'feat',
         mode: 'implement',
@@ -257,6 +321,7 @@ describe('no-commits outcome', () => {
         out: null,
         autoMerge: false,
         deferMerge: false,
+        ...heal,
       }
       const ctxFile = join(f.root, 'ctx.json')
       writeFileSync(
@@ -305,5 +370,14 @@ describe('no-commits outcome', () => {
     const bad = run('ALREADY_ON_MAIN: 0123456789abcdef')
     assert.equal(bad.result.exit, 1)
     assert.match(bad.result.detail, /^empty-unexpected: already-on-main claim: unknown commit/)
+
+    // The CI heal ctx (no lease; the base already holds the fix): the failed head anchors the same claim.
+    const heal = { baseSha: landed, lease: null }
+    assert.equal(run(`ALREADY_ON_MAIN: ${landed}`, heal).result.exit, 1)
+    const healed = run(`ALREADY_ON_MAIN: ${landed}`, { ...heal, alreadyFixedAfterSha: f.base })
+    assert.deepEqual([healed.result.exit, healed.result.detail], [0, ALREADY_ON_MAIN_DETAIL])
+    assert.match(alreadyOnMainLine(healed.stderr, 'feat') ?? '', new RegExp(`cited=${landed}`))
+    assert.equal(alreadyOnMainLine(healed.stderr, 'other'), null)
+    assert.equal(alreadyOnMainLine(bad.stderr, 'feat'), null)
   })
 })

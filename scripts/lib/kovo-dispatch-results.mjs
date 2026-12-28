@@ -457,7 +457,12 @@ export async function runJobDone(argv, deps = {}) {
       inLease: fileInLease,
     }
     const outcome = await classifyNoCommits(
-      { ...job, promptFile: job.promptFile ?? null, lease: job.lease ?? null },
+      {
+        ...job,
+        promptFile: job.promptFile ?? null,
+        lease: job.lease ?? null,
+        alreadyFixedAfterSha: job.alreadyFixedAfterSha ?? null,
+      },
       markers.resultText,
       ncDeps,
     )

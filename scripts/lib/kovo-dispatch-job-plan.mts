@@ -605,6 +605,7 @@ export function buildJobPlan(
     }),
     allowKernel: implement && Boolean(job.allowKernel ?? allowKernel),
     ...(implement && job.sniperVerify ? { sniperVerify: job.sniperVerify } : {}),
+    ...(job.alreadyFixedAfterSha ? { alreadyFixedAfterSha: job.alreadyFixedAfterSha } : {}),
     ...(pathPreflight.length ? { pathPreflight } : {}),
     ...(fileSizeWarnings.length ? { fileSizeWarnings } : {}),
     ...(seamPreamble && implement

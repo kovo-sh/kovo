@@ -49,6 +49,7 @@ import {
   DISPATCH_MODES,
   MODEL_MAP,
   READ_ONLY_MODES,
+  SHA_RE,
   STREAM_RE,
 } from './kovo-dispatch-usage.mts'
 import { effectiveMergeLane, parseDrumId } from './merge-train-drum.mts'
@@ -99,6 +100,7 @@ JOB_KEYS.add('allowRawSecurityTerms')
   .add('autoEscalate')
 JOB_KEYS.add('priority').add('reviewModel').add('extraRef').add('resliceOf').add('drum') // resliceOf: merge-train-reslice.mts lineage
 JOB_KEYS.add('criticalReason') // p0|merge-infra|main-red: named, never defaulted, on the merge ticket (namedCriticalReason)
+JOB_KEYS.add('alreadyFixedAfterSha') // CI heal: an ALREADY_ON_MAIN claim counts from this failed head
 JOB_KEYS.add('sniperVerify') // warm-farm pre-merge live check (kovo-dispatch-sniper-verify.mts)
 JOB_KEYS.add('attach') // read-only input files shipped to the worker (dispatch-attachments.mts)
 JOB_KEYS.add('originRoom').add('milestoneId') // design-jam sign-off ledger key (kovo-dispatch-signoff.mts)
@@ -243,6 +245,17 @@ export function normalizeJob(
     (typeof raw.resliceOf !== 'string' || !STREAM_RE.test(raw.resliceOf))
   )
     throw new KovoDispatchUsageError(`${where} (${stream}) resliceOf must be a stream name`)
+  const fixedAfter = raw.alreadyFixedAfterSha
+  if (fixedAfter !== undefined) {
+    if (typeof fixedAfter !== 'string' || !SHA_RE.test(fixedAfter))
+      throw new KovoDispatchUsageError(
+        `${where} (${stream}): alreadyFixedAfterSha must be a full 40-hex commit sha`,
+      )
+    if (mode !== 'implement')
+      throw new KovoDispatchUsageError(
+        `${where} (${stream}): alreadyFixedAfterSha only applies to implement jobs`,
+      )
+  }
   if (raw.jobKind !== undefined)
     choice(`${where} (${stream}) jobKind`, raw.jobKind, DISPATCH_JOB_KINDS)
   if (raw.lane !== undefined)
@@ -304,6 +317,7 @@ export function normalizeJob(
     ...(priority !== undefined ? { priority } : {}),
     ...(criticalReason !== undefined ? { criticalReason } : {}),
     ...(checked.resliceOf !== undefined ? { resliceOf: checked.resliceOf } : {}),
+    ...(fixedAfter !== undefined ? { alreadyFixedAfterSha: fixedAfter } : {}),
     ...(extraRef ? { extraRef } : {}),
     ...(attach ? { attach } : {}),
     ...(sniper ? { sniperVerify: sniper } : {}),

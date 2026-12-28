@@ -10,6 +10,7 @@
  * is a fault: no verdict, never a second dispatch over a heal that may still land.
  */
 import { MERGE_TRAIN_QUEUE_CLI } from './ci-heal-enqueue.mts'
+import { HEAL_ALREADY_ON_MAIN } from './ci-heal-state.mts'
 import { type LandingRecord, landedOnMain, spawnGitRun } from './landed-on-main.mts'
 
 interface ExecResult {
@@ -66,7 +67,7 @@ function handoffsOf(rs: HandedRun | undefined): {
   const add = (outcome: string, stream: unknown, sha: unknown) => {
     if (typeof stream !== 'string' || !stream) return
     const branch = `agents/${stream}`
-    if (outcome === 'merged') merged ??= branch
+    if (outcome === 'merged' || outcome === HEAL_ALREADY_ON_MAIN) merged ??= branch
     else if (outcome === 'enqueued') enqueued.push({ branch, sha: shaOf(sha) })
   }
   for (const a of rs?.attempts ?? []) add(a.outcome, a.stream, a.sha)

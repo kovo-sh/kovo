@@ -54,7 +54,7 @@ import {
   TARGET_SYNC_BOOL_FLAGS,
   targetSyncFlagProblem,
 } from './kovo-dispatch-target-branch.mts'
-import { BRANCH_PREFIX, POOL_CHOICES } from './kovo-dispatch-usage.mts'
+import { ALREADY_FIXED_AFTER_FLAG, BRANCH_PREFIX, POOL_CHOICES } from './kovo-dispatch-usage.mts'
 import { applyDispatchDrumAutoTag } from './merge-train-drum-autotag.mts'
 import { REPEAT_PATCH_FLAG_KEYS } from './repeat-patch-tripwire.mts'
 import type { ActiveDrum } from './merge-train-drum.mts'
@@ -92,6 +92,7 @@ Object.assign(SINGLE_FLAGS, {
   [MILESTONE_ID_FLAG]: 'milestoneId',
 })
 Object.assign(SINGLE_FLAGS, REPEAT_PATCH_FLAG_KEYS)
+SINGLE_FLAGS[ALREADY_FIXED_AFTER_FLAG] = 'alreadyFixedAfterSha' // ci-auto-heal: the failed run's head sha
 SINGLE_FLAGS['--prove-flip'] = 'proveFlip' // <case-id-csv>: the Proof-GT replay gate before R3-05 / enqueue
 Object.assign(SINGLE_FLAGS, {
   '--target-mirror': 'targetMirror',
