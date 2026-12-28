@@ -58,12 +58,14 @@ async function appLab(t) {
     db: { image: 'postgres:16', networks },
   }
   const model = { name: project, services, networks: { default: { name: `${project}_default` } } }
-  /** `resolves`: another address a name leads to inside Kovo; `silent`: services that do not answer. */
-  const lab = { resolves: {}, silent: new Set(), requests: [] }
+  /** `resolves`: another address a name leads to inside Kovo; `silent`: services that do not answer; `kovo`: what runs. */
+  const lab = { resolves: {}, silent: new Set(), requests: [], kovo: 'up' }
+  const noEngine = { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' }
   const ip = name => `10.9.0.${Object.keys(services).indexOf(name) + 2}`
   const engine = withEgressFakes({
     kovoProject: 'kovo',
     compose: async args => {
+      if (lab.kovo === 'no_engine') return noEngine
       if (args.includes('config')) return ok(JSON.stringify(model))
       if (!args.includes('ps')) return ok()
       const row = Service => JSON.stringify({ Service, State: 'running', Health: '' })
@@ -71,7 +73,9 @@ async function appLab(t) {
     },
     docker: async args => {
       const cmd = args.join(' ')
+      if (lab.kovo === 'no_engine') return noEngine
       if (cmd.startsWith('ps -q --filter')) {
+        if (lab.kovo === 'no_container' && !cmd.includes(`compose.project=${project}`)) return ok()
         const service = /compose\.service=(\S+)/.exec(cmd)?.[1]
         return ok(
           cmd.includes(`compose.project=${project}`) ? `ctr-${service}\n` : 'kovo0000f00d\n',
@@ -145,7 +149,7 @@ async function appLab(t) {
     res.end(JSON.stringify(wire.encodePayload({ result }).t))
   })
 
-  const cli = async argv => {
+  const cli = async (argv, more = {}) => {
     let stdout = ''
     const code = await runCli([...argv, '--json'], {
       env: { KOVO_HOME: home, KOVO_URL: url, KOVO_TOKEN: 'a'.repeat(64) },
@@ -155,6 +159,7 @@ async function appLab(t) {
       stderr: () => {},
       setup: { labEngine: () => engine, gitTopLevel: async () => null },
       personaIo: { readStdin: async () => assert.fail('no secret may be read before the refusal') },
+      ...more,
     })
     const env = JSON.parse(stdout)
     assert.equal(code, env.exitCode)
@@ -342,6 +347,56 @@ test('lab address without a booted lab says to boot it', async t => {
   assert.equal(result.status, 'error')
   assert.equal(result.commands.length, 1)
   assert.match(result.commands[0], /^kovo lab boot /)
+})
+
+test('lab address without an address, a lab or a running Kovo says plainly what is missing', async t => {
+  const lab = await appLab(t)
+  const ask = async (argv, more) => {
+    const result = await lab.cli(['lab', 'address', ...argv], more)
+    assert.doesNotMatch(result.message, /Cannot read|TypeError|undefined|is not a function/)
+    return result
+  }
+  const outcome = ({ status, exitCode, commands }) => ({ status, exitCode, commands })
+
+  // No address: the same answer with and without a lab, and in a folder that is no app at all.
+  const elsewhere = mkdtempSync(join(tmpdir(), 'kovo-no-app-'))
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }))
+  const unnamed = [await ask([]), await ask([], { cwd: elsewhere })]
+
+  const noApp = await ask([API], { cwd: elsewhere })
+  assert.deepEqual(outcome(noApp), { status: 'usage', exitCode: 8, commands: [] })
+  assert.match(noApp.message, /^Choose a local app with kovo setup or pass --repo\./)
+  const noLab = await ask([API])
+  const boot = ['kovo lab boot --repo ' + lab.repo + ' --json']
+  assert.deepEqual(outcome(noLab), { status: 'error', exitCode: 1, commands: boot })
+  assert.match(noLab.message, /^Kovo has booted no lab for this app/)
+
+  lab.writeRecord()
+  unnamed.push(await ask([]))
+  for (const result of unnamed) {
+    assert.deepEqual(outcome(result), { status: 'usage', exitCode: 8, commands: [] })
+    assert.match(result.message, /^Name the address, such as `kovo lab address http:\/\/api:3001/)
+  }
+
+  // Kovo does not run: no engine (which is no fault of the lab file), no server container, or a server nobody reaches.
+  const start = { status: 'error', exitCode: 1, commands: ['kovo setup --json'] }
+  lab.lab.kovo = 'no_engine'
+  const noEngine = await ask([API])
+  assert.deepEqual(outcome(noEngine), start)
+  assert.match(noEngine.message, /could not list its server container: Cannot connect to the Docker/)
+  lab.lab.kovo = 'no_container'
+  const stopped = await ask([API])
+  assert.deepEqual(outcome(stopped), start)
+  assert.match(stopped.message, /The Kovo server container is not running/)
+  lab.lab.kovo = 'up'
+  const unreachable = await ask([API], {
+    request: async () => {
+      throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+    },
+  })
+  assert.deepEqual([unreachable.status, unreachable.exitCode], ['error', 1])
+  assert.match(unreachable.message, /^Cannot reach Kovo at http:\/\/127\.0\.0\.1:\d+ \(ECONNREFUSED\)/)
+  assert.deepEqual(lab.origins(), [])
 })
 
 test('persona add names the command that adds the address, before it asks for a secret', async t => {
