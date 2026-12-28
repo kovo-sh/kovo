@@ -5,7 +5,9 @@
 // The child owns the PKCE verifier and the key in memory only; it writes non-secret progress to
 // `<kovoHome>/run/openrouter-signin.json` (+ a pidfile). Setup reads that file on every run:
 //   waiting -> needs_human with the same live URL; saved/staged -> the step is done; failure -> recorded durably
-//   (`signin-failure.mjs`), then a fresh listener and a `retry` result that leads with the failure.
+//   (`signin-failure.mjs`), then a fresh listener and a `retry` result that leads with the failure; an ended link ->
+//   a fresh one, and the message says so.
+// Kovo never opens the sign-in page: the message says what it is for, and the user clicks the link.
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -42,6 +44,7 @@ const LISTENER_START_MS = 10_000
  *     a fresh one waits at `url`
  *   | {kind:'remote', reason:string, action:string, command:string} an SSH session: the localhost callback cannot reach the user's
  *     browser, so no listener is started and the key route leads
+ *   | {kind:'in_chat'} not signed in yet, and the user's coding agent is the one to explain it (`inChat`): no listener started
  *   | {kind:'blocked', reason:string, remediation:{title:string, command:string}[]}} SignInResult
  */
 
@@ -173,7 +176,7 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     const prepared = await prepareOpenRouter(ctx, {
       openRouterOrigin: config.openRouterOrigin,
       timeoutMs: config.timeoutMs,
-      openUrl: url => publish({ kind: 'waiting', url, expiresAt: ctx.now() + config.timeoutMs }),
+      publishUrl: url => publish({ kind: 'waiting', url, expiresAt: ctx.now() + config.timeoutMs }),
     })
     if (prepared.kind !== 'prepared') return fail(prepared) // prepareOpenRouter already answered the tab
     answer = prepared.answer
@@ -209,22 +212,32 @@ function spawnDetached(ctx, config) {
   return startDetachedNode({ entry: fileURLToPath(import.meta.url), payload: config, env: ctx.env })
 }
 
+/** Saving the key makes one short test call to the model; an account without credit still passes setup. */
+const WHY = 'Kovo needs access to an AI model to test your app. OpenRouter provides it and bills your own OpenRouter account: ' +
+  'setting up needs no credit (one test message, under a cent), only a scan does.'
+const REPLACED = 'This is a fresh link: the earlier one has ended.'
+
+/**
+ * What the user reads about a waiting sign-in; an agent relays `reason` word for word. @param {string} url
+ * @param {boolean} fresh this call made the link (else an earlier call did, and Kovo still waits)
+ */
 export const waitingResult = (url, fresh) => ({
   kind: /** @type {const} */ ('needs_human'),
   reason: fresh
-    ? `Sign in to OpenRouter and approve Kovo: ${url} (a browser tab may already be open).`
-    : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url} (Kovo is still waiting).`,
+    ? `${WHY} Click this link, sign in or sign up, and approve Kovo: ${url} (or skip this now and add a key later).`
+    : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url} (sign up there if you ` +
+      `have no account, or skip this now and add a key later). ${WHY}`,
   action: `Sign in to OpenRouter and approve Kovo: ${url} Then run kovo setup --json again.`,
   url,
 })
 
-
 /**
  * One non-blocking look at the background sign-in; starts a listener when none is live. Returns within ~10 s.
  * @param {ReturnType<typeof createContext>} ctx @param {string} home
- * @param {{ sink: SignInSink, conn: {url:string, origin:string} | null, openUrl: (url:string) => Promise<void>,
- *   forceBrowser: boolean, openRouterOrigin?: string, timeoutMs?: number,
- *   spawnListener?: (ctx: object, config: ListenerConfig) => number }} options
+ * @param {{ sink: SignInSink, conn: {url:string, origin:string} | null, forceBrowser: boolean, inChat: boolean,
+ *   openRouterOrigin?: string, timeoutMs?: number,
+ *   spawnListener?: (ctx: object, config: ListenerConfig) => number }} options `inChat`: nobody here can explain a link (the
+ *   window after a Windows restart), so only a sign-in that is finished counts
  * @returns {Promise<SignInResult>}
  */
 export async function browserSignIn(ctx, home, options) {
@@ -251,7 +264,7 @@ export async function browserSignIn(ctx, home, options) {
         stopSignInListener(home)
         return { kind: 'staged' }
       case 'waiting':
-        if (isPidAlive(state.pid) && ctx.now() < state.expiresAt)
+        if (!options.inChat && isPidAlive(state.pid) && ctx.now() < state.expiresAt)
           return waitingResult(state.url, false)
         break
       case 'needs_human':
@@ -264,6 +277,8 @@ export async function browserSignIn(ctx, home, options) {
         throw new CliError('Unexpected OpenRouter sign-in state.')
     }
   }
+  if (options.inChat) return { kind: 'in_chat' }
+  const replaced = state?.kind === 'waiting' || prior?.stage === 'link_ended'
   stopSignInListener(home)
   const config = {
     sink: options.sink,
@@ -281,11 +296,8 @@ export async function browserSignIn(ctx, home, options) {
     if (now?.pid === pid && now.kind === 'waiting') {
       // This newer sign-in supersedes a recorded failure (the `retry` result below still names it once).
       supersedeSignInFailure(home, ctx.now())
-      try {
-        await options.openUrl(now.url)
-      } catch {
-        // The live URL is in the envelope; the agent shows it to the user.
-      }
+      const waiting = waitingResult(now.url, true)
+      if (replaced) return { ...waiting, reason: `${waiting.reason} ${REPLACED}` }
       if (prior)
         return {
           kind: 'retry',
@@ -293,7 +305,7 @@ export async function browserSignIn(ctx, home, options) {
           action: `Sign in to OpenRouter again and approve Kovo: ${now.url} Then run kovo setup --json.`,
           url: now.url,
         }
-      return waitingResult(now.url, true)
+      return waiting
     }
     if (now?.pid === pid && now.kind === 'blocked')
       return {

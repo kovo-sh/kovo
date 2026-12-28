@@ -1,4 +1,5 @@
-// Host ports used by `kovo setup`: terminal prompts, the default browser (the OpenRouter sign-in) and the Windows boot id.
+// Host ports: terminal prompts, the Windows boot id, and the default browser. `kovo setup` never opens the browser itself: the
+// user clicks the OpenRouter sign-in link once they know what it is for.
 import * as fsp from 'node:fs/promises'
 import { createInterface } from 'node:readline/promises'
 import { runWindowsPowerShell, runtimeCommandContext } from './runtime/index.mjs'

@@ -44,7 +44,8 @@ const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
  * @typedef {'oauth' | 'stdin' | 'env'} KeySource
  * @typedef {{ kind: 'ready', source: KeySource, profileId: string, profileName: string, model: string,
  *   credit: CreditStatus }} ConnectReady
- * @typedef {'key_input' | 'callback' | 'code_exchange' | 'key_check' | 'key_save'} SignInStage where a key attempt failed
+ * @typedef {'key_input' | 'callback' | 'link_ended' | 'code_exchange' | 'key_check' | 'key_save'} SignInStage where a key
+ *   attempt failed; `link_ended`: nobody used the sign-in link in its lifetime
  * @typedef {{ kind: 'needs_human', stage: SignInStage, reason: string, action: string, url: string | null }} ConnectNeedsHuman
  * @typedef {{ kind: 'blocked', stage: SignInStage, reason: string, remediation: Remediation[] }} ConnectBlocked
  * @typedef {{ kind: 'remote', reason: string, action: string, command: string }} ConnectRemote an SSH session whose
@@ -135,14 +136,14 @@ export function callbackPage(outcome) {
 }
 
 /**
- * Run the browser half of the PKCE flow: loopback server on 127.0.0.1, open the auth page, wait for `?code=`.
- * @param {{ openUrl: (url: string) => Promise<void> | void, timeoutMs: number, authOrigin: string,
- *   err: (line: string) => void }} options
+ * Run the browser half of the PKCE flow: loopback server on 127.0.0.1, publish the link to the auth page, wait for `?code=`.
+ * Kovo never opens that page itself: the user does, once they know what it is for.
+ * @param {{ publishUrl: (url: string) => void, timeoutMs: number, authOrigin: string }} options
  * The tab that delivered the code stays open until the caller calls `answer` with the final result (key saved or
  * the reason it failed), so the user sees a failure where they are looking.
  * @returns {Promise<{ kind: 'code', code: string, verifier: string, answer: AnswerPage } | ConnectNeedsHuman>}
  */
-export function waitForOAuthCode({ openUrl, timeoutMs, authOrigin, err }) {
+export function waitForOAuthCode({ publishUrl, timeoutMs, authOrigin }) {
   const { verifier, challenge } = createPkcePair()
   const state = randomBytes(16).toString('base64url')
   return new Promise(resolve => {
@@ -182,7 +183,7 @@ export function waitForOAuthCode({ openUrl, timeoutMs, authOrigin, err }) {
     server.on('error', error => finish(needsHuman('callback',
       `Kovo could not open a local sign-in callback (${scrub(error?.code ?? error?.message)}).`, RETRY_OAUTH,
     )))
-    server.listen(0, '127.0.0.1', async () => {
+    server.listen(0, '127.0.0.1', () => {
       const { port } = /** @type {import('node:net').AddressInfo} */ (server.address())
       const authUrl = new URL('/auth', authOrigin)
       authUrl.searchParams.set('callback_url', `http://localhost:${port}${CALLBACK_PATH}`)
@@ -190,15 +191,14 @@ export function waitForOAuthCode({ openUrl, timeoutMs, authOrigin, err }) {
       authUrl.searchParams.set('code_challenge_method', 'S256')
       authUrl.searchParams.set('state', state)
       authUrl.searchParams.set('key_label', 'Kovo')
-      timer = setTimeout(() => finish(needsHuman('callback',
-        `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for the OpenRouter sign-in.`, RETRY_OAUTH, authUrl.href,
+      timer = setTimeout(() => finish(needsHuman('link_ended',
+        'The OpenRouter sign-in link ended before it was used.', RETRY_OAUTH,
       )), timeoutMs)
-      // The auth URL carries only public PKCE values, so it is safe to show for a manual open.
-      err(`[kovo] Opening OpenRouter sign-in: ${authUrl.href}`)
+      // The auth URL carries only public PKCE values, so it is safe to show.
       try {
-        await openUrl(authUrl.href)
+        publishUrl(authUrl.href)
       } catch (error) {
-        err(`[kovo] Could not open a browser (${scrub(error?.message ?? error)}); open the link above manually.`)
+        finish(needsHuman('callback', `Kovo could not show the sign-in link (${scrub(error?.message ?? error)}).`, RETRY_OAUTH))
       }
     })
   })
@@ -380,7 +380,7 @@ export async function promptOpenRouterKey({ input, output }) {
  * Pick the key source: `--key-stdin` > `OPENROUTER_API_KEY` > browser sign-in.
  * @returns {Promise<KeyResult>}
  */
-export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, openUrl, timeoutMs, authOrigin, apiOrigin }) {
+export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, publishUrl, timeoutMs, authOrigin, apiOrigin }) {
   if (keyStdin) {
     const key = String(await readStdin()).trim()
     if (!KEY_RE.test(key)) {
@@ -396,7 +396,9 @@ export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, openUrl, t
     }
     return { kind: 'key', key: envKey, source: 'env', answer: NO_PAGE }
   }
-  const got = await waitForOAuthCode({ openUrl, timeoutMs, authOrigin, err: ctx.err })
+  // Only the background listener has a place for the link; every other caller brings a key.
+  if (publishUrl === undefined) throw new CliError('No OpenRouter key was given.')
+  const got = await waitForOAuthCode({ publishUrl, timeoutMs, authOrigin })
   if (got.kind !== 'code') return got
   const exchanged = await exchangeCode(ctx, { code: got.code, verifier: got.verifier, apiOrigin })
   if (exchanged.kind === 'key') return { ...exchanged, answer: got.answer }
@@ -407,8 +409,9 @@ export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, openUrl, t
 /**
  * Acquire and validate a key before the local server is available.
  * @param {object} ctx
- * @param {{ openUrl: (url: string) => Promise<void> | void, keyStdin?: boolean, readStdin?: () => Promise<string>,
- *   timeoutMs?: number, openRouterOrigin?: string }} options
+ * @param {{ publishUrl?: (url: string) => void, keyStdin?: boolean, readStdin?: () => Promise<string>,
+ *   timeoutMs?: number, openRouterOrigin?: string }} options `publishUrl` takes the browser sign-in's link; without it and
+ *   without a key this throws
  * @returns {Promise<{kind:'prepared', key:string, source:KeySource, credit:CreditStatus, answer:AnswerPage}
  *   | ConnectNeedsHuman | ConnectBlocked | ConnectRemote>} `answer` reports the save (or staging) result to the
  *   waiting browser tab
@@ -419,7 +422,7 @@ export async function prepareOpenRouter(ctx, options) {
   const got = await obtainOpenRouterKey(ctx, {
     keyStdin: options.keyStdin === true,
     readStdin: options.readStdin ?? readProcessStdin,
-    openUrl: options.openUrl,
+    publishUrl: options.publishUrl,
     timeoutMs: options.timeoutMs ?? SIGN_IN_TIMEOUT_MS,
     authOrigin: origin,
     apiOrigin: origin,

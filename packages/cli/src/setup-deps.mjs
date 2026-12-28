@@ -23,7 +23,7 @@ import * as windows from './runtime/windows.mjs'
 import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { scanWorkerRemembered } from './scan-worker.mjs'
 import { runtimeChoiceDeps } from './setup-runtime.mjs'
-import { ask, bootId, openBrowser } from './setup-host.mjs'
+import { ask, bootId } from './setup-host.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { jobDeps } from './setup-jobs.mjs'
 import { pullStackImages } from './stack.mjs'
@@ -125,7 +125,6 @@ export const setupDeps = {
   stopLabJob,
   stopLab,
   askLabVendors: repo => askLabVendors(repo, process.stderr),
-  openBrowser,
   bootId,
   ask,
   restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),
@@ -140,6 +139,6 @@ export const setupDeps = {
   probeRunningApp,
   registerRunningApp,
   startImagePrefetch,
-  notify: (ctx, title, body, url) => windows.notify(runtimeCommandContext(ctx), title, body, url),
+  notify: (ctx, title, body) => windows.notify(runtimeCommandContext(ctx), title, body),
   unregisterResumeTask: ctx => windows.unregisterResumeTask(runtimeCommandContext(ctx)),
 }

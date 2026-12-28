@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
-import { isPidAlive, pendingKeyFile, readSignInState } from './openrouter-signin.mjs'
+import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
 import { SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
@@ -93,9 +93,14 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
       data: { signInUrl: null, remote: true },
     }
   }
-  // Its own envelope: the recorded failure first, then the fresh listener's URL.
+  // The window after a Windows restart: the user reads about the sign-in where their agent can explain it.
+  if (result.kind === 'in_chat') {
+    const back = 'Go back to your coding agent: it explains why Kovo needs it and gives you the link.'
+    return { ...needsHuman(`The OpenRouter sign-in is next. ${back}`, back), fixes: [], data: { signInUrl: null } }
+  }
+  // Its own envelope: the recorded failure first, then the explanation with the fresh listener's URL.
   if (result.kind === 'retry') {
-    const reason = `${signInFailureMessage(result.failure)} Sign in again at ${result.url} (a browser tab may already be open).`
+    const reason = `${signInFailureMessage(result.failure)} ${waitingResult(result.url, true).reason}`
     return {
       ...needsHuman(reason, result.action),
       fixes: modelKeyFixes(command),
@@ -155,14 +160,14 @@ export function modelKeyProgress(source) {
 
 /**
  * Connect the key from `modelKeySource`; the piped, typed and environment keys are checked synchronously, the browser
- * sign-in runs in the background (never blocks).
+ * sign-in runs in the background (never blocks, opens nothing).
+ * @param {boolean} inChat the user's coding agent, not this call, explains the sign-in (see `browserSignIn`)
  * @returns {Promise<{kind:'ready'} | {kind:'needs_human', reason:string, action:string, url:string|null}
- *   | {kind:'remote', reason:string, action:string, command:string}
+ *   | {kind:'remote', reason:string, action:string, command:string} | {kind:'in_chat'}
  *   | {kind:'blocked', reason:string, remediation:object[]}>}
  */
-export async function connectModel(ctx, home, flags, deps) {
+export async function connectModel(ctx, home, flags, deps, inChat) {
   const conn = localConnection(ctx, home)
-  const openUrl = url => deps.openBrowser(ctx, url)
   const source = modelKeySource(ctx, home, flags)
   switch (source) {
     case 'staged':
@@ -170,13 +175,13 @@ export async function connectModel(ctx, home, flags, deps) {
     case 'typed':
     case 'piped':
     case 'env':
-      return deps.connectOpenRouter(ctx, conn, { keyStdin: flags['key-stdin'], openUrl })
+      return deps.connectOpenRouter(ctx, conn, { keyStdin: flags['key-stdin'] })
     case 'browser': {
       const signed = await deps.browserSignIn(ctx, home, {
         sink: 'save',
         conn: { url: conn.url, origin: conn.origin },
-        openUrl,
         forceBrowser: Boolean(flags['browser-signin']),
+        inChat,
       })
       if (signed.kind === 'staged') throw new CliError('Unexpected staged OpenRouter sign-in.')
       return signed
