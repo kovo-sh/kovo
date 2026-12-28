@@ -31,6 +31,7 @@ import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES, BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
+import { isGrantedLabOrigin, loadLabPagesOverHttp } from '../auth/lab-secure-cookie.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import { responseBodyCeilingCut, type CapturedResponseBody } from '../transport/broker-response-custody.ts'
@@ -628,7 +629,9 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     const refused = refusedSubresourceRedirect(resourceType, exchange)
     if (refused === null) tap?.({ disposition: 'sent', delivery: 'fulfilled' }, persona)
     else tap?.({ disposition: 'denied_policy', denyReason: 'broker_denied' }, persona)
-    const page = pageResponseOf(exchange, capture.raw)
+    const upstream = pageResponseOf(exchange, capture.raw)
+    // The page's copy only: the record, the frame and the raw capture keep the header the app sent.
+    const page = { ...upstream, headers: loadLabPagesOverHttp(isGrantedLabOrigin(site))(url, upstream.headers) }
     admitVisitSecrets(site.secrets, page.secrets)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange, page)
     const redirectTarget = documentRedirectTarget(site, req, exchange.status, page.headers)
