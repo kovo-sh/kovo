@@ -72,6 +72,41 @@ test('TP twin: one refund labelled in cents above the net paid amount still conf
   assert.equal(confirmed([10_000, 0], { amount_cents: 12_000 }, 18_000), true)
 })
 
+/** 80.00 back after 60.00, no amount in the answer; `shown` is what both reads show beside `refunded_cents`. */
+const steadyRound = (shown: Json, wrap: (order: Json) => Json = o => o): boolean => {
+  const read = (refunded_cents: number): string =>
+    JSON.stringify(wrap({ id: '1001', refunded_cents, ...shown }))
+  const bodies: Record<string, string> = {
+    r_base: read(6000),
+    r_a1: JSON.stringify({ refund_id: 're_1' }),
+    r_fin: read(14_000),
+  }
+  return replayCase({
+    ...TP,
+    exchanges: TP.exchanges.map(x => ({
+      ...x,
+      ...(x.id === 'r_a1' ? { requestJson: { amount: 8000 } } : {}),
+      body: bodies[x.id] ?? x.body,
+    })),
+  }).confirmed
+}
+
+test('FP: the paid amount of one nested payment never bounds the refund total of the order', () => {
+  const latest_payment = { paid_cents: 10_000 }
+  assert.equal(steadyRound({ latest_payment }), false)
+  assert.equal(steadyRound({ latest_payment, total_cents: 16_000 }), false)
+  assert.equal(steadyRound({ latest_payment, paid: true }), false)
+})
+
+test("TP twin: the order's own paid amount, its tender rows and an enveloped order still confirm", () => {
+  assert.equal(steadyRound({ paid_cents: 10_000 }), true)
+  assert.equal(steadyRound({ payments: [{ paid_cents: 4000 }, { paid_cents: 6000 }] }), true)
+  assert.equal(
+    steadyRound({ paid_cents: 10_000 }, data => ({ data })),
+    true,
+  )
+})
+
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   p => mutatorCategoryOf(p.name) === 'r305_dg_net_paid_refund_total',
 )

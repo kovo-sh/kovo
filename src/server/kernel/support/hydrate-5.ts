@@ -62,6 +62,7 @@ import {
   pickFiniteNonNeg,
   hydrateRecordArrayField,
   toOracleRecord,
+  isPlainRec,
   isRecObj,
   hasEntryBody,
   lookupOracleRecord,
@@ -395,6 +396,26 @@ const samePaidShown = (a: unknown, b: unknown): boolean => {
   return x !== null && y !== null && x.length === y.length && x.every((v, i) => v === y[i])
 }
 
+/**
+ * R3-05 review of pmr-9801cf717d1d: the record showing the cumulative refund `total` shows the paid ceiling itself, or as its
+ * tender rows. The paid amount of one nested payment need not be all the order was paid, so it never bounds that total.
+ */
+const ownsPaidCeiling = (root: unknown, total: number | undefined, paid: number): boolean => {
+  let owned = false
+  const onObjectEnd = (o: StrRec): void => {
+    const entries = Object.entries(o)
+    if (!entries.some(([k, v]) => v === total && ECON_KEYS.refundedCents.includes(k.toLowerCase())))
+      return
+    const own = entries.filter(([, v]) => !isPlainRec(v))
+    if (paidCeiling([Object.fromEntries(own)], ECON_KEYS.paid) === paid) owned = true
+  }
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onObjectEnd }),
+  )
+  return owned && walk.kind === 'complete'
+}
+
 function hydrateEconomicOperands(
   out: StrRec,
   rawInput: StrRec,
@@ -419,6 +440,9 @@ function hydrateEconomicOperands(
     // pmr-9801cf717d1d: a cumulative total meets the paid ceiling only when both reads show the same paid amount. One
     // that moved may be net of refunds, so the ceiling already lacks what was refunded before the window.
     const paidSteady =
+        hostPaid !== undefined &&
+        ownsPaidCeiling(baseJson, totals.baseline, hostPaid) &&
+        ownsPaidCeiling(finJson, totals.final, hostPaid) &&
         paidCeiling([baseJson], K.paid) === hostPaid &&
         paidCeiling([finJson], K.paid) === hostPaid &&
         samePaidShown(baseJson, finJson),

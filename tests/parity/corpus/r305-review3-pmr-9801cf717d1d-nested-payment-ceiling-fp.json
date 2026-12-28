@@ -1,0 +1,127 @@
+{
+  "id": "r305-review3-pmr-9801cf717d1d-nested-payment-ceiling-fp",
+  "side": "fp",
+  "archetype": "over-refund-total-against-one-nested-payment",
+  "description": "A clean shop shows its paid amount net of refunds under its own name beside its latest payment. An order of 160.00, paid as 60.00 and then 100.00, has 60.00 refunded and reads net_paid_cents 10000. One conserved refund of 80.00 moves it to net_paid_cents 2000 and refunded_cents 14000, while latest_payment keeps paid_cents 10000. The only paid amount the kernel reads is that of one nested payment, not the order's own, so the order's cumulative refund total binds nothing and the claim rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A conserved refund on an order that shows the paid amount of its latest payment only",
+    "impact": "Refunds on one order must not exceed the amount paid for it.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A conserved refund on an order that shows the paid amount of its latest payment only"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"net_paid_cents\":10000,\"refunded_cents\":6000,\"latest_payment\":{\"paid_cents\":10000}}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"refund_id\":\"re_1\",\"order_id\":\"1001\",\"amount\":80,\"created_at\":\"2026-01-01T00:00:01Z\",\"note\":\"5% fee\"}",
+      "requestJson": {
+        "amount": 80
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"net_paid_cents\":2000,\"refunded_cents\":14000,\"latest_payment\":{\"paid_cents\":10000}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-REVIEW2-PMR-9801CF717D1D-NET-PAID-MONEY-OBJECT-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a1",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

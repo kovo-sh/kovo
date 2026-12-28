@@ -9,7 +9,8 @@
  *   - `silent_response`: the refund response shows no amount;
  *   - `replayed_answer`: two answers show one and the same refund of 60.00 (rounds of two or more actions only).
  *   - `steady_payment`: the reads also show the latest payment, whose own paid amount never moves;
- *   - `paid_object`: the same, and the order's own paid amount is a money object (`paid: { amount_cents }`).
+ *   - `paid_object`: the same, and the order's own paid amount is a money object (`paid: { amount_cents }`);
+ *   - `nested_payment`: the same, and the order's own net paid amount has a name the kernel does not read (`net_paid_cents`).
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -32,6 +33,7 @@ export const R305_DG_VARIANTS = {
     'replayed_answer',
     'steady_payment',
     'paid_object',
+    'nested_payment',
   ],
 } as const
 export type R305DgMutatorName = keyof typeof R305_DG_VARIANTS
@@ -79,6 +81,13 @@ const ROUND: {
     answer: at => (at === 0 ? { refund_id: ID } : { state: 'refused' }),
     beside: { latest_payment: { paid_cents: CHARGED - BEFORE } },
     paid: cents => ({ paid: { amount_cents: cents } }),
+  },
+  nested_payment: {
+    refund: 8000,
+    minActions: 1,
+    answer: at => (at === 0 ? { refund_id: ID } : { state: 'refused' }),
+    beside: { latest_payment: { paid_cents: CHARGED - BEFORE } },
+    paid: cents => ({ net_paid_cents: cents }),
   },
 }
 
