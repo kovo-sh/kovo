@@ -5,6 +5,7 @@
 #
 # Usage: tools/run-viewer/deploy/install-devbox.sh --roots <dir1,dir2,...> [--workers <w1,w2,...>] [--dest <dir>]
 #          [--staging <dir>] [--min-free-gb <n>] [--remote-repo <path>] [--dry-run]
+#          [--worker-repo <host>=<path>]...
 #          [--warn-free-gb <n>] [--warn-notify-url <url>]
 #          [--auth tailscale] [--allowed-domains <d1,d2,...>] [--allowed-accounts <a1,a2,...>]
 #          [--auth token [--bind-host 127.0.0.1]]
@@ -18,6 +19,7 @@
 #   --warn-notify-url  where to post it; '' for nowhere
 #                      (default: http://localhost:8787/api/rooms/session-visualizer-v2/chat)
 #   --remote-repo  the checkout on each worker (default: ~/guardian)
+#   --worker-repo  the checkout on that one worker instead, as <host>=<path>; repeatable, the last one for a host counts
 #   --auth         tailscale (default): people sign in with their Tailscale account; token: one shared access token;
 #                  none: no sign-in, for everyone the private network lets reach this machine
 #   --allowed-domains   whole domains whose accounts may open the viewer; not one where anyone can get an account
@@ -37,6 +39,7 @@ fail() {
 STAGING='~/.local/share/kovo-run-viewer/staging'
 # shellcheck disable=SC2088
 REMOTE_REPO='~/guardian'
+WORKER_REPOS=()
 WORKERS=kovo-worker-0,kovo-worker-1,kovo-worker-2,kovo-worker-3,kovo-worker-4
 ROOTS=
 DEST="$HOME/.local/share/kovo-run-viewer/runs"
@@ -52,10 +55,10 @@ DRY_RUN=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift; continue ;;
-    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,29p' "$0"; exit 0 ;;
     --roots | --workers | --dest | --staging | --min-free-gb | --remote-repo | --bind-host) ;;
     --auth | --allowed-domains | --allowed-accounts | --allowed-hosts) ;;
-    --warn-free-gb | --warn-notify-url) ;;
+    --warn-free-gb | --warn-notify-url | --worker-repo) ;;
     *) fail "unknown option: $1" ;;
   esac
   # An empty URL is an answer too.
@@ -69,6 +72,7 @@ while [[ $# -gt 0 ]]; do
     --warn-free-gb) WARN_FREE_GB=$2 ;;
     --warn-notify-url) WARN_NOTIFY_URL=$2 ;;
     --remote-repo) REMOTE_REPO=$2 ;;
+    --worker-repo) WORKER_REPOS+=("$2") ;;
     --bind-host) BIND_HOST=$2 ;;
     --auth) AUTH=$2 ;;
     --allowed-domains) ALLOWED_DOMAINS=$2 ;;
@@ -109,6 +113,13 @@ if [[ "$WARN_FREE_GB" =~ [1-9] && -n "$WARN_NOTIFY_URL" ]]; then
   WARN_FLAGS=" --warn-free-gb \"$WARN_FREE_GB\" --warn-notify-url \"$WARN_NOTIFY_URL\""
 fi
 [[ "$WORKERS" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(,[A-Za-z0-9_][A-Za-z0-9_.-]*)*$ ]] || fail '--workers must be machine names'
+# As pull-sweep.mts takes them. None given leaves nothing behind in the unit.
+WORKER_REPO_FLAGS=
+for value in "${WORKER_REPOS[@]}"; do
+  [[ "$value" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*=(~/|/)?\.?[A-Za-z0-9_][A-Za-z0-9_./-]*$ && "/${value#*=}/" != */../* ]] ||
+    fail "--worker-repo must be <machine name>=<plain path>, not $value"
+  WORKER_REPO_FLAGS+=" --worker-repo \"$value\""
+done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
@@ -174,7 +185,7 @@ render() {
   local text name
   text="$(<"$HERE/$1")"
   for name in REPO NODE DEST APP TOKEN_FILE USER GROUP AUTH SERVE_TARGET LIVE_HOST WORKERS ROOTS STAGING MIN_FREE_GB REMOTE_REPO \
-    WARN_FLAGS ALLOWED_DOMAINS ALLOWED_ACCOUNTS ALLOWED_HOSTS; do
+    WORKER_REPO_FLAGS WARN_FLAGS ALLOWED_DOMAINS ALLOWED_ACCOUNTS ALLOWED_HOSTS; do
     text="${text//"@$name@"/"${!name}"}"
   done
   printf '%s\n' "$text"

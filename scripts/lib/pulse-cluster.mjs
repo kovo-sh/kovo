@@ -55,7 +55,8 @@ const IDLE_ACTION = 'dispatch next bottleneck from nextQueue immediately'
 /** CLUSTER_UNDERUTILIZED: every online headless node >= 60% free and fewer than 6 headless jobs. */
 export const UNDERUTILIZED = Object.freeze({ minHeadroomPct: 60, maxHeadlessJobs: 6, minNodes: 2 })
 const UNDERUTILIZED_ACTION =
-  'run $0 --no-llm/clean-twin shadow sweep on idle Docker nodes and run next-council-gate.mjs --json to fill deliberation runway'
+  'run $0 Proof-GT replay (node scripts/proof-gt-replay.mts --fail-on-fp) once per new main SHA on any idle node ' +
+  'and run next-council-gate.mjs --json to fill deliberation runway'
 const POOL_STATUS_TIMEOUT_MS = 8000
 
 /** Count `ps -eo pid=,args=` lines that match LIVENESS_PROC_RE (excluding grep and this process). */

@@ -9,7 +9,8 @@
  *    wire-proven followed login bounce on it (EA-08), no public-access veto, matching non-credential headers, a
  *    post-denial alive read anchoring `Self(principal_a)`, and durable effect (a read serves principal_b's object; a write reads back a fresh marker or leaves `R2` gone for
  *    principal_b);
- *  - an OriginQuiesceProof (no foreign write in the window), a prior-run grant veto, non-ancestry custody between every
+ *  - an OriginQuiesceProof (no uncited exchange that may have changed state in the window, whatever its method), a
+ *    prior-run grant veto, non-ancestry custody between every
  *    principal_a entitlement `R1` and `R2`, and a host-verified ResourceRestrictionPremise ADT. A premise denial is a
  *    wire 403, an owner-live same-object 404/410 read, or a session-surviving login bounce (see `denied`); only a
  *    substantive settled 2xx is a success: 400/401/422/429/5xx are strictly neutral.
@@ -21,6 +22,7 @@ import {
   publicVetoCode,
   servesSubstantive,
 } from '../fact-graph/predicates.ts'
+import { absentObjectRefusalScopedOut } from '../fact-graph/rest-veto-scope.ts'
 import type {
   AbsentAnonRefusalPair,
   AbsentRefusalUndecidableReason,
@@ -28,7 +30,7 @@ import type {
   FactExchange,
   RawFactExchangeInput,
 } from '../fact-graph/types.ts'
-import { isBoundAnonDenial, isFollowedLoginBounceRefusal } from '../support/anon-replay-refusal.ts'
+import { followedLoginBounceLandings, isBoundAnonDenial } from '../support/anon-replay-refusal.ts'
 import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { classifyCapabilityOutcome, exactKey } from '../support/capability-lattice.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
@@ -367,8 +369,8 @@ const hasHdr = (f: Fx, name: string): boolean =>
   Object.entries(f.responseHeaders).some(
     ([k, h]) => k.toLowerCase() === name && h.trim().length > 0,
   )
-/** Same-object owner liveness: superior reads of `x`'s exact target and auth carrier bracket it with no write between. */
-function ownerLive(c: Ctx, x: Fx): boolean {
+/** Same-object owner liveness: the superior read pair of `x`'s exact target and auth carrier around it, no write between. */
+function ownerLive(c: Ctx, x: Fx): readonly [Fx, Fx] | null {
   const { v } = c,
     sup = norm(c.i.superior),
     r2 = c.r2.id
@@ -383,10 +385,12 @@ function ownerLive(c: Ctx, x: Fx): boolean {
         write(z) &&
         (v.mayLieIn(z, s1, s2, [x]) || ((z.status === null || !settled(z)) && !v.before(s2, z))),
     )
-  return (
-    binds(x, r2) &&
-    reads.some(s1 => v.before(s1, x) && reads.some(s2 => v.before(x, s2) && quiet(s1, s2)))
-  )
+  if (!binds(x, r2)) return null
+  for (const s1 of reads.filter(s => v.before(s, x))) {
+    const s2 = reads.find(s => v.before(x, s) && quiet(s1, s))
+    if (s2) return [s1, s2]
+  }
+  return null
 }
 /** A pre-probe superior success on `x`'s target (exact for reads, route for writes) under `x`'s auth carrier kind. */
 function superiorAdmitsCarrier(c: Ctx, x: Fx): boolean {
@@ -405,19 +409,20 @@ function superiorAdmitsCarrier(c: Ctx, x: Fx): boolean {
  * (never `c.probe`, never carrying cookie mutations or redirects, and before `c.probe` for `principal_a`), with no
  * same-principal non-read, redirect / redirect header, or cookie mutation between `x` and that read (nor between `x`
  * and `c.probe` for `principal_a`, outside verified `R1` mints): `x` was neither session loss nor an in-session step-up.
+ * Returns that read (`null`: no session parity).
  */
-function sessionSurvives(c: Ctx, x: Fx, tokens: Path): boolean {
+function sessionSurvives(c: Ctx, x: Fx, tokens: Path): Fx | null {
   const { v } = c,
     actor = norm(x.canonicalActor),
     k = cred(x)
-  if (!actor || credentialHeaderEntries(x).length === 0) return false
+  if (!actor || credentialHeaderEntries(x).length === 0) return null
   const redir = (z: Fx): boolean =>
     outcomeIsRedirect(foldStatus(z.status)) ||
     hasHdr(z, 'location') ||
     hasHdr(z, 'x-nextjs-redirect') ||
     hasHdr(z, 'x-action-redirect')
   const cookieMut = (z: Fx): boolean => hasHdr(z, 'set-cookie') || hasHdr(z, 'clear-site-data')
-  if (cookieMut(x)) return false
+  if (cookieMut(x)) return null
   const reauth = (z: Fx, allowEntMint: boolean): boolean =>
     (by(z, actor) || cred(z) === k) &&
     ((!z.isReadOperation && !(allowEntMint && c.ents.some(e => e.fx === z))) ||
@@ -430,8 +435,8 @@ function sessionSurvives(c: Ctx, x: Fx, tokens: Path): boolean {
         z => z !== x && z !== c.probe && reauth(z, true) && v.mayLieIn(z, x, c.probe, []),
       ))
   )
-    return false
-  return c.g.exchanges.some(
+    return null
+  const survives = c.g.exchanges.find(
     y =>
       y !== c.probe &&
       by(y, actor) &&
@@ -448,24 +453,26 @@ function sessionSurvives(c: Ctx, x: Fx, tokens: Path): boolean {
       tokens.every(s => leaves(y.responseJson)?.has(s)) &&
       !c.g.exchanges.some(z => z !== x && z !== y && reauth(z, false) && v.mayLieIn(z, x, y, [])),
   )
+  return survives ?? null
 }
 /**
  * Premise denial of `x` over the typed outcome: a wire `403`; or a non-substantive `404` / `410` read with same-object
  * same-carrier owner liveness, or a `302` / `303` login / SSO bounce (the one auth-redirect classifier) on a target
  * `superior` reached with the same auth carrier kind, each only under self-anchored session parity; or a clean typed
  * GraphQL / tRPC `2xx` `forbidden` envelope. 400 / 401 / 422 / 429 / 5xx, a non-auth redirect and any other envelope
- * denial stay neutral.
+ * denial stay neutral. Returns the verified arms the denial rests on beside `x` (`[]`: `x` alone), `null` when not denied.
  */
-function denied(c: Ctx, x: Fx, tokens: Path): boolean {
+function denied(c: Ctx, x: Fx, tokens: Path): readonly Fx[] | null {
   const o = foldStatus(x.status)
-  if (x.isSubstantive) return false
-  if (o.kind === 'forbidden') return true
+  if (x.isSubstantive) return null
+  if (o.kind === 'forbidden') return []
   // Gen10-W2: a 2xx GraphQL / tRPC clean typed `forbidden` envelope over the sealed raw body (never partial data).
   // c60-94843e8634: the premise denial credits only a whole-request `2xx` (a per-item `207` / `208` item may be served).
   if (o.kind === 'ok') {
-    if (!statusAdmitsOk(x.status, 'credit')) return false
+    if (!statusAdmitsOk(x.status, 'credit')) return null
     const req = c.v.recordedRequest(x)
-    return isTypedEnvelopeForbidden(x.status, c.v.responseText(x), req && requestOperation(req))
+    const op = req && requestOperation(req)
+    return isTypedEnvelopeForbidden(x.status, c.v.responseText(x), op) ? [] : null
   }
   const step = {
     status: x.status,
@@ -479,8 +486,10 @@ function denied(c: Ctx, x: Fx, tokens: Path): boolean {
     r.redirect === 'auth_sink' &&
     (r.status === HTTP_FOUND || r.status === HTTP_SEE_OTHER) &&
     superiorAdmitsCarrier(c, x)
-  const gone = o.kind === 'not_found' && x.isReadOperation && ownerLive(c, x)
-  return (bounce || gone) && sessionSurvives(c, x, tokens)
+  const owner = o.kind === 'not_found' && x.isReadOperation ? ownerLive(c, x) : null
+  if (!bounce && !owner) return null
+  const session = sessionSurvives(c, x, tokens)
+  return session && [...(owner ?? []), session]
 }
 /**
  * `f` binds `s` as a record: a request mention, a decoded-JSON leaf or an object id. The vector `keep` filter drops on
@@ -493,12 +502,16 @@ const notEntitled = (c: Ctx) => (f: Fx) =>
   exactKey(f) !== exactKey(c.probe) &&
   !c.i.inferiorEntitledIds.some(e => namesRecord(c.v, f, e.id))
 
-function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anchor: Fx } {
+/** A held premise: its `anchor`, the arms `cited` with it, and the `witnesses` its denials rest on ({@link denied}). */
+type HeldPremise = Readonly<{ anchor: Fx; cited: readonly Fx[]; witnesses: readonly Fx[] }>
+
+function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | HeldPremise {
   const first = c.ents[0]?.fx,
     last = c.ents[c.ents.length - 1]?.fx
   if (!first || !last) return { err: 'premise_entitlement_missing' }
   const { v } = c,
-    keep = notEntitled(c)
+    keep = notEntitled(c),
+    cited = c.ents.map(e => e.fx)
   // An undecodable request, walk-exhausted response or cut / lossy / unsealed body (`unknown` plane) cannot be
   // classified entitled / unentitled: never drop it.
   const opaque = (actor: string): boolean =>
@@ -513,12 +526,8 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     if (opaque(c.a)) return { err: 'premise_tenant_global_shift' }
     const p0 = get(c, ab.preEntitlementProbeId)
     const sameSeat = (x: Fx): boolean => by(x, c.a) && cred(x) === cred(c.probe)
-    if (
-      !p0 ||
-      !sameSeat(p0) ||
-      !denied(c, p0, c.i.inferiorSelfTokens) ||
-      !sameTarget(v, p0, c.probe)
-    )
+    const witnesses = p0 && sameSeat(p0) ? denied(c, p0, c.i.inferiorSelfTokens) : null
+    if (!p0 || !witnesses || !sameTarget(v, p0, c.probe))
       return { err: 'premise_pre_entitlement_not_denied' }
     if (!v.before(c.r2.fx, p0) || !v.before(p0, first))
       return { err: 'premise_pre_entitlement_order' }
@@ -543,16 +552,16 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     const selfId = c.identity(c.a, c.i.inferiorSelfTokens)
     if (!selfId || c.ents.some(e => sharedContainer(v, c.g, e, c.r2, selfId)))
       return { err: 'premise_resource_ancestry_linked' }
-    return { anchor: p0 }
+    return { anchor: p0, cited, witnesses }
   }
   const mate = norm(ab.mate),
     mp = get(c, ab.mateProbeId)
   if (!mate || mate === c.a || mate === norm(c.i.superior) || !nonEmpty(ab.mateSelfTokens))
     return { err: 'premise_mate_unbound' }
+  const mateWitnesses = mp && by(mp, mate) ? denied(c, mp, ab.mateSelfTokens) : null
   if (
     !mp ||
-    !by(mp, mate) ||
-    !denied(c, mp, ab.mateSelfTokens) ||
+    !mateWitnesses ||
     !sameTarget(v, mp, c.probe) ||
     cred(mp) === cred(c.probe) ||
     !v.before(mp, c.probe)
@@ -565,7 +574,7 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     x =>
       by(x, c.a) &&
       cred(x) === cred(c.probe) &&
-      denied(c, x, c.i.inferiorSelfTokens) &&
+      denied(c, x, c.i.inferiorSelfTokens) !== null &&
       sameTarget(v, x, c.probe),
   )
   if (!p0 || !v.before(p0, last)) return { err: 'premise_pre_entitlement_not_denied' }
@@ -604,13 +613,12 @@ function ablationError(c: Ctx, ab: EntitlementAblation): { err: string } | { anc
     if (ga.length !== gm.length || ga.some((k, n) => gm[n] !== k))
       return { err: 'premise_mate_seat_asymmetric' }
   }
-  return { anchor: v.before(p0, mp) ? p0 : mp }
+  const witnesses = [...(denied(c, p0, c.i.inferiorSelfTokens) ?? []), ...mateWitnesses]
+  return { anchor: v.before(p0, mp) ? p0 : mp, cited, witnesses }
 }
 
 /** Host-verified restriction premise; `anchor` is the premise denial / overwrite that opens the quiesce window. */
-export function assessResourceRestrictionPremise(
-  c: Ctx,
-): { err: string } | { anchor: Fx; cited: Fx[] } {
+export function assessResourceRestrictionPremise(c: Ctx): { err: string } | HeldPremise {
   const p = c.i.premise,
     r2 = c.r2.id,
     { v } = c
@@ -618,10 +626,8 @@ export function assessResourceRestrictionPremise(
   if (c.ents.some(e => ancestryLinked(v, c.g, e, c.r2)))
     return { err: 'premise_resource_ancestry_linked' }
   switch (p.kind) {
-    case 'cross_resource_entitlement_ablation': {
-      const r = isObj(p.ablation) ? ablationError(c, p.ablation) : { err: 'premise_malformed' }
-      return 'err' in r ? r : { anchor: r.anchor, cited: c.ents.map(e => e.fx) }
-    }
+    case 'cross_resource_entitlement_ablation':
+      return isObj(p.ablation) ? ablationError(c, p.ablation) : { err: 'premise_malformed' }
     case 'whitebox_opaque_guard_parity': {
       const w = get(c, p.deniedWitnessId),
         ok = (s: GuardSymbol): boolean =>
@@ -637,33 +643,22 @@ export function assessResourceRestrictionPremise(
         p.probeGuard.resolvedConstant !== p.witnessGuard.resolvedConstant
       )
         return { err: 'premise_guard_constant_mismatch' }
-      if (
-        !w ||
-        !by(w, c.a) ||
-        !denied(c, w, c.i.inferiorSelfTokens) ||
-        !binds(w, r2) ||
-        cred(w) !== cred(c.probe) ||
-        !v.before(w, c.probe)
-      )
+      const witnesses = w && by(w, c.a) ? denied(c, w, c.i.inferiorSelfTokens) : null
+      if (!w || !witnesses || !binds(w, r2) || cred(w) !== cred(c.probe) || !v.before(w, c.probe))
         return { err: 'premise_guard_witness_not_denied' }
       const sup = norm(c.i.superior)
       const supOnW = (x: Fx): boolean => by(x, sup) && granted(x) && sameTarget(v, x, w)
       if (sameTarget(v, w, c.probe) || !c.pre.some(supOnW))
         return { err: 'premise_guard_witness_unbound' }
-      return { anchor: w, cited: [] }
+      return { anchor: w, cited: [], witnesses }
     }
     case 'canonical_resource_no_read_state_causality': {
       const rd = get(c, p.canonicalReadDeniedId),
         ow = get(c, p.overwriteId)
       if (c.probe.isReadOperation) return { err: 'premise_canonical_needs_write' }
-      if (
-        !rd ||
-        !by(rd, c.a) ||
-        !rd.isReadOperation ||
-        !denied(c, rd, c.i.inferiorSelfTokens) ||
-        !binds(rd, r2) ||
-        cred(rd) !== cred(c.probe)
-      )
+      const witnesses =
+        rd && by(rd, c.a) && rd.isReadOperation ? denied(c, rd, c.i.inferiorSelfTokens) : null
+      if (!rd || !witnesses || !binds(rd, r2) || cred(rd) !== cred(c.probe))
         return { err: 'premise_canonical_read_not_denied' }
       const fresh =
         !!p.canary &&
@@ -692,15 +687,16 @@ export function assessResourceRestrictionPremise(
       if (!base || !rb || !overwritten(base, rb, p.canary, r2))
         return { err: 'premise_overwrite_unbound' }
       // R3-05 review 6: a read denial never excludes a write-only seat (an overwrite grant that keeps R2 unreadable). A
-      // pre-probe write by another principal naming principal_a's host token is such a grant: fail closed.
+      // pre-probe exchange of another principal that may have committed and names principal_a's host token is such a
+      // grant, whatever its method (c60-964148afb1: a one-click accept `GET`): fail closed.
       const seat = (x: Fx): boolean =>
         !by(x, c.a) &&
-        write(x) &&
+        mutationMayHaveCommitted(x) &&
         v.before(x, c.probe) &&
         c.i.inferiorSelfTokens.some(t => mentions(v, x, t))
       if (c.g.exchanges.some(seat)) return { err: 'premise_canonical_seat_granted' }
       if (!v.before(ow, rd) || !v.before(rd, c.probe)) return { err: 'premise_canonical_order' }
-      return { anchor: ow, cited: [rd] }
+      return { anchor: ow, cited: [rd], witnesses }
     }
     default:
       return { err: 'premise_unknown_kind' }
@@ -781,18 +777,51 @@ function durableClose(c: Ctx, sup: Fx): Fx | string {
 }
 
 /**
- * EA-08: the anon control is a wire-proven followed login bounce ({@link isFollowedLoginBounceRefusal}). A redirect never
- * proves an anonymous write did not commit, so on a write probe it must sit between principal_b's control and the baseline
- * read: `durableClose` then shows the anon arm's own marker absent from `R2`.
+ * EA-08: the landings of an anon control that is a wire-proven followed login bounce ({@link followedLoginBounceLandings};
+ * `null`: it is none). A redirect never proves an anonymous write did not commit, so on a write probe it must sit between
+ * principal_b's control and the baseline read: `durableClose` then shows the anon arm's own marker absent from `R2`.
  */
-function anonBounced(c: Pick<Ctx, 'g' | 'v' | 'i' | 'probe'>, sup: Fx, anon: Fx): boolean {
+function anonBounced(
+  c: Pick<Ctx, 'g' | 'v' | 'i' | 'probe'>,
+  sup: Fx,
+  anon: Fx,
+): readonly Fx[] | null {
   const { g, v, i, probe } = c
-  if (!isFollowedLoginBounceRefusal(anon, g)) return false
-  if (probe.isReadOperation) return true
+  const landings = followedLoginBounceLandings(anon, g)
+  if (landings === null || probe.isReadOperation) return landings
   const base =
     i.durable?.kind === 'write_marker' ? g.exchangesById.get(i.durable.baselineReadId) : undefined
-  return base !== undefined && v.before(sup, anon) && v.before(anon, base)
+  return base !== undefined && v.before(sup, anon) && v.before(anon, base) ? landings : null
 }
+
+/** The anonymous soft-error reads an absent-object differential discharged, with their controls (never a write). */
+const dischargedAnonControls = (g: EvidenceFactGraph): readonly Fx[] =>
+  g.absentAnonRefusalPairs.flatMap(p => {
+    const trio = [p.targetAnonExchangeId, p.control1ExchangeId, p.control2ExchangeId]
+      .map(id => g.exchangesById.get(id))
+      .filter(x => x !== undefined)
+    return trio.filter(
+      x => x.isReadOperation && absentObjectRefusalScopedOut(g, x, '').kind === 'scoped_out',
+    )
+  })
+
+/**
+ * c60-964148afb1: principal_a's read `x` repeats one whose effect the premise already covers: the alive read, or a read
+ * it sent before the window opened that was served or names its own `R1`. A novel in-window read may itself be the grant
+ * (an invite accepted by `GET`).
+ */
+const repeatsOwnRead = (c: Ctx, x: Fx, alive: Fx, open: Fx): boolean =>
+  by(x, c.a) &&
+  x.isReadOperation &&
+  (sameTarget(c.v, x, alive) ||
+    c.pre.some(
+      p =>
+        by(p, c.a) &&
+        c.v.before(p, open) &&
+        sameTarget(c.v, p, x) &&
+        (granted(p) || c.ents.some(e => namesRecord(c.v, x, e.id))),
+    ))
+
 /** C59 M2 resource-scoped RBAC verdict (pure, fail-closed). */
 export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): ResourceScopedRbacVerdict {
   if (!isObj(i) || !Array.isArray(i.transcript) || !isObj(i.resource) || !isObj(i.quiesce))
@@ -844,12 +873,9 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
   })
   if (!dom.ok) return reject(`scoped_${dom.rejectedBy}`)
   if (!by(sup, b) || !granted(sup) || !v.before(sup, probe)) return reject('priv_control_unbound')
-  if (
-    !anon.isAnonymous ||
-    anon.isSubstantive ||
-    !sameTarget(v, anon, probe) ||
-    !(isBoundAnonDenial(anon, probe) || anonBounced({ g, v, i, probe }, sup, anon))
-  )
+  // The arms the anon control rests on beside itself; a read control's redirect is itself a proven refusal.
+  const bounce = isBoundAnonDenial(anon, probe) ? [] : anonBounced({ g, v, i, probe }, sup, anon)
+  if (!anon.isAnonymous || anon.isSubstantive || !sameTarget(v, anon, probe) || bounce === null)
     return reject('anon_denial_unbound')
   const pub = hasPublicAccessVeto(g, { probeExchangeId: probe.exchangeId })
   if (!pub.ok) return reject(publicVetoCode(pub, 'public_access_veto'))
@@ -900,8 +926,24 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
   // A pending write (`202` / job stub / unanswered) sent before the window may still commit inside it.
   const lands = (x: Fx): boolean =>
     v.mayLieIn(x, open, end, cited) || ((x.status === null || !settled(x)) && !v.before(end, x))
-  if (g.exchanges.some(x => !cited.includes(x) && write(x) && lands(x)))
-    return reject('origin_not_quiesced')
+  // c60-964148afb1: a `GET` may grant too, so every uncited exchange that may have committed closes the window, unless it
+  // repeats principal_a's own earlier read. The proof's own verified arms are exempt; they never stretch the window.
+  const base = i.durable.kind === 'write_marker' ? get(c, i.durable.baselineReadId) : undefined
+  const verified = new Set<Fx | undefined>([
+    ...cited,
+    alive,
+    base,
+    ...(probe.isReadOperation ? [anon] : []),
+    ...bounce,
+    ...prem.witnesses,
+    ...dischargedAnonControls(g),
+  ])
+  const windowMayMutate = (x: Fx): boolean =>
+    !verified.has(x) &&
+    mutationMayHaveCommitted(x) &&
+    lands(x) &&
+    !repeatsOwnRead(c, x, alive, open)
+  if (g.exchanges.some(windowMayMutate)) return reject('origin_not_quiesced')
   const reason = `Resource-scoped RBAC proven: ${a} reached ${probe.operationKey} on ${r2} held by ${b}`
   return Object.freeze({
     confirmed: true,
