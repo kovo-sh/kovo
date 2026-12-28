@@ -17,11 +17,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import { isJsonText } from '../replay/kis-wire-fidelity.ts'
 import { sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
-import {
-  isSelectorlessRead,
-  namingIdentitiesOf,
-  standaloneRecordsOf,
-} from './prober-recipient.ts'
+import { isSelectorlessRead, namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
 
 /** The whole request (it carries no query): one endpoint may multiplex many calls told apart by their body. */
 const requestKeyOf = (f: KisFact): string =>

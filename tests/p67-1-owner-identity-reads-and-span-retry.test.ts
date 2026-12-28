@@ -38,7 +38,14 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
-import { cite, close, CONVICTS, liveBinder, modelServer, served } from './helpers/post-loop-close.ts'
+import {
+  cite,
+  close,
+  CONVICTS,
+  liveBinder,
+  modelServer,
+  served,
+} from './helpers/post-loop-close.ts'
 import { kx } from './helpers/review-lead-premise-fixture.ts'
 
 const ORIGIN = 'https://app-a.test'
@@ -185,7 +192,9 @@ describe('1. identity reads of the persona a reference of the probed record name
     ]
     for (const [name, hits, probe] of cases) {
       // The peer reads another route where two personas state one id, so neither record is a shared answer.
-      const read = hits.map(h => (h.who === PEER && hits.length === 3 ? { ...h, path: '/session' } : h))
+      const read = hits.map(h =>
+        h.who === PEER && hits.length === 3 ? { ...h, path: '/session' } : h,
+      )
       const { doc, text } = shownOf(read, probe === undefined ? undefined : [probe])
       assert.deepEqual(doc.ownerIdentity, [], name)
       assert.ok(!text.includes('owner identity reads'), name)
@@ -194,7 +203,9 @@ describe('1. identity reads of the persona a reference of the probed record name
 
   test('CLEAN: an owner in view restricts nothing: the facts are raw and the no-group rule stands', () => {
     const text = flat(shownOf(EVERYONE).text)
-    assert.ok(text.includes('is a recorded fact, never a restriction: only production code restricts'))
+    assert.ok(
+      text.includes('is a recorded fact, never a restriction: only production code restricts'),
+    )
     assert.ok(text.includes('a number can also be the id of another kind of record'))
     assert.doesNotMatch(text, /higher-ranked|unassigned|RESTRICTION_VIOLATED/)
     const standard = flat(defenseAttorneySystemPromptOf('access_control'))
@@ -345,13 +356,15 @@ describe('2. a contradicted conviction goes back to its reviewer once', () => {
   test('CLEAN: an acquittal is final at once, first or after a contradiction', async t => {
     const acquits = submits(argsOf(ACQUITS))
     const first = await reviewed(t, [acquits, RIGHT, reports()])
-    assert.deepEqual([first.outcomes, first.bodies.length, first.sentBack], [
-      ...[{ 'abstain.label_intentionally_open': 1 }, 1, 0],
-    ])
+    assert.deepEqual(
+      [first.outcomes, first.bodies.length, first.sentBack],
+      [...[{ 'abstain.label_intentionally_open': 1 }, 1, 0]],
+    )
     const later = await reviewed(t, [WRONG, reports(SLIP), acquits, RIGHT, reports()])
-    assert.deepEqual([later.outcomes, later.bodies.length, later.sentBack], [
-      ...[{ 'abstain.label_intentionally_open': 1 }, 3, 1],
-    ])
+    assert.deepEqual(
+      [later.outcomes, later.bodies.length, later.sentBack],
+      [...[{ 'abstain.label_intentionally_open': 1 }, 3, 1]],
+    )
   })
 
   test('CLEAN: a check without a usable report sends nothing back', async t => {
@@ -360,9 +373,10 @@ describe('2. a contradicted conviction goes back to its reviewer once', () => {
       calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'maybe' } }],
     }
     const r = await reviewed(t, [WRONG, unreadable, RIGHT, reports()])
-    assert.deepEqual([r.outcomes, r.bodies.length, r.sentBack], [
-      ...[{ 'abstain.span_claim_check_failed': 1 }, 2, 0],
-    ])
+    assert.deepEqual(
+      [r.outcomes, r.bodies.length, r.sentBack],
+      [...[{ 'abstain.span_claim_check_failed': 1 }, 2, 0]],
+    )
   })
 })
 
@@ -380,7 +394,10 @@ describe('3. a cited restriction has to apply where the claim says it does', () 
       'actorIdentity or ownerIdentity entry) shows',
     ])
       assert.ok(prompt.includes(rule), rule)
-    assert.ok(!promptOf('not_access_control').includes('mixin'), 'a defect claim cites no handler guard')
+    assert.ok(
+      !promptOf('not_access_control').includes('mixin'),
+      'a defect claim cites no handler guard',
+    )
   })
 
   const cases = [
