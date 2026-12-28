@@ -333,11 +333,14 @@ function resolveParserCacheMode(raw: StrRec): {
   }
   return hasDiff ? { mode: 'parser_differential' } : hasCache ? { mode: 'cache_primed' } : {}
 }
+const PAID_CENTS = 'paid_cents paid_amount_cents amount_paid_cents total_paid_cents',
+  REFUNDED = 'refunded_total baseline_refunded refunded_amount refunded total_refunded'
 export const ECON_KEYS = {
-  paid: keyVars('paid_amount amount_paid total_paid paid paid_cents'), // settled charge only, never gross order_amount
-  refTotal: keyVars(
-    'refunded_total baseline_refunded refunded_amount refunded_cents refunded total_refunded',
-  ),
+  paid: keyVars(`paid_amount amount_paid total_paid paid ${PAID_CENTS}`), // settled charge only, never gross order_amount
+  paidCents: keyVars(PAID_CENTS),
+  refTotal: keyVars(`${REFUNDED} refunded_cents`),
+  refunded: keyVars(REFUNDED), // `refTotal` without its minor-unit key
+  refundedCents: keyVars('refunded_cents'),
   actRefund: keyVars('refund_amount credited amount'), // c60-808531afcc, c60-286dc4e112: never a running `refTotal`
   // c60-6d2c7e45e1: the refund's own id; a `request_id` or `event_id` is fresh on every replay, so it never names one.
   refundId: keyVars('id refund_id'),
@@ -351,6 +354,34 @@ export const ECON_KEYS = {
   discount: keyVars('discount_applied discount_amount discount'),
   total: keyVars('final_total_paid total_paid finaltotal total'),
 } as const
+/**
+ * abc622cd1070: how an `over_refund` window reads its refund totals, so that they share the paid ceiling's unit. Each
+ * record is read at its shallowest object holding a refund total. A `refunded_cents` total counts only when the paid
+ * record shows cents too; otherwise the totals without a unit label count. `undefined` (fail closed): a record totals
+ * its refunds in cents alone while the paid amount shows none, so no two operands share a known unit.
+ */
+export function refundTotalReader(
+  baseJson: unknown,
+  finJson: unknown,
+  responses: readonly unknown[],
+): ((root: unknown) => number | undefined) | undefined {
+  const K = ECON_KEYS
+  const read = (root: unknown, all: readonly string[], keys: readonly string[]) => {
+    const node = findBfsField(root, all, (v, n) => (Number.isFinite(v) ? n : undefined), true)
+    const own = Object.entries(node ?? {}).filter(([, v]) => Number.isFinite(v))
+    return findNumericField(Object.fromEntries(own), keys)
+  }
+  const cents = (root: unknown) => read(root, K.refTotal, K.refundedCents),
+    unlabelled = (root: unknown) => read(root, K.refTotal, K.refunded)
+  const paidRoot = findNumericField(finJson, K.paid) === undefined ? baseJson : finJson
+  if (read(paidRoot, K.paid, K.paidCents) !== undefined)
+    return cents(finJson) === undefined ? unlabelled : cents
+  return [baseJson, finJson, ...responses].some(
+    r => cents(r) !== undefined && unlabelled(r) === undefined,
+  )
+    ? undefined
+    : unlabelled
+}
 export function resolveEconomicEquation(
   raw: StrRec,
   baseRec: HRec | undefined,
