@@ -22,7 +22,8 @@ function kvmGroupNote(change) {
 
 /**
  * What is still on this computer although Kovo is gone, and why; '' when nothing is.
- * @param {{ wsl: 'kept' | 'none', labFolders: { path: string, env: boolean }[] }} kept
+ * @param {{ wsl: 'kept' | 'none', labFolders: { path: string, env: boolean }[] }} kept `wsl`: `kept` only when no other distro
+ *   is registered, because `wsl --uninstall` would take that one along
  * @param {string | null} dataFolder Kovo's own folder when it was kept
  */
 function stillHereNote({ wsl, labFolders }, dataFolder) {

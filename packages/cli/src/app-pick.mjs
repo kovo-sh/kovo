@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { extractTarGz } from './extract-tgz.mjs'
+import { folderPlace, placeRefusal } from './folder-place.mjs'
 import { REPO_BYTES } from './line-endings.mjs'
 import { resolveHome } from './rpc.mjs'
 
@@ -86,15 +87,16 @@ function pickKey(pick) {
 }
 
 /**
- * App candidates in offer order: the cwd's git repo, then recent picks (deduped), then the three "other" choices.
- * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, runner: Function }} ctx
+ * App candidates in offer order: the cwd's git repo (unless {@link resolveChoice} would refuse it), then recent picks
+ * (deduped), then the three "other" choices.
+ * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, platform: string, runner: Function }} ctx
  * @returns {Promise<AppCandidate[]>}
  */
 export async function listCandidates(ctx) {
   /** @type {AppCandidate[]} */
   const out = []
   const seen = new Set()
-  const top = await gitTopLevel(ctx)
+  const top = placeRefusal(folderPlace(ctx, ctx.cwd)) === null ? await gitTopLevel(ctx) : null
   if (top) {
     const pick = /** @type {AppPick} */ ({ kind: 'repo', path: top, name: basename(top) })
     out.push({ kind: 'cwd_repo', pick })
@@ -188,13 +190,15 @@ async function hasGit(ctx) {
 /**
  * Resolve a confirmed choice into an {@link AppPick}: verify a folder, fetch a GitHub URL into `<home>/apps/<name>`
  * (shallow git clone, or the source archive when git is missing), or accept a running URL as a black-box target.
- * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, runner: Function }} ctx
+ * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, platform: string, runner: Function }} ctx
  * @param {AppChoice} choice
  * @returns {Promise<ResolveResult>}
  */
 export async function resolveChoice(ctx, choice) {
   switch (choice.kind) {
     case 'folder': {
+      const refusal = placeRefusal(folderPlace(ctx, choice.path))
+      if (refusal !== null) return { kind: 'invalid', reason: refusal.reason, hint: refusal.hint }
       const path = resolve(ctx.cwd, choice.path)
       if (!existsSync(path) || !statSync(path).isDirectory()) {
         return { kind: 'invalid', reason: `${path} is not a folder.`, hint: 'Pass the path of the app folder.' }

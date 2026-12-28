@@ -9,7 +9,7 @@ import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import {
-  JOB_WAIT_MS, labLiveness, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
+  JOB_WAIT_MS, labLiveness, markFailureShown, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
 } from './setup-jobs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
@@ -62,6 +62,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       ])
     }
     if (job?.kind === 'crashed') {
+      markFailureShown(home, state, job.step, ctx.now(), { kind: 'crash' })
       // Nothing runs any more (e.g. after a restart): polling status would wait forever, so send the agent to setup.
       const next = { kind: 'run', step: job.step, command: STEP_COMMAND_RESUME }
       return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [
@@ -74,7 +75,9 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       // What is down now may be down because the job that was restoring it crashed: then say so.
       const downBecause = (step, message) => {
         const restore = stepJobStatus(home, state, step, ctx.now())
-        return restore?.kind === 'crashed' ? { message: restore.message, job: { job: restore.job } } : { message, job: {} }
+        if (restore?.kind !== 'crashed') return { message, job: {} }
+        markFailureShown(home, state, step, ctx.now(), { kind: 'crash' })
+        return { message: restore.message, job: { job: restore.job } }
       }
       const health = await deps.checkHealth(ctx, localConnection(ctx, home))
       if (health.ok && (await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS)).kind !== 'live') {
@@ -136,6 +139,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         : data.next.kind === 'failed'
           ? data.next.remediation
           : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
+    if (data.next.kind === 'failed') markFailureShown(home, state, data.next.step, ctx.now(), { kind: 'failure', reason: data.next.reason })
     const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
     return emit('ok', message, data, fixes, [...labSays, ...workerSays])
   })

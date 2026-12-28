@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
+import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
 import { rpcCall } from './rpc.mjs'
 import { CliError } from './util.mjs'
@@ -52,6 +53,24 @@ export async function registerRunningApp(ctx, conn, origin) {
  * @typedef {{ kind: 'current' } | { kind: 'folder', path: string } | { kind: 'github', url: string }
  *   | { kind: 'running_url', url: string }} AppChoice an explicit `--app-*` flag
  */
+
+/**
+ * Why Kovo cannot test the folder this setup call is about, asked before setup does anything (on Windows it may otherwise
+ * end in an admin prompt and a restart first): the folder a flag names, else, while no app is chosen yet, the current one,
+ * which setup would offer when it is in a git repository.
+ * @param {{ platform: string, cwd: string, env: Record<string, string | undefined> }} ctx
+ * @param {AppChoice | undefined} choice @param {SetupApp | null} app the recorded app
+ * @param {(ctx: object) => Promise<string | null>} gitTopLevel
+ * @returns {Promise<import('./folder-place.mjs').FolderRefusal | null>}
+ */
+export async function appPlaceRefusal(ctx, choice, app, gitTopLevel) {
+  if (choice?.kind === 'folder') return placeRefusal(folderPlace(ctx, choice.path))
+  if (choice?.kind === 'current') return placeRefusal(currentPlace(ctx))
+  if (choice !== undefined || app !== null) return null
+  const place = currentPlace(ctx)
+  const offered = place.kind === 'lost' || (place.kind !== 'here' && (await gitTopLevel(ctx)) !== null)
+  return offered ? placeRefusal(place) : null
+}
 
 /** @param {SetupApp} app */
 const describeApp = app => (app.kind === 'url' ? app.url : app.kind === 'github' ? app.url : app.path)

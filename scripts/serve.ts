@@ -16,7 +16,8 @@ import { store } from '../src/server/store.ts'
 import type { Store } from '../src/server/store.ts'
 import {
   bootstrapParam, constantTimeEquals, formatBootstrapBanner, isBootstrapAuthorized, isSessionAuthorized,
-  readOrCreateBootstrapSecret, readOrCreateSessionToken, readPinnedOrigin, rotateSessionToken, sessionCookie, writePinnedOrigin,
+  readOrCreateBootstrapSecret, readOrCreateSessionToken, readPinnedOrigin, rotateSessionToken, serverStarter, sessionCookie,
+  writePinnedOrigin,
 } from './lib/serve-local-session.ts'
 import {
   allowedOrigins, BodyTooLargeError, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin, isTopLevelDocumentNavigation,
@@ -101,6 +102,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
   const { app, directory, port } = options
   const servePaths = resolveServeStatePaths(process.env, directory)
   const dockerEngine = parseDockerEngineEndpoint(process.env.DOCKER_HOST)
+  const startedBy = serverStarter(process.env)
   const origins = allowedOrigins(port, options.publicOrigin, options.hostPort)
   const explicitPublicOrigin = Boolean(options.publicOrigin)
   if (!explicitPublicOrigin) {
@@ -230,7 +232,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         && (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true) || isTopLevelDocumentNavigation(req))
       ) {
         maybeRemindBootstrap(httpsCandidate.origin)
-        return rejectSession(res, { bootstrapActive: true, hostHint: httpsCandidate.origin })
+        return rejectSession(res, { bootstrapActive: true, startedBy, hostHint: httpsCandidate.origin })
       }
       return reject(res, 421, 'Unexpected host.')
     }
@@ -332,7 +334,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         return
       }
       if (method === 'GET' && path.pathname === '/') maybeRemindBootstrap(origin)
-      return rejectSession(res, { bootstrapActive: !bootstrapConsumed })
+      return rejectSession(res, { bootstrapActive: !bootstrapConsumed, startedBy })
     }
     if (Number(req.headers['content-length'] ?? 0) > bodyLimit) return reject(res, 413, 'Request body is too large.')
 
@@ -728,6 +730,7 @@ async function main() {
   bannerRef = () => formatBootstrapBanner({
     localUrl: local.bootstrapUrl(localOrigin),
     secret: local.bootstrapSecret,
+    startedBy: serverStarter(process.env),
     publicOrigin: configuredPublicOrigin || readPinnedOrigin(directory),
   })
 

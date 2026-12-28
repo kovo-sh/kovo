@@ -149,7 +149,7 @@ test('stack-files: pin file text, .env reading, and consent only for the exact o
   const pin = files.renderPinFile({ kovoImage: 'server:1', workerImage: 'worker:1' })
   assert.match(
     pin,
-    /\n {4}image: "server:1"\n {4}environment:\n {6}KOVO_WORKER_IMAGE: "worker:1"\n$/,
+    /\n {4}image: "server:1"\n {4}environment:\n {6}KOVO_WORKER_IMAGE: "worker:1"\n {6}KOVO_STARTED_BY: "kovo-cli"\n$/,
   )
 
   const env = join(home, '.env')
