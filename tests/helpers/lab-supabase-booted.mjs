@@ -14,9 +14,14 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 
 /**
  * A lab booted on a stub engine; `state.tamper(answer, n)` may change the n-th gateway answer since `state.asked` was 0.
- * `sourceOf(repo)` answers each `labSource` call of the boot and of a restore.
+ * `sourceOf(repo)` answers each `labSource` call of the boot and of a restore; `has(image)`: the engine has it before the boot.
  */
-export async function booted(t, manifest, sourceOf = path => ({ kind: 'host', path })) {
+export async function booted(
+  t,
+  manifest,
+  sourceOf = path => ({ kind: 'host', path }),
+  has = () => true,
+) {
   const base = mkdtempSync(join(tmpdir(), 'kovo-supabase-restore-'))
   t.after(() => rmSync(base, { recursive: true, force: true }))
   const repo = join(base, 'app-a')
@@ -46,6 +51,8 @@ export async function booted(t, manifest, sourceOf = path => ({ kind: 'host', pa
     docker: async (args, options) => {
       const cmd = args.join(' ')
       state.calls.push(cmd)
+      if (cmd.startsWith('image inspect') && !has(args.at(-1)))
+        return { code: 1, stdout: '', stderr: 'No such image' }
       if (cmd.startsWith('ps -q --filter'))
         return ok(cmd.endsWith('=supabase-db') ? 'db0001\n' : 'kovo0001\n')
       if (args[0] === 'exec' && args.includes('db0001')) return databaseAnswer(args)
@@ -70,6 +77,7 @@ export async function booted(t, manifest, sourceOf = path => ({ kind: 'host', pa
   let now = 0
   const clock = { now: () => now, sleep: async ms => void (now += ms) }
   const home = join(base, 'home')
+  const bootSteps = []
   const ready = await labBoot(
     { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
     {
@@ -87,7 +95,7 @@ export async function booted(t, manifest, sourceOf = path => ({ kind: 'host', pa
             : { hosts: [] },
       home,
       env: {},
-      onProgress: () => {},
+      onProgress: p => bootSteps.push(p),
     },
   )
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
@@ -101,5 +109,5 @@ export async function booted(t, manifest, sourceOf = path => ({ kind: 'host', pa
       onProgress: p => state.steps.push(p),
     })
   }
-  return { ready, restore, state, write, env, secret, repo, home }
+  return { ready, bootSteps, restore, state, write, env, secret, repo, home }
 }

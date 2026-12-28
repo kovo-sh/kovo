@@ -63,8 +63,9 @@ export async function detectActiveScans(ctx, config, flags = {}) {
  * (compose + seccomp; `.env`, compose.override.yml, and Docker volumes are never touched), pull
  * the pinned kovo + kovo-worker images the engine does not have, recreate the containers with `docker compose up -d`, and wait
  * for /health. Kovo never updates itself from inside the container. A git install (install.json pins a `sha-` image) is
- * never upgraded in place: its CLI and server move together, so upgrading means re-running the installer it came from,
- * and an install that is already the newest commit of its ref, or names one commit, says so.
+ * never upgraded in place: its CLI and server move together, so upgrading means re-running the installer it came from. That is
+ * an answer, not a failure, like an install that is already the newest commit of its ref or names one commit. Only when Kovo
+ * could not check for a newer one is it an error; the installer line is given then too.
  */
 export async function cmdUpgrade(ctx, flags) {
   if (!flags.json) return upgradeStack(ctx, flags)
@@ -93,6 +94,10 @@ export async function cmdUpgrade(ctx, flags) {
     return emitAgentEnvelope(envelope(status, { message }, fixes), { write: ctx.write })
   }
   if (summary.kind === 'current') return emitAgentEnvelope(envelope('ok', { message: summary.message }, []), { write: ctx.write })
+  if (summary.kind === 'reinstall') {
+    const fix = { code: 'next_step', message: `${summary.how}: ${summary.command}`, command: summary.command }
+    return emitAgentEnvelope(envelope(summary.checked ? 'ok' : 'error', { message: summary.message }, [fix]), { write: ctx.write })
+  }
   const message = `Kovo ${summary.healthy ? 'upgraded' : 'upgrading'} to ${summary.tag}.`
   return emitAgentEnvelope(envelope('ok', { ...summary, message }, []), { write: ctx.write })
 }
@@ -115,10 +120,14 @@ async function upgradeStack(ctx, flags) {
     const pinned = describePin(config.pin)
     const message = `This Kovo was installed from git and pins the server ${pinned}; \`kovo upgrade\` never pulls a different server alone.` +
       (update.kind === 'unknown' ? ` Kovo could not check for a newer one: ${update.reason}` : '')
-    throw new CliError(message, {
-      hint: `To upgrade${update.kind === 'available' ? ` to ${update.what}` : ''}, re-run the installer this Kovo came from ` +
-        `(the CLI and its server image move together; setup progress is kept): ${update.command}`,
-    })
+    const checked = update.kind === 'available'
+    const how = `To upgrade${checked ? ` to ${update.what}` : ''}, re-run the installer this Kovo came from ` +
+      '(the CLI and its server image move together; setup progress is kept)'
+    if (flags.json) return { kind: 'reinstall', message, how, command: update.command, checked }
+    if (!checked) throw new CliError(message, { hint: `${how}: ${update.command}` })
+    ctx.out(message)
+    ctx.out(`${how}: ${update.command}`)
+    return 0
   }
   requireStack(config)
   const previousTag = readState(home).tag ?? null

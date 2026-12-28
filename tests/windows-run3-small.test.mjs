@@ -190,6 +190,7 @@ async function firstStart(t, has) {
   const runner = async (cmd, args) => {
     const image = args.at(-1)
     if (args.includes('inspect')) return has(image) ? ok('sha256:1') : fail('No such image')
+    if (args.includes('ls')) return ok('')
     assert.equal(args.at(-2), 'pull', [cmd, ...args].join(' '))
     const status = await h.cli(['status', '--json'])
     seen.pulls.push(status.data.message)

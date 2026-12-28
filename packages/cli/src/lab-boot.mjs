@@ -467,8 +467,8 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   if (supabase.kind === 'on') {
-    stage('pulling the Supabase images')
-    const ready = await pullSupabaseImages(engine, supabase)
+    const pulling = stage('checking the Supabase images')
+    const ready = await pullSupabaseImages(engine, supabase, label => input.onProgress({ ...pulling, label }))
     if (ready.kind === 'failed')
       return failed('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
