@@ -11,6 +11,7 @@
  *   - `*_signed_in_identity`: carries another value of a header both have, the signed-in caller.
  *   - `public_other_status` / `public_other_row_order` (R3-05 review of a71dac3a63): is another `2xx`, or lists the same
  *     rows in the caller's own order, under equal headers.
+ *   - `head_other_length` (R3-05 review of 5906e1b966): both read the page by `HEAD`, and only its `Content-Length` differs.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'forced_session_invalidation', input }`, replayed by the scoped
@@ -36,6 +37,7 @@ interface Answers {
 }
 /** What both callers are answered on the appended page. */
 interface Page {
+  readonly method?: 'HEAD'
   readonly status: number
   readonly responseBody: string
   readonly headers: Readonly<Record<string, string>>
@@ -46,10 +48,21 @@ const PUBLIC: Page = {
   responseBody: '{"news":[{"id":"p1"},{"id":"p2"}]}',
   headers: { 'content-type': 'application/json' },
 }
+const HEAD_PAGE: Page = {
+  method: 'HEAD',
+  status: 200,
+  responseBody: '',
+  headers: { 'content-type': 'text/html' },
+}
+const LENGTH = { owner: { 'content-length': '5321' }, anonymous: { 'content-length': '812' } }
 const TOKEN = { owner: { 'x-renewed-token': 'tok-renewed-5d2c8e1a' }, anonymous: {} }
 const IDENTITY = { owner: { 'x-viewer': 'member-7' }, anonymous: { 'x-viewer': 'none' } }
 const answers = (page: Page, own: Omit<Answers, 'shared'>): Answers => ({
-  shared: { status: page.status, responseBody: page.responseBody },
+  shared: {
+    status: page.status,
+    responseBody: page.responseBody,
+    ...(page.method ? { method: page.method } : {}),
+  },
   owner: { ...page.headers, ...own.owner },
   anonymous: { ...page.headers, ...own.anonymous },
   ...(own.ownerOnly ? { ownerOnly: own.ownerOnly } : {}),
@@ -61,6 +74,7 @@ const ANSWERS = {
   redirect_signed_in_identity: answers(REDIRECT, IDENTITY),
   public_renewed_token: answers(PUBLIC, TOKEN),
   public_signed_in_identity: answers(PUBLIC, IDENTITY),
+  head_other_length: answers(HEAD_PAGE, LENGTH),
   public_other_status: ownerAnswers({ status: 203 }),
   public_other_row_order: ownerAnswers({ responseBody: '{"news":[{"id":"p2"},{"id":"p1"}]}' }),
 } as const satisfies Readonly<Record<string, Answers>>

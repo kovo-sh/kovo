@@ -881,14 +881,15 @@ function wholeHeaders(x: ProtocolReadArm): WholeHeaders | null {
 /**
  * P0 41c0afc618: both answers carry the same response headers, each name and value. Any header may renew the credential or
  * name the signed-in caller, so a difference in any shows the session alive; only the value of a per-message transport
- * header (`Date`, a request id) may differ.
+ * header (`Date`, a request id) may differ. `Content-Length` is none: on a `HEAD` answer it is all that shows of the page.
  */
 const sameHeaders = (a: WholeHeaders, b: WholeHeaders): boolean =>
   a.size === b.size &&
   [...a].every(([name, values]) => {
     const other = b.get(name)
     if (other === undefined) return false
-    return isVolatileTransportHeader(name) || JSON.stringify(values) === JSON.stringify(other)
+    const perMessage = name !== 'content-length' && isVolatileTransportHeader(name)
+    return perMessage || JSON.stringify(values) === JSON.stringify(other)
   })
 
 /** `x`'s decoded read ({@link readArmOf}); a malformed target is no read. */
@@ -922,9 +923,11 @@ function anonymousReplays(
 
 /**
  * R3-05 a71dac3a63: both answers carry the same raw body text. A decoded comparison pairs rows in any order and rounds long
- * numbers, and either may be all that a page shows of its signed-in caller.
+ * numbers, and either may be all that a page shows of its signed-in caller. Different octets that are no UTF-8 all read as
+ * U+FFFD, so a text that holds one equals nothing.
  */
-const sameBody = (a: WireResponse, b: WireResponse): boolean => a.responseText === b.responseText
+const sameBody = (a: WireResponse, b: WireResponse): boolean =>
+  a.responseText === b.responseText && !a.responseText.includes('\uFFFD')
 
 /**
  * c60-aadc08342f: the round proves `later` read a public page, which an ended session is served too. Every anonymous

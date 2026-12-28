@@ -257,6 +257,7 @@ async function prove(
   t: { readonly after: (fn: () => unknown) => void },
   effect: 'ends_session' | 'one_cache_miss',
   page: Page,
+  method: 'GET' | 'HEAD' = 'GET',
 ) {
   const live = new Set(Object.values(TOKENS))
   const newest = new Map<string, string>(Object.entries(TOKENS))
@@ -307,7 +308,7 @@ async function prove(
   const out = await rt.kernel.runProofScript({
     oracle: 'forced_session_invalidation',
     mode: 'isolated_generation_target',
-    script: ROUND,
+    script: ROUND.replaceAll("redirect: 'manual'", `method: '${method}', redirect: 'manual'`),
   })
   return { out, seen }
 }
@@ -369,4 +370,29 @@ describe('forced_session_invalidation over 127.0.0.1 with a later redirect of an
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, NOT_ENDED, JSON.stringify(out))
     })
+  const headPage =
+    (length: (live: boolean) => string): Page =>
+    (res, live) => {
+      res.writeHead(200, ['Content-Type', 'text/html', 'Content-Length', length(live)])
+      res.end()
+    }
+  it('FP: one transient 401, then a HEAD page of another Content-Length, rejects', async t => {
+    const page = headPage(live => (live ? '5321' : '812'))
+    const { out, seen } = await prove(t, 'one_cache_miss', page, 'HEAD')
+    assert.deepEqual(seen, ['signed live', 'anonymous dead'])
+    assert.equal(out.reasonCode, NOT_ENDED, JSON.stringify(out))
+  })
+  it('TP: a revoked session answered the same HEAD page as an anonymous caller confirms', async t => {
+    const page = headPage(live => (live ? '5321' : '812'))
+    const { out } = await prove(t, 'ends_session', page, 'HEAD')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+  it('FP: one transient 401, then a page that differs in one octet that is no UTF-8, rejects', async t => {
+    const page: Page = (res, live) => {
+      res.writeHead(200, ['Content-Type', 'text/plain; charset=iso-8859-1'])
+      res.end(Buffer.from([0x4a, live ? 0xe9 : 0xe8]))
+    }
+    const { out } = await prove(t, 'one_cache_miss', page)
+    assert.equal(out.reasonCode, NOT_ENDED, JSON.stringify(out))
+  })
 })
