@@ -423,10 +423,23 @@ const KEPT = {
     change: h => (h.world.probe = 'broken'),
     says: /could not check whether its WSL distro/,
   },
-  'a WSL disk without its distro': {
-    kind: 'the WSL distro',
-    change: h => (h.world.distro = 'none'),
+  'an old WSL disk beside a Docker Desktop that ran Kovo last': {
+    kind: 'a reused Docker Desktop on Windows',
+    change: h => {
+      h.world.docker = 'none'
+      mkdirSync(join(h.home, 'wsl'), { recursive: true })
+      writeFileSync(join(h.home, 'wsl/ext4.vhdx'), 'older data')
+    },
     says: /wsl --import-in-place kovo/,
+  },
+  'a WSL disk on a drive that is not connected': {
+    kind: 'the WSL distro',
+    change: h => {
+      h.world.distro = 'none'
+      rmSync(join(h.home, 'wsl'), { recursive: true })
+      symlinkSync(join(h.home, 'not-connected'), join(h.home, 'wsl'))
+    },
+    says: /drive that is not connected/,
   },
   'a stopped Docker on Linux': { kind: 'a reused Docker on Linux', says: /Start Docker, then run/ },
   'a Docker that cannot be looked for': {

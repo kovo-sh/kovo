@@ -16,6 +16,7 @@ import { downloadErrorText } from './download-error.mjs'
  *   readFile(path: string, encoding: 'utf8'): Promise<string>,
  *   rm(path: string, opts: { recursive: true, force: true }): Promise<void>,
  *   access(path: string): Promise<void>,
+ *   lstat(path: string): Promise<{ isSymbolicLink(): boolean }>,
  * }} RuntimeFs
  * @typedef {{
  *   exec: Exec, fetch: typeof fetch, fs: RuntimeFs, homedir: () => string, log: (line: string) => void,
@@ -221,7 +222,8 @@ async function ensureDistroDockerd(ctx) {
   await ctx.fs.writeFile(marker, `${r.code}\n`)
   const again = repeated ? ' again' : ''
   const lastResort = repeated
-    ? ' If it keeps failing after a retry, uninstalling Kovo (kovo uninstall) and installing it again resets the engine.'
+    ? ' If it keeps failing after a retry, uninstalling Kovo (kovo uninstall) and installing it again resets the engine, '
+      + `but deletes Kovo's data in it (${distroDisk(ctx)}).`
     : ''
   return blocked(`The Docker engine in the Kovo WSL distro did not start${again}.${engineLogTail(withoutWslNotices(stderr))}${lastResort}`, [
     { title: 'Retry Kovo setup; the Docker engine usually starts on the next try', command: SETUP_RETRY },
@@ -407,17 +409,47 @@ async function adoptDistro(ctx) {
       'as it is and made no new one. Run setup again; if it says the same, restart Windows first. To start with a new, empty ' +
       'sandbox instead, move that file to another folder, then run setup again.')
   }
+  // A failure from before the distro was lost says nothing about this start.
+  await ctx.fs.rm(dockerdFailedMarker(ctx), { recursive: true, force: true })
+  const started = await startAdopted(ctx)
+  if (started.kind !== 'blocked') return started
+  return { ...started, reason: `Kovo's earlier data is still in ${disk}, but its sandbox did not start from it. ${started.reason}` }
+}
+
+/** @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
+async function startAdopted(ctx) {
   // provision.sh writes this line last. Running the script again on a distro with data changes none of the data.
   const provisioned = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'grep', '-q', '^appendWindowsPath', '/etc/wsl.conf'])
   if (provisioned.code !== 0) return provisionDistro(ctx, { title: 'Retry Kovo setup', command: RESUME_COMMAND })
   return startDistro(ctx)
 }
 
+/**
+ * The disk of an earlier distro. `unreachable`: a link on the way to it leads nowhere, such as a folder moved to a drive that
+ * is not connected. Only "no such file" without such a link means that there is none.
+ * @param {RuntimeCtx} ctx @returns {Promise<'none' | 'there' | 'unreachable'>}
+ */
+async function earlierDisk(ctx) {
+  const noFile = path => ctx.fs.access(path).then(() => false, error => error?.code === 'ENOENT')
+  if (!(await noFile(distroDisk(ctx)))) return 'there'
+  for (const path of [kovoDir(ctx), distroDir(ctx), distroDisk(ctx)]) {
+    const link = await ctx.fs.lstat(path).then(stat => stat.isSymbolicLink(), error => {
+      if (error?.code === 'ENOENT') return false
+      throw error
+    })
+    if (link && (await noFile(path))) return 'unreachable'
+  }
+  return 'none'
+}
+
 /** Import the pinned Alpine rootfs as the `kovo` distro, provision Docker, and start dockerd. */
 async function createDistro(ctx) {
-  // Only "no such file" means that there is no disk.
-  const noDisk = await ctx.fs.access(distroDisk(ctx)).then(() => false, error => error?.code === 'ENOENT')
-  if (!noDisk) return adoptDistro(ctx)
+  const earlier = await earlierDisk(ctx)
+  if (earlier === 'there') return adoptDistro(ctx)
+  if (earlier === 'unreachable') {
+    return blocked(`Kovo could not check whether the disk of its sandbox is still at ${distroDisk(ctx)}: the folder is a link that ` +
+      'leads nowhere. Setup installed nothing. If it is on a drive that is not connected, connect it, then run setup again.')
+  }
   const rootfs = await download(ctx, PINS.alpineRootfs[ctx.arch])
   if (rootfs.kind === 'failed') return blocked(rootfs.reason)
   await ctx.fs.mkdir(distroDir(ctx), { recursive: true })

@@ -21,9 +21,12 @@ import { CliError } from './util.mjs'
 
 /**
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
- * @typedef {{ kind: 'gone', what: string } | { kind: 'programs_gone' } | { kind: 'kept', reason: string }} SandboxLeft
+ * @typedef {{ kind: 'gone', what: string } | { kind: 'programs_gone' } | { kind: 'disk_left' }
+ *   | { kind: 'kept', reason: string }} SandboxLeft
  *   `gone`: proven, `what` says so in words that start a sentence. `programs_gone`: the sandbox and its data are there, and
- *   the install only puts Kovo's programs back. `kept`: something is there or could not be checked; `reason` says what to do
+ *   the install only puts Kovo's programs back. `disk_left`: Windows no longer lists the distro Kovo ran in, but its disk is
+ *   there, and the install registers that disk again (`runtime/windows.mjs` never imports over one). `kept`: something is there
+ *   or could not be checked; `reason` says what to do
  * @typedef {{ kind: 'finished', result: import('./setup-jobs.mjs').RuntimeJobResult } | { kind: 'running', poll: object }} Install
  * @typedef {{ kind: 'reopened', state: SetupState } | { kind: 'repaired' } | { kind: 'installing', poll: object }
  *   | { kind: 'issue', result: import('./setup-recovery.mjs').RuntimeIssue | import('./setup-jobs.mjs').JobError }} Recovery
@@ -33,6 +36,7 @@ const PROBE_TIMEOUT_MS = 20_000
 const AGAIN = 'then run setup again'
 const GONE = Object.freeze({ kind: 'gone', what: "Kovo's sandbox is no longer on this computer" })
 const PROGRAMS_GONE = Object.freeze({ kind: 'programs_gone' })
+const DISK_LEFT = Object.freeze({ kind: 'disk_left' })
 const kept = reason => ({ kind: /** @type {const} */ ('kept'), reason })
 
 /**
@@ -185,6 +189,8 @@ async function windowsLeft(ctx, reused) {
   }
   if (found === 'unknown') return unreadable(disk)
   if (found === 'present') {
+    if (!reused) return DISK_LEFT
+    // Kovo ran somewhere else last, so this disk holds older data: using it is the user's choice.
     return kept(`Windows no longer lists Kovo's WSL distro, but its disk is still at ${disk}, so setup installed nothing over it. ` +
       `To use it again, run \`wsl --import-in-place ${DISTRO} "${disk}"\` (needs WSL). If you do not need its data, delete that file. ` +
       'After either one, run setup again.')
@@ -241,7 +247,26 @@ function goneNote(what, state) {
 }
 
 /**
- * Deal with a missing sandbox: open the steps again when it is proven gone, install its programs again when only those are,
+ * Run the sandbox step's install for a sandbox whose data is still there. No step opens again: the answers and the lab are true.
+ * @param {object} ctx @param {string} home @param {SetupState} state @param {() => Promise<Install>} install
+ * @returns {Promise<Recovery>}
+ */
+async function installAgain(ctx, home, state, install) {
+  dropRuntimeReady(home, ctx.now())
+  const job = await install()
+  if (job.kind === 'running') return { kind: 'installing', poll: job.poll }
+  const { result } = job
+  if (result.kind === 'ready') return { kind: 'repaired' }
+  if (result.kind !== 'restart_required' || 'reason' in result) return { kind: 'issue', result }
+  // Windows opens setup at every sign-in from now on, until the `ready` step has run again.
+  saveSetupState(home, { ...state, steps: { ...state.steps, ready: { status: 'pending' } } })
+  const reason = 'Windows needs a restart before Kovo can start from that disk. Save your work in other apps first. ' +
+    'Kovo setup opens again when you sign in.'
+  return { kind: 'issue', result: { ...result, reason, action: 'Restart Windows, then run setup again.' } }
+}
+
+/**
+ * Deal with a missing sandbox: open the steps again when it is proven gone, install again around data that is still there,
  * else say what is there. Every sentence for the user is given to `say` before an install starts.
  * @param {object} ctx setup context (KOVO_HOME set) @param {string} home @param {SetupState} state
  * @param {{ checkHealth: Function }} deps
@@ -270,10 +295,11 @@ export async function recoverSandbox(ctx, home, state, deps, install, say) {
     case 'programs_gone': {
       const note = "Programs of Kovo's sandbox are missing, but its data is still there: setup installs only the programs again."
       say(note)
-      dropRuntimeReady(home, ctx.now())
-      const job = await install()
-      if (job.kind === 'running') return { kind: 'installing', poll: job.poll }
-      return job.result.kind === 'ready' ? { kind: 'repaired' } : { kind: 'issue', result: job.result }
+      return installAgain(ctx, home, state, install)
+    }
+    case 'disk_left': {
+      say('Kovo found its earlier data and is starting from it: Windows no longer listed its sandbox, but the disk is still there.')
+      return installAgain(ctx, home, state, install)
     }
     case 'kept': {
       const remediation = [{ title: 'Run setup again after doing what the message says', command: STEP_COMMAND_RESUME }]
