@@ -109,6 +109,8 @@ function fakeHost({
       if (cmd === 'uname') return ok('x86_64\n')
       if (cmd === 'loginctl') return ok('yes\n')
       if (cmd === 'systemctl') return systemctl(args)
+      if (cmd === 'busctl')
+        return files.has(BUS) ? ok('s "0123abcd"\n') : failed('Connection refused')
       if (cmd === 'sh' && args[1] === 'command -v "$1"')
         return commands.includes(args.at(-1)) ? ok() : failed()
       if ([cmd, ...args].includes(p.docker)) return docker(args)
@@ -136,7 +138,8 @@ test('Debian without the user bus: the root script installs dbus-user-session an
   const script = files.get(p.enableScript)
   assert.match(script, /^apt-get install -y dbus-user-session$/m)
   assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses')
-  assert.deepEqual(JSON.parse(files.get(p.rootLedger)), { packages: ['apt-get:dbus-user-session'] })
+  assert.ok(script.includes(`echo apt-get:dbus-user-session >> ${p.rootLedger}`), script)
+  assert.equal(files.get(p.rootLedger), '', 'an offer records nothing')
 })
 
 test('no package step when the bus is there, when its unit only needs a start, or without a user manager', async () => {

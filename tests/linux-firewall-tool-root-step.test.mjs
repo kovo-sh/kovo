@@ -66,6 +66,8 @@ function fakeHost(t, { bin = [], sbin = [], files = {}, engineLog = '' } = {}) {
     },
     exec: async (cmd, args, opts) => {
       if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
+      // The package manager says nftables is installed.
+      if (cmd === 'sh' && /^(rpm -q|dpkg -s) nftables /.test(args[1])) return ok()
       if (cmd === 'uname') return ok(args[0] === '-r' ? '6.12.0\n' : 'x86_64\n')
       if (cmd === 'sh' && args[1] === 'command -v "$1"') {
         const PATH = opts.env.PATH.split(':')
@@ -108,7 +110,8 @@ for (const [manager, install] of [
     if (manager === 'apt-get') assert.match(script, /trap 'rc=.*could not install package nftables/)
     assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses')
 
-    assert.deepEqual(JSON.parse(contents.get(p.rootLedger)), { packages: [`${manager}:nftables`] })
+    assert.equal(contents.get(p.rootLedger), '', 'an offer records nothing')
+    contents.set(p.rootLedger, `${manager}:nftables\n`) // the script ran
     const undo = await rootFixes.writeRootUninstall(ctx)
     assert.deepEqual(
       undo.packages.map(({ name }) => name),

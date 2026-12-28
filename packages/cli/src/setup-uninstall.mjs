@@ -14,12 +14,18 @@ function keptPackagesNote(packages) {
   return ` Optional: Kovo's setup installed system packages, which were kept. ${offers}.`
 }
 
+/** @param {import('./runtime/linux.mjs').KvmGroupChange} change */
+function kvmGroupNote(change) {
+  if (change.kind === 'none') return ''
+  return ` Optional: ${change.user} is still in the kvm group, which Kovo's setup asked for. To undo that, ${change.remove}.`
+}
+
 export async function cmdUninstall(ctx, flags) {
   return onboardingCommand(ctx, flags, 'uninstall', async emit => {
     const home = resolveHome(ctx)
-    const { result, preserveRuntime, keptPackages } = await uninstallLocal(ctx, home, Boolean(flags.purge))
-    const data = { ...result, keptPackages }
-    const note = keptPackagesNote(keptPackages)
+    const { result, preserveRuntime, keptPackages, kvmGroup } = await uninstallLocal(ctx, home, Boolean(flags.purge))
+    const data = { ...result, keptPackages, kvmGroup }
+    const note = `${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     if (result.kind === 'uninstalled') {
       // A future reinstall must start the stopped stack again.
       if (!flags.purge) {

@@ -131,7 +131,14 @@ test("setup's own KVM check runs its commands through the CLI and gives the same
       throw Object.assign(new Error('denied'), { code: 'EACCES' })
     },
   })
-  const result = await runtimeChoiceDeps.probeKvm({ env: {}, runner: exec([]), err: () => {} })
+  const homedir = mkdtempSync(join(tmpdir(), 'kovo-honest-kvm-'))
+  t.after(() => rmSync(homedir, { recursive: true, force: true }))
+  const result = await runtimeChoiceDeps.probeKvm({
+    env: {},
+    homedir,
+    runner: exec([]),
+    err: () => {},
+  })
   assert.match(result.reason, /`su - -c 'usermod -aG kvm /)
 })
 
@@ -140,7 +147,7 @@ async function purge(t, etc) {
   const home = mkdtempSync(join(tmpdir(), 'kovo-honest-uninstall-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   mkdirSync(join(home, '.kovo', 'run'), { recursive: true })
-  writeFileSync(join(home, '.kovo', 'run', 'root-steps.json'), '{"packages":["apt-get:uidmap"]}\n')
+  writeFileSync(join(home, '.kovo', 'run', 'root-packages.txt'), 'apt-get:uidmap\n')
   stubFs(t, {
     access: real => async path => {
       if (!String(path).startsWith('/etc/')) return real(path)
@@ -152,7 +159,10 @@ async function purge(t, etc) {
     env: {},
     homedir: home,
     platform: 'linux',
-    runner: exec(['sudo']),
+    runner: async (cmd, args) =>
+      cmd === 'sh' && args[1].startsWith('dpkg -s uidmap ')
+        ? { code: 0, stdout: '', stderr: '' }
+        : exec(['sudo'])(cmd, args),
     stdout: text => {
       stdout += text
     },

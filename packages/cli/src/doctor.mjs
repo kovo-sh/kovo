@@ -348,7 +348,7 @@ async function engineProcessChecks(ctx) {
 const engineHost = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: ctx.homedir, env: ctx.env })
 
 /**
- * Can a rootless engine on this computer apply its cgroup driver? Its own `docker info` plus the user bus socket: with the
+ * Can a rootless engine on this computer apply its cgroup driver? Its own `docker info` plus whether the user bus answers: with the
  * systemd driver and no bus, the daemon answers but no container can start. No row for a rootful or remote engine.
  */
 async function containerLimitsChecks(ctx, probes) {
@@ -372,7 +372,7 @@ async function containerLimitsChecks(ctx, probes) {
       case 'no_limits':
         return row(false, WARN, 'container limits do not apply: the engine runs without the systemd user session',
           'Containers work, but one can use all memory and CPU. To turn limits on (cgroup v2 is needed), '
-            + `${cgroups.bus ? '' : `have an administrator install ${USER_BUS_PACKAGE}, then `}${await engineStop(host)} `
+            + `${cgroups.bus ? '' : `make sure ${USER_BUS_PACKAGE} is installed, then `}${await engineStop(host)} `
             + 'and run `kovo setup --json`.')
       case 'unknown':
         return row(false, WARN, 'could not tell: `docker info` did not report its cgroup driver')

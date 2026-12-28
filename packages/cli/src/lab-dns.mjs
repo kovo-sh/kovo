@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { GATE_IMAGE } from './lab-egress.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { dockerFailure } from './stack.mjs'
 import { windowsExe } from './windows-exe.mjs'
 
 /**
@@ -149,6 +150,12 @@ function readRecord(home, project) {
 }
 
 /**
+ * `what` failed, with Docker's own error lines: its last line alone can be a usage hint.
+ * @param {string} what @param {string} command @param {import('./lab-network.mjs').RunResult} res
+ */
+const dockerReason = (what, command, res) => `${what}: ${dockerFailure(`\`docker ${command}\``, res).message}`
+
+/**
  * Subnets taken on the engine: every other Docker network's IPv4 subnets, and the subnets of this lab's own networks
  * (whose routes the engine host carries and which must not count as taken).
  * @param {LabEngine} engine @param {string} project
@@ -156,11 +163,11 @@ function readRecord(home, project) {
  */
 async function dockerSubnets(engine, project) {
   const ids = await engine.docker(['network', 'ls', '--quiet'])
-  if (ids.code !== 0) return { kind: 'failed', reason: `Kovo could not list the engine's networks: ${lastLine(ids)}` }
+  if (ids.code !== 0) return { kind: 'failed', reason: dockerReason("Kovo could not list the engine's networks", 'network ls', ids) }
   const list = ids.stdout.split(/\s+/).filter(Boolean)
   if (list.length === 0) return { kind: 'read', others: [], own: [] }
   const res = await engine.docker(['network', 'inspect', '--format', '{{json .}}', ...list])
-  if (res.code !== 0) return { kind: 'failed', reason: `Kovo could not read the engine's networks: ${lastLine(res)}` }
+  if (res.code !== 0) return { kind: 'failed', reason: dockerReason("Kovo could not read the engine's networks", 'network inspect', res) }
   const others = []
   const own = []
   for (const line of res.stdout.split('\n').filter(l => l.trim() !== '')) {
@@ -184,12 +191,12 @@ async function dockerSubnets(engine, project) {
  */
 export async function planLabSubnets(engine, { home, project, networks, hostRoutes }) {
   const docker = await dockerSubnets(engine, project)
-  if (docker.kind === 'failed') return { kind: 'failed', reason: `${docker.reason}. ${RETRY}` }
+  if (docker.kind === 'failed') return { kind: 'failed', reason: `${docker.reason} ${RETRY}` }
   const routes = await engine.docker([
     'run', '--rm', '--network', 'host', '--entrypoint', 'cat', GATE_IMAGE, '/proc/net/route',
   ])
   if (routes.code !== 0)
-    return { kind: 'failed', reason: `Kovo could not read the engine host's routes: ${lastLine(routes)}. ${RETRY}` }
+    return { kind: 'failed', reason: `${dockerReason("Kovo could not read the engine host's routes", 'run', routes)} ${RETRY}` }
   const host = hostRoutes()
   if (host.kind === 'failed') return { kind: 'failed', reason: `${host.reason}. Then retry \`kovo lab boot --json\`.` }
   const isOwn = r => docker.own.some(o => o.base === r.base && o.bits === r.bits)
