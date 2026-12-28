@@ -55,5 +55,25 @@ test('run timeline page: a long run', async t => {
       })
     },
   )
+
+  await t.test('a link to an early turn opens there, and scrolls on both ways', async () => {
+    const { topOf } = viewer
+    await page.goto(`${origin}/runs/${syntheticRunId}?open=continuous_loop&agent=root&turn=400`)
+    await turn(400).waitFor()
+    await turn(420).waitFor({ state: 'attached' }) // loaded before the reader moves
+    assert.ok(Math.abs(await topOf(400)) < 2, 'the turns loaded around it did not move it')
+    assert.ok((await turns.locator('[data-turn]').count()) < 100, 'the rest stays unloaded')
+    const wheel = async (dy: number) => {
+      await turns.hover()
+      await page.mouse.wheel(0, dy)
+    }
+    await wheel(-900)
+    await page.waitForFunction(() => new URL(location.href).searchParams.get('turn') !== '400')
+    const up = Number(new URL(page.url()).searchParams.get('turn'))
+    assert.ok(up >= 395 && up < 400, `now at ${up}`)
+    await turn(380).waitFor({ state: 'attached' })
+    await wheel(1_500)
+    await page.waitForFunction(() => Number(new URL(location.href).searchParams.get('turn')) >= 400)
+  })
   assert.deepEqual(pageErrors, [])
 })

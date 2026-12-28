@@ -341,6 +341,8 @@ test('run timeline page', async t => {
   await t.test('the brief and written files show in full', async () => {
     await row("Render Root's Turn-0 brief").click()
     await row('render the brief').click()
+    await page.getByRole('button', { name: /^Show all, / }).click()
+    await page.getByText('LAST LINE OF THE BRIEF').waitFor()
     const text = await page.locator('[data-testid=timeline-step] pre').textContent()
     assert.equal(text, BRIEF)
     await checkLayout('brief')

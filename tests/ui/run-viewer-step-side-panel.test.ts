@@ -391,6 +391,7 @@ test('step details open in the side panel beside the timeline', async t => {
 
     await page.goto(`${base}${runPath}?open=root_brief.turn0`)
     await row(page, 'render the brief').click()
+    await page.getByRole('button', { name: /^Show all, / }).click()
     await page.getByText('END OF BRIEF').waitFor()
     await checkWidths('panel-brief')
     await page.context().close()

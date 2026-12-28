@@ -2,11 +2,8 @@
 import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type {
-  LoopStepPage,
-  RunTimeline,
-  TimelineStepPage,
-} from '../../../src/actions/run-timeline.ts'
+import type { RunTimeline } from '../../../src/actions/run-timeline.ts'
+import type { LoopStepPage, TimelineStepPage } from './run-timeline/shown-answers.ts'
 import { AgentChat } from './run-timeline/agent-chat.tsx'
 import {
   chatTitleOf,

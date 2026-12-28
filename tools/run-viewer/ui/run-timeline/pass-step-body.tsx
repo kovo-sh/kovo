@@ -1,6 +1,6 @@
 /** What one step of "Disconnect from the target" or "Prepare the review" shows below its times. */
 import type { ReactNode } from 'react'
-import type { TimelineStepPage } from '../../../../src/actions/run-timeline.ts'
+import type { TimelineStepPage } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { Block, Explained, Facts, NOTE, Table, Text } from './detail-parts.tsx'

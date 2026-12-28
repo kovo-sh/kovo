@@ -1,6 +1,6 @@
 /** What the page of one tool call shows below its times, by what the call was. */
 import type { ReactNode } from 'react'
-import type { LoopStepPage } from '../../../../src/actions/run-timeline.ts'
+import type { LoopStepPage } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { leadsText } from './agent-life.ts'

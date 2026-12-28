@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { GLOBAL_TIMERS } from '../../../../src/components/retry-backoff.ts'
 import { createSseRefreshCoalescer } from '../../../../src/components/run/data.tsx'
-import type { AgentChat, RunTimeline } from '../../../../src/actions/run-timeline.ts'
+import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
+import type { AgentChat } from './shown-answers.ts'
 import { openChatFeed, type ChatFeed, type ChatRequest, type ChatState } from './chat-feed.ts'
 import { watchRunEvents } from './feed.ts'
 

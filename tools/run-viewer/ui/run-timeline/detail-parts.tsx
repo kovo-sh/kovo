@@ -2,6 +2,8 @@
 import { Fragment, type ReactNode } from 'react'
 import { plural } from '../../../../src/components/run/format.ts'
 import { cn, RW } from '../../../../src/components/run/tw.ts'
+import type { LongText } from '../../shared.ts'
+import { LongTextView } from './long-text.tsx'
 
 export type FactRow = readonly [string, ReactNode]
 
@@ -73,10 +75,16 @@ export function Table({
   )
 }
 
-export function Text({ title, text }: { title: string; text: string }) {
+/** A text under its title. How long a folded one is, its button says. */
+export function Text({ title, text }: { title: string; text: LongText }) {
+  const size = typeof text === 'string' && text ? `, ${plural(text.length, 'character')}` : ''
   return (
-    <Block title={text ? `${title}, ${plural(text.length, 'character')}` : title}>
-      {text ? <pre className={PRE}>{text}</pre> : <p className={NOTE}>None.</p>}
+    <Block title={title + size}>
+      {text ? (
+        <LongTextView as="pre" text={text} className={PRE} />
+      ) : (
+        <p className={NOTE}>None.</p>
+      )}
     </Block>
   )
 }

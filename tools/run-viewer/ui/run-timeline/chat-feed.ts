@@ -1,9 +1,13 @@
 /** Loads one agent's chat in pieces: always one unbroken range of turns, saying how many lie on either side of it. */
-import type { AgentChat } from '../../../../src/actions/run-timeline.ts'
+import type { AgentChat } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 
-/** Turns fetched at a time. Not a limit: every other turn is one request away, and the chat says how many there are. */
+/** Turns fetched to open a chat: about a screen of them, so that it shows at once. */
+const FIRST_PAGE = 8
+/** Turns fetched at a time after that. Not a limit: the chat goes on loading, and says how many turns are left. */
 const PAGE = 20
+/** How many screens before an end of the loaded turns the next ones are asked for. */
+const LEAD_SCREENS = 2
 
 export type ChatRequest = 'refresh' | 'earlier' | 'later' | 'latest'
 
@@ -28,6 +32,20 @@ export function unloadedTurns({ turns, turnCount }: AgentChat) {
   return first && last
     ? { earlier: first.position - 1, later: turnCount - last.position }
     : { earlier: turnCount, later: 0 }
+}
+
+/** Which turns to ask for now, so that they are there before the reader is. */
+export function turnsToPrefetch(
+  chat: AgentChat,
+  view: Pick<Element, 'scrollTop' | 'scrollHeight' | 'clientHeight'>,
+): readonly ('earlier' | 'later')[] {
+  const { earlier, later } = unloadedTurns(chat)
+  const lead = view.clientHeight * LEAD_SCREENS
+  const below = view.scrollHeight - view.clientHeight - view.scrollTop
+  return [
+    ...(earlier && view.scrollTop <= lead ? (['earlier'] as const) : []),
+    ...(later && below <= lead ? (['later'] as const) : []),
+  ]
 }
 
 type SecondReview = NonNullable<NonNullable<AgentChat['review']>['second']>
@@ -70,10 +88,10 @@ export function openChatFeed(opts: {
   let queue = Promise.resolve()
 
   const first = async (): Promise<AgentChat> => {
-    if (firstTurn === null) return load(-PAGE, null)
-    const start = Math.max(0, firstTurn - 1 - PAGE / 2)
-    const page = await load(start, start + PAGE)
-    return page.turns.some(turn => turn.position === firstTurn) ? page : load(-PAGE, null)
+    if (firstTurn === null) return load(-FIRST_PAGE, null)
+    const start = Math.max(0, firstTurn - 1 - FIRST_PAGE / 2)
+    const page = await load(start, start + FIRST_PAGE)
+    return page.turns.some(turn => turn.position === firstTurn) ? page : load(-FIRST_PAGE, null)
   }
   const next = async (request: ChatRequest | 'first'): Promise<AgentChat> => {
     if (request === 'first' || chat === null || !chat.turns.length) return first()
@@ -88,7 +106,7 @@ export function openChatFeed(opts: {
       case 'later':
         return later ? merge(chat, await load(end, end + PAGE)) : chat
       case 'latest':
-        return later ? load(-PAGE, null) : chat
+        return later ? load(-FIRST_PAGE, null) : chat
       default:
         return assertNever(request)
     }
@@ -99,15 +117,17 @@ export function openChatFeed(opts: {
     queue = queue.then(async () => {
       // A refresh asked for while one is loading may cover newer records, so it still gets its turn.
       if (request === 'refresh') waiting.delete(request)
+      let state: ChatState
       try {
         chat = await next(request)
-        onChange({ kind: 'ready', chat, problem: null })
+        state = { kind: 'ready', chat, problem: null }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        onChange(chat ? { kind: 'ready', chat, problem: message } : { kind: 'failed', message })
-      } finally {
-        if (request !== 'refresh') waiting.delete(request)
+        state = chat ? { kind: 'ready', chat, problem: message } : { kind: 'failed', message }
       }
+      // Before the change is told: whoever hears of it may ask for the next piece at once.
+      if (request !== 'refresh') waiting.delete(request)
+      onChange(state)
     })
   }
   ask('first')

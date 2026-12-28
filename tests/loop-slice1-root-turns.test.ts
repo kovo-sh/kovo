@@ -17,13 +17,13 @@ import type {
   LoopStepPage,
   LoopStepRow,
 } from '../src/actions/run-timeline.ts'
+import { argumentsPreview } from '../tools/run-viewer/shared.ts'
 import {
   openChatFeed,
   unloadedTurns,
   type ChatState,
 } from '../tools/run-viewer/ui/run-timeline/chat-feed.ts'
 import {
-  argumentsPreview,
   atomStatus,
   chatBlocks,
   hasRunningRow,
@@ -623,35 +623,37 @@ test('the chat loads in unbroken pieces, says what is missing, and follows a gro
     return { ...unloadedTurns(state.chat), loaded: turns.length, problem: state.problem }
   }
   const newest = open(null)
-  assert.deepEqual(await shown(), { earlier: 30, later: 0, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 42, later: 0, loaded: 8, problem: null })
   newest.ask('earlier')
   newest.ask('earlier') // a second scroll event while the first piece loads
-  assert.deepEqual(await shown(), { earlier: 10, later: 0, loaded: 40, problem: null })
+  assert.deepEqual(await shown(), { earlier: 22, later: 0, loaded: 28, problem: null })
   count = 53
   newest.ask('refresh')
-  assert.deepEqual(await shown(), { earlier: 10, later: 0, loaded: 43, problem: null })
+  assert.deepEqual(await shown(), { earlier: 22, later: 0, loaded: 31, problem: null })
   assert.deepEqual(asked.at(-1), [48, null], 'only the end is read again')
   down = true
   newest.ask('earlier')
   assert.deepEqual(await shown(), {
-    ...{ earlier: 10, later: 0, loaded: 43 },
+    ...{ earlier: 22, later: 0, loaded: 31 },
     problem: 'The server answered 500.',
   })
   down = false
   newest.ask('earlier')
+  assert.deepEqual(await shown(), { earlier: 2, later: 0, loaded: 51, problem: null })
+  newest.ask('earlier')
   assert.deepEqual(await shown(), { earlier: 0, later: 0, loaded: 53, problem: null })
 
   const shared = open(12)
-  assert.deepEqual(await shown(), { earlier: 1, later: 32, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 7, later: 38, loaded: 8, problem: null })
   count = 54
   shared.ask('refresh')
-  assert.deepEqual(await shown(), { earlier: 1, later: 33, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 7, later: 39, loaded: 8, problem: null })
   shared.ask('later')
-  assert.deepEqual(await shown(), { earlier: 1, later: 13, loaded: 40, problem: null })
+  assert.deepEqual(await shown(), { earlier: 7, later: 19, loaded: 28, problem: null })
   shared.ask('latest')
-  assert.deepEqual(await shown(), { earlier: 34, later: 0, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 46, later: 0, loaded: 8, problem: null })
   open(999)
-  assert.deepEqual(await shown(), { earlier: 34, later: 0, loaded: 20, problem: null })
+  assert.deepEqual(await shown(), { earlier: 46, later: 0, loaded: 8, problem: null })
 })
 
 test('every new endpoint keeps the run-ID and tenant checks', async t => {

@@ -1,5 +1,5 @@
 /** What one step of "Write the results" shows below its times. */
-import type { TimelineStepPage } from '../../../../src/actions/run-timeline.ts'
+import type { TimelineStepPage } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { Facts, NOTE, type FactRow } from './detail-parts.tsx'

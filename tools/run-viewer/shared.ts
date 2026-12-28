@@ -111,6 +111,42 @@ export type FileContent =
   | { readonly kind: 'not_copied'; readonly reason: string }
   | { readonly kind: 'withheld'; readonly reason: string }
 
+/** A long text's first lines. `bytes`: how long the whole of it is; `href`: where that is served, as `WholeText`. */
+export interface FoldedText {
+  readonly preview: string
+  readonly bytes: number
+  readonly href: string
+}
+/** Short texts are sent whole. */
+export type LongText = string | FoldedText
+export interface WholeText {
+  readonly text: string
+}
+
+/** A size in words, such as `41 KB`. */
+export function sizeText(bytes: number): string {
+  if (bytes < 1_024) return `${bytes} ${bytes === 1 ? 'byte' : 'bytes'}`
+  const kb = bytes / 1_024
+  return kb < 1_023.5 ? `${Math.round(kb)} KB` : `${(kb / 1_024).toFixed(1)} MB`
+}
+
+/** A tool call's arguments for its card: the bare value of a lone argument, otherwise `name: value` pairs. */
+export function argumentsPreview(text: string): string {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return text // the model sent no valid JSON: show what it sent
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return text
+  const pairs = Object.entries(value).map(
+    ([name, item]) => [name, typeof item === 'string' ? item : JSON.stringify(item)] as const,
+  )
+  return pairs.length === 1
+    ? pairs[0]![1]
+    : pairs.map(([name, item]) => `${name}: ${item}`).join('\n')
+}
+
 export function resultText({ state, result }: RunRow): string {
   switch (state.kind) {
     case 'open':

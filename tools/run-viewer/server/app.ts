@@ -17,7 +17,9 @@ import { runTimelineResponse } from '../../../src/server/api/routes/run-timeline
 import { TEXT_WITHHELD } from '../../../src/server/observability/step-record.ts'
 import { redact, redactExactValues } from '../../../src/server/redact.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
-import type { RunPage, RunsList, TextState } from '../shared.ts'
+import type { AgentChat } from '../../../src/actions/run-timeline.ts'
+import { findLongText, foldChat, foldStep } from './long-text.ts'
+import { argumentsPreview, type RunPage, type RunsList, type TextState, type WholeText } from '../shared.ts'
 import { builtCommit } from './build-stamp.ts'
 import { databaseStamp } from './open-untouched.ts'
 import { COMMIT_HEADER, readRelease } from './release.ts'
@@ -160,20 +162,24 @@ function mapStrings(
 }
 
 /** The timeline reader trusts what Kovo recorded; the viewer takes the run's logins out of that as well. */
-async function cleanAnswer(response: Response, rule: TextRule): Promise<Response> {
-  if (!response.ok) return problem(response.status, await response.text())
-  const body: unknown = await response.json()
+function cleanBody(body: unknown, rule: TextRule): unknown {
   switch (rule.kind) {
     case 'cleaned_copy':
-      return Response.json(body)
+      return body
     case 'in_place':
-      return Response.json(mapStrings(body, text => redactExactValues(text, rule.secrets)))
+      return mapStrings(body, text => redactExactValues(text, rule.secrets))
     case 'withheld':
       // Names and times stay; a row's saved texts are an error's message, and why a post-loop step or review ended so.
-      return Response.json(
-        mapStrings(body, (text, key) => (ROW_TEXT_KEYS.has(key) ? TEXT_WITHHELD : text)),
-      )
+      return mapStrings(body, (text, key) => (ROW_TEXT_KEYS.has(key) ? TEXT_WITHHELD : text))
   }
+}
+
+/** The one long text `digest` names, whole, from a clean answer that holds it. */
+function wholeText(clean: unknown, digest: string): Response {
+  const text = findLongText(clean, digest)
+  return text === null
+    ? problem(404, 'This text is no longer in the run’s records.')
+    : Response.json({ text } satisfies WholeText)
 }
 
 interface BuiltFile {
@@ -419,16 +425,30 @@ export class RunViewer {
     if (first !== undefined && run.text.kind === 'withheld')
       return problem(403, `Text withheld: ${run.text.reason}.`)
     const store = () => run.asStore()
+    const isChat = first === 'agents' && agentId !== undefined
     const answer =
       first === undefined
         ? runTimelineResponse(store, { kind: 'timeline', runId })
-        : first === 'agents' && agentId !== undefined
+        : isChat
           ? runTimelineResponse(store, {
               ...{ kind: 'agent', runId, agentId },
               ...{ start: query.get('start'), end: query.get('end') },
             })
           : runTimelineResponse(store, { kind: 'step', runId, stepId: first })
-    return cleanAnswer(answer, run.text)
+    if (!answer.ok) return problem(answer.status, await answer.text())
+    // Long texts are cut from here on, so every login must be out of them by now.
+    const clean = cleanBody(await answer.json(), run.text)
+    if (first === undefined) return Response.json(clean)
+    const digest = query.get('text')
+    if (digest !== null) return wholeText(clean, digest)
+    if (!isChat)
+      return Response.json(foldStep(clean as object, text => `${path}?${new URLSearchParams({ text })}`))
+    /** The one turn that holds the text; a chat's other texts come with any range, so with an empty one too. */
+    const hrefOf = (text: string, turn: number | null) => {
+      const [start, end] = turn === null ? ['0', '0'] : [String(turn - 1), String(turn)]
+      return `${path}?${new URLSearchParams({ start, end, text })}`
+    }
+    return Response.json(foldChat(clean as AgentChat, hrefOf, argumentsPreview))
   }
 
   private runPage({ row, dataDir }: FoundRun, runId: string): RunPage {

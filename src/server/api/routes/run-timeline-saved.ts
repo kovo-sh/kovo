@@ -72,44 +72,61 @@ export function secretsReader(
   }
 }
 
-/** Reads model turns of the durable transcript, redacted again with the run's current keyring; one request reads each once. */
-export function savedTurnReader(
+export type ReadTurn = (ref: TranscriptRef) => SavedTranscript<SavedTurn>
+
+const refKey = ({ file, branch, index }: TranscriptRef): string =>
+  JSON.stringify([file, branch, index])
+
+/**
+ * Runs `build` with the model turns it asks for, redacted again with the run's current keyring. It runs twice: first only to
+ * learn which turns those are, so that each transcript file is then read once however many of its turns are wanted.
+ */
+export function withSavedTurns<T>(
   directory: string,
   secretsOf: SecretsOf,
-): (ref: TranscriptRef) => SavedTranscript<SavedTurn> {
+  build: (readTurn: ReadTurn) => T,
+): T {
+  const wanted = new Map<string, TranscriptRef>()
+  const unread = build(ref => {
+    wanted.set(refKey(ref), ref)
+    return WITHHELD // a stand-in: this first answer is thrown away
+  })
+  if (!wanted.size) return unread // nothing was asked for, so nothing stands in
+  const secrets = secretsOf()
+  if (secrets === null) return build(() => WITHHELD)
   const read = new Map<string, SavedTranscript<SavedTurn>>()
-  return ref => {
-    const key = JSON.stringify([ref.file, ref.branch, ref.index])
-    const known = read.get(key)
-    if (known) return known
-    const secrets = secretsOf()
-    if (secrets === null) return WITHHELD
-    const saved = readSavedTurn(directory, ref, secrets)
-    read.set(key, saved)
-    return saved
+  for (const [file, refs] of Map.groupBy(wanted.values(), ({ file }) => file)) {
+    const turns = readSavedTurns(directory, file, refs, secrets)
+    for (const [at, ref] of refs.entries()) read.set(refKey(ref), turns[at]!)
   }
+  return build(ref => read.get(refKey(ref)) ?? WITHHELD)
 }
 
-function readSavedTurn(
+/** One answer per ref, in the same order. */
+function readSavedTurns(
   directory: string,
-  ref: TranscriptRef,
+  file: string,
+  refs: readonly TranscriptRef[],
   secrets: NamedSecret[],
-): SavedTranscript<SavedTurn> {
-  const sessionId = parseSessionId(ref.file)
-  if (sessionId === null) return unavailable('The record names no valid transcript.')
-  let session
+): SavedTranscript<SavedTurn>[] {
+  const sessionId = parseSessionId(file)
+  if (sessionId === null)
+    return refs.map(() => unavailable('The record names no valid transcript.'))
+  let sessions
   try {
-    const at = { branchId: ref.branch, branchTurn: ref.index }
-    session = createSessionQuery(directory).turn(sessionId, at)
+    const at = refs.map(({ branch, index }) => ({ branchId: branch, branchTurn: index }))
+    sessions = createSessionQuery(directory).turns(sessionId, at)
   } catch {
-    return unavailable('The saved transcript could not be read.')
+    return refs.map(() => unavailable('The saved transcript could not be read.'))
   }
-  const turn = session.kind === 'read' ? session.turns[0] : undefined
-  if (!turn)
-    return unavailable(
-      'This turn is not in the saved transcript. A running turn is saved when the next one starts.',
-    )
-  return available(redactedTurn(turn, secrets))
+  return sessions.map(session => {
+    const turn = session.kind === 'read' ? session.turns[0] : undefined
+    return turn
+      ? available(redactedTurn(turn, secrets))
+      : unavailable(
+          'This turn is not in the saved transcript. A running turn is saved when the next one starts.',
+        )
+  })
 }
 
 function redactedTurn(turn: SessionTurn, secrets: NamedSecret[]): SavedTurn {
