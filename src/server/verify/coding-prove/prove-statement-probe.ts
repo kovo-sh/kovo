@@ -228,7 +228,10 @@ function standingRead(engine: SqlEngine, ofEngine: readonly JournalRead[]): Stan
  * The reads of one bracket as the round's journal: every whole statement in journal order, then one `truncated` entry
  * per unread engine. The kernel credits a whole breakout before it reaches an unread entry, and rejects on one otherwise.
  */
-function journalOf(state: RoundState, reads: readonly JournalRead[]): StatementProbeRecord['journal'] {
+function journalOf(
+  state: RoundState,
+  reads: readonly JournalRead[],
+): StatementProbeRecord['journal'] {
   const standing = [...new Set(reads.map(r => r.engine))].map(engine =>
     standingRead(
       engine,
