@@ -348,7 +348,8 @@ export async function classifyLocated(
   const bracketRows = new Set(located.map(l => rowKey(l.target)))
   let softLinksBorn = 0
   for (const { key, row } of soft.value)
-    if (stood === null ? !upkeep.has(key) : stood.has(key)) joins.set(key, joinLink(joins.get(key), row))
+    if (stood === null ? !upkeep.has(key) : stood.has(key))
+      joins.set(key, joinLink(joins.get(key), row))
     else if (stood !== null && !joins.has(key) && !bracketRows.has(key)) softLinksBorn += 1
   const links = new Map([...joins].map(([k, j]) => [k, settledLink(j)] as const))
   // A frontier row is never also a bracket row (the kernel refuses one row read twice).

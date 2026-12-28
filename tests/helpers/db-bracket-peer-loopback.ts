@@ -146,7 +146,10 @@ export async function prove(
           ]
         : [403, { error: 'forbidden' }]
     if (req.actor === 'carol' && carolOwnWrites === 'refused') return [403, { error: 'forbidden' }]
-    const allowed = mine || guard === 'open' || (guard === 'peer_denied' && req.actor !== 'carol') ||
+    const allowed =
+      mine ||
+      guard === 'open' ||
+      (guard === 'peer_denied' && req.actor !== 'carol') ||
       beside?.grants?.(db, id, req.actor) === true
     if (!allowed) return [403, { error: 'forbidden' }]
     if (method === 'DELETE') db.prepare('DELETE FROM records WHERE id = ?').run(id)

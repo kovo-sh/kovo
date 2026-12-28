@@ -18,7 +18,12 @@ import type {
   DbOmittedTable,
   DbRowObservation,
 } from '../../host-db-snapshot-log.ts'
-import { joinFold, joinsThrough, mayName, undeclaredReferenceColumnsOf } from './db-catalog-facts.ts'
+import {
+  joinFold,
+  joinsThrough,
+  mayName,
+  undeclaredReferenceColumnsOf,
+} from './db-catalog-facts.ts'
 import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import { softLinkedRowsOf, type FrontierRow } from './lab-db-row-frontier.ts'
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
@@ -39,7 +44,11 @@ export interface ActorRows {
 const spelledOf = ({ value }: DbCellObservation): string =>
   value.kind === 'text' ? value.spelling : ''
 const isDecimal = (v: string): boolean => v !== '' && [...v].every(ch => ch >= '0' && ch <= '9')
-const isFlag = (v: string): boolean => ['0', '1', 'true', 'false', 't', 'f'].includes(v.toLowerCase())
+/** `v` is a flag as an engine renders one: `0` / `1`, or `true` / `false` whole or by first letter. */
+const isFlag = (v: string): boolean => {
+  const t = v.toLowerCase()
+  return t === '0' || t === '1' || 'true'.startsWith(t) || 'false'.startsWith(t)
+}
 
 /**
  * The values of `row` that must name nothing of the actor's for it to be upkeep of `judged`, or `null` when a cell already
@@ -97,7 +106,13 @@ async function rowsNaming(
       .map(c => ({ table: r.table, pk: spelledOf(c) }))
   })
   const omitted: DbOmittedTable[] = []
-  const spelling = await softLinkedRowsOf(plant, graph, [...actor.refs, ...aliases], signal, omitted)
+  const spelling = await softLinkedRowsOf(
+    plant,
+    graph,
+    [...actor.refs, ...aliases],
+    signal,
+    omitted,
+  )
   if (omitted.length > 0) return null
   return [...actor.identity, ...[...actor.inbound, ...spelling].map(f => f.row)]
 }
