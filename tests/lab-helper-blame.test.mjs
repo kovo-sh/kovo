@@ -60,39 +60,43 @@ function lab(t, emulate = {}, build = {}, egress = {}) {
     ...{ build: null, buildLog: '', probes: 0, downs: 0 },
   }
   const row = (Service, State) => JSON.stringify({ Service, State, Health: '', ExitCode: 0 })
-  const engine = withEgressFakes({
-    kovoProject: 'kovo',
-    compose: async args => {
-      if (args.includes('config')) return ok(JSON.stringify(model))
-      if (args.includes('build')) return args.at(-1) === state.build ? fail(state.buildLog) : ok()
-      if (args.includes('ps')) return ok(`${row('web', 'running')}\n${row('emulate', state.fake)}`)
-      if (args.includes('logs')) return ok(args.at(-1) === 'emulate' ? state.log : 'app log\n')
-      if (args.includes('down')) state.downs++
-      return ok()
+  const engine = withEgressFakes(
+    {
+      kovoProject: 'kovo',
+      compose: async args => {
+        if (args.includes('config')) return ok(JSON.stringify(model))
+        if (args.includes('build')) return args.at(-1) === state.build ? fail(state.buildLog) : ok()
+        if (args.includes('ps'))
+          return ok(`${row('web', 'running')}\n${row('emulate', state.fake)}`)
+        if (args.includes('logs')) return ok(args.at(-1) === 'emulate' ? state.log : 'app log\n')
+        if (args.includes('down')) state.downs++
+        return ok()
+      },
+      docker: async args => {
+        const cmd = args.join(' ')
+        if (cmd.startsWith('ps -q --filter') && cmd.endsWith('service=emulate'))
+          return ok(state.fake === 'exited' ? '' : 'emulate0beef\n')
+        if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
+        if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+        if (cmd.includes('.NetworkSettings.Networks')) {
+          const IPAddress = state.fake === 'running' ? FAKE_IP : ''
+          return ok(
+            cmd.endsWith('emulate0beef') ? JSON.stringify({ [network]: { IPAddress } }) : '{}',
+          )
+        }
+        if (args[0] === 'exec' && args[2] === 'node' && args[5]?.startsWith(`http://${FAKE_IP}:`)) {
+          state.probes++
+          if (state.stopsWhenAsked) state.fake = 'exited'
+          return state.fake === 'running' ? ok('{"status":401}') : fail('ECONNREFUSED')
+        }
+        if (args[0] === 'exec' && args[2] === 'node')
+          return state.app ? ok('200\n') : fail('ECONNREFUSED')
+        if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
+        return ok()
+      },
     },
-    docker: async args => {
-      const cmd = args.join(' ')
-      if (cmd.startsWith('ps -q --filter') && cmd.endsWith('service=emulate'))
-        return ok(state.fake === 'exited' ? '' : 'emulate0beef\n')
-      if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
-      if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
-      if (cmd.includes('.NetworkSettings.Networks')) {
-        const IPAddress = state.fake === 'running' ? FAKE_IP : ''
-        return ok(
-          cmd.endsWith('emulate0beef') ? JSON.stringify({ [network]: { IPAddress } }) : '{}',
-        )
-      }
-      if (args[0] === 'exec' && args[2] === 'node' && args[5]?.startsWith(`http://${FAKE_IP}:`)) {
-        state.probes++
-        if (state.stopsWhenAsked) state.fake = 'exited'
-        return state.fake === 'running' ? ok('{"status":401}') : fail('ECONNREFUSED')
-      }
-      if (args[0] === 'exec' && args[2] === 'node')
-        return state.app ? ok('200\n') : fail('ECONNREFUSED')
-      if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
-      return ok()
-    },
-  }, egress)
+    egress,
+  )
   let time = 0
   const clock = { now: () => time, sleep: async ms => void (time += ms) }
   const home = join(root, 'home')
