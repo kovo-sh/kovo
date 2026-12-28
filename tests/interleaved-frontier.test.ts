@@ -59,8 +59,7 @@ function surface(files: readonly string[] = []) {
       const out = ledger.recordProve({ attestedOwners: [], ...spelled(op), ...proof })
       assert.equal(out.kind, 'recorded')
     },
-    names: () =>
-      adapter.frontier().map(i => claimNameOf(claimOf(i)).replace(` @${ORIGIN}`, '')),
+    names: () => adapter.frontier().map(i => claimNameOf(claimOf(i)).replace(` @${ORIGIN}`, '')),
     line: (op: string) => {
       const found = frontierItemNamed(adapter.frontier(), op)
       assert.equal(found.kind, 'found', op)

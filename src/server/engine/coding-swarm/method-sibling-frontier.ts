@@ -137,7 +137,9 @@ const familyPathOf = ({ origin, operation }: OperationPlace): readonly string[] 
 /** The first of each lane, then the second of each: every lane keeps its own order and nothing is dropped. */
 export function takeTurns<T>(lanes: readonly (readonly T[])[]): T[] {
   const rounds = lanes.reduce((longest, lane) => Math.max(longest, lane.length), 0)
-  return Array.from({ length: rounds }, (_, i) => lanes.flatMap(lane => lane.slice(i, i + 1))).flat()
+  return Array.from({ length: rounds }, (_, i) =>
+    lanes.flatMap(lane => lane.slice(i, i + 1)),
+  ).flat()
 }
 
 /**
