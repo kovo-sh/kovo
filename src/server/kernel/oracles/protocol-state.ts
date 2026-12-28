@@ -58,7 +58,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from './protocol-state-reauth.ts'
-import { protocolStateDeleteHeld } from '../support/delete-held.ts'
+import { protocolStateDeleteHeld, TARGET_OBJECT } from '../support/delete-held.ts'
 import { protocolStateWriteHeld } from '../support/write-held.ts'
 import { canaryEffect, creditedWriteClaim } from '../support/protocol-state-prerequisite.ts'
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
@@ -731,7 +731,7 @@ export function evaluateStepUpFactorBypass(
   const sameSession = (x: StepUpArm) => H.fingerprint(x) === H.fingerprint(after)
   const held =
     input.effect === 'resource_deletion'
-      ? protocolStateDeleteHeld({ ...effect, sameSession, endedBefore })
+      ? protocolStateDeleteHeld({ ...effect, scope: TARGET_OBJECT, sameSession, endedBefore })
       : protocolStateWriteHeld(effect)
   if (!held) return fail('state_not_persisted', ev)
   return H.confirmVerdict(

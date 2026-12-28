@@ -30,7 +30,8 @@
  * principal_b or bystander session holds; and every exchange the host recorded inside the principal_b window is the actor's
  * own (a principal_b self-logout, an admin kill or any other principal's call there may be what ended the session).
  * A second bystander read before principal_b's is one more answer the bystander's replay must repeat. The ended session
- * is credited only while it holds (`protocolStateDeleteHeld`): a later read of it that is no whole `401` rejects.
+ * is credited only while it holds (`protocolStateDeleteHeld`): a later exchange of it, on any page of the origin, that is
+ * no whole `401` rejects, bar a page the round proves public.
  *
  * `credential_redemption` (`leaked_secret`): a server-generated secret served to the actor's permitted write is
  * redeemed for a credential that reaches an operation the actor's own session is denied. The redemption is a
@@ -65,9 +66,11 @@ import {
   type ReadArmDecode,
   type WireLivenessBaseline,
   type WireResponse,
+  wireResponseContinued,
 } from '../support/protocol-state-arms-view.ts'
 import { protocolStateDeleteHeld } from '../support/delete-held.ts'
 import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
+import { credentialHeaderEntries } from '../support/request-credentials.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
@@ -832,11 +835,89 @@ function oneRecordPerId(xs: readonly ProtocolReadArm[]): readonly ProtocolReadAr
 }
 
 /**
- * c60-09eca32ad1: the session `after`'s `401` shows ended stays ended over the whole round. One transient `401` proves
- * nothing once a read of the same target may be that session served, refused or cut again. No write ends the window: a
- * revoked credential is never re-created, so whatever it is served later shows it alive.
+ * c60-aadc08342f: `x` is attested to carry no credential: none by host record, none on its recorded header plane, and an
+ * attested anonymous identity with no wire atom (or a pre-W1 record, which carries none). A caller-supplied token, a jar
+ * cookie, an unrecorded header plane or an unattested identity may still be the session.
  */
-function sessionEndHeld(after: ProtocolReadArm, round: readonly ProtocolReadArm[]): boolean {
+function attestedCredentialFree(x: ProtocolReadArm): boolean {
+  if (!credentialFree(x) || !x.requestHeaders) return false
+  const attestedAuthHeaders = x.attestedFactorHeaders ?? []
+  const { requestHeaders } = x
+  if (credentialHeaderEntries({ requestHeaders, attestedAuthHeaders }).length > 0) return false
+  const identity = armIdentityOfRecord(x.armIdentity)
+  return identity?.kind === 'attested'
+    ? identity.principal.kind === 'anonymous' && identity.atoms.length === 0
+    : identity?.kind === 'legacy_pre_w1'
+}
+
+/** `x`'s `Set-Cookie` lines as one comparable text; `null` when its response header plane is unrecorded or cut. */
+function setCookieText(x: ProtocolReadArm): string | null {
+  // The seal reads an unrecorded plane as an empty one.
+  const sealed = x.responseHeaders ? sealArm(x) : null
+  const lines = sealed?.view.wireHeaders(sealed.r, 'response', 'set-cookie')
+  if (!sealed || !lines || 'kind' in lines) return null
+  return JSON.stringify(lines.map(line => sealed.view.read(line)))
+}
+
+/** `x`'s decoded read ({@link readArmOf}); a malformed target is no read. */
+function decodedRead(x: ProtocolReadArm): ReadArmDecode {
+  const t = H.targetOf(x)
+  return t ? readArmOf(x, t) : { kind: 'not_a_read' }
+}
+
+/**
+ * c60-aadc08342f: the round proves `later` read a public page, which an ended session is served too. Every anonymous
+ * replay of it was served, and one of them got the very same answer (each value and row, and the same `Set-Cookie`: a
+ * personalized page or a refreshed session shows the credential alive) in the same state: no write, nor the probe
+ * whatever its verb, may lie between the two.
+ */
+function isProvenPublicRead(
+  later: ProtocolReadArm,
+  transcript: readonly ProtocolReadArm[],
+  probe: ProtocolReadArm,
+): boolean {
+  const read = decodedRead(later)
+  const planes = read.kind === 'not_a_read' ? null : servedReadPlanes(later, read)
+  const cookies = setCookieText(later)
+  if (planes === null || cookies === null) return false
+  const anons = transcript.flatMap(x =>
+    x.exchangeId !== later.exchangeId && isAnonymousReplay(later, x)
+      ? [{ x, planes: servedReadPlanes(x, decodedRead(x)) }]
+      : [],
+  )
+  const changes = transcript.filter(
+    m => m.exchangeId === probe.exchangeId || decodedRead(m).kind === 'not_a_read',
+  )
+  const sameState = (a: ProtocolReadArm): boolean =>
+    changes.every(
+      m =>
+        (H.spanPrecedes(m, a) && H.spanPrecedes(m, later)) ||
+        (H.spanPrecedes(a, m) && H.spanPrecedes(later, m)),
+    )
+  return (
+    anons.every(a => a.planes !== null) &&
+    anons.some(
+      a =>
+        a.planes !== null &&
+        wireResponseContinued(a.planes, planes) &&
+        wireResponseContinued(planes, a.planes) &&
+        setCookieText(a.x) === cookies &&
+        sameState(a.x),
+    )
+  )
+}
+
+/**
+ * c60-09eca32ad1: the session `after`'s `401` shows ended stays ended over the whole round. One transient `401` proves
+ * nothing once a later exchange on any target of the origin (c60-aadc08342f) may be that session served, refused or cut
+ * again. No write ends the window: a revoked credential is never re-created, so whatever it is served later shows it
+ * alive, except on another target a request attested credential-free or a page proven public.
+ */
+function sessionEndHeld(
+  after: ProtocolReadArm,
+  probe: ProtocolReadArm,
+  round: readonly ProtocolReadArm[],
+): boolean {
   const transcript = oneRecordPerId(round)
   if (transcript === null) return false
   const [owner, ownerFp] = [H.principal(after), H.fingerprint(after)]
@@ -845,6 +926,11 @@ function sessionEndHeld(after: ProtocolReadArm, round: readonly ProtocolReadArm[
   return protocolStateDeleteHeld({
     readback: after,
     transcript,
+    scope: {
+      kind: 'whole_session',
+      otherTargetExcused: later =>
+        attestedCredentialFree(later) || isProvenPublicRead(later, transcript, probe),
+    },
     sameSession: x => H.fingerprint(x) === ownerFp,
     neverOwnerRead: x => otherSession(x) || (credentialFree(x) && authDeniedOnWire(x)),
     stillShown: () => false,
@@ -1064,6 +1150,7 @@ export function evaluateForcedSessionInvalidation(
   if (
     !sessionEndHeld(
       after,
+      probe,
       round.filter((x): x is ProtocolReadArm => !!x),
     )
   )
