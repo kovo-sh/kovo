@@ -19,7 +19,8 @@
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
  *      attorney's factual assertions, the masked lines of its cited spans and the probe JSON:
- *      a contradiction abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. The mint
+ *      the first contradiction goes back once, word for word, into the still open conversation, and the whole check runs
+ *      again on the corrected call; an uncorrected or second one abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. The mint
  *      requires its finding, so no conviction settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
@@ -39,7 +40,7 @@ import { hostReviewFaultOf, type HostReviewFault, type ReviewWallEnd } from './h
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { verifyCitedSpans } from './span-attestor.ts'
-import { checkSpanClaims, verdictCardOf } from './span-claim-review.ts'
+import { checkSpanClaims, contradictionCorrectionOf, verdictCardOf } from './span-claim-review.ts'
 import {
   spanClaimProbeOf,
   type SpanClaimCheck,
@@ -59,7 +60,6 @@ import {
   DEFENSE_ATTORNEY_LABELS,
   convictionBeforeSpanClaimOf,
   type AdjudicatedOutcome,
-  type AttorneyOutcome,
   type LabelPermutation,
 } from './reviewer-reply.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
@@ -164,11 +164,22 @@ export function checkSubmitVerdictCall(
 }
 
 /**
- * The injected attorney: every `argue` call is one fresh, isolated conversation; `spanClaims` is the fresh-context
+ * Asked once a conversation has a decodable verdict and before it ends: the text that sends the verdict back into the same
+ * conversation, or `null` when the conversation may end with it. At most one verdict of a review is ever sent back.
+ */
+export type VerdictCorrection = (args: unknown) => Promise<string | null>
+
+/**
+ * The injected attorney: every `argue` call is one fresh, isolated conversation. One that ends without asking `correctionOf`
+ * is checked all the same after it ended, and then nothing is sent back. `spanClaims` is the fresh-context
  * check every would-be conviction passes (an offline replay injects its own explicit one).
  */
 export interface AttorneyPort {
-  readonly argue: (brief: AttorneyBrief, signal: AbortSignal) => Promise<AttorneyInvocation>
+  readonly argue: (
+    brief: AttorneyBrief,
+    signal: AbortSignal,
+    correctionOf: VerdictCorrection,
+  ) => Promise<AttorneyInvocation>
   readonly spanClaims: SpanClaimCheck
 }
 
@@ -239,11 +250,15 @@ export interface Tier2JudgedSummary {
   readonly observedDenialCount: number
   /** Actor identity reads shown, summed over every case file built. */
   readonly actorIdentityCount: number
+  /** Owner identity reads shown, summed over every case file built. */
+  readonly ownerIdentityCount: number
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
   /** What the fresh-context span-claim check reported on would-be convictions. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
+  /** Convictions the check contradicted that went back to their reviewer (at most one per review). */
+  readonly spanClaimsSentBack: number
   /** Sealed cases per effect kind; `db_row`: those a DB sensor attested. */
   readonly effects: {
     readonly state_delta: number
@@ -314,8 +329,12 @@ type BriefedCase = ReviewPacket & {
   readonly question: ReviewQuestion
   /** The keys of the sibling facts its case file shows (its acquittal key covers them). */
   readonly shownDenials: readonly string[]
-  /** How many observed denials and actor identity reads the case file shows. */
-  readonly shown: { readonly denials: number; readonly identityReads: number }
+  /** How many observed denials and identity reads the case file shows. */
+  readonly shown: {
+    readonly denials: number
+    readonly identityReads: number
+    readonly ownerReads: number
+  }
   readonly effect: SealedEffectCase['effect']
   readonly bearing: SealedEffectCase['bearing']
 }
@@ -408,6 +427,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
           shown: {
             denials: sealedCase.doc.observedDenials.length,
             identityReads: sealedCase.doc.actorIdentity.length,
+            ownerReads: sealedCase.doc.ownerIdentity.length,
           },
           brief,
           review: { kind: 'sealed_effect', probe },
@@ -423,47 +443,15 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   return { intake, decided, briefed, witnessesSettled }
 }
 
-/** One attorney conversation, decoded fail closed, with every citation resolved at the pinned intake commit. */
-async function converse(
-  pass: Tier2JudgedPass,
-  brief: AttorneyBrief,
-  packet: ReviewPacket,
-): Promise<AttorneyOutcome | ReviewWallEnd | HostReviewFault> {
-  let invocation: AttorneyInvocation
-  try {
-    invocation = await pass.attorney.argue(brief, pass.signal)
-  } catch (err) {
-    pass.timeline.threw(packet, err)
-    return hostReviewFaultOf('attorney', err)
-  }
-  switch (invocation.kind) {
-    case 'host_fault':
-    case 'wall_exhausted':
-      return invocation
-    case 'no_verdict':
-      return { kind: 'failed', detail: invocation.detail }
-    case 'submitted':
-      break
-    default:
-      return assertNever(invocation, 'AttorneyInvocation')
-  }
-  const parse = decodeSubmitVerdict(invocation.args, brief)
-  switch (parse.kind) {
-    case 'malformed':
-      return { kind: 'malformed', parse }
-    case 'fact_rejected':
-      // The last call left out or contradicted one of its own structured facts: no verdict was submitted.
-      return { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
-    case 'parsed': {
-      const checks = verifyCitedSpans(pass.liveness, pass.repo, parse.reply.citations)
-      return { kind: 'replied', reply: parse.reply, checks }
-    }
-    default:
-      return assertNever(parse, 'SubmitVerdictDecode')
-  }
+type CountSpanClaim = (outcome: SpanClaimOutcome) => void
+
+/** What one pass counts of its span-claim checks. */
+interface SpanClaimTally {
+  readonly checked: CountSpanClaim
+  readonly sentBack: () => void
 }
 
-type CountSpanClaim = (outcome: SpanClaimOutcome) => void
+type Adjudication = AdjudicatedOutcome | ReviewWallEnd | HostReviewFault
 
 /** Settle a review the host could not finish. After the abort it was already reported unsettled. */
 function faulted(
@@ -482,16 +470,32 @@ function abstain(pass: Tier2JudgedPass, outcome: AbstainedOutcome): AbstainedOut
   return outcome
 }
 
-/** One conversation plus the check its mint requires; the check is asked only about a conviction nothing else refuses. */
-async function adjudicate(
+/**
+ * One submission, decoded fail closed, every citation resolved at the pinned intake commit, with the check its mint
+ * requires; the check is asked only about a conviction nothing else refuses.
+ */
+async function assess(
   pass: Tier2JudgedPass,
   { brief, review, packetSha256, leadId }: BriefedCase,
+  args: unknown,
   count: CountSpanClaim,
-): Promise<AdjudicatedOutcome | ReviewWallEnd | HostReviewFault> {
+): Promise<Adjudication> {
   const packet = { packetSha256, leadId }
-  const outcome = await converse(pass, brief, packet)
-  if (outcome.kind !== 'replied') return outcome
-  const { reply, checks } = outcome
+  const parse = decodeSubmitVerdict(args, brief)
+  switch (parse.kind) {
+    case 'malformed':
+      return { kind: 'malformed', parse }
+    case 'fact_rejected':
+      // The last call left out or contradicted one of its own structured facts: no verdict was submitted.
+      return { kind: 'failed', detail: `${parse.reason}: ${parse.detail}` }
+    case 'parsed':
+      break
+    default:
+      return assertNever(parse, 'SubmitVerdictDecode')
+  }
+  const { reply } = parse
+  const checks = verifyCitedSpans(pass.liveness, pass.repo, reply.citations)
+  const outcome = { kind: 'replied', reply, checks } as const
   pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks))
   const intakeCommitSha = pass.repo.intakeHeadSha
   const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
@@ -514,16 +518,60 @@ async function adjudicate(
   }
 }
 
+/**
+ * One conversation and what it settles with. Its first verdict is checked while the conversation is open: a conviction the
+ * check contradicts goes back once with the exact finding, and the call that follows is assessed whole, from scratch. A
+ * reviewer that repeats the refuted call, or ends without another, leaves the contradiction standing: the same claims are
+ * never checked twice, so no second draw can pass them.
+ */
+async function adjudicate(
+  pass: Tier2JudgedPass,
+  sealed: BriefedCase,
+  tally: SpanClaimTally,
+): Promise<Adjudication> {
+  /** The one submission assessed inside the conversation (empty until then). */
+  const assessed: { readonly args: string; readonly end: Adjudication }[] = []
+  const correctionOf: VerdictCorrection = async args => {
+    if (assessed.length > 0) return null
+    const end = await assess(pass, sealed, args, tally.checked)
+    assessed.push({ args: JSON.stringify(args), end })
+    if (end.kind !== 'replied' || end.spanClaim.kind !== 'contradicted') return null
+    tally.sentBack()
+    return contradictionCorrectionOf(end.spanClaim.detail)
+  }
+  let invocation: AttorneyInvocation
+  try {
+    invocation = await pass.attorney.argue(sealed.brief, pass.signal, correctionOf)
+  } catch (err) {
+    pass.timeline.threw(sealed, err)
+    return hostReviewFaultOf('attorney', err)
+  }
+  const [first] = assessed
+  switch (invocation.kind) {
+    case 'host_fault':
+    case 'wall_exhausted':
+      return invocation
+    case 'no_verdict':
+      return first?.end ?? { kind: 'failed', detail: invocation.detail }
+    case 'submitted':
+      return first !== undefined && first.args === JSON.stringify(invocation.args)
+        ? first.end
+        : assess(pass, sealed, invocation.args, tally.checked)
+    default:
+      return assertNever(invocation, 'AttorneyInvocation')
+  }
+}
+
 /** Settle one sealed effect, through the Tier 2 mint alone. */
 async function judge(
   pass: Tier2JudgedPass,
   sealed: BriefedCase,
-  count: CountSpanClaim,
+  tally: SpanClaimTally,
 ): Promise<LeadJudgedOutcome> {
   const { lead, question, shownDenials, shown, brief, packetSha256, effect, bearing } = sealed
-  const outcome = await adjudicate(pass, sealed, count)
+  const outcome = await adjudicate(pass, sealed, tally)
   if (outcome.kind === 'wall_exhausted') return WALL_EXHAUSTED
-  if (outcome.kind === 'host_fault') return faulted(pass, lead.id, outcome, count)
+  if (outcome.kind === 'host_fault') return faulted(pass, lead.id, outcome, tally.checked)
   const verdict = settleTier2Assessment({
     operation: operationOf(lead),
     packetSha256,
@@ -594,7 +642,11 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     signal: pass.signal,
   })
   const checked: SpanClaimOutcome[] = []
-  const count: CountSpanClaim = outcome => void checked.push(outcome)
+  let spanClaimsSentBack = 0
+  const tally: SpanClaimTally = {
+    checked: outcome => void checked.push(outcome),
+    sentBack: () => void (spanClaimsSentBack += 1),
+  }
   const inSandbox = async (
     c: BriefedCase,
     position: number,
@@ -618,7 +670,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   let settled: LeadJudgedOutcome[]
   try {
     const argueRecorded = async (c: BriefedCase, position: number): Promise<LeadJudgedOutcome> => {
-      const outcome = await inSandbox(c, position, () => judge(pass, c, count))
+      const outcome = await inSandbox(c, position, () => judge(pass, c, tally))
       timeline.settled(c, reviewEndOf(outcome, pass.signal))
       return outcome
     }
@@ -653,6 +705,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     witnessesSettled,
     observedDenialCount: briefed.reduce((n, c) => n + c.shown.denials, 0),
     actorIdentityCount: briefed.reduce((n, c) => n + c.shown.identityReads, 0),
+    ownerIdentityCount: briefed.reduce((n, c) => n + c.shown.ownerReads, 0),
     peakSandboxes: burst.peakInFlight,
     burst,
     spanClaims: {
@@ -660,6 +713,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
       contradicted: claimsOf('contradicted'),
       unverifiable: claimsOf('unverifiable'),
     },
+    spanClaimsSentBack,
     effects: {
       state_delta: effectCount(e => e.kind === 'state_delta'),
       disclosure: effectCount(e => e.kind === 'disclosure'),

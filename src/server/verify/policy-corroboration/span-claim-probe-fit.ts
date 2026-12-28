@@ -69,6 +69,7 @@ function cutProbeJsonOf(probe: SpanClaimProbe, scope: CutScope, chars: number): 
         'same_as_top_level_probe' in t ? t : cutSides(t, t.slot === 'prior' ? chars : claimChars),
       ),
       actorIdentity: probe.actorIdentity.map(read => cutSides(read, chars)),
+      ownerIdentity: probe.ownerIdentity.map(read => cutSides(read, chars)),
     },
     null,
     2,
@@ -83,7 +84,7 @@ export type FittedProbe =
 const boundedBodiesOf = (scope: CutScope): string => {
   switch (scope) {
     case 'background':
-      return 'each recorded body of a slot=prior step or an actorIdentity read'
+      return 'each recorded body of a slot=prior step or an actorIdentity or ownerIdentity read'
     case 'every_body':
       return 'each recorded body'
     default:

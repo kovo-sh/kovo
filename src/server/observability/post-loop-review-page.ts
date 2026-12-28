@@ -63,7 +63,9 @@ export interface PostLoopReviewPage {
   readonly factCheck: FactCheckExchange | NotRecorded | null
 }
 
-function factCheckOf(own: readonly ReviewBody[], row: LeadReviewRow) {
+/** The check of the last verdict that reached one; an earlier one's finding is what `sentBack` says of its verdict. */
+function factCheckOf(records: readonly ReviewBody[], row: LeadReviewRow) {
+  const own = records.slice(records.findLastIndex(({ kind }) => kind === 'fact_check_opened'))
   const opened = lastOf(own, 'fact_check_opened')
   if (!opened) return row.factCheck === null ? null : NOT_RECORDED
   const ended = lastOf(own, 'fact_check_ended')

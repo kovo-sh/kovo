@@ -11,7 +11,18 @@ import {
   type SpanVerification,
 } from './span-attestor.ts'
 import type { SpanClaimCheck, SpanClaimOutcome, SpanClaimReview } from './span-claim-check.ts'
+import { SUBMIT_VERDICT_TOOL_NAME } from './submit-verdict.ts'
 import { SOURCE_FACT_KEYS, type FactScope } from './verdict-facts-shared.ts'
+
+/** The one answer to a conviction the check contradicted: its exact finding, and no hint of a label. */
+export const contradictionCorrectionOf = (detail: string): string => `\
+${SUBMIT_VERDICT_TOOL_NAME} rejected (span_claim_mismatch): a separate check of your claims against the lines you cited and
+the recorded exchanges found this contradiction (claim -> evidence):
+  ${detail}
+Read that evidence again and decide anew. State only what the cited lines and the recorded exchanges show, correct every
+wrong claim, fact and citation, and choose the label the corrected evidence supports: when the contradicted claim is what
+the violation rests on, that is another label, not the same violation reworded. Then call ${SUBMIT_VERDICT_TOOL_NAME} again. This is the
+only correction: the whole check runs again on it, and another contradiction ends this review without a verdict.`
 
 /** A decoded verdict with the check of each cited span (`checks`: one per citation, in order). */
 export const verdictCardOf = (

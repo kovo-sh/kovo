@@ -1,6 +1,7 @@
 /**
  * What the rest of the run recorded beside one probe, and which of it a case file shows: refusals on sibling routes, and
- * the reads the application answered for the probe's own actor (`actor-identity-reads.ts`). Host side only: a selected fact
+ * the reads the application answered for the probe's own actor and for a persona the probed record's own references name
+ * (`actor-identity-reads.ts`). Host side only: a selected fact
  * still names its persona and its universe, and `case-file.ts` blinds every one before a reader sees it.
  *
  * A denial is shown under exactly one structural class (`DenialScope`), never a conclusion:
@@ -24,7 +25,11 @@ import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf } from '../replay/kis-capsule-arms.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
-import { actorIdentityReadsOf } from './actor-identity-reads.ts'
+import {
+  actorIdentityReadsOf,
+  ownerIdentityFactsOf,
+  type OwnerIdentityFact,
+} from './actor-identity-reads.ts'
 import type { ReviewerPersona } from './blindness.ts'
 import {
   denialOutcomeOf,
@@ -97,7 +102,7 @@ export interface UnpairedDenialFact {
 /** One recorded refusal, with or without another persona's answer beside it. */
 export type SiblingDenialFact = RouteDenialFact | RedirectDenialFact | UnpairedDenialFact
 
-/** A whole served read that names no object, of any persona (`actorIdentityReadsOf` picks the actor's own). */
+/** A whole served read that names no object, of any persona (`actor-identity-reads.ts` picks which are shown). */
 export interface IdentityReadFact {
   readonly kind: 'identity_read'
   readonly read: KisFact
@@ -138,6 +143,8 @@ export interface SelectedDenial {
 export interface ShownSiblings {
   readonly denials: readonly SelectedDenial[]
   readonly identityReads: readonly KisFact[]
+  /** What the application answered the other personas the probed record's references name about themselves. */
+  readonly ownerIdentity: readonly OwnerIdentityFact[]
   /** Whose record a write probe changed, as recorded before it; `null`: a read, or nothing certain was recorded. */
   readonly preWrite: PreWriteRecord | null
 }
@@ -336,13 +343,16 @@ function selectDenials(
 export function shownSiblingsOf(context: SiblingContext): ShownSiblings {
   const { lead, snapshot, observedDenials } = context
   const probe = personaProbeOf(snapshot)
-  if (probe === null) return { denials: [], identityReads: [], preWrite: null }
+  if (probe === null) return { denials: [], identityReads: [], ownerIdentity: [], preWrite: null }
   const reads = observedDenials.flatMap(d => (d.kind === 'identity_read' ? [d.read] : []))
   const principalIds = recordedPrincipalIdsOf(snapshot, reads)
-  const before = preWriteRecordOf(snapshot, probe, probedObjectOfLead(lead, probe), principalIds)
+  const everyId = new Set([...principalIds.values()].flatMap(ids => [...ids]))
+  const before = preWriteRecordOf(snapshot, probe, probedObjectOfLead(lead, probe), everyId)
+  const references = before?.references ?? []
   return {
     denials: selectDenials(context, probe, before),
     identityReads: actorIdentityReadsOf(snapshot, probe, reads),
+    ownerIdentity: ownerIdentityFactsOf(snapshot, probe, references, principalIds, reads),
     preWrite: decodedRequestOf(probe).isReadOperation ? null : before,
   }
 }
@@ -361,6 +371,13 @@ function identityKeyOf(read: KisFact): string {
  * (host only, never projected).
  */
 export function shownDenialKeysOf(context: SiblingContext): readonly string[] {
-  const { denials, identityReads } = shownSiblingsOf(context)
-  return [...denials.map(({ key }) => key), ...identityReads.map(identityKeyOf)]
+  const { denials, identityReads, ownerIdentity } = shownSiblingsOf(context)
+  return [
+    ...denials.map(({ key }) => key),
+    ...identityReads.map(identityKeyOf),
+    ...ownerIdentity.flatMap(({ references, reads }) => {
+      const named = references.map(({ name, value }) => `${name}=${value}`).join(' ')
+      return reads.map(read => `${identityKeyOf(read)} of ${named}`)
+    }),
+  ]
 }

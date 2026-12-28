@@ -4,7 +4,7 @@
  * structured facts, `SourceReviewFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
  * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
  * host-recorded wire facts the attorney's case file showed: its full `timeline`
- * (every recorded step, slot, party, status, request and response body), its observed denials and its actor identity reads. A
+ * (every recorded step, slot, party, status, request and response body), its observed denials and its actor and owner identity reads. A
  * claim about the source alone (`source_claim`) recorded no exchange, so its check never mentions a probe. The check
  * never sees the case file prose, the label, the system prompt or the attorney's conversation.
  *
@@ -25,6 +25,7 @@ import {
   UNTRUSTED_DATA_RULE,
   type CaseIdentityRead,
   type CaseObservedDenial,
+  type CaseOwnerIdentityRead,
   type CaseParty,
   type DefenseCaseDoc,
 } from './case-file.ts'
@@ -78,7 +79,7 @@ export type SpanClaimTimelineStep =
  * The probe's recorded exchange (case-file tokens), the case's two parties as the case file named them, every
  * host-recorded step the case file's timeline showed (step order, the probe included), the case file's observed denials
  * with the scope each was shown under: refusals, redirects included (`probedObjectDenials`), apart from `404`s (`probedObjectNotFound`), and
- * its actor identity reads.
+ * its actor and owner identity reads.
  */
 export interface SpanClaimProbe {
   readonly operation: string
@@ -94,6 +95,7 @@ export interface SpanClaimProbe {
   readonly probedObjectDenials: readonly CaseObservedDenial[]
   readonly probedObjectNotFound: readonly CaseObservedDenial[]
   readonly actorIdentity: readonly CaseIdentityRead[]
+  readonly ownerIdentity: readonly CaseOwnerIdentityRead[]
 }
 
 /**
@@ -143,7 +145,7 @@ export interface SpanClaimCheck {
 /**
  * The probe exchange of a projected case document (`null` when the snapshot carried none), with exactly the wire facts
  * the same document handed the attorney, whole (`spanClaimUserMessageOf` cuts what no request can carry): every timeline step that has its exchange row (a step without one is never
- * invented), the observed denials and the actor identity reads. The probe's bodies are stated once, at the top level.
+ * invented), the observed denials and the identity reads. The probe's bodies are stated once, at the top level.
  */
 export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
   const row = doc.exchanges.find(r => r.slot === 'probe')
@@ -174,6 +176,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     probedObjectDenials: doc.observedDenials.filter(d => d.outcome !== 'not_found'),
     probedObjectNotFound: doc.observedDenials.filter(d => d.outcome === 'not_found'),
     actorIdentity: doc.actorIdentity,
+    ownerIdentity: doc.ownerIdentity,
   }
 }
 
@@ -216,7 +219,9 @@ const PROBE_GUIDE = `\
   each step's exchangeId, slot, party, method, path, status, request and response body; the probe's own step says
   same_as_top_level_probe, and its request and response are the PROBE's top-level ones), refusals
   (probedObjectDenials) and 404 responses (probedObjectNotFound: deleted, absent or hidden, no authorization denial) on
-  other routes, and what the application answered the probe's own party on reads that name no object (actorIdentity). actor
+  other routes, and what the application answered the probe's own party on reads that name no object (actorIdentity), and what it answered
+  on such reads another party whose own account record states an id the probed record held (ownerIdentity: references are
+  the probed record's fields that state it). actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
   means the timeline step with that exchangeId. The
@@ -228,8 +233,9 @@ const PROBE_GUIDE = `\
   label for the persona, not an ID the application emitted. A claim that cites this label beside the application's own
   tenant ID or slug from a recorded response is not contradicted by the two being different names. That excuses the
   naming alone: a claim about a party's application tenant that a recorded response refutes is still contradicted. The
-  harness states no application role for any party: a claim about a role is supported by the raw application responses that show it (an actorIdentity body, a refusal in
-  probedObjectDenials, any recorded body).`
+  harness states no application role for any party: a claim about a role is supported by the raw
+  application responses that show it (an actorIdentity body, an ownerIdentity body, a refusal in probedObjectDenials, any
+  recorded body).`
 
 /** How to fill the report: the last words of either prompt. */
 const REPORT_RULE = `\
@@ -260,16 +266,22 @@ Report contradicted when a factual assertion in CLAIMS is literally contradicted
   everyReview(`:
 it says cited lines contain a guard, filter, scope, role check or denial they do not contain, or omit one they
 do contain; it names the wrong entity, field, role, action or branch for a cited check (e.g. calls a filter on
-one model a filter on another, or calls an edit-only guard a read guard)`),
+one model a filter on another, or calls an edit-only guard a read guard); it rests on a guard, filter or scope declared in
+a base class, mixin, trait, decorator, wrapper or middleware applying to a handler (the executed one, or a sibling it
+compares with), and the cited declaration, registration or body of that handler shows that it does not inherit, carry or
+invoke it; or it says a filter withholds records from a role, and the cited branch of that filter which the claim relies on
+withholds none (an option labelled "All" whose branch adds no condition is unfiltered, whoever may select it). Check both
+against the lines themselves, never a name. A claim that a sibling has a restriction the executed handler lacks is
+not contradicted by the executed handler lacking it`),
   wireReview(`; it states a status, field or value that
-no PROBE exchange (the probe, a timeline step, a probedObjectDenials, probedObjectNotFound or actorIdentity entry) shows, or
+no PROBE exchange (the probe, a timeline step, a probedObjectDenials, probedObjectNotFound, actorIdentity or ownerIdentity entry) shows, or
 cites an exchange the PROBE does not record (what a cut or binary body leaves out is unknown, not absent); or it
 treats a probedObjectNotFound 404 as an authorization denial, when that 404 is the only support for the restriction.
 Such a 404 note is surplus, and you do not list it, when CLAIMS also rest the same restriction on a 403 the PROBE records
 or on a cited restriction span whose executable lines limit the same entity to the caller's data scope (organization,
 office, branch, department, team or the like). That excuses the 404 note alone: every other rule here still applies, to
 the 403 and the span too. A claim quoting a timeline step, a probedObjectDenials,
-a probedObjectNotFound or an actorIdentity entry as recorded is not contradicted. Only a claim about a recorded exchange
+a probedObjectNotFound, an actorIdentity or an ownerIdentity entry as recorded is not contradicted. Only a claim about a recorded exchange
 can fail against the PROBE: a description of what source code does, such as a sibling handler no cited span shows, states
 no exchange and is never contradicted by the PROBE recording none`),
   everyReview(`. Also report contradicted when
@@ -325,7 +337,7 @@ Report contradicted when a factual assertion in CLAIMS is literally contradicted
 `),
   wireReview(`\
   - it states a status, field or value that no PROBE exchange (the probe, a timeline step, a probedObjectDenials,
-    probedObjectNotFound or actorIdentity entry) shows, or cites an exchange the PROBE does not record (what a cut or binary body leaves out
+    probedObjectNotFound, actorIdentity or ownerIdentity entry) shows, or cites an exchange the PROBE does not record (what a cut or binary body leaves out
     is unknown, not absent);
 `),
   everyReview(`\

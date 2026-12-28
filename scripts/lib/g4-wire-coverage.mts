@@ -124,7 +124,8 @@ async function argued(
   brief: Parameters<AttorneyPort['argue']>[0],
 ): Promise<AttorneyInvocation> {
   try {
-    return await port.argue(brief, new AbortController().signal)
+    // It scores the verdict of a conversation nothing is sent back into.
+    return await port.argue(brief, new AbortController().signal, async () => null)
   } catch (err) {
     return hostReviewFaultOf('attorney', err)
   }

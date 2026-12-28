@@ -128,7 +128,7 @@ export function preWriteRecordOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   probed: RequestObject,
-  /** The primary ids the recorded personas' own self records state (`recordedPrincipalIdsOf`). */
+  /** Every primary id a recorded persona's own self records state (`recordedPrincipalIdsOf`). */
   principalIds: ReadonlySet<string>,
 ): PreWriteRecord | null {
   const object = pathObjectOf(probed)

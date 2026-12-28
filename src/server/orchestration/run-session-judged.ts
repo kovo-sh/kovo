@@ -221,6 +221,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.witnesses_settled', summary.witnessesSettled)
   trace.count('policy.review.observed_denials', summary.observedDenialCount)
   trace.count('policy.review.actor_identity_reads', summary.actorIdentityCount)
+  trace.count('policy.review.owner_identity_reads', summary.ownerIdentityCount)
   for (const reason of ['unwitnessed_source_only', 'already_acquitted'] as const)
     trace.count(
       `policy.review.excluded.${reason}`,
@@ -230,6 +231,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.span_claim.consistent', consistent)
   trace.count('policy.review.span_claim.contradicted', contradicted)
   trace.count('policy.review.span_claim.unverifiable', unverifiable)
+  trace.count('policy.review.span_claim.sent_back', summary.spanClaimsSentBack)
   trace.count('policy.tier2_live_verified.persisted', summary.judged)
   trace.count('policy.tier3_source_evidenced.persisted', summary.sourceEvidenced)
 }
@@ -675,7 +677,8 @@ export async function startTier2JudgedPass(
 
 /**
  * Production binder: the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`) with the one verdict handling: a
- * sticky-contradiction, one-span-resubmission `submit_verdict` conversation per case (`verdict-submissions.ts`).
+ * sticky-contradiction, one-span-resubmission `submit_verdict` conversation per case (`verdict-submissions.ts`), which a
+ * conviction the span-claim check contradicts re-enters once.
  */
 export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBinding {
   const reviewer = bindPinnedRepoReviewer({
@@ -685,7 +688,7 @@ export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBi
   })
   if (reviewer.kind === 'unavailable') return reviewer
   const { model, spendUsd, poolStats, close } = reviewer
-  const argue: AttorneyPort['argue'] = (brief, signal) => {
+  const argue: AttorneyPort['argue'] = (brief, signal, correctionOf) => {
     const submissions = createVerdictSubmissions(brief, {
       repo: input.repo,
       liveness: LEXICAL_SPAN_LIVENESS,
@@ -693,11 +696,18 @@ export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBi
     return reviewer.review<AttorneyInvocation>(
       brief,
       {
-        submit: (turnToolCalls, raw) => {
+        submit: async (turnToolCalls, raw) => {
           const checked = submissions.submit(turnToolCalls, raw)
-          return checked.kind === 'rejected'
-            ? { kind: 'rejected', toolResult: checked.toolResult }
-            : { kind: 'accepted', end: checked.invocation }
+          if (checked.kind === 'rejected')
+            return { kind: 'rejected', toolResult: checked.toolResult }
+          const { kind, invocation } = checked
+          const correction =
+            kind === 'accepted' && invocation.kind === 'submitted'
+              ? await correctionOf(invocation.args)
+              : null
+          return correction === null
+            ? { kind: 'accepted', end: invocation }
+            : { kind: 'rejected', toolResult: correction }
         },
         turnEnded: submissions.turnEnded,
         unfinished: submissions.unfinished,

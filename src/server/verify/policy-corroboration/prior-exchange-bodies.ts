@@ -1,5 +1,5 @@
 /**
- * How a `prior` row of the case file (a run-wide state change that may be the grant behind the access) and an actor
+ * How a `prior` row of the case file (a run-wide state change that may be the grant behind the access) and an
  * identity read show their recorded bodies. A run can seal hundreds of whole HTML pages beside one claim, so a body longer than the name of a file is put
  * on the pass's read-only `/kovo-shared` plane, whole, and the row names that file; a shorter one (most grant requests)
  * stays in the row. Nothing is cut either way.
@@ -48,18 +48,21 @@ interface RecordedBodies {
   readonly response: CaseBody
 }
 
-/** The files the `prior` rows and the actor identity reads of one case name, each once. */
+/** The files the `prior` rows and the identity reads of one case name, each once. */
 export function priorExchangeBodiesOf({
   exchanges,
   actorIdentity,
+  ownerIdentity,
 }: {
   readonly exchanges: readonly (RecordedBodies & { readonly slot: string })[]
   readonly actorIdentity: readonly RecordedBodies[]
+  readonly ownerIdentity: readonly RecordedBodies[]
 }): readonly PriorExchangeBody[] {
   const files = new Map<string, PriorExchangeBody>()
   for (const { request, response } of [
     ...exchanges.filter(({ slot }) => slot === 'prior'),
     ...actorIdentity,
+    ...ownerIdentity,
   ])
     for (const file of [spilledBodyOf(request), spilledBodyOf(response)])
       if (file !== null) files.set(file.name, file)
