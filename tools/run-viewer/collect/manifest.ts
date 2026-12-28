@@ -41,6 +41,8 @@ const manifestEntry = z.discriminatedUnion('status', [
     collectedAt: z.string(),
     /** Working files left behind because they are not text and so cannot be cleaned. */
     omittedFiles: z.array(z.string()),
+    /** The benchmark's report was collected too, with the copy or later. Absent: it was not, or an older Kovo collected it. */
+    hasReport: z.literal(true).optional(),
   }),
   z.object({
     status: z.literal('not_copied'),

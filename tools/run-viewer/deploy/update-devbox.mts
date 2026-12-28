@@ -32,7 +32,7 @@ import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
 import { readRelease } from '../server/release.ts'
 import { buildRelease, run, VIEWER } from './build-release.ts'
 import { checkRelease, type Viewer, whyNotLive } from './check-viewer.ts'
-import { refreshKnownVulnsAccess } from './known-vulns-access.ts'
+import { parseWorkers, refreshKnownVulnsAccess } from './known-vulns-access.ts'
 
 const DEFAULT_NOTIFY_URL = 'http://localhost:8787/api/rooms/session-visualizer-v2/chat'
 /** An hour: GitHub is often away for a few minutes, and nobody can do anything about it. */
@@ -132,12 +132,10 @@ if (notifyUrl !== null && !/^https?:$/.test(URL.parse(notifyUrl)?.protocol ?? ''
 if (!/^\d+(\.\d+)?$/.test(args['fetch-fail-debounce-sec']))
   usageError('--fetch-fail-debounce-sec must be a number, zero or more.')
 const fetchFailDebounceMs = Number(args['fetch-fail-debounce-sec']) * 1000
-const workers = (args.workers ?? '').split(',').filter(Boolean)
+const workers = parseWorkers(args.workers ?? '') ?? usageError('--workers must be host names.')
 const allowListFile = args['allowed-client-ips-file']
 if ((allowListFile === undefined) !== (workers.length === 0))
   usageError('--allowed-client-ips-file and --workers need each other.')
-if (!workers.every(worker => /^[\w@.][\w@.-]*$/.test(worker)))
-  usageError('--workers must be host names.')
 const app = resolve(args.app)
 const runs = resolve(args.roots)
 const live: Viewer = { address: args.live, host: args['live-host'] }

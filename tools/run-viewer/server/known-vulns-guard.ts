@@ -12,6 +12,16 @@ import { z } from 'zod'
 export const READER_TAGS: readonly string[] =
   'tag:employee tag:admin-laptop tag:dyad-dev-laptop tag:admin-phone'.split(' ')
 
+/** Machines that run scans, builds or bots. One of these tags keeps a machine out, whatever other tags it has. */
+export const DENIED_TAGS = [
+  'tag:kovo-worker',
+  'tag:devbox',
+  'tag:kovo-ci',
+  'tag:gha-dyad',
+  'tag:dyad-untrusted-bot',
+] as const
+const isDenied = (tag: string): boolean => DENIED_TAGS.some(denied => denied === tag)
+
 // --- Where the keys lie ----------------------------------------------------------------------------------------------
 
 const isWithin = (inner: string, outer: string): boolean => {
@@ -141,16 +151,19 @@ const tailscaleStatus = z.object({
 export const refuseUnlisted = (callers: AllowedCallers, caller: Caller): Response | null =>
   isListedCaller(callers, caller)
     ? null
-    : Response.json({ error: 'This machine may not open this page.' }, { status: 403 })
+    : Response.json({ error: "This page opens only on people's own devices." }, { status: 403 })
 
-/** The addresses of the peers with one of these tags, from `tailscale status --json`. This machine is not its own peer. */
+/**
+ * The addresses of the peers with one of these tags and none of {@link DENIED_TAGS}, from `tailscale status --json`. This
+ * machine is not its own peer.
+ */
 export function extractAllowedIpsFromTailscaleStatus(
   statusJson: string,
   allowedTags: readonly string[],
 ): string[] {
   const { Peer } = tailscaleStatus.parse(JSON.parse(statusJson))
   const ips = Object.values(Peer ?? {})
-    .filter(({ Tags }) => Tags?.some(tag => allowedTags.includes(tag)))
+    .filter(({ Tags }) => Tags?.some(tag => allowedTags.includes(tag)) && !Tags.some(isDenied))
     .flatMap(({ TailscaleIPs }) => TailscaleIPs ?? [])
     .map(canonicalIp)
   return [...new Set(ips.filter(ip => ip !== null))].sort()

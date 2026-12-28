@@ -48,8 +48,9 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
     solutionMatch: 'unique_route',
     parameter: 'loan_ref',
   }
+  const codes = { vulnClass: 'cross_tenant_write', expectedCheck: 'made_up_check' }
   const cases = [
-    { ...LOAN, ...solution },
+    { ...LOAN, ...solution, ...codes },
     flaw('user', 'GET', '/api/users/{id}', { parameter: 'user_ref' }),
   ]
   const keysDir = keysDirWith(t, answerKey(cases, { keyDate: '2026-12-24', keyCommit: 'key-2' }))
@@ -76,14 +77,20 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
       asked.push(path.split('/known-vulnerabilities')[1]!)
   })
   const checkLayout = async (name: string) => {
-    for (const colorScheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme })
-      await settleUi(page)
-      await assertLayoutGates(page, { label: `${name} ${colorScheme}` })
-      if (!SHOTS_DIR) continue
-      mkdirSync(SHOTS_DIR, { recursive: true })
-      await page.screenshot({ path: join(SHOTS_DIR, `${name}-${colorScheme}.png`) })
-    }
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 720],
+    ] as const)
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height })
+        await page.emulateMedia({ colorScheme })
+        await settleUi(page)
+        const label = `${name}-${width}-${colorScheme}`
+        await assertLayoutGates(page, { label })
+        if (!SHOTS_DIR) continue
+        mkdirSync(SHOTS_DIR, { recursive: true })
+        await page.screenshot({ path: join(SHOTS_DIR, `${label}.png`) })
+      }
   }
 
   await page.goto(`${base}/runs/${run.runId}`)
@@ -102,23 +109,55 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
   await tab.click()
   await page.getByText('Known vulnerabilities (2) · 1 found · 1 missed').waitFor()
   await page.getByText('Answer key from 2026-12-24, newer than this run').waitFor()
-  await page.getByRole('button', { name: /Flaw loan/ }).click()
+  const row = page.getByRole('button', { name: /Flaw loan/ })
+  await row.getByText('1 request · 1 proof · rejected 1 time', { exact: true }).waitFor()
+  await row.click()
   await page.getByText('GET /api/loans/:id/notes: 1').waitFor()
   await page.getByText('Skipped', { exact: false }).first().waitFor()
   await page.getByText('loan_ref', { exact: true }).waitFor()
   assert.equal(new URL(page.url()).search, '?view=known&flaw=loan')
+  await page.getByRole('heading', { name: '1 request from 1 user, 1 successful' }).waitFor()
+  for (const name of ['Leads: 1', 'Review'])
+    await page.getByRole('heading', { name, exact: true }).waitFor()
+  const labelled = page.getByText("Changes another customer's data")
+  assert.equal(await labelled.locator('small').innerText(), 'cross_tenant_write')
+  await page.getByText('made_up_check', { exact: true }).waitFor()
   await checkLayout('known-vulns')
   assert.deepEqual(asked, [''])
 
-  await page.getByText('Requests: 1', { exact: true }).last().click()
-  await page.getByRole('button', { name: 'Show request' }).first().click()
-  await page.getByText('{"owner":"b"}').waitFor()
+  const group = page.locator('summary', { hasText: '1 request' })
+  await group.click()
+  const show = page.getByRole('button', { name: 'Show request' })
+  // The arrows of a flaw and of a group look the same, and the buttons end at one line.
+  const arrows = [row.locator('svg'), group.locator('svg')]
+  const sizes = await Promise.all(arrows.map(arrow => arrow.evaluate(svg => svg.clientWidth)))
+  assert.equal(sizes[0], sizes[1])
+  const rights = (await show.all()).map(async button => {
+    const box = await button.boundingBox()
+    return Math.round(box!.x + box!.width)
+  })
+  assert.equal(rights.length, 2)
+  assert.equal(new Set(await Promise.all(rights)).size, 1)
+  assert.equal(await page.locator('[aria-current=true]').count(), 0)
+  await show.first().click()
+  const panel = page.getByRole('region', { name: 'Request and response' })
+  await panel.getByText('"owner": "b"').waitFor()
+  assert.equal(await panel.count(), 1)
+  const body = panel.locator('pre').last()
+  assert.equal(await body.innerText(), '{\n  "owner": "b"\n}')
+  // Both lines about this request are marked, and nothing else.
+  assert.deepEqual(await page.locator('[aria-current=true]').allInnerTexts(), [
+    ...['Show request', 'Show request'],
+  ])
   assert.equal(await page.getByText(LOGIN).count(), 0)
   await checkLayout('known-vulns-request')
   assert.deepEqual(asked, ['', '/loan/requests/x1'])
 
   await page.getByRole('button', { name: 'Show the answer' }).click()
   await page.getByText('Linked by route, not by ID').waitFor()
+  assert.deepEqual(await page.locator('button[aria-current=true]').allInnerTexts(), [
+    'Show the answer',
+  ])
   await page.getByText('Check the owner.').waitFor()
   assert.deepEqual(asked, ['', '/loan/requests/x1', '/loan/answer'])
 

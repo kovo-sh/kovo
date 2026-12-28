@@ -42,6 +42,8 @@ interface Sent {
   readonly method?: string
   readonly path: string
   readonly persona?: string | null
+  /** Of the login on the wire: `anon` for none at all. Left out: not recorded. */
+  readonly fingerprint?: string
   readonly status?: number
   /** Left out: the run session's. */
   readonly worker?: string
@@ -111,6 +113,7 @@ export function makeRun(t: TestContext, app = 'app-a') {
           ...{ req_headers: '{"content-type":"application/json"}', resp_headers: '{}' },
           ...{ body_preview: '', body_sha256: 'x', duration_ms: 7, created_at: (clock += 1000) },
           worker_id: own.worker === undefined ? session : `${session}::w:${own.worker}`,
+          credential_fingerprint: own.fingerprint ?? null,
           req_body_artifact_id: own.body === undefined ? null : blob(own.body),
           body_artifact_id: own.answer === undefined ? null : blob(own.answer),
         })

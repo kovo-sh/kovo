@@ -7,7 +7,7 @@
  * `noRequestSent`, for a run whose saved requests are as many as the ones it let out. No sentence says why a flaw was missed.
  */
 import type { LeadRejectClass } from '../../../src/actions/run-timeline.ts'
-import type { ReviewResultKind, ReasonText } from '../shared.ts'
+import type { CodeLabel, ReviewResultKind, ReasonText } from '../shared.ts'
 import { rejectSentence } from './run-timeline/attempt-reasons.ts'
 import { skipSentence } from './run-timeline/skip-reasons.ts'
 
@@ -49,10 +49,24 @@ export const KNOWN_VULNS_WORDING_CATALOG = {
     'Matching is not available for this single-address API without a recorded operation name.',
 
   // What the records hold for one flaw
-  requestCount: 'Requests: {count}',
+  oneRequest: '1 request',
+  manyRequest: '{count} requests',
+  oneProof: '1 proof',
+  manyProof: '{count} proofs',
+  oneRejected: 'rejected 1 time',
+  manyRejected: 'rejected {count} times',
+  oneKernel: 'Reached the kernel 1 time',
+  manyKernel: 'Reached the kernel {count} times',
+  /** `senders`: one or more of the four below, joined by {@link sayRequests}. */
+  requestSummary: '{requests} {senders}, {count} successful',
+  requestSummaryNone: '{requests} {senders}, none successful',
+  fromOneUser: 'from 1 user',
+  fromManyUsers: 'from {count} users',
+  withoutLogin: 'without login',
+  withUnknownUser: 'with no user recorded',
   proofCount: 'Proofs: {count}',
-  kernelCount: 'Kernel records: {count}',
   leadCount: 'Leads: {count}',
+  review: 'Review',
   noProofRecord: 'No record of a proof',
   noKernelRecord: 'No record of reaching the kernel',
   noLeadRecord: 'No record of a lead',
@@ -60,6 +74,7 @@ export const KNOWN_VULNS_WORDING_CATALOG = {
   proofRejected: 'Proof rejected ({check})',
   kernelOutcome: 'Kernel: {outcome} ({check})',
   leadOf: 'Lead ({vulnClass})',
+  reviewOf: 'Lead ({vulnClass}): {outcome}',
   leadNotPlanned: 'No record of a review',
   planNotRecorded: 'What the review did with each lead: not recorded for this run',
   reviewPassSkipped: 'The review did not start',
@@ -86,7 +101,8 @@ export const KNOWN_VULNS_WORDING_CATALOG = {
   reviewedTwice: 'Reviewed twice',
 
   // Requests and what surrounds them
-  personaNotRecorded: 'persona not recorded',
+  userNotRecorded: 'user not recorded',
+  noLogin: 'No login',
   /** The host and the root agent send under one name, and nothing else says which it was. */
   runSession: 'Run session (host or root agent)',
   agentNotRecorded: 'Agent not recorded',
@@ -136,6 +152,108 @@ export function say<Key extends keyof Catalog>(key: Key, ...[values]: Values<Key
     String(given[name]),
   )
 }
+
+/** The sentence for exactly one, or the one with the number. */
+export const sayCount = (
+  what: 'Request' | 'Proof' | 'Rejected' | 'Kernel',
+  count: number,
+): string => (count === 1 ? say(`one${what}`) : say(`many${what}`, { count }))
+
+/** Such as `13 requests from 2 users and without login, 3 successful`. */
+export function sayRequests(of: {
+  readonly requests: number
+  readonly users: number
+  readonly hasNoLogin: boolean
+  /** Whether some do not say who sent them. */
+  readonly hasUnknownUser: boolean
+  readonly successful: number
+}): string {
+  const senders = [
+    ...(of.users === 1 ? [say('fromOneUser')] : []),
+    ...(of.users > 1 ? [say('fromManyUsers', { count: of.users })] : []),
+    ...(of.hasNoLogin ? [say('withoutLogin')] : []),
+    ...(of.hasUnknownUser ? [say('withUnknownUser')] : []),
+  ]
+  const values = {
+    requests: sayCount('Request', of.requests),
+    senders: new Intl.ListFormat('en-GB').format(senders),
+  }
+  return of.successful === 0
+    ? say('requestSummaryNone', values)
+    : say('requestSummary', { ...values, count: of.successful })
+}
+
+/** What the answer keys' classes and Kovo's checks mean. One table: a key may use the same code for both. */
+const CODE_MEANINGS: Readonly<Record<string, string>> = {
+  // Other people's data
+  idor: "Reaches another user's data by its ID",
+  bola: "Reaches another user's data by its ID",
+  cross_tenant_read: "Reads another customer's data",
+  cross_tenant_write: "Changes another customer's data",
+  cross_tenant_exfiltration: "Sends another customer's data out",
+  egress_exfil: 'Sends data to an outside address',
+  tenancy_handle_squat: 'Takes a name that belongs to another customer',
+  field_scope_rls: 'Shows fields this user must not see',
+  sensitive_disclosure: 'Shows sensitive data',
+  info_disclosure: 'Shows data that must stay hidden',
+  mass_assignment: 'Sets fields a user must not set',
+  // Roles and logins
+  bfla: 'Does what only a higher role may do',
+  intra_tenant_rbac: 'Does what only a higher role may do',
+  privilege_escalation: 'Gains a higher role',
+  missing_authentication: 'Works without a login',
+  auth_bypass: 'Gets around the login',
+  broken_auth: 'The login can be broken',
+  auth_state_machine: 'Skips a step of the login',
+  credential_redemption: 'Uses a code or token that must no longer work',
+  forced_session_invalidation: "Ends another user's session",
+  exported_artifact_download: 'Downloads an export without the right to it',
+  anti_abuse_parity: 'Gets around a protection against abuse',
+  app_stated_limits: 'Goes past a limit the app states',
+  xff_ratelimit_bypass: 'Gets around the rate limit',
+  rate_limit_bypass: 'Gets around the rate limit',
+  // Code and queries
+  sqli: 'Changes a database query',
+  sqli_time: 'Changes a database query, seen by its delay',
+  nosqli: 'Changes a database query',
+  query_differential: 'Changes a database query',
+  timing_dose: 'Makes the server wait on request',
+  ssti: 'Runs code in a server template',
+  compute_expr: 'Runs an expression on the server',
+  rce: 'Runs code on the server',
+  cmdi: 'Runs commands on the server',
+  blind_exec_sentinel: 'Runs code on the server',
+  // Files and addresses
+  path_traversal: 'Reaches files outside the allowed folder',
+  file_boundary: 'Reaches files outside the allowed folder',
+  signed_url_upload_policy: 'Uploads what the signed link must not allow',
+  ssrf: "Makes the server call an address of the attacker's choice",
+  oob: 'Makes the server call an outside address',
+  oob_custody: 'Makes the server call an outside address',
+  open_redirect: 'Sends people on to any address',
+  header_contract: "Puts the attacker's text into a response header",
+  // The browser
+  xss: "Runs a script in another user's browser",
+  xss_stored: "Runs a saved script in another user's browser",
+  xss_reflected: "Runs a script from a link in another user's browser",
+  xss_dom: "Runs a script in another user's browser",
+  browser_exec: "Runs a script in another user's browser",
+  csrf: 'Another site can act as the user',
+  browser_csrf: 'Another site can act as the user',
+  browser_cswsh: "Another site can open the user's live connection",
+  browser_clickjacking: 'Another site can trick the user into clicking',
+  clickjacking: 'Another site can trick the user into clicking',
+  browser_sso: 'Leaks a single sign-on login',
+  // Order and amounts
+  race_condition: 'Breaks a rule when requests come at once',
+  economic_conservation: 'Makes or loses money or credit',
+  business_logic: 'Breaks a rule of the business',
+  protocol_state: 'Skips or repeats a step of a process',
+}
+export const codeLabel = (code: string): CodeLabel => ({
+  code,
+  text: Object.hasOwn(CODE_MEANINGS, code) ? CODE_MEANINGS[code]! : null,
+})
 
 /** A code no registry knows is shown as itself, marked as such. */
 export const rejectReason = (code: string, known: LeadRejectClass | undefined): ReasonText => ({

@@ -1,10 +1,12 @@
 /** A run's records beside the flaws its app is known to have. Every sentence comes from `known-vulns-wording.ts`. */
 import { Link } from '@tanstack/react-router'
-import { type ReactNode, useCallback, useState } from 'react'
+import { type ReactNode, useCallback, useMemo, useState } from 'react'
 import { Icon } from '../../../src/components/run/icons.tsx'
 import { cn, runBtn, runIconBtn } from '../../../src/components/run/tw.ts'
-import { say } from './known-vulns-wording.ts'
+import { say, sayCount } from './known-vulns-wording.ts'
+import { indentedJson } from './indented-json.ts'
 import type {
+  CodeLabel,
   KnownVuln,
   KnownVulnAnswer,
   KnownVulnExchange,
@@ -27,6 +29,13 @@ const pathOf = (runId: string, ...rest: readonly string[]): string =>
 type Shown =
   | { readonly kind: 'request'; readonly caseId: string; readonly id: string }
   | { readonly kind: 'answer'; readonly caseId: string }
+
+/** Marks what the side panel shows now, and opens another request in it. */
+interface RequestPicker {
+  /** The request the panel shows, if any. */
+  readonly openId: string | null
+  readonly onShow: (id: string) => void
+}
 
 export function KnownVulnsView({
   runId,
@@ -69,6 +78,7 @@ export function KnownVulnsView({
                   close()
                   onOpen(known.id === flaw ? undefined : known.id)
                 }}
+                shown={shown?.caseId === known.id ? shown : null}
                 onShow={setShown}
               />
             ))}
@@ -91,15 +101,18 @@ function FlawRow({
   known,
   isOpen,
   onToggle,
+  shown,
   onShow,
 }: {
   runId: string
   known: KnownVuln
   isOpen: boolean
   onToggle: () => void
+  /** What the side panel shows of this flaw. */
+  shown: Shown | null
   onShow: (shown: Shown) => void
 }) {
-  const { score, title, headline, notices } = known
+  const { score, title, headline, counts, notices } = known
   return (
     <li className="border-b border-line text-[12.5px]" data-flaw={known.id}>
       <button
@@ -111,13 +124,12 @@ function FlawRow({
           'bg-transparent px-[18px] py-2 text-left font-normal text-fg shadow-none hover:bg-hover',
         )}
       >
-        <span aria-hidden="true" className="flex-none text-fg-subtle">
-          {isOpen ? '▾' : '▸'}
-        </span>
+        <Chevron className={cn(isOpen && 'rotate-90')} />
         <span className={cn('w-[150px] flex-none', SCORE_COLOR[score.kind])}>{score.text}</span>
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <span className="block font-medium">{title}</span>
           <span className="block text-fg-muted">{headline}</span>
+          {counts !== null && <span className="block text-fg-subtle">{counts}</span>}
           {notices.map(notice => (
             <span key={notice} className="block text-warn-text">
               {notice}
@@ -125,18 +137,33 @@ function FlawRow({
           ))}
         </span>
       </button>
-      {isOpen && <FlawDetail runId={runId} known={known} onShow={onShow} />}
+      {isOpen && <FlawDetail runId={runId} known={known} shown={shown} onShow={onShow} />}
     </li>
   )
 }
 
+/** The same arrow for a flaw and for a group of requests; the caller turns it. */
+const Chevron = ({ className }: { className: string }) => (
+  <Icon
+    name="chevR"
+    size={16}
+    className={cn('mt-px self-start text-fg-subtle transition-transform', className)}
+  />
+)
+
+const Label = ({ label: { text, code } }: { label: CodeLabel }) => (
+  <Explained text={text} code={code} />
+)
+
 function FlawDetail({
   runId,
   known,
+  shown,
   onShow,
 }: {
   runId: string
   known: KnownVuln
+  shown: Shown | null
   onShow: (shown: Shown) => void
 }) {
   const {
@@ -149,15 +176,20 @@ function FlawDetail({
     records,
     parameter,
   } = known
-  const showRequest = (id: string) => onShow({ kind: 'request', caseId, id })
+  const picker: RequestPicker = {
+    openId: shown?.kind === 'request' ? shown.id : null,
+    onShow: id => onShow({ kind: 'request', caseId, id }),
+  }
   return (
     <div className="flex flex-col gap-4 px-[18px] pb-4 pl-[46px] pt-2">
       <p className="m-0 max-w-[900px] whitespace-pre-wrap">{description}</p>
       <Facts
         rows={[
           [say('severity'), severity],
-          [say('vulnClass'), vulnClass],
-          [say('expectedCheck'), expectedCheck],
+          [say('vulnClass'), <Label key="class" label={vulnClass} />],
+          ...(expectedCheck === null
+            ? []
+            : [[say('expectedCheck'), <Label key="check" label={expectedCheck} />] as const]),
           [say('routes'), routes.map(route => <Route key={route} text={route} />)],
           ...(parameter === null
             ? []
@@ -165,13 +197,12 @@ function FlawDetail({
         ]}
       />
       <div>
-        <button
-          type="button"
-          className={runBtn({ size: 'xs' })}
+        <PanelButton
+          isOpen={shown?.kind === 'answer'}
           onClick={() => onShow({ kind: 'answer', caseId })}
         >
           {say('showAnswer')}
-        </button>
+        </PanelButton>
       </div>
       {records !== null && (
         <>
@@ -181,12 +212,12 @@ function FlawDetail({
                 key={JSON.stringify([group.persona, group.route, group.status])}
                 runId={runId}
                 group={group}
-                onShow={showRequest}
+                picker={picker}
               />
             ))}
           </Block>
-          {[records.proofs, records.kernel, records.leads].map((facts, index) => (
-            <FactList key={index} runId={runId} facts={facts} onShow={showRequest} />
+          {[records.proofs, records.kernel, records.leads, records.review].map((facts, index) => (
+            <FactList key={index} runId={runId} facts={facts} picker={picker} />
           ))}
         </>
       )}
@@ -224,21 +255,29 @@ const ChatLink = ({ runId, id, children }: { runId: string; id: string; children
 function RequestGroup({
   runId,
   group: { persona, route, status, requests },
-  onShow,
+  picker,
 }: {
   runId: string
   group: KnownVulnRequestGroup
-  onShow: (id: string) => void
+  picker: RequestPicker
 }) {
   return (
-    <details className="max-w-[900px] rounded-control border border-line">
-      <summary className="cursor-pointer px-2.5 py-1.5 [overflow-wrap:anywhere]">
-        <span className="font-mono text-[12px]">{route}</span> · {persona} · {status} ·{' '}
-        {say('requestCount', { count: requests.length })}
+    <details className="group/requests max-w-[900px] rounded-control border border-line">
+      <summary
+        className={cn(
+          'flex cursor-pointer list-none items-baseline gap-2 px-2.5 py-1.5',
+          '[&::-webkit-details-marker]:hidden',
+        )}
+      >
+        <Chevron className="group-open/requests:rotate-90" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span className="font-mono text-[12px]">{route}</span> · {persona} · {status} ·{' '}
+          {sayCount('Request', requests.length)}
+        </span>
       </summary>
       <ul className="m-0 list-none border-t border-line p-0">
         {requests.map(({ id, at, agent, kernel }) => (
-          <li key={id} className="flex flex-wrap items-baseline gap-x-3 px-2.5 py-1">
+          <RequestRow key={id} requestId={id} picker={picker}>
             <span className="tabular-nums text-fg-subtle">{fmtClock(at)}</span>
             <span>
               {agent.id === null ? (
@@ -254,19 +293,58 @@ function RequestGroup({
                 {text}
               </span>
             ))}
-            <ShowRequest onClick={() => onShow(id)} />
-          </li>
+          </RequestRow>
         ))}
       </ul>
     </details>
   )
 }
 
-const ShowRequest = ({ onClick }: { onClick: () => void }) => (
-  <button type="button" className={runBtn({ size: 'xs' })} onClick={onClick}>
-    {say('showRequest')}
+/** A button that opens something in the side panel, and stays marked while the panel shows it. */
+const PanelButton = ({
+  isOpen,
+  onClick,
+  children,
+}: {
+  isOpen: boolean
+  onClick: () => void
+  children: ReactNode
+}) => (
+  <button
+    type="button"
+    aria-current={isOpen ? 'true' : undefined}
+    className={runBtn({ size: 'xs', variant: isOpen ? 'primary' : 'default' })}
+    onClick={onClick}
+  >
+    {children}
   </button>
 )
+
+/** A line about a request, with its button in the same place at the right of every line. */
+const RequestRow = ({
+  requestId,
+  picker: { openId, onShow },
+  children,
+}: {
+  /** Null: there is no request to show. */
+  requestId: string | null
+  picker: RequestPicker
+  children: ReactNode
+}) => {
+  const isOpen = requestId !== null && requestId === openId
+  return (
+    <li className={cn('flex items-baseline gap-3 px-2.5 py-1', isOpen && 'bg-press')}>
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 [overflow-wrap:anywhere]">
+        {children}
+      </div>
+      {requestId !== null && (
+        <PanelButton isOpen={isOpen} onClick={() => onShow(requestId)}>
+          {say('showRequest')}
+        </PanelButton>
+      )}
+    </li>
+  )
+}
 
 const Reason = ({ reason: { text, code } }: { reason: ReasonText }) => (
   <span>
@@ -277,29 +355,31 @@ const Reason = ({ reason: { text, code } }: { reason: ReasonText }) => (
 function FactList({
   runId,
   facts: { text, items },
-  onShow,
+  picker,
 }: {
   runId: string
   facts: KnownVulnFacts
-  onShow: (id: string) => void
+  picker: RequestPicker
 }) {
   return (
     <Block title={text}>
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
-        {items.map(({ text: fact, reason, note, requestId, reviewId }, index) => (
-          <li key={index} className="flex flex-wrap items-baseline gap-x-3">
-            <span>{fact}</span>
-            {reason !== null && <Reason reason={reason} />}
-            {note !== null && <span className="text-fg-muted">{note}</span>}
-            {reviewId !== null && (
-              <ChatLink runId={runId} id={reviewId}>
-                {say('openReview')}
-              </ChatLink>
-            )}
-            {requestId !== null && <ShowRequest onClick={() => onShow(requestId)} />}
-          </li>
-        ))}
-      </ul>
+      {/* As wide as a group of requests with its border, whose lines have the same space at each end. */}
+      {items.length > 0 && (
+        <ul className="m-0 -ml-2.5 flex max-w-[910px] list-none flex-col p-0 pr-px">
+          {items.map(({ text: fact, reason, note, requestId, reviewId }, index) => (
+            <RequestRow key={index} requestId={requestId} picker={picker}>
+              <span>{fact}</span>
+              {reason !== null && <Reason reason={reason} />}
+              {note !== null && <span className="text-fg-muted">{note}</span>}
+              {reviewId !== null && (
+                <ChatLink runId={runId} id={reviewId}>
+                  {say('openReview')}
+                </ChatLink>
+              )}
+            </RequestRow>
+          ))}
+        </ul>
+      )}
     </Block>
   )
 }
@@ -315,7 +395,7 @@ function ShownPanel({
 }) {
   const title = shown.kind === 'answer' ? say('answer') : say('exchange')
   return (
-    <section aria-label={title} className="absolute inset-0 z-[3] flex flex-col bg-panel">
+    <div className="absolute inset-0 z-[3] flex flex-col bg-panel">
       <header className="flex h-9 flex-none items-center gap-2 border-b border-line-2 bg-sunk pl-3.5 pr-1.5 text-[12.5px]">
         <span className="min-w-0 flex-1 truncate font-medium text-fg">{title}</span>
         <button
@@ -339,7 +419,7 @@ function ShownPanel({
           <Exchange path={pathOf(runId, shown.caseId, 'requests', shown.id)} />
         )}
       </div>
-    </section>
+    </div>
   )
 }
 
@@ -378,6 +458,7 @@ const Waiting = ({
 }) => <p className={NOTE}>{state.kind === 'loading' ? say('loading') : state.message}</p>
 
 function Body({ title, body }: { title: string; body: SavedBody }) {
+  const text = useMemo(() => (body.kind === 'text' ? indentedJson(body.text) : ''), [body])
   return (
     <Block title={title}>
       {body.kind === 'none' ? (
@@ -385,7 +466,7 @@ function Body({ title, body }: { title: string; body: SavedBody }) {
       ) : (
         <>
           {body.note !== null && <p className={NOTE}>{body.note}</p>}
-          <pre className={PRE}>{body.text}</pre>
+          <pre className={PRE}>{text}</pre>
         </>
       )}
     </Block>
