@@ -442,11 +442,13 @@ test('kovo down keeps volumes unless --volumes; logs/status route to compose; mi
 
   stack.materializeStack(home)
   assert.equal((await cli(['down', '--dir', home], { runner })).code, 0)
-  const down = calls.at(-1)!
+  // The labs are looked for after it.
+  const lastDown = () => calls.findLast(c => c.args.includes('compose') && c.args.includes('down'))!
+  const down = lastDown()
   assert.ok(down.args.includes('down') && !down.args.includes('--volumes') && !down.args.includes('-v'), 'volumes are kept by default')
   const purge = await cli(['down', '--dir', home, '--volumes'], { runner })
   assert.equal(purge.code, 0)
-  assert.ok(calls.at(-1)!.args.includes('--volumes'))
+  assert.ok(lastDown().args.includes('--volumes'))
   assert.match(purge.stderr, /volumes removed/)
 
   assert.equal((await cli(['logs', '--dir', home, '--service', 'kovo', '-f', '--tail', '50'], { runner })).code, 0)

@@ -1,11 +1,15 @@
 // `kovo setup` app helpers beside the step machine: a running-URL app is checked from this computer and registered
-// as a project, and an app flag given after the app step passed is refused instead of being ignored.
+// as a project, and an app flag that names another app than the chosen one changes the app.
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
+import { labProjectName } from './lab-engine.mjs'
+import { clearStoppedByDown } from './lab-folders.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { rpcCall } from './rpc.mjs'
+import { isPassed, saveSetupState, withoutLeftLab, withOtherApp } from './setup-state.mjs'
 import { CliError } from './util.mjs'
 
 const PROBE_TIMEOUT_MS = 10_000
@@ -76,18 +80,71 @@ export async function appPlaceRefusal(ctx, choice, app, gitTopLevel) {
 const describeApp = app => (app.kind === 'url' ? app.url : app.kind === 'github' ? app.url : app.path)
 
 /**
- * Setup tests one app: an `--app-*` flag naming another app once the app step passed would otherwise be ignored.
- * @param {object} ctx @param {AppChoice} choice @param {SetupApp} app the recorded app
- * @param {(ctx: object) => Promise<string | null>} gitTopLevel
+ * An `--app-*` flag while an app is chosen: when it names another one, setup tests that from now on. Nothing changes when the
+ * new app cannot be used, or while a scan of the old one has not finished.
+ * @param {object} ctx with KOVO_HOME set @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {AppChoice} choice @param {object} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
+ * @returns {Promise<{ kind: 'same' } | { kind: 'changed', state: import('./setup-state.mjs').SetupState, app: SetupApp,
+ *   crlfScripts: string[], note: string }
+ *   | Extract<Awaited<ReturnType<typeof import('./setup-deps.mjs').pickApp>>, { kind: 'needs_human' }>>}
  */
-export async function assertSameApp(ctx, choice, app, gitTopLevel) {
-  const same = await matches(ctx, choice, app, gitTopLevel)
-  if (same) return
-  throw new CliError(
-    `Setup already tests ${describeApp(app)}, so the new app option was not applied. To test a different app, ` +
-      'start setup over with `kovo setup --reset --json`, then choose the app again.',
-    { exitCode: 8, hint: 'kovo setup --reset --json' },
-  )
+export async function changeApp(ctx, home, state, choice, flags, deps) {
+  const old = /** @type {SetupApp} */ (state.app)
+  if (await matches(ctx, choice, old, deps.gitTopLevel)) return { kind: 'same' }
+  if (isPassed(state.steps.start)) assertNoScan((await deps.sandboxUse(ctx, home)).scans, old)
+  const picked = await deps.pickApp(ctx, flags, deps, false)
+  if (picked.kind === 'needs_human') return picked
+  const { app, crlfScripts } = picked
+  if (describeApp(app) === describeApp(old)) return { kind: 'same' }
+  const next = withOtherApp(state, app, ctx.now())
+  saveSetupState(home, next)
+  const note = `Kovo now tests ${describeApp(app)} instead of ${describeApp(old)}; the sandbox and the model key stay as they are.`
+  return { kind: 'changed', state: next, app, crlfScripts, note }
+}
+
+/** @param {import('./runtime/linux.mjs').ScanUse} scans @param {SetupApp} app */
+function assertNoScan(scans, app) {
+  const kept = `so Kovo still tests ${describeApp(app)}`
+  switch (scans.kind) {
+    case 'none':
+      return
+    case 'unfinished':
+      throw new CliError(`A scan has not finished (${scans.ids.join(', ')}), ${kept}.`, {
+        exitCode: 8,
+        hint: 'Wait until the scan has finished, or stop it (`kovo runs stop <run-id>`), then choose the app again.',
+      })
+    case 'unknown':
+      throw new CliError(`Kovo could not check whether a scan is running (${redactText(scans.reason)}), ${kept}.`, {
+        exitCode: 8,
+        hint: 'Run `kovo doctor` to see what is wrong, then choose the app again.',
+      })
+    default:
+      throw new CliError('Unexpected scan state.')
+  }
+}
+
+/**
+ * Stop the labs of the apps the user moved on from, once the sandbox runs. One that does not stop is tried again by the next
+ * setup call. @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
+ * @param {typeof import('./setup-deps.mjs').setupDeps} deps @param {(text: string) => void} say
+ * @returns {Promise<import('./setup-state.mjs').SetupState>}
+ */
+export async function stopLeftLabs(ctx, home, state, deps, say) {
+  let next = state
+  for (const path of state.leftLabs ?? []) {
+    const project = labProjectName(path)
+    const stop = await deps.stopLab(ctx, deps.labEngine(ctx, home).docker, home, project)
+    if (stop.kind === 'failed') {
+      say(`Kovo could not stop the lab of ${path} (${redactText(stop.reason)}); the next \`kovo setup --json\` tries again.`)
+      continue
+    }
+    // `kovo down` may have stopped it before: it does not come back by itself any more.
+    clearStoppedByDown(home, project)
+    if (stop.kind === 'stopped' || readLabRecord(home, project) !== null)
+      say(`The lab of ${path} is stopped, and its data was kept.`)
+    saveSetupState(home, (next = withoutLeftLab(next, path)))
+  }
+  return next
 }
 
 /** @param {object} ctx @param {AppChoice} choice @param {SetupApp} app @param {(ctx: object) => Promise<string | null>} gitTopLevel */

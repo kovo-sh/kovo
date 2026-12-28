@@ -138,6 +138,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-02 [core] Else a folder, a GitHub URL or (last resort) a running URL. «Kovo clones it into `~/.kovo/apps/`»
 - S4-03 [core] Confirm the choice before booting. «Never pick an app and boot it without that yes.»
 - S4-04 [core] Pass the choice with the app flags. «`--app-current`, `--app-folder <path>`, `--app-github <url>` or `--app-url <url>`»
+- S4-26 [core] Change the app with the same flags, at any time but during a scan. «run the same command with the new choice» «While a scan runs, Kovo refuses the change.»
 - S4-05 [core] Where the lab file goes; secrets only in `.kovo/.env`. «write `<repo>/.kovo/lab.compose.yml`» «Secrets go only in `.kovo/.env`.»
 - S4-06 [core] Read the lab-file page before writing the lab file. «**Before writing the lab file, read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md»
 - S4-07 [core] Read the external-services page before pointing the app at any third-party service. «https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md»
@@ -339,4 +340,5 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 ## Uninstall
 
 - UN-01 [core] Uninstall, and purge. «`kovo uninstall --json`» «`kovo uninstall --purge --json`»
+- UN-03 [core] Stop Kovo and its labs without removing anything. «it stops Kovo and every running lab and keeps their data»
 - UN-02 [ref:troubleshooting] What purge keeps and what a plain uninstall reuses. «An existing Docker installation is kept.» «Without `--purge`, the next install reuses the old sandbox and its data.»

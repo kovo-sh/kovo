@@ -12,6 +12,7 @@ import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
 import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
+import { rememberLabFolder } from './lab-folders.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
 import { prepareLabRepo } from './lab-repo-config.mjs'
 import { mintLabSupabase, SUPABASE_NAME } from './lab-supabase.mjs'
@@ -35,8 +36,14 @@ import { settleLabVendors } from './lab-vendors.mjs'
 /** @param {string} home @param {string} project */
 const copyDueFile = (home, project) => join(home, 'labs', `${project}.copy-due`)
 
-/** Say, before the first write to `.kovo/`, that the engine's copy is about to be older. @param {string} home @param {string} project */
-const markCopyDue = (home, project) => writeFileDurable(copyDueFile(home, project), '', 0o600)
+/**
+ * Say, before the first write to `.kovo/`, that the engine's copy is about to be older, and remember the folder for the uninstall.
+ * @param {string} home @param {string} project @param {string} repo
+ */
+function beforeLabWrites(home, project, repo) {
+  rememberLabFolder(home, project, repo)
+  writeFileDurable(copyDueFile(home, project), '', 0o600)
+}
 
 /** The engine reads what `.kovo/` holds now. @param {string} home @param {string} project */
 export const clearCopyDue = (home, project) => rmSync(copyDueFile(home, project), { force: true })
@@ -60,7 +67,7 @@ function labFileStamps(repo) {
 export function trackLabWrites(home, project, repo) {
   const wasDue = existsSync(copyDueFile(home, project))
   const before = labFileStamps(repo)
-  markCopyDue(home, project)
+  beforeLabWrites(home, project, repo)
   return () => {
     const due = wasDue || labFileStamps(repo) !== before
     if (!due) clearCopyDue(home, project)
@@ -94,7 +101,7 @@ export async function writeLabFiles(ctx, input, secrets) {
   const signInFile = readLabSignIn(repoDir)
   if (signInFile.kind === 'invalid') return refused('compose_file', signInFile.reason)
   const project = labProjectName(repoDir)
-  markCopyDue(input.home, project)
+  beforeLabWrites(input.home, project, repoDir)
   mintSignInClients(repoDir, signInFile)
   const supabase = readLabSupabase(repoDir, signInFile, labAlias(project, SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused('compose_file', supabase.reason)

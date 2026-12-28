@@ -324,12 +324,8 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
   }
 }
 
-/**
- * Stop every live Kovo background job (`kovo uninstall`): signal its process group, then remove its files.
- * @param {string} home @param {{ kill: (pid: number) => void, isAlive: (pid: number) => boolean }} port
- * @returns {string[]} names of the jobs that were stopped
- */
-export function stopAllJobs(home, port) {
+/** The names that have a file like a job record's. @param {string} home @returns {string[]} */
+function jobNames(home) {
   let entries
   try {
     entries = readdirSync(runDir(home))
@@ -337,10 +333,46 @@ export function stopAllJobs(home, port) {
     if (errorCode(error) === 'ENOENT') return []
     throw error
   }
+  return entries.filter(f => f.endsWith('.json')).map(f => f.slice(0, -'.json'.length)).filter(isJobName)
+}
+
+/** The jobs at work now. @param {string} home @param {number} now @returns {string[]} */
+export const runningJobs = (home, now) => jobNames(home).filter(name => viewJob(home, name, now).kind === 'running')
+
+/** How often {@link endJob} re-checks that the job process is gone. */
+const END_POLL_MS = 200
+
+/**
+ * Ask a running job to stop, and wait (on the budget of a job poll) until its process is gone. Its record stays as it was:
+ * the caller says how the job ended ({@link publishJob}) or forgets it ({@link forgetEnded}).
+ * @param {string} home @param {string} name
+ * @param {JobClock & { kill: (pid: number) => void, isAlive: (pid: number) => boolean }} port
+ * @returns {Promise<{ kind: 'idle' } | { kind: 'ended' | 'outlived', record: RunningRecord }>}
+ */
+export async function endJob(home, name, port) {
+  const view = viewJob(home, name, port.now())
+  if (view.kind !== 'running') return { kind: 'idle' }
+  const { record } = view
+  signalJob(record.pid, port.kill)
+  const until = port.now() + JOB_WAIT_MS
+  while (port.isAlive(record.pid)) {
+    if (port.now() >= until) return { kind: 'outlived', record }
+    await port.sleep(END_POLL_MS)
+  }
+  return { kind: 'ended', record }
+}
+
+/** Forget a job {@link endJob} ended. @param {string} home @param {string} name @param {JobRecord} ended @param {number} now */
+export const forgetEnded = (home, name, ended, now) => void removeEnded(home, name, ended, now)
+
+/**
+ * Stop every live Kovo background job (`kovo uninstall`): signal its process group, then remove its files.
+ * @param {string} home @param {{ kill: (pid: number) => void, isAlive: (pid: number) => boolean }} port
+ * @returns {string[]} names of the jobs that were stopped
+ */
+export function stopAllJobs(home, port) {
   const stopped = []
-  for (const file of entries.filter(f => f.endsWith('.json'))) {
-    const name = file.slice(0, -'.json'.length)
-    if (!isJobName(name)) continue
+  for (const name of jobNames(home)) {
     const view = viewJob(home, name, Date.now(), port.isAlive)
     if (view.kind === 'absent') continue
     if (view.kind === 'running') {

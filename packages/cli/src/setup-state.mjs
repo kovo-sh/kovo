@@ -56,11 +56,12 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   agent-surface call (`kovo setup --json`) ran since `since`, else `human` (only plain terminal `kovo setup` calls)
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
- *   labBootedAt?:string,
+ *   labBootedAt?:string, leftLabs?:string[],
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the lab last booted in a sandbox that is gone since,
- *   until it boots again (`reopenLostSandbox`); `driver` is absent only in state files written before it was recorded
+ *   until it boots again (`reopenLostSandbox`); `leftLabs` are the folders of apps the user moved on from whose lab setup
+ *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
  *   | {kind:'skipped', reason:string}
@@ -188,6 +189,7 @@ export function validateSetupState(value) {
   if (value.signInFailure !== undefined && !validSignInFailure(value.signInFailure)) return 'invalid signInFailure'
   if (value.driver !== undefined && !validDriver(value.driver)) return 'invalid driver'
   if (value.labBootedAt !== undefined && !isStr(value.labBootedAt)) return 'invalid labBootedAt'
+  if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
     if (!validRecord(value.steps[step])) return `invalid step record: ${step}`
@@ -441,6 +443,30 @@ function reopenFromRuntime(state) {
   for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('runtime'))) steps[step] = { status: 'pending' }
   const { restart, ...rest } = state
   return { ...rest, steps, restartPending: false }
+}
+
+/**
+ * Pure transition: setup tests `app` from now on. The sandbox, Kovo and the model key stay as they are; the lab and the end of
+ * setup are open again, and the lab of the app before is left to stop.
+ * @param {SetupState} state with an app @param {SetupApp} app @param {number} nowMs @returns {SetupState}
+ */
+export function withOtherApp(state, app, nowMs) {
+  const { labBootedAt, leftLabs = [], ...rest } = state
+  const paths = [...leftLabs, ...(state.app === null || state.app.kind === 'url' ? [] : [state.app.path])]
+  const left = [...new Set(paths)].filter(path => app.kind === 'url' || path !== app.path)
+  /** @type {SetupState['steps']} */
+  const steps = { ...state.steps, lab_boot: { status: 'pending' }, ready: { status: 'pending' } }
+  if (isPassed(steps.app)) steps.app = { status: 'done', at: new Date(nowMs).toISOString(), details: {} }
+  return { ...rest, app, steps, ...(left.length === 0 ? {} : { leftLabs: left }) }
+}
+
+/**
+ * Pure transition: the lab of `path` is stopped. @param {SetupState} state @param {string} path @returns {SetupState}
+ */
+export function withoutLeftLab(state, path) {
+  const { leftLabs = [], ...rest } = state
+  const left = leftLabs.filter(other => other !== path)
+  return left.length === 0 ? rest : { ...rest, leftLabs: left }
 }
 
 /**

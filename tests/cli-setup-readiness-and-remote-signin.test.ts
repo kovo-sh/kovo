@@ -4,7 +4,7 @@
  * - the ready envelope carries a fresh sign-in link when the browser did not open; over SSH it opens nothing and
  *   points at the first scan, keeping the port forward in data.forwardCommand;
  * - a rejected OPENROUTER_API_KEY over SSH leads with the new-key/key-prompt route and never a localhost link;
- * - `--app-url` is checked from this computer, registered as a project, and never silently ignored later.
+ * - `--app-url` is checked from this computer, registered as a project, and another one later changes the app.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -178,7 +178,7 @@ test('--app-url that does not answer from this computer is not recorded', async 
   assert.match(result.data.message, /ECONNREFUSED/)
 })
 
-test('--app-url registers a project, and a different --app-url after setup is refused, not ignored', async t => {
+test('--app-url registers a project, and a different --app-url after setup changes the app', async t => {
   const h = harness(t)
   const registered: string[] = []
   Object.assign(h.setup, {
@@ -204,7 +204,7 @@ test('--app-url registers a project, and a different --app-url after setup is re
   const same = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:4000'])
   assert.equal(same.code, 0, JSON.stringify(same.data))
   const other = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:5000'])
-  assert.equal(other.envelope?.status, 'usage')
-  assert.match(other.data.message, /already tests http:\/\/127\.0\.0\.1:4000/)
-  assert.ok(other.envelope?.remediation.some(f => f.command === 'kovo setup --reset --json'))
+  assert.equal(other.code, 0, JSON.stringify(other.data))
+  assert.match(other.data.message, /now tests http:\/\/127\.0\.0\.1:5000 instead of http:\/\/127\.0\.0\.1:4000/)
+  assert.deepEqual(registered, ['http://127.0.0.1:4000', 'http://127.0.0.1:5000'])
 })

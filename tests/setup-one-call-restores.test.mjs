@@ -15,6 +15,7 @@ import { labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { setupLogFile } from '../packages/cli/src/setup-log.mjs'
 import { harness, signInUrl, waitingSignIn } from './helpers/cli-setup-harness.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
 
 const SETUP = 'kovo setup --json'
 const STATUS = 'kovo status --json'
@@ -317,7 +318,11 @@ async function installed(t, platform, { env = true } = {}) {
 
 test('an uninstall names the lab files it leaves in the app, and only when they are there', async t => {
   for (const platform of ['linux', 'darwin', 'win32']) {
-    const runner = async cmd => (cmd === 'powershell' ? YES : NO)
+    const runner = async (cmd, _args, options) => {
+      if (cmd !== 'powershell') return NO
+      runScheduledRemoval(options)
+      return YES
+    }
     const h = await installed(t, platform)
     const out = await h.cli(['uninstall', '--purge', '--json'], { runner })
     assert.equal(out.envelope.status, 'ok', out.stdout)

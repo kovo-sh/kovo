@@ -136,15 +136,48 @@ export async function commandPath(ctx, name) {
 export const hasCommand = async (ctx, name) => (await commandPath(ctx, name)) !== null
 
 /**
- * How the user runs one command line as root: the pkexec dialog on a desktop, else sudo or doas when it is installed, else `su`
- * (stock Debian has no sudo; Alpine has doas, and its root account may have no password for `su`). Every
+ * The login session polkit counts this process to: the one of its cgroup, else the user's graphical one, which logind calls
+ * their `Display` (a terminal that the user's systemd started is in no session of its own). Null when there is none.
+ * @param {RuntimeCtx} ctx @returns {Promise<string | null>}
+ */
+async function polkitSession(ctx) {
+  const own = /\/session-([^/]+)\.scope(?:\/|$)/m.exec((await readOrNull(ctx, '/proc/self/cgroup')) ?? '')?.[1]
+  if (own !== undefined) return own
+  const { uid } = await identity(ctx)
+  const display = await run(ctx, 'loginctl', ['show-user', uid, '--property=Display', '--value'])
+  return (display.code === 0 && display.stdout.trim()) || null
+}
+
+/**
+ * Can pkexec show its password dialog here? The desktop's polkit agent draws it (GNOME Shell itself, KDE's
+ * polkit-kde-authentication-agent-1, or the one another desktop starts), and it registers with polkit for the user's session.
+ * polkit has no call that lists the agents, but it takes only one per session: it refuses a second one, and that refusal is the
+ * answer. Without an agent it takes this one, and forgets it as soon as busctl ends, a moment later. DISPLAY alone says
+ * nothing: WSL and `ssh -X` set it too, and there no agent is registered.
+ * @param {RuntimeCtx} ctx @returns {Promise<boolean>}
+ */
+async function hasPasswordDialog(ctx) {
+  if (!ctx.env.DISPLAY?.trim() && !ctx.env.WAYLAND_DISPLAY?.trim()) return false
+  if (!(await hasCommand(ctx, 'pkexec'))) return false
+  const session = await polkitSession(ctx)
+  if (session === null) return false
+  const second = await run(ctx, 'busctl', [
+    '--system', 'call', 'org.freedesktop.PolicyKit1', '/org/freedesktop/PolicyKit1/Authority',
+    'org.freedesktop.PolicyKit1.Authority', 'RegisterAuthenticationAgent', '(sa{sv})ss',
+    'unix-session', '1', 'session-id', 's', session, 'C', '/sh/kovo/AgentCheck',
+  ])
+  return second.code !== 0 && second.stderr.includes('authentication agent already exists')
+}
+
+/**
+ * How the user runs one command line as root: pkexec where its password dialog can appear, else sudo or doas when it is
+ * installed, else `su` (stock Debian has no sudo; Alpine has doas, and its root account may have no password for `su`). Every
  * text that asks for root builds its command here. Kovo never runs it itself.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<{ how: string, command: (line: string) => string }>} `how` says where to run it and which password it asks for
  */
 export async function rootRunner(ctx) {
-  const desktop = Boolean(ctx.env.DISPLAY?.trim() || ctx.env.WAYLAND_DISPLAY?.trim())
-  if (desktop && (await hasCommand(ctx, 'pkexec'))) {
+  if (await hasPasswordDialog(ctx)) {
     return {
       how: "with one password dialog, which asks for an administrator's password and then makes only the listed system changes",
       command: line => `pkexec ${line}`,
