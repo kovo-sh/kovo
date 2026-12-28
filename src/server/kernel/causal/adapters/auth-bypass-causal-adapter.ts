@@ -8,9 +8,9 @@
  *     operation is open to a bare anonymous caller.
  *  2. `L7-Row7`: the probe strictly adds a header, query pair or body field. A control that already carries a principal,
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
- *  3. Own credential: a value the probe adds to its query / body, already sent on another exchange, is the prober's own;
- *     beside an earlier answer cut on the wire, a value it adds anywhere may be a key or code that answer issued, and
- *     beside an earlier upload the host only hashed, an id-grade query / body value may be a code that upload set.
+ *  3. Own credential: an id-grade value the probe adds to its query / body, already sent on another exchange, is the
+ *     prober's own, and so is a code it adds anywhere that a write body or a header sent before. Beside an earlier answer
+ *     cut on the wire, or an upload the host only hashed, such a code may be one that answer issued or that upload set.
  *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
  *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one; a
  *     write the host attests on another state universe than both arms' one never reached the policy they met.
@@ -66,13 +66,15 @@ import {
   addedCarriers,
   addedHeaderValues,
   carriesIdGradeRun,
+  codeSource,
   isReplay,
+  issuedCodes,
   isWrite,
   leafReadings,
-  mayBeIssued,
   mayLandLate,
   mayShareOrigin,
   requestValues,
+  resendsValue,
   servedContentWitness,
   stateDeltaWitness,
   unansweredHopOf,
@@ -388,8 +390,11 @@ function principalMiss(
 
 // ---- Guard 3: a value the prober itself already sent elsewhere is its own credential. ----
 
-// @syntactic-regex: rfc RFC 8259 runs of characters no number holds
-const NON_NUMERAL_CHARS = /[^0-9eE.+-]+/
+const resent = ({ exchangeId }: RunEntry): Miss =>
+  no(
+    'auth_bypass_own_credential',
+    `the probe re-sends a value exchange "${exchangeId}" already sent (the prober's own credential)`,
+  )
 
 /** Every query and body value the probe sends and the control does not. */
 function addedValues(control: ArmEntry, probe: ArmEntry): readonly string[] {
@@ -434,7 +439,7 @@ function ownCredentialMiss(
   if (!sent.whole || !base.whole)
     return no('auth_bypass_request_unread', "an arm's request body has no whole reading")
   const spelled = addedValues(control, probe).flatMap(leafReadings)
-  const issuable = [...spelled, ...addedHeaderValues(control, probe)].some(mayBeIssued)
+  const issuable = issuedCodes(spelled, addedHeaderValues(control, probe)).length > 0
   const added = spelled.filter(carriesIdGradeRun)
   if (added.length === 0 && !issuable) return null
   const own = probe.exchangeId
@@ -452,19 +457,8 @@ function ownCredentialMiss(
     ),
     ...unread.map(u => u.entry),
   ]
-  for (const e of sources) {
-    // The raw text too: a repeated-key or lossy body has no leaves, and an embedded document is one opaque leaf.
-    const raw = `${e.step.pathAndQuery ?? ''}\n${e.sentText ?? ''}\n${e.carrierText ?? ''}`
-    const seen = new Set(
-      [...requestValues(e).values, ...raw.split(NON_NUMERAL_CHARS)].flatMap(leafReadings),
-    )
-    if (added.some(v => seen.has(v) || raw.includes(v)))
-      return no(
-        'auth_bypass_own_credential',
-        `the probe re-sends a value exchange "${e.exchangeId}" already sent on another operation (the prober's ` +
-          'own credential)',
-      )
-  }
+  const source = sources.find(e => resendsValue(e, added))
+  if (source !== undefined) return resent(source)
   // The kept part of a cut answer never shows that the part past the cut issued nothing.
   const cut = issuable ? earlier.find(mayHideIssuedValue) : undefined
   if (cut !== undefined)
@@ -482,12 +476,24 @@ function ownCredentialMiss(
         !isDeniedFor(probe, e) &&
         !afterProbe(e),
     )
-  return added.length > 0 && hashed !== undefined
+  return issuable && hashed !== undefined
     ? no(
         'auth_bypass_ledger_unsealed',
         `the request body of "${hashed.exchangeId}" has no whole reading and may have sent the value the probe adds`,
       )
     : null
+}
+
+/** Asked last, of a pair that would confirm: an earlier write body or header already sent a code the probe adds. */
+function ownCodeMiss(
+  control: ArmEntry,
+  round: ContentRound,
+  keptRequests: AuthBypassScope['keptRequests'],
+): Miss | null {
+  const spelled = addedValues(control, round.probe).flatMap(leafReadings)
+  const codes = issuedCodes(spelled, addedHeaderValues(control, round.probe))
+  const source = codeSource(round, codes, keptRequests)
+  return source === undefined ? null : resent(source)
 }
 
 // ---- Guard 4: the control and the probe met one access policy. ----
@@ -708,6 +714,17 @@ export function adaptAuthBypass(
     for (const control of ledger) {
       if (!controlIds.has(control.exchangeId) || !authBypassDenies(control, probe)) continue
       const differential = differentialOf(control, probe)
+      const round: ContentRound = {
+        ...{ p, probe, ledger, prior, unanswered, canaries },
+        isSameOperation: e => sameOperation(e, probe),
+        isDenied: e => isDeniedFor(probe, e),
+        added: addedCarriers(control, probe),
+        isOneRoute: (a, b) => a.origin === b.origin && sameOperation(a, b),
+        crossesGateOf: (denied, crossed) =>
+          !isOnOtherUniverse(universes, denied, denied, crossed) &&
+          differentialOf(denied, crossed) !== null &&
+          interveningWriteMiss(p, denied, crossed, run, unanswered, universes) === null,
+      }
       const pairMiss =
         controlMiss(control, probe, run) ??
         (differential === null
@@ -716,17 +733,8 @@ export function adaptAuthBypass(
             ownCredentialMiss(p, control, probe, ledger, prior, unanswered) ??
             unreadAnswerMiss(probe, unanswered) ??
             interveningWriteMiss(p, control, probe, run, unanswered, universes) ??
-            contentMiss(control, {
-              ...{ p, probe, ledger, prior, unanswered, canaries },
-              isSameOperation: e => sameOperation(e, probe),
-              isDenied: e => isDeniedFor(probe, e),
-              added: addedCarriers(control, probe),
-              isOneRoute: (a, b) => a.origin === b.origin && sameOperation(a, b),
-              crossesGateOf: (denied, crossed) =>
-                !isOnOtherUniverse(universes, denied, denied, crossed) &&
-                differentialOf(denied, crossed) !== null &&
-                interveningWriteMiss(p, denied, crossed, run, unanswered, universes) === null,
-            })))
+            contentMiss(control, round) ??
+            ownCodeMiss(control, round, input.keptRequests)))
       if (pairMiss === null && differential !== null)
         return Object.freeze({
           confirmed: true,
