@@ -1,6 +1,7 @@
 /**
- * Rung 1 (<5s, `$0`, loopback only): a fact check that says `consistent` and still lists contradictions is final at once. It is
- * never asked to correct itself, because a corrected report could launder the contradiction it named.
+ * Rung 1 (<5s, `$0`, loopback only): a fact check that says `consistent` and still lists contradictions is `contradicted`. It is
+ * never asked to correct itself, because a corrected report could launder the contradiction it named: the reviewer gets the one
+ * correction any contradiction earns.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -75,15 +76,15 @@ const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
 test('the decoder never reads such a report as consistent, whatever the shape of its entries', () => {
   for (const report of [NOTED, NOTED_ENTRY])
-    assert.equal(decodeSpanClaimReport(JSON.stringify(report)).kind, 'self_inconsistent')
+    assert.equal(decodeSpanClaimReport(JSON.stringify(report)).kind, 'contradicted')
   assert.deepEqual(decodeSpanClaimReport(JSON.stringify(CONSISTENT)), { kind: 'consistent' })
 })
 
 test('CLEAN: every report that states a finding is final after one model call', async () => {
   for (const [reports, kind] of [
-    [[NOTED], 'self_inconsistent'],
-    [[NOTED_ENTRY], 'self_inconsistent'],
-    [[NOTED, NOTED], 'self_inconsistent'],
+    [[NOTED], 'contradicted'],
+    [[NOTED_ENTRY], 'contradicted'],
+    [[NOTED, NOTED], 'contradicted'],
     [[NOTED, CONTRADICTED], 'contradicted'],
     [[CONTRADICTED], 'contradicted'],
     [[{ contradictions: [], verdict: 'contradicted' }], 'contradicted'],
@@ -127,11 +128,12 @@ describe('a scan closed for real over the provider transport', () => {
     calls: [{ name, arguments: args }],
   })
   const VERDICT = reply('submit_verdict', (CONVICTS as { args: Record<string, unknown> }).args)
-  const settledOver = async (t: TestContext, ...reports: readonly Report[]) => {
-    const { bodies, profile } = await modelServer(t, [
-      VERDICT,
-      ...reports.map(report => reply(SPAN_CLAIM_TOOL_NAME, report)),
-    ])
+  const settledOver = async (
+    t: TestContext,
+    first: ReturnType<typeof reply>,
+    rest: readonly ReturnType<typeof reply>[],
+  ) => {
+    const { bodies, profile } = await modelServer(t, [VERDICT, first, ...rest])
     const s = await closeScan(t)
     s.seal(stripped())
     await close(s, liveBinder(profile))
@@ -141,9 +143,13 @@ describe('a scan closed for real over the provider transport', () => {
     return { bodies, outcomes: end?.detail['outcomes'] as Record<string, number> }
   }
 
-  test('CLEAN: it abstains after one check call, and nothing goes back to the reviewer', async t => {
-    const { bodies, outcomes } = await settledOver(t, NOTED_ENTRY, CONSISTENT)
-    assert.deepEqual(outcomes, { 'abstain.span_claim_self_inconsistent': 1 })
-    assert.equal(bodies.length, 2)
+  test('CLEAN: a reviewer that repeats the refuted call abstains, and the check is not asked again', async t => {
+    const { bodies, outcomes } = await settledOver(t, reply(SPAN_CLAIM_TOOL_NAME, NOTED_ENTRY), [
+      ...[VERDICT, reply(SPAN_CLAIM_TOOL_NAME, CONSISTENT)],
+    ])
+    assert.deepEqual(outcomes, { 'abstain.span_claim_mismatch': 1 })
+    assert.equal(bodies.length, 3)
+    assert.ok(bodies[2]!.includes('rejected (span_claim_mismatch)'), 'the reviewer is told')
+    assert.ok(bodies[2]!.includes(`line 3 has no guard -> ${NOTE}`))
   })
 })

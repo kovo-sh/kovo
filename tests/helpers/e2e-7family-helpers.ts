@@ -427,7 +427,6 @@ async function startModelRelay(t: TestContext, upstream: string, outputs: Output
 /** Reasons a scan gives when it dropped a claim instead of deciding it: none may appear in a scripted scan. */
 export const SILENT_ABSTAINS = [
   'run_aborted',
-  'span_claim_self_inconsistent',
   'span_claim_decode_failed',
   'path_escape',
   'ambiguous_multi_oracle',

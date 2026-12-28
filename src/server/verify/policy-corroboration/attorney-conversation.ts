@@ -74,7 +74,6 @@ async function assess(
       return spanClaim
     case 'consistent':
     case 'contradicted':
-    case 'self_inconsistent':
     case 'not_established':
     case 'decode_failed':
       count(spanClaim)
@@ -93,10 +92,10 @@ interface ConversationEnd {
 /**
  * One conversation and what it settles with. A verdict is checked while the conversation is open: a conviction with a claim
  * the check contradicted or found not established goes back once with the exact finding, and the call that follows is
- * assessed whole, from scratch. A second such finding, or a check that contradicted itself, settles the conversation
- * whatever follows. A reviewer that repeats an assessed call, or ends without another, keeps what that call settled: the
- * same claims are never checked twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once
- * which fact is missing, unless a conviction was sent back before it.
+ * assessed whole, from scratch. A second such finding settles the conversation whatever follows. A reviewer that
+ * repeats an assessed call, or ends without another, keeps what that call settled: the same claims are never checked
+ * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing,
+ * unless a conviction was sent back before it.
  */
 async function converse(
   pass: Tier2JudgedPass,
@@ -120,9 +119,6 @@ async function converse(
     if (end.kind !== 'replied') return null
     const { spanClaim } = end
     switch (spanClaim.kind) {
-      case 'self_inconsistent':
-        refuted = end
-        return null
       case 'contradicted':
       case 'not_established':
         if (sentBack) {

@@ -16,7 +16,6 @@ export function spanClaimEndOf(
     case 'contradicted':
     case 'not_established':
       return { answer: 'acquitted', detail: `span_claim_${finding.kind}: ${finding.detail}` }
-    case 'self_inconsistent':
     case 'decode_failed':
       return { answer: 'unanswered', detail: `span_claim_${finding.kind}: ${finding.detail}` }
     default:

@@ -217,7 +217,7 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   const naming = (claim: string) => [{ claim, evidence: 'line 2 checks a role' }]
   const decode = (contradictions: unknown, verdict: string): string =>
     decodeSpanClaimReport(JSON.stringify({ contradictions, verdict })).kind
-  assert.equal(decode(naming('line 2 checks tenancy'), 'consistent'), 'self_inconsistent')
+  assert.equal(decode(naming('line 2 checks tenancy'), 'consistent'), 'contradicted')
   assert.equal(decode([], 'consistent'), 'consistent')
   assert.equal(decode('', 'consistent'), 'decode_failed', 'free text is not a report')
   assert.equal(decode(naming('line 2'), 'contradicted'), 'contradicted')
@@ -231,7 +231,9 @@ test('F14: a consistent report that names a contradiction verifies nothing', asy
   })
   const { summary } = await judgedWith(repo, submitted, mixed)
   assert.equal(summary.judged, 0)
-  assert.equal(summary.abstentions[0]!.assessment.reason, 'span_claim_self_inconsistent')
+  const { reason, detail } = summary.abstentions[0]!.assessment
+  assert.equal(reason, 'span_claim_mismatch')
+  assert.equal(detail, 'line 2 checks tenancy -> line 2 checks a role')
   assert.equal((await judgedWith(repo, submitted, CONSISTENT)).summary.judged, 1)
 })
 

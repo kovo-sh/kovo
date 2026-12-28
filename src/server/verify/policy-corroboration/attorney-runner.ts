@@ -27,8 +27,8 @@
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
  *      attorney's factual assertions, the masked lines of its cited spans and the probe JSON:
- *      a report that contradicts itself abstains at once (`span_claim_self_inconsistent`). A claim the evidence contradicts
- *      or does not establish goes back once, word for word, into the still open conversation, and the whole check runs again
+ *      a claim the evidence contradicts (any report that lists a contradiction, whatever its verdict) or does not establish
+ *      goes back once, word for word, into the still open conversation, and the whole check runs again
  *      on the corrected call; a second such finding abstains (`span_claim_mismatch`, `span_claim_not_established`). An
  *      unreadable report is asked of the check again, never of the reviewer (`span_claim_decode_failed`). The mint
  *      requires its finding, so no conviction settles unchecked.
@@ -762,7 +762,6 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     spanClaims: {
       consistent: claimsOf('consistent'),
       contradicted: claimsOf('contradicted'),
-      self_inconsistent: claimsOf('self_inconsistent'),
       not_established: claimsOf('not_established'),
       decode_failed: claimsOf('decode_failed'),
     },

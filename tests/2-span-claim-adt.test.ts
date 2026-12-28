@@ -1,7 +1,7 @@
 /**
- * Rung 1 (<5s, `$0`, loopback only): the five findings of the span-claim check, and what each one still allows.
- *   - `self_inconsistent`: final. No second check call, nothing back to the reviewer, no fresh conversation;
- *   - `contradicted`, `not_established`: back to the reviewer once, then the whole check again;
+ * Rung 1 (<5s, `$0`, loopback only): the four findings of the span-claim check, and what each one still allows.
+ *   - `contradicted` (any listed contradiction, whatever the verdict), `not_established`: back to the reviewer
+ *     once, then the whole check again;
  *   - `decode_failed`: the check alone is asked again, at most twice.
  * Only `consistent` convicts. The check also reads which fork each recorded exchange ran on.
  * Whether the live model picks the right verdict is a live property, not measured here.
@@ -56,11 +56,10 @@ const UNKNOWN_VERDICT = { contradictions: [], verdict: 'maybe' }
 const decoded = (report: unknown) =>
   decodeSpanClaimReport(typeof report === 'string' ? report : JSON.stringify(report))
 
-/** The whole policy, restated: a sixth finding does not compile here. */
+/** The whole policy, restated: a fifth finding does not compile here. */
 function allowedBy(kind: Kind): { readonly checks: number; readonly sentBack: number } {
   switch (kind) {
     case 'consistent':
-    case 'self_inconsistent':
       return { checks: 1, sentBack: 0 }
     case 'contradicted':
     case 'not_established':
@@ -78,9 +77,19 @@ describe('1. one report decodes to one finding', () => {
     assert.deepEqual(decoded({ ...CONSISTENT, unestablished: [] }), { kind: 'consistent' })
     assert.deepEqual(decoded(CONTRADICTED), { kind: 'contradicted', detail: LINE })
     assert.deepEqual(decoded(NOT_ESTABLISHED), { kind: 'not_established', detail: LINE })
-    assert.deepEqual(decoded(SELF_INCONSISTENT), {
-      kind: 'self_inconsistent',
-      detail: `consistent verdict with contradictions: ${LINE}`,
+  })
+
+  test('a listed contradiction is contradicted under any verdict, and its text is kept', () => {
+    for (const verdict of ['consistent', 'not_established', 'contradicted', 'maybe', null])
+      for (const [contradictions, detail] of [
+        [[ENTRY], LINE],
+        [[ENTRY, ENTRY], `${LINE}; ${LINE}`],
+        [['x'], '["x"]'],
+        [ENTRY, JSON.stringify(ENTRY)],
+      ] as const)
+        assert.deepEqual(decoded({ contradictions, verdict }), { kind: 'contradicted', detail })
+    assert.deepEqual(decoded({ contradictions: [], verdict: 'contradicted' }), {
+      ...{ kind: 'contradicted', detail: '(no detail)' },
     })
   })
 
@@ -103,14 +112,14 @@ describe('1. one report decodes to one finding', () => {
       [{ ...CONTRADICTED, note: 'x' }, 'contradicted'],
       [{ contradictions: ['x'], verdict: 'contradicted' }, 'contradicted'],
       [{ ...CONTRADICTED, unestablished: [ENTRY] }, 'contradicted'],
-      [{ ...SELF_INCONSISTENT, note: 'x' }, 'self_inconsistent'],
-      [{ contradictions: ['x'], verdict: 'consistent' }, 'self_inconsistent'],
-      [{ ...NOT_ESTABLISHED, contradictions: [ENTRY] }, 'self_inconsistent'],
-      [{ ...UNKNOWN_VERDICT, contradictions: [ENTRY] }, 'self_inconsistent'],
-      [{ contradictions: [ENTRY] }, 'self_inconsistent'],
-      [{ contradictions: ['x'], verdict: null }, 'self_inconsistent'],
-      [{ contradictions: ENTRY, verdict: 'consistent' }, 'self_inconsistent'],
-      [{ contradictions: ENTRY, verdict: 'maybe' }, 'self_inconsistent'],
+      [{ ...SELF_INCONSISTENT, note: 'x' }, 'contradicted'],
+      [{ contradictions: ['x'], verdict: 'consistent' }, 'contradicted'],
+      [{ ...NOT_ESTABLISHED, contradictions: [ENTRY] }, 'contradicted'],
+      [{ ...UNKNOWN_VERDICT, contradictions: [ENTRY] }, 'contradicted'],
+      [{ contradictions: [ENTRY] }, 'contradicted'],
+      [{ contradictions: ['x'], verdict: null }, 'contradicted'],
+      [{ contradictions: ENTRY, verdict: 'consistent' }, 'contradicted'],
+      [{ contradictions: ENTRY, verdict: 'maybe' }, 'contradicted'],
       [{ contradictions: ENTRY, verdict: 'contradicted' }, 'contradicted'],
     ] as const)
       assert.equal(decoded(report).kind, kind, JSON.stringify(report))
@@ -124,7 +133,8 @@ describe('1. one report decodes to one finding', () => {
   test('the run timeline stores every finding, and still reads one of an older run', () => {
     for (const report of [CONSISTENT, CONTRADICTED, SELF_INCONSISTENT, NOT_ESTABLISHED, 'x'])
       assert.deepEqual(factCheckSchema.parse(decoded(report)), decoded(report))
-    assert.equal(factCheckSchema.parse({ kind: 'unverifiable', detail: 'd' }).kind, 'unverifiable')
+    for (const kind of ['unverifiable', 'self_inconsistent'])
+      assert.equal(factCheckSchema.parse({ kind, detail: 'd' }).kind, kind)
   })
 
   test('the stratified eval convicts on consistent alone', () => {
@@ -132,7 +142,7 @@ describe('1. one report decodes to one finding', () => {
     const answers = [CONSISTENT, CONTRADICTED, NOT_ESTABLISHED, SELF_INCONSISTENT, 'x'].map(
       report => spanClaimEndOf(decoded(report), settled).answer,
     )
-    assert.deepEqual(answers, ['convicted', 'acquitted', 'acquitted', 'unanswered', 'unanswered'])
+    assert.deepEqual(answers, ['convicted', 'acquitted', 'acquitted', 'acquitted', 'unanswered'])
   })
 })
 
@@ -157,6 +167,10 @@ const endOf = (s: Awaited<ReturnType<typeof closeScan>>, trace: { get(name: stri
   const count = (name: string): number => trace.get(`policy.review.${name}`) ?? 0
   return {
     outcomes: settled?.detail['outcomes'],
+    abstained: s.storage
+      .eventsAfter(s.runId, 0)
+      .filter(e => e.kind === TIER2_JUDGED_EVENT.leadAbstained)
+      .map(({ detail }) => [detail['reason'], detail['detail']]),
     persisted: s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length,
     sentBack: count('span_claim.sent_back'),
     retried: count('insufficient.retried'),
@@ -176,58 +190,51 @@ async function reviewed(t: TestContext, replies: Parameters<typeof modelServer>[
 }
 
 describe('2. what each finding still allows, over the real close and provider transport', () => {
-  const ENDS = [
-    ['consistent', CONSISTENT, { judged: 1 }],
-    ['self_inconsistent', SELF_INCONSISTENT, { 'abstain.span_claim_self_inconsistent': 1 }],
-    [
-      'self_inconsistent',
-      { ...UNKNOWN_VERDICT, contradictions: [ENTRY] },
-      { 'abstain.span_claim_self_inconsistent': 1 },
-    ],
-    [
-      'self_inconsistent',
-      { ...CONSISTENT, contradictions: ENTRY },
-      { 'abstain.span_claim_self_inconsistent': 1 },
-    ],
-  ] as const
-  for (const [kind, report, outcomes] of ENDS)
-    test(`${kind}: final after one check call (${JSON.stringify(report)})`, async t => {
-      // Everything past the first report would convict.
-      const script = [FIRST, report, CORRECTED, CONSISTENT, CONSISTENT]
-      const r = await reviewed(
-        t,
-        script.map(x => ('kind' in x ? submits(x) : checked(x))),
-      )
-      const { checks, sentBack } = allowedBy(kind)
-      assert.deepEqual([r.outcomes, r.sentBack, r.retried], [outcomes, sentBack, 0])
-      assert.equal(r.bodies.length, 1 + checks)
-      assert.equal(r.persisted, kind === 'consistent' ? 1 : 0)
-      assert.equal(r.count(`span_claim.${kind}`), 1)
-    })
+  test('consistent: final after one check call', async t => {
+    const r = await reviewed(t, [
+      ...[submits(FIRST), checked(CONSISTENT), submits(CORRECTED), checked(CONSISTENT)],
+    ])
+    const { checks, sentBack } = allowedBy('consistent')
+    assert.deepEqual([r.outcomes, r.sentBack, r.retried], [{ judged: 1 }, sentBack, 0])
+    assert.deepEqual([r.bodies.length, r.persisted], [1 + checks, 1])
+    assert.equal(r.count('span_claim.consistent'), 1)
+  })
 
   const SENT_BACK = [
     ['not_established', NOT_ESTABLISHED, 'span_claim_not_established'],
     ['contradicted', CONTRADICTED, 'span_claim_mismatch'],
+    // A contradiction listed beside any other verdict, or as one bare entry.
+    ['contradicted', SELF_INCONSISTENT, 'span_claim_mismatch'],
+    ['contradicted', { ...NOT_ESTABLISHED, contradictions: [ENTRY] }, 'span_claim_mismatch'],
+    ['contradicted', { ...UNKNOWN_VERDICT, contradictions: [ENTRY] }, 'span_claim_mismatch'],
+    ['contradicted', { ...CONSISTENT, contradictions: ENTRY }, 'span_claim_mismatch'],
   ] as const
+  /** The finding's text as a request body carries it. */
+  const quoted = (report: unknown): string => {
+    const finding = decoded(report)
+    assert.ok(finding.kind !== 'consistent')
+    return JSON.stringify(finding.detail).slice(1, -1)
+  }
   for (const [kind, report, rejection] of SENT_BACK)
-    test(`TP ${kind}: sent back once, and the corrected call passes the whole check`, async t => {
+    test(`TP ${kind} (${JSON.stringify(report)}): sent back once, and the corrected call passes the whole check`, async t => {
       const r = await reviewed(t, [
         ...[submits(FIRST), checked(report), submits(CORRECTED), checked(CONSISTENT)],
       ])
       assert.deepEqual([r.outcomes, r.persisted, r.sentBack], [{ judged: 1 }, 1, 1])
       assert.equal(r.bodies.length, 2 + allowedBy(kind).checks)
+      assert.equal(r.count(`span_claim.${kind}`), 1)
       const [, , corrected, rechecked] = r.bodies as [string, string, string, string]
       assert.ok(corrected.includes(`rejected (${rejection})`))
-      assert.ok(corrected.includes(LINE) && corrected.includes('CLAIM UNDER REVIEW'))
+      assert.ok(corrected.includes(quoted(report)) && corrected.includes('CLAIM UNDER REVIEW'))
       assert.ok(rechecked.includes('CITED SPANS') && !rechecked.includes(ENTRY.evidence))
     })
 
   for (const [kind, report] of SENT_BACK)
-    test(`CLEAN ${kind}: the re-check withholds on any other finding, with no second send-back`, async t => {
+    test(`CLEAN ${kind} (${JSON.stringify(report)}): the re-check withholds on any other finding, with no second send-back`, async t => {
       for (const [again, reason, checks] of [
         [NOT_ESTABLISHED, 'span_claim_not_established', 2],
         [CONTRADICTED, 'span_claim_mismatch', 2],
-        [SELF_INCONSISTENT, 'span_claim_self_inconsistent', 2],
+        [SELF_INCONSISTENT, 'span_claim_mismatch', 2],
         // The check's own two retries, still nothing to the reviewer.
         [UNKNOWN_VERDICT, 'span_claim_decode_failed', 4],
       ] as const) {
@@ -238,6 +245,13 @@ describe('2. what each finding still allows, over the real close and provider tr
         ])
         const got = [r.outcomes, r.persisted, r.sentBack, r.retried, r.bodies.length]
         assert.deepEqual(got, [{ [`abstain.${reason}`]: 1 }, 0, 1, 0, 2 + checks], reason)
+        const finding = decoded(again)
+        assert.ok(finding.kind !== 'consistent')
+        assert.deepEqual(
+          r.abstained,
+          [[reason, finding.detail]],
+          'the lead keeps the exact finding',
+        )
       }
     })
 
@@ -260,8 +274,9 @@ describe('2. what each finding still allows, over the real close and provider tr
 })
 
 test('CLEAN: nothing a conversation submits after a refuted conviction replaces it', async t => {
-  for (const kind of ['contradicted', 'self_inconsistent'] as const)
+  for (const kind of ['contradicted', 'not_established'] as const)
     for (const later of [LATER, ACQUITS]) {
+      const reason = kind === 'contradicted' ? 'span_claim_mismatch' : 'span_claim_not_established'
       const s = await closeScan(t)
       s.seal(stripped())
       const session = s.open()
@@ -276,11 +291,9 @@ test('CLEAN: nothing a conversation submits after a refuted conviction replaces 
         conversations += 1
         assert.ok(correctionOf !== undefined && FIRST.kind === 'submitted')
         const correction = await correctionOf(FIRST.args)
-        if (kind === 'contradicted') {
-          assert.match(correction ?? '', /rejected \(span_claim_mismatch\)/)
-          assert.ok(CORRECTED.kind === 'submitted')
-          assert.equal(await correctionOf(CORRECTED.args), null, 'never sent back twice')
-        } else assert.equal(correction, null, 'nothing is sent back')
+        assert.ok(correction?.includes(`rejected (${reason})`))
+        assert.ok(CORRECTED.kind === 'submitted')
+        assert.equal(await correctionOf(CORRECTED.args), null, 'never sent back twice')
         assert.ok(later.kind === 'submitted')
         assert.equal(await correctionOf(later.args), null)
         return later
@@ -293,8 +306,6 @@ test('CLEAN: nothing a conversation submits after a refuted conviction replaces 
       }
       await close(s, scripted(argue, spanClaims), { session })
       const r = endOf(s, session.graph.trace as { get(name: string): number })
-      const reason =
-        kind === 'contradicted' ? 'span_claim_mismatch' : 'span_claim_self_inconsistent'
       assert.deepEqual([r.outcomes, r.persisted], [{ [`abstain.${reason}`]: 1 }, 0])
       const allowed = allowedBy(kind)
       assert.deepEqual([conversations, checks, r.sentBack], [1, allowed.checks, allowed.sentBack])

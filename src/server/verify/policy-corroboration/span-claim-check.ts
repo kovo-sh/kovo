@@ -117,10 +117,11 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
 /** The check's settled report: only `consistent` lets a verdict be minted. */
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
-  /** The cited lines or the probe refute a claim. The reviewer may correct it once, then all is checked again. */
+  /**
+   * The cited lines or the probe refute a claim: any report that lists a contradiction, whatever verdict stands beside it.
+   * The reviewer may correct it once, then all is checked again; the check itself is never asked again.
+   */
   | { readonly kind: 'contradicted'; readonly detail: string }
-  /** Any other verdict, or none, that still lists contradictions. Final: asking again could launder a contradiction. */
-  | { readonly kind: 'self_inconsistent'; readonly detail: string }
   /** The evidence neither shows nor refutes a claim. The reviewer may drop or re-support it once, then all is checked again. */
   | { readonly kind: 'not_established'; readonly detail: string }
   /** No report could be read. The check alone is asked again, never the reviewer. */
@@ -195,7 +196,7 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
   description:
     'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. List contradictions first (each ' +
     'one quotes the claim and, as evidence, the exact bytes or probe field it contradicts; [] when none), then the ' +
-    'verdict. A verdict other than contradicted with a non-empty contradictions list is discarded.',
+    'verdict. A non-empty contradictions list counts as contradicted, whatever the verdict.',
   parameters: {
     type: 'object',
     properties: {
@@ -488,13 +489,9 @@ export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
   const { contradictions, unestablished = [], verdict, ...unexpected } = parsed.raw
   const refuted = claimLinesOf(contradictions)
   const chosen = VERDICTS.find(v => v === verdict)
-  if (chosen === 'contradicted')
-    return { kind: 'contradicted', detail: refuted?.join('; ') || '(no detail)' }
-  if (listsEntries(contradictions)) {
-    const listed = refuted?.join('; ') ?? JSON.stringify(contradictions)
-    const detail = `${String(verdict)} verdict with contradictions: ${listed}`
-    return { kind: 'self_inconsistent', detail }
-  }
+  if (listsEntries(contradictions))
+    return { kind: 'contradicted', detail: refuted?.join('; ') ?? JSON.stringify(contradictions) }
+  if (chosen === 'contradicted') return { kind: 'contradicted', detail: '(no detail)' }
   const [extra] = Object.keys(unexpected)
   if (extra !== undefined) return undecoded(`unexpected key ${extra}`)
   const open = claimLinesOf(unestablished)

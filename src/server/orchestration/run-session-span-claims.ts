@@ -76,7 +76,6 @@ function findingOf(reports: FiledReports, finishReason: string | null): SpanClai
   if (only !== undefined && findings.length === 1) return only
   return (
     findings.find(f => f.kind === 'contradicted') ??
-    findings.find(f => f.kind === 'self_inconsistent') ??
     findings.find(f => f.kind === 'not_established') ?? {
       kind: 'decode_failed',
       detail: `${reports.length} ${SPAN_CLAIM_TOOL_NAME} calls (finish ${finishReason ?? 'none'})`,
@@ -134,7 +133,6 @@ export function liveSpanClaimCheckOf<Input>(
         switch (finding.kind) {
           case 'consistent':
           case 'contradicted':
-          case 'self_inconsistent':
           case 'not_established':
             return finding
           case 'decode_failed':

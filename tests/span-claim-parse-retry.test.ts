@@ -98,10 +98,10 @@ describe('a report that is no JSON is asked for again, at most twice', () => {
   for (const [report, kind] of [
     [CONSISTENT, 'consistent'],
     [CONTRADICTED, 'contradicted'],
-    [SELF_CONTRADICTING, 'self_inconsistent'],
+    [SELF_CONTRADICTING, 'contradicted'],
     [NOT_ESTABLISHED, 'not_established'],
   ] as const)
-    test(`two garbled reports, then ${kind}: the third reply settles it`, async () => {
+    test(`two garbled reports, then ${kind} (${report}): the third reply settles it`, async () => {
       const { finding, requests, prompts } = await checkOver([[CUT], [PROSE], [report]])
       assert.deepEqual([finding.kind, requests.length], [kind, 3])
       assert.deepEqual(prompts[2], prompts[1], 'the reminder is stated once, never stacked')
@@ -120,7 +120,7 @@ describe('a report that is no JSON is asked for again, at most twice', () => {
       assert.equal(requests.length, 3, JSON.stringify(last))
     }
     const { finding, requests } = await checkOver([[CUT], [SELF_CONTRADICTING]])
-    assert.deepEqual([finding.kind, requests.length], ['self_inconsistent', 2])
+    assert.deepEqual([finding.kind, requests.length], ['contradicted', 2])
   })
 
   test('CLEAN: silence and a garbled report share the two retries', async () => {
@@ -142,7 +142,7 @@ test('CLEAN: a readable verdict, or a garbled report beside another, is never re
     [[CONTRADICTED], 'contradicted'],
     [[JSON.stringify({ contradictions: ['x'], verdict: 'contradicted' })], 'contradicted'],
     [[CUT, CONTRADICTED], 'contradicted'],
-    [[SELF_CONTRADICTING], 'self_inconsistent'],
+    [[SELF_CONTRADICTING], 'contradicted'],
     [[NOT_ESTABLISHED], 'not_established'],
     [[CONSISTENT], 'consistent'],
   ] as const) {

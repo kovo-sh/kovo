@@ -95,7 +95,6 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     case 'no_restriction_span':
     case 'span_claim_mismatch':
     case 'span_claim_not_established':
-    case 'span_claim_self_inconsistent':
     case 'span_claim_decode_failed':
     case 'effect_served_only':
     case 'probe_unrecorded':
