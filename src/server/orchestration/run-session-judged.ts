@@ -208,7 +208,8 @@ function acquittedKeysOf(session: Tier2JudgedSession): ReadonlySet<string> {
 function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { trace } = session.graph
   const { state_delta, disclosure, db_row, opaque_bytes } = summary.effects
-  const { consistent, contradicted, unverifiable } = summary.spanClaims
+  const { consistent, contradicted, self_inconsistent, not_established, decode_failed } =
+    summary.spanClaims
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
   trace.count(
@@ -231,7 +232,9 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.peak_sandboxes', summary.peakSandboxes)
   trace.count('policy.review.span_claim.consistent', consistent)
   trace.count('policy.review.span_claim.contradicted', contradicted)
-  trace.count('policy.review.span_claim.unverifiable', unverifiable)
+  trace.count('policy.review.span_claim.self_inconsistent', self_inconsistent)
+  trace.count('policy.review.span_claim.not_established', not_established)
+  trace.count('policy.review.span_claim.decode_failed', decode_failed)
   trace.count('policy.review.span_claim.sent_back', summary.spanClaimsSentBack)
   trace.count('policy.review.insufficient.clarified', summary.insufficientClarified)
   trace.count('policy.review.insufficient.retried', summary.insufficientRetried)

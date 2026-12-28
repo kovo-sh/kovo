@@ -14,7 +14,7 @@
  *  6. a `catch` without a binding that returns in a target-log module: the cause of an unreadable log is lost.
  *
  * Scoped shapes, each from one landed fix ({@link STEP_RULES}, {@link gapProjections}):
- *  7. review: a `catch` around an awaited host call answers a model outcome (`failed`, `unverifiable`);
+ *  7. review: a `catch` around an awaited host call answers a model outcome (`failed`, `decode_failed`);
  *  8. lab: a `catch` answers a `LabDbGap` that is not `transient`, so a passing fault is kept for the run;
  *  9. LLM transport: an unreadable `Response` body reads as `''`;
  *  10. prove host: a `Promise<void>` send whose `catch` only counts, so its caller never retries (not a send whose own
@@ -223,7 +223,7 @@ const countsSendOutcome = (tried: ts.Block): boolean =>
       some(s, x => ts.isAwaitExpression(x) && calleeName(unwrapExpression(x.expression)) !== ''),
   )
 
-const MODEL_OUTCOMES: ReadonlySet<string> = new Set(['failed', 'unverifiable'])
+const MODEL_OUTCOMES: ReadonlySet<string> = new Set(['failed', 'decode_failed'])
 const GAP_MEMBERS: ReadonlySet<string> = new Set(['permanence', 'reason', 'detail'])
 const COUNTERS: ReadonlySet<string> = new Set(['onCounter'])
 const WARNINGS: ReadonlySet<string> = new Set(['emitWarning', 'warn'])
@@ -549,7 +549,7 @@ const CLEAN: Readonly<Record<string, string>> = {
     "  try { return await attorney.argue(brief) } catch (err) { return hostReviewFaultOf('attorney', err) }",
     '}',
     'export function decode(text) {',
-    "  try { return JSON.parse(text) } catch (err) { return { kind: 'unverifiable', detail: String(err) } }",
+    "  try { return JSON.parse(text) } catch (err) { return { kind: 'decode_failed', detail: String(err) } }",
     '}',
     '',
   ].join('\n'),

@@ -10,9 +10,8 @@
  *
  * The check answers one literal question through its one tool (`report_span_check`): does any factual assertion
  * contradict the cited bytes or the probe?
- * Anything but a decoded `consistent` report (a contradiction, an undecodable report, a `consistent` one that still lists
- * contradictions after the caller asked once for a corrected call) makes the runner abstain
- * `INSUFFICIENT_EVIDENCE`, and a check that threw settles the case `faulted` (`HostReviewFault`): fail closed, the check
+ * Only a decoded `consistent` report lets a conviction stand; `SpanClaimFinding` states what each other one still allows.
+ * All of them end in an abstain, and a check that threw settles the case `faulted` (`HostReviewFault`): fail closed, the check
  * can only withhold a verdict, never mint one.
  *
  * `SpanClaimCheck` is the injected seam: the live attorney binder asks the run's configured scan model, and an offline
@@ -29,6 +28,7 @@ import {
   type CaseParty,
   type DefenseCaseDoc,
 } from './case-file.ts'
+import type { CaseForkLabel } from './case-fork-label.ts'
 import type { HostReviewFault, ReviewWallEnd } from './host-review-fault.ts'
 import {
   buildReviewPrompt,
@@ -65,6 +65,7 @@ interface SpanClaimStepRow {
   readonly path: string
   readonly status: number
   readonly party: CaseParty
+  readonly fork: CaseForkLabel
 }
 
 /**
@@ -89,6 +90,7 @@ export interface SpanClaimProbe {
   readonly path: string
   readonly status: number
   readonly party: CaseParty | 'none'
+  readonly fork: CaseForkLabel
   readonly request: CaseBody
   readonly response: CaseBody
   readonly timeline: readonly SpanClaimTimelineStep[]
@@ -124,8 +126,14 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
 /** The check's settled report: only `consistent` lets either tier mint a verdict. */
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
+  /** The cited lines or the probe refute a claim. Final: never asked again, never sent back. */
   | { readonly kind: 'contradicted'; readonly detail: string }
-  | { readonly kind: 'unverifiable'; readonly detail: string }
+  /** Another verdict that still lists contradictions. Final too: asking again could launder a contradiction. */
+  | { readonly kind: 'self_inconsistent'; readonly detail: string }
+  /** The evidence neither shows nor refutes a claim. The reviewer may drop or re-support it once, then all is checked again. */
+  | { readonly kind: 'not_established'; readonly detail: string }
+  /** No report could be read. The check alone is asked once more, never the reviewer. */
+  | { readonly kind: 'decode_failed'; readonly detail: string }
 
 /** How one check call ended: the model's settled report, or the pass wall before it. */
 export type SpanClaimCheckEnd = SpanClaimFinding | ReviewWallEnd
@@ -156,8 +164,8 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     const r = rowOfStep.get(t.step)
     if (r === undefined) return []
     const { step, exchangeId, method, path, status } = t
-    const { slot, party, request, response } = r
-    const named = { step, exchangeId, slot, method, path, status, party }
+    const { slot, party, fork, request, response } = r
+    const named = { step, exchangeId, slot, method, path, status, party, fork }
     return [
       r === row ? { ...named, same_as_top_level_probe: true } : { ...named, request, response },
     ]
@@ -170,6 +178,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     path: probed.path,
     status: row.status,
     party: row.party,
+    fork: row.fork,
     request: row.request,
     response: row.response,
     timeline,
@@ -181,8 +190,13 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
 }
 
 export const SPAN_CLAIM_TOOL_NAME = 'report_span_check'
-const VERDICTS = ['consistent', 'contradicted'] as const
-const REPORT_KEYS: readonly string[] = ['contradictions', 'verdict']
+const VERDICTS = ['consistent', 'contradicted', 'not_established'] as const
+const CLAIM_ENTRY = {
+  type: 'object',
+  properties: { claim: { type: 'string' }, evidence: { type: 'string' } },
+  required: ['claim', 'evidence'],
+  additionalProperties: false,
+} as const
 
 /** Provider-neutral tool schema (the `{ name, description, parameters }` shape the attorney's tools use). */
 export const SPAN_CLAIM_TOOL = Object.freeze({
@@ -190,7 +204,7 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
   description:
     'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. List contradictions first (each ' +
     'one quotes the claim and, as evidence, the exact bytes or probe field it contradicts; [] when none), then the ' +
-    'verdict. A consistent verdict with a non-empty contradictions list is discarded.',
+    'verdict. A verdict other than contradicted with a non-empty contradictions list is discarded.',
   parameters: {
     type: 'object',
     properties: {
@@ -199,16 +213,18 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
         description:
           'MUST be [] when verdict is "consistent": never a confirming note, an explanation or a caveat. Populate it ONLY ' +
           'when verdict is "contradicted", with the factual contradictions.',
-        items: {
-          type: 'object',
-          properties: { claim: { type: 'string' }, evidence: { type: 'string' } },
-          required: ['claim', 'evidence'],
-          additionalProperties: false,
-        },
+        items: CLAIM_ENTRY,
+      },
+      unestablished: {
+        type: 'array',
+        description:
+          'ONLY when verdict is "not_established": each claim the evidence neither shows nor refutes and, as evidence, what ' +
+          'is missing. Leave it out otherwise.',
+        items: CLAIM_ENTRY,
       },
       verdict: { type: 'string', enum: [...VERDICTS] },
     },
-    required: [...REPORT_KEYS],
+    required: ['contradictions', 'verdict'],
     additionalProperties: false,
   },
 })
@@ -224,7 +240,10 @@ const PROBE_GUIDE = `\
   the probed record's fields that state it). actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
-  means the timeline step with that exchangeId. The
+  means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
+  lab fork (fork_<n>: its own copy, whose later state no other fork and not the live target shares) or unattested (not
+  recorded). Exchanges on different forks are separate sequences: never report one as contradicting the order, the owner
+  or the state another shows. Within one fork the timeline is one sequence. The
   scope of a refusal or 404 says what its request named: same_object the probed object, parent_object a parent or
   reference of it, owner_query a listing filtered by an id the probed record held, collection_or_role no object. A
   redirected outcome is a 302 to location, away from an object the identical request served another persona. A body kind is full, cut (only a prefix was recorded), binary (recorded, not shown) or none (none
@@ -240,7 +259,10 @@ const PROBE_GUIDE = `\
 /** How to fill the report: the last words of either prompt. */
 const REPORT_RULE = `\
 contradictions MUST be [] whenever verdict is consistent: never put a confirming note, an explanation or a non-blocking
-caveat there. Its entries are reserved for verdict contradicted, one per factual contradiction. Call
+caveat there. Its entries are reserved for verdict contradicted, one per factual contradiction. Report not_established,
+never contradicted, when nothing refutes any claim but the CLAIMS state as fact, about a line they cite or an exchange
+they name, something it neither shows nor refutes: list each such claim in unestablished. A claim about code outside the
+cited lines is not one, and any contradiction makes the verdict contradicted. Call
 ${SPAN_CLAIM_TOOL_NAME} exactly once.`
 
 /** The access-control check (fresh context: no case file, no label, no attorney conversation). */
@@ -504,8 +526,8 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** The listed contradictions as `claim -> evidence` lines, or `null` when any entry is malformed. */
-function contradictionLinesOf(raw: unknown): readonly string[] | null {
+/** Listed claims as `claim -> evidence` lines, or `null` when any entry is malformed. */
+function claimLinesOf(raw: unknown): readonly string[] | null {
   if (!Array.isArray(raw)) return null
   const lines: string[] = []
   for (const entry of raw as readonly unknown[]) {
@@ -533,46 +555,43 @@ function parseReport(rawArguments: string): ParsedReport {
   }
 }
 
+/** Whether a `contradictions` value names anything at all, whatever the shape of its entries. */
+const listsEntries = (raw: unknown): boolean => Array.isArray(raw) && raw.length > 0
+
 /**
- * Whether a report says `consistent` and still lists contradictions, whatever the shape of its entries. The caller may
- * ask once for a corrected call; `decodeSpanClaimReport` never reads such a report as `consistent`.
+ * Fail-closed decode of one `report_span_check` call's raw arguments. A contradiction is read before anything that is wrong
+ * with the call: `decode_failed` is asked again, and no second draw may replace a contradiction the check already named.
  */
-export function isSelfContradictingReport(rawArguments: string): boolean {
-  const parsed = parseReport(rawArguments)
-  if (parsed.kind === 'unreadable') return false
-  const { contradictions, verdict } = parsed.raw
-  return verdict === 'consistent' && Array.isArray(contradictions) && contradictions.length > 0
-}
-
-/** The answer to such a report: the model itself decides which half of it was meant. */
-export const SELF_CONTRADICTING_REPORT_NUDGE = `\
-Report not accepted: verdict "consistent" requires contradictions: [], but contradictions was not empty. Check each entry
-you listed again, then call ${SPAN_CLAIM_TOOL_NAME} once more with EITHER verdict "contradicted" and the factual
-contradictions, if any entry is one, OR verdict "consistent" and contradictions: [], if every entry only confirms a claim
-or is a non-blocking caveat.`
-
-/** Fail-closed decode of one `report_span_check` call's raw arguments. */
 export function decodeSpanClaimReport(rawArguments: string): SpanClaimFinding {
+  const undecoded = (detail: string): SpanClaimFinding => ({ kind: 'decode_failed', detail })
   const parsed = parseReport(rawArguments)
-  if (parsed.kind === 'unreadable') return { kind: 'unverifiable', detail: parsed.detail }
-  const { raw } = parsed
-  const extra = Object.keys(raw).find(k => !REPORT_KEYS.includes(k))
-  if (extra !== undefined) return { kind: 'unverifiable', detail: `unexpected key ${extra}` }
-  const { contradictions, verdict } = raw
-  const listed = contradictionLinesOf(contradictions)
-  if (listed === null)
-    return { kind: 'unverifiable', detail: 'contradictions not a list of { claim, evidence }' }
-  const detail = listed.join('; ')
+  if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
+  const { contradictions, unestablished = [], verdict, ...unexpected } = parsed.raw
+  const refuted = claimLinesOf(contradictions)
   const chosen = VERDICTS.find(v => v === verdict)
-  if (chosen === undefined) return { kind: 'unverifiable', detail: `verdict ${String(verdict)}` }
+  if (chosen === 'contradicted')
+    return { kind: 'contradicted', detail: refuted?.join('; ') || '(no detail)' }
+  if (chosen !== undefined && listsEntries(contradictions)) {
+    const listed = refuted?.join('; ') ?? JSON.stringify(contradictions)
+    return { kind: 'self_inconsistent', detail: `${chosen} verdict with contradictions: ${listed}` }
+  }
+  const [extra] = Object.keys(unexpected)
+  if (extra !== undefined) return undecoded(`unexpected key ${extra}`)
+  const open = claimLinesOf(unestablished)
+  if (refuted === null || open === null)
+    return undecoded(
+      `${refuted === null ? 'contradictions' : 'unestablished'} not a list of { claim, evidence }`,
+    )
   switch (chosen) {
+    case undefined:
+      return undecoded(`verdict ${String(verdict)}`)
+    case 'not_established':
+      return { kind: 'not_established', detail: open.join('; ') || '(no detail)' }
     case 'consistent':
-      // A report that names a contradiction and still says `consistent` contradicts itself: it verifies nothing.
-      return listed.length === 0
+      // A listed claim is a report that the evidence does not establish it, whatever the verdict beside it says.
+      return open.length === 0
         ? { kind: 'consistent' }
-        : { kind: 'unverifiable', detail: `consistent verdict with contradictions: ${detail}` }
-    case 'contradicted':
-      return { kind: 'contradicted', detail: detail || '(no detail)' }
+        : { kind: 'not_established', detail: open.join('; ') }
     default:
       return assertNever(chosen, 'SpanClaimVerdict')
   }

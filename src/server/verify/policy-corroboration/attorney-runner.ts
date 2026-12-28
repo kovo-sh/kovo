@@ -13,7 +13,7 @@
  *      rule: the first ended `label_insufficient_evidence` although it cited both an `unguarded_path` and a
  *      `restriction`, even after it was asked once, in the conversation, which fact is missing (`insufficient-
  *      evidence-followup.ts`). No other end earns either: not an acquittal, not an uncited `INSUFFICIENT_EVIDENCE`,
- *      and no conversation whose conviction the span-claim check contradicted. The second runs the whole of steps 4
+ *      and no conversation whose conviction the span-claim check refuted or sent back. The second runs the whole of steps 4
  *      and 5; what it answers settles the case, and when it answers nothing the first answer stands. The caller sizes
  *      `lanes` to the cases it can pay for, and the live provider's health paces how many are open within it
  *      (`attorney-burst-pacer.ts`). No per-case step, turn or call cap exists; the pass ends at the caller's `signal`
@@ -25,8 +25,10 @@
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
  *      attorney's factual assertions, the masked lines of its cited spans and the probe JSON:
- *      the first contradiction goes back once, word for word, into the still open conversation, and the whole check runs
- *      again on the corrected call; an uncorrected or second one abstains `span_claim_mismatch`, no usable report `span_claim_check_failed`. The mint
+ *      a contradiction abstains at once (`span_claim_mismatch`), and so does a report that contradicts itself
+ *      (`span_claim_check_failed`). A claim the evidence does not establish goes back once, word for word, into the still open
+ *      conversation, and the whole check runs again on the corrected call; still unestablished, it abstains
+ *      `span_claim_not_established`. An unreadable report is asked of the check once more, never of the reviewer. The mint
  *      requires its finding, so no conviction settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
@@ -165,7 +167,7 @@ export function checkSubmitVerdictCall(
 
 /**
  * Asked once a conversation has a decodable verdict and before it ends: the text that sends the verdict back into the same
- * conversation, or `null` when the conversation may end with it. A conversation sends back at most one refuted conviction and
+ * conversation, or `null` when the conversation may end with it. A conversation sends back at most one conviction with an unestablished claim and
  * one well-cited `INSUFFICIENT_EVIDENCE`.
  */
 export type VerdictCorrection = (args: unknown) => Promise<string | null>
@@ -261,7 +263,7 @@ export interface Tier2JudgedSummary {
   readonly burst: BurstTelemetry
   /** What the fresh-context span-claim check reported on would-be convictions. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
-  /** Convictions the check contradicted that went back to their reviewer (at most one per review). */
+  /** Convictions with an unestablished claim that went back to their reviewer (at most one per review). */
   readonly spanClaimsSentBack: number
   /** Well-cited `INSUFFICIENT_EVIDENCE` verdicts asked which fact is missing (at most one per conversation). */
   readonly insufficientClarified: number
@@ -621,7 +623,9 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     spanClaims: {
       consistent: claimsOf('consistent'),
       contradicted: claimsOf('contradicted'),
-      unverifiable: claimsOf('unverifiable'),
+      self_inconsistent: claimsOf('self_inconsistent'),
+      not_established: claimsOf('not_established'),
+      decode_failed: claimsOf('decode_failed'),
     },
     spanClaimsSentBack,
     insufficientClarified,

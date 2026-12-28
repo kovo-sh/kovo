@@ -2,8 +2,8 @@
  * Rung-1 (<5s, $0, loopback only): three Tier 2 review inputs.
  *   1. what the application answered a recorded persona that a reference of the probed record names is shown beside the
  *      actor's own identity reads, blinded alike, as a raw fact that restricts nothing;
- *   2. a conviction the span-claim check contradicts goes back to its reviewer once, in the same conversation, with the
- *      exact contradiction; the corrected call passes the whole check again or abstains;
+ *   2. a conviction with a claim the span-claim check found not established goes back to its reviewer once, in the same
+ *      conversation, with the exact finding; the corrected call passes the whole check again or abstains;
  *   3. the check is told to test whether a cited base class, mixin or decorator applies to the handler, and what the cited
  *      branch of a filter really withholds.
  * Whether the live model obeys the prompts is a live property, not measured here.
@@ -273,10 +273,19 @@ const reports = (...contradictions: readonly { claim: string; evidence: string }
     },
   ],
 })
+const unestablished = (claim: object) => ({
+  text: '',
+  calls: [
+    {
+      name: SPAN_CLAIM_TOOL_NAME,
+      arguments: { contradictions: [], unestablished: [claim], verdict: 'not_established' },
+    },
+  ],
+})
 const WRONG = submits(argsOf(CONVICTS, { violationCase: 'The list handler has no role check.' }))
 const RIGHT = submits(argsOf(CONVICTS, { violationCase: 'The rotate handler has no role check.' }))
 const SLIP = { claim: 'the list handler has no role check', evidence: '2| req.user.role' }
-const SENT_BACK = 'rejected (span_claim_mismatch)'
+const SENT_BACK = 'rejected (span_claim_not_established)'
 
 /** One run closed for real over the provider transport; the loopback model answers with `replies` in order. */
 async function reviewed(
@@ -309,14 +318,14 @@ async function reviewed(
   }
 }
 
-describe('2. a contradicted conviction goes back to its reviewer once', () => {
-  test('TP: the exact contradiction comes back in the same conversation and the corrected call is judged', async t => {
-    const r = await reviewed(t, [WRONG, reports(SLIP), RIGHT, reports()])
+describe('2. a conviction with an unestablished claim goes back to its reviewer once', () => {
+  test('TP: the exact finding comes back in the same conversation and the corrected call is judged', async t => {
+    const r = await reviewed(t, [WRONG, unestablished(SLIP), RIGHT, reports()])
     assert.deepEqual([r.outcomes, r.persisted, r.sentBack], [{ judged: 1 }, 1, 1])
     assert.equal(r.bodies.length, 4)
     const [asked, , corrected, rechecked] = r.bodies as [string, string, string, string]
     assert.ok(!asked.includes(SENT_BACK) && corrected.includes(SENT_BACK))
-    assert.ok(corrected.includes(`${SLIP.claim} -> ${SLIP.evidence}`), 'the exact contradiction')
+    assert.ok(corrected.includes(`${SLIP.claim} -> ${SLIP.evidence}`), 'the exact finding')
     assert.ok(corrected.includes('CLAIM UNDER REVIEW'), 'the conversation it came from')
     // The whole check runs again, from scratch, on the corrected claims alone.
     assert.ok(rechecked.includes('The rotate handler has no role check.'))
@@ -332,35 +341,39 @@ describe('2. a contradicted conviction goes back to its reviewer once', () => {
     assert.deepEqual([factCheck.prompts.length, factCheck.answers.length], [1, 1])
   })
 
-  test('CLEAN: a second contradiction abstains, and nothing is sent back again', async t => {
+  test('CLEAN: a second unestablished claim abstains, and nothing is sent back again', async t => {
     const second = { claim: 'rotate has no check', evidence: '1| guarded' }
-    const r = await reviewed(t, [WRONG, reports(SLIP), RIGHT, reports(second)])
-    assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0])
+    const r = await reviewed(t, [WRONG, unestablished(SLIP), RIGHT, unestablished(second)])
+    assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_not_established': 1 }, 0])
     assert.deepEqual([r.bodies.length, r.sentBack], [4, 1])
     assert.equal(r.reason, `${second.claim} -> ${second.evidence}`)
   })
 
-  test('CLEAN: the refuted call repeated, or no other call, keeps the contradiction without a second draw', async t => {
+  test('CLEAN: the call repeated, or no other call, keeps the finding without a second draw', async t => {
     const silent = { text: 'I stand by it.', calls: [] }
     for (const [name, replies, requests] of [
-      ['repeated', [WRONG, reports(SLIP), WRONG, reports()], 3],
-      ['silent', [WRONG, reports(SLIP), silent, silent, reports()], 4],
+      ['repeated', [WRONG, unestablished(SLIP), WRONG, reports()], 3],
+      ['silent', [WRONG, unestablished(SLIP), silent, silent, reports()], 4],
     ] as const) {
       const r = await reviewed(t, replies)
-      assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0], name)
+      assert.deepEqual(
+        [r.outcomes, r.persisted],
+        [{ 'abstain.span_claim_not_established': 1 }, 0],
+        name,
+      )
       assert.equal(r.bodies.length, requests, name)
       assert.equal(r.reason, `${SLIP.claim} -> ${SLIP.evidence}`, name)
     }
   })
 
-  test('CLEAN: an acquittal is final at once, first or after a contradiction', async t => {
+  test('CLEAN: an acquittal is final at once, first or after a call sent back', async t => {
     const acquits = submits(argsOf(ACQUITS))
     const first = await reviewed(t, [acquits, RIGHT, reports()])
     assert.deepEqual(
       [first.outcomes, first.bodies.length, first.sentBack],
       [...[{ 'abstain.label_intentionally_open': 1 }, 1, 0]],
     )
-    const later = await reviewed(t, [WRONG, reports(SLIP), acquits, RIGHT, reports()])
+    const later = await reviewed(t, [WRONG, unestablished(SLIP), acquits, RIGHT, reports()])
     assert.deepEqual(
       [later.outcomes, later.bodies.length, later.sentBack],
       [...[{ 'abstain.label_intentionally_open': 1 }, 3, 1]],
@@ -372,10 +385,10 @@ describe('2. a contradicted conviction goes back to its reviewer once', () => {
       text: '',
       calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions: [], verdict: 'maybe' } }],
     }
-    const r = await reviewed(t, [WRONG, unreadable, RIGHT, reports()])
+    const r = await reviewed(t, [WRONG, unreadable, unreadable, RIGHT, reports()])
     assert.deepEqual(
       [r.outcomes, r.bodies.length, r.sentBack],
-      [...[{ 'abstain.span_claim_check_failed': 1 }, 2, 0]],
+      [...[{ 'abstain.span_claim_check_failed': 1 }, 3, 0]],
     )
   })
 })
@@ -429,13 +442,13 @@ describe('3. a cited restriction has to apply where the claim says it does', () 
             citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
           }),
         )
-      const refuted = reports({ claim, evidence })
-      const replies = [convicts(claim), refuted, convicts(`${claim}, as cited`), refuted]
+      const replies = [convicts(claim), reports({ claim, evidence }), convicts(claim), reports()]
       const r = await reviewed(t, replies, source)
       assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0])
-      const [, check, sentBack] = r.bodies as [string, string, string]
+      assert.deepEqual([r.bodies.length, r.sentBack], [2, 0], 'a contradiction is final')
+      const [, check] = r.bodies as [string, string]
       const wire = (text: string): string => JSON.stringify(text).slice(1, -1)
       for (const line of source) assert.ok(check.includes(wire(line)), 'the check reads the lines')
-      assert.ok(sentBack.includes(wire(`${claim} -> ${evidence}`)))
+      assert.equal(r.reason, `${claim} -> ${evidence}`)
     })
 })

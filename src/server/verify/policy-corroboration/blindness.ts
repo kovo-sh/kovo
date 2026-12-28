@@ -22,6 +22,7 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
+import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
@@ -91,6 +92,8 @@ export interface ReviewerFact {
   readonly actorTenant: string | null
   /** Decided once for every reader (`isAnonymousKisFact`), the capsule's sealed anonymous controls included. */
   readonly isAnonymous: boolean
+  /** Where it ran; the renderer shows its neutral label alone (`case-fork-label.ts`). */
+  readonly universe: StateUniverse
 }
 
 /** Which exchange plays which part. The claim's probe is always named `probe`, also when it is listed as a control. */
@@ -188,6 +191,7 @@ function factProjectionOf(snapshot: KernelInputSnapshotV1): FactProjection {
     actorPersona: f.actorPersona,
     actorTenant: f.actorTenant,
     isAnonymous: isAnonymousKisFact(snapshot, f),
+    universe: stateUniverseOf(f),
   })
 }
 
@@ -204,6 +208,7 @@ export type ReviewerIdentityRead = Pick<
   | 'response'
   | 'requestContentType'
   | 'responseContentType'
+  | 'universe'
 > &
   WithholdsPriorJudgment
 
@@ -219,6 +224,7 @@ export function reviewerIdentityReadsOf(
     response: f.response,
     requestContentType: f.requestContentType,
     responseContentType: f.responseContentType,
+    universe: f.universe,
   }))
 }
 

@@ -2,29 +2,23 @@
  * The live binder's fresh-context span-claim check (`span-claim-check.ts`): ONE one-shot model call per would-be
  * Tier 2 `judged` or Tier 3 `source_evidenced` verdict, on the reviewer's own model pool (the run's configured scan
  * model; Flash-only policy enforced by `attorneyPoolOf`), with a system prompt + one user message and the single
- * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label. A reply without exactly one
- * decodable `report_span_check` call is `unverifiable` (the runner then abstains, fail closed).
+ * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label.
  *
- * A reply that filed NO report, or a lone one whose arguments are no JSON object, settled nothing, so the same claims are
- * asked once more; the reply to a garbled report's retry is final. A lone report that says `consistent` and still lists
- * contradictions is answered once, in the same conversation, for the model to correct; the corrected call is final. Every
- * other filed report is final at once, a contradicted, schema-invalid or duplicated one included: re-asking those would
- * re-roll a verdict until it passes.
- * A claim is held only while its call is live: an identical overlapping claim is refused `unverifiable`, and a failed,
+ * A reply no single report can be read from (`decode_failed`) settled nothing, so the same claims are asked once more in a
+ * fresh context, and that reply is final. Every report that could be read is final at once: asking again would re-roll a
+ * verdict until it passes.
+ * A claim is held only while its call is live: an identical overlapping claim is refused `decode_failed`, and a failed,
  * aborted or unsettled one releases its hold, so a later retry is served.
  */
+import { assertNever } from '../../shared/run-status.ts'
 import type { FactCheckWatch } from '../observability/post-loop-verdict-records.ts'
 import type {
-  SwarmLlmMessage,
   SwarmLlmPort,
   SwarmLlmResponse,
   SwarmLlmToolDef,
 } from '../engine/coding-swarm/swarm-llm-types.ts'
-import { historyToolArguments } from '../engine/assistant-parts-codec.ts'
 import {
   decodeSpanClaimReport,
-  isSelfContradictingReport,
-  SELF_CONTRADICTING_REPORT_NUDGE,
   SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
   spanClaimSystemPromptOf,
@@ -59,24 +53,23 @@ export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaim
   user: spanClaimUserMessageOf(input),
 })
 
-/** The reply and the host's answer to each of its calls, as the conversation continues after a self-contradicting report. */
-const correctionTurnOf = (reply: SwarmLlmResponse): readonly SwarmLlmMessage[] => [
-  {
-    ...{ role: 'assistant', content: reply.text, tool_calls: reply.toolCalls },
-    ...(reply.reasoning ? { reasoning: reply.reasoning } : {}),
-  },
-  ...reply.toolCalls.map(({ id }): SwarmLlmMessage => ({
-    ...{ role: 'tool', tool_call_id: id, content: SELF_CONTRADICTING_REPORT_NUDGE },
-  })),
-]
+type FiledReports = SwarmLlmResponse['toolCalls']
 
-/** Whether the lone report's arguments are no JSON object (cut or malformed), so no verdict was read from them. */
-const isGarbled = (reports: SwarmLlmResponse['toolCalls']): boolean => {
-  const [report] = reports
+/**
+ * What one reply reported. Several reports in one reply are no single report, but the gravest finding among them stands: a
+ * contradiction filed beside another call is never re-asked.
+ */
+function findingOf(reports: FiledReports, finishReason: string | null): SpanClaimFinding {
+  const findings = reports.map(report => decodeSpanClaimReport(report.function.arguments))
+  const [only] = findings
+  if (only !== undefined && findings.length === 1) return only
   return (
-    report !== undefined &&
-    reports.length === 1 &&
-    historyToolArguments(report.function.arguments).kind === 'malformed'
+    findings.find(f => f.kind === 'contradicted') ??
+    findings.find(f => f.kind === 'self_inconsistent') ??
+    findings.find(f => f.kind === 'not_established') ?? {
+      kind: 'decode_failed',
+      detail: `${reports.length} ${SPAN_CLAIM_TOOL_NAME} calls (finish ${finishReason ?? 'none'})`,
+    }
   )
 }
 
@@ -99,16 +92,12 @@ export function liveSpanClaimCheckOf<Input>(
     { system, user }: SpanClaimMessages,
     signal: AbortSignal,
     watch: FactCheckWatch,
-    corrects: SwarmLlmResponse | null = null,
-  ) => {
-    // The timeline already holds the first prompt and its reply, so a correction records only the text it adds.
-    const said = corrects === null ? user : SELF_CONTRADICTING_REPORT_NUDGE
-    const res = await watch({ system, user: said }, () =>
+  ): Promise<SpanClaimFinding> => {
+    const res = await watch({ system, user }, () =>
       llmOf(SPAN_CLAIM_TOOL, signal).complete({
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },
-          ...(corrects === null ? [] : correctionTurnOf(corrects)),
         ],
         tools: [SPAN_CLAIM_TOOL_DEF],
         toolChoice: 'required',
@@ -116,7 +105,7 @@ export function liveSpanClaimCheckOf<Input>(
       }),
     )
     const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
-    return { reports, res }
+    return findingOf(reports, res.finishReason)
   }
   const check = async (
     input: Input,
@@ -126,31 +115,21 @@ export function liveSpanClaimCheckOf<Input>(
     const messages = messagesOf(input)
     const claim = JSON.stringify([messages.system, messages.user])
     if (live.has(claim))
-      return { kind: 'unverifiable', detail: 'an identical span claim is already being checked' }
+      return { kind: 'decode_failed', detail: 'an identical span claim is already being checked' }
     live.add(claim)
     try {
-      let reply = await ask(messages, signal, watch)
-      const garbled = isGarbled(reply.reports)
-      if ((reply.reports.length === 0 || garbled) && !signal.aborted)
-        reply = await ask(messages, signal, watch)
-      const [filed] = reply.reports
-      if (
-        !garbled &&
-        filed !== undefined &&
-        reply.reports.length === 1 &&
-        isSelfContradictingReport(filed.function.arguments) &&
-        !signal.aborted
-      )
-        reply = await ask(messages, signal, watch, reply.res)
-      const [report] = reply.reports
-      if (report === undefined || reply.reports.length !== 1)
-        return {
-          kind: 'unverifiable',
-          detail:
-            `${reply.reports.length} ${SPAN_CLAIM_TOOL_NAME} calls ` +
-            `(finish ${reply.res.finishReason ?? 'none'})`,
-        }
-      return decodeSpanClaimReport(report.function.arguments)
+      const first = await ask(messages, signal, watch)
+      switch (first.kind) {
+        case 'consistent':
+        case 'contradicted':
+        case 'self_inconsistent':
+        case 'not_established':
+          return first
+        case 'decode_failed':
+          return signal.aborted ? first : await ask(messages, signal, watch)
+        default:
+          return assertNever(first, 'SpanClaimFinding')
+      }
     } finally {
       live.delete(claim)
     }

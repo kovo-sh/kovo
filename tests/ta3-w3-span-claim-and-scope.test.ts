@@ -166,7 +166,7 @@ describe('2. the overturning rules stand', () => {
     const decoded = (verdict: string) =>
       decodeSpanClaimReport(JSON.stringify({ contradictions, verdict })).kind
     assert.equal(decoded('contradicted'), 'contradicted')
-    assert.equal(decoded('consistent'), 'unverifiable')
+    assert.equal(decoded('consistent'), 'self_inconsistent')
   })
 })
 

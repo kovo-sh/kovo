@@ -233,7 +233,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
   }
   const signal = new AbortController().signal
 
-  it('a reply that filed no report is asked once more; a second silence is unverifiable', async () => {
+  it('a reply that filed no report is asked once more; a second silence is decode_failed', async () => {
     const recovered = checkOver(
       () => silent,
       () => filed('consistent'),
@@ -243,19 +243,16 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
       () => silent,
       () => silent,
     )
-    assert.equal((await mute.verify('a', signal)).kind, 'unverifiable')
+    assert.equal((await mute.verify('a', signal)).kind, 'decode_failed')
     assert.equal(mute.calls(), 2)
   })
 
-  it('a contradiction is never re-asked; a self-contradicting report is asked to correct itself once', async () => {
+  it('a contradiction is never re-asked; neither is a self-contradicting report', async () => {
     const said = checkOver(() => filed('contradicted', 'line 3 has no guard'))
     assert.equal((await said.verify('a', signal)).kind, 'contradicted')
-    const mixed = checkOver(
-      () => filed('consistent', 'line 3 has no guard'),
-      () => filed('consistent', 'line 3 has no guard'),
-    )
-    assert.equal((await mixed.verify('a', signal)).kind, 'unverifiable')
-    assert.deepEqual([said.calls(), mixed.calls()], [1, 2])
+    const mixed = checkOver(() => filed('consistent', 'line 3 has no guard'))
+    assert.equal((await mixed.verify('a', signal)).kind, 'self_inconsistent')
+    assert.deepEqual([said.calls(), mixed.calls()], [1, 1])
   })
 
   it('refuses an identical live claim, serves a different one, then serves the retry', async () => {
@@ -267,7 +264,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     )
     const live = c.verify('a', signal)
     const duplicate = await c.verify('a', signal)
-    assert.equal(duplicate.kind, 'unverifiable')
+    assert.equal(duplicate.kind, 'decode_failed')
     assert.match(JSON.stringify(duplicate), /already being checked/)
     assert.equal((await c.verify('b', signal)).kind, 'consistent')
     held.reject(new Error('aborted'))
@@ -282,7 +279,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
       stop.abort()
       return silent
     })
-    assert.equal((await c.verify('a', stop.signal)).kind, 'unverifiable')
+    assert.equal((await c.verify('a', stop.signal)).kind, 'decode_failed')
     assert.equal(c.calls(), 1)
   })
 })

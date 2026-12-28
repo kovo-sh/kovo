@@ -278,9 +278,11 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     'span_claim_mismatch',
   )
   assert.equal(
-    reasonOf({ spanClaim: { kind: 'unverifiable', detail: 'd' } }),
-    'span_claim_check_failed',
+    reasonOf({ spanClaim: { kind: 'not_established', detail: 'd' } }),
+    'span_claim_not_established',
   )
+  for (const kind of ['self_inconsistent', 'decode_failed'] as const)
+    assert.equal(reasonOf({ spanClaim: { kind, detail: 'd' } }), 'span_claim_check_failed', kind)
   assert.equal(
     reasonOf({ reply: { label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' } }),
     'label_intentionally_open',

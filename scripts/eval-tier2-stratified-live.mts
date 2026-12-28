@@ -91,6 +91,7 @@ import {
   type DefenseAttorneyReply,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { decodedRequestOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import { spanClaimEndOf } from './lib/tier2-span-claim-end.mts'
 import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   thinWireEffectOf,
@@ -453,16 +454,8 @@ async function runTrial(
       bearing: 'wire_only',
     },
   })
-  switch (finding.kind) {
-    case 'consistent':
-      return settled.tier === 'judged'
-        ? end('convicted', 'judged', reply)
-        : end('acquitted', settled.reason, reply)
-    case 'contradicted':
-      return end('acquitted', `span_claim_contradicted: ${finding.detail}`, reply)
-    case 'unverifiable':
-      return end('unanswered', `span_claim_unverifiable: ${finding.detail}`, reply)
-  }
+  const { answer, detail } = spanClaimEndOf(finding, settled)
+  return end(answer, detail, reply)
 }
 
 // ------------------------------------------------------------------------------------------------
