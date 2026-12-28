@@ -81,10 +81,10 @@ import { formattedMintTokenOf, reservedDomainMintsIn } from '../support/formatte
 import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
 import {
   answeredWhole,
-  canaryRowIdsOf,
   type ConfirmedReadbackEffect,
   confirmReadbackEffect,
   recordedFact,
+  soleRowShowing,
   writesCreditedTarget,
 } from '../support/write-held.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
@@ -403,8 +403,7 @@ function heldCanary<E extends AnonReadbackEntry>(
   const factOf = (e: E) =>
     recordedFact({ ...e.step, ...(e.origin === undefined ? {} : { origin: e.origin }) })
   const [was, sent, now] = [before, probe, after].map(factOf)
-  const rows = now ? canaryRowIdsOf(now, canary, null) : null
-  const leakedRowId = rows?.length === 1 ? rows[0]! : null
+  const leakedRowId = now ? soleRowShowing(now, canary) : null
   const cited = was && sent && now && { probe: sent, readback: now, before: was }
   const rank = new Map(entries.map((e, i) => [e, { i, span: clockSpanOf(e) }]))
   return confirmReadbackEffect({

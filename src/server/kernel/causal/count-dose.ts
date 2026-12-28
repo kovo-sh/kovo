@@ -15,7 +15,8 @@
  * host-recorded write out of the window. The counter at the model-resolved JSON path must be a safe integer on both
  * complete raw-wire bodies (a repeated JSON key fails closed), and `readback - baseline` must equal `dose` exactly in
  * the declared direction. The move must hold: a later readable owner read of the counter short of it, with no accepted
- * write in between that explains it, refutes the effect (`confirmReadbackEffect`).
+ * write in between that explains it (one to the counter's object, or actions that compensate the very amount), refutes
+ * the effect (`confirmReadbackEffect`).
  */
 import type { Claimed } from '../../../shared/brands.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
@@ -23,7 +24,9 @@ import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import {
   confirmReadbackEffect,
+  exchangesBetween,
   sealedEffect,
+  statesMove,
   type ConfirmedReadbackEffect,
 } from '../support/write-held.ts'
 
@@ -155,7 +158,25 @@ function heldDose(
     },
     readable: later => wholeJson(p, later) !== null,
   })
-  return effect && confirmReadbackEffect(effect)
+  if (effect === null) return null
+  const { read, window } = effect
+  const cited = {
+    ...{ probe: probe.fact, before: w.baseline.fact, readback: w.readback.fact },
+    ...{ targetId: null, leakedRowId: null },
+  }
+  return confirmReadbackEffect({
+    ...effect,
+    window: {
+      ...window,
+      explains: (x, later) => {
+        if (window.explains(x, later)) return true
+        const count = counterAt(p, later, w.counter)
+        if (count === null) return false
+        const between = exchangesBetween(window, read, later).map(arm => arm.fact)
+        return statesMove(x.fact, between, cited, count - (before + expected))
+      },
+    },
+  })
 }
 
 const credited = (
