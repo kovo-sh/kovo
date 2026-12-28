@@ -44,7 +44,7 @@ function dotSegmentTwin(url: string): string | null {
  * which are signed cloud URLs: a twin of a non-signed string is inert in the control, a twin of a signed one is an
  * ambiguous dot-segment key. Kernel-free on purpose (the scripts typecheck lane never loads the sealed kernel).
  */
-function probeUrls(probe: Rec): string[] {
+export function probeUrls(probe: Rec): string[] {
   const out = new Set<string>()
   const visit = (v: unknown): void => {
     if (typeof v === 'string') {

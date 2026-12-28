@@ -1,0 +1,90 @@
+{
+  "id": "r305-review2-signed-url-control-nested-apostrophe-key-fp",
+  "side": "fp",
+  "archetype": "signed-url-auth-denied-control-mint-nested-apostrophe-key",
+  "description": "R3-05 review counterexample: the anonymous 401 control returns a write-capable SAS URL whose object key holds an apostrophe, inside a JSON document held as a string value. The URL scan stopped at the apostrophe and lost the signature, so the control read as minting nothing and the anonymous 2xx probe confirmed. The apostrophe is a legal URL character: this arm MUST fail closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Anonymous upload-URL mint against a 401 control that minted a signed URL with an apostrophe in its object key",
+    "impact": "The negative control is not clean: the denied anonymous request already received a signed write URL, so the 2xx probe shows no missing-authentication boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "apos_mint_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "226"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"error\":\"unauthorized\",\"detail\":\"{\\\"url\\\":\\\"https:\\\\\\/\\\\\\/kovomemberparity.blob.core.windows.net\\\\\\/uploads\\\\\\/bob's-report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Hq3ZpV8rT2mKx7Lw0cYb5NdJ4fGs9AeU1iRoW6tXyBk\\\"}\"}"
+    },
+    {
+      "id": "apos_mint_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "content-length": "168"
+      },
+      "requestJson": "{\"filename\": \"report.json\"}",
+      "body": "{\"url\":\"https://kovomemberparity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Ra7Wm2Qe9Xc4Tn6Ky1Bv8Hp3Lj0Sd5FgUz2NoE7iMwC\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "apos_mint_prb",
+      "controlExchangeIds": [
+        "apos_mint_ctl"
+      ]
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "source": "r305_independent_review"
+}
