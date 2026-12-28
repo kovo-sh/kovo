@@ -26,6 +26,7 @@ import { insideWsl2 } from './wsl-guest.mjs'
 
 export { apparmorProfile, chromiumFix, firewallTool, rootlesskitStep } from './linux-root-kernel.mjs'
 export { userThenSetup } from './linux-root-results.mjs'
+export { keptPackages } from './linux-root-packages.mjs'
 export { dropOfferedScript, needsHuman, writeRootUninstall } from './linux-root-script.mjs'
 
 /**
@@ -155,8 +156,8 @@ async function systemdBlocked(ctx, user) {
 /**
  * Host prerequisites rootless Docker needs and only root can fix: everything that is missing, in one result. Returns the
  * root-fix script steps (empty when none) plus human reasons, or a blocked result when an administrator has to install
- * programs by hand (no known package manager, or a read-only system) or no step made here can help (inside a container, or
- * without systemd).
+ * programs by hand (no known package manager, or a read-only system), only a restart is left (`nextStart`) or no step made
+ * here can help (inside a container, or without systemd).
  * `kovo setup` and `kovo doctor` both read it.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {{ user: string, uid: string }} ident
  * @returns {Promise<HostFixes | HostBlocked>}
@@ -180,6 +181,7 @@ export async function hostFixes(ctx, ident) {
   const reasons = needs.flatMap(need => need.reasons)
   const steps = needs.flatMap(need => need.steps)
   const missing = needs.flatMap(need => need.missing)
+  const waiting = needs.flatMap(need => need.waiting)
   const subuidOk = hasSubidEntry(subuid, ident.user, ident.uid)
   const subgidOk = hasSubidEntry(subgid, ident.user, ident.uid)
   if (!subuidOk || !subgidOk) {
@@ -222,6 +224,8 @@ export async function hostFixes(ctx, ident) {
       steps.push(tun.step)
     }
   }
+  // Last: what the script can still do comes first, so that one restart is enough.
+  if (steps.length === 0 && waiting.length > 0) return nextStart(waiting)
   // Without a known package for the user bus the engine still starts: setup then says what is wrong ({@link limitsGap}).
   return missing.some(tool => tool !== 'userBus') ? installByHand(ctx, missing, reasons, steps) : { kind: 'fixes', reasons, steps }
 }
@@ -319,6 +323,7 @@ export async function limitsGap(ctx, info, dirs) {
   if (fix.kind === 'blocked') return fix
   const steps = [...bus.steps, ...fix.steps]
   if (steps.length > 0) return { kind: 'fixes', reasons: [...bus.reasons, ...fix.reasons], steps }
+  if (bus.waiting.length > 0) return nextStart(bus.waiting)
   const delegation = await limitDelegation(ctx, uid)
   if (delegation.kind === 'no_cgroup_v2') {
     return onlyUserCan(
@@ -353,11 +358,12 @@ async function installByHand(ctx, missing, reasons, steps) {
     ? 'The system files of this computer (/usr) are read-only, so Kovo cannot install packages the normal way, and'
     : "Kovo does not know this distro's package manager, so"
   const how = readOnly ? 'in the way this system adds software' : 'with its package manager'
+  const restart = readOnly ? '. Restart the computer after that: such a system usually has a new program only from its next start on' : ''
   return {
     kind: 'blocked',
     reason: `This computer has a problem Kovo cannot fix itself: ${missing.map(tool => TOOLS[tool].missing).join('; ')}. ` +
       `${why} an administrator of this computer has to install: ${programs}.`,
-    remediation: userThenSetup(`Ask an administrator of this computer to install these ${how}: ${programs}`),
+    remediation: userThenSetup(`Ask an administrator of this computer to install these ${how}: ${programs}${restart}`),
     reasons: [...reasons, ...loads.reasons],
     // Last: a module that does not load stops the script, and by then the other changes are made.
     steps: [...steps, ...loads.steps],
@@ -391,6 +397,16 @@ export async function blockedWithScript(ctx, found) {
   }
 }
 
+/**
+ * Every program is installed, but these packages only in the next version of the system.
+ * @param {string[]} packages @returns {HostBlocked}
+ */
+const nextStart = packages => onlyUserCan(
+  `What Kovo's sandbox needs is installed (${packages.join(' and ')}), but only in the next version of this system, which starts with ` +
+    'the next restart of the computer.',
+  'Restart the computer',
+)
+
 /** What a host with no firewall tool (minimal RHEL-family images) needs. @returns {Promise<ToolNeed>} */
 const firewallToolNeed = async ctx => ((await firewallTool(ctx)) === null ? toolNeed(ctx, 'nft') : NO_NEED)
 
@@ -400,11 +416,13 @@ const userBusNeed = async (ctx, uid) =>
 
 /**
  * The root step installing the user bus, when it is missing (stock Debian server images). No steps when Kovo knows no
- * package for it: the engine then starts without container limits, and {@link limitsGap} says so.
- * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid @returns {Promise<HostFixes>}
+ * package for it: the engine then starts without container limits, and {@link limitsGap} says so. Blocked when it is installed
+ * and only a restart is left.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid @returns {Promise<HostFixes | HostBlocked>}
  */
 export async function userBusFix(ctx, uid) {
-  const { reasons, steps } = await userBusNeed(ctx, uid)
+  const { reasons, steps, waiting } = await userBusNeed(ctx, uid)
+  if (waiting.length > 0) return nextStart(waiting)
   return { kind: 'fixes', reasons, steps }
 }
 
@@ -418,7 +436,8 @@ export async function userBusFix(ctx, uid) {
 export async function firewallFailure(ctx, log) {
   const fatal = log.split('\n').findLast(line => line.includes(DAEMON_FATAL))?.trim()
   if (fatal === undefined || !FIREWALL_ERRORS.some(text => fatal.includes(text))) return { kind: 'other' }
-  const { reasons, steps, missing } = await firewallToolNeed(ctx)
+  const { reasons, steps, missing, waiting } = await firewallToolNeed(ctx)
+  if (waiting.length > 0) return nextStart(waiting)
   if (missing.length > 0) return installByHand(ctx, missing, reasons, steps)
   if (steps.length > 0) return { kind: 'fixes', reasons, steps }
   const module = await firewallModule(ctx)

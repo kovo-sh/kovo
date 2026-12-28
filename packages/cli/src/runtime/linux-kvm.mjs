@@ -120,9 +120,9 @@ export async function probeKvm(ctx) {
       return {
         kind: 'no_kvm',
         reason:
-          `Your user (${user}) cannot open /dev/kvm. To use the Kovo VM, ${await kvmGroupSteps(ctx, user)}` +
-          // WSL has no desktop login.
-          (wsl ? '.' : `; logging into this machine's desktop session as ${user} also grants access.`),
+          `Your user (${user}) cannot open /dev/kvm. To use the Kovo VM, ${await kvmGroupSteps(ctx, user)}, ${USE_VM} there.` +
+          // WSL has no desktop login. Elsewhere it depends on the system's device rules whether one is enough.
+          (wsl ? '' : ` On some computers, logging into this machine's desktop session as ${user} is enough instead of the group.`),
       }
     }
     case 'error':

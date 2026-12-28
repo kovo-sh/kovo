@@ -25,8 +25,8 @@ import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import { forgetRestart, mayAskRestart } from './linux-restart.mjs'
 import { reusedDockerNote } from './reused-docker.mjs'
 import {
-  blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, limitsGap, needsHuman, rootlesskitStep,
-  userBusFix, userThenSetup, writeRootUninstall,
+  blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, keptPackages, limitsGap, needsHuman,
+  rootlesskitStep, userBusFix, userThenSetup, writeRootUninstall,
 } from './linux-root-fixes.mjs'
 import {
   CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
@@ -37,7 +37,7 @@ export {
 } from './linux-clients.mjs'
 export { endLinger, engineProcess, systemdUnit } from './linux-engine.mjs'
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
-export { apparmorProfile } from './linux-root-fixes.mjs'
+export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -574,10 +574,11 @@ async function prepareEngine(ctx, pinTable) {
       ? found
       : ready(found.engine, found.endpoint, clientArgv(linuxPaths(ctx.homedir), found.client))
     const gap = await engineLimitsGap(ctx, engine)
-    const none = { reasons: [], steps: [] }
+    const none = { kind: /** @type {const} */ ('fixes'), reasons: [], steps: [] }
     const session = gap.kind === 'fixes' ? gap : noBus ? await userBusFix(ctx, (await identity(ctx)).uid) : none
     const steps = [...chromium.steps, ...session.steps]
     if (steps.length > 0) return needsHuman(ctx, [...chromium.reasons, ...session.reasons], steps)
+    if (session.kind === 'blocked') return describeBlocked(session)
     if (found.kind === 'ready') {
       if (!noBus && !(await hasLinkedDataRoot(ctx, found))) return found
       // Kovo knows no package for the bus: its own engine starts again without container limits ({@link withLimits} says so).
@@ -758,7 +759,8 @@ async function removeWithoutRootlesskit(ctx, path) {
  * Stop Kovo's dockerd and remove only what Kovo installed, its programs last: when the engine or its data cannot be removed,
  * they stay for the next try. Lingering is turned off again when Kovo turned it on.
  * With `purge`, root-owned leftovers (AppArmor profiles, sysctl drop-ins) go into `~/.kovo-uninstall-root.sh` for the
- * human, and packages Kovo's script installed and the kvm group change are named as optional; Kovo never runs sudo itself.
+ * human, and the kvm group change is named as optional. Packages Kovo's script installed are always named as optional. Kovo
+ * never runs sudo itself.
  * @param {CleanupCtx} ctx
  * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
@@ -787,7 +789,7 @@ export async function cleanup(ctx, { purge }) {
       remediation: [{ title: 'Retry the uninstall', command: purge ? 'kovo uninstall --purge --json' : 'kovo uninstall --json' }],
     }
   }
-  const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none', packages: [] }
+  const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none', packages: await keptPackages(ctx) }
   const kvmGroup = purge ? await kvmGroupChange(ctx) : { kind: /** @type {const} */ ('none') }
   // Without purge a later purge still has to name what the admin changed.
   for (const path of [p.enableScript, ...(purge ? [p.rootLedger, p.kvmGroupAsked] : [])]) {

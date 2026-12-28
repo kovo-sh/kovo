@@ -154,7 +154,8 @@ export function stopLinuxVm(ctx) {
 /**
  * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later
  * install uses again.
- * @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ * @returns {Promise<{ kind: 'stopped', packages?: import('./linux.mjs').KeptPackage[] } | { kind: 'failed', reason: string }>}
+ *   `packages`: only Linux has a root script that can have added some
  */
 export async function retireSandbox(ctx) {
   const host = hostFor(ctx, false)
@@ -183,7 +184,8 @@ async function retireLinux(ctx) {
   const engine = await linux.retireEngine({ ...hostFor(ctx, false), homedir: ctx.homedir })
   if (engine.kind === 'failed') return { kind: 'failed', reason: `Kovo could not stop its Docker: ${engine.reason}` }
   const vm = await retireLinuxVm(ctx)
-  return vm.kind === 'failed' ? { kind: 'failed', reason: `Kovo could not stop its VM: ${vm.reason}` } : { kind: 'stopped' }
+  if (vm.kind === 'failed') return { kind: 'failed', reason: `Kovo could not stop its VM: ${vm.reason}` }
+  return { kind: 'stopped', packages: await linux.keptPackages(linuxHost(ctx)) }
 }
 
 const KEEPER_END_POLLS = 30
