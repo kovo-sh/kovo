@@ -7,12 +7,20 @@
  * --environment`, which starts nothing). Hermetic: temp dirs, made-up values, a fake engine. No Docker or network.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import * as dotenv from '../packages/cli/src/dotenv-read.mjs'
-import { labEnvProblem, prepareLabRepo } from '../packages/cli/src/lab-repo-config.mjs'
+import * as config from '../packages/cli/src/lab-repo-config.mjs'
 import { labBoot } from '../packages/cli/src/lab-boot.mjs'
 import { saveLabSecret } from '../packages/cli/src/lab-vendor-keys.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -69,25 +77,45 @@ const TAKEN_IN = [
 ]
 for (const [what, text] of TAKEN_IN)
   test(`an open quote Compose does not notice, ${what}: the file stays and its line is named`, t => {
-    assert.equal(dotenv.readDotenv(text).refusal, null, 'Compose accepts this file')
     const repo = repoWith(t, text)
     const said = save(repo)
     assert.ok(envOf(repo).toString() === text, 'the env file changed')
     assert.ok(said?.includes('line 1 of .kovo/.env'), 'the line is not named')
     assert.ok(!said.includes('s3cret'), 'the message shows a value')
+    assert.equal(dotenv.readDotenv(text).refusal, null, 'Compose accepts this file')
   })
 
 /** [what, before, after] */
 const SAVED = [
-  ['a closed value of several lines goes as a whole', 'A=1\nKEY="-----X\nxQ==\n-----Y"\nB=2\n', 'A=1\nB=2\nKEY=new\n'],
+  [
+    'a closed value of several lines goes as a whole',
+    'A=1\nKEY="-----X\nxQ==\n-----Y"\nB=2\n',
+    'A=1\nB=2\nKEY=new\n',
+  ],
   ['another value of several lines stays', 'P="a\nQ=1\n"\nKEY=1\n', 'P="a\nQ=1\n"\nKEY=new\n'],
-  ['Windows line endings stay', '# a\r\n\r\nKEY="x\r\ny"\r\nB=2\r\n', '# a\r\n\r\nB=2\r\nKEY=new\r\n'],
+  [
+    'Windows line endings stay',
+    '# a\r\n\r\nKEY="x\r\ny"\r\nB=2\r\n',
+    '# a\r\n\r\nB=2\r\nKEY=new\r\n',
+  ],
   ['Windows line endings, none on the last line', 'A=1\r\nB=2', 'A=1\r\nB=2\r\nKEY=new\r\n'],
   ['a name set twice is set once', 'KEY=1\nA=1\nKEY="2"\nB=2\n', 'A=1\nB=2\nKEY=new\n'],
-  ['values with a quote inside stay', 'A=it"s\nKEY=a"b\nB=\'a"b\'\nC="a\'b"\n', 'A=it"s\nB=\'a"b\'\nC="a\'b"\nKEY=new\n'],
-  ['comments and blank lines stay', '# it\'s "\nKEY="1" # why\n\n  # end\n', '# it\'s "\n# why\n\n  # end\nKEY=new\n'],
+  [
+    'values with a quote inside stay',
+    'A=it"s\nKEY=a"b\nB=\'a"b\'\nC="a\'b"\n',
+    'A=it"s\nB=\'a"b\'\nC="a\'b"\nKEY=new\n',
+  ],
+  [
+    'comments and blank lines stay',
+    '# it\'s "\nKEY="1" # why\n\n  # end\n',
+    '# it\'s "\n# why\n\n  # end\nKEY=new\n',
+  ],
   ['a second variable on the same line stays', 'KEY="1" B=2\nC=3\n', 'B=2\nC=3\nKEY=new\n'],
-  ['a variable others refer to stays above them', 'A=1\nKEY=1 # why\nURL=x:${KEY}@y\n', 'A=1\nKEY=new # why\nURL=x:${KEY}@y\n'],
+  [
+    'a variable others refer to stays above them',
+    'A=1\nKEY=1 # why\nURL=x:${KEY}@y\n',
+    'A=1\nKEY=new # why\nURL=x:${KEY}@y\n',
+  ],
   ['a byte order mark stays first', '﻿KEY=1\nA=1\n', '﻿A=1\nKEY=new\n'],
 ]
 for (const [what, before, after] of SAVED)
@@ -112,17 +140,21 @@ test('a file that is not UTF-8 keeps its bytes', t => {
   assert.ok(envOf(repo).equals(bytes))
 })
 
-test('a file that cannot be written stays, the reason is given and nothing is left behind', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, t => {
-  const repo = repoWith(t, 'A=1\nKEY=1\n')
-  const dir = join(repo, '.kovo')
-  const files = readdirSync(dir)
-  chmodSync(dir, 0o500)
-  const said = save(repo)
-  chmodSync(dir, 0o700)
-  assert.match(said ?? '', /could not write \.kovo\/\.env \(EACCES\)/)
-  assert.equal(envOf(repo).toString(), 'A=1\nKEY=1\n')
-  assert.deepEqual(readdirSync(dir), files)
-})
+test(
+  'a file that cannot be written stays, the reason is given and nothing is left behind',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 },
+  t => {
+    const repo = repoWith(t, 'A=1\nKEY=1\n')
+    const dir = join(repo, '.kovo')
+    const files = readdirSync(dir)
+    chmodSync(dir, 0o500)
+    const said = save(repo)
+    chmodSync(dir, 0o700)
+    assert.match(said ?? '', /could not write \.kovo\/\.env \(EACCES\)/)
+    assert.equal(envOf(repo).toString(), 'A=1\nKEY=1\n')
+    assert.deepEqual(readdirSync(dir), files)
+  },
+)
 
 test('the reader takes and refuses what Compose does', () => {
   for (const [text, want] of [
@@ -141,7 +173,10 @@ test('the reader takes and refuses what Compose does', () => {
 })
 
 for (const [what, env] of [
-  ['Compose refuses', 'K="s3cret-one\nDB=s3cret-two #s3cret-six\nC="s3cret-three"\ns3cret-four s3cret-five"\nD: "s3cret-seven\n'],
+  [
+    'Compose refuses',
+    'K="s3cret-one\nDB=s3cret-two #s3cret-six\nC="s3cret-three"\ns3cret-four s3cret-five"\nD: "s3cret-seven\n',
+  ],
   ['Compose accepts', 'K="s3cret-one\nDB=s3cret-two\nC=s3cret-three"\n'],
   ['Compose accepts with an address', 'K="s3cret-one\nC="http://s3cret-two"\n'],
 ])
@@ -155,7 +190,11 @@ for (const [what, env] of [
     const docker = async args =>
       args[0] === 'ps'
         ? { code: 0, stdout: 'c-web web Up 1 minute\n', stderr: '' }
-        : { code: 0, stdout: printed.map(l => `2026-01-31T09:30:01.000000000Z ${l}\n`).join(''), stderr: '' }
+        : {
+            code: 0,
+            stdout: printed.map(l => `2026-01-31T09:30:01.000000000Z ${l}\n`).join(''),
+            stderr: '',
+          }
     const engine = { kovoProject: 'kovo', docker, compose: async () => assert.fail('compose') }
     const run = await h.cli(['lab', 'logs', '--json'], { setup: { labEngine: () => engine } })
     const { lines } = run.data.logs[0]
@@ -172,7 +211,13 @@ test('a boot stops before Compose, whose message quotes the file, and writes not
     const no = async () => assert.fail('no process runs')
     const result = await labBoot(
       { cwd: repo, now: () => 0, runner: no },
-      { repo, composeFile: '.kovo/lab.compose.yml', home: join(repo, 'home'), engine: { docker: no, compose: no }, onProgress: () => {} },
+      {
+        repo,
+        composeFile: '.kovo/lab.compose.yml',
+        home: join(repo, 'home'),
+        engine: { docker: no, compose: no },
+        onProgress: () => {},
+      },
     )
     assert.equal(result.kind, 'failed')
     assert.ok(result.hint.includes(`line 2 of ${rel} opens a quote`), 'the line is not named')
@@ -183,8 +228,10 @@ test('a boot stops before Compose, whose message quotes the file, and writes not
 
 test('a file Compose reads has no problem, and a value of several lines adds nothing to hide', async t => {
   const repo = repoWith(t, 'KEY="-----X\nxQ==\nab=\n-----Y"\nB=2\n')
-  assert.equal(labEnvProblem(repo), null)
-  const prepared = await prepareLabRepo(repo, async () => assert.fail('a plain folder needs no git'))
+  assert.equal(config.labEnvProblem(repo), null)
+  const prepared = await config.prepareLabRepo(repo, async () =>
+    assert.fail('a plain folder needs no git'),
+  )
   assert.equal(prepared.kind, 'prepared')
   assert.deepEqual(
     dotenv.dotenvValuesToHide(envOf(repo).toString()).map(s => s.name),
