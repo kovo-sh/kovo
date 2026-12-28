@@ -21,6 +21,9 @@ const SPLIT = corpus.find(
 )!
 const TWO = corpus.find(c => c.id === 'r305-c60-23d9a73d48-explicit-cents-two-action-refund-tp')!
 const NULL_ID = corpus.find(c => c.id === 'r305-over-refund-null-refund-id-8a0aaa733e3c-fp')!
+const POINTER = corpus.find(
+  c => c.id === 'r305-review-8a0aaa733e3c-gross-order-points-at-refund-fp',
+)!
 const NESTED = corpus.find(c => c.id === 'r305-over-refund-nested-payment-8a0aaa733e3c-fp')!
 type Json = Record<string, unknown>
 
@@ -83,7 +86,14 @@ test('FP: the tenders of a split payment, or an order pointing at its latest ref
     false,
     'two tenders, another amount requested',
   )
+  assert.equal(replayCase(POINTER).confirmed, false, 'pin: order with refund_id')
   assert.equal(confirmed([{ ...order, refund_id: 're_1' }]), false, 'order with refund_id')
+  assert.equal(
+    confirmed([{ order: { ...order, refund_id: 're_1' } }]),
+    false,
+    'nested order with refund_id',
+  )
+  assert.equal(confirmed([{ ...order, refund_id: null }]), false, 'order with an unset refund_id')
   assert.equal(confirmed([{ ...payment, refund_id: 're_1' }]), false, 'payment with refund_id')
   assert.equal(
     confirmed([
