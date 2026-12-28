@@ -47,7 +47,7 @@ import { QUIESCED_HYDRATION } from './browser-visit-outcome.ts'
 import { openTestWriteSeal } from './prove-browser-custody.ts'
 
 const RUN_ID = 'run-live-witness'
-const ORIGIN = 'http://127.0.0.1:9'
+export const ORIGIN = 'http://127.0.0.1:9'
 export const FEED = `${ORIGIN}/feed`
 
 export function newState(): RoundState {
@@ -78,6 +78,20 @@ export function newState(): RoundState {
   }
 }
 
+/** What the target answered one recorded hop, over the helper's defaults. */
+type WireAnswer = Partial<
+  Pick<RecordedProveExchange, 'responseHeaders' | 'responseBody' | 'headerCustody'>
+>
+
+/** One hop the round recorded before its planting write. */
+export interface PriorHop {
+  readonly persona: string
+  readonly method: string
+  readonly path: string
+  readonly status: number
+  readonly answer?: WireAnswer
+}
+
 function recorded(
   state: RoundState,
   persona: string,
@@ -86,6 +100,7 @@ function recorded(
   status: number,
   usedHandles: string[] = [],
   credentialFingerprint: string | null = `fp-${persona}`,
+  answer: WireAnswer = {},
 ): RecordedProveExchange {
   // A write's wire body carries the host-substituted plaintext of every handle it used; its served answer is JSON.
   const write = method !== 'GET'
@@ -115,6 +130,7 @@ function recorded(
     actorRole: null,
     credentialFingerprint,
     usedHandles,
+    ...answer,
   }
   state.exchanges.push(ex)
   return ex
@@ -198,7 +214,7 @@ export function silentSweep(
  * is constructed: a constructor-time stamp can precede the page's `startedAtMs` by a clock tick. `rejected` = binding
  * calls it refused (a nonce other than the armed one).
  */
-export function attestorHelper(calls: number, rejected = 0) {
+export function attestorHelper(calls: number, rejected = 0, frameUrl = FEED) {
   let at: number | null = null
   const execute = (): void => {
     at ??= Date.now()
@@ -219,7 +235,7 @@ export function attestorHelper(calls: number, rejected = 0) {
           frameOrigin: fired > 0 ? ORIGIN : null,
           attestedAt: fired > 0 ? at : null,
           callbacks: Array.from({ length: fired }, () => ({
-            frameUrl: FEED,
+            frameUrl,
             runtimeOrigin: ORIGIN,
             attestedAt: at ?? 0,
             channel: 'isolated_binding' as const,
@@ -259,7 +275,7 @@ export function attestorHelper(calls: number, rejected = 0) {
 const ROOT_WINDOW = 'root'
 
 /** A lease's root page over a scripted CDP session; `commit` is Chromium committing a document in it. */
-export function leasePage(): {
+export function leasePage(url = FEED): {
   readonly page: PlaywrightLivePage
   readonly commit: (url: string) => void
 } {
@@ -275,7 +291,7 @@ export function leasePage(): {
     context: () => ({ newCDPSession: async () => session }),
     isClosed: () => false,
     content: async () => '<html><body><ul><li>stored</li></ul></body></html>',
-    url: () => FEED,
+    url: () => url,
   }
   return {
     page: page as unknown as PlaywrightLivePage,
@@ -398,7 +414,18 @@ export async function liveRound(
     /** The script's own recorded `kovo.browser.visit` of `/feed` with role `probe`, after the write. */
     readonly manualProbe?: ManualVisit
     /** A live `/feed` page bob's `control` arm opened before the write, and what its binding heard until it closed. */
-    readonly controlPage?: { readonly calls: number; readonly rejected?: number }
+    readonly controlPage?: {
+      readonly calls: number
+      readonly rejected?: number
+      /** The path it opened (absent: `/feed`). */
+      readonly path?: string
+    }
+    /** The path every viewer's live page opens (absent: `/feed`). */
+    readonly probePath?: string
+    /** The hops recorded before the write (absent: every persona reads `/feed`). */
+    readonly before?: readonly PriorHop[]
+    /** Alice's planting write (absent: `POST /comments`, `201`). */
+    readonly write?: Omit<PriorHop, 'persona'>
     /** `probe`: the viewers' live pages open inside the `probe` arm (absent: outside every arm). */
     readonly viewerArm?: 'probe'
     /** `unavailable`: no browser is left to sweep with when the round settles. */
@@ -410,7 +437,11 @@ export async function liveRound(
   const state = newState()
   const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
   const personas = opts.personas ?? ['alice', 'bob']
-  for (const p of personas) recorded(state, p, 'GET', '/feed', 200)
+  const before: readonly PriorHop[] =
+    opts.before ?? personas.map(persona => ({ persona, method: 'GET', path: '/feed', status: 200 }))
+  for (const h of before)
+    recorded(state, h.persona, h.method, h.path, h.status, [], `fp-${h.persona}`, h.answer)
+  const write: Omit<PriorHop, 'persona'> = opts.write ?? { method: 'POST', path: '/comments', status: 201 }
   const { sweep, visits } = silentSweep(
     credentialOf,
     twin === 'fired' ? 1 : 0,
@@ -422,8 +453,8 @@ export async function liveRound(
       state,
       {
         persona: 'alice',
-        method: 'POST',
-        resolvedUrl: new URL(`${ORIGIN}/comments`),
+        method: write.method,
+        resolvedUrl: new URL(`${ORIGIN}${write.path}`),
         query: {},
         resolvedHeaders: { 'content-type': 'application/json' },
         resolvedBody: '{}',
@@ -433,6 +464,7 @@ export async function liveRound(
     )
   const openLive = async (
     v: string,
+    url: string,
     exchangeRef: string,
     attestor: ReturnType<typeof attestorHelper>,
     drive: (lease: LiveExecAttestation) => Promise<void> | void,
@@ -444,46 +476,51 @@ export async function liveRound(
       signal: new AbortController().signal,
       sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
     })
-    const { page, commit } = leasePage()
+    const { page, commit } = leasePage(url)
     await lease.attach(page)
     const custody = custodyDouble(() => lease.witness())
     await withLiveWitnessEntry(state, async (_p, _c, op) => op())(v, custody, async () => {
-      lease.noteUrl(new URL(FEED))
+      lease.noteUrl(new URL(url))
       lease.noteScriptNavigation()
       if (opts.entryAnswered !== false)
         lease.noteRootDocument({
-          url: FEED,
+          url,
           status: 200,
           exchangeRef,
           redirect: null,
           respondedAtMs: Date.now(),
         })
-      commit(FEED)
+      commit(url)
       attestor.execute()
       await drive(lease)
     })
   }
   const { controlPage } = opts
-  if (controlPage !== undefined)
+  if (controlPage !== undefined) {
+    const url = `${ORIGIN}${controlPage.path ?? '/feed'}`
     await inArm('control', state.exchanges[0]!, () =>
       openLive(
         'bob',
+        url,
         'doc-live-control',
-        attestorHelper(controlPage.calls, controlPage.rejected),
+        attestorHelper(controlPage.calls, controlPage.rejected, url),
         () => undefined,
       ),
     )
+  }
   if (opts.manualTwin?.when === 'before_write')
     await recordManualTwin(state, mint.nonce, opts.manualTwin)
   const writerWire = opts.writerWire === undefined ? 'fp-alice' : opts.writerWire
-  recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle], writerWire)
+  const { method, path, status, answer } = write
+  recorded(state, 'alice', method, path, status, [mint.handle], writerWire, answer)
   if (opts.manualTwin?.when === 'after_write')
     await recordManualTwin(state, mint.nonce, opts.manualTwin)
   if (opts.manualProbe) await recordManualVisit(state, 'probe', mint.nonce, opts.manualProbe)
+  const probeUrl = `${ORIGIN}${opts.probePath ?? '/feed'}`
   // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
   for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
     const open = () =>
-      openLive(v, `doc-live-${v}`, attestorHelper(calls), lease => taint(lease, mint.nonce))
+      openLive(v, probeUrl, `doc-live-${v}`, attestorHelper(calls, 0, probeUrl), lease => taint(lease, mint.nonce))
     await (opts.viewerArm === 'probe' ? inArm('probe', state.exchanges.at(-1)!, open) : open())
   }
   const out = await settleBrowserExecRoundWithRenderSweep(

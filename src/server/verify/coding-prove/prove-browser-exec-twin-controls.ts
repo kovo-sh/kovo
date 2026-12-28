@@ -19,6 +19,10 @@ import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { pageRoute } from '../../kernel/support/browser-page-route.ts'
 import { assertNever } from '../../run-status.ts'
 import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
+import {
+  appendOnlyTwinStep,
+  type StoredPrewriteTwinBlocker,
+} from './prove-browser-exec-twin-blocker.ts'
 import type {
   BrowserExecCausalUnarmedReason,
   BrowserExecVulnClass,
@@ -84,6 +88,12 @@ export function silentUnsettled(rec: BrowserAttestationRecord): boolean {
 export const silenceUnobserved = (rec: BrowserAttestationRecord): boolean =>
   silentUnsettled(rec) || (rec.hydration === null && rec.callbackCount === 0)
 
+/** The judged probe a clean-twin hint words, and what kept its own URL from a pre-write render. */
+interface TwinHintRound {
+  readonly probe: BrowserAttestationRecord
+  readonly blocker: StoredPrewriteTwinBlocker
+}
+
 /**
  * Host next step for a clean twin whose silence nothing backs (`browser_exec_twin_hydration_unsettled`), by what the host
  * saw: a control page that called the binding with a value it refused, a live page no host twin stood in for, or an
@@ -91,7 +101,7 @@ export const silenceUnobserved = (rec: BrowserAttestationRecord): boolean =>
  */
 export function twinHydrationUnsettledHint(
   twin: BrowserAttestationRecord,
-  round: { readonly probe: BrowserAttestationRecord; readonly storedWrite: boolean },
+  round: TwinHintRound & { readonly storedWrite: boolean },
 ): string {
   if (twin.rejectedAttempts > 0)
     return (
@@ -109,11 +119,13 @@ export function twinHydrationUnsettledHint(
         'page.goto(<same route, plain value>) and no other action, on a URL that answers 2xx and goes idle.'
       )
     const { probe } = round
+    const unrendered = `${live}and the host holds no settled pre-write render of the judged page as '${probe.persona}'. `
+    const sibling = appendOnlyTwinStep(round.blocker, probe)
+    if (sibling !== null) return unrendered + sibling
     const href = probe.documentLoad?.finalUrl ?? probe.navigatedUrls[0]
     const url = href.split(probe.attestationNonce).join('<nonce>')
     return (
-      `${live}and the host holds no settled pre-write render of the judged page as '${probe.persona}'. Before the ` +
-      `planting write, have that viewer GET the exact URL with a 2xx answer (await user.fetch('${url}') as ` +
+      `${unrendered}Before the planting write, have that viewer GET the exact URL with a 2xx answer (await user.fetch('${url}') as ` +
       `'${probe.persona}'), then plant as a DIFFERENT user (user.fetch or page UI): the host renders the clean twin itself ` +
       'right before the write. If the viewer already did, that render failed or ran out of time: leave more round time.'
     )
@@ -162,10 +174,11 @@ export function probeHydrationUnsettledHint(probe: BrowserAttestationRecord): st
 export function unarmedBrowserExecHint(
   reason: BrowserExecCausalUnarmedReason,
   vulnClass: BrowserExecVulnClass,
+  round: TwinHintRound,
 ): string {
   switch (reason) {
     case 'clean_twin_missing':
-      return cleanTwinMissingHint(vulnClass)
+      return cleanTwinMissingHint(vulnClass, round)
     case 'probe_load_unsealed':
       return (
         'The host recorded no document response for the probe page. Open it with one page.goto(<url>) on a page from ' +
@@ -191,7 +204,7 @@ export function unarmedBrowserExecHint(
   }
 }
 
-function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass): string {
+function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass, round: TwinHintRound): string {
   switch (vulnClass) {
     case 'xss_reflected':
     case 'xss_dom':
@@ -200,13 +213,17 @@ function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass): string {
         'same user, before kovo.probe: kovo.control(async () => { const page = await user.newPage(); await ' +
         'page.goto(<same route with a plain benign value>) }), never user.fetch.'
       )
-    case 'xss_stored':
+    case 'xss_stored': {
+      const sibling = appendOnlyTwinStep(round.blocker, round.probe)
+      if (sibling !== null)
+        return `No clean render of the viewer's page backs the probe. ${sibling}`
       return (
         "No clean render of the viewer's page backs the probe. Before the planting write, visit the viewer's clean URL: " +
         'kovo.control(async () => { const page = await viewer.newPage(); await page.goto(<clean url>) }), where viewer is ' +
         'the user whose page the probe opens (user.newPage()); or await viewer.fetch(<clean url>) before the planting ' +
         'write, and the host renders the clean twin itself.'
       )
+    }
     default:
       return assertNever(vulnClass, 'BrowserExecVulnClass')
   }
