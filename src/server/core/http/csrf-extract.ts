@@ -1,16 +1,19 @@
 /**
  * One authoritative CSRF token extractor for brokered responses: double-submit cookie names, response-header
- * carriers, and HTML / JSON body sources. Pure (no I/O); the broker jar owns storage and token decoding.
+ * carriers, and HTML / JSON body sources; and the operations a page's `<form>`s declare, token or not.
+ * Pure (no I/O); the broker jar owns storage and token decoding.
  */
 import { CSRF_HTML_SCAN_BUDGETS } from '../budgets/run-safety-budgets-transport.ts'
 import { ANTI_FORGERY_HEADER_NAMES, classifyAntiForgeryFormField } from './credential-headers.ts'
 import {
   type HtmlToken,
   decodeHtmlWireCharRefs,
+  type HtmlFormScope,
   htmlAttributeOf,
   htmlFormScopes,
   htmlTokens,
 } from './html-wire-codec.ts'
+import { effectiveMethodOf } from './request-dispatch-identity.ts'
 
 /** A hidden `<input>` anti-forgery form field: the name and value a urlencoded form submit echoes back. */
 export interface CsrfFormFieldToken {
@@ -153,6 +156,70 @@ const looksLikeHtml = (mediaType: string, body: string): boolean =>
 const resolvedUrlOf = (href: string, base: URL): URL | null =>
   URL.canParse(href, base) ? new URL(href, base) : null
 
+/** One operation a rendered `<form>` submits to. */
+export interface HtmlFormAction {
+  /** `GET`, `POST`, or the verb a `POST` form's own `_method` field asks the app to run. */
+  readonly method: string
+  /** Same-origin pathname, with the query a `POST` keeps (a `GET` submit replaces it with the form's fields). */
+  readonly path: string
+}
+
+/**
+ * Each rendered `<form>` of an HTML page that submits to the page's own origin, with the URL it submits to, resolved as a
+ * browser resolves it (`<base href>`, else the page URL). An absent / empty `action` submits to the page itself.
+ */
+function sameOriginForms(
+  mediaType: string,
+  body: string,
+  pageUrl: URL,
+): readonly (HtmlFormScope & { readonly target: URL })[] {
+  if (!body || !looksLikeHtml(mediaType, body)) return []
+  const html = boundedCsrfHtmlScanWindow(body)
+  const scopes = htmlFormScopes(html)
+  if (scopes.length === 0) return []
+  const baseHref = renderedTags(htmlTokens(html), 'base')
+    .map(tag => attributeOf(tag, 'href'))
+    .find(href => href !== null)
+  const base = (baseHref ? resolvedUrlOf(baseHref, pageUrl) : null) ?? pageUrl
+  return scopes.flatMap(scope => {
+    const action = attributeOf(scope.form, 'action')
+    const target = action ? resolvedUrlOf(action, base) : pageUrl
+    return target?.origin === pageUrl.origin ? [{ ...scope, target }] : []
+  })
+}
+
+/**
+ * The distinct operations an HTML page's forms declare, in document order, whether or not a form carries an anti-forgery
+ * field (none is ever a token: {@link extractFormActionCsrf}). A missing or unknown `method` is `GET` (WHATWG HTML);
+ * `method="dialog"` submits nothing.
+ */
+export function extractHtmlFormActions(
+  mediaType: string,
+  body: string,
+  pageUrl: URL,
+): readonly HtmlFormAction[] {
+  const byOperation = new Map<string, HtmlFormAction>()
+  for (const { form, contents, target } of sameOriginForms(mediaType, body, pageUrl)) {
+    const spelled = attributeOf(form, 'method')?.toLowerCase()
+    if (spelled === 'dialog') continue
+    const isPost = spelled === 'post'
+    const path = `${target.pathname}${isPost ? target.search : ''}`
+    const verb = renderedTags(contents, 'input')
+      .filter(tag => attributeOf(tag, 'name')?.toLowerCase() === '_method')
+      .map(tag => attributeOf(tag, 'value'))
+      .find(value => value !== null)
+    const method = effectiveMethodOf({
+      method: isPost ? 'POST' : 'GET',
+      url: path,
+      headers: {},
+      body: verb ? `_method=${encodeURIComponent(verb)}` : null,
+    })
+    const key = `${method} ${path}`
+    if (!byOperation.has(key)) byOperation.set(key, { method, path })
+  }
+  return [...byOperation.values()]
+}
+
 /**
  * Every rendered `<form>` of an HTML page that carries an anti-forgery field, with the path it submits to: a page's
  * logout form and edit form each keep their own token, and a form served at `/items/new` that posts to `/api/v1/items`
@@ -164,19 +231,10 @@ export function extractFormActionCsrf(
   body: string,
   pageUrl: URL,
 ): readonly CsrfFormActionToken[] {
-  if (!body || !looksLikeHtml(mediaType, body)) return []
-  const html = boundedCsrfHtmlScanWindow(body)
-  const baseHref = renderedTags(htmlTokens(html), 'base')
-    .map(tag => attributeOf(tag, 'href'))
-    .find(href => href !== null)
-  const base = (baseHref ? resolvedUrlOf(baseHref, pageUrl) : null) ?? pageUrl
   const byPath = new Map<string, CsrfFormActionToken>()
-  for (const { form, contents } of htmlFormScopes(html)) {
+  for (const { contents, target } of sameOriginForms(mediaType, body, pageUrl)) {
     const field = firstHiddenCsrfField(contents)
-    if (!field) continue
-    const action = attributeOf(form, 'action')
-    const target = action ? resolvedUrlOf(action, base) : pageUrl
-    if (target?.origin !== pageUrl.origin || byPath.has(target.pathname)) continue
+    if (!field || byPath.has(target.pathname)) continue
     byPath.set(target.pathname, { ...field, actionPath: target.pathname })
   }
   return [...byPath.values()]

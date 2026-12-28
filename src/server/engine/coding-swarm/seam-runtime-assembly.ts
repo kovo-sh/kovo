@@ -381,7 +381,8 @@ export function createSeamSend(
     const operationKeyOf = (id: string): string | null =>
       st.seam.swarmRuntime?.factLog?.getExchange(id)?.operation.operationKey ?? null
     const answered = { persona, req, proveHop, status, responseHeaders: headers, exchangeId }
-    const hop = routeHopOf({ ...answered, operationKeyOf }, st.bump)
+    const page = { pageUrl: res.landedUrl ?? req.url, responseBody: res.bodyText ?? '' }
+    const hop = routeHopOf({ ...answered, ...page, operationKeyOf }, st.bump)
     if (hop !== null) observe(hop)
     return toRuntimeResponse(st, res)
   }

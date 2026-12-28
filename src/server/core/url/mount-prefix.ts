@@ -236,6 +236,19 @@ export function inferSpecProbeMountPrefixes(evidence: Iterable<MountPrefixEviden
 }
 
 /**
+ * `path` as served under the mount `prefix`. The longest run of whole segments that ends the prefix and opens the path is
+ * spelled once (`/x/api` + `/api/items` -> `/x/api/items`; a path already under the whole prefix stands as it is). The
+ * path's trailing slash is kept; an empty or `/` prefix adds nothing.
+ */
+export function joinMountPath(prefix: string, path: string): string {
+  const mount = prefix.split('/').filter(Boolean)
+  const segs = (path.startsWith('/') ? path.slice(1) : path).split('/')
+  const opensPath = (run: readonly string[]): boolean => run.every((seg, i) => seg === segs[i])
+  const start = mount.findIndex((_, i) => opensPath(mount.slice(i)))
+  return `/${[...(start < 0 ? mount : mount.slice(0, start)), ...segs].join('/')}`
+}
+
+/**
  * Every leading ancestor of each prefix, shallowest first and deduplicated in first-seen order
  * (`/app-ctx/api/v1` -> `/app-ctx`, `/app-ctx/api`, `/app-ctx/api/v1`). Pure segment arithmetic.
  */

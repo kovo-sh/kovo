@@ -244,6 +244,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       exchangeId: `ex-${n}`,
       redirectLocationTemplate: null,
       allowedMethods: [],
+      formActions: [],
       fork: { kind: 'canonical' },
     } as Parameters<RunSurfaceAdapter['recordHop']>[0])
   }

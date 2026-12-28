@@ -1,14 +1,19 @@
 /**
- * The run's method siblings as three raw reads of the surface ledger, spec or no spec: the state-changing operations no
- * request reached, the paths `GET` was sent to and no state-changing method was, and the methods a `405` / `OPTIONS`
- * answer's `Allow` header declared that no request used.
+ * The run's method siblings as four raw reads of the surface ledger, spec or no spec: the state-changing operations no
+ * request reached, the paths `GET` was sent to and no state-changing method was, the methods a `405` / `OPTIONS`
+ * answer's `Allow` header declared that no request used, and the operations an answered page's `<form>`s submit to that
+ * no request reached.
  * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
  * Nothing is clipped or gated; the unsent writes the source spells come first, and each half
  * takes turns between resource families (`interleaveFamilies`), a family's own writes by `unsentRankOf`. Declarations are this session's only: a resumed run hears them again.
  */
 import { ADMIN_RANK } from '../../core/auth/declared-role-rank.ts'
 import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
-import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
+import type {
+  OperationIdentity,
+  OperationIdentityResult,
+  OperationSpelling,
+} from '../../core/coverage/operation-identity.ts'
 import type {
   ObservedMountFact,
   SurfaceOperationRecord,
@@ -17,6 +22,7 @@ import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
+import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { declaredPersonaRank } from '../../verify/coding-prove/prove-persona-privilege.ts'
 import { mountedSpellingsOf } from './mounted-source-spelling.ts'
 
@@ -56,11 +62,27 @@ export interface UnsentAllowedRow extends SurfacePath {
   readonly exchangeId: string
 }
 
-/** The three lists, each in first-seen order; `unsentMutating` source-spelled first, then family by family in turns. */
+/** An operation a page's `<form>` submits to that no request reached. */
+export interface UnsentFormRow {
+  readonly op: CanonicalOperationKey
+  readonly origin: CanonicalOrigin
+  /** The first exchange whose page rendered the form. */
+  readonly exchangeId: string
+}
+
+/** The four lists, each in first-seen order; `unsentMutating` source-spelled first, then family by family in turns. */
 export interface MethodSiblings {
   readonly unsentMutating: readonly UnsentMutatingRow[]
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
+  readonly unsentForms: readonly UnsentFormRow[]
+}
+
+/** What one answered hop declares (`RouteHop`; `[]`: nothing). */
+interface AnswerDeclarations {
+  readonly allowedMethods: readonly string[]
+  readonly formActions: readonly OperationSpelling[]
+  readonly exchangeId: string
 }
 
 interface AllowDeclaration extends SurfacePath {
@@ -132,6 +154,11 @@ function interleaveFamilies(writes: readonly UnsentWrite[], depth = 0): UnsentWr
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
   private readonly declared = new Map<string, AllowDeclaration>()
+  /** The first page that rendered a form of each operation. */
+  private readonly forms = new Map<
+    string,
+    { readonly at: OperationIdentity; readonly exchangeId: string }
+  >()
   /** Personas the host's typed privilege ladder ranks admin or above. */
   private readonly admins: ReadonlySet<string>
 
@@ -141,8 +168,27 @@ export class MethodSiblingFrontier {
     this.admins = new Set(personas.filter(isAdmin).map(p => p.id))
   }
 
-  /** Keep the methods an answer on `at` declared (`[]`: it declared none). */
-  observe(at: OperationIdentity, methods: readonly string[], exchangeId: string): void {
+  /** Keep what an answer on `at` declared; `identityOf` keys a form's action as the ledger keys a request sent there. */
+  observe(
+    at: OperationIdentity,
+    answer: AnswerDeclarations,
+    identityOf: (action: OperationSpelling) => OperationIdentityResult,
+  ): void {
+    this.observeMethods(at, answer.allowedMethods, answer.exchangeId)
+    for (const action of answer.formActions) {
+      const named = identityOf(action)
+      if (named.kind === 'rejected') continue
+      const { identity } = named
+      if (!this.forms.has(identity.key))
+        this.forms.set(identity.key, { at: identity, exchangeId: answer.exchangeId })
+    }
+  }
+
+  private observeMethods(
+    at: OperationIdentity,
+    methods: readonly string[],
+    exchangeId: string,
+  ): void {
     if (methods.length === 0) return
     const place = placeOf(at)
     const known = this.declared.get(place)
@@ -159,7 +205,7 @@ export class MethodSiblingFrontier {
     })
   }
 
-  /** The three lists over the ledger's operations; the operations multiplexed on one path count as that path. */
+  /** The four lists over the ledger's operations; the operations multiplexed on one path count as that path. */
   read(
     operations: readonly SurfaceOperationRecord[],
     mounts: readonly ObservedMountFact[],
@@ -209,6 +255,16 @@ export class MethodSiblingFrontier {
       const untried = [...methods].filter(m => sent.get(place)?.has(m) !== true)
       return untried.length === 0 ? [] : [{ ...at, methods: untried }]
     })
-    return { unsentMutating, getOnlyPaths, unsentAllowed }
+    const sentKeys = new Set(operations.filter(wasSent).map(o => o.identity.key))
+    const unsentForms = [...this.forms.values()].flatMap(({ at, exchangeId }): UnsentFormRow[] => {
+      const { origin, operation } = at
+      // A bare form is reached by any variant of its path; one that names a dispatch only by that very operation.
+      const isSent =
+        operation.dispatch === ''
+          ? sent.get(placeOf(at))?.has(operation.method) === true
+          : sentKeys.has(at.key)
+      return isSent ? [] : [{ op: operation.key, origin, exchangeId }]
+    })
+    return { unsentMutating, getOnlyPaths, unsentAllowed, unsentForms }
   }
 }
