@@ -153,6 +153,73 @@ test('the lifecycle reading is `unread` only when the walk clipped before a stat
   assert.equal(state({ ids: ['k'] }), null)
 })
 
+/** Whether a POST search that answers `json` is still an unverified stub, with no readback cited. */
+const searchStub = (json: unknown, status = 200): boolean => {
+  const target = { origin: 'http://127.0.0.1:4410', method: 'POST', pathAndQuery: '/api/search' }
+  const step = {
+    ...{ id: 'prb', arm: 'probe', method: 'POST', route: target.pathAndQuery, status, json },
+    ...{ pathAndQuery: target.pathAndQuery, body: JSON.stringify(json), requestHeaders: {} },
+    responseHeaders: { 'content-type': 'application/json' },
+    actor: { handle: 'member_a', role: 'member', tenant: 'org_a', auth: 'bearer' },
+  }
+  return isUnverifiedTargetProbeStub(
+    { vulnClass: 'broken_access_control', target } as never,
+    [{ exchangeId: 'prb', origin: target.origin, seq: 1, step }] as never,
+  )
+}
+const LONG_LIST = 1500
+const rows = (n: number, stateAt: (i: number) => string): Json[] =>
+  Array.from({ length: n }, (_, i) => ({
+    ...{ id: `t${i}`, email: `u${i}@example.test`, phone: `+1555${1_000_000 + i}` },
+    status: stateAt(i),
+  }))
+const openRows = rows(LONG_LIST, () => 'open')
+assert.ok(LONG_LIST * 5 > KERNEL_JSON_WALK_MAX_NODES)
+
+test('TP: a search that serves records in an ordinary state is no stub, short or past the ceiling', () => {
+  for (const n of [3, LONG_LIST])
+    for (const shown of ['open', 'active'])
+      assert.equal(searchStub({ items: rows(n, () => shown) }), false, `${n} rows ${shown}`)
+})
+
+test('TP twin: a clipped create confirms when its answer and readback show an ordinary state', () => {
+  for (const ids of [['k'], LONG])
+    assert.deepEqual(replayCase(transfer(ids, 'open', 'open')), CONFIRMED)
+})
+
+test('FP: a search whose rows all show an intermediate state stays a stub, short or past the ceiling', () => {
+  for (const n of [3, LONG_LIST])
+    for (const shown of ['queued', 'pending', 'running'])
+      assert.equal(searchStub({ items: rows(n, () => shown) }), true, `${n} rows ${shown}`)
+})
+
+test('FP: one intermediate value past the ceiling keeps the stub, whatever the rows before it show', () => {
+  const lastQueued = rows(LONG_LIST, i => (i === LONG_LIST - 1 ? 'queued' : 'open'))
+  assert.equal(searchStub({ items: lastQueued }), true, 'last row queued')
+  // Three leaves settle the job / handle stub check, so only the lifecycle veto is left to hold.
+  const DOMAIN = { plan: 'gold', region: 'north', tier: 'pro' }
+  const bodies: [string, Json, number[]][] = [
+    ['requiresApproval', { items: openRows, requiresApproval: true }, [200, 201, 202]],
+    ['requiresApproval text', { items: openRows, requiresApproval: ' TRUE ' }, [200, 201, 202]],
+    ['approved', { items: openRows, approved: false }, [201, 202]],
+    ['array state', { ...DOMAIN, ids: LONG, job: { 'x.Status': ['queued'] } }, [200, 201]],
+    ['second state', { ...DOMAIN, status: 'open', ids: LONG, jobStatus: 'pending' }, [200, 201]],
+    ['spelled apart', { ...DOMAIN, status: 'open', ids: LONG, jobStatus: ' Pending ' }, [200]],
+    ['object state', { items: openRows, status: { nested: 'pending' } }, [200, 201]],
+    ['object flag', { items: openRows, requiresApproval: { by: 'org_b' } }, [200, 201]],
+  ]
+  for (const [name, body, statuses] of bodies)
+    for (const status of statuses) {
+      assert.equal(intermediateLifecycleState(body, status).state, 'unread', `${name} ${status}`)
+      assert.equal(searchStub(body, status), true, `${name} ${status}`)
+    }
+})
+
+test('a flag past the ceiling that is not pending holds no unread state', () => {
+  for (const tail of [{ requiresApproval: false }, { approved: true }, { status: null }])
+    assert.equal(searchStub({ items: openRows, ...tail }, 201), false, JSON.stringify(tail))
+})
+
 test('every variant is registered, and turns a confirming round into one that rejects', () => {
   assert.deepEqual(
     points.map(p => `${p.name}/${p.variant}`).sort(),
