@@ -90,7 +90,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-18 [core] `needs_human`: one short sentence, no internals. «Say one short sentence; do not explain internals.»
 - S2-19 [core] Windows admin dialog sentence. «Please click Yes within about 2 minutes»
 - S2-20 [cli:runtime/windows-features.mjs] The waiting message while the dialog is open. «Waiting for you to approve the Windows permission prompt»
-- S2-21 [core] Always write the OpenRouter sign-in link; never say only that a browser opened. «Sign in to OpenRouter and approve Kovo:» «Never say only that a browser opened.»
+- S2-21 [core] Explain the OpenRouter sign-in first, then the link; the user opens it. «Explain first, then the link: relay `data.message` word for word» «never open the link for the user unless they ask»
 - S2-22 [cli:cli.mjs] The sign-in link stays valid for 15 minutes. «it continues in the background (15 minutes)»
 - S2-23 [core] Check back every 20 seconds; relay a fresh link in full. «Wait about 20 seconds» «write that new link out in full again»
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »

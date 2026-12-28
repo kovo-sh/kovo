@@ -89,10 +89,10 @@ export function connectedLabRpc(ctx, { connect, remint }) {
 /**
  * The user's sandbox engine as the Kovo stack drives it (same runtime adapter, socket and WSL env forwarding).
  * @param {object} ctx CLI context (may carry `stackRuntime`) @param {string} home Kovo home
+ * @param {ReturnType<typeof resolveStackConfig>} [config] the stack's, when the caller has it
  * @returns {LabEngine}
  */
-export function labEngine(ctx, home) {
-  const config = resolveStackConfig(ctx, home)
+export function labEngine(ctx, home, config = resolveStackConfig(ctx, home)) {
   return {
     kovoProject: config.project,
     docker: (args, options = {}) => runStackDocker(ctx, config, args, options),

@@ -33,16 +33,17 @@ export interface SignInBlockedRequest {
 
 /**
  * `origin_limit`: the request went to no origin this account may use, which its owner can change. `write_gate`: the judge of
- * the page's writes refused it, by a rule that a newer Kovo need not change. `kovo`: anything else of Kovo's own.
+ * the page's writes refused it, by a rule that a newer Kovo need not change. `redirect_address`: a redirect led to an address
+ * this sign-in may not go to, as its `reason` says. `kovo`: anything else of Kovo's own.
  */
-export type SignInRefuser = 'kovo' | 'write_gate' | 'origin_limit'
+export type SignInRefuser = 'kovo' | 'write_gate' | 'redirect_address' | 'origin_limit'
 
 /** A request the sign-in browser's own router stopped before it reached the proxy. */
 export interface RefusedHop {
   readonly url: URL
   readonly resourceType: string
   readonly reason: string
-  readonly refusedBy: Exclude<SignInRefuser, 'write_gate'>
+  readonly refusedBy: Extract<SignInRefuser, 'kovo' | 'origin_limit'>
   /** It carried the password or the code Kovo had just typed. */
   readonly carriesSecret: boolean
   /** It was the sign-in page's own navigation, and its host resolved to no address at all. */
@@ -64,15 +65,49 @@ export interface RefusedWrite extends ProxyDenial {
   readonly lostSignIn: boolean
 }
 
+/** What the CDP gate refused, by the rule that refused it: each kind holds only what its own rule can tell. */
+export type SignInGateRefusal =
+  | (RefusedWrite & { readonly kind: 'write' })
+  /** Where a redirect led is no address this sign-in may go to, whatever its method. */
+  | { readonly kind: 'redirect_address'; readonly url: URL; readonly reason: string }
+  /** Nothing a sign-in page needs to send, or a request Kovo failed to judge. */
+  | { readonly kind: 'kovo'; readonly url: URL; readonly reason: string }
+
+/** A refusal as it is kept, with the rule its kind names. */
+interface KeptRefusal extends RefusedWrite {
+  readonly refusedBy: Exclude<SignInRefuser, 'origin_limit'>
+}
+
+/** A refusal without a kind is a write's: the request router tells no other one here. */
+function keptRefusal(refusal: SignInGateRefusal | RefusedWrite): KeptRefusal {
+  if (!('kind' in refusal)) return { ...refusal, refusedBy: 'write_gate' }
+  switch (refusal.kind) {
+    case 'write': {
+      const { kind: _, ...write } = refusal
+      return { ...write, refusedBy: 'write_gate' }
+    }
+    case 'redirect_address':
+    case 'kovo': {
+      const { kind, url, reason } = refusal
+      return {
+        ...{ url: url.href, origin: url.origin, code: 'scope_denied', reason },
+        ...{ lostSignIn: kind === 'redirect_address', refusedBy: kind },
+      }
+    }
+    default:
+      return assertNever(refusal)
+  }
+}
+
 /** One sign-in's refused requests: the proxy reports each denial, the page tells what kind of resource it was. */
 export interface SignInBlockRecorder {
   attach(page: Pick<AuthBrowserPage, 'on'>): void
   onDenied(denial: ProxyDenial): void
-  onRefusedWrite(write: RefusedWrite): void
+  onRefusedWrite(refusal: SignInGateRefusal | RefusedWrite): void
   onRefusedHop(hop: RefusedHop): void
   /**
-   * Returns a call for a control the sign-in did not go through: what was refused since cost it nothing. Refused writes
-   * stay listed, as background ones; the rest is forgotten.
+   * Returns a call for a control the sign-in did not go through: what was refused since cost it nothing. What the CDP gate
+   * refused stays listed, as background requests; the rest is forgotten.
    */
   checkpoint(): () => void
   blockedRequests(secrets: readonly string[]): SignInBlockedRequest[]
@@ -130,8 +165,8 @@ function coveredRequests(
 export function createSignInBlockRecorder(): SignInBlockRecorder {
   const resourceTypes = new Map<string, string>()
   const denials = new Map<string, ProxyDenial>()
-  /** By code, origin and path: a refused poll is sent again and again, each time with another query. */
-  const writes = new Map<string, RefusedWrite>()
+  /** By rule, code, origin and path: a refused poll is sent again and again, each time with another query. */
+  const kept = new Map<string, KeptRefusal>()
   /** By `origin + pathname`: a page asks an outside host again and again. */
   const hops = new Map<string, RefusedHop>()
   return {
@@ -149,26 +184,27 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       if (code === 'proxy_auth_required') return
       denials.set(`${code} ${url}`, { url, origin, code, reason })
     },
-    onRefusedWrite(write) {
-      const { origin, pathname } = new URL(write.url)
-      const key = `${write.code} ${origin}${pathname}`
-      if (write.lostSignIn || writes.get(key)?.lostSignIn !== true) writes.set(key, write)
+    onRefusedWrite(refusal) {
+      const refused = keptRefusal(refusal)
+      const { origin, pathname } = new URL(refused.url)
+      const key = `${refused.refusedBy} ${refused.code} ${origin}${pathname}`
+      if (refused.lostSignIn || kept.get(key)?.lostSignIn !== true) kept.set(key, refused)
     },
     onRefusedHop(hop) {
       const key = `${hop.url.origin}${hop.url.pathname}`
       if (hop.carriesSecret || !hops.has(key)) hops.set(key, hop)
     },
     checkpoint() {
-      const kept = [...denials]
-      const keptHops = [...hops]
-      const keptWrites = new Map(writes)
+      const denialsBefore = [...denials]
+      const hopsBefore = [...hops]
+      const keptBefore = new Map(kept)
       return () => {
-        for (const [key, write] of writes)
-          writes.set(key, keptWrites.get(key) ?? { ...write, lostSignIn: false })
+        for (const [key, refused] of kept)
+          kept.set(key, keptBefore.get(key) ?? { ...refused, lostSignIn: false })
         denials.clear()
-        for (const [key, denial] of kept) denials.set(key, denial)
+        for (const [key, denial] of denialsBefore) denials.set(key, denial)
         hops.clear()
-        for (const [key, hop] of keptHops) hops.set(key, hop)
+        for (const [key, hop] of hopsBefore) hops.set(key, hop)
       }
     },
     unresolvedNavigation() {
@@ -191,7 +227,7 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
         ...[...denials.values()].map(denial => ({
           ...{ ...denial, lostSignIn: true, refusedBy: 'kovo' as const },
         })),
-        ...[...writes.values()].map(write => ({ ...write, refusedBy: 'write_gate' as const })),
+        ...kept.values(),
       ]
       const denied = refused.map((denial): SignInBlockedRequest => {
         // Fail closed: only a request the page announced can attest that the refusal took something it needed.
@@ -238,20 +274,29 @@ export function blockedSignInReason(
   const needed = blocked.filter(b => b.needed)
   const [first] = needed
   if (first === undefined) return null
+  const more = needed.length > 1 ? `, and ${needed.length - 1} more` : ''
+  const reason = first.reason.endsWith('.') ? first.reason.slice(0, -1) : first.reason
+  const lost = (): string => {
+    const what = first.resourceType === 'script' ? 'a script' : 'a request'
+    const path = first.url === null ? 'an unknown address' : new URL(first.url).pathname
+    return `Kovo blocked ${what} the sign-in page needs, ${path} (${reason}${more}). This is a Kovo problem, not your URL.`
+  }
   switch (first.refusedBy) {
     case 'origin_limit':
       return (
         `Kovo did not let the sign-in page send the credentials to ${first.url ?? 'an unknown address'} because this ` +
         'account may not sign in at that origin. The app never got them.'
       )
+    case 'redirect_address':
+      // A script that moved is one the page lacks; the sign-in itself went nowhere.
+      if (first.resourceType === 'script') return lost()
+      return (
+        `Kovo did not follow a redirect of the sign-in to ${first.url ?? 'an unknown address'} because of that ` +
+        `address (${reason}${more}).`
+      )
     case 'kovo':
-    case 'write_gate': {
-      const what = first.resourceType === 'script' ? 'a script' : 'a request'
-      const path = first.url === null ? 'an unknown address' : new URL(first.url).pathname
-      const more = needed.length > 1 ? `, and ${needed.length - 1} more` : ''
-      const reason = first.reason.endsWith('.') ? first.reason.slice(0, -1) : first.reason
-      return `Kovo blocked ${what} the sign-in page needs, ${path} (${reason}${more}). This is a Kovo problem, not your URL.`
-    }
+    case 'write_gate':
+      return lost()
     default:
       return assertNever(first.refusedBy)
   }

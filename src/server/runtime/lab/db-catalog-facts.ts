@@ -7,8 +7,8 @@
  *   - `linkIntegrityOf`: whether SQLite's own `foreign_key_check` found the declared FKs to hold (a server engine
  *     enforces them itself);
  *   - `upwardFkEdgesOf`: the catalog's single-column FK edges some tables reach upward (`DbFkEdge`);
- *   - `undeclaredReferenceColumnsOf` / `mayName`: the columns that may name another table's row with no FK saying so, and
- *     whether a cell of one names a given key.
+ *   - `undeclaredReferenceColumnsOf` / `mayReference` / `mayName`: the columns that may name another table's row with no
+ *     FK saying so, whether a cell of one can name any row at all, and whether it names a given key.
  */
 import type {
   DbFkEdge,
@@ -92,10 +92,30 @@ function pkEngineFilledOf(t: DbTableSchema): boolean {
   )
 }
 
+/** The columns of `t`'s own primary, unique and foreign keys. */
+const keyColumnsOf = (t: DbTableSchema): string[] => [
+  ...t.primaryKey,
+  ...t.uniqueKeys.flat(),
+  ...t.foreignKeys.flatMap(f => f.columns.map(c => c.column)),
+]
+
+/**
+ * Whether a cell of `t.column` spelled `value` can name another row. MySQL declares a flag and a small number alike as
+ * `tinyint(1)`: one in a key, or a cell of one holding anything but `0` / `1`, is a number (`nonBoolTinyint1Of`). A `0` or
+ * `1` in no key says nothing by itself and is read as a flag, whatever the column's other rows hold: only a read of every
+ * row (`scanGrantRowsOf`, run for a pre-seeded target) can type it from another row's `7`.
+ */
+export function mayReference(t: DbTableSchema, column: string, value: string): boolean {
+  const c = t.columns.get(column)
+  if (c === undefined) return false
+  if (joinsThrough(c.valueClass)) return true
+  return c.mysqlTinyint1 && ((value !== '0' && value !== '1') || keyColumnsOf(t).includes(column))
+}
+
 /**
  * The columns of `t` that may hold another row's key with no FK declared for it. Left out: a flag, an instant or a
  * fraction, a primary key the engine draws itself, and a column whose own single-column FK already says which table it
- * names.
+ * names. A MySQL `tinyint(1)` stays in, since its type alone does not make it a flag: `mayReference` tells its cells apart.
  */
 export function undeclaredReferenceColumnsOf(t: DbTableSchema): string[] {
   const declared = t.foreignKeys.flatMap(f => (f.columns.length === 1 ? [f.columns[0].column] : []))
@@ -105,7 +125,7 @@ export function undeclaredReferenceColumnsOf(t: DbTableSchema): string[] {
     ...(pkEngineFilledOf(t) ? t.primaryKey : []),
   ])
   return [...t.columns]
-    .filter(([name, c]) => joinsThrough(c.valueClass) && !ruledOut.has(name))
+    .filter(([name, c]) => (joinsThrough(c.valueClass) || c.mysqlTinyint1) && !ruledOut.has(name))
     .map(([name]) => name)
 }
 
@@ -160,12 +180,7 @@ function nonBoolTinyint1Of(
   const inbound = [...graph.tables.values()].flatMap(o =>
     o.foreignKeys.flatMap(f => (f.refTable === table ? f.columns.map(c => c.refColumn) : [])),
   )
-  const keyed = new Set<string | null>([
-    ...t.primaryKey,
-    ...t.uniqueKeys.flat(),
-    ...t.foreignKeys.flatMap(f => f.columns.map(c => c.column)),
-    ...inbound,
-  ])
+  const keyed = new Set<string | null>([...keyColumnsOf(t), ...inbound])
   const notFlags = new Set(
     rows.flatMap(r =>
       r.table !== table

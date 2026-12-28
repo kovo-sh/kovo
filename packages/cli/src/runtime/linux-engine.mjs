@@ -6,9 +6,10 @@ import { labWallScript, walledDockerd } from './lab-wall.mjs'
 import { managedDocker } from './linux-clients.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import { askFolder, folderOf, sameFolder, servesAnother } from './linux-engine-folder.mjs'
+import { LAB_SLICE_UNIT, labsScript } from './linux-lab-shutdown.mjs'
 import {
-  commandLineOrNull, commandPath, exists, isKovoEngine, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run, runtimeDir,
-  SERVICE_NAME, shQuote, systemPath,
+  commandLineOrNull, commandPath, exists, identity, isKovoEngine, LAB_SLICE, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run,
+  runtimeDir, SERVICE_NAME, shQuote, systemPath,
 } from './linux-host.mjs'
 import { firewallTool } from './linux-root-fixes.mjs'
 import { cgroupDriverArgs, stopDockerd, waitForUserManager } from './linux-session.mjs'
@@ -62,11 +63,15 @@ export function systemdUnit(paths, dockerdArgs, env, extraDirs) {
   return [
     '[Unit]',
     'Description=Kovo rootless Docker engine',
+    // Docker stops containers through the user bus: at a shutdown the bus ends after the engine.
+    'After=dbus.service',
     '',
     '[Service]',
     `Environment=${systemdQuote(`PATH=${[paths.bin, ...UNIT_DIRS, ...extraDirs].join(':')}`)}`,
     ...Object.entries(env).map(([k, v]) => `Environment=${systemdQuote(`${k}=${v}`)}`),
     `ExecStart=${exec}`,
+    `ExecStartPost=-${systemdQuote(paths.labsScript)} start`,
+    `ExecStop=-${systemdQuote(paths.labsScript)} stop`,
     'ExecReload=/bin/kill -s HUP $MAINPID',
     'TimeoutSec=0',
     'RestartSec=2',
@@ -289,11 +294,39 @@ export async function removeRuntimeFolders(ctx, dirs) {
   return removed
 }
 
-/** Write the unit of this launch and make the user manager read it. */
+/** Write the unit of this launch, with what it needs to stop the labs in order, and make the user manager read it. */
 async function writeUnit(ctx, launch) {
   const p = linuxPaths(ctx.homedir)
-  await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env, await toolDirs(ctx)))
+  await ctx.fs.writeFile(p.labsScript, labsScript(p), { mode: 0o755 })
+  await ctx.fs.chmod(p.labsScript, 0o755)
+  await ctx.fs.writeFile(p.sliceUnit, LAB_SLICE_UNIT)
+  // Without systemd's cgroup driver no container is a unit of its own, and dockerd takes no slice.
+  const args = launch.cgroupDriver.length === 0 ? [...launch.args, '--cgroup-parent', LAB_SLICE] : launch.args
+  await ctx.fs.writeFile(p.unit, systemdUnit(p, args, launch.env, await toolDirs(ctx)))
   await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
+}
+
+/** Remove the unit and its slice. @param {RuntimeCtx} ctx */
+export async function removeUnit(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  for (const file of [p.unit, p.sliceUnit]) await ctx.fs.rm(file, { recursive: true, force: true })
+}
+
+/**
+ * systemd starts the engine with the computer, so the unit an older Kovo wrote would stay for good: write it again while the
+ * engine runs. From then on a shutdown stops the labs first; their containers move to the slice at the next start of the engine.
+ * @param {RuntimeCtx} ctx
+ */
+export async function updateUnit(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  const unit = await readOrNull(ctx, p.unit)
+  if (unit === null || unit.includes(p.labsScript)) return
+  try {
+    await writeUnit(ctx, await dockerdLaunch(ctx, await identity(ctx)))
+  } catch (error) {
+    // The engine runs as before.
+    ctx.log(`linux runtime: could not update ${p.unit}: ${error?.message ?? error}`)
+  }
 }
 
 /** systemctl only says that the service failed; its journal has the engine's own error. */
@@ -313,8 +346,9 @@ async function dockerdLaunch(ctx, ident, dataRoot = linuxPaths(ctx.homedir).data
   await ctx.fs.mkdir(dataRoot, { recursive: true, mode: 0o711 })
   const args = ['--data-root', realPath(dataRoot), ...dns.args]
   if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
-  args.push(...(await cgroupDriverArgs(ctx, ident.uid, await runtimeDir(ctx, ident.uid))))
-  return { args, env: { ...dns.env, DOCKERD: await writeWalledDockerd(ctx) } }
+  const cgroupDriver = await cgroupDriverArgs(ctx, ident.uid, await runtimeDir(ctx, ident.uid))
+  args.push(...cgroupDriver)
+  return { args, cgroupDriver, env: { ...dns.env, DOCKERD: await writeWalledDockerd(ctx) } }
 }
 
 /** The program dockerd-rootless.sh starts instead of dockerd (`$DOCKERD`), at every start of the engine. @returns {Promise<string>} */
@@ -356,7 +390,7 @@ export async function startEngine(ctx, ident) {
     await logServiceFailed(ctx, start)
     // Off before its file goes: `enable` made a link to it, and systemd would keep starting it next to the background dockerd.
     await run(ctx, 'systemctl', ['--user', 'disable', '--now', SERVICE_NAME])
-    await ctx.fs.rm(p.unit, { recursive: true, force: true })
+    await removeUnit(ctx)
   }
   return spawnBackground(ctx, ident, launch)
 }

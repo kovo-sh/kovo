@@ -20,9 +20,10 @@ import { assertNever } from './util.mjs'
  *   proxy made one; `status` is that page's, never the app's
  * @typedef {SignInResponderError | SignInUnansweredRequest} SignInErrorResponse
  * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string,
- *   needed: boolean, refusedBy: 'kovo' | 'write_gate' | 'origin_limit' }} SignInBlockedRequest a request of the sign-in browser that Kovo
+ *   needed: boolean, refusedBy: 'kovo' | 'write_gate' | 'redirect_address' | 'origin_limit' }} SignInBlockedRequest a request of the sign-in browser that Kovo
  *   itself refused; the server's message leads with it when it is `needed` (its loss can stop the sign-in). `origin_limit`:
- *   it went to an origin the persona was not added with; `write_gate`: Kovo's rule for what a sign-in page may write
+ *   it went to an origin the persona was not added with; `write_gate`: Kovo's rule for what a sign-in page may write;
+ *   `redirect_address`: a redirect led to an address the sign-in may not go to (`reason` says why)
  * @typedef {{ reason: 'lab_app_not_running', origin: string, observed: 'host_unresolved' | 'no_answer' }} LabAppNotRunning
  *   the sign-in page never opened because the lab app at `origin` is down
  * @typedef {'finished' | 'timed_out' | 'failed'} SignInPageLoad how opening the sign-in page went, whichever step asked for it
@@ -37,7 +38,7 @@ import { assertNever } from './util.mjs'
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
 const NO_ANSWER_REASONS = /** @type {const} */ (['time_limit', 'connection_refused', 'connection_reset', 'failed'])
-const REFUSERS = /** @type {const} */ (['kovo', 'write_gate', 'origin_limit'])
+const REFUSERS = /** @type {const} */ (['kovo', 'write_gate', 'redirect_address', 'origin_limit'])
 const INPUT_NAMES = /** @type {const} */ ([
   ['identifier', 'email/username'],
   ['password', 'password'],
@@ -246,11 +247,11 @@ const loadAgain = (what, again) => [{
 /** The refused request that stopped the sign-in: the first needed one, which the server's message names. @param {SignInObservation} o */
 const stoppedBy = o => o.blockedRequests.find(blocked => blocked.needed)
 
-/** Kovo's own fault stopped the sign-in, not an origin the persona was added without. @param {SignInObservation} o */
+/** Kovo's own fault stopped the sign-in, not an address the persona may not sign in at. @param {SignInObservation} o */
 export const blockedByKovo = o => {
   if (o.notRunning) return false
   const stopped = stoppedBy(o)
-  return stopped !== undefined && stopped.refusedBy !== 'origin_limit'
+  return stopped !== undefined && stopped.refusedBy !== 'origin_limit' && stopped.refusedBy !== 'redirect_address'
 }
 
 /**
@@ -317,11 +318,18 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
   const answer = o.errorResponses.at(-1)
   if (answer !== undefined) return errorResponseFix(answer, again)
   const stopped = stoppedBy(o)
-  if (stopped?.refusedBy === 'origin_limit') {
+  if (stopped?.refusedBy === 'origin_limit' || stopped?.refusedBy === 'redirect_address') {
     // The tested app chose this origin, and a host may hold `&` or `;`.
     const origin = stopped.url !== null && URL.canParse(stopped.url) ? new URL(stopped.url).origin : null
     const at = origin ?? 'that origin'
     const flag = `--origin ${origin === null ? '<that origin>' : userShellQuote(ctx, origin, '--origin')}`
+    if (stopped.refusedBy === 'redirect_address') {
+      return removeEach(handles, projectId,
+        `A redirect of the sign-in page led to ${at}, where Kovo does not let this persona go; its reason is in `
+          + 'data.check.signIn.blockedRequests. Do not change the secret or --login-url for that. If the app should not lead '
+          + 'there, or that address does not resolve, correct the app and test again. If the sign-in needs that address, remove '
+          + `the persona, then add it again with --origin for the app first and another ${flag}`)
+    }
     return removeEach(handles, projectId,
       `The secret is not the problem: the persona was added without ${at}, where the app sends it. Remove the persona, then add `
         + 'it again without --origin (Kovo then uses every origin of the project), or with --origin for the app first and another '

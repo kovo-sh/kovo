@@ -3,8 +3,8 @@
  * and the sealed-entry router a host-rendered arm lease decorates the WireTap's context route with.
  *
  * A `sealed` lease answers exactly ONE request itself: the root page's first main-frame `GET` document navigation to the
- * sealed URL, fulfilled with the sealed status, header fields and body bytes, so Chromium runs the exact bytes the
- * kernel judges and the arm binds to the sealed exchange (`entryExchangeRef`). Every other request (subresources,
+ * sealed URL, fulfilled with the sealed status, header fields and body bytes (a plain-HTTP lab page without its
+ * `upgrade-insecure-requests`, like every page the WireTap hands over), so Chromium runs the exact bytes the kernel judges and the arm binds to the sealed exchange (`entryExchangeRef`). Every other request (subresources,
  * popups, frames, later navigations) falls through to the WireTap unchanged: brokered under the lease's forked jar or
  * refused and stamped on the lease's nav ledger. The entry is the arm's own document (sequence 1), never a host
  * intervention before a navigation.
@@ -12,6 +12,7 @@
  * A `navigate` lease (script pages) serves nothing itself: its entry is the first root document the WireTap brokered
  * and Chromium may commit, bound once under the run recorder's exchange id (`noteBrokeredEntry`).
  */
+import { loadLabPagesOverHttp } from '../auth/lab-secure-cookie.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type {
   BrokeredLiveEntry,
@@ -84,6 +85,7 @@ export function openLiveEntryCustody(
   onEntryServed: () => void,
   submitResponses: () => readonly SubmitResponseFact[],
   execWitness: () => LiveExecWitness,
+  isLabOrigin: (origin: string) => boolean,
 ): LiveEntryCustody {
   const attempts: RootNavAttempt[] = []
   const actions: string[] = []
@@ -130,7 +132,7 @@ export function openLiveEntryCustody(
       onEntryServed()
       return route.fulfill({
         status: doc.status,
-        headers: fulfillHeaders(doc.headers),
+        headers: loadLabPagesOverHttp(isLabOrigin)(new URL(doc.url), fulfillHeaders(doc.headers)),
         body: doc.body,
       })
     },

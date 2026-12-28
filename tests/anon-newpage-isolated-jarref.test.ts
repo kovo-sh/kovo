@@ -125,6 +125,7 @@ const custodyOf = (jarRef: string): LiveNavCustody =>
     () => undefined,
     () => [],
     () => NO_LIVE_LEASE,
+    () => false,
   ).custody
 
 /** The kernel's arm binding over two lease custodies (bound to their own sealed variant / control entries). */

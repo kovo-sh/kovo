@@ -29,9 +29,11 @@
  *   app's own (`loginConfig.headers`), the public client headers Kovo minted for the lab's gateway, on that origin alone
  *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out.
  * - A page may stand still at a refused write although the identity provider has accepted the secret: a provider's library
- *   that tells the app before it stores the session. That write stays refused. The gate only remembers both facts, and
- *   which values came with that yes or after it, so that the host can open the app again, by reads alone, and see whether
- *   the browser is signed in (`provider-session.ts`). It lets nothing more leave for it.
+ *   that tells the app before it stores the session. That write stays refused. The gate only remembers that the provider
+ *   answered the secret without an HTTP error, that a write was refused since, and which values came with that answer or
+ *   after it, so that the host can open the app again, by reads alone, and see whether the browser is signed in
+ *   (`provider-session.ts`). It lets nothing more leave for it. Such an answer is no yes: a provider may refuse with status
+ *   200. Only a session of the app that carries one of those values shows a yes.
  *
  * What still passes:
  * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie or a token the
@@ -114,12 +116,13 @@ type IdpHandoff =
   | { readonly kind: 'used' }
 
 /**
- * What an identity provider made of the secret typed in the last step. `given`: what it first gave with its yes or after
- * it. `stopped`: a write of the page to the app was refused since, and the page has not gone on to another document.
+ * What an identity provider said to the secret typed in the last step. `answered`: without an HTTP error, which may still be
+ * a no in the body. `given`: what it first gave with that answer or after it. `stopped`: a write of the page to the app was
+ * refused since, and the page has not gone on to another document.
  */
 type ProviderAnswer =
   | { readonly kind: 'none' }
-  | { readonly kind: 'accepted'; readonly given: Set<string>; readonly stopped: boolean }
+  | { readonly kind: 'answered'; readonly given: Set<string>; readonly stopped: boolean }
 
 /** What an answer to a write that committed nothing leaves for the ones after it in the step. */
 type Latch =
@@ -183,7 +186,7 @@ type SignInPhase =
 export interface SignInStepHandle {
   /** Aborted once the step admits no more writes. */
   readonly over: AbortSignal
-  /** Aborted once a write was refused after an identity provider accepted the secret: the page may wait for it for good. */
+  /** Aborted once a write was refused after an identity provider answered the secret: the page may wait for it for good. */
   readonly stopped: AbortSignal
   /** Called right before the host presses the control that submits the step. */
   press(): void
@@ -333,20 +336,23 @@ export class SignInCustodyGate {
     this.#index(this.#fromIdp, fragmentValues(fragment))
   }
 
-  /** Whether the page stands at a write refused here after an identity provider accepted what the host typed last. */
+  /** Whether the page stands at a write refused here after an identity provider answered, without an error, what the host typed last. */
   stoppedAfterProvider(): boolean {
-    return this.#provider.kind === 'accepted' && this.#provider.stopped
+    return this.#provider.kind === 'answered' && this.#provider.stopped
   }
 
-  /** Whether an identity provider first gave one of `values` when it accepted what the host typed last, or after that. */
+  /**
+   * Whether an identity provider first gave one of `values` when it answered what the host typed last, or after that. When
+   * they are what the app's session holds, that answer was a yes.
+   */
   cameWithProviderYes(values: readonly string[]): boolean {
     const provider = this.#provider
-    if (provider.kind !== 'accepted') return false
+    if (provider.kind !== 'answered') return false
     return values.flatMap(carriedForms).some(value => provider.given.has(value))
   }
 
   #noteStopped(): void {
-    if (this.#provider.kind !== 'accepted') return
+    if (this.#provider.kind !== 'answered') return
     this.#provider = { ...this.#provider, stopped: true }
     if (this.#phase.kind === 'submitting') this.#phase.stopped.abort()
   }
@@ -413,7 +419,7 @@ export class SignInCustodyGate {
     const returning = this.#away
     this.#away = request.destination !== 'exact'
     if (this.#away || !read) return
-    if (this.#provider.kind === 'accepted') this.#provider = { ...this.#provider, stopped: false }
+    if (this.#provider.kind === 'answered') this.#provider = { ...this.#provider, stopped: false }
     const step = this.#phase
     // Another page is not the one that lost its sign-in; a refused form submit is, and leaves its page where it was.
     if (step.kind === 'idle') this.#phase = { kind: 'idle', lostSignIn: null }
@@ -581,7 +587,7 @@ export class SignInCustodyGate {
       if (this.#fromIdp.size === 0) return { kind: 'commit', by: 'idp_handoff' }
     }
     if (step.intent.kind === 'mfa' || this.#epoch === 'secret_committed')
-      return this.#refuse('a secret had already been accepted, and it did not carry the next one')
+      return this.#refuse('Kovo had already typed a secret, and it did not carry the next one')
     if ([...request.carried].flatMap(carriedForms).some(value => this.#fromApp.has(value)))
       return this.#refuse('its URL or body carried a value an earlier answer had given')
     if (step.latch.kind === 'refuse_all') return this.#refuse(step.latch.reason)
@@ -652,10 +658,10 @@ export class SignInCustodyGate {
     switch (role.kind) {
       case 'identity_provider':
         if (role.spends && step !== null && status < 400 && step.intent.kind !== 'identifier')
-          this.#provider = { kind: 'accepted', given: new Set(), stopped: false }
+          this.#provider = { kind: 'answered', given: new Set(), stopped: false }
         if (delivery.kind === 'read') {
           const fresh = delivery.values.filter(value => !this.#fromIdp.has(value))
-          if (this.#provider.kind === 'accepted') this.#index(this.#provider.given, fresh)
+          if (this.#provider.kind === 'answered') this.#index(this.#provider.given, fresh)
           this.#index(this.#fromIdp, delivery.values)
         }
         if (delivery.kind === 'unreadable' && step !== null)

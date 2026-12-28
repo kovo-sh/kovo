@@ -367,7 +367,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
   if (finishSkipped && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)) {
     show('model_key', true)
-    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags), FINISH_MODEL_KEY)
+    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps, false), liveSignInUrl(ctx, home, flags), FINISH_MODEL_KEY)
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
     if (outcome.kind !== 'done' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
     if (outcome.kind !== 'done') {
@@ -434,9 +434,10 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         break
       }
       case 'model_key': {
+        const inChat = surface === 'resume_window' && readyReader(surface, state) === 'person_with_agent'
         outcome = (await keptKeyOutcome(ctx, home, state, flags, deps)) ?? (flags['skip-model-key']
           ? { kind: 'skipped', reason: 'Skipped. Add an OpenRouter key later in the dashboard.' }
-          : modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags)))
+          : modelOutcome(await connectModel(ctx, home, flags, deps, inChat), liveSignInUrl(ctx, home, flags)))
         break
       }
       case 'app': {

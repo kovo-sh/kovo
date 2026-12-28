@@ -26,16 +26,22 @@ async function until(done) {
   while (!done()) await nextTurn()
 }
 
-/** The real build gate in front of a registry the test answers for, read the way a boot reads it. */
-async function build(t) {
+/**
+ * The real build gate in front of a registry the test answers for, read the way a boot reads it. `lookup`: how it finds the
+ * address of a host.
+ */
+async function build(t, lookup = async () => '127.0.0.1') {
   /** Each connection the registry got, by its order. */
   const upstream = []
+  /** What each of them carried so far. */
+  const carried = []
   const front = await listenDisposableStream(
     fromTest(t),
     socket => {
       socket.on('error', () => {})
-      socket.resume()
-      upstream.push(socket)
+      const nth = upstream.push(socket) - 1
+      carried[nth] = ''
+      socket.on('data', bytes => (carried[nth] += bytes))
     },
     {},
   )
@@ -44,11 +50,12 @@ async function build(t) {
   const lines = []
   const gate = await gateModule.startGate(
     {
-      ...{ phase: 'build', port: 0, relays: [], dns: [], tls: null, http: null, fakes: [] },
+      ...{ phase: 'build', port: 0, relays: [], dns: [], http: null, fakes: [] },
+      tls: { port: 0, upstreamPort: front.port },
       ...{ allow: [], resolve: [], beyond: { kind: 'learn', except: [], hostAddresses: [] } },
     },
     line => lines.push(line),
-    async () => '127.0.0.1',
+    lookup,
     {
       now: () => now,
       every: (_ms, tick) => {
@@ -126,7 +133,16 @@ async function build(t) {
       report()
       return JSON.parse(lines.at(-1)).open === count
     })
-  return { connect, at, untilOpen, port, upstreamPort: front.port, upstream, lines }
+  /** How many connections the gate says are open now. */
+  const open = () => {
+    report()
+    return JSON.parse(lines.at(-1)).open
+  }
+  const tlsPort = gate.tlsForward.address().port
+  return {
+    ...{ connect, at, untilOpen, open, port, tlsPort, upstreamPort: front.port },
+    ...{ upstream, carried, lines },
+  }
 }
 
 test('bytes that still arrive say that waiting is right', async t => {
@@ -220,6 +236,72 @@ test('a plain HTTP request counts while its answer is due, and not once the clie
   request.destroy()
   await b.untilOpen(0)
   assert.match(await b.at(5), /no download is open/)
+})
+
+/** The start of a TLS connection to `host`: a ClientHello that holds its SNI name and nothing else. */
+function clientHello(host) {
+  const sized = (width, bytes) => {
+    const size = Buffer.alloc(width)
+    size.writeUIntBE(bytes.length, 0, width)
+    return Buffer.concat([size, bytes])
+  }
+  const name = sized(2, Buffer.concat([Buffer.from([0]), sized(2, Buffer.from(host))]))
+  const extensions = sized(2, Buffer.concat([Buffer.from([0, 0]), sized(2, name)]))
+  const fixed = Buffer.concat([Buffer.alloc(34), Buffer.from([0, 0, 2, 0x13, 1, 1, 0])])
+  const hello = sized(3, Buffer.concat([fixed, extensions]))
+  return Buffer.concat([
+    Buffer.from([22, 3, 1]),
+    sized(2, Buffer.concat([Buffer.from([1]), hello])),
+  ])
+}
+
+const HOST = 'registry.example'
+for (const [entrance, hello] of [
+  [
+    'a plain HTTP request',
+    port => `GET http://${HOST}:${port}/pkg HTTP/1.1\r\nhost: ${HOST}\r\n\r\n`,
+  ],
+  ['a CONNECT tunnel', port => `CONNECT ${HOST}:${port} HTTP/1.1\r\nhost: ${HOST}\r\n\r\n`],
+  ['a TLS connection by name', () => clientHello(HOST)],
+])
+  test(`${entrance} whose client leaves while its host is looked up never counts as open`, async t => {
+    const asked = Promise.withResolvers()
+    const found = Promise.withResolvers()
+    const b = await build(t, async () => (asked.resolve(), await found.promise))
+    const client = net.connect(entrance.startsWith('a TLS') ? b.tlsPort : b.port, '127.0.0.1')
+    client.on('error', () => {})
+    client.write(hello(b.upstreamPort))
+    await asked.promise
+    client.destroy()
+    await once(client, 'close')
+    // The gate has read everything that came before the answer to a later request.
+    for (let i = 0; i < 2; i++)
+      await once(http.get({ host: '127.0.0.1', port: b.port, path: '/', agent: false }), 'response')
+    found.resolve('127.0.0.1')
+    const seen = new Set()
+    for (let i = 0; i < 50; i++) {
+      seen.add(b.open())
+      await nextTurn()
+    }
+    assert.deepEqual(seen, new Set([0]))
+    assert.equal(b.upstream.length, 0, 'and nothing is asked of the host')
+  })
+
+test('a tunnel whose client sends before the answer gets every byte across, in order', async t => {
+  const asked = Promise.withResolvers()
+  const found = Promise.withResolvers()
+  const b = await build(t, async () => (asked.resolve(), await found.promise))
+  const client = net.connect(b.port, '127.0.0.1')
+  t.after(() => client.destroy())
+  client.write(`CONNECT ${HOST}:${b.upstreamPort} HTTP/1.1\r\nhost: ${HOST}\r\n\r\none,`)
+  await asked.promise
+  client.write('two,')
+  await nextTurn()
+  found.resolve('127.0.0.1')
+  await once(client, 'data')
+  client.write('three')
+  await until(() => b.carried[0]?.length === 'one,two,three'.length)
+  assert.equal(b.carried[0], 'one,two,three')
 })
 
 test('a gate that cannot be read, or that reports no more, keeps the text of today', async t => {

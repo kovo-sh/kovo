@@ -30,8 +30,8 @@ test('SSH_CONNECTION or SSH_TTY marks a remote session; blank values do not', as
       await signin.browserSignIn(ctx(env), home(t), {
         sink: 'save',
         conn: null,
-        openUrl: async () => {},
         forceBrowser: false,
+        inChat: false,
         spawnListener: () => 2 ** 30,
       })
     ).kind
@@ -45,8 +45,8 @@ test('a remote session starts no listener and leads with the key route in a remo
   const result = await signin.browserSignIn(ctx({ SSH_TTY: '/dev/pts/1' }), home(t), {
     sink: 'save',
     conn: null,
-    openUrl: async () => assert.fail('must not open a browser'),
     forceBrowser: false,
+    inChat: false,
     spawnListener: () => (spawned++, 1),
   })
   assert.equal(spawned, 0)
@@ -79,8 +79,8 @@ test('--browser-signin forces the browser flow over SSH and the link is in messa
   const result = await signin.browserSignIn(ctx({ SSH_TTY: '/dev/pts/1' }), dir, {
     sink: 'save',
     conn: null,
-    openUrl: async () => {},
     forceBrowser: true,
+    inChat: false,
     spawnListener: () => {
       // Publish the waiting state the real listener would write, owned by this (live) process.
       mkdirSync(signin.runDir(dir), { recursive: true })

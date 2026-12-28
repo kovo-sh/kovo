@@ -149,7 +149,7 @@ function validRuntime(sel) {
   return sel.engine === 'native' && isStr(sel.fallback) && Object.keys(sel).length === 3
 }
 
-export const SIGN_IN_STAGES = Object.freeze(['key_input', 'callback', 'code_exchange', 'key_check', 'key_save'])
+export const SIGN_IN_STAGES = Object.freeze(['key_input', 'callback', 'link_ended', 'code_exchange', 'key_check', 'key_save'])
 
 function validSignInFailure(f) {
   return isObj(f) && SIGN_IN_STAGES.includes(f.stage) && isStr(f.reason) && isStr(f.at) && Object.keys(f).length === 3

@@ -116,8 +116,8 @@ const READY_BODY = Object.freeze({
  * The resume window's final word: once setup is complete, a toast with the next step (back to the coding agent when
  * one drives setup, see `readyReader`); when the agent moves next (an unfinished `ok`, a lab file to write), a toast that
  * sends the user there, like the window's own last line (`resume.ps1`); on any other stop (needs_human, error, env_missing,
- * lab_boot_failed, ...), a toast (attributed to "Kovo") with the message the window prints, whose click opens the sign-in
- * page when one is waiting.
+ * lab_boot_failed, ...), a toast (attributed to "Kovo") with the message the window prints. No toast opens a sign-in page:
+ * the click would come before the explanation.
  * @param {{ status: string, message: string, data: Record<string, any> }} stop
  * @param {string} home the Kovo home (its setup state says who drives setup)
  */
@@ -130,8 +130,7 @@ export async function notifyStopped(ctx, deps, stop, home) {
     return deps.notify(ctx, READY_TITLE, READY_BODY[reader])
   }
   const title = stop.status === 'needs_human' ? 'Kovo setup needs you' : 'Kovo setup stopped'
-  const url = typeof stop.data?.signInUrl === 'string' ? stop.data.signInUrl : undefined
-  return deps.notify(ctx, title, toastText(stop.message), url)
+  return deps.notify(ctx, title, toastText(stop.message))
 }
 
 /**
@@ -180,12 +179,11 @@ export async function labSource(ctx, deps, runtime, repo, onCopy) {
  *   failure: { stage: string, reason: string } | null }>}
  */
 async function frontLoadModelKey(ctx, flags, deps, home) {
-  const openUrl = url => deps.openBrowser(ctx, url)
   const direct = flags['key-stdin'] || String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
   const prepared = direct
-    ? await deps.prepareOpenRouter(ctx, { keyStdin: flags['key-stdin'], openUrl })
+    ? await deps.prepareOpenRouter(ctx, { keyStdin: flags['key-stdin'] })
     : await deps.browserSignIn(ctx, home, {
-        sink: 'stage', conn: null, openUrl, forceBrowser: Boolean(flags['browser-signin']),
+        sink: 'stage', conn: null, forceBrowser: Boolean(flags['browser-signin']), inChat: false,
       })
   if (prepared.kind === 'prepared') {
     await deps.stageModel(ctx, home, prepared)

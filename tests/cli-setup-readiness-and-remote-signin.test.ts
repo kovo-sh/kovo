@@ -108,9 +108,7 @@ test('a rejected OPENROUTER_API_KEY over SSH leads with the new key and the key-
     platform: 'linux',
     request: async () => ({ status: 401, headers: {}, text: '{}' }),
   })
-  const result = await auth.prepareOpenRouter(ctx, {
-    openUrl: async () => assert.fail('no browser'),
-  })
+  const result = await auth.prepareOpenRouter(ctx, {})
   assert.equal(result.kind, 'remote')
   assert.match(result.reason, /rejected the key in OPENROUTER_API_KEY/)
   assert.ok(result.reason.includes(auth.OPENROUTER_KEYS_URL))
@@ -132,7 +130,7 @@ test('a rejected OPENROUTER_API_KEY on the desktop keeps the unset-and-retry rou
     homedir: '/nonexistent',
     request: async () => ({ status: 401, headers: {}, text: '{}' }),
   })
-  const result = await auth.prepareOpenRouter(ctx, { openUrl: async () => {} })
+  const result = await auth.prepareOpenRouter(ctx, {})
   assert.equal(result.kind, 'needs_human')
   assert.match(result.action, /Unset OPENROUTER_API_KEY/)
 })

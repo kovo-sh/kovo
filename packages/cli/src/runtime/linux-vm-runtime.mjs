@@ -106,7 +106,7 @@ export function createVmRuntime(ports) {
       const status = await ports.vmStatus(vmCtx(host))
       if (status.kind === 'absent') return { kind: 'missing', plan: VM_INSTALL_PLAN }
       if (status.kind !== 'running') return { kind: 'missing', plan: 'The Kovo VM is stopped; Kovo will start it.' }
-      if (!(await ports.clientsInstalled(host))) return { kind: 'missing', plan: 'Kovo will install its Docker client tools.' }
+      if (!(await ports.clientsInstalled(host))) return { kind: 'missing', plan: CLIENTS_PLAN }
       return ready(host)
     },
     /**
@@ -116,7 +116,8 @@ export function createVmRuntime(ports) {
      */
     async ensureRunning(host) {
       const status = await ports.vmStatus(vmCtx(host))
-      if (status.kind === 'absent' || !(await ports.clientsInstalled(host))) return { kind: 'missing', plan: VM_INSTALL_PLAN }
+      if (status.kind === 'absent') return { kind: 'missing', plan: VM_INSTALL_PLAN }
+      if (!(await ports.clientsInstalled(host))) return { kind: 'missing', plan: CLIENTS_PLAN }
       return boot(host, await artifactsFor(host), 1, { onlyExisting: true })
     },
     /** First install: download + verify the VM, install the client tools, boot and provision. @param {VmHost} host */
@@ -151,6 +152,8 @@ export function createVmRuntime(ports) {
     },
   }
 }
+
+const CLIENTS_PLAN = 'Kovo\'s Docker client tools are missing or damaged; Kovo will put them back.'
 
 export const VM_INSTALL_PLAN =
   'Kovo will download QEMU and an Alpine Linux guest (official Alpine packages, pinned and SHA-256 verified) into ' +

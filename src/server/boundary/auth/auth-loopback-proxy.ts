@@ -2,6 +2,7 @@
  * The loopback proxy every auth browser dials through, and how its WebSockets are relayed (`layer: boundary`). The policy
  * it enforces is `auth-origin-policy.ts`'s, read live from a cell the interactive capture swaps operator grants into.
  */
+import type { IncomingHttpHeaders } from 'node:http'
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -17,7 +18,7 @@ import { isProvenReadOnlyClientMessage } from '../../protocol/ws-client-message-
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
 import { isLabCredentialOrigin, type AuthOriginPolicy } from './auth-origin-policy.ts'
-import { keepLabSecureCookies } from './lab-secure-cookie.ts'
+import { keepLabSecureCookies, loadLabPagesOverHttp } from './lab-secure-cookie.ts'
 
 /** A policy slot the proxy and context guards read per request; `interactive_capture` swaps in operator grants. */
 export interface AuthPolicyCell {
@@ -134,6 +135,9 @@ export async function createAuthLoopbackProxy(
   },
 ): Promise<EgressLoopbackProxy> {
   const policy = cell.current
+  const isLabOrigin = whenCanonicalOrigin(origin => isLabCredentialOrigin(cell.current, origin))
+  const keepCookies = keepLabSecureCookies(isLabOrigin)
+  const loadOverHttp = loadLabPagesOverHttp(isLabOrigin)
   const shared = {
     // A login inside a lab fork re-dials it there (`forkLoginEgress`).
     targetDial: CANONICAL_TARGET_DIAL,
@@ -146,10 +150,10 @@ export async function createAuthLoopbackProxy(
     // Asked again right before the dial: the policy cell may have changed while the host resolved.
     admitForward: (hop: LoopbackForwardHop) => admitAuthForward(cell, hop),
     ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
-    // A lab origin's `Secure` session cookie survives plain HTTP in every auth browser (`lab-secure-cookie.ts`).
-    transformResponseHeaders: keepLabSecureCookies(
-      whenCanonicalOrigin(origin => isLabCredentialOrigin(cell.current, origin)),
-    ),
+    // A lab origin's `Secure` session cookie and its pages' scripts survive plain HTTP in every auth browser
+    // (`lab-secure-cookie.ts`).
+    transformResponseHeaders: (url: URL, headers: IncomingHttpHeaders) =>
+      loadOverHttp(url, keepCookies(url, headers)),
     timeoutMs: opts.timeoutMs,
     ...(opts.onDenied ? { onDenied: opts.onDenied } : {}),
   }
@@ -174,11 +178,7 @@ export async function createAuthLoopbackProxy(
         const host = URL.canParse(origin) ? normalizeHostname(new URL(origin).hostname) : ''
         return host && isLoopbackLiteral(host) ? [host] : []
       })
-      const labOrigins = new Set(
-        [...policy.personaOrigins].filter(
-          whenCanonicalOrigin(origin => isLabCredentialOrigin(cell.current, origin)),
-        ),
-      )
+      const labOrigins = new Set([...policy.personaOrigins].filter(isLabOrigin))
       return await opts.egress.createLoopbackProxy({
         ...shared,
         // No `allowHttp` override: the gateway admits plaintext only for the exact allowlisted loopback hosts

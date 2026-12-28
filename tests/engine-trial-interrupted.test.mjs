@@ -85,12 +85,14 @@ function damagedSandbox(t) {
     powerOff()
     rmSync(homedir, { recursive: true, force: true, maxRetries: 5 })
   })
-  for (const dir of [p.bin, p.dataRoot]) mkdirSync(dir, { recursive: true })
+  for (const dir of [p.bin, p.pluginDir, p.dataRoot]) mkdirSync(dir, { recursive: true })
   const programs = [
     [p.docker, DOCKER],
     [p.dockerdRootless, ENGINE],
     [p.rootlesskit, '#!/bin/sh\nexec "$@"\n'],
     [p.dockerd, ''],
+    [p.compose, ''],
+    [p.buildx, ''],
   ]
   for (const [path, text] of programs) writeFileSync(path, text, { mode: 0o755 })
   writeFileSync(join(p.dataRoot, DAMAGE), '')

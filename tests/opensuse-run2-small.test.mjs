@@ -88,6 +88,7 @@ function computer(t) {
     if (args[0] === 'stop') for (const project of args.slice(1)) world.running.delete(project)
     return ok()
   }
+  const engine = { docker, compose: async () => ok() }
   const up = repo => {
     for (const set of [world.running, world.containers]) set.add(labProjectName(repo))
     return readyLab(repo)
@@ -95,7 +96,7 @@ function computer(t) {
   Object.assign(h.setup, {
     gitTopLevel: async ({ cwd }) => cwd,
     sandboxUse: async () => ({ project: 'kovo', scans: { kind: 'none' } }),
-    labEngine: () => ({ docker }),
+    labEngine: () => engine,
     resolveChoice: async (_ctx, choice) => ({
       kind: 'resolved',
       app: { kind: 'repo', path: choice.path ?? choice.pick.path },
@@ -140,11 +141,11 @@ function computer(t) {
   const clock = { now: () => world.now, sleep: async () => {} }
   /** What a plain uninstall does to the labs and to setup's progress. */
   const reinstall = async () => {
-    const kept = await stopAndKeepLabs(clock, docker, h.home, () => true)
+    const kept = await stopAndKeepLabs(clock, engine, h.home, () => true)
     assert.equal(kept.kind, 'done')
     resetKeepingAnswers(h.home, world.now, false)
   }
-  const down = () => stopRunningLabs(clock, docker, h.home, true)
+  const down = () => stopRunningLabs(clock, engine, h.home, true)
   return { ...h, ports: h.setup, world, app, written, run: cli, runSetup, reinstall, down }
 }
 
