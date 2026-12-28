@@ -218,8 +218,7 @@ test('a mail catcher that exited or is unhealthy keeps its own message and log',
     }
 })
 
-const WEB_EXITED = project =>
-  `dependency failed to start: container ${project}-web-1 exited (1)\n`
+const WEB_EXITED = project => `dependency failed to start: container ${project}-web-1 exited (1)\n`
 const ext = row('kovo-ext', 'running', { health: 'healthy' })
 
 test('a running container with an out-of-memory mark from before this boot does not hide the real error', async t => {

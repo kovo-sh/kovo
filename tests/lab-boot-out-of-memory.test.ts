@@ -46,7 +46,8 @@ function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Re
         calls.push(args.join(' '))
         if (args[0] === 'info') return ok(`${memTotal}\n`)
         if (args[0] === 'ps') return ok(containers.map((_, i) => `c${i}\n`).join(''))
-        if (args[0] === 'inspect') return ok(containers.map((row, i) => `c${i} ${row} ${STOPPED_AT}\n`).join(''))
+        if (args[0] === 'inspect')
+          return ok(containers.map((row, i) => `c${i} ${row} ${STOPPED_AT}\n`).join(''))
         return assert.fail(`unexpected docker ${args.join(' ')}`)
       },
     }),
