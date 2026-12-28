@@ -25,7 +25,8 @@
  *     or a `user.fetch()` response; its request's round exchange (registered in a `WeakMap` when the response was
  *     handed to the script), collapsed
  *     to its redirect-chain head, must be a hop of this phase and every state-changing request of the phase must BE
- *     that exchange. It resolves only the resolver's read ambiguity (a noisy SPA), never a write, jar or order one.
+ *     that exchange. It resolves the resolver's read ambiguity (a noisy SPA), never a write or jar one. In THE unnamed
+ *     control alone it also names the write that later reads followed ({@link ControlPhaseKind}).
  *
  * A page hop with no lossless ledger row (raw-bytes body, repeated query key, no broker answer) fails its phase closed
  * (an unrecorded write may have reached the wire).
@@ -321,9 +322,35 @@ export const NO_BROWSER_RECEIPT: BrowserArmReceipt = Object.freeze({ kind: 'none
 /** A phase outside a browser execution is always one attributed request. */
 const NO_BROWSER_ARM: BrowserArmReceiptOf = () => NO_BROWSER_RECEIPT
 
+/**
+ * Which control a phase is. `unnamed_control` is THE benign twin: returning its write names it even when reads followed.
+ * A `named_slot` (`commit`, `revoke`, ...) is a causal anchor, so a request after its write (a `GET` can mutate too)
+ * still fails closed, exactly as in a probe or a readback.
+ */
+export type ControlPhaseKind = 'unnamed_control' | 'named_slot'
+
+/** What one attributed phase is; only an `unnamed_control` tolerates requests after its returned write. */
+type AttributedPhaseKind = ControlPhaseKind | 'probe' | 'readback'
+
+/** The kind of a differential's own phase: its `control` arm is always the unnamed one. */
+function phaseKindOf(label: AttributedPhase): Exclude<AttributedPhaseKind, 'named_slot'> {
+  switch (label) {
+    case 'control':
+      return 'unnamed_control'
+    case 'probe':
+      return 'probe'
+    case 'beforeRead':
+    case 'afterRead':
+      return 'readback'
+    default:
+      return assertNever(label, 'AttributedPhase')
+  }
+}
+
 /** The one exchange a phase is attributed to (module doc); every refusal fails closed before any bind. */
 function attributedExchange(
   label: AttributedPhase,
+  kind: AttributedPhaseKind,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
@@ -366,8 +393,15 @@ function attributedExchange(
           `the request it returned; ${ONE_WRITE_PER_PHASE}`,
       )
     if (resolved.kind === 'resolved' && resolved.exchange === head) return head
-    // An explicit return disambiguates reads only: a jar, order or write refusal still fails closed.
+    // An explicit return disambiguates reads, and in THE control the reads after its write (`head` is that one write,
+    // checked above). A jar or write refusal, and any other phase's order refusal, still fails closed.
     if (resolved.kind === 'refused' && resolved.refusal.kind === 'ambiguous_reads') return head
+    if (
+      kind === 'unnamed_control' &&
+      resolved.kind === 'refused' &&
+      resolved.refusal.kind === 'trailing_after_write'
+    )
+      return head
     if (resolved.kind === 'refused') throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
@@ -500,7 +534,7 @@ const runPhaseAlone = (
 
 /**
  * One gated phase run on its own and attributed to its ONE exchange exactly like a differential's arm: a readback around a
- * `kovo.control` block, or a named control. Never bound here (the caller binds it).
+ * `kovo.control` block, or a named control (`named_slot`). Never bound here (the caller binds it).
  */
 export function runDiffPhaseAlone(
   deps: KovoDiffDeps,
@@ -509,11 +543,16 @@ export function runDiffPhaseAlone(
   browserReceipt: BrowserArmReceiptOf = NO_BROWSER_ARM,
 ): Promise<RecordedProveExchange> {
   return deps.gate(async () =>
-    attributedExchange(label, await runPhaseAlone(deps, label, fn), browserReceipt),
+    attributedExchange(
+      label,
+      label === 'control' ? 'named_slot' : 'readback',
+      await runPhaseAlone(deps, label, fn),
+      browserReceipt,
+    ),
   )
 }
 
-/** One gated `kovo.control` block: its attributed exchange, or the cross-site pages it opened (closed and enrolled). */
+/** One gated unnamed `kovo.control` block: its attributed exchange, or the cross-site pages it opened (closed and enrolled). */
 export function runControlAlone(
   deps: KovoDiffDeps,
   fn: ScriptCallback,
@@ -526,7 +565,10 @@ export function runControlAlone(
     const run = await runPhaseAlone(deps, 'control', fn)
     return run.crossSitePages.length > 0
       ? { kind: 'cross_site', pages: run.crossSitePages }
-      : { kind: 'exchange', exchange: attributedExchange('control', run, browserReceipt) }
+      : {
+          kind: 'exchange',
+          exchange: attributedExchange('control', 'unnamed_control', run, browserReceipt),
+        }
   })
 }
 
@@ -557,6 +599,7 @@ export function runDiffArms(
       attribute: (label, run) =>
         attributedExchange(
           label,
+          phaseKindOf(label),
           run,
           label === 'control' || label === 'probe' ? arms.browserReceipt : NO_BROWSER_ARM,
         ),

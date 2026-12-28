@@ -265,7 +265,7 @@ describe('kovo.d.ts: KovoJar.fetch, kovo.user(id), nullable form / form fields /
         const { probe } = await kovo.probe(() => jar.fetch('/items/1', { method: 'PATCH', json: {} }))
         // @ts-expect-error: kovo.user takes a persona id string
         kovo.user(owner)
-        void [sent.status, control.status, probe.status]
+        void [sent.status, control?.status, probe.status]
       }
     `
     assert.deepEqual(

@@ -32,6 +32,7 @@ import {
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { settledRoundTwo } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
+import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { createKovoPhaseBlocks } from '../src/server/verify/coding-prove/prove-fork-blocks.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -652,7 +653,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     assert.match(typed.hint ?? '', /witness\.handle is not a witness field/)
     // The host guard: misuse before any slot binds or any call records.
     const recorded: unknown[] = []
-    // A refusal stands for the rest of a script, so each case is a script of its own.
+    // Each case is a script of its own.
     const probe = (fn: unknown, opts?: unknown) =>
       createKovoPhaseBlocks({
         prove: {
@@ -660,7 +661,12 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
           exchanges: () => [],
           canaries: () => [],
           record: call => recorded.push(call),
-          twins: { state: { fork: { raceTwins: { kind: 'none' } } } } as never,
+          twins: {
+            state: {
+              ...{ fork: { raceTwins: { kind: 'none' } }, exchanges: [], seq: 0 },
+              hostClock: newRoundOrderClock(),
+            },
+          } as never,
         },
       }).probe(fn, opts)
     const misuse = (why: RegExp) => (err: unknown) => {

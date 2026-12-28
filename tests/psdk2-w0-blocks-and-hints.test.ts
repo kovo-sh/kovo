@@ -273,10 +273,10 @@ describe('a misused block fails closed', () => {
       says: /`kovo\.sync` runs a serial replay fork as control automatically — omit `kovo\.control`/,
     },
     {
-      name: 'kovo.setup after kovo.control',
+      name: 'kovo.setup after kovo.control, beside a kovo.sync probe',
       oracle: 'economic_conservation',
       script: `${WALLETS}\nawait kovo.control(create)\nawait kovo.setup(create)\n${RACE}`,
-      says: /kovo\.setup: ran after kovo\.control: the order is setup, control, probe/,
+      says: /`kovo\.sync` runs a serial replay fork as control automatically — omit `kovo\.control`/,
     },
     {
       name: 'the unnamed control used twice',

@@ -87,7 +87,7 @@ const route = '/fixture-a/tickets'
 const create = (who: KovoUser, title: string) => who.fetch(route, { method: 'POST', json: { title } })
 const control_arm = await kovo.control(() => create(user_a, 'control_arm'))
 const { probe: variant_arm } = await kovo.probe(() => create(kovo.users.anon, 'variant_arm'))
-console.log('statuses', [control_arm.status, variant_arm.status])
+console.log('statuses', [control_arm?.status, variant_arm.status])
 `,
   },
   {
@@ -217,7 +217,7 @@ const route = '/fixture-a/admin'
 const { anon } = kovo.users
 const control_arm = await kovo.control(() => anon.fetch(route))
 const { probe: variant_arm } = await kovo.probe(() => anon.fetch(route, { headers: { 'X-User-Id': '1' } }))
-console.log('statuses', [control_arm.status, variant_arm.status])
+console.log('statuses', [control_arm?.status, variant_arm.status])
 `,
   },
   {
@@ -248,7 +248,7 @@ const create = (url: unknown) => user_a.fetch(route, { method: 'POST', json: { u
 const deliver = async (arm: KovoResponse) =>
   user_a.fetch(route + '/' + ((await arm.json()) as { id: string }).id + '/deliver', { method: 'POST' })
 const control_arm = await kovo.control(() => create(kovo.mint('oobCanary', { carrier: 'inert' })))
-await kovo.control('afterRead', () => deliver(control_arm))
+await kovo.control('afterRead', () => deliver(control_arm!))
 let variant_arm: KovoResponse
 await kovo.probe(async () => (variant_arm = await create(kovo.mint('oobCanary'))), { after: () => deliver(variant_arm) })
 `,

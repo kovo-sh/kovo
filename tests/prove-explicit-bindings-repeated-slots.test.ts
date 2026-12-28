@@ -1,8 +1,7 @@
 /**
  * Rung-1 (<5s, `$0`, loopback only) pins for slots a round fills more than once, and for the one probe it proves:
  *   - a `serial_twin_race` holds one `freshState` / `beforeRead` / `afterRead` per twin (a later twin adds its exchange);
- *   - a second `kovo.probe` is refused, and the refusal stands when the script caught it, while one probe over the same
- *     transcript settles;
+ *   - a second `kovo.probe` is refused and never sent; once the script caught it, the first probe settles alone;
  *   - an unused extra victimCanary never hides the hop that really broke (`missingOwnerCanaryDiagnostic`).
  */
 import assert from 'node:assert/strict'
@@ -100,16 +99,22 @@ describe('one script proves one probe', () => {
     return { counters, out: await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script }) }
   }
 
-  it('a second probe is refused, also when the script caught the refusal', async t => {
-    for (const second of [
-      'await kovo.probe(read(8))',
-      'try { await kovo.probe(read(8)) } catch {}\nawait kovo.control("afterRead", read(7))',
-    ]) {
-      const { out } = await run(t, `await kovo.probe(read(7))\n${second}`)
-      assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
-      assert.match(out.hint ?? '', /kovo\.probe: a script proves one probe/)
-    }
+  it('a second probe is refused', async t => {
+    const { out } = await run(t, 'await kovo.probe(read(7))\nawait kovo.probe(read(8))')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
+    assert.match(out.hint ?? '', /kovo\.probe: a script proves one probe/)
+  })
+
+  it('a caught second probe never reaches the wire: the first one settles alone (0 FP)', async t => {
+    const { out } = await run(
+      t,
+      'await kovo.probe(read(7))\ntry { await kovo.probe(read(8)) } catch {}\nawait kovo.control("afterRead", read(7))',
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
+    assert.ok((out.trace ?? []).some(l => l.includes('/api/items/7')), JSON.stringify(out.trace))
+    assert.ok(!(out.trace ?? []).some(l => l.includes('/api/items/8')), JSON.stringify(out.trace))
   })
 
   it('clean twin: one probe settles and rejects on its own facts (0 FP)', async t => {

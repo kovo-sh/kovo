@@ -8,7 +8,7 @@
  *     response rejects with the Fetch `TypeError`, {@link refuseRedirectResponse}) or `'follow'` (explore only: the host
  *     refuses it in a proof round, a `kovo.sync` arm and a jar);
  *   - the Fetch fields in {@link BENIGN_INIT_FIELDS} are accepted at the values a brokered send already honors (the
- *     jar always sends its cookies, no HTTP cache, no CORS mode) and dropped; any other value fails closed
+ *     jar always sends its cookies, no HTTP cache, no CORS mode, one `Referer` framing) and dropped; any other value fails closed
  *     (`credentials: 'omit'` would not be honored: send as `kovo.users.anon`), as does every other key (`signal`);
  *   - `role` fails closed: slot attribution is `kovo.diff` / `kovo.bind`, never a silent settlement tag;
  *   - a `ReadableStream` body fails with the Fetch `TypeError` (proof requests do not stream).
@@ -30,6 +30,19 @@ const oneOf =
   (v: unknown): boolean =>
     typeof v === 'string' && accepted.includes(v)
 
+/** Fetch `ReferrerPolicy`, every value (`''`: the default policy). */
+const REFERRER_POLICIES = [
+  '',
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+] as const satisfies readonly ReferrerPolicy[]
+
 interface BenignInitField {
   readonly accepts: (v: unknown) => boolean
   readonly problem: string
@@ -37,7 +50,10 @@ interface BenignInitField {
 
 /** Fetch `RequestInit` fields with no effect on a brokered send at the accepted values (never sent, never recorded). */
 const BENIGN_INIT_FIELDS: Readonly<
-  Record<'credentials' | 'cache' | 'mode' | 'keepalive' | 'priority', BenignInitField>
+  Record<
+    'credentials' | 'cache' | 'mode' | 'keepalive' | 'priority' | 'referrerPolicy',
+    BenignInitField
+  >
 > = {
   credentials: {
     accepts: oneOf('include', 'same-origin'),
@@ -55,6 +71,12 @@ const BENIGN_INIT_FIELDS: Readonly<
   priority: {
     accepts: oneOf('high', 'low', 'auto'),
     problem: "priority must be 'high', 'low' or 'auto'",
+  },
+  referrerPolicy: {
+    accepts: oneOf(...REFERRER_POLICIES),
+    problem:
+      `referrerPolicy must be one of ${REFERRER_POLICIES.map(p => `'${p}'`).join(', ')} ` +
+      '(the host frames Referer the same way for every policy; set it in headers to send your own)',
   },
 }
 

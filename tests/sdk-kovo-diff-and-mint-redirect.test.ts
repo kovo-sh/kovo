@@ -342,7 +342,9 @@ describe('kovo.d.ts: the phase blocks, the redirect canary and the widened after
           s => outsider.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
           { observe: s => owner.fetch('/items/' + s.id) },
         )
-        const statuses: number[] = [control.status, probe.status]
+        // @ts-expect-error: a cross-site control resolves to null, so the plain control is nullable
+        void control.status
+        const statuses: number[] = [control?.status ?? 0, probe.status]
         const urls: string[] = [kovo.mint('redirectCanary'), new URL(kovo.mint('redirectCanary')).host]
         // @ts-expect-error: the redirect canary takes no option
         kovo.mint('redirectCanary', { format: 'path' })
