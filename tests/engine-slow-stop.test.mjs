@@ -2,12 +2,15 @@
 // systemd waits for it. Kovo asks the service whether it is still stopping, and waits as long as it is.
 // Hermetic: a fake computer whose clock moves only while Kovo waits. No systemd, Docker, real home or real waiting.
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { tryEngineOn } from '../packages/cli/src/runtime/linux-engine.mjs'
+import { labsScript } from '../packages/cli/src/runtime/linux-lab-shutdown.mjs'
 import * as linux from '../packages/cli/src/runtime/linux.mjs'
+import { lockRecord } from '../packages/cli/src/setup-lock.mjs'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '', stdout = '') => ({ code: 1, stdout, stderr })
@@ -19,6 +22,10 @@ const SLICE = '/sys/fs/cgroup/user.slice/user-1000.slice'
 const LIMITS = 'cpuset cpu io memory pids\n'
 /** Lines of `docker ps`: Kovo and a lab. */
 const LAB = 'c1|kovo|\nc2|kovo-lab-shop-1a2b|\n'
+/** When the fake clock starts. */
+const NOON = new Date(2026, 11, 28, 12, 0).getTime()
+const FORCE = 'systemctl --user kill --signal=KILL kovo-docker.service kovodocker.slice'
+class Interrupted extends Error {}
 const RESTARTING = { kind: 'engine_restarting', names: 'CPU' }
 
 /**
@@ -26,9 +33,20 @@ const RESTARTING = { kind: 'engine_restarting', names: 'CPU' }
  * it and starts it again.
  * @param {{ stopMs?: number, end?: 'inactive' | 'failed' | 'active' | 'silent', refuses?: boolean, containers?: string }} how
  *   `stopMs`: how long the service needs to stop; `end`: its state after that, where `active` is a stop that was cancelled and
- *   `silent` a systemd that no longer answers; `refuses`: systemd does not even begin to stop it
+ *   `silent` a systemd that no longer answers; `refuses`: systemd does not even begin to stop it;
+ *   `times`: `.Config.StopTimeout` of its containers; `mute`: Docker does not answer once the stop has begun
  */
-function computer(t, { stopMs = 0, end = 'inactive', refuses = false, containers = LAB }) {
+function computer(
+  t,
+  {
+    stopMs = 0,
+    end = 'inactive',
+    refuses = false,
+    containers = LAB,
+    times = [null, 600],
+    mute = false,
+  },
+) {
   const homedir = mkdtempSync(join(tmpdir(), 'kovo-slow-stop-'))
   t.after(() => rmSync(homedir, { recursive: true, force: true }))
   const p = linux.linuxPaths(homedir, {})
@@ -49,12 +67,28 @@ function computer(t, { stopMs = 0, end = 'inactive', refuses = false, containers
     ...programs.map(program => [program, '']),
     [p.unit, linux.systemdUnit(p, [], {}, [])],
   ])
-  const pc = { now: 0, state: 'active', cpu: false, stops: 0, notices: [], p, files }
+  const pc = {
+    now: 0,
+    state: 'active',
+    cpu: false,
+    stops: 0,
+    notices: [],
+    p,
+    files,
+    link: true,
+    interruptAt: Infinity,
+  }
   let endsAt = 0
+  let began = 0
   /** Time passes. */
   const pass = ms => {
-    pc.now += ms
+    // Ctrl+C ends Kovo in the middle of a wait. What systemd does goes on.
+    const cut = pc.now + ms >= pc.interruptAt
+    pc.now = cut ? pc.interruptAt : pc.now + ms
     if (pc.state === 'deactivating' && pc.now >= endsAt) pc.state = end
+    if (!cut) return
+    pc.interruptAt = Infinity
+    throw new Interrupted()
   }
   const ended = what =>
     assert.notEqual(pc.state, 'deactivating', `${what} while the engine still stops`)
@@ -63,6 +97,7 @@ function computer(t, { stopMs = 0, end = 'inactive', refuses = false, containers
     if (refuses) return failed('Access denied')
     if (pc.state === 'active') {
       pc.state = 'deactivating'
+      began = pc.now
       endsAt = pc.now + stopMs
     }
     pass(Math.min(Math.max(endsAt - pc.now, 0), timeoutMs ?? Infinity))
@@ -77,16 +112,22 @@ function computer(t, { stopMs = 0, end = 'inactive', refuses = false, containers
       if (pc.state === 'silent') return failed('Failed to connect to bus')
       return pc.state === 'active' ? ok('active\n') : failed('', `${pc.state}\n`)
     }
+    if (args.includes('disable') && !refuses) pc.link = false
     if (args.includes('stop') || args.includes('disable')) return stop(timeoutMs)
     if (args.includes('enable') || args.includes('start')) {
       ended('a new start')
+      if (args.includes('enable')) pc.link = true
       Object.assign(pc, { state: 'active', cpu: true })
     }
     return ok()
   }
   const docker = args => {
     if (args.includes('--version')) return ok('Docker version 29.0.0\n')
-    if (pc.state !== 'active') return failed('Cannot connect to the Docker daemon')
+    if (pc.state !== 'active' && (pc.state !== 'deactivating' || mute))
+      return failed('Cannot connect to the Docker daemon')
+    if (args.includes('inspect'))
+      return ok(`${times.map(time => JSON.stringify(time)).join('\n')}\n`)
+    if (args.some(arg => arg.startsWith('{{.ID}} '))) return ok('c1 kovo\nc2 kovo-lab-shop-1a2b\n')
     if (args.includes('ps')) return ok(containers)
     if (!args.some(arg => arg.includes('.CgroupDriver'))) return ok('29.0.0\n')
     const limits = { cpu: pc.cpu, memory: true, pids: true }
@@ -96,8 +137,17 @@ function computer(t, { stopMs = 0, end = 'inactive', refuses = false, containers
     if (files.has(path)) return files.get(path)
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
   }
+  /** systemd's bus: the times are in microseconds. */
+  const busctl = args => {
+    if (!args.includes('get-property')) return ok('s "0123abcd"\n')
+    if (pc.state === 'silent') return failed('Failed to connect to bus')
+    const at = (NOON + began) * 1_000
+    const sub = pc.state === 'deactivating' ? 'stop' : 'running'
+    return ok(`s "${pc.state}"\ns "${sub}"\nt ${at - 5}\nt ${at}\n`)
+  }
   pc.ctx = {
     homedir,
+    now: () => NOON + pc.now,
     env: { PATH: '/usr/bin', XDG_RUNTIME_DIR: RUN_DIR },
     interactive: false,
     log: () => {},
@@ -127,7 +177,7 @@ function computer(t, { stopMs = 0, end = 'inactive', refuses = false, containers
       if (cmd === 'uname') return ok(args[0] === '-r' ? '6.1.0\n' : 'x86_64\n')
       if (cmd === 'loginctl') return ok('yes\n')
       if (cmd === 'systemctl') return systemctl(args, options?.timeoutMs)
-      if (cmd === 'busctl') return ok('s "0123abcd"\n')
+      if (cmd === 'busctl') return busctl(args)
       if (cmd === 'sh' && args[1]?.startsWith('nohup')) {
         ended('a second engine starts')
         return ok('77\n')
@@ -211,4 +261,116 @@ test('an engine without containers stops within seconds: one command, and no wor
   const uninstall = computer(t, { stopMs: 2_000, containers: '' })
   assert.deepEqual(await linux.retireEngine(uninstall.ctx), { kind: 'stopped' })
   assert.deepEqual([uninstall.now, uninstall.stops, uninstall.notices], [2_000, 1, []])
+})
+
+const HOUR = 60 * MINUTE
+const uninstall = pc => linux.retireEngine(pc.ctx)
+const labels = pc => pc.notices.map(({ label }) => label)
+
+test('an engine that never ends: the line says since when, what still runs, and past the stop times how to end it', async t => {
+  const pc = computer(t, { stopMs: Infinity })
+  pc.interruptAt = HOUR
+  await uninstall(pc)
+  const [first, late, ...more] = labels(pc)
+  assert.deepEqual(more, [], 'a line is said again only when it says something new')
+  assert.match(
+    first,
+    /^waiting for Kovo's Docker to stop since 12:00: .*still running: kovo-lab-shop-1a2b\)$/,
+  )
+  assert.ok(late.startsWith(first), late)
+  // Docker's own 10 s for the container that sets none, and the 600 s of the lab.
+  assert.match(late, /longer than the stop times of its containers add up to \(610 s\)/)
+  assert.ok(late.includes(`\`${FORCE}\``), late)
+  assert.match(late, /has not saved by then is lost$/)
+  assert.ok(pc.files.has(pc.p.unit), 'nothing is deleted before the engine has ended')
+})
+
+test('an engine that ends late, but within the stop times of its labs: no word about force', async t => {
+  const pc = computer(t, { stopMs: 9 * MINUTE })
+  assert.deepEqual(await uninstall(pc), { kind: 'stopped' })
+  assertToldOnce(pc.notices)
+  assert.match(labels(pc)[0], /since 12:00: .*still running: kovo-lab-shop-1a2b/)
+  assert.ok(!labels(pc).some(label => label.includes('force')), labels(pc).join('\n'))
+})
+
+test('a Docker that does not answer: the times the stop script wrote down count, and without them Kovo says that it has none', async t => {
+  const known = computer(t, { stopMs: Infinity, mute: true })
+  known.files.set(known.p.stopTimes, '1798000000\nnull\n600\n-1\n')
+  known.interruptAt = HOUR
+  await uninstall(known)
+  assert.match(labels(known)[0], /but Docker does not answer$/)
+  assert.match(labels(known)[1], /add up to \(610 s, and one has no limit\)/)
+
+  const unknown = computer(t, { stopMs: Infinity, mute: true })
+  unknown.interruptAt = HOUR
+  await uninstall(unknown)
+  assert.match(
+    labels(unknown)[0],
+    /Docker does not say how long its containers may take\. To end it by force/,
+  )
+})
+
+/** Another live Kovo command holds the turn. */
+function holdTurn(t, pc, args) {
+  const script = join(pc.ctx.homedir, 'kovo.mjs')
+  writeFileSync(script, 'setTimeout(() => {}, 60_000)')
+  const { child } = startForTest(t, process.execPath, [script, ...args], { cwd: pc.ctx.homedir })
+  pc.files.set(`/proc/${child.pid}/cmdline`, [process.execPath, script, ...args, ''].join('\0'))
+  mkdirSync(dirname(pc.p.engineLock), { recursive: true })
+  writeFileSync(pc.p.engineLock, JSON.stringify(lockRecord(child.pid, NOON)))
+  return { pid: child.pid, end: () => rmSync(pc.p.engineLock) }
+}
+
+test('a command that waits for the turn says which command has it, since when, and the same advice', async t => {
+  const pc = computer(t, { stopMs: 20 * MINUTE })
+  const holder = holdTurn(t, pc, ['uninstall', '--purge', 'https://user:secret@host/'])
+  // The holder told systemd to stop the engine.
+  await pc.ctx.exec('systemctl', ['--user', 'stop', linux.SERVICE_NAME], { timeoutMs: 1 })
+  const { sleep } = pc.ctx
+  pc.ctx.sleep = async ms => {
+    await sleep(ms)
+    if (pc.now >= 15 * MINUTE) {
+      holder.end()
+      pc.ctx.sleep = sleep
+    }
+  }
+  assert.equal((await linux.ensureRunning(pc.ctx)).kind, 'ready')
+  const [short, long, late] = labels(pc)
+  const who = `waiting for \`kovo uninstall\` (process ${holder.pid}), which has been working on Kovo's Docker since 12:00`
+  assert.equal(short, who)
+  assert.ok(long.startsWith(`${who}. It is waiting for Kovo's Docker to stop since 12:00`), long)
+  assert.ok(!long.includes('force') && late.includes(FORCE), late)
+  assert.ok(!labels(pc).join().includes('secret'))
+})
+
+test('an uninstall that is interrupted while it waits: the next one goes on, and deletes only after the end', async t => {
+  const pc = computer(t, { stopMs: SLOW })
+  pc.interruptAt = 2 * MINUTE
+  await uninstall(pc)
+  assert.equal(pc.state, 'deactivating')
+  assert.ok(pc.files.has(pc.p.unit))
+  assert.deepEqual(await uninstall(pc), { kind: 'stopped' })
+  assert.ok(pc.now >= SLOW && !pc.files.has(pc.p.unit) && !pc.files.has(pc.p.serviceOff))
+})
+
+test('another command after an interrupted uninstall waits for the end, then starts the engine, also with the computer', async t => {
+  const pc = computer(t, { stopMs: SLOW })
+  pc.interruptAt = 2 * MINUTE
+  await uninstall(pc)
+  assert.equal(pc.link, false)
+  assert.equal((await linux.ensureRunning(pc.ctx)).kind, 'ready')
+  assert.ok(pc.now >= SLOW)
+  assert.deepEqual([pc.state, pc.link], ['active', true])
+
+  // A service that the user turned off stays off.
+  Object.assign(pc, { state: 'inactive', link: false })
+  assert.equal((await linux.ensureRunning(pc.ctx)).kind, 'ready')
+  assert.equal(pc.link, false)
+})
+
+test('the stop script that an older Kovo wrote is written again while its engine runs', async t => {
+  const pc = computer(t, {})
+  pc.files.set(pc.p.labsScript, 'old')
+  assert.equal((await linux.ensureRunning(pc.ctx)).kind, 'ready')
+  assert.equal(pc.files.get(pc.p.labsScript), labsScript(pc.p))
 })

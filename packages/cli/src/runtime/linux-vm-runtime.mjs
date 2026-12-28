@@ -17,7 +17,6 @@ const MB = 1024 * 1024
 
 /**
  * @typedef {import('./linux.mjs').RuntimeCtx & {
- *   notice(event: { kind: 'progress', label: string, step: number, total: number }): void,
  *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
  *   serverReachesDocker(): Promise<boolean>,
  * }} VmHost the runtime host context (`runtime/index.mjs`)
@@ -68,6 +67,8 @@ export function createVmRuntime(ports) {
     homedir: host.homedir,
     env: host.env,
     sleep: host.sleep,
+    now: host.now,
+    notice: host.notice,
     interruptedScans: host.interruptedScans,
     serverReachesDocker: host.serverReachesDocker,
     log: host.log,

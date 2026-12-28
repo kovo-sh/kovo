@@ -11,6 +11,8 @@ const project = (args.find(a => a.startsWith('label=')) ?? '').split('=')[2]
 if (args[0] === 'ps') {
   const found = all.filter(c => c.running && (project === undefined || c.project === project))
   console.log(found.map(c => (args.includes('-q') ? c.id : c.project)).join('\\n'))
+} else if (args[0] === 'inspect' && args[2] === '{{json .Config.StopTimeout}}') {
+  for (const c of all.filter(c => args.includes(c.id))) console.log(JSON.stringify(c.stopTimeout ?? null))
 } else if (args[0] === 'inspect') {
   if (!args[2].includes('"unless-stopped"')) throw new Error('unexpected format ' + args[2])
   for (const c of all.filter(c => args.includes(c.id))) console.log(c.restart === 'unless-stopped' ? c.id : '')
