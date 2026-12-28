@@ -132,6 +132,8 @@ async function runTurn(
     },
     {
       fetch: async (_url, init) => {
+        // The upstream lookup of a finished generation (`p76-3`): no record here, so only model requests are scripted.
+        if (init?.method === 'GET') return new Response(null, { status: 404 })
         const reply = replies[bodies.length]
         bodies.push(String(init?.body))
         assert.ok(reply, 'unexpected extra request')

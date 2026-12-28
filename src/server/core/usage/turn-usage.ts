@@ -10,6 +10,8 @@ export type Option7TurnUsage = {
   readonly inputTokens: number
   readonly cachedInputTokens: number
   readonly outputTokens: number
+  /** Provider-reported reasoning tokens (part of `outputTokens`); absent when none were reported and on older rows. */
+  readonly reasoningTokens?: number
   readonly costUsd: number
 }
 
@@ -33,12 +35,15 @@ export function readTurnUsage(
     'costUsd',
   ] as const
   if (!nums.every(k => isFiniteNonNegative(r[k]))) return undefined
+  const reasoningTokens = r['reasoningTokens']
+  if (reasoningTokens !== undefined && !isFiniteNonNegative(reasoningTokens)) return undefined
   return {
     model,
     durationMs: r['durationMs'] as number,
     inputTokens: r['inputTokens'] as number,
     cachedInputTokens: r['cachedInputTokens'] as number,
     outputTokens: r['outputTokens'] as number,
+    ...(reasoningTokens ? { reasoningTokens } : {}),
     costUsd: r['costUsd'] as number,
   }
 }

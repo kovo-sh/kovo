@@ -43,7 +43,7 @@ import {
   type ProviderOptions,
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
-import { withProviderRouting } from './provider-routing.ts'
+import { attributeOpenRouterUpstream, withProviderRouting } from './provider-routing.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -127,6 +127,8 @@ export function classifyProviderFailure(
   return classifyUntypedProviderError(error, msg, ctx)
 }
 
+const LOCAL_HOSTS = ['127.0.0.1', 'localhost']
+
 /**
  * The `fetch` of one provider attempt: credential stamping, outbound scrubbing, egress policy, stream watchdogs, usage
  * and telemetry. It sends the turn once (re-sent only to adapt a request knob the provider rejected); retries, failover
@@ -139,7 +141,7 @@ export function makeFetch(
   internal: MakeFetchInternalOptions,
 ): typeof fetch {
   const runtime = options.runtime ?? liveHostRuntime
-  const profileId = settings.id || undefined
+  const { id: profileId, model, protocol } = { ...settings, id: settings.id || undefined }
   const { attempt, argTracker, candidatePolicy } = internal
   const emitTelemetry = createTelemetryEmitter(options, {
     ...(profileId ? { profileId } : {}),
@@ -166,6 +168,18 @@ export function makeFetch(
     emitTelemetry(event)
     attempt.telemetryRecorded = true
   }
+
+  /** The one way out of this transport: the test seam, else the egress gateway. */
+  const wireFetch = (url: string, init: RequestInit): Promise<Response> =>
+    seamFetch
+      ? seamFetch(url, init)
+      : EgressGateway.egressFetchStream(url, init, {
+          allowLocalLab: false,
+          ...(isLocalModelEnvEnabled() ? { allowedLoopbackOnlyHosts: LOCAL_HOSTS } : {}),
+          timeoutMs: totalTimeoutMs,
+          maxResponseBytes: Math.max(responseLimit * 2, 4 * 1024 * 1024),
+          ...(seamResolveHost ? { resolveHost: seamResolveHost } : {}),
+        })
 
   /** One interleaved grouped tool replay (`GROUPED_TOOL_REPLAY_INTERLEAVED_COUNTER`); never counted as a call. */
   const noteGroupedToolReplayInterleaved = (): void =>
@@ -246,7 +260,6 @@ export function makeFetch(
       })
     }
     const targetUrl = beta ? endpoint + '?beta=true' : endpoint
-    const allowLocalModel = isLocalModelEnvEnabled()
 
     for (;;) {
       argTracker.reset()
@@ -308,31 +321,13 @@ export function makeFetch(
       let awaitingResponse = true
 
       try {
-        let response = seamFetch
-          ? await seamFetch(targetUrl, {
-              method: 'POST',
-              headers,
-              body: wire.body,
-              redirect: 'error',
-              signal: fetchSignal,
-            })
-          : await EgressGateway.egressFetchStream(
-              targetUrl,
-              {
-                method: 'POST',
-                headers,
-                body: wire.body,
-                redirect: 'error',
-                signal: fetchSignal,
-              },
-              {
-                allowLocalLab: false,
-                allowedLoopbackOnlyHosts: allowLocalModel ? ['127.0.0.1', 'localhost'] : undefined,
-                timeoutMs: totalTimeoutMs,
-                maxResponseBytes: Math.max(responseLimit * 2, 4 * 1024 * 1024),
-                ...(seamResolveHost ? { resolveHost: seamResolveHost } : {}),
-              },
-            )
+        let response = await wireFetch(targetUrl, {
+          method: 'POST',
+          headers,
+          body: wire.body,
+          redirect: 'error',
+          signal: fetchSignal,
+        })
         awaitingResponse = false
 
         const contentType = response.headers.get('content-type') ?? 'application/json'
@@ -361,7 +356,9 @@ export function makeFetch(
           if (errorBody.kind === 'unreadable' && totalSignal.aborted) throw errorBody.cause
           const errText = errorBody.kind === 'read' ? errorBody.text : ''
           // Self-bounding: a rejected knob is dropped, a rejected effort value replaced at most twice before that.
-          const strippedWire = withoutRejectedKnob(settings, wire, response.status, errText)
+          const strippedWire = withoutRejectedKnob(settings, wire, response.status, errText, a =>
+            options.onReasoningAdaptation?.({ ...a, model, protocol }),
+          )
           if (strippedWire !== null) {
             wire = strippedWire
             continue
@@ -552,6 +549,9 @@ export function makeFetch(
                   truncatedToolCalls,
                   ...signals,
                 })
+                const id = failed ? null : usageAccumulator.responseIdSnapshot()
+                const lookup = [endpointOrigin, settings.key, id, wireFetch] as const
+                void attributeOpenRouterUpstream(lookup, usage, recordAttempt)
               }
             }
           }

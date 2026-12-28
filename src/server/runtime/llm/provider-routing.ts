@@ -1,9 +1,14 @@
 /**
  * Optional OpenRouter provider routing of a model profile (`ProviderSettings.providerRouting`): the `model_profiles`
- * column codec, and the one place that puts it on the wire as OpenRouter's standard `provider` request field.
+ * column codec, and the one place that puts it on the wire as OpenRouter's standard `provider` request field;
+ * plus the lookup of the upstream provider that served a finished generation.
  */
 import { type ProviderRouting, providerRoutingSchema } from '../../../domain.ts'
-import type { ProviderConfig } from './provider-core-options.ts'
+import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import type { AttemptUsageSettlement, ProviderConfig } from './provider-core-options.ts'
+import { redactProviderText } from './provider-stream-scrub.ts'
+import { readFiniteNonNegativeNumber } from './provider-stream-usage.ts'
+import { providerTelemetryLabel, type ProviderUsageTelemetryInput } from './token-telemetry.ts'
 
 const OPENROUTER_ORIGIN = 'https://openrouter.ai'
 
@@ -52,4 +57,72 @@ export function withProviderRouting(
   if (endpointOrigin !== OPENROUTER_ORIGIN) return request
   const provider = configuredRouting(settings.providerRouting)
   return provider === null ? request : { ...request, provider }
+}
+
+/** What OpenRouter's generation record says of one served response. */
+export interface OpenRouterGenerationMeta {
+  readonly upstreamProvider: string
+  readonly costUsd?: number
+}
+
+type WireFetch = (url: string, init: RequestInit) => Promise<Response>
+
+/**
+ * The upstream provider (and actual cost) of a finished generation, from `GET /api/v1/generation?id=`. Best effort: any
+ * other origin, an HTTP error, a timeout or an unexpected body is `null`, never a throw.
+ */
+export async function resolveOpenRouterGenerationMeta(
+  endpointOrigin: string,
+  apiKey: string,
+  generationId: string | null,
+  fetchFn: WireFetch,
+): Promise<OpenRouterGenerationMeta | null> {
+  if (endpointOrigin !== OPENROUTER_ORIGIN || !generationId) return null
+  try {
+    const url = `${OPENROUTER_ORIGIN}/api/v1/generation?${new URLSearchParams({ id: generationId })}`
+    const response = await fetchFn(url, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${apiKey}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return null
+    }
+    const { data } = (await response.json()) as { data?: Record<string, unknown> }
+    const name = providerTelemetryLabel(data?.provider_name)
+    if (name === null) return null
+    const costUsd = readFiniteNonNegativeNumber(data?.total_cost)
+    return {
+      upstreamProvider: redactProviderText(name, apiKey),
+      ...(costUsd !== undefined ? { costUsd } : {}),
+    }
+  } catch {
+    return null // the attempt is already recorded; it only stays without an upstream name
+  }
+}
+
+/**
+ * Names the upstream of an already recorded attempt whose stream did not (the Responses API omits it). It runs after
+ * the turn is served, so the lookup never delays or fails one.
+ */
+export async function attributeOpenRouterUpstream(
+  lookup: readonly [origin: string, apiKey: string, generationId: string | null, fetch: WireFetch],
+  usage: AttemptUsageSettlement['usage'],
+  record: (event: Omit<ProviderUsageTelemetryInput, 'runId'>) => void,
+): Promise<void> {
+  if (usage.upstreamProvider !== undefined) return
+  const meta = await resolveOpenRouterGenerationMeta(...lookup)
+  if (meta === null) return
+  const { costUsd, costSource } = usage
+  const charged = costSource !== 'provider_reported' && meta.costUsd ? meta.costUsd : null
+  record({
+    countCall: false,
+    upstreamProvider: meta.upstreamProvider,
+    lateUpstreamCost:
+      charged === null
+        ? { costUsd, reported: costSource === 'provider_reported' }
+        : { costUsd: charged, reported: true },
+  })
 }

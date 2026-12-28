@@ -173,6 +173,7 @@ export function createSeamLlmPort(llm: V9SeamLlm, counters: SeamLlmCounterSink):
           inputTokens: usage?.actualInputTokens ?? 0,
           cachedInputTokens: usage?.cachedInputTokens ?? 0,
           outputTokens: usage?.actualOutputTokens ?? 0,
+          ...(usage?.reasoningTokens ? { reasoningTokens: usage.reasoningTokens } : {}),
           costUsd,
         },
         model: llm.model,

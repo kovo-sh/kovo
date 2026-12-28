@@ -69,6 +69,8 @@ export interface SwarmLlmResponse {
     readonly inputTokens: number
     readonly cachedInputTokens: number
     readonly outputTokens: number
+    /** Provider-reported reasoning tokens (part of `outputTokens`); present only when > 0. */
+    readonly reasoningTokens?: number
     readonly costUsd: number
   }
   readonly model: string
