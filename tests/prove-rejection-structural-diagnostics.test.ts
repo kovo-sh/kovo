@@ -3,7 +3,9 @@
  *   - `missing_role_restriction_premise` names the first live-premise check that failed (`unresolved=`), never a
  *     script-declared premise; a read probe below a denied parent does not broker a retired parent-gate sandwich and
  *     fails closed with the framing diagnostic; a valid sibling denial witness still confirms;
- *   - `missing_host_victim_canary` rejects an integer-id probe with no mint and names the read-only pivot, whose oracle routes; a minted canary written by the victim tenant in a 2xx setup binds and confirms.
+ *   - `missing_host_victim_canary` rejects an integer-id probe with no mint, naming the mint for an object the round
+ *     created and the read-only pivot (whose oracle routes) for a seeded one; a minted canary written by the victim
+ *     tenant in a 2xx setup binds and confirms.
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -200,7 +202,7 @@ async function tenancyHarness() {
 }
 
 describe('missing_host_victim_canary on integer ids', () => {
-  it('an integer-id cross-tenant probe without a mint stays rejected with the code and the read-only pivot', async () => {
+  it('an integer-id cross-tenant probe without a mint stays rejected and is told to plant one in its own create', async () => {
     const { prove } = await tenancyHarness()
     const out = await prove(`
       const created = (await (await kovo.user('principal_b').fetch('/api/items', { method: 'POST', json: { title: 'plain' } })).json());
@@ -210,8 +212,10 @@ describe('missing_host_victim_canary on integer ids', () => {
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
     assert.match(
       out.hint ?? '',
-      /^missing_host_victim_canary: For read-only seeded .* prove via access_control /m,
+      /^missing_host_victim_canary: .* planting a host-minted canary \(`kovo\.mint\('victimCanary'\)`\) in the object's create body/m,
     )
+    // The round created the object itself: it is no read-only seeded resource.
+    assert.doesNotMatch(out.hint ?? '', /read-only seeded/)
     assert.doesNotMatch(out.hint ?? '', /Recipe|Unbindable victim ids/)
   })
 
@@ -268,6 +272,8 @@ describe('the read-only seeded pivot runs as printed', () => {
     const prove = await seededHarness(false)
     const stuck = await prove('cross_tenant_read')
     assert.equal(stuck.reasonCode, 'missing_host_victim_canary', JSON.stringify(stuck))
+    assert.match(stuck.hint ?? '', /For read-only seeded resources/)
+    assert.doesNotMatch(stuck.hint ?? '', /kovo\.mint/)
     const named = /--oracle (\w+)/.exec(stuck.hint ?? '')?.[1]
     assert.ok(named, JSON.stringify(stuck))
     const open = await prove(named)

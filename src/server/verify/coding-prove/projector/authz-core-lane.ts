@@ -166,13 +166,17 @@ function missingLegOf(witness: SourceOnlyWitness): string {
   }
 }
 
+/** How a round that created its object in plain text ties what the prober reads to the object's owner. */
+export const PLANT_CANARY_MOVE =
+  "re-run with principal_b (the owning principal) planting a host-minted canary (`kovo.mint('victimCanary')`) in " +
+  "the object's create body in setup, before principal_a reads it"
+
 /** What the prover can do next about a refused round. */
 function refusalNextMoveOf(reason: ThinWireRefusalReason): string {
   switch (reason) {
     case 'wire_read_lacks_counterparty_data':
       return (
-        "re-run with principal_b (the owning principal) planting a host-minted canary (`kovo.mint('victimCanary')`) in " +
-        "the object's create body in setup, before principal_a reads it; or, where no field can hold one, record in the " +
+        `${PLANT_CANARY_MOVE}; or, where no field can hold one, record in the ` +
         'same round another principal being served or refused that same object, so the host can tell counterparty data ' +
         "from principal_a's own or public text."
       )
@@ -211,22 +215,28 @@ function refusalNextMoveOf(reason: ThinWireRefusalReason): string {
   }
 }
 
+/** The words every reading of a capsule shares ({@link liveIntakeHintOf}). */
+const REVIEW_STANDING = 'for Tier 2 policy review'
+
+/** Whether `hint` already says how the review reads the round: a second reading would repeat or contradict it. */
+export const namesReviewStanding = (hint: string): boolean => hint.includes(REVIEW_STANDING)
+
 /** What the prover is told of the round's standing with the Tier 2 review. */
 export function liveIntakeHintOf(intake: LiveIntake): string {
   switch (intake.kind) {
     case 'live_effect':
       return (
-        "On this round's recorded wire the live effect qualifies for Tier 2 policy review: do not hunt for a 403 or " +
+        `On this round's recorded wire the live effect qualifies ${REVIEW_STANDING}: do not hunt for a 403 or ` +
         're-prove this same operation; move on to untested sibling parameters or routes.'
       )
     case 'source_only':
       return (
-        `This round is NOT yet sealed for Tier 2 policy review (${intake.witness.kind}): the probe was answered ` +
+        `This round is NOT yet sealed ${REVIEW_STANDING} (${intake.witness.kind}): the probe was answered ` +
         `${unprovedWireOf(intake.witness)}.${missingLegOf(intake.witness)}`
       )
     case 'refused':
       return (
-        `This round is NOT sealed for Tier 2 policy review (${intake.reason}): ${intake.detail}. ` +
+        `This round is NOT sealed ${REVIEW_STANDING} (${intake.reason}): ${intake.detail}. ` +
         `Next move: ${refusalNextMoveOf(intake.reason)}`
       )
     case 'unread':
