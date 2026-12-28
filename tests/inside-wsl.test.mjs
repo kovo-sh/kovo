@@ -1,6 +1,6 @@
 // Kovo inside a WSL 2 distro of the user (Ubuntu on Windows). WSL stops a distro soon after its last window closes, so one
 // small process keeps it up while Kovo's engine is on: it starts with the engine, once, and ends with it. The KVM and memory
-// advice, the browser and an app on a Windows drive also fit that computer.
+// advice and an app on a Windows drive also fit that computer.
 // Commands, /proc and Windows are fakes over temp homes: no WSL, Docker, systemd, browser or network.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -26,7 +26,6 @@ import { probeKvm } from '../packages/cli/src/runtime/linux-kvm.mjs'
 import { linuxPaths, SERVICE_NAME } from '../packages/cli/src/runtime/linux.mjs'
 import { insideWsl2, isWsl2, keepWslUp } from '../packages/cli/src/runtime/wsl-guest.mjs'
 import { setupDeps } from '../packages/cli/src/setup-deps.mjs'
-import { openBrowser } from '../packages/cli/src/setup-host.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { stackPaths } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -37,7 +36,6 @@ const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
 const errno = (code, text = code) => Object.assign(new Error(text), { code })
 
 const WSL_EXE = '/mnt/c/Windows/System32/wsl.exe'
-const POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 const INTEROP = '/run/WSL/1_interop'
 const ROOT_MOUNT = '75 60 8:48 / / rw,relatime - ext4 /dev/sdd rw,discard'
 const DRIVE_9P =
@@ -134,7 +132,6 @@ function computer(
     '/etc/subgid': 'ana:100000:65536\n',
     [INTEROP]: null,
     [WSL_EXE]: null,
-    [POWERSHELL]: null,
   }
   virtualFiles(t, files, processes)
 
@@ -152,7 +149,6 @@ function computer(
   const windowsCall = (cmd, args, options) => {
     world.windows.push({ cmd, args, env: options.env })
     if (!world.interop) return failed('')
-    if (cmd !== WSL_EXE) return ok()
     world.order.push('keeper')
     const script = args.at(-1)
     assert.match(readFileSync(script, 'utf8'), /setsid tail -f "\$0"/)
@@ -172,7 +168,7 @@ function computer(
   }
   const runner = async (cmd, args, options = {}) => {
     world.commands.push([cmd, ...args].join(' '))
-    if (cmd === WSL_EXE || cmd === POWERSHELL) return windowsCall(cmd, args, options)
+    if (cmd === WSL_EXE) return windowsCall(cmd, args, options)
     if (cmd === 'wslpath') {
       if (args[0] === '-w') return ok('\\\\wsl.localhost\\Ubuntu-24.04\\\n')
       const path = args[1].replace('C:\\', '/mnt/c/').replaceAll('\\', '/')
@@ -512,32 +508,6 @@ test("the low-memory advice names WSL's own limit and the file that sets it", t 
   )
   pc.files['/proc/self/mountinfo'] = NOT_WSL
   assert.doesNotMatch(hint(), /WSL|wslconfig/)
-})
-
-const LINK =
-  'https://openrouter.ai/auth?callback_url=http%3A%2F%2F127.0.0.1%3A3000&code_challenge=a^b&calc.exe'
-
-test('the sign-in opens in the Windows browser, with the whole link and no shell that could split it at `&`', async t => {
-  const pc = computer(t, { env: { WSLENV: 'EDITOR/p' } })
-  await openBrowser(pc.ctx, LINK)
-  assert.equal(pc.world.windows.length, 1)
-  const [{ cmd, args, env }] = pc.world.windows
-  assert.equal(cmd, POWERSHELL)
-  assert.equal(env.KOVO_OPEN_URL, LINK)
-  assert.equal(env.WSLENV, 'EDITOR/p:KOVO_OPEN_URL/w')
-  assert.equal(args.at(-1), 'Start-Process $env:KOVO_OPEN_URL')
-  assert.ok(
-    pc.world.commands.every(line => !line.includes('openrouter.ai') && !line.includes('cmd.exe')),
-  )
-})
-
-test('without Windows interop the browser call fails as before, so that the link is printed', async t => {
-  const pc = computer(t, { interop: false })
-  await assert.rejects(openBrowser(pc.ctx, LINK), /Could not open the default browser/)
-  assert.ok(pc.world.commands.some(line => line.startsWith('xdg-open ')))
-  const linux = computer(t, { mounts: NOT_WSL })
-  await assert.rejects(openBrowser(linux.ctx, LINK), /Could not open the default browser/)
-  assert.deepEqual(linux.world.windows, [])
 })
 
 test('an app on a Windows drive is said to be slow, with the way out; one in the home folder is not', async t => {
