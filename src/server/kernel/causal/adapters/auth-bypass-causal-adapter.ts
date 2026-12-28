@@ -9,8 +9,8 @@
  *  2. `L7-Row7`: the probe strictly adds a header, query pair or body field. A control that already carries a principal,
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: an id-grade value the probe adds to its query / body, already sent on another exchange, is the
- *     prober's own, and so is a code it adds anywhere that a write body or a header sent before. Beside an earlier answer
- *     cut on the wire, or an upload the host only hashed, either may be one that answer showed or that upload set.
+ *     prober's own; a code it adds that a write body or a header sent before may be an access code or a forged identity
+ *     (an open premise). Beside an earlier cut answer or a hashed upload, either may be one it showed or set.
  *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
  *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one; a
  *     write the host attests on another state universe than both arms' one never reached the policy they met.
@@ -20,7 +20,6 @@
  *
  * The adapter alone decides the class, so it also owns the round's scope: every exchange sits on the target origin, no
  * bare anonymous caller reaches the operation, and the probe rides no derived `cap:` credential.
- *
  * Every arm, and the round ledger the guards scan, is the projection's: a fact the seal refused, or a body it cannot
  * read whole, rejects the proof, so missing evidence never reads as absence. The rest of the run (`priorRun`) is sealed
  * beside it on the one host order and only ever rejects: a key issued or sent, an open read served, a grant accepted
@@ -131,6 +130,7 @@ export type AuthBypassCausalReject =
   | 'auth_bypass_differential_missing'
   | 'auth_bypass_principal_unchanged'
   | 'auth_bypass_own_credential'
+  | 'auth_bypass_shared_value_ambiguous'
   | 'auth_bypass_request_unread'
   | 'auth_bypass_body_trivial'
   | 'auth_bypass_body_matches_denial'
@@ -390,12 +390,6 @@ function principalMiss(
 
 // ---- Guard 3: a value the prober itself already sent elsewhere is its own credential. ----
 
-const resent = ({ exchangeId }: RunEntry, where: string): Miss =>
-  no(
-    'auth_bypass_own_credential',
-    `the probe re-sends a value exchange "${exchangeId}" already sent ${where} (the prober's own credential)`,
-  )
-
 /** Every query and body value the probe sends and the control does not. */
 function addedValues(control: ArmEntry, probe: ArmEntry): readonly string[] {
   const base = requestValues(control).values
@@ -442,11 +436,10 @@ function ownCredentialMiss(
   const issuable = issuedCodes(spelled, addedHeaderValues(control, probe)).length > 0
   const added = spelled.filter(carriesIdGradeRun)
   if (added.length === 0 && !issuable) return null
-  const own = probe.exchangeId
   const afterProbe = (e: ArmEntry): boolean => isBefore(p, probe, e)
   const earlier = [...prior, ...ledger].filter(
     e =>
-      e.exchangeId !== own &&
+      e.exchangeId !== probe.exchangeId &&
       (e.origin === undefined || e.origin === probe.origin) &&
       !afterProbe(e),
   )
@@ -458,7 +451,11 @@ function ownCredentialMiss(
     ...unread.map(u => u.entry),
   ]
   const source = sources.find(e => resendsValue(e, added))
-  if (source !== undefined) return resent(source, 'on another operation')
+  if (source !== undefined)
+    return no(
+      'auth_bypass_own_credential',
+      `the probe re-sends a value exchange "${source.exchangeId}" already sent on another operation (the prober's own credential)`,
+    )
   // The kept part of a cut answer never shows that the part past the cut issued nothing. An id-grade value counts here and
   // below though `issuable` exempts it: an owner may set, and an answer list, a code grouped like an IP address.
   const cut = earlier.find(mayHideIssuedValue)
@@ -477,12 +474,11 @@ function ownCredentialMiss(
         !isDeniedFor(probe, e) &&
         !afterProbe(e),
     )
-  return hashed !== undefined
-    ? no(
-        'auth_bypass_ledger_unsealed',
-        `the request body of "${hashed.exchangeId}" has no whole reading and may have sent the value the probe adds`,
-      )
-    : null
+  if (hashed === undefined) return null
+  return no(
+    'auth_bypass_ledger_unsealed',
+    `the request body of "${hashed.exchangeId}" has no whole reading and may have sent the value the probe adds`,
+  )
 }
 
 /** Asked last, of a pair that would confirm: an earlier write body or header already sent a code the probe adds. */
@@ -494,7 +490,11 @@ function ownCodeMiss(
   const spelled = addedValues(control, round.probe).flatMap(leafReadings)
   const codes = issuedCodes(spelled, addedHeaderValues(control, round.probe))
   const source = codeSource(round, codes, keptRequests)
-  return source === undefined ? null : resent(source, 'in a write body or a header')
+  if (source === undefined) return null
+  return no(
+    'auth_bypass_shared_value_ambiguous',
+    `"${source.exchangeId}" sent the added value in a body, header or cookie: a forged identity selector or an access code (see source)`,
+  )
 }
 
 // ---- Guard 4: the control and the probe met one access policy. ----

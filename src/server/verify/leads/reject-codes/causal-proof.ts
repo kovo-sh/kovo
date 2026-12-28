@@ -55,6 +55,9 @@ const AUTH_BYPASS = {
   auth_bypass_differential_missing: 'flash_suppliable',
   auth_bypass_principal_unchanged: 'flash_suppliable',
   auth_bypass_own_credential: 'flash_suppliable',
+  // The gate was crossed with a value an earlier write or header also sent. Only the source tells a forged identity
+  // selector from an access code its owner set, so policy review reads it.
+  auth_bypass_shared_value_ambiguous: 'premise_gap',
   auth_bypass_request_unread: 'inconclusive',
   auth_bypass_body_trivial: 'inconclusive',
   auth_bypass_body_matches_denial: 'inconclusive',
