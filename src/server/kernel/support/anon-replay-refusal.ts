@@ -381,13 +381,21 @@ const landingsFollow = (
  * divergence and credential-gate legs of {@link followedLoginBounce} hold on a non-credentialed arm, and every landing was
  * sent after the redirect completed. A redirect whose landing the graph does not carry proves nothing, whatever its
  * `Location` spells. The caller binds `f` to its target and, for a write, orders it before the state baseline (a
- * redirect alone never proves the write did not commit).
+ * redirect alone never proves the write did not commit). Returns the verified landings; `null` when it is no such refusal.
  */
-export function isFollowedLoginBounceRefusal(f: FactExchange, graph: EvidenceFactGraph): boolean {
-  if (!anonLanding(f) || isMethodOverridden(f)) return false
+export function followedLoginBounceLandings(
+  f: FactExchange,
+  graph: EvidenceFactGraph,
+): readonly FactExchange[] | null {
+  if (!anonLanding(f) || isMethodOverridden(f)) return null
   const b = followedLoginBounce(f, graph, anonLanding)
-  return b.kind === 'bounce' && landingsFollow(f, graph, b.landingIds)
+  if (b.kind !== 'bounce' || !landingsFollow(f, graph, b.landingIds)) return null
+  return graph.exchanges.filter(g => b.landingIds.includes(g.exchangeId))
 }
+
+/** Whether `f` is a followed login bounce refusal ({@link followedLoginBounceLandings}). */
+export const isFollowedLoginBounceRefusal = (f: FactExchange, graph: EvidenceFactGraph): boolean =>
+  followedLoginBounceLandings(f, graph) !== null
 
 /**
  * Whether `arm` is a refused anonymous replay under `scope` (see {@link anonReplayRefusal}). DJ-7 S2e
