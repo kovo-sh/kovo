@@ -23,7 +23,12 @@ import type {
   DbRowObservation,
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
-import { joinFold, mayName, undeclaredReferenceColumnsOf } from './db-catalog-facts.ts'
+import {
+  joinFold,
+  mayName,
+  mayReference,
+  undeclaredReferenceColumnsOf,
+} from './db-catalog-facts.ts'
 import type {
   DbPlant,
   DbRowKey,
@@ -297,7 +302,8 @@ const spellingsOf = (key: string): string[] => {
  * table (a share or grant table with none at all, or a polymorphic one whose only FK names the grantee), one of whose
  * columns that can hold an undeclared reference (`undeclaredReferenceColumnsOf`) carries the target's key, whole or as
  * one token of a longer or JSON text (`mayName`). A composite key is
- * named only by a row carrying every component.
+ * named only by a row carrying every component. A MySQL `tinyint(1)` counts where its cell can be no flag (`mayReference`),
+ * so a key `1` never brings in every row a flag is set on.
  */
 export async function softLinkedRowsOf(
   plant: DbPlant,
@@ -309,8 +315,10 @@ export async function softLinkedRowsOf(
   const keyed = targets.map(ref => ({ ref, key: rowKey(ref), values: keyValuesOf(ref) }))
   const scans = [...graph.tables].flatMap(([table, t]) => {
     const undeclared = keyed.filter(k => !t.foreignKeys.some(f => f.refTable === k.ref.table))
-    const [column, ...columns] = undeclaredReferenceColumnsOf(t)
-    const [value, ...values] = new Set(undeclared.flatMap(k => spellingsOf(k.values[0])))
+    const open = undeclaredReferenceColumnsOf(t)
+    const spellings = [...new Set(undeclared.flatMap(k => spellingsOf(k.values[0])))]
+    const [value, ...values] = spellings
+    const [column, ...columns] = open.filter(c => spellings.some(v => mayReference(t, c, v)))
     if (column === undefined || value === undefined) return []
     const req: DbRowMatch = {
       table,
@@ -319,7 +327,7 @@ export async function softLinkedRowsOf(
       values: [value, ...values],
       columns: wholeRowColumns(t),
     }
-    return [{ req, undeclared }]
+    return [{ req, undeclared, t, open }]
   })
   if (scans.length === 0) return []
   const found = await plant.selectMatching(
@@ -327,11 +335,14 @@ export async function softLinkedRowsOf(
     signal,
   )
   if (found.length !== scans.length) throw new Error('row ownership: select count mismatch')
-  return scans.flatMap(({ req, undeclared }, i) => {
+  return scans.flatMap(({ req, undeclared, t, open }, i) => {
     const out = found[i]!
     if (out.kind === 'refused') throw new Error(`row ownership: ${req.table} select ${out.reason}`)
     return out.rows.flatMap(vals => {
-      const held = req.within.flatMap(c => vals[req.columns.indexOf(c)] ?? [])
+      const held = open.flatMap(c => {
+        const cell = vals[req.columns.indexOf(c)] ?? null
+        return cell !== null && mayReference(t, c, cell) ? [cell] : []
+      })
       const names = (k: (typeof keyed)[number]): boolean =>
         k.values.every(v => held.some(cell => mayName(cell, v)))
       const naming = undeclared.filter(names)
