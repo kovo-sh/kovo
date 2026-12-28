@@ -4,101 +4,10 @@
  * for another stack than the recorded one is refused. Fake engine and temp dirs only (no Docker, no network).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { PUBLIC_CLI_DEFAULTS } from '../packages/cli/src/lab-supabase-checks.mjs'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
-import { databaseAnswer, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
-
-const ADA = { email: 'ada@app-a.test', password: 'lab-ada' }
-const MANIFEST = { supabase: { accounts: [ADA] } }
-const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
-
-/** A lab booted on a stub engine; `state.tamper(answer, n)` may change the n-th gateway answer since `state.asked` was 0. */
-async function booted(t, manifest) {
-  const base = mkdtempSync(join(tmpdir(), 'kovo-supabase-restore-'))
-  t.after(() => rmSync(base, { recursive: true, force: true }))
-  const repo = join(base, 'app-a')
-  mkdirSync(join(repo, '.kovo'), { recursive: true })
-  writeFileSync(join(repo, '.kovo', 'lab.compose.yml'), 'services:\n  web:\n    image: app-a\n')
-  const write = value => writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(value))
-  write(manifest)
-  const env = join(repo, '.kovo', '.env')
-  const secret = name =>
-    new RegExp(`^KOVO_SUPABASE_${name}=(.*)$`, 'm').exec(readFileSync(env, 'utf8'))?.[1] ?? ''
-  const model = {
-    name: labProjectName(repo),
-    services: { web: { image: 'app-a', expose: ['3000'], networks: { default: null } } },
-    networks: { default: { name: `${labProjectName(repo)}_default` } },
-  }
-  const state = { tamper: a => a, asked: 0, verbs: [], calls: [], steps: [] }
-  const engine = withEgressFakes({
-    kovoProject: 'kovo',
-    compose: async args => {
-      state.verbs.push(...['up', 'down'].filter(verb => args.includes(verb)))
-      if (args.includes('config')) return ok(JSON.stringify(model))
-      if (args.includes('ps'))
-        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
-      return ok()
-    },
-    docker: async (args, options) => {
-      const cmd = args.join(' ')
-      state.calls.push(cmd)
-      if (cmd.startsWith('ps -q --filter'))
-        return ok(cmd.endsWith('=supabase-db') ? 'db0001\n' : 'kovo0001\n')
-      if (args[0] === 'exec' && args.includes('db0001')) return databaseAnswer(args)
-      if (args[1] === '-i' && options?.input?.includes('"requests"')) {
-        const lab = {
-          jwtSecret: secret('JWT_SECRET'),
-          s3AccessKeyId: secret('S3_ACCESS_KEY_ID'),
-          s3SecretAccessKey: secret('S3_SECRET_ACCESS_KEY'),
-          account: { ...ADA, id: '11111111-1111-4111-8111-111111111111' },
-          emailSignIn: true,
-        }
-        const answers = JSON.parse(gatewayStdout(lab, options.input))
-        return ok(JSON.stringify(answers.map(a => state.tamper(a, state.asked++))))
-      }
-      if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
-      if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
-      if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
-      if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
-      return ok()
-    },
-  })
-  let now = 0
-  const clock = { now: () => now, sleep: async ms => void (now += ms) }
-  const home = join(base, 'home')
-  const ready = await labBoot(
-    { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
-    {
-      repo,
-      labSource: async () => ({ kind: 'host', path: repo }),
-      composeFile: LAB_COMPOSE_FILE,
-      service: 'web',
-      port: 3000,
-      engine,
-      rpc: async name =>
-        name === 'createProject'
-          ? { id: '00000000-0000-4000-8000-0000000000eb' }
-          : name === 'workspaceData'
-            ? { projects: [] }
-            : { hosts: [] },
-      home,
-      env: {},
-      onProgress: () => {},
-    },
-  )
-  assert.equal(ready.kind, 'ready', JSON.stringify(ready))
-  const restore = (tamper = a => a) => {
-    Object.assign(state, { tamper, asked: 0, verbs: [], calls: [], steps: [] })
-    return labRestore(clock, { repo, engine, home, onProgress: p => state.steps.push(p) })
-  }
-  return { ready, restore, state, write, env, secret }
-}
+import { booted, MANIFEST } from './helpers/lab-supabase-booted.mjs'
 
 test('a restart reruns the checks of a boot and lists the stack like one', async t => {
   const { ready, restore, state, env } = await booted(t, MANIFEST)

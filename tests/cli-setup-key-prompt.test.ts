@@ -162,7 +162,7 @@ test('the remote envelope leads with the keys page and the key-prompt line, with
         `Create a key at ${auth.OPENROUTER_KEYS_URL}, then run this in your own terminal`,
       ),
     )
-    assert.ok(steps.includes(command))
+    assert.ok(steps.split('\n').includes(`  ${command}`), steps)
     assert.match(steps, /Tell the agent when it is done\. Fallback: .*OPENROUTER_API_KEY/)
     const outcome = recovery.modelOutcome(
       { kind: 'remote', reason: steps, action: steps, command },
