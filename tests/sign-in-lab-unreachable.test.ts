@@ -4,14 +4,13 @@
  * with them: it asks the router about each request and sends the admitted ones through the proxy.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { request as httpRequest } from 'node:http'
 import { resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import type { ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
@@ -136,19 +135,6 @@ function assertRestores(said: { notRunning: unknown }, notRunning: object) {
   assert.doesNotMatch(fix.text, /remove the persona|kovo upgrade/)
 }
 
-/** A loopback port nothing listens on. */
-async function closedPort(): Promise<number> {
-  const server = createServer()
-  try {
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    return (server.address() as AddressInfo).port
-  } finally {
-    server.closeAllConnections()
-    await new Promise(done => server.close(done))
-  }
-}
-
 describe('a sign-in page whose lab app is down', () => {
   test('a host that no longer resolves is refused by the router, and reads as an app that is not running', async () => {
     const origin = 'http://app-a-web:3000'
@@ -168,8 +154,8 @@ describe('a sign-in page whose lab app is down', () => {
     assertRestores(said, notRunning)
   })
 
-  test('a host that resolves but does not answer is not running either', async () => {
-    const origin = `http://app-a-web:${await closedPort()}`
+  test('a host that resolves but does not answer is not running either', async t => {
+    const origin = `http://app-a-web:${await claimPort(t)}`
     const { error, observation, said } = await failedSignIn(origin, async () => ['127.0.0.1'])
     assert.equal(
       error.message,

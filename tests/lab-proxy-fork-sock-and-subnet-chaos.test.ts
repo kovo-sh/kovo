@@ -53,6 +53,7 @@ import {
   writeLabProxyTarget,
 } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { claimPort } from './helpers/claimed-port.ts'
 import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -207,9 +208,7 @@ test('an attach proxy serves fork.sock alone: no live listener, no egress port, 
   assert.ok(!argv.some(a => /^KOVO_PROXY_(TARGET|EGRESS)_/.test(a)))
 
   // Even a stray egress port in its env opens no TCP listener.
-  const probe = await listenDisposableStream(fromTest(t), s => s.destroy(), { host: '127.0.0.1' })
-  const egressPort = probe.kind === 'tcp' ? probe.port : assert.fail('tcp listener expected')
-  await probe.close()
+  const egressPort = await claimPort(t)
   spawnProxy(t, dir, { KOVO_PROXY_FORK_ONLY: '1', KOVO_PROXY_EGRESS_PORT: String(egressPort) })
   await waitForLabProxySocket(dir, ['fork.sock'], 5_000)
   assert.equal(existsSync(join(dir, 'proxy.sock')), false)

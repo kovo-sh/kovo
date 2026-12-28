@@ -22,6 +22,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { claimPort } from './helpers/claimed-port.ts'
 import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
@@ -112,7 +113,6 @@ async function machine(project: string, device?: string) {
 
 const bridgeOf = async (network: string) =>
   `br-${(await docker('network', 'inspect', '-f', '{{.Id}}', network)).slice(0, 12)}`
-const freePort = () => 20_000 + (randomBytes(2).readUInt16BE(0) % 10_000)
 
 test(
   'nothing on the computer answers a lab container or an image build, and the lab still works',
@@ -126,7 +126,7 @@ test(
     const home = join(root, 'home')
     mkdirSync(join(root, '.kovo'))
     const file = join(root, '.kovo', 'lab.compose.yml')
-    const labPort = freePort()
+    const labPort = await claimPort(t)
     const service = (extra: object) => ({
       image: GATE_IMAGE,
       command: ['node', '-e', SERVE],
@@ -183,7 +183,7 @@ test(
     assert.ok(!old.includes('inhibit') && !old.includes('NET_RAW'))
 
     // The user's own things: a published port on every address (IPv6 too) and the container behind it.
-    const theirPort = freePort()
+    const theirPort = await claimPort(t)
     const theirs = await start(project, ['-p', `${theirPort}:3000`])
     await served(theirs)
     const theirAddress = await docker(
