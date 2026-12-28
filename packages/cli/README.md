@@ -15,18 +15,18 @@ Requirements: Node.js >= 20.11 and Docker with the Compose v2 plugin.
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `kovo up [--port 8000] [--bind 127.0.0.1] [--tag vX.Y.Z] [--pull] [--no-wait] [--timeout 180] [--json]` | Writes `docker-compose.yml` and `docker/chromium-seccomp.json` into the Kovo home, pulls the pinned `kovo` and `kovo-worker` images, starts the stack, waits for `/health`, and prints a sign-in link. |
-| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]` | Upgrades an existing stack in place. Run it as `npx @kovo-sh/cli@latest upgrade` to get the newest release. It refuses while a scan is running or queued (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`. |
-| `kovo down [--volumes]` | Stops the stack. Your data volumes are kept unless you pass `--volumes`. |
-| `kovo status [--url <url>] [--json]` | Shows `docker compose ps` and the `/health` result. |
-| `kovo logs [--service kovo\|docker-proxy] [--follow] [--tail <n>]` | Shows or follows container logs. |
-| `kovo login [--url <url>] [--token <hex>] [--json] [--no-save]` | Creates a one-time sign-in link that expires after 5 minutes and saves the CLI session to `session.json` (mode `0600`). |
-| `kovo doctor [--url <url>] [--json]` | Shows a PASS/WARN/FAIL table and exits 1 if any required check fails. |
-| `kovo scan --origin <url> [...]` | Creates a project and a run, approves the requested origins, waits for the run to finish, and can write SARIF or Markdown reports. |
-| `kovo runs list \| inspect <run-id> \| export <run-id>` | Lists runs, prints a run summary with verified findings, or exports a report as `sarif`, `markdown`, or `json`. |
-| `kovo mcp [--url <url>] [--token <hex>]` | Runs a stdio MCP server so coding agents (Claude Code, Cursor, Windsurf, Antigravity, …) can read, fix, verify, and triage Kovo findings. See [Coding agents (MCP)](#coding-agents-mcp). |
+| Command                                                                                                 | What it does                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kovo up [--port 8000] [--bind 127.0.0.1] [--tag vX.Y.Z] [--pull] [--no-wait] [--timeout 180] [--json]` | Writes `docker-compose.yml` and `docker/chromium-seccomp.json` into the Kovo home, pulls the pinned `kovo` and `kovo-worker` images, starts the stack, waits for `/health`, and prints a sign-in link.                                                                                                                                    |
+| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]`              | Upgrades an existing stack in place. Run it as `npx @kovo-sh/cli@latest upgrade` to get the newest release. It refuses while a scan is running or queued (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`. |
+| `kovo down [--volumes]`                                                                                 | Stops the stack. Your data volumes are kept unless you pass `--volumes`.                                                                                                                                                                                                                                                                  |
+| `kovo status [--url <url>] [--json]`                                                                    | Shows `docker compose ps` and the `/health` result.                                                                                                                                                                                                                                                                                       |
+| `kovo logs [--service kovo\|docker-proxy] [--follow] [--tail <n>]`                                      | Shows or follows container logs.                                                                                                                                                                                                                                                                                                          |
+| `kovo login [--url <url>] [--token <hex>] [--json] [--no-save]`                                         | Creates a one-time sign-in link that expires after 5 minutes and saves the CLI session to `session.json` (mode `0600`).                                                                                                                                                                                                                   |
+| `kovo doctor [--url <url>] [--json]`                                                                    | Shows a PASS/WARN/FAIL table and exits 1 if any required check fails.                                                                                                                                                                                                                                                                     |
+| `kovo scan --origin <url> [...]`                                                                        | Creates a project and a run, approves the requested origins, waits for the run to finish, and can write SARIF or Markdown reports.                                                                                                                                                                                                        |
+| `kovo runs list \| inspect <run-id> \| export <run-id>`                                                 | Lists runs, prints a run summary with verified findings, or exports a report as `sarif`, `markdown`, or `json`.                                                                                                                                                                                                                           |
+| `kovo mcp [--url <url>] [--token <hex>]`                                                                | Runs a stdio MCP server so coding agents (Claude Code, Cursor, Windsurf, Antigravity, …) can read, fix, verify, and triage Kovo findings. See [Coding agents (MCP)](#coding-agents-mcp).                                                                                                                                                  |
 
 Every command accepts `--dir <path>` (the Kovo home) and `--help`.
 
@@ -52,12 +52,12 @@ stdio (JSON-RPC 2.0, one message per line). It talks to your running Kovo server
 Web-RPC the web UI uses, so run `kovo up` (or point `--url` at a remote server) and `kovo login`
 first. stdout carries protocol messages only; diagnostics go to stderr.
 
-| Tool | What it does |
-| --- | --- |
-| `kovo_list_findings` | Lists confirmed findings from `runId`, the latest run of `projectId`, or the most recent run. Filters: `severity` (minimum), `status` (`confirmed` \| `all`), `limit`. |
-| `kovo_get_finding` | Returns finding details, code locations, structured proof (replay verdict, oracle facts such as signed-URL upload policy fields or X-Forwarded-For quota progression, composite hop chain), a redacted cURL reproduction, retest history, and a Markdown fix brief. |
-| `kovo_verify_fix` | Re-runs the finding's recorded replay spec on the Kovo server (Verify Fix) and waits for the verdict: `fixed: true`, `fixed: false` (still vulnerable), or `null` (inconclusive, pending, or queued with `wait: false`). |
-| `kovo_triage_finding` | Sets the triage status (`open`, `confirmed_by_operator`, `accepted_risk`, `false_positive`, `fixed`) and an optional note. |
+| Tool                  | What it does                                                                                                                                                                                                                                                        |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kovo_list_findings`  | Lists confirmed findings from `runId`, the latest run of `projectId`, or the most recent run. Filters: `severity` (minimum), `status` (`confirmed` \| `all`), `limit`.                                                                                              |
+| `kovo_get_finding`    | Returns finding details, code locations, structured proof (replay verdict, oracle facts such as signed-URL upload policy fields or X-Forwarded-For quota progression, composite hop chain), a redacted cURL reproduction, retest history, and a Markdown fix brief. |
+| `kovo_verify_fix`     | Re-runs the finding's recorded replay spec on the Kovo server (Verify Fix) and waits for the verdict: `fixed: true`, `fixed: false` (still vulnerable), or `null` (inconclusive, pending, or queued with `wait: false`).                                            |
+| `kovo_triage_finding` | Sets the triage status (`open`, `confirmed_by_operator`, `accepted_risk`, `false_positive`, `fixed`) and an optional note.                                                                                                                                          |
 
 Every tool result is secret-redacted: `Authorization`, `Cookie`/`Set-Cookie`, API-key and CSRF
 headers, bearer tokens and JWTs, and secret-bearing query parameters (`token=`, `key=`, `signature=`,
@@ -71,7 +71,7 @@ claude mcp add kovo -- npx -y @kovo-sh/cli mcp
 ```
 
 **Cursor** (`~/.cursor/mcp.json` or `.cursor/mcp.json`), **Windsurf** (`~/.codeium/windsurf/mcp_config.json`),
-and **Antigravity** (*Manage MCP Servers → View raw config*) all use the same `mcpServers` entry:
+and **Antigravity** (_Manage MCP Servers → View raw config_) all use the same `mcpServers` entry:
 
 ```json
 {
@@ -85,20 +85,20 @@ The server uses the session that `kovo login` saved to `~/.kovo/session.json` (m
 remote server, add `"--url", "https://kovo.example.com"` to `args` and run `kovo login --url …` once.
 Avoid putting `KOVO_TOKEN` in a shared or committed MCP config file.
 
-A typical loop: *"List my high-severity Kovo findings, fix the top one, then verify the fix."* The
+A typical loop: _"List my high-severity Kovo findings, fix the top one, then verify the fix."_ The
 agent calls `kovo_list_findings`, uses the fix brief from `kovo_get_finding`, deploys your change
 to the scanned environment, and calls `kovo_verify_fix`. `KOVO_MCP_POLL_MS` sets how often
 `kovo_verify_fix` polls for the verdict (default 3000 ms).
 
 ## Environment
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `KOVO_HOME` | `~/.kovo` | Holds the stack files, CLI state, and `session.json`. |
-| `KOVO_URL` | saved session, or `http://127.0.0.1:8000` | Kovo server for `scan`, `runs`, and `login`. |
-| `KOVO_TOKEN` | saved session | Owner session token (64 hex characters) for a remote server. |
-| `KOVO_PORT`, `KOVO_BIND_HOST` | `8000`, `127.0.0.1` | Port and bind address for `kovo up`. |
-| `KOVO_DISABLE_UPDATE_CHECK` | unset | Set to `1` to turn off the update hint in `kovo doctor` / `kovo status`. |
+| Variable                      | Default                                   | Purpose                                                                  |
+| ----------------------------- | ----------------------------------------- | ------------------------------------------------------------------------ |
+| `KOVO_HOME`                   | `~/.kovo`                                 | Holds the stack files, CLI state, and `session.json`.                    |
+| `KOVO_URL`                    | saved session, or `http://127.0.0.1:8000` | Kovo server for `scan`, `runs`, and `login`.                             |
+| `KOVO_TOKEN`                  | saved session                             | Owner session token (64 hex characters) for a remote server.             |
+| `KOVO_PORT`, `KOVO_BIND_HOST` | `8000`, `127.0.0.1`                       | Port and bind address for `kovo up`.                                     |
+| `KOVO_DISABLE_UPDATE_CHECK`   | unset                                     | Set to `1` to turn off the update hint in `kovo doctor` / `kovo status`. |
 
 `kovo up` and `kovo upgrade` never touch the Docker volumes, `.env`, or `compose.override.yml` in the Kovo
 home. If you edit one of the CLI-managed stack files, it is backed up before the CLI resyncs it.
