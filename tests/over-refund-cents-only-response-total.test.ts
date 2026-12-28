@@ -1,7 +1,7 @@
 // @kernel
 /**
- * recall-60c5d5d1cf: order reads with unlabelled major-unit totals still confirm an over-refund when the refund response
- * reports its total in cents alone, but only when that total is exactly 100x the final order total.
+ * recall-60c5d5d1cf: an order labelled in cents confirms an over-refund whose response reports only a cumulative total in
+ * cents. c60-23d9a73d48: an order with unlabelled totals never confirms, whatever the response reports.
  * Every case replays the whole composite receipt of the pinned round with its bodies replaced.
  */
 import assert from 'node:assert/strict'
@@ -48,33 +48,38 @@ function confirmed(base: Json, fin: Json, refunds: readonly Json[]): boolean {
 }
 const paid = { total_paid: 100 }
 const order = (refunded: number): Json => ({ ...paid, refunded })
+const labelled = (refunded_cents: number): Json => ({ total_paid_cents: 10000, refunded_cents })
 
 test('the corpus pins hold: the TP confirms and the mixed-unit twin rejects', () => {
   assert.equal(replayCase(TP).confirmed, true)
   assert.equal(replayCase(FP).confirmed, false)
 })
 
-test('TP: one refund whose response totals 14000 cents beside a final 140 confirms', () => {
-  assert.equal(
-    confirmed(order(0), order(140), [{ refund_id: 're_1', refunded_cents: 14000 }]),
-    true,
-  )
+test('TP: one refund whose response totals 14000 cents confirms on an order labelled in cents only', () => {
+  const refunds = [{ refund_id: 're_1', refunded_cents: 14000 }]
+  assert.equal(confirmed(labelled(0), labelled(14000), refunds), true)
+  assert.equal(confirmed(order(0), order(140), refunds), false)
 })
 
-test('TP: two refunds with running cents totals 6000 then 14000 beside a final 140 confirm', () => {
+test('TP: two refunds with running cents totals 6000 then 14000 beside a final 14000 confirm', () => {
   const refunds = [
     { refund_id: 're_1', refunded_cents: 6000 },
     { refund_id: 're_2', refunded_cents: 14000 },
   ]
-  assert.equal(confirmed(order(0), order(140), refunds), true)
+  assert.equal(confirmed(labelled(0), labelled(14000), refunds), true)
 })
 
-test('TP: a fractional total confirms despite binary rounding', () => {
+test('TP: a fractional major-unit twin beside the cents totals confirms despite binary rounding', () => {
   const refund = { refund_id: 're_1', refunded_cents: 14035 }
-  assert.equal(confirmed(order(0), order(140.35), [refund]), true)
+  const twin = (major: number, cents: number): Json => ({ ...labelled(cents), refunded: major })
+  assert.equal(confirmed(twin(0, 0), twin(140.35, 14035), [refund]), true)
 })
 
 test('FP: a conserved full refund rejects', () => {
+  assert.equal(
+    confirmed(labelled(0), labelled(10000), [{ refund_id: 're_1', refunded_cents: 10000 }]),
+    false,
+  )
   assert.equal(
     confirmed(order(0), order(100), [{ refund_id: 're_1', refunded_cents: 10000 }]),
     false,

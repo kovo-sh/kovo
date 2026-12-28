@@ -300,22 +300,26 @@ test('dispatchDefaultV8Oracle fails closed on missing evidence for all V8_ORACLE
       makeSignedEntry('ex-h1', { arm: 'probe', method: 'POST', pathAndQuery: '/graphql', status: 200, timestampMs: 1000, emittedCapabilities: [cap], json: { ok: true } }),
       makeSignedEntry('ex-h2', { arm: 'probe', method: 'GET', pathAndQuery: '/api/admin/records', status: 200, timestampMs: 1200, consumedCapabilities: [cap], json: { tenantId: 'org_victim', records: [{ id: 'a1', amount: 500 }] } }),
       makeSignedEntry('ex-h2-pn', { arm: 'probe', method: 'GET', pathAndQuery: '/api/public/../admin/records', status: 200, timestampMs: 1250, consumedCapabilities: [cap], json: { tenantId: 'org_victim', records: [{ id: 'a1', amount: 500 }] } }),
-      makeSignedEntry('ex-base', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 900, json: { paid: 100, refunded: 0 } }),
-      makeSignedEntry('ex-final', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 1300, json: { paid: 100, refunded: 180 } }),
+      makeSignedEntry('ex-base', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 900,
+        json: { paid_cents: 100, refunded_cents: 0 } }),
+      makeSignedEntry('ex-final', { arm: 'control', method: 'GET', pathAndQuery: '/api/orders/o1', status: 200, timestampMs: 1300,
+        json: { paid_cents: 100, refunded_cents: 180 } }),
       // BH61: the confirming over_refund chain reads and refunds one order with nothing else between its reads
       makeSignedEntry('ex-obase', {
         arm: 'control', method: 'GET', pathAndQuery: '/api/orders/ord-1001', status: 200, timestampMs: 1400,
-        json: { paid: 100, refunded: 0 },
+        json: { paid_cents: 100, refunded_cents: 0 },
       }),
       makeSignedEntry('ex-or1', {
-        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1450, json: { refunded: 90 },
+        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1450,
+          json: { refunded_cents: 90 },
       }),
       makeSignedEntry('ex-or2', {
-        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1500, json: { refunded: 90 },
+        arm: 'probe', method: 'POST', pathAndQuery: '/api/orders/ord-1001/refund', status: 200, timestampMs: 1500,
+          json: { refunded_cents: 90 },
       }),
       makeSignedEntry('ex-ofinal', {
         arm: 'control', method: 'GET', pathAndQuery: '/api/orders/ord-1001', status: 200, timestampMs: 1550,
-        json: { paid: 100, refunded: 180 },
+        json: { paid_cents: 100, refunded_cents: 180 },
       }),
     ],
   }

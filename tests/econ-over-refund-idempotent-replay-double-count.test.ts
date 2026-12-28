@@ -64,7 +64,7 @@ function exchange(
 }
 
 function verdict(refunds: readonly Refund[], reads: Reads = {}) {
-  const order = { id: '1001', paid: 100 }
+  const order = { id: '1001', paid_cents: 100 }
   const actions = refunds.map((r, i) =>
     exchange(`r_a${i + 1}`, i + 2, 'POST', r.res, r.headers, r.amount),
   )
@@ -105,86 +105,94 @@ function confirms(label: string, refunds: readonly Refund[], reads?: Reads): voi
   })
 }
 
-rejects('one refund id answered twice', same({ id: 're_1', amount: 60 }))
-rejects('one refund_id answered twice', same({ refund_id: 're_1', amount: 60 }))
-rejects('one numeric refund id answered twice', same({ id: 7, amount: 60 }))
-rejects('a replay that names no refund', same({ amount: 60 }))
+rejects('one refund id answered twice', same({ id: 're_1', amount_cents: 60 }))
+rejects('one refund_id answered twice', same({ refund_id: 're_1', amount_cents: 60 }))
+rejects('one numeric refund id answered twice', same({ id: 7, amount_cents: 60 }))
+rejects('a replay that names no refund', same({ amount_cents: 60 }))
 rejects(
   'one refund without an id beside a named one',
-  pair({ id: 're_1', amount: 60 }, { amount: 60 }),
+  pair({ id: 're_1', amount_cents: 60 }, { amount_cents: 60 }),
 )
-rejects('the order id echoed as the id', same({ id: '1001', amount: 60 }))
+rejects('the order id echoed as the id', same({ id: '1001', amount_cents: 60 }))
 rejects(
   'an id the baseline already showed',
-  pair({ id: 're_1', amount: 60 }, { id: 're_2', amount: 60 }),
+  pair({ id: 're_1', amount_cents: 60 }, { id: 're_2', amount_cents: 60 }),
   { base: { last_refund: { id: 're_1' } } },
 )
 rejects('a caller-sent key echoed as the id', [
-  { res: { id: 'key-a1', amount: 60 }, headers: { 'idempotency-key': 'key-a1' } },
-  { res: { id: 'key-a1', amount: 60 }, headers: { 'idempotency-key': 'key-a1' } },
+  { res: { id: 'key-a1', amount_cents: 60 }, headers: { 'idempotency-key': 'key-a1' } },
+  { res: { id: 'key-a1', amount_cents: 60 }, headers: { 'idempotency-key': 'key-a1' } },
 ])
 rejects('distinct caller-sent request ids echoed as the id', [
-  { res: { id: 'rq-a1', amount: 60 }, headers: { 'x-request-id': 'rq-a1' } },
-  { res: { id: 'rq-b2', amount: 60 }, headers: { 'x-request-id': 'rq-b2' } },
+  { res: { id: 'rq-a1', amount_cents: 60 }, headers: { 'x-request-id': 'rq-a1' } },
+  { res: { id: 'rq-b2', amount_cents: 60 }, headers: { 'x-request-id': 'rq-b2' } },
 ])
 rejects(
   'a fresh request_id on each replay',
-  pair({ request_id: 'q_1', amount: 60 }, { request_id: 'q_2', amount: 60 }),
+  pair({ request_id: 'q_1', amount_cents: 60 }, { request_id: 'q_2', amount_cents: 60 }),
 )
 rejects(
   'a fresh envelope id around one refund',
   pair(
-    { id: 'evt_1', amount: 60, refund: { id: 're_1' } },
-    { id: 'evt_2', amount: 60, refund: { id: 're_1' } },
+    { id: 'evt_1', amount_cents: 60, refund: { id: 're_1' } },
+    { id: 'evt_2', amount_cents: 60, refund: { id: 're_1' } },
   ),
 )
 rejects(
   'a fresh meta id and no refund id',
   pair({ meta: { id: 'q_1' }, amount: 60 }, { meta: { id: 'q_2' }, amount: 60 }),
 )
-rejects('one refund replayed against an observed total', same({ id: 're_1', amount: 60 }), {
-  base: { refunded_total: 0 },
-  fin: { refunded_total: 60 },
+rejects('one refund replayed against an observed total', same({ id: 're_1', amount_cents: 60 }), {
+  base: { refunded_total_cents: 0 },
+  fin: { refunded_total_cents: 60 },
 })
 rejects(
   'distinct refunds within the paid amount',
-  pair({ id: 're_1', amount: 40 }, { id: 're_2', amount: 60 }),
+  pair({ id: 're_1', amount_cents: 40 }, { id: 're_2', amount_cents: 60 }),
 )
 
 rejects(
   'a fresh envelope id around one scalar refund',
-  pair({ id: 'evt_1', amount: 60, refund: 're_1' }, { id: 'evt_2', amount: 60, refund: 're_1' }),
+  pair(
+    { id: 'evt_1', amount_cents: 60, refund: 're_1' },
+    { id: 'evt_2', amount_cents: 60, refund: 're_1' },
+  ),
 )
 rejects(
   'a fresh envelope id around a refund_id the baseline already showed',
   pair(
-    { id: 'evt_1', amount: 60, refund_id: 're_1' },
-    { id: 'evt_2', amount: 60, refund_id: 're_1' },
+    { id: 'evt_1', amount_cents: 60, refund_id: 're_1' },
+    { id: 'evt_2', amount_cents: 60, refund_id: 're_1' },
   ),
   { base: { last_refund: { id: 're_1' } } },
 )
 
 confirms(
   'distinct server-minted refund ids',
-  pair({ id: 're_1', amount: 60 }, { id: 're_2', amount: 60 }),
+  pair({ id: 're_1', amount_cents: 60 }, { id: 're_2', amount_cents: 60 }),
 )
 confirms(
   'distinct numeric refund ids beside the order id',
-  pair({ id: 7, order_id: '1001', amount: 60 }, { id: 8, order_id: '1001', amount: 60 }),
+  pair(
+    { id: 7, order_id: '1001', amount_cents: 60 },
+    { id: 8, order_id: '1001', amount_cents: 60 },
+  ),
 )
 confirms(
   'distinct refund_id values beside the echoed order id',
   pair(
-    { id: '1001', refund_id: 're_1', amount: 60 },
-    { id: '1001', refund_id: 're_2', amount: 60 },
+    { id: '1001', refund_id: 're_1', amount_cents: 60 },
+    { id: '1001', refund_id: 're_2', amount_cents: 60 },
   ),
 )
 confirms(
   'distinct ids of a nested refund record',
-  pair({ refund: { id: 're_1', amount: 60 } }, { refund: { id: 're_2', amount: 60 } }),
+  pair({ refund: { id: 're_1', amount_cents: 60 } }, { refund: { id: 're_2', amount_cents: 60 } }),
 )
-confirms('one refund above the paid amount, without an id', [{ res: { amount: 160 }, amount: 160 }])
-confirms('an observed total above the paid amount, without ids', same({ amount: 60 }), {
-  base: { refunded_total: 0 },
-  fin: { refunded_total: 120 },
+confirms('one refund above the paid amount, without an id', [
+  { res: { amount_cents: 160 }, amount: 160 },
+])
+confirms('an observed total above the paid amount, without ids', same({ amount_cents: 60 }), {
+  base: { refunded_total_cents: 0 },
+  fin: { refunded_total_cents: 120 },
 })

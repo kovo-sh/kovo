@@ -116,7 +116,7 @@ test('TP twin: tender rows that all show cents still confirm a cents total above
   assert.equal(confirmed(read(0), read(14000)), true)
 })
 
-test('TP twin: a refund total above the paid amount confirms in cents, in major units and in both', () => {
+test('TP twin: a refund total above the paid amount confirms in cents, alone or beside a major-unit twin', () => {
   const both = { total_paid: 100, total_paid_cents: 10000, currency: 'EUR' }
   assert.equal(
     confirmed(
@@ -127,14 +127,18 @@ test('TP twin: a refund total above the paid amount confirms in cents, in major 
   )
   const cents = { totalPaidCents: 10000 }
   assert.equal(confirmed({ ...cents, refundedCents: 0 }, { ...cents, refundedCents: 14000 }), true)
+})
+
+test('FP: a paid amount without a cents label never confirms, whatever the refund total shows', () => {
+  // c60-23d9a73d48: on the wire 140 is as well a conserved 1.40 refund in cents.
   const major = { total_paid: 100 }
-  assert.equal(confirmed({ ...major, refunded: 0 }, { ...major, refunded: 140 }), true)
+  assert.equal(confirmed({ ...major, refunded: 0 }, { ...major, refunded: 140 }), false)
   assert.equal(
     confirmed(
       { ...major, refunded: 0, refunded_cents: 0 },
       { ...major, refunded: 140, refunded_cents: 14000 },
     ),
-    true,
+    false,
   )
 })
 

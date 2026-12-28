@@ -2,7 +2,7 @@
   "id": "r305-recall-b1efc6a474-first-refund-nested-final-tp",
   "side": "tp",
   "archetype": "over-refund-first-refund-nested-final-total",
-  "description": "A first refund of 140.00 on a paid 100.00 order. The baseline shows no refund total, the response echoes amount 140, and the final read shows the total only inside refund, a record with no id. It equals the echoed amount exactly. The claim confirms.",
+  "description": "A first refund of 140.00 on a paid 100.00 order. The baseline shows no refund total, the response echoes amount_cents 14000, and the final read shows refunded_cents 14000 inside payment, the record that holds the paid amount. Both sides are labelled in cents. The claim confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts",
@@ -60,7 +60,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"total_paid\":100}"
+      "body": "{\"id\":\"1001\",\"payment\":{\"total_paid_cents\":10000}}"
     },
     {
       "id": "r_a1",
@@ -74,9 +74,9 @@
       "responseHeaders": {
         "content-type": "application/json; charset=utf-8"
       },
-      "body": "{\"refund_id\":\"re_1\",\"amount\":140}",
+      "body": "{\"refund_id\":\"re_1\",\"amount_cents\":14000}",
       "requestJson": {
-        "amount": 140
+        "amount": 14000
       },
       "requestHeaders": {
         "content-type": "application/json; charset=utf-8"
@@ -94,7 +94,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refund\":{\"refunded\":140}}"
+      "body": "{\"id\":\"1001\",\"payment\":{\"total_paid_cents\":10000,\"refunded_cents\":14000}}"
     }
   ],
   "composite": {

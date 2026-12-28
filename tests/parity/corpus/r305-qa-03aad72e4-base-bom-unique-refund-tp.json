@@ -2,7 +2,7 @@
   "id": "r305-qa-03aad72e4-base-bom-unique-refund-tp",
   "side": "tp",
   "archetype": "qa-03aad72e4-bom-prefixed-refund-body",
-  "description": "QA-03AAD72E4 Ask 4 clean twin: the same BH61 over-refund with a byte-order-mark prefixed, unique-key refund body (RFC 8259 lets a parser ignore the mark): its one decoded reading still binds, and 60 + 60 against a paid 100 confirms.",
+  "description": "QA-03AAD72E4 Ask 4 clean twin: the same BH61 over-refund with a byte-order-mark prefixed, unique-key refund body (RFC 8259 lets a parser ignore the mark): its one decoded reading still binds, and 6000 + 6000 cents against a paid 10000 cents confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-5.ts",
@@ -62,7 +62,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"paid\":100,\"state\":\"paid\"}"
+      "body": "{\"id\":\"1001\",\"paid_cents\":10000,\"state\":\"paid\"}"
     },
     {
       "id": "r_a1",
@@ -76,9 +76,9 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"re_1\",\"amount\":60}",
+      "body": "{\"id\":\"re_1\",\"amount_cents\":6000}",
       "requestJson": {
-        "amount": 60
+        "amount": 6000
       }
     },
     {
@@ -93,8 +93,8 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"re_2\",\"amount\":60}",
-      "requestJson": "\ufeff{\"amount\":60}",
+      "body": "{\"id\":\"re_2\",\"amount_cents\":6000}",
+      "requestJson": "\ufeff{\"amount\":6000}",
       "requestHeaders": {
         "content-type": "application/json"
       }
@@ -111,7 +111,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"paid\":100,\"state\":\"partially_refunded\"}"
+      "body": "{\"id\":\"1001\",\"paid_cents\":10000,\"state\":\"partially_refunded\"}"
     }
   ],
   "composite": {

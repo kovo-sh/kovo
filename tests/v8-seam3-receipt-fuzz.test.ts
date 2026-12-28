@@ -678,22 +678,22 @@ function buildEconomicConservationBaseline(): BaselineFixture {
       makeEntry('ex-ec-base', makeStep({
         id: 'ex-ec-base', arm: 'control', method: 'GET', status: 200,
         route: '/api/wallet/w-1001', pathAndQuery: '/api/wallet/w-1001',
-        json: { walletId: 'w-1001', paidAmount: 100, refundedTotal: 0 },
+        json: { walletId: 'w-1001', paidAmountCents: 100, refundedTotalCents: 0 },
       }), { timestampMs: 1000, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-act1', makeStep({
         id: 'ex-ec-act1', arm: 'probe', method: 'POST', status: 200,
         route: '/api/wallet/w-1001/refund', pathAndQuery: '/api/wallet/w-1001/refund',
-        json: { refunded: 80 },
+        json: { refundedCents: 80 },
       }), { timestampMs: 1300, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-act2', makeStep({
         id: 'ex-ec-act2', arm: 'probe', method: 'POST', status: 200,
         route: '/api/wallet/w-1001/refund', pathAndQuery: '/api/wallet/w-1001/refund',
-        json: { refunded: 80 },
+        json: { refundedCents: 80 },
       }), { timestampMs: 1400, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-final', makeStep({
         id: 'ex-ec-final', arm: 'control', method: 'GET', status: 200,
         route: '/api/wallet/w-1001', pathAndQuery: '/api/wallet/w-1001',
-        json: { walletId: 'w-1001', paidAmount: 100, refundedTotal: 160 },
+        json: { walletId: 'w-1001', paidAmountCents: 100, refundedTotalCents: 160 },
         evidenceRole: 'post_chain_readback',
       }), { timestampMs: 1800, actorPersona: 'member_alpha' }),
     ],

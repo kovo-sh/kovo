@@ -2,7 +2,7 @@
   "id": "r305-recall-b1efc6a474-enveloped-cents-response-tp",
   "side": "tp",
   "archetype": "over-refund-enveloped-cents-response",
-  "description": "A 140.00 refund of a paid 100.00 order. The order reads show refunded 0 then 140 in major units. The refund response wraps its record in data: refund_id re_1 and refunded_cents 14000, beside a request id. The refund id is the only one in the response and no other record encloses it, so the total is that of this refund; it is exactly 100 times the final order total. The claim confirms.",
+  "description": "A 140.00 refund of a paid 100.00 order. The order reads show total_paid_cents 10000 and refunded_cents 0 then 14000. The refund response wraps its record in data: refund_id re_1 and refunded_cents 14000, beside a request id. Both sides are labelled in cents and the total exceeds the paid amount. The claim confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/hydrate-3.ts",
@@ -60,7 +60,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refunded\":0}"
+      "body": "{\"id\":\"1001\",\"total_paid_cents\":10000,\"refunded_cents\":0}"
     },
     {
       "id": "r_a1",
@@ -76,7 +76,7 @@
       },
       "body": "{\"ok\":true,\"request_id\":\"req_1\",\"data\":{\"refund_id\":\"re_1\",\"refunded_cents\":14000}}",
       "requestJson": {
-        "amount": 140
+        "amount": 14000
       },
       "requestHeaders": {
         "content-type": "application/json; charset=utf-8"
@@ -94,7 +94,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"1001\",\"total_paid\":100,\"refunded\":140}"
+      "body": "{\"id\":\"1001\",\"total_paid_cents\":10000,\"refunded_cents\":14000}"
     }
   ],
   "composite": {

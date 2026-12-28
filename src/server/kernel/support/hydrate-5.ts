@@ -91,6 +91,8 @@ import {
   type EconOpCtx,
   ECON_KEYS,
   refundTotalReader,
+  refundAmountsInCents,
+  responseRefundTotal,
   extractBalanceMap,
   chargedAndSettled,
   isMayMut,
@@ -381,26 +383,24 @@ function hydrateEconomicOperands(
   if (eq === 'over_refund' && rbPair(c)) {
     const hostPaid = paidCeiling([baseJson, finJson], K.paid), // R3-05 / n14: split tenders sum, twins only raise
       refActs = c.actRecs.filter(a => is2xx(a.status) && !isReadMethod(a.method)),
-      totals = refundTotalReader(baseJson, finJson, refActs.map(parseRecJson)),
-      hostFinRef = totals?.read(finJson)
+      totals = refundTotalReader(baseJson, finJson)
     // QA-55351BC6B n2: an unread baseline refund is unknown (never 0), so a cumulative final total is no window delta;
     // R3-05: a negative baseline refund or a repeated-key baseline/final read (parser-ambiguous) fails closed
-    const baseRefRead = totals?.read(baseJson),
-      repeated = [c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))
-    if (!totals || repeated || (baseRefRead ?? 0) < 0) return
-    const baseRef = observedFiniteNonNeg(baseRefRead, 'baseline_refund_unobserved'),
+    const repeated = [c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))
+    if (!totals || repeated || (totals.baseline ?? 0) < 0) return
+    const hostFinRef = totals.final,
+      baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved'),
       finTotal = baseRef.kind === 'observed' ? hostFinRef : undefined
     // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
     const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
-    const responses = refActs.map(a => {
-      const response = parseRecJson(a)
-      return {
-        amount: refundOn(c, a, findNumericField(response, K.actRefund)),
-        runningTotal: totals.read(response) ?? findNumericField(response, K.refTotal),
-        response,
-        sent: sentTokensOf(c.idx.entriesById.get(a.id)),
-      }
-    })
+    const answers = refActs.map(parseRecJson),
+      amounts = refundAmountsInCents(answers, totals)
+    const responses = refActs.map((a, i) => ({
+      amount: refundOn(c, a, amounts[i]),
+      runningTotal: responseRefundTotal(answers[i]),
+      response: answers[i],
+      sent: sentTokensOf(c.idx.entriesById.get(a.id)),
+    }))
     // c60-6d2c7e45e1: without an observed refund total, several responses sum only as distinct server-minted refunds
     const derived = windowRefunds(responses, { hostFinRef, finTotal }, baseJson, K)
     if (hostPaid !== undefined) out.paidAmount = harder('paidAmount', hostPaid, false)
@@ -411,14 +411,22 @@ function hydrateEconomicOperands(
       Array.isArray(rr) && rr.length > 0 && rr.every(n => pickFiniteNonNeg(n) !== undefined)
         ? (rr as number[])
         : undefined
-    // recall-b1efc6a474: a nested total only the final read shows must be exactly the sum of the refunds it stands for
-    const sumBound =
-      !totals.exactFinalSum ||
-      (derived !== undefined &&
-        hostFinRef !== undefined &&
-        Math.abs(sumNums(derived) - hostFinRef) <= 1e-6)
-    if (derived?.length && actsSealed && sumBound)
-      out.refundedAmounts = rawRefs && sumNums(rawRefs) < sumNums(derived) ? rawRefs : derived
+    // c60-23d9a73d48: when the window's refunds are exactly the growth of the order's own total in cents, that total also
+    // counts what was refunded before the window. A paid amount that moved may be net of refunds, so it is no ceiling.
+    const paidSteady =
+        paidCeiling([baseJson], K.paid) === hostPaid && paidCeiling([finJson], K.paid) === hostPaid,
+      explained =
+        derived !== undefined &&
+        baseRef.kind === 'observed' &&
+        finTotal !== undefined &&
+        sumNums(derived) === finTotal - baseRef.value
+    if (derived?.length && actsSealed)
+      out.refundedAmounts =
+        rawRefs && sumNums(rawRefs) < sumNums(derived)
+          ? rawRefs
+          : explained && paidSteady
+            ? [finTotal]
+            : derived
   } else if (eq === 'balance_minting') {
     // c60-7b2d4de90b: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance)
     if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))) return

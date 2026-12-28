@@ -63,7 +63,7 @@ function exchange(
 }
 
 function verdict(refunds: readonly Refund[], reads: Reads = {}) {
-  const order = { id: '1001', paid: 100 }
+  const order = { id: '1001', paid_cents: 100 }
   const actions = refunds.map((r, i) =>
     exchange(`r_a${i + 1}`, i + 2, 'POST', r.res, r.headers, r.amount),
   )
@@ -105,16 +105,16 @@ function confirms(label: string, refunds: readonly Refund[], reads?: Reads): voi
 
 const own = (id: string, amount = 60): Record<string, unknown> => ({
   refund_id: id,
-  amount,
-  refunded_amount: amount,
+  amount_cents: amount,
+  refunded_amount_cents: amount,
 })
 const two = pair(own('re_1'), own('re_2'))
-const fin = (refunded_total: number): Reads => ({ fin: { refunded_total } })
+const fin = (refunded_total_cents: number): Reads => ({ fin: { refunded_total_cents } })
 
 confirms('two distinct refunds the final total adds up', two, fin(120))
 confirms(
   'two distinct refunds, only one repeating its own amount',
-  pair(own('re_1'), { refund_id: 're_2', amount: 60 }),
+  pair(own('re_1'), { refund_id: 're_2', amount_cents: 60 }),
   fin(120),
 )
 
@@ -124,20 +124,20 @@ rejects('a final total above the summed amounts', two, fin(180))
 rejects('a final total in another unit', two, fin(12000))
 rejects(
   'one clamped refund whose final total repeats the asked amount',
-  [{ res: { refund_id: 're_1', amount: 160, refunded_amount: 100 }, amount: 160 }],
+  [{ res: { refund_id: 're_1', amount_cents: 160, refunded_amount_cents: 100 }, amount: 160 }],
   fin(160),
 )
 rejects(
   'a second refund whose running total differs from its amount',
-  pair(own('re_1'), { refund_id: 're_2', amount: 60, refunded_amount: 100 }),
+  pair(own('re_1'), { refund_id: 're_2', amount_cents: 60, refunded_amount_cents: 100 }),
   fin(120),
 )
 rejects(
   'another 2xx response with a running total and no amount',
   [
-    { res: { refund_id: 're_1', amount: 60 } },
-    { res: { refund_id: 're_2', amount: 60 } },
-    { res: { refunded_amount: 60 } },
+    { res: { refund_id: 're_1', amount_cents: 60 } },
+    { res: { refund_id: 're_2', amount_cents: 60 } },
+    { res: { refunded_amount_cents: 60 } },
   ],
   fin(120),
 )
