@@ -17,8 +17,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
+import { isOurPid } from '../packages/cli/src/runtime/linux-engine.mjs'
 import { probeKvm } from '../packages/cli/src/runtime/linux-kvm.mjs'
-import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
+import { stopVm, vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import * as linux from '../packages/cli/src/runtime/linux.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -179,13 +180,41 @@ test('the refusal does not first say that Kovo uses Docker, and still says why t
   assert.match(stopped.data.message, /^No usable KVM, so Kovo uses Docker.*it is not running/s)
 })
 
-/** A real process whose command line names `path`, like the engine's or QEMU's; the test's end kills its group. */
-function namedProcess(t, path) {
+/** The command line /proc shows for `pid`; empty when the process is gone or exiting. */
+async function commandLine(pid) {
+  try {
+    return await fsp.readFile(`/proc/${pid}/cmdline`, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ESRCH') return ''
+    throw error
+  }
+}
+
+/**
+ * A real process whose command line names `path`, like the engine's or QEMU's; the test's end kills its group. Resolves
+ * once /proc shows that name: `spawn` returns a moment earlier, and Kovo rightly leaves a process without it alone.
+ */
+async function namedProcess(t, path) {
   const { child } = startForTest(t, 'sh', ['-c', 'sleep 60 & wait', path], {
     cwd: tmpdir(),
     env: process.env,
   })
-  return { pid: child.pid, runs: () => child.exitCode === null && child.signalCode === null }
+  const exited = new Promise(resolve => child.once('exit', resolve))
+  const runs = () => child.exitCode === null && child.signalCode === null
+  while (!(await commandLine(child.pid)).includes(path))
+    assert.ok(runs(), `the process for ${path} ended before the test began`)
+  return { pid: child.pid, path, exited, runs }
+}
+
+/**
+ * Fails at once while the kernel still shows the process's command line. Without one the process is gone or exiting, so
+ * its `exit` event is certain to come; Node only reports it a little later than /proc does.
+ */
+async function assertStopped({ pid, path, exited, runs }, name) {
+  const stopped = !(await commandLine(pid)).includes(path)
+  assert.ok(stopped, `the uninstall did not stop ${name} (pid ${pid})`)
+  await exited
+  assert.equal(runs(), false, `${name} (pid ${pid}) still runs`)
 }
 
 /** An installed Kovo. `service`: a fake systemd keeps the engine (`stops`: does it obey?). */
@@ -304,19 +333,40 @@ test('an uninstall stops a Docker without a service, and the Kovo VM, and keeps 
   const { p, vm } = kovo
   installEngine(kovo)
   put(vm.disk, 'qcow2')
-  const [engine, qemu] = [namedProcess(t, p.dockerdRootless), namedProcess(t, vm.disk)]
+  const engine = await namedProcess(t, p.dockerdRootless)
+  const qemu = await namedProcess(t, vm.disk)
   put(p.pidfile, `${engine.pid}\n`)
   put(vm.pidfile, `${qemu.pid}\n`)
 
   const { status, data } = await kovo.uninstall()
   assert.equal(status, 'ok', JSON.stringify(data))
-  assert.deepEqual([engine.runs(), qemu.runs()], [false, false])
+  await assertStopped(engine, 'the Docker engine')
+  await assertStopped(qemu, 'the Kovo VM')
   assert.ok(!existsSync(p.pidfile) && !existsSync(vm.pidfile))
   assert.equal(readFileSync(vm.disk, 'utf8'), 'qcow2')
   assert.ok(existsSync(join(p.dataRoot, 'volumes', 'scans')))
   assert.match(data.message, /Kovo's own Docker and the Kovo VM, which are not started again/)
   for (const path of [p.dataRoot, vm.disk]) assert.ok(data.message.includes(path), data.message)
   assert.equal(kovo.recorded().runtime.engine, 'vm')
+})
+
+test('an engine or a VM that ends while its /proc file is read counts as stopped; another read error does not', async t => {
+  const homedir = tempHome(t)
+  put(vmPaths(homedir).pidfile, '4242\n')
+  const reading = code => ({
+    homedir,
+    fs: {
+      ...fsp,
+      readFile: async (path, encoding) => {
+        if (path === '/proc/4242/cmdline') throw error(code)
+        return fsp.readFile(path, encoding)
+      },
+    },
+  })
+  assert.equal(await isOurPid(reading('ESRCH'), '4242'), false)
+  await assert.rejects(isOurPid(reading('EIO'), '4242'), { code: 'EIO' })
+  await assert.rejects(stopVm(reading('EIO')), { code: 'EIO' })
+  assert.deepEqual(await stopVm(reading('ESRCH')), { kind: 'stopped', how: 'not_running' })
 })
 
 test('an engine that does not stop: the uninstall says so and keeps the command for a retry', async t => {

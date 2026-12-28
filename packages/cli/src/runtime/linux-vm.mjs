@@ -590,7 +590,9 @@ async function readOrNull(ctx, path) {
   try {
     return await ctx.fs.readFile(path, 'utf8')
   } catch (error) {
-    if (/** @type {any} */ (error)?.code === 'ENOENT') return null
+    const code = /** @type {any} */ (error)?.code
+    // ESRCH: the process ended between the open and the read of its /proc file.
+    if (code === 'ENOENT' || code === 'ESRCH') return null
     throw error
   }
 }

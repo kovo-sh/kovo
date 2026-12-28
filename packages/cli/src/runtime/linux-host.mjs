@@ -92,11 +92,13 @@ export async function exists(ctx, path) {
   }
 }
 
+/** The text of `path`; null when it is missing or closed to this user, or is the /proc file of a process that just ended. */
 export async function readOrNull(ctx, path) {
   try {
     return await ctx.fs.readFile(path, 'utf8')
   } catch (err) {
-    if (err?.code === 'ENOENT' || err?.code === 'EACCES') return null
+    // ESRCH: the process ended between the open and the read of its /proc file.
+    if (err?.code === 'ENOENT' || err?.code === 'EACCES' || err?.code === 'ESRCH') return null
     throw err
   }
 }
