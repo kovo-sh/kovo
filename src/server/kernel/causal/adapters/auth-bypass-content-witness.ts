@@ -50,8 +50,7 @@ import {
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 
-// ---- The request plane: what one request sent, and in which slot. A value the probe adds is bound to its slot (plane,
-// name and value), so a short one (`x-admin: 1`) is never found again in the path or page number of another request. ----
+// ---- The request plane: each value is bound to its slot, so a short one (`x-admin: 1`) is never found in another's path. ----
 
 /** One exchange of the run as the reject-only scans read it. */
 export interface RunEntry {
@@ -211,10 +210,7 @@ export interface ArmEntry extends RunEntry {
 
 // ---- Unanswered hops: requests the host recorded no status of (a dropped dial, a timeout). ----
 
-/**
- * Such a hop is no arm and proves nothing, but it was sent and the target may have acted on it: the guards read what it
- * sent, what came back and where it lies, only to reject.
- */
+/** Such a hop is no arm and proves nothing, but the target may have acted on it: the guards read it only to reject. */
 export interface UnansweredHop {
   /** Read as any other exchange outside the round; its step has no status, so no outcome is ever read off it. */
   readonly entry: ArmEntry
@@ -249,6 +245,8 @@ export const mayLandLate = (p: FactEvidenceProjection, { entry }: UnansweredHop)
 export interface ContentRound {
   readonly p: FactEvidenceProjection
   readonly probe: ArmEntry
+  /** The denied control of the pair: its path names what both arms ask for. */
+  readonly control: ArmEntry
   readonly ledger: readonly ArmEntry[]
   /** Every other exchange of the run, sealed on the round's own host order (reject-only). */
   readonly prior: readonly ArmEntry[]
@@ -292,10 +290,7 @@ const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 const isNamingLetter = (ch: string): boolean =>
   ch.toLowerCase() !== ch.toUpperCase() && !'TWZ'.includes(ch.toUpperCase())
 
-/**
- * The value names one thing: it holds an id-grade run with a digit and a letter. A word may be an enum any answer
- * repeats, and digits and separators alone may be a date, a clock reading, a version or an amount.
- */
+/** An id-grade run with a digit and a letter names one thing: a word may be an enum, and digits alone a date or an amount. */
 const isNamingValue = (value: string): boolean =>
   value
     .split(NON_ID_CHARS)
@@ -333,9 +328,8 @@ function isIpv4(run: string): boolean {
 }
 
 /**
- * The value, on any request plane, may be a key or code an answer issued: an id-grade run, or a shorter or all-digit one
- * (an access code, a one-time code), however it is grouped (`482 139`, `482/139`). A plain name (`qa-reviewer`), a flag,
- * an IP address and a rooted path of short segments (`/admin/v2`) are none.
+ * The value may be a key or code an answer issued: an id-grade run, or a shorter or all-digit one, however it is grouped
+ * (`482 139`, `482/139`). A plain name (`qa-reviewer`), a flag, an IP address and a rooted short path (`/admin/v2`) are none.
  */
 function mayBeIssued(value: string): boolean {
   const isCode = (run: string): boolean =>
@@ -400,7 +394,10 @@ function writesCode(e: ArmEntry, codes: readonly string[], body: string): boolea
     : payloadSlots({ ...e, sentText: body, step: { ...e.step, pathAndQuery: '' } })
   const parts = (hostPartFields(body) ?? []).map(part => part.value)
   const lines = isJson ? [] : body.split(LINE_BREAK)
-  const written = new Set([...slots.map(s => s.value), ...parts, ...lines].flatMap(leafReadings))
+  const values = [...slots.map(s => s.value), ...parts, ...lines]
+  // A form spells a boolean as text (`newsletter=true`): a state, as the unquoted JSON literal is.
+  const held = values.filter(v => isJson || !JSON_LITERAL_NAME.test(v))
+  const written = new Set(held.flatMap(leafReadings))
   // A body without one whole reading (a repeated key) shows no list of its values, only where one stands in the text.
   const stands = (code: string): boolean =>
     JSON_LITERAL_NAME.test(code) ? body.includes(`"${code}"`) : standsIn(body, code)
@@ -408,10 +405,9 @@ function writesCode(e: ArmEntry, codes: readonly string[], body: string): boolea
 }
 
 /**
- * An earlier request sent one of the codes as a whole value of its write body (`body`, as the host recorded it), a header
- * or a cookie. A path, a query and a longer value are never searched: a forged `x-user-id` names a user whose number
- * stands there. The probe's own caller filling the same header on a read, or on the same request, only tried the bypass
- * before; so did one that sent the same plain word in the same slot of the bypass again (an earlier proof round).
+ * An earlier request sent one of the codes as a whole value of its write body (`body`, as recorded), a header or a cookie.
+ * A path, a query and a longer value are never searched: a forged `x-user-id` names a user whose number stands there. The
+ * probe's own caller that filled the same header on a read or replay, or its slot with the same plain word, only tried it.
  */
 function resendsCode(round: ContentRound, e: ArmEntry, codes: readonly string[], body: string) {
   const isTry = isRead(round.p, e) || isReplay(round.probe, e)
@@ -455,12 +451,23 @@ function servedTexts({ origin, servedText, step }: ArmEntry): readonly string[] 
   return [...inBody, ...(leaves?.whole ? [] : [body]), ...headers]
 }
 
-/** An earlier `2xx` or `3xx` answer issued one of the codes, and did not merely echo an earlier try of the bypass. */
+/** The non-empty path segments of a request target, as written and percent-decoded. */
+function pathSegments({ step }: RunEntry): ReadonlySet<string> {
+  const target = `${step.pathAndQuery ?? ''}?#`
+  const raw = target.slice(0, Math.min(target.indexOf('?'), target.indexOf('#'))).split('/')
+  return new Set([...raw, ...raw.map(percentDecoded)].filter(segment => segment !== ''))
+}
+
+/**
+ * An earlier `2xx` or `3xx` answer issued one of the codes. It issued none it merely echoed: an earlier try of the bypass,
+ * or a segment of its own request path that the denied control's path names too (`/users/482913` answers `"id":482913`).
+ */
 function servesCode(round: ContentRound, e: ArmEntry, codes: readonly string[]): boolean {
   const status = foldStatus(e.step.status)
   if (!outcomeIsOk(status) && !outcomeIsRedirect(status)) return false
   const echoed = triedCodes(round, e)
-  const sought = codes.filter(code => !echoed.has(code))
+  const paths = [pathSegments(e), pathSegments(round.control)]
+  const sought = codes.filter(c => !echoed.has(c) && !paths.every(path => path.has(c)))
   return sought.length > 0 && servedTexts(e).some(text => sought.some(c => showsCode(text, c)))
 }
 
@@ -569,11 +576,9 @@ const UNWRAP_LAYER: readonly ((text: string) => string)[] = [
 const plusAsSpace = (text: string): string => text.replaceAll('+', ' ')
 
 /**
- * Whether an answer shows `value` in any spelling: raw, or under JSON and script escapes, HTML references, CSV quotes
- * and the percent escapes of a link, nested in any order (rendered HTML inside a JSON string). Each reading is searched,
- * not only the last: the value may itself hold an escape. Every caller rejects on `true`, so an answer nested past the
- * registered depth ceiling counts as showing it; the deepest reading is opened first, so a body of nothing but nested
- * escapes meets that ceiling at once.
+ * Whether an answer shows `value` in any spelling: raw, or under the {@link UNWRAP_LAYER} escapes nested in any order. Each
+ * reading is searched, not only the last: the value may itself hold an escape. Every caller rejects on `true`, so an answer
+ * nested past the depth ceiling counts as showing it; the deepest reading opens first, so nested escapes meet it at once.
  */
 function shows(text: string, value: string): boolean {
   const sought = plusAsSpace(value)
@@ -620,9 +625,8 @@ export const isWrite = (p: FactEvidenceProjection, { arm, step, sentText }: ArmE
 }
 
 /** The authenticated persona of a hop (`null`: anonymous, or a derived `cap:` credential). */
-function personaOf({ arm: { fact } }: ArmEntry): string | null {
-  return fact.actorPersona?.startsWith('cap:') ? null : fact.canonicalActor
-}
+const personaOf = ({ arm: { fact } }: ArmEntry): string | null =>
+  fact.actorPersona?.startsWith('cap:') ? null : fact.canonicalActor
 
 // ---- The three witnesses. ----
 
@@ -639,10 +643,7 @@ const isSameRead = (p: FactEvidenceProjection, a: ArmEntry, b: ArmEntry): boolea
   isReplay(a, b) &&
   !('kind' in p.view.bind(a.arm.ref, b.arm.ref, ['origin', 'requestPlane'], { baseline: null }))
 
-/**
- * The hop's route is gated, and the hop crossed that gate as the probe did: a bare anonymous request was denied there, the
- * hop adds to it exactly what the probe adds to its control, and no bare anonymous request was ever served there.
- */
+/** The hop crossed a gate as the probe did: bare anonymous requests are denied there, never served, and it adds the same. */
 function isGatedSibling(round: ContentRound, e: ArmEntry): boolean {
   const { ledger, prior, added, isDenied, isOneRoute, crossesGateOf } = round
   const bare = [...ledger, ...prior].filter(d => isBareAnonymous(d) && isOneRoute(d, e))
@@ -653,10 +654,9 @@ function isGatedSibling(round: ContentRound, e: ArmEntry): boolean {
 }
 
 /**
- * The hop is the bypass again: on the probe's operation, or with every added value in its own slot on a sibling object
- * (an earlier round of the same proof seeds a new one) or on another gated route (a list before its detail). Its answer
- * shows what the bypass reaches, not what is public. A bare anonymous read of the probe's own operation is refused before
- * any witness is asked, by the adapter's publicness guard.
+ * The hop is the bypass again: on the probe's operation, or with every added value in its own slot on a sibling object or
+ * on another gated route (a list before its detail). Its answer shows what the bypass reaches, not what is public. The
+ * adapter's publicness guard refuses a bare anonymous read of the probe's own operation before any witness is asked.
  */
 function isBypassAgain(round: ContentRound, e: ArmEntry): boolean {
   if (round.isSameOperation(e)) return true
@@ -723,8 +723,7 @@ function servesOwnerValue(round: ContentRound): boolean {
   if ([...ledger, ...prior].some(e => mayShowUnread(round, e))) return false
   return ledger.some(read => {
     if (read.exchangeId === probe.exchangeId || !isThirdParty(round, read)) return false
-    if (!isServed(read) || !isSameOperation(read)) return false
-    const own = servedReading(read)
+    const own = isServed(read) && isSameOperation(read) ? servedReading(read) : null
     if (own === null) return false
     const seeds = ledger.filter(
       e =>

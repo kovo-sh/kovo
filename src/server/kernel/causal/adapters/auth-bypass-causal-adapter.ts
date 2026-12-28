@@ -714,7 +714,7 @@ export function adaptAuthBypass(
       if (!controlIds.has(control.exchangeId) || !authBypassDenies(control, probe)) continue
       const differential = differentialOf(control, probe)
       const round: ContentRound = {
-        ...{ p, probe, ledger, prior, unanswered, canaries },
+        ...{ p, probe, control, ledger, prior, unanswered, canaries },
         isSameOperation: e => sameOperation(e, probe),
         isDenied: e => isDeniedFor(probe, e),
         added: addedCarriers(control, probe),
