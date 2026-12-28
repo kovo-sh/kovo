@@ -299,15 +299,22 @@ export type WireRowEvent = 'hydrated' | 'request_unreadable'
 /**
  * The run's answered broker rows in record order with their recorded planes, hydrated one at a time. A response body that
  * fails its hash check rides under the broker cut mark (served, content unknown); an unreadable request body is reported
- * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve.
+ * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve. A recorded exchange
+ * never changes, so a row `decoded` holds is handed back at its present position, and nothing of it is hydrated again.
  */
 function* streamRunWireRows(
   store: RunWireStore,
   runId: string,
+  decoded: ReadonlyMap<string, RunWireSummary>,
   report: (event: WireRowEvent) => void,
-): Generator<WireRow & Omit<RunWireSummary, keyof DecodedWire>> {
+): Generator<RunWireSummary | (WireRow & Omit<RunWireSummary, keyof DecodedWire>)> {
   for (const [wireSeq, r] of store.findingsRepo.listRunBrokerOriginRows(runId).entries()) {
     if (r.status === null) continue
+    const known = decoded.get(r.id)
+    if (known !== undefined) {
+      yield known.wireSeq === wireSeq ? known : { ...known, wireSeq }
+      continue
+    }
     const x = store.getExchange(runId, r.id)
     const request = requestBodyOf(store, runId, x)
     if (request.kind === 'unreadable') report('request_unreadable')
@@ -332,13 +339,19 @@ function* streamRunWireRows(
   }
 }
 
-/** {@link streamRunWireRows}, each row decoded and its bodies released before the next one is read. */
+/** {@link streamRunWireRows}, each new row decoded and its bodies released before the next one is read. */
 export function* streamRunWireSummaries(
   store: RunWireStore,
   runId: string,
   report: (event: WireRowEvent) => void,
+  /** What an earlier stream of the run yielded, by id. */
+  decoded: ReadonlyMap<string, RunWireSummary> = new Map(),
 ): Generator<RunWireSummary> {
-  for (const row of streamRunWireRows(store, runId, report)) {
+  for (const row of streamRunWireRows(store, runId, decoded, report)) {
+    if ('reading' in row) {
+      yield row
+      continue
+    }
     const wire = decodedWireOf(row)
     if (wire === null) continue
     const { id, wireSeq, forkId, origin, finalOrigin, method, pathAndQuery, personaHandle } = row
