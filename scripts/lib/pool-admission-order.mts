@@ -9,7 +9,8 @@
  *  - `static-check`: the other gate kinds (pool-headroom GATE_JOB_KINDS: pre-enqueue-check, worker-gate, kvm-cert).
  *    A fresh merge-gate demand does not hold them, so they are never starved behind coding workers. They may not
  *    eat the merge gate's reservation either: under a fresh demand a node admits a static check only when its
- *    headroom still fits the billed merge-gate need after the check lands.
+ *    headroom still fits the billed merge-gate need after the check lands. A `gateDisabled` node reserves nothing:
+ *    no merge gate can land there (pool-headroom `priorityRefusal` passes no demand for it).
  *  - `worker`: everything else. A fresh merge-gate demand holds it (`priorityHold` -> `gate_priority` wait).
  *
  * Physical I/O invariant (gate classes): a node whose `/proc/pressure/io` `some avg10` is at or above
