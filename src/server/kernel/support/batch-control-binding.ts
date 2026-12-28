@@ -134,22 +134,27 @@ function formValues(text: string): Map<string, string[]> | null {
 
 /**
  * The one reading of a sealed request body: none, one declared UTF-8 urlencoded form, or one lossless JSON document with
- * no repeated key; else `null`. `sent` is the plain decoded body, whose pairs `value` may keep opaque.
+ * no repeated key; else `null`. `sent` is the plain decoded body, whose pairs `value` may keep opaque; `numerals` spells
+ * every number `sent` rounds.
  */
-function decodedBody(sealed: string | null, h: Headers): (BodyPlane & { sent: unknown }) | null {
+function decodedBody(
+  sealed: string | null,
+  h: Headers,
+): (BodyPlane & { sent: unknown; numerals: readonly string[] }) | null {
   const text = sealed === null ? null : observedCustodyText(sealed)
   if (text === null) return null
-  if (text === '') return { kind: 'none', value: null, sent: undefined }
+  if (text === '') return { kind: 'none', value: null, sent: undefined, numerals: [] }
   const [type, ...params] = contentType(h)
   if (type === 'application/x-www-form-urlencoded') {
     const byKey = params.every(p => p === 'charset=utf-8') ? formValues(text) : null
-    return (
-      byKey && { kind: 'form', value: spelledPairs(text, byKey), sent: Object.fromEntries(byKey) }
-    )
+    if (byKey === null) return null
+    const sent = Object.fromEntries(byKey)
+    return { kind: 'form', value: spelledPairs(text, byKey), sent, numerals: [] }
   }
   const json = parseWireJsonText(text)
   if (json.kind !== 'unique') return null
-  return { kind: 'json', value: spelledJsonReading(json), sent: json.value }
+  const numerals = [...json.exactNumerals.values()]
+  return { kind: 'json', value: spelledJsonReading(json), sent: json.value, numerals }
 }
 const bodyPlane = (s: SentBody): BodyPlane | null =>
   decodedBody(stepRequestBody({ step: s }), s.requestHeaders)
@@ -326,6 +331,9 @@ const isBareKeys = (value: string): boolean =>
     )
   })
 
+/** The item of a structured key without its parameters (RFC 8941): `k` for `k;v=1`. */
+const keyItem = (key: string): string => (key.split(';')[0] ?? '').trim()
+
 /**
  * What a request sends, its body read once. `named`: the keys under names that speak of idempotency, which compare whole.
  * `other`: its path, every name and every value but the {@link isBareKeys} ones `named` holds. `rawBody`: a plain text
@@ -345,7 +353,7 @@ function earlierRequestPlanes(
   if (body === null && !isPlainText(sealed, headers)) return null
   const read = { kind: 'read', value: body?.sent } as const,
     named = requestIdempotencyKeys({ headers, target, body: read }),
-    other = [basePath(target), ...target.split('#').slice(1)]
+    other = [basePath(target), ...target.split('#').slice(1), ...(body?.numerals ?? [])]
   const names = leafVisitor(() => undefined, { onEntry: k => (other.push(k), 'descend') })
   for (const plane of [headers, Object.fromEntries(queryValues(target) ?? []), body?.sent]) {
     const leaves = collectJsonLeavesBounded(plane)
@@ -361,6 +369,10 @@ function earlierRequestPlanes(
  * the key under an alias no name tells, so `e` also binds a key its answer names, and the arm's own header key `sent`
  * wherever its request holds it, also inside a longer text (a path segment, a cookie pair, `token k`). The other keys of
  * `own` may be mere flags (`idempotent: true`), so they count by name, or anywhere in a body that tells no names.
+ *
+ * Either side may wrap the key: `sent` counts without its parameters too ({@link keyItem}), an answer may hold it inside
+ * a longer value, and a `sent` that is no bare key (`token k`, `op%2D1`) may itself hold a key `e` names. Stated limit:
+ * two unlike wrappings of one key other than by parameters (`token k`, `key=k`) read as two keys.
  */
 function mayHaveBound(
   e: HydratableEntry,
@@ -373,11 +385,20 @@ function mayHaveBound(
     headers = e.step.responseHeaders
   if (asked === null || answered === null || !headers) return true
   const said = [...idempotencyHeaders(headers), ...answered.map(x => x.value)].map(String),
-    { named, other, rawBody } = asked
+    { named, other, rawBody } = asked,
+    held = [...named, ...said.flatMap(keysIn)],
+    texts = [...other, ...said.filter(v => !isBareKeys(v)), ...(rawBody === null ? [] : [rawBody])]
+  if (sent !== null && !isBareKeys(sent)) {
+    const items = held.map(keyItem).filter(Boolean)
+    if (items.some(k => carriesAtAlnumEdge(sent, k))) return true
+  }
   return (
-    [...named, ...said.flatMap(keysIn)].some(k => own.has(k)) ||
+    held.some(k => own.has(k)) ||
     (rawBody !== null && [...own].some(k => carriesAtAlnumEdge(rawBody, k))) ||
-    (sent !== null && keysIn(sent).some(k => other.some(text => carriesAtAlnumEdge(text, k))))
+    (sent !== null &&
+      keysIn(sent).some(k =>
+        [k, keyItem(k)].some(key => texts.some(text => carriesAtAlnumEdge(text, key))),
+      ))
   )
 }
 
