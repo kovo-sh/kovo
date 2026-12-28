@@ -6,12 +6,15 @@
 // HTTP (slirp maps the guest's 10.0.2.2 to host loopback): the first boot provisions from it, and later boots find their
 // datasource at once instead of probing cloud metadata services until sshd's window is gone. The seed is public data.
 // Every process / file / socket effect goes through the injected `ctx`, so tests fake all of it.
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { probeKvm } from './linux-kvm.mjs'
+import {
+  checkDisk, createDisk, exists, findDisk, newInstance, recordProvisioned, setDiskAside, startTurn, writeWhole,
+} from './linux-vm-disk.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
 
 /**
@@ -19,7 +22,9 @@ import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
  * @typedef {{ env?: Record<string, string | undefined>, timeoutMs?: number }} ExecOptions
  * @typedef {{
  *   readFile(path: string, enc: 'utf8'): Promise<string>,
- *   writeFile(path: string, data: string, opts?: { mode?: number }): Promise<void>,
+ *   writeFile(path: string, data: string, opts?: { mode?: number, flush?: boolean }): Promise<void>,
+ *   rename(from: string, to: string): Promise<void>,
+ *   link(from: string, to: string): Promise<void>,
  *   mkdir(path: string, opts: { recursive: true, mode?: number }): Promise<unknown>,
  *   rm(path: string, opts: { recursive: true, force: true }): Promise<void>,
  *   access(path: string): Promise<void>,
@@ -82,7 +87,6 @@ const READY_ATTEMPTS = Object.freeze({
   attach: Object.freeze({ kvm: 15, tcg: 30 }),
 })
 const QEMU_LAUNCH_TIMEOUT_MS = 60_000
-const QEMU_IMG_TIMEOUT_MS = 60_000
 const SSH_TIMEOUT_MS = 30_000
 const POWERDOWN_POLLS = 60
 const POWERDOWN_POLL_MS = 1_000
@@ -122,8 +126,9 @@ function runFiles(p) {
 
 /**
  * Start (or attach to) the Kovo VM and forward its Docker socket. The first start creates a qcow2 overlay on the
- * base image and provisions the guest; later starts reuse the disk. An already-running VM gets its clock resynced
- * (it may have slept through a host suspend) and its Docker forward re-established.
+ * base image and provisions the guest; later starts reuse the disk, also when the files that say it is provisioned are
+ * gone (`linux-vm-disk.mjs`). An already-running VM gets its clock resynced (it may have slept through a host suspend)
+ * and its Docker forward re-established.
  * @param {VmCtx} ctx
  * @param {VmArtifacts} artifacts
  * @param {StartOptions} opts
@@ -137,42 +142,74 @@ export async function startVm(ctx, artifacts, opts) {
         { title: 'Install the OpenSSH client (package openssh-client), then resume setup', command: RESUME_COMMAND },
       ])
     }
-    const status = await vmStatus(ctx)
-    const provisioned = status.kind !== 'absent' && (await exists(ctx, p.provisioned))
-    if (status.kind === 'running' && provisioned) return await attach(ctx, p, opts)
-    if (status.kind === 'running' || status.kind === 'degraded') {
-      opts.onProgress(
-        status.kind === 'degraded' ? `Restarting the Kovo VM (${status.reason}).` : 'Restarting an unfinished VM.',
-      )
-      const stopped = await stopVm(ctx)
-      if (stopped.kind === 'failed') return failed(stopped.reason, retry())
+    for (const dir of [p.vm, p.run, p.logs]) await ctx.fs.mkdir(dir, { recursive: true, mode: 0o700 })
+    const endTurn = await startTurn(ctx, p, opts.onProgress)
+    try {
+      return await startInTurn(ctx, p, artifacts, opts)
+    } finally {
+      endTurn()
     }
-    return await boot(ctx, p, artifacts, opts, !provisioned)
   } catch (error) {
     return failed(`Kovo VM start failed: ${error?.message ?? error}`, retry())
   }
 }
 
 /** @returns {Promise<StartResult>} */
-async function boot(ctx, p, artifacts, opts, firstBoot) {
-  for (const dir of [p.vm, p.run, p.logs]) await ctx.fs.mkdir(dir, { recursive: true, mode: 0o700 })
-  const publicKey = await ensureKeypair(ctx, p)
-  if (firstBoot) {
-    opts.onProgress('Creating the Kovo VM disk.')
-    const created = await createDisk(ctx, p, artifacts, opts.diskGb)
-    if (created.kind === 'failed') return created
+async function startInTurn(ctx, p, artifacts, opts) {
+  const status = await vmStatus(ctx)
+  const disk = await findDisk(ctx, p)
+  if (status.kind === 'running' && disk.kind === 'recorded') return attach(ctx, p, opts)
+  if (status.kind === 'running' || status.kind === 'degraded') {
+    opts.onProgress(
+      status.kind === 'degraded' ? `Restarting the Kovo VM (${status.reason}).` : 'Restarting an unfinished VM.',
+    )
+    const stopped = await stopVm(ctx)
+    if (stopped.kind === 'failed') return failed(stopped.reason, retry())
   }
+  return boot(ctx, p, artifacts, opts, disk)
+}
+
+/**
+ * The instance to boot: the recorded one, a new disk's, or a new one for a disk without its record.
+ * @param {import('./linux-vm-disk.mjs').VmDisk} disk
+ * @returns {Promise<{ kind: 'ok', instance: import('./linux-vm-disk.mjs').Instance } | { kind: 'failed', reason: string }>}
+ */
+async function instanceFor(ctx, p, artifacts, opts, disk) {
+  switch (disk.kind) {
+    case 'recorded':
+      return { kind: 'ok', instance: disk.instance }
+    case 'none': {
+      opts.onProgress('Creating the Kovo VM disk.')
+      const created = await createDisk(ctx, p, artifacts, opts.diskGb)
+      return created.kind === 'failed' ? created : { kind: 'ok', instance: created.instance }
+    }
+    case 'unrecorded': {
+      opts.onProgress('Checking the Kovo VM disk that is already there.')
+      const checked = await checkDisk(ctx, p, artifacts)
+      return checked.kind === 'failed' ? checked : { kind: 'ok', instance: await newInstance(ctx, p, disk.instance ?? {}) }
+    }
+    default:
+      return assertNever(disk)
+  }
+}
+
+/** @param {import('./linux-vm-disk.mjs').VmDisk} disk @returns {Promise<StartResult>} */
+async function boot(ctx, p, artifacts, opts, disk) {
+  const publicKey = await ensureKeypair(ctx, p)
+  const found = await instanceFor(ctx, p, artifacts, opts, disk)
+  if (found.kind === 'failed') return failed(found.reason, retry())
+  const { instance } = found
+  const firstBoot = disk.kind !== 'recorded'
   const kvm = await probeKvm(ctx)
   /** @type {Accel} */
   const accel = kvm.kind === 'kvm' ? 'kvm' : 'tcg'
   if (kvm.kind === 'no_kvm') {
     opts.onProgress(`${kvm.reason} Falling back to SLOW software emulation (TCG, about 12x slower).`)
   }
-  const instance = JSON.parse(await ctx.fs.readFile(p.instance, 'utf8'))
   const sshPort = await ctx.net.freeLoopbackPort()
   const seed = await ctx.net.serveHttp(cloudInitSeed({ instanceId: instance.instanceId, publicKey }))
   try {
-    opts.onProgress(firstBoot ? 'Booting and provisioning the Kovo VM (first boot).' : 'Booting the Kovo VM.')
+    opts.onProgress(disk.kind === 'none' ? 'Booting and provisioning the Kovo VM (first boot).' : 'Booting the Kovo VM.')
     const { arch, firmware } = artifacts
     const argv = [
       ...artifacts.qemu.argv,
@@ -191,14 +228,22 @@ async function boot(ctx, p, artifacts, opts, firstBoot) {
     const ready = await waitForDocker(ctx, p, sshPort, budget)
     if (ready.kind !== 'ready') {
       const tail = await logTail(ctx, p.serialLog)
-      await stopVm(ctx)
-      return failed(`${notReadyText(ready)}. Serial log ${p.serialLog}:\n${tail}`, retry())
+      const stopped = await stopVm(ctx)
+      const why = `${notReadyText(ready)}. Serial log ${p.serialLog}:\n${tail}`
+      // A disk with an unknown past that never lets Kovo in may hold data, and starting it again will not help. Any other
+      // failure leaves the disk in place: it is new and empty, it is Kovo's (the login worked), or QEMU itself died.
+      const unknown = disk.kind === 'unrecorded' && !instance.firstStart && ready.kind === 'no_login'
+      if (unknown && stopped.kind === 'stopped') return failed((await setDiskAside(ctx, p, why)).reason, retry())
+      return failed(why, retry())
     }
   } finally {
     await seed.close()
   }
   if (firstBoot) {
-    await ctx.fs.writeFile(p.provisioned, `${JSON.stringify({ instanceId: instance.instanceId })}\n`, { mode: 0o600 })
+    // The guest's own writes first: the record must not outlive what it says through a power cut.
+    const synced = await ssh(ctx, p, sshPort, ['sync'])
+    if (synced.code !== 0) return failed(`The Kovo VM could not save its disk: ${commandFailure(synced)}`, retry())
+    await recordProvisioned(ctx, p, instance)
   }
   return finishStart(ctx, p, sshPort)
 }
@@ -519,15 +564,6 @@ function uint32(n) {
   return b
 }
 
-async function exists(ctx, path) {
-  try {
-    await ctx.fs.access(path)
-    return true
-  } catch {
-    return false
-  }
-}
-
 async function readOrNull(ctx, path) {
   try {
     return await ctx.fs.readFile(path, 'utf8')
@@ -584,27 +620,9 @@ async function ensureKeypair(ctx, p) {
   const existing = await readOrNull(ctx, p.sshPub)
   if (existing !== null && (await exists(ctx, p.sshKey))) return existing.trim()
   const keys = generateSshKeypair('kovo-vm')
-  await ctx.fs.writeFile(p.sshKey, keys.privateKey, { mode: 0o600 })
-  await ctx.fs.chmod(p.sshKey, 0o600)
-  await ctx.fs.writeFile(p.sshPub, `${keys.publicKey}\n`, { mode: 0o644 })
+  await writeWhole(ctx, p.sshKey, keys.privateKey, 0o600)
+  await writeWhole(ctx, p.sshPub, `${keys.publicKey}\n`, 0o644)
   return keys.publicKey
-}
-
-/** Fresh instance: a new overlay disk, instance id and host-key pin (a half-provisioned disk is discarded). */
-async function createDisk(ctx, p, artifacts, diskGb) {
-  for (const file of [p.disk, p.knownHosts, p.instance]) await ctx.fs.rm(file, { recursive: true, force: true })
-  const [cmd, ...prefix] = artifacts.qemuImg.argv
-  const created = await ctx.exec(
-    cmd,
-    [...prefix, 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', artifacts.baseImage, p.disk, `${diskGb}G`],
-    { env: artifacts.qemuImg.env, timeoutMs: QEMU_IMG_TIMEOUT_MS },
-  )
-  if (created.code !== 0) {
-    return failed(`qemu-img could not create the VM disk: ${(created.stderr || created.stdout).trim()}`, retry())
-  }
-  const instance = { instanceId: `kovo-${randomUUID()}`, baseImage: artifacts.baseImage, diskGb }
-  await ctx.fs.writeFile(p.instance, `${JSON.stringify(instance)}\n`, { mode: 0o600 })
-  return { kind: 'created' }
 }
 
 /** Options shared by every ssh call: Kovo's key and pinned host key only, never the user's ssh config. */

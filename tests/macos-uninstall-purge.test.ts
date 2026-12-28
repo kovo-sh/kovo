@@ -46,7 +46,8 @@ function fakeCtx(existing: string[]) {
       chmod: async () => {},
       rename: async () => {},
       access: async (path: string) => {
-        if (!present.has(path)) throw new Error(`ENOENT ${path}`)
+        if (present.has(path)) return
+        throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
       },
     },
     homedir: () => HOME,

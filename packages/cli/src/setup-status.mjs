@@ -85,7 +85,8 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       if (!health.ok) {
         const command = STEP_COMMAND_RESUME
         const vm = await deps.vmState(ctx, home)
-        const where = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
+        const stopped = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
+        const where = vm === 'absent' ? ' The Kovo VM is no longer there; setup installs it again.' : stopped
         const why = downBecause('start', 'Kovo is not running (for example after a restart). Run setup to start it again.')
         return emit(
           'ok',

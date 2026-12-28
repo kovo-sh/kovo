@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -122,6 +122,7 @@ test('startVm launches QEMU with the machine and firmware of the artifacts it wa
       homedir,
       env: {},
       exec: (cmd: string, args: string[]) => {
+        if (cmd === 'qemu-img') writeFileSync(args.at(-2)!, 'disk')
         if (cmd !== qemu) return Promise.resolve({ code: 0, stdout: '', stderr: '' })
         launches.push(args)
         return Promise.resolve({ code: 1, stdout: '', stderr: 'stopped by the test' })
