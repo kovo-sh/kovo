@@ -23,8 +23,7 @@ import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/st
 import { mintWireSpellings, tryParseJson } from '../coding-prove/prove-handle-subst.ts'
 import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
-import { digestStandInRuns } from './kis-digest-stand-ins.ts'
-import { sealedSpansOf } from './kis-fingerprint.ts'
+import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 
 const PLACEHOLDER = '[redacted]'
 
@@ -155,22 +154,23 @@ export function redactKeepingCanaries(
   text: string,
   canaries: readonly string[],
   secrets: readonly NamedSecret[] = [],
+  texts: KisTextWork = DIRECT_TEXT_WORK,
 ): string {
   if (!text) return text
   // A shield inside a named secret would hide that secret from its exact match: only a value the named secrets leave
   // whole is shielded (an overlapping one is redacted with the secret: fail closed).
   const exact = redactExactValues(text, secrets)
   const occurrences = (t: string, c: string): number => t.split(c).length
-  const sealed = sealedSpansOf(text).map(([start, end]) => text.slice(start, end))
-  const live = [...new Set([...canaries, ...digestStandInRuns(text), ...sealed])].filter(
+  const scrub = (t: string): string => (secrets.length === 0 ? texts.redact(t) : redact(t, secrets))
+  const live = [...new Set([...canaries, ...texts.keptRuns(text)])].filter(
     c => isShieldableMint(c) && text.includes(c) && occurrences(exact, c) === occurrences(text, c),
   )
-  if (live.length === 0) return redact(text, secrets)
+  if (live.length === 0) return scrub(text)
   let shielded = text
   live.forEach((c, i) => {
     shielded = shielded.split(c).join(shieldToken(i))
   })
-  const redacted = redact(shielded, secrets)
+  const redacted = scrub(shielded)
   const named = secrets.map(s => s.placeholder).filter(p => p !== '')
   let out = restoreOverwrittenShields(shielded, redacted, live.length, named) ?? redacted
   live.forEach((c, i) => {
@@ -216,12 +216,16 @@ const withoutMaskedFields = (text: string): string => {
   return text.replace(MASKED_FIELD_RE, blank).replace(MASKED_LINE_RE, blank)
 }
 
-function scanWindow(text: string, keep: readonly string[]): BinarySecretScanResult {
-  const redacted = redactKeepingCanaries(text, keep)
+function scanWindow(
+  text: string,
+  keep: readonly string[],
+  texts: KisTextWork,
+): BinarySecretScanResult {
+  const redacted = redactKeepingCanaries(text, keep, [], texts)
   if (redacted === text) return CLEAN
   if (redacted.includes(CLIP_MARK)) return { kind: 'unscannable', reason: 'scan_window_clipped' }
   const unmasked = text.includes('*') ? withoutMaskedFields(text) : text
-  return unmasked !== text && redactKeepingCanaries(unmasked, keep) === unmasked
+  return unmasked !== text && redactKeepingCanaries(unmasked, keep, [], texts) === unmasked
     ? CLEAN
     : { kind: 'secret' }
 }
@@ -231,15 +235,21 @@ function scanWindow(text: string, keep: readonly string[]): BinarySecretScanResu
  * half an overlap earlier was made by the cut (half a canary, half a literal) or lies whole in the next window, which
  * then reports it.
  */
-function scanView(view: Uint8Array, keep: readonly string[]): BinarySecretScanResult {
+function scanView(
+  view: Uint8Array,
+  keep: readonly string[],
+  texts: KisTextWork,
+): BinarySecretScanResult {
   const text = Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('latin1')
   const overlap = KIS_SECRET_SCAN_OVERLAP_BYTES
   for (let at = 0; ; at += KIS_SECRET_SCAN_WINDOW_BYTES - overlap) {
     const end = at + KIS_SECRET_SCAN_WINDOW_BYTES
     const isLast = end >= text.length
-    const found = scanWindow(text.slice(at, end), keep)
+    const found = scanWindow(text.slice(at, end), keep, texts)
     const settled =
-      found.kind === 'clean' || isLast ? found : scanWindow(text.slice(at, end - overlap / 2), keep)
+      found.kind === 'clean' || isLast
+        ? found
+        : scanWindow(text.slice(at, end - overlap / 2), keep, texts)
     if (settled.kind !== 'clean' || isLast) return settled
   }
 }
@@ -248,13 +258,17 @@ function scanView(view: Uint8Array, keep: readonly string[]): BinarySecretScanRe
  * Whether `bytes` may persist verbatim: `clean` when neither the raw bytes nor any (nested) archive member carries a
  * secret and every archive they open as was read whole. Anything else is withheld, never rewritten.
  */
-export function scanKisBytes(bytes: Uint8Array, keep: readonly string[]): BinarySecretScanResult {
-  const raw = scanView(bytes, keep)
+export function scanKisBytes(
+  bytes: Uint8Array,
+  keep: readonly string[],
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+): BinarySecretScanResult {
+  const raw = scanView(bytes, keep, texts)
   if (raw.kind !== 'clean') return raw
   const members = archiveMemberBytes(bytes, KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES)
   if (members.kind === 'unscannable') return { kind: 'unscannable', reason: 'archive_unreadable' }
   for (const view of members.views) {
-    const member = scanView(view, keep)
+    const member = scanView(view, keep, texts)
     if (member.kind !== 'clean') return member
   }
   return CLEAN
@@ -268,17 +282,18 @@ export function sanitizeKisBinaryCustody(
   base64: string,
   truncated: unknown,
   keep: readonly string[],
+  scan: (bytes: Uint8Array) => BinarySecretScanResult = bytes => scanKisBytes(bytes, keep),
 ): KisBinaryCustody {
   if (typeof truncated !== 'boolean') return WITHHELD
-  const scan = scanKisBytes(Buffer.from(base64, 'base64'), keep)
-  switch (scan.kind) {
+  const found = scan(Buffer.from(base64, 'base64'))
+  switch (found.kind) {
     case 'clean':
       return { responseBodyBase64: base64, responseBodyTruncated: truncated }
     case 'secret':
     case 'unscannable':
       return WITHHELD
     default:
-      return assertNever(scan, 'BinarySecretScanResult')
+      return assertNever(found, 'BinarySecretScanResult')
   }
 }
 
@@ -311,7 +326,8 @@ export function sealBodyTextFields(
   seal: BodyTextSeal,
 ): string {
   if (isJsonText(text)) {
-    const decoded = (raw: string): string => JSON.parse(`"${raw}"`) as string
+    const decoded = (raw: string): string =>
+      raw.includes('\\') ? (JSON.parse(`"${raw}"`) as string) : raw
     const leaf = (raw: string): string => {
       const value = decoded(raw)
       const sealed = seal.leaf(value)
