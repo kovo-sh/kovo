@@ -145,3 +145,55 @@ test('CT-3: a raw owner write request with no single reading collects nothing', 
   assert.deepEqual(collected(UNREADABLE.duplicate_key!.body!), [])
   assert.deepEqual(collected(UNREADABLE.cut!.body!), [])
 })
+
+/** The encodings a peer's own write or page may carry the record in: `[shared record, other values]`. */
+const FORM_TYPE = { 'content-type': 'application/x-www-form-urlencoded' }
+const HTML_TYPE = { 'content-type': 'text/html' }
+const PART_TYPE = { 'content-type': 'multipart/form-data; boundary=b1' }
+type Values = typeof RECORD
+const field = (name: string, value: string): string =>
+  `--b1\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
+const sent = (requestHeaders: Record<string, string>, requestJson: string): Partial<Exchange> => ({
+  method: 'POST',
+  status: 201,
+  body: '{"ok":true}',
+  requestHeaders,
+  requestJson,
+})
+const ENCODED: Record<string, (v: Values) => Partial<Exchange>> = {
+  form: v => sent(FORM_TYPE, new URLSearchParams(v).toString()),
+  query: v => ({
+    pathAndQuery: `/api/templates?${new URLSearchParams(v)}`,
+    body: '{"ok":true}',
+  }),
+  multipart: v => sent(PART_TYPE, `${field('title', v.title)}${field('note', v.note)}--b1--\r\n`),
+  xml: v =>
+    sent(
+      { 'content-type': 'application/xml' },
+      `<n><t>${v.title.replaceAll(' ', '&#32;')}</t><t>${v.note}</t></n>`,
+    ),
+  html_page: v => ({
+    body: `<p>${v.title.replaceAll(' ', '&#32;')}</p><input value="${v.note}">`,
+    responseHeaders: HTML_TYPE,
+  }),
+}
+const OTHER_VALUES: Values = { title: 'Other plan', note: 'Heron budget 1200' }
+const encodedOwnerRead = (over: Partial<Exchange>): Exchange =>
+  ownerRead({ pathAndQuery: '/api/templates', ...over })
+
+for (const [shape, encode] of Object.entries(ENCODED)) {
+  test(`CT-5: a peer that carried the record as ${shape} rejects, other values confirm`, () => {
+    assert.equal(confirmed([write, peerRead(encode(RECORD))]), false)
+    assert.equal(confirmed([write, peerRead(encode(OTHER_VALUES))]), true)
+  })
+
+  test(`CT-5: a record already on the wire as ${shape} before the write is not fresh`, () => {
+    assert.equal(confirmed([encodedOwnerRead(encode(RECORD)), write]), false)
+    assert.equal(confirmed([encodedOwnerRead(encode(OTHER_VALUES)), write]), true)
+  })
+}
+
+test('CT-3: an owner write whose request was cut binds nothing', () => {
+  const cut = { ...JSON_TYPE, 'x-kovo-truncated': '1' }
+  assert.equal(confirmed([{ ...write, requestHeaders: cut }]), false)
+})
