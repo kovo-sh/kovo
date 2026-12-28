@@ -595,8 +595,9 @@ function authorizedCreditTotal(
       asked = echoedAmt ?? requestCredit(req),
       named = asked === undefined && namesAnAmount(e.step, req),
       // c60-81b2cc5c18: a deep echo (`edges[0].node.fee.amount`) never lowers or explains away what the request names
-      raises = bound === 'at_least_authorized' && echo.deep && !named,
-      deepAmt = raises ? Math.max(echo.amt ?? NaN, asked ?? 0) : asked,
+      ceiling = echo.deep && !named ? Math.max(echo.amt ?? NaN, asked ?? 0) : asked,
+      // R3-05 review: an unreadable (NaN) deep echo is unread under either bound, so it never licenses as `proven`
+      deepAmt = bound === 'at_least_authorized' || Number.isNaN(ceiling) ? ceiling : asked,
       amt = isInternalTransferRequest(req) ? NaN : deepAmt
     if (amt === undefined && named) unread.push(e)
     if (amt === undefined || amt <= 0) continue
