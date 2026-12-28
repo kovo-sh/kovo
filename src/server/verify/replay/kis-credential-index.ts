@@ -1,8 +1,8 @@
 /**
- * Which of a capsule's credentials one text can spell, in one pass over the text instead of one search per credential (a
- * run-long capsule holds thousands of both). Every credential is filed under its leading characters; a text position
- * whose leading characters file nothing starts no credential. The answer only ever over-reports, never misses a spelled
- * one, so the exact search over it finds exactly what a search over the whole list does. Pure, zero I/O.
+ * Which of a capsule's credentials one text spells. A short list is searched one credential at a time; a long one (a
+ * run-long capsule holds thousands of both) in one pass over the text: every credential is filed under its leading
+ * characters, and only a text position whose leading characters file one is compared. Both give the same exact answer.
+ * Pure, zero I/O.
  */
 
 /** Leading characters a credential is filed under, when every credential is that long. */
@@ -10,15 +10,18 @@ const LEAD_CHARS = 8
 /** Slots of the rolling-hash table (a power of two, so a hash masks onto it). */
 const SLOTS = 1 << 16
 const HASH_BASE = 31
+/** Up to this many credentials, one native search each beats the pass over the text (measured on 5 KB and 100 KB texts,
+ * percent-encoded and plain: the two cross between 40 and 64). It picks the faster search and never changes the answer. */
+const NATIVE_SEARCH_CREDENTIALS = 40
 
-/** The credentials `text` may spell, in list order: a superset of the ones it does. */
+/** The credentials `text` spells, in list order. */
 export type SpelledCandidates = (text: string) => readonly string[]
 
 export function spelledCandidatesOf(credentials: readonly string[]): SpelledCandidates {
-  const lead = Math.min(LEAD_CHARS, ...credentials.map(c => c.length))
-  if (credentials.length === 0) return () => []
+  const lead = credentials.reduce((least, c) => Math.min(least, c.length), LEAD_CHARS)
   // An empty credential starts everywhere: nothing to file it under.
-  if (lead === 0) return () => credentials
+  if (credentials.length <= NATIVE_SEARCH_CREDENTIALS || lead === 0)
+    return text => credentials.filter(c => text.includes(c))
   const filed = new Uint8Array(SLOTS)
   const byLead = new Map<string, number[]>()
   // The weight of the character that leaves the window, in the hash's own 32-bit arithmetic.
@@ -43,7 +46,8 @@ export function spelledCandidatesOf(credentials: readonly string[]): SpelledCand
       hash = roll(hash, text.charCodeAt(end))
       if (end < lead - 1 || filed[slotOf(hash)] === 0) continue
       const start = end - lead + 1
-      for (const at of byLead.get(text.slice(start, end + 1)) ?? []) hits.add(at)
+      for (const at of byLead.get(text.slice(start, end + 1)) ?? [])
+        if (text.startsWith(credentials[at]!, start)) hits.add(at)
     }
     return [...hits].sort((a, b) => a - b).map(at => credentials[at]!)
   }
