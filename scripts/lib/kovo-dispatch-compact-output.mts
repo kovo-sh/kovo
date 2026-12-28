@@ -15,8 +15,9 @@
  *    `finish()` they are emitted whole when they fit, else an `OUTPUT_TRUNCATED` notice + the newest suffix that
  *    fits. The first `DAG_RUN` line and the LAST summary block (`DONE exit=` / `DAG_DONE exit=` plus the per-job
  *    table rows that follow it on stdout) are pinned (never dropped, even past the cap: callers and rooms parse
- *    them); a clipped summary row keeps its last `| LOG` field whole. `[kovo-dispatch] LOG path=<log>` is always
- *    the final line.
+ *    them); a clipped summary row keeps its last `| LOG` field whole. Every already-on-main settlement line is
+ *    pinned too: the CI heal reads it from this stderr (no-commits-outcome.mts `alreadyOnMainLine`).
+ *    `[kovo-dispatch] LOG path=<log>` is always the final line.
  *  - Opt out: `--verbose` (stripped before parsing) or `KOVO_DISPATCH_VERBOSE=1`. A log that cannot be opened
  *    keeps full pass-through and says so (no transcript is ever lost).
  *  - Inline root cause (TURN-KILLER-WAVE2 d): `rootCauseField` gives a failed summary row a 1-line
@@ -41,6 +42,8 @@ const LOG_ONLY = /^\[run-batch\] POOL_REPROBE |^GATE_FILE_(?:CPU_MS|MS|PLAN|VERD
 const TABLE_HEADER = /^(?:STREAM \| MODE|ID \| KIND) \|/
 const KEPT = /^\[[\w.-]+\] \S|^[A-Z][A-Z0-9_]{2,}(?: |$)|^\S+ \| \S/
 const DAG_RUN = /^\[kovo-dispatch\] DAG_RUN /
+/** `formatNoCommitsLine` of a proven settlement (no-commits-outcome.mts). */
+const SETTLED = /^\[kovo-dispatch\] NO_COMMITS_OUTCOME job=\S+ kind=already_on_main exit=0 /
 const FINAL = /^\[kovo-dispatch\] (?:DAG_)?DONE exit=/
 const ROW = /^\S+ \| \S/
 const LAST_FIELD = ' | '
@@ -148,6 +151,7 @@ export function createCompactConsole(o: {
   let omitted = 0
   let dagRun: Line | null = null
   let dagRunShown = false
+  const settled: Line[] = []
   let finalBlock: Line[] = []
   let inSummary = false
   const emit = (l: Line): void => {
@@ -179,13 +183,15 @@ export function createCompactConsole(o: {
       return emit(l)
     }
     holding = true
+    if (SETTLED.test(text)) settled.push(l)
     held.push(l)
     heldBytes += l.bytes
     // Bounded memory: never hold more than one terminal's worth; older lines are counted, not kept.
     while (heldBytes > cap && held.length > 1) {
       const gone = held.shift()!
       heldBytes -= gone.bytes
-      if (gone === dagRun || finalBlock.includes(gone)) rescued.push(gone) // pinned: survives eviction
+      const pinned = gone === dagRun || settled.includes(gone) || finalBlock.includes(gone)
+      if (pinned) rescued.push(gone) // survives eviction
       else omitted++
     }
   }
@@ -215,7 +221,7 @@ export function createCompactConsole(o: {
       for (const s of ['out', 'err'] as const) if (partial[s]) onLine(s, partial[s])
       const foot = { seq: seq++, stream: 'out' as const, text: clipBytes(footer), bytes: 0 }
       foot.bytes = byteLen(foot.text) + 1
-      const pinned = [dagRunShown ? null : dagRun, ...finalBlock].filter(
+      const pinned = [dagRunShown ? null : dagRun, ...settled, ...finalBlock].filter(
         (l): l is Line => l !== null,
       )
       const stale = rescued.filter(l => !pinned.includes(l)) // an older final, superseded
