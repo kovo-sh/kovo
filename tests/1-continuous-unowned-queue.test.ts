@@ -92,7 +92,7 @@ const opsOf = (rows: readonly { method: string; pathTemplate: string }[]): strin
   rows.map(r => `${r.method} ${r.pathTemplate}`)
 
 describe('the open operations', () => {
-  it('names every row past ten in first-seen order, 3xx and unsent source routes included', () => {
+  it('names every row past ten by wire state, 3xx and unsent source routes included', () => {
     const s = surface()
     const reads = Array.from({ length: 200 }, (_, i) => `GET /${word(i)}`)
     for (const op of reads) s.answer(op, 'mia', 200)
@@ -102,12 +102,12 @@ describe('the open operations', () => {
     const rows = s.open()
     assert.deepEqual(opsOf(rows), [
       ...reads,
-      'POST /orders',
       'DELETE /orders/:id',
       'POST /orders/:id?command=approve',
+      'POST /orders',
     ])
     assert.equal(rows.length, 203)
-    assert.deepEqual(rows.at(200), {
+    assert.deepEqual(rows.at(202), {
       method: 'POST',
       pathTemplate: '/orders',
       origin: at,
@@ -116,9 +116,9 @@ describe('the open operations', () => {
       proveAttempts: 0,
       outstandingProofFamilies: ALL,
     })
-    assert.deepEqual(rows.at(201)?.answeringPersonas, {}, 'no request reached it')
+    assert.deepEqual(rows.at(200)?.answeringPersonas, {}, 'no request reached it')
     assert.deepEqual(
-      [rows.at(0), rows.at(201)].map(r => r?.personaCoverage),
+      [rows.at(0), rows.at(200)].map(r => r?.personaCoverage),
       ['single_persona_2xx', 'unserved'],
     )
   })
