@@ -142,7 +142,10 @@ test('FP: a denied control with a signed URL in any response header, or with an 
 })
 
 test('TP twin: unsigned header links, single-quoted text and a header copy of the minted URL still confirm', () => {
-  const { control, probe } = pair({ error: "it's 'unauthorized'", see: "'https://docs.example.test/a'" })
+  const { control, probe } = pair({
+    error: "it's 'unauthorized'",
+    see: "'https://docs.example.test/a'",
+  })
   const link = '<https://acct.blob.core.windows.net/public/a.css>; rel=preload'
   const verdict = assessSignedUrlMintDifferential({
     control: { ...control, responseHeaders: { ...control.responseHeaders, link } },
