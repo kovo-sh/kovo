@@ -35,15 +35,20 @@ export interface PeakLoadRetryInput {
   readonly maxTransportRetries?: number
 }
 
-/** The provider's own error `code` / `type` of a failure, for run events; empty when no error frame reported it. */
+/** The error codes of a failure, for run events: the provider's own `code` / `type`, and the socket's under `cause`. */
 export function providerErrorFields(
   failure: ProviderFailureError | null | undefined,
   secrets: readonly NamedSecret[],
-): { readonly providerErrorCode?: string; readonly providerErrorType?: string } {
-  const { providerErrorCode: code, providerErrorType: type } = failure ?? {}
+): {
+  readonly providerErrorCode?: string
+  readonly providerErrorType?: string
+  readonly errorCauseCode?: string
+} {
+  const { providerErrorCode: code, providerErrorType: type, errorCauseCode } = failure ?? {}
   return {
     ...(code === undefined ? {} : { providerErrorCode: redact(code, secrets) }),
     ...(type === undefined ? {} : { providerErrorType: redact(type, secrets) }),
+    ...(errorCauseCode === undefined ? {} : { errorCauseCode: redact(errorCauseCode, secrets) }),
   }
 }
 

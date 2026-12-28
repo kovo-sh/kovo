@@ -37,6 +37,7 @@ function attempt(
     live: false,
     preempted: false,
     permitAtMs: TRIP_AT_MS - 3_833,
+    maxEventLoopDelayMs: null,
     ...overrides,
   }
 }

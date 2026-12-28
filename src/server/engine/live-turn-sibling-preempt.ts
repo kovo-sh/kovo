@@ -24,6 +24,8 @@ export interface InFlightAttempt {
   preempted: boolean
   /** When the process-wide AIMD permit was granted (`null` = still queued locally, never reached the provider). */
   permitAtMs: number | null
+  /** Longest event-loop delay of this process while the attempt ran (`null` = never sampled); set when it settles. */
+  maxEventLoopDelayMs: number | null
 }
 
 /** Live-trace counter: a failover hop forced by a sibling's coordinated preemption (not an independent fault). */

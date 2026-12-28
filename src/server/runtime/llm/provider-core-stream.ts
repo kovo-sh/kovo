@@ -42,6 +42,7 @@ import {
   llmConcurrencyGovernorFor,
   type LlmConcurrencyGovernor,
 } from './llm-concurrency-governor.ts'
+import { startEventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import { makeFetch } from './provider-fetch-transport.ts'
 import { redactProviderText } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks } from './provider-transport-hooks.ts'
@@ -170,13 +171,19 @@ export async function openProfileStream(
 ): Promise<OpenProfileStream> {
   options.beforeCall?.()
   const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '', options.runtime)
-  const release = await governor.acquire(options.signal)
+  const releasePermit = await governor.acquire(options.signal)
+  const loopDelay = startEventLoopDelayMonitor()
+  const release = (): void => {
+    loopDelay.stop()
+    releasePermit()
+  }
   try {
     options.onPermitGranted?.()
     const attempt: ProviderAttemptState = {
       streamAccepted: false,
       outputStarted: false,
       telemetryRecorded: false,
+      loopDelay,
     }
     const stream = startProtocolStream(settings, scenario, options, testSeams, call, attempt)
     return { stream, attempt, governor, release }
