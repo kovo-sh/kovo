@@ -65,7 +65,10 @@ describe('a canary listener bind', () => {
     const info = await broker.startListener({ host: '127.0.0.1', port })
     assert.equal(info.port, port)
     assert.ok(warnings.length >= 1 && warnings.length < BINDS)
-    assert.match(warnings[0]!, /^\[canary\] canary http listener: bind 1 refused \(code=EADDRINUSE /)
+    assert.match(
+      warnings[0]!,
+      /^\[canary\] canary http listener: bind 1 refused \(code=EADDRINUSE /,
+    )
     assert.match(warnings[0]!, /tcp_states=\S+\); binding again$/)
     const canary = broker.mintCanary('run-bind-retry', 'callback')
     const response = await fetch(canary.httpUrl)
@@ -80,16 +83,27 @@ describe('a canary listener bind', () => {
     const { servers, ports } = watchBinds(t)
     const handles = tcpServerHandles()
     const broker = brokerFor(t)
-    await assert.rejects(broker.startListener({ host: '127.0.0.1', port: held }), (error: Error) => {
-      assert.match(error.message, new RegExp(`bind ${BINDS} refused \\(code=EADDRINUSE .*port=${held} `))
-      assert.match(error.message, /tcp_states=/)
-      assert.equal(loopbackBindFaultOf(error)?.port, held)
-      return true
-    })
+    await assert.rejects(
+      broker.startListener({ host: '127.0.0.1', port: held }),
+      (error: Error) => {
+        assert.match(
+          error.message,
+          new RegExp(`bind ${BINDS} refused \\(code=EADDRINUSE .*port=${held} `),
+        )
+        assert.match(error.message, /tcp_states=/)
+        assert.equal(loopbackBindFaultOf(error)?.port, held)
+        return true
+      },
+    )
     assert.deepEqual(ports, Array(BINDS).fill(held), 'no other port is ever tried')
     assert.equal(new Set(servers).size, BINDS, 'each attempt has its own server')
-    assert.equal(servers.some(server => server.listening), false)
-    await nextTurn() // the last refused handle's own close callback
+    assert.equal(
+      servers.some(server => server.listening),
+      false,
+    )
+    // The event loop drops a closed handle a few turns after its refusal.
+    const signal = AbortSignal.timeout(5_000)
+    while (tcpServerHandles() !== handles && !signal.aborted) await nextTurn()
     assert.equal(tcpServerHandles(), handles)
     assert.equal(warnings.length, BINDS - 1)
     assert.equal(broker.listenerInfo().running, false)
@@ -101,7 +115,10 @@ describe('a canary listener bind', () => {
     const info = await brokerFor(t).startListener({ host: '127.0.0.1', port: 0 })
     assert.ok(info.port !== null && info.port > 0)
     assert.equal(servers.length, LISTENERS.length)
-    assert.equal(servers.every(server => server.listening), true)
+    assert.equal(
+      servers.every(server => server.listening),
+      true,
+    )
     assert.deepEqual(warnings, [])
   })
 

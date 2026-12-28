@@ -494,8 +494,10 @@ export abstract class CanaryBrokerListenerBase {
     port: number
     baseUrl: string
   }> {
-    const create = (): CallbackServer =>
-      tls ? createHttpsServer(tls, handler) : createServer(handler)
+    const create = (): CallbackServer => {
+      const server = tls ? createHttpsServer(tls, handler) : createServer(handler)
+      return server
+    }
     const server = await listenCanaryServer(kind, create, port, host)
     this.listenerErrors.attach(server, kind)
     server.unref()
