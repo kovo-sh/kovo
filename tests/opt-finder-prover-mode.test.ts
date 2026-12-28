@@ -11,7 +11,6 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
@@ -110,7 +109,6 @@ async function runEngine(script: Script) {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

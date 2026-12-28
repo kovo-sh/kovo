@@ -23,7 +23,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
   ExploreScriptInput,
@@ -110,7 +109,6 @@ const EXPLORED: ExploreScriptOutcome = {
   consoleLines: [],
   notes: [],
   browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
 }
 

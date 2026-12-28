@@ -12,7 +12,6 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { SPAWN_WORKER_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-focus.ts'
 import { attemptSlotLabel, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -175,7 +174,6 @@ describe('one ok2xxOps writer', () => {
             ex('bob', 'GET', 'http://[', 200),
           ],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
         }),
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

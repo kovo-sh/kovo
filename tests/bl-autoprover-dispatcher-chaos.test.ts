@@ -27,7 +27,6 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 
@@ -335,7 +334,7 @@ describe('gate 6: a wire anomaly posts no lead and starts no worker', () => {
   /** One explore round in which both personas write to each of 10 routes: 10 `multi_persona_write` facts. */
   const runExploreScript: KovoScanRuntime['kernel']['runExploreScript'] = async () => ({
     ...{ ok: true, exitCode: 0, consoleLines: [], notes: [] },
-    ...{ browserExchanges: 0, autoSettle: NO_AUTO_SETTLE },
+    browserExchanges: 0,
     exchanges: tapExchanges(
       { recordHop: hopTap.record },
       TARGET,

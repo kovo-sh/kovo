@@ -107,7 +107,7 @@ import {
 import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { createProveLogsApi } from './prove-logs.ts'
-import { bindDiffPageResponse, type DiffCallRecord, type KovoDiffDeps } from './prove-diff.ts'
+import { bindDiffPageResponse, type KovoDiffDeps } from './prove-diff.ts'
 import { createKovoPhaseBlocks, divertRaceProbe } from './prove-fork-blocks.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
@@ -217,6 +217,18 @@ function openSessionEndingShield(core: ProveHostCore, state: RoundState): void {
 }
 
 /**
+ * `kovo.probe` of an explore round: refused before its thunk runs, so the probe is never sent. The shape router
+ * (`kovo-run-unified-route.ts`) reads only a literal `kovo.probe(...)` call, so an aliased probe
+ * (`const { probe } = kovo`) lands here, in a round that never settles.
+ */
+const refuseExploreProbe = async (): Promise<never> => {
+  throw new ProveSandboxApiMisuseError(
+    'kovo.probe: this is an explore round, which never settles a proof (the probe was not sent)',
+    'call it literally as `await kovo.probe(() => user.fetch(url))` (never through an alias), or pass `--prove`',
+  )
+}
+
+/**
  * One round's isolated sandbox (fresh state, `kovo.*` API, buffered `console`, VM realm, rejection scope, call
  * gate). Shared by proof rounds and explore rounds so both run under exactly the same capabilities and bounds;
  * explore `io` binds `kovo.state` (with a scratch dir), proof rounds a round-local view of the frozen explore snapshot.
@@ -242,15 +254,12 @@ export function openRoundSandbox(
   readonly scope: VmRejectionScope
   /** The round's `afterEach` cleanup failures (filled during the cleanup phase, after the verdict settled). */
   readonly cleanupWarnings: readonly ProofCleanupWarning[]
-  /** Every completed differential of the round, in call order (explore auto-settlement reads them). */
-  readonly diffCalls: readonly DiffCallRecord[]
   /** The round's browser custody: where its live pages are recorded for a declared chain. */
   readonly browserCustody: ProveBrowserCustody
 } {
   const roundAbort = new AbortController()
   const openedAtMs = crossSiteHostNow() // `kovo.targetLogs({ since: 'round' })` (same host clock as exchange spans)
   const cleanupWarnings: ProofCleanupWarning[] = []
-  const diffCalls: DiffCallRecord[] = []
   const plan = roundSessionPlan(core.roundNamespace, round, sessionSeq, input)
   const personaSessions = roundPersonaSessions(plan, {
     exchanges: () => state.exchanges,
@@ -556,7 +565,7 @@ export function openRoundSandbox(
       bindArms([...Object.entries(single), ...controls.map((id): SlotArm => ['control', id])]),
     view,
     isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
-    record: c => diffCalls.push(c),
+    record: () => {}, // settlement reads the phase ledger (`state.phases`), never this per-call tap
     afterControl: (control, slot) =>
       protocolStateDiffAfterControl(sendCore, state, input, control, slot),
     observesBeforeProbe: () => observesBeforeProbe(state),
@@ -621,7 +630,7 @@ export function openRoundSandbox(
     user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
     setup: blocks.setup,
     control: blocks.control,
-    probe: blocks.probe,
+    probe: state.explore ? refuseExploreProbe : blocks.probe,
     crossSite: kovoCrossSiteApi({
       ...choreography,
       port: roundCrossSitePortOf(core, state),
@@ -698,5 +707,5 @@ export function openRoundSandbox(
     assertNoSyncCapture('another async kovo.* capability')
     return roundGate(op)
   }
-  return { state, roundAbort, vmContext, scope, cleanupWarnings, diffCalls, browserCustody }
+  return { state, roundAbort, vmContext, scope, cleanupWarnings, browserCustody }
 }

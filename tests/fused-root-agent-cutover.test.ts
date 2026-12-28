@@ -18,7 +18,6 @@
  *   - C87 M2 (supersedes C49 Move 6B and `SAAS-EARLY-STOP-REFLECTION (a)`): the one-shot reflection is deleted; with
  *     no sub-worker in flight the first valid `finish_scan` is accepted whatever confirmed / tier-0 / budget share.
  */
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -143,7 +142,6 @@ function runtime(llm: SwarmLlmPort) {
             },
           ],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
         }
       },
     },

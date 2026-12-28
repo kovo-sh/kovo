@@ -35,7 +35,6 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
@@ -157,7 +156,6 @@ async function runCommands(
           consoleLines: ['explored'],
           notes: [],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
           exchanges: [],
         }
       },

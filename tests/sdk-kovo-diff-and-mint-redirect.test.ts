@@ -30,11 +30,13 @@ import { newRoundPhaseLedger } from '../src/server/verify/coding-prove/prove-pha
 import { NO_READBACKS } from '../src/server/verify/coding-prove/prove-phase-runner.ts'
 import type { ProveSlotMap } from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { KovoPage } from '../src/server/verify/coding-prove/prove-playwright-page.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { proofRoundScriptRunner } from './helpers/proof-round-script.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 /** A host-side differential round: every request is recorded on the enclosing exchange scopes, like the round framer. */
@@ -380,7 +382,7 @@ async function loopbackHost(t: TestContext) {
     },
     { host: '127.0.0.1' },
   )
-  const host = createCodingProveHost({
+  const options: CodingProveHostOptions = {
     ...proveHostTestPorts(),
     runId: `diff-${randomUUID()}`,
     targetOrigin: listener.origin,
@@ -403,8 +405,8 @@ async function loopbackHost(t: TestContext) {
         body: await res.text(),
       }
     },
-  })
-  return { host, seen }
+  }
+  return { host: createCodingProveHost(options), proofRound: proofRoundScriptRunner(options), seen }
 }
 
 describe('sandbox round: phase blocks beside straight-line canary scripts', () => {
@@ -423,10 +425,8 @@ describe('sandbox round: phase blocks beside straight-line canary scripts', () =
   })
 
   it('runs setup, control and probe in the realm, refuses user.fetch { role } and runs a setup afterEach after the script', async t => {
-    const { host, seen } = await loopbackHost(t)
-    const out = await host.runExploreScript({
-      timeoutMs: 4_000,
-      script: `
+    const { proofRound, seen } = await loopbackHost(t)
+    const out = await proofRound(`
         const { owner, outsider } = kovo.users
         afterEach(() => 42)
         let refused = ''
@@ -440,8 +440,7 @@ describe('sandbox round: phase blocks beside straight-line canary scripts', () =
         // The probe is its one request (pre-probe host controls arm on it); preparation belongs in setup.
         const { probe } = await kovo.probe(id => outsider.fetch('/notes/' + id, { method: 'PATCH', json: {} }))
         return [/no role option/.test(refused), control.status, (await probe.json()).path,
-          new URL(kovo.mint('redirectCanary')).host.endsWith('.invalid')].join('|')`,
-    })
+          new URL(kovo.mint('redirectCanary')).host.endsWith('.invalid')].join('|')`)
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.equal(out.returnValue, 'true|200|/notes/n1|true')
     assert.deepEqual(seen, [
@@ -454,7 +453,7 @@ describe('sandbox round: phase blocks beside straight-line canary scripts', () =
   })
 
   it('refuses an unknown option and a probe that is no function before any request', async t => {
-    const { host, seen } = await loopbackHost(t)
+    const { proofRound, seen } = await loopbackHost(t)
     for (const [args, says] of [
       [
         `() => kovo.users.owner.fetch('/x'), JSON.parse('{"role":"x"}')`,
@@ -462,10 +461,7 @@ describe('sandbox round: phase blocks beside straight-line canary scripts', () =
       ],
       [`JSON.parse('"x"')`, /kovo\.probe: expected a function/],
     ] as const) {
-      const out = await host.runExploreScript({
-        timeoutMs: 4_000,
-        script: `await kovo.probe(${args})`,
-      })
+      const out = await proofRound(`await kovo.probe(${args})`)
       assert.equal(out.ok, false, args)
       assert.match(JSON.stringify(out.error), says)
     }
@@ -473,11 +469,9 @@ describe('sandbox round: phase blocks beside straight-line canary scripts', () =
   })
 
   it('a multi-read arm returning its user.fetch() response resolves Tier 1 in the realm', async t => {
-    const { host, seen } = await loopbackHost(t)
+    const { proofRound, seen } = await loopbackHost(t)
     const run = (ret: string) =>
-      host.runExploreScript({
-        timeoutMs: 4_000,
-        script: `
+      proofRound(`
         const { owner, outsider } = kovo.users
         const control = await kovo.control(async () => {
           await owner.fetch('/notes')
@@ -486,8 +480,7 @@ describe('sandbox round: phase blocks beside straight-line canary scripts', () =
           ${ret}
         })
         await kovo.probe(() => outsider.fetch('/notes/n1', { method: 'PATCH', json: {} }))
-        return control.status`,
-      })
+        return control.status`)
     const ambiguous = await run('return undefined')
     assert.equal(ambiguous.ok, false)
     assert.match(JSON.stringify(ambiguous.error), /control sent 3 requests/)

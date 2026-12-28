@@ -26,7 +26,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
   RuntimeSourceLead,
@@ -336,7 +335,6 @@ const exploreOutcome = (): ExploreScriptOutcome => ({
   notes: [],
   exchanges: [],
   browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
 })
 
 describe('A10-10: failed bookkeeping never turns a finished round into a retry', () => {

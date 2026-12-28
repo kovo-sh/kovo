@@ -132,7 +132,6 @@ import {
   parseKovoRunCommand,
   renderKovoRunDiscoveryLine,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import { renderDiffSettle } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import {
   KOVO_SDK_ORACLE_DOCS,
   KOVO_SDK_ORACLE_DOCS_DIR,
@@ -140,7 +139,6 @@ import {
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
-import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { NO_BROWSER_RECEIPT, runDiffArms } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { newRoundPhaseLedger, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
@@ -367,34 +365,7 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
   assert.ok(helpCalls > 0 && proveCalls > 0 && exploreCalls > 0)
 })
 
-test('kovo.diff settle commands parse back to the fitted (oracle, mode, op) and replay round (FCJ-AUTO-PROVE)', () => {
-  const op = 'GET /items/:id'
-  const match = { op, control: 'alice', probe: 'bob' }
-  const promote = { kind: 'promote', oracle: 'cross_tenant_read', mode: 'read', op, match } as const
-  const candidates = describeOracles()
-    .slice(0, 3)
-    .map(r => ({ oracle: r.canonical, mode: r.spec.modes[0]!.mode, op }))
-  const lines = [
-    ...renderDiffSettle('r7', promote),
-    ...renderDiffSettle('r7', { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates }),
-  ]
-  const expected = [promote, ...candidates]
-  const commands = lines.flatMap(l => l.split(/(?=kovo-run --prove )/).slice(1))
-  assert.equal(commands.length, expected.length, lines.join('\n'))
-  commands.forEach((cmd, i) => {
-    const argv = kovoRunArgvOf(cmd.replace(/^kovo-run /, ''))
-    assert.ok(argv, cmd)
-    const args = kovoRunCommandOf('prove', argv)
-    const want = expected[i]!
-    assert.deepEqual([args.oracle, args.mode, args.op, args.from], [want.oracle, want.mode, op, 'r7'])
-  })
-  // No fitting registry mode: fail closed with no proof command at all (never a runnable guess or a placeholder).
-  const fill = renderDiffSettle('r7', { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates: [] })
-  assert.equal(fill.length, 1, fill.join('\n'))
-  assert.ok(!/kovo-run --prove|<oracle>|<mode>/.test(fill.join('\n')), fill.join('\n'))
-})
-
-test('kovo.probe optional control: kovo.d.ts, runtime and auto-settle agree (NC-A1 nc-diff-preprobe)', async () => {
+test('kovo.probe optional control: kovo.d.ts and runtime agree (NC-A1 nc-diff-preprobe)', async () => {
   const dts = renderKovoSdkDts()
   // SDK: `kovo.control` is a block of its own, so `kovo.probe` takes none and its result types `control` nullable.
   const probeResult = /interface KovoProveResult \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
@@ -429,14 +400,6 @@ test('kovo.probe optional control: kovo.d.ts, runtime and auto-settle agree (NC-
   assert.deepEqual(out, { setup: undefined, control: null, probe: 'p1' })
   assert.deepEqual(bound, [{ single: { probe: 'p1' }, controls: [] }])
   assert.equal(calls[0]?.control, null)
-  // Auto-settle reads a control-less call as no cross-principal match: never a promote (fail closed).
-  const settle = autoSettleOfExploreRound(
-    { personaMap: new Map() },
-    { exchanges: [{ ...probeEx, status: 200, actorPersona: 'bob' } as unknown as RecordedProveExchange], mints: new Map() },
-    { ok: true, cleanupWarnings: 0 },
-    calls,
-  )
-  assert.equal(settle.kind, 'none')
 })
 
 /** The argv the host's own parser hands `kovo-run` for `args`. */

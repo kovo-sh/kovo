@@ -19,7 +19,6 @@ import type {
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   createStallCreditedRunTimeHorizon,
   hardStopCappedDeadlineMs,
@@ -286,7 +285,6 @@ function settlementPool(deadlineMs: () => number | null) {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

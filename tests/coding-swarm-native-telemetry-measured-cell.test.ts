@@ -31,7 +31,6 @@ import {
   type SwarmLlmRequest,
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
@@ -158,7 +157,6 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
                 : [],
           })),
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
         }),
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

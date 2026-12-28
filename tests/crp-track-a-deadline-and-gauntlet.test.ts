@@ -19,7 +19,6 @@ import {
   runDeadlineReserveMs,
   runSettleGraceMs,
 } from '../src/server/core/budgets/run-safety-budgets-deadline.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   KovoEngineConfig,
   ProofScriptOutcome,
@@ -141,7 +140,6 @@ function proofRuntime() {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

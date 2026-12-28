@@ -11,7 +11,6 @@ import {
   runDeadlineReserveMs,
   runSettleGraceMs,
 } from '../src/server/core/budgets/run-safety-budgets-deadline.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ForkBootMeter } from '../src/server/engine/coding-swarm/fork-boot-meter.ts'
 import { RunStopGate } from '../src/server/engine/coding-swarm/run-stop-gate.ts'
@@ -226,7 +225,7 @@ function gated(bootMs: number) {
         const round = Promise.withResolvers<void>()
         rounds.push(round)
         await round.promise
-        return { ok: true, autoSettle: NO_AUTO_SETTLE }
+        return { ok: true }
       },
     },
   } as unknown as KovoScanRuntime

@@ -39,7 +39,6 @@ import {
   RunSurfaceAdapter,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { answered2xxOps } from './helpers/route-coverage.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 
@@ -198,7 +197,6 @@ describe('(b) foldExploreRound host notes', () => {
     notes: [{ label: 'script' }],
     exchanges,
     browserExchanges: 0,
-    autoSettle: NO_AUTO_SETTLE,
   })
   const personas = [
     { id: 'admin', authenticated: true, tenant: 't1', role: 'owner' },

@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   inertScanRuntimePorts,
@@ -293,7 +292,6 @@ test(
             foreignCanaryHits: [],
           })),
           browserExchanges: 3,
-          autoSettle: NO_AUTO_SETTLE,
         }),
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

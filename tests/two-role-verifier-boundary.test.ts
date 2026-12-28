@@ -41,6 +41,7 @@ import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { createSeamScanSharedHost, type SeamScanSharedHost } from './helpers/seam-scan-runtime.ts'
 import {
+  foreignReadRecon,
   foreignReadScript,
   lineOf,
   onFork,
@@ -504,7 +505,7 @@ describe('(e) a defect only the wire shows is still proved', () => {
       const lead = ['lead', 'src/exports', '--route', route, '--oracle', 'cross_tenant_read']
       assert.equal(board.kovoBoard('w-explorer', ...lead, 'Is it guarded?').exitCode, 0)
       if (view === 'whitebox') {
-        const round = await run.explore(foreignReadScript('/api/exports'))
+        const round = await run.explore(foreignReadRecon('/api/exports'))
         assert.equal(round.ok, true, JSON.stringify(round))
         board.fold('w-explorer', 'r1', round.exchanges)
       }

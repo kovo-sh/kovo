@@ -686,7 +686,6 @@ test('a fork teardown fault is surfaced as dispose_retained and isolated: round 
                   notes: [],
                   exchanges: [],
                   browserExchanges: 0,
-                  autoSettle: { kind: 'none' },
                 }
               },
             )
