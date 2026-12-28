@@ -100,6 +100,7 @@ import {
   type LeadWitness,
   type LeadWitnesses,
   type SealedEffectCase,
+  type SettledChoices,
   type ReviewIntake,
   type SourceReviewFactsOfRun,
 } from './unified-intake.ts'
@@ -202,6 +203,8 @@ export interface Tier2JudgedPass {
    * refused 401/403 an object another persona was served 2xx on the same route template. `[]` when none.
    */
   readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
+  /** The leads the plan already settled (empty: none): read while the briefs are built, never after. */
+  readonly settledChoices: SettledChoices
   /** What the run left besides its leads, and the acquittals of its earlier closes. */
   readonly source: SourceReviewFactsOfRun
   /** The run's DB / OS sensor facts (`wire_only`: none bound). */
@@ -386,8 +389,11 @@ const PROBE_UNRESOLVED: LeadJudgedOutcome = { kind: 'suspected', reason: 'snapsh
 
 /** Build every brief BEFORE any call (one draw sequence: a seeded replay is exact). */
 function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
-  const { secrets } = pass
-  let witnessesSettled = 0
+  const { secrets, settledChoices } = pass
+  let witnessesSettled = pass.leads.reduce(
+    (n, lead) => n + (settledChoices.get(lead)?.witnessesRead ?? 0),
+    0,
+  )
   const candidates = selectUnifiedReviewCandidates(
     {
       leads: pass.leads,
@@ -401,6 +407,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       authority: pass.authority,
       secrets,
       source: pass.source,
+      settledChoices,
     },
     draw,
   )

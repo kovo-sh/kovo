@@ -121,6 +121,7 @@ test('the review pass briefs the sealed effect alone, with the prompt of its own
     repo: { intakeHeadSha: 'a'.repeat(40) } as PinnedRepo,
     leads: [...snapshots.keys()].map(id => leadOf(id, 'missing_authentication')),
     snapshotOf: lead => snapshots.get(lead.id) ?? null,
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     source: {
       ...NO_SOURCE_FACTS,

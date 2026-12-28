@@ -45,6 +45,7 @@ test('a post is excluded once, whichever origin it names or leaves ambiguous', (
     {
       leads: [],
       witnessesOf: () => assert.fail('no lead is stored'),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

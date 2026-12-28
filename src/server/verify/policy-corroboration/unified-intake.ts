@@ -173,6 +173,8 @@ export interface UnifiedIntakeInput {
   readonly authority: RunAuthority
   readonly secrets: readonly NamedSecret[]
   readonly source: SourceReviewFactsOfRun
+  /** The choices the dedup of this close already settled over the same facts: those leads are not settled again. */
+  readonly settledChoices: SettledChoices
 }
 
 /** What picking a lead's argued witness reads. */
@@ -309,12 +311,32 @@ type WitnessChoice =
       readonly intake: Exclude<ReviewIntake, { readonly kind: 'review' }>
     }
 
-function chooseWitness(input: WitnessChoiceInput, lead: StoredVerificationLead): WitnessChoice {
+/** The choice made for one lead, and how many of its witnesses were read back for it. */
+export interface SettledChoice {
+  readonly choice: WitnessChoice
+  readonly witnessesRead: number
+}
+
+/** By the lead object itself. A choice holds the capsules of its witness: drop the map once the briefs are built. */
+export type SettledChoices = ReadonlyMap<StoredVerificationLead, SettledChoice>
+
+function settleChoice(input: WitnessChoiceInput, lead: StoredVerificationLead): SettledChoice {
+  const read = input.witnessesOf(lead)
+  return {
+    choice: chooseWitness(input, lead, read),
+    witnessesRead: read.kind === 'unreadable' ? 0 : read.witnesses.length,
+  }
+}
+
+function chooseWitness(
+  input: WitnessChoiceInput,
+  lead: StoredVerificationLead,
+  read: LeadWitnesses,
+): WitnessChoice {
   const decided = (intake: Exclude<ReviewIntake, { kind: 'review' }>): WitnessChoice => ({
     kind: 'decided',
     intake,
   })
-  const read = input.witnessesOf(lead)
   if (read.kind === 'unreadable') return decided({ kind: 'snapshot_unresolved', lead })
   const [own, ...alternates] = read.witnesses
   const observedDenials = input.observedDenialsOf(lead)
@@ -384,7 +406,7 @@ function decideLead(
   lead: StoredVerificationLead,
   draw: HostDraw,
 ): ReviewIntake {
-  const choice = chooseWitness(input, lead)
+  const { choice } = input.settledChoices.get(lead) ?? settleChoice(input, lead)
   if (choice.kind === 'decided') return choice.intake
   const { witness, settled, observedDenials } = choice
   const { snapshot, caseLead } = witness
@@ -434,7 +456,7 @@ const standsBefore = (a: ArguedLead, b: ArguedLead): boolean =>
  * Only leads the intake would argue are folded (one it settles at `$0`, or an earlier close acquitted, neither folds nor
  * replaces another), and only within one normalized origin and operation: a batched exchange carries several. A lead the
  * operator asked to re-verify stands for its exchange first, then the better witness (`isArguedBefore`), then the earlier
- * lead. The kept leads stay in order.
+ * lead. The kept leads stay in order, each with the choice it was settled on.
  */
 export function oneReviewPerProbeExchange(
   input: WitnessChoiceInput & {
@@ -445,11 +467,16 @@ export function oneReviewPerProbeExchange(
 ): {
   readonly leads: readonly StoredVerificationLead[]
   readonly duplicates: readonly DuplicateReview[]
+  /** The choice of every kept lead, for the intake of the same close (`UnifiedIntakeInput.settledChoices`). */
+  readonly settledChoices: Map<StoredVerificationLead, SettledChoice>
 } {
+  const settledChoices = new Map<StoredVerificationLead, SettledChoice>()
   const reviews = new Map<string, ArguedLead>()
   const keyOf = new Map<StoredVerificationLead, readonly [key: string, probe: string]>()
   for (const lead of leads) {
-    const choice = chooseWitness(input, lead)
+    const settled = settleChoice(input, lead)
+    settledChoices.set(lead, settled)
+    const { choice } = settled
     if (choice.kind === 'decided' || input.isAcquitted(reviewRefOf(lead, choice))) continue
     const { probeExchangeId } = choice.settled.effect
     const key = JSON.stringify([normalizeOrigin(lead.origin), lead.operationKey, probeExchangeId])
@@ -466,7 +493,8 @@ export function oneReviewPerProbeExchange(
       : [{ lead, reviewedAs: review.lead, probeExchangeId }]
   })
   const folded = new Set(duplicates.map(d => d.lead))
-  return { leads: leads.filter(lead => !folded.has(lead)), duplicates }
+  for (const lead of folded) settledChoices.delete(lead)
+  return { leads: leads.filter(lead => !folded.has(lead)), duplicates, settledChoices }
 }
 
 /** Decide every stored lead in order, then every board lead (one host draw sequence: a seeded replay is exact). */

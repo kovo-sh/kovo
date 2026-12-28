@@ -323,6 +323,7 @@ test('every message to a reviewer and the fact checker is byte-identical with re
     const summary = await runTier2JudgedPass({
       ...{ timeline, repo, leads: s.leads(), effects: WIRE_ONLY, attorney: binding.port },
       source: NO_SOURCE_FACTS,
+      settledChoices: new Map(),
       ...{ snapshotOf: () => snapshot, authority: NO_RUN_AUTHORITY, observedDenialsOf: () => [] },
       ...{ record: () => undefined, onAbstain: () => undefined, secrets: [], lanes: 1 },
       onProviderStrain: () => () => undefined,

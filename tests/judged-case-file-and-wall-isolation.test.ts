@@ -184,6 +184,7 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
     repo,
     leads: [lead('done'), lead('hang'), lead('fault')],
     snapshotOf: () => snapshot(),
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     record: l => {
       if (l.id === 'fault') throw new Error('store fault')

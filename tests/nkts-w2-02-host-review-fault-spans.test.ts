@@ -74,6 +74,7 @@ async function passOf(
     ...{ repo, leads: [lead], snapshotOf: () => live, signal, secrets: [], lanes: 1 },
     onProviderStrain: () => () => undefined,
     source: NO_SOURCE_FACTS,
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,

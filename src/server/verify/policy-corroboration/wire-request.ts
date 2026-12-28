@@ -15,6 +15,7 @@ import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { readRequestArgs } from '../../protocol/request-args-reading.ts'
 import { exactObjectArgs } from './exact-object-args.ts'
+import { perFact } from './per-fact-memo.ts'
 import type { WireTarget } from '../leads/run-wire-rows.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
@@ -47,9 +48,10 @@ const protocolInputOf = (f: KisFact): ProtocolRequestInput => ({
   ...(f.requestBody !== undefined ? { body: f.requestBody } : {}),
 })
 
-/** The fact's recorded request as its decoded protocol operation. */
-export const decodedRequestOf = (f: KisFact): DecodedRequest =>
-  decodeProtocolRequest(protocolInputOf(f))
+/** The fact's recorded request as its decoded protocol operation (decoded once per fact). */
+export const decodedRequestOf: (f: KisFact) => DecodedRequest = perFact(f =>
+  decodeProtocolRequest(protocolInputOf(f)),
+)
 
 /** The probe's host-decoded operation (a protocol read, never a verb: a GraphQL query over `POST` is a read). */
 export function reviewedOperationOf(snapshot: KernelInputSnapshotV1): ReviewedOperation {
@@ -58,13 +60,19 @@ export function reviewedOperationOf(snapshot: KernelInputSnapshotV1): ReviewedOp
   return { kind: 'decoded', effect: decodedRequestOf(probe).isReadOperation ? 'read' : 'write' }
 }
 
+/** The canonical keys of one fact, by the operation id each was read under. */
+const operationKeysOf = perFact(() => new Map<string | null, LeadOperationKey>())
+
 /** The fact's canonical operation key (the capsule's own opId stands in when the request decodes none). */
-export const operationKeyOf = (f: KisFact, snapshotOpId: string | null): LeadOperationKey =>
-  canonicalLeadOperationKey(
-    f.method,
-    f.path,
-    protocolOpIdOf(decodedRequestOf(f).opId) || snapshotOpId,
-  )
+export function operationKeyOf(f: KisFact, snapshotOpId: string | null): LeadOperationKey {
+  const keys = operationKeysOf(f)
+  const opId = protocolOpIdOf(decodedRequestOf(f).opId) || snapshotOpId
+  const known = keys.get(opId)
+  if (known !== undefined) return known
+  const key = canonicalLeadOperationKey(f.method, f.path, opId)
+  keys.set(opId, key)
+  return key
+}
 
 /** Same origin, and either canonical operation key covers the other. */
 export const isSameOperation = (a: KisFact, b: KisFact, snapshotOpId: string | null): boolean => {

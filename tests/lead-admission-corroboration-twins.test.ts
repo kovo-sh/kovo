@@ -82,6 +82,7 @@ const reviewOf = (snapshot: KernelInputSnapshotV1) => {
     {
       leads: [storedLeadOf('run', lead)],
       witnessesOf: stored => leadWitnessesOf([leadWitness(stored, snapshot)]),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

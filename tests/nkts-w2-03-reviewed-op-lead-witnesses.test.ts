@@ -47,6 +47,7 @@ const intakeOf = (over: Partial<UnifiedIntakeInput>) =>
     {
       leads: [],
       witnessesOf: () => ({ kind: 'unreadable' }),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
@@ -218,6 +219,7 @@ describe('LeadWitnesses', () => {
         ],
         snapshotOf: (_, w) =>
           w.kind === 'sealed' && w.kisSnapshotId === 'alternate' ? alternate : LIVE,
+        settledChoices: new Map(),
         observedDenialsOf: () => [],
         record: () => undefined,
         attorney: {

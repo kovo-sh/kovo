@@ -381,6 +381,7 @@ async function promotionBrief(): Promise<AttorneyBrief> {
     repo,
     leads: leads.map(l => ({ ...storedLeadOf('run', l), pathTemplate: MEMBER_ROUTE })),
     snapshotOf: () => snapshot,
+    settledChoices: new Map(),
     observedDenialsOf: () => [SELF_REFUSED],
     record: () => undefined,
     onAbstain: () => undefined,

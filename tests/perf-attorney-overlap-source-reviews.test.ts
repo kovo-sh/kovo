@@ -116,6 +116,7 @@ async function runPass(
       const { item, sealed } = LEADS[id as LeadId]
       return sealed ? g4SnapshotOf(item) : servedOnlyCapsule(g4SnapshotOf(item))
     },
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     authority: NO_RUN_AUTHORITY,
     effects: WIRE_ONLY,

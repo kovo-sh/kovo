@@ -384,6 +384,7 @@ function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): 
     {
       leads: [lead],
       witnessesOf: () => leadWitnessesOf([leadWitness(lead, snapshot)]),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: SENSOR_SAW_MUTATION,
@@ -593,6 +594,7 @@ function passOver(
     repo,
     leads,
     snapshotOf: () => snapshot,
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     record: lead => void recorded.push(lead.id),
     attorney,

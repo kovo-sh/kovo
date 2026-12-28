@@ -9,12 +9,13 @@
  *   - `wire`       every answered exchange as its decoded scalars, no body held;
  *   - `authority`  the run's authority flips, which every witness is settled under (`settleWitnessEffect`): the
  *                  capsules themselves are never marked;
- *   - `readExchange` one recorded exchange with its bodies, read when asked and never kept;
- *   - `snapshotOf` one lead witness's sealed capsule, hydrated from its row. It also carries the run's own reads that rank a
+ *   - `readExchange` one recorded exchange with its bodies, read when first asked and kept until `release`;
+ *   - `snapshotOf` one lead witness's sealed capsule, hydrated from its row and kept until `release`. It also carries the run's own reads that rank a
  *                  same-operation principal above the probe actor (`withRunDominance`): one round rarely records them.
  *                  Every fact names the universe its broker row ran on (`withRowUniverses`), so another fork's grant
  *                  never pollutes it.
- * `release` drops it all, the pass-scoped body reader included: the review calls it once every brief is built.
+ * `release` drops it all, every kept body and the pass-scoped body reader included: the review calls it once every brief
+ * is built, so one planning pass decodes each exchange and capsule once and no body outlives it.
  */
 import type { StoredWitnessRef } from '../../lead.ts'
 import { readSurfaceCheckpoint } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
@@ -100,6 +101,15 @@ const WIRE_ROW_COUNTER = {
 function kept<T>(read: () => T): { readonly get: () => T; readonly drop: () => void } {
   let held: { readonly value: T } | null = null
   return { get: () => (held ??= { value: read() }).value, drop: () => void (held = null) }
+}
+
+/** What `held` has for `id` (a `null` counts), else what `read` returns, held from then on; a throw is not held. */
+function readOnce<T>(held: Map<string, T | null>, id: string, read: () => T | null): T | null {
+  const known = held.get(id)
+  if (known !== undefined) return known
+  const value = read()
+  held.set(id, value)
+  return value
 }
 
 /**
@@ -193,10 +203,15 @@ export function readRunEvidence(
     }
   }
 
-  const readExchange = (id: string): KisFact | null => {
-    const fact = wire.get().some(r => r.id === id) ? hydrateWireFact(storage, runId, id) : null
-    return fact === null ? null : withRowUniverse(fact, rowUniverseOf)
-  }
+  // Both hold whole bodies, so they live for one planning pass: `release` drops them.
+  const exchanges = kept(() => new Map<string, KisFact | null>())
+  const snapshots = kept(() => new Map<string, KernelInputSnapshotV1 | null>())
+
+  const readExchange = (id: string): KisFact | null =>
+    readOnce(exchanges.get(), id, () => {
+      const fact = universes.get().has(id) ? hydrateWireFact(storage, runId, id) : null
+      return fact === null ? null : withRowUniverse(fact, rowUniverseOf)
+    })
 
   /** The capsule beside the run's own reads that rank its principals (`dominatesOnWire`). */
   const ranked = (snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 =>
@@ -224,15 +239,17 @@ export function readRunEvidence(
       declaredRoute,
     },
     readExchange,
-    snapshotOf: ({ kisSnapshotId }) => {
-      const snapshot = sealedSnapshotOf(kisSnapshotId)
-      return snapshot === null ? null : ranked(snapshot)
-    },
+    snapshotOf: ({ kisSnapshotId }) =>
+      readOnce(snapshots.get(), kisSnapshotId, () => {
+        const snapshot = sealedSnapshotOf(kisSnapshotId)
+        return snapshot === null ? null : ranked(snapshot)
+      }),
     forkScoped: () => forkScoped.size,
     release: () => {
       reader?.dispose()
       reader = null
-      for (const part of [capsules, sealed, wire, flips, universes, declared]) part.drop()
+      for (const part of [capsules, sealed, wire, flips, universes, declared, exchanges, snapshots])
+        part.drop()
     },
   }
 }

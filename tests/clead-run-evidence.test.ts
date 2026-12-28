@@ -200,6 +200,7 @@ describe('2. one settlement per witness', () => {
         leads: [lead],
         witnessesOf: () =>
           leadWitnessesOf(witnesses.map((s, i) => leadWitness(lead, s, `k${i + 1}`))),
+        settledChoices: new Map(),
         ...{ observedDenialsOf: () => [], authority, effects: WIRE_ONLY, secrets: [] },
         source: NO_SOURCE_FACTS,
       },
@@ -340,6 +341,7 @@ test('4. leads no live effect was sealed for are excluded one by one, on any lan
       repo,
       leads: classes.map((vulnClass, i) => ({ ...base, id: `lead-${i}`, vulnClass })),
       snapshotOf: () => servedOnlyCapsule(snapshot),
+      settledChoices: new Map(),
       ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
       source: NO_SOURCE_FACTS,
       attorney: {

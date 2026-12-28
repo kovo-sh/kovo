@@ -106,6 +106,7 @@ function decide(attempts: readonly KernelInputSnapshotV1[]): string {
       witnessesOf: lead =>
         leadWitnessesOf(attempts.map((s, i) => leadWitness(lead, s, `kis-${i}`))),
       ...{
+        settledChoices: new Map(),
         observedDenialsOf: () => [],
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,

@@ -201,6 +201,7 @@ describe('(d) review lane order', () => {
         const snapshot = g4SnapshotOf(id === 'sealed-b' ? other : own)
         return id === 'served' ? servedOnlyCapsule(snapshot) : snapshot
       },
+      settledChoices: new Map(),
       ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
       source: NO_SOURCE_FACTS,
       attorney: {

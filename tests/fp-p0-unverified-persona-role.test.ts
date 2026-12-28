@@ -195,6 +195,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
     repo,
     leads: leads.map(l => ({ ...storedLeadOf('run', l), pathTemplate: TEMPLATE })),
     snapshotOf: () => snapshot,
+    settledChoices: new Map(),
     observedDenialsOf: () => denials,
     record: () => undefined,
     attorney: {

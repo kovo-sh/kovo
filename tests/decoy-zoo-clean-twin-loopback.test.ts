@@ -325,6 +325,7 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
           repo,
           leads,
           snapshotOf: (_, w) => snapshots.get(w.kisSnapshotId) ?? null,
+          settledChoices: new Map(),
           observedDenialsOf: denialsOf,
           record: l => void recorded.push(l.id),
           attorney: {

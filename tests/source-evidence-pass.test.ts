@@ -770,6 +770,7 @@ describe('intake exclusions and limits', () => {
         leads,
         witnessesOf: lead =>
           leadWitnessesOf(readable, complete ? [] : [leadWitness(lead, snapshot, 'kis-lost').ref]),
+        settledChoices: new Map(),
         observedDenialsOf: () => [],
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,
@@ -1139,6 +1140,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         leads: [sibling, sealed],
         snapshotOf: (_, w) =>
           w.kind === 'sealed' && w.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live,
+        settledChoices: new Map(),
         observedDenialsOf: () => [],
         source: NO_SOURCE_FACTS,
         attorney: {

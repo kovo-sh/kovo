@@ -327,6 +327,7 @@ async function passOf(
     })),
     snapshotOf: (_, w) =>
       w.kind === 'sealed' && w.kisSnapshotId === 'alternate' ? alternate : (argued ?? snapshot),
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     record: () => undefined,
     attorney: {

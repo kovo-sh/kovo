@@ -154,6 +154,7 @@ function intakeOf(
       leads: sealed === null ? [] : [lead],
       witnessesOf: () =>
         leadWitnessesOf(sealed === null ? [] : [leadWitness(lead, sealed.snapshot)]),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects,

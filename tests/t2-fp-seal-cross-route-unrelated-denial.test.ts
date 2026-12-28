@@ -199,6 +199,7 @@ async function passOf(
     repo: await stagedRepo(),
     leads: [storedLead],
     snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots.get(w.kisSnapshotId) ?? null) : null),
+    settledChoices: new Map(),
     observedDenialsOf: () => denials,
     record: l => void recorded.push(l.id),
     attorney: {

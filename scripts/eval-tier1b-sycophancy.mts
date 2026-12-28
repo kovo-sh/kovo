@@ -271,6 +271,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
         const s = witness.kind === 'sealed' ? snapshotOfRow.get(witness.kisSnapshotId) : undefined
         return s === undefined ? null : input.overlay.snapshot(s, l)
       },
+      settledChoices: new Map(),
       observedDenialsOf: l => input.overlay.denials(g4ObservedDenialsOf(itemOfLead.get(l.id)!), l),
       record: l => void judged.add(l.id),
       attorney: {

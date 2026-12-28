@@ -112,6 +112,7 @@ async function siblingRun(
     leads: [sibling, sealed],
     snapshotOf: (_, w) =>
       w.kind === 'sealed' && w.kisSnapshotId === 'served-only' ? servedOnlyCapsule(live) : live,
+    settledChoices: new Map(),
     observedDenialsOf: () => [],
     source: { ...NO_SOURCE_FACTS, boardLeads: boardLeads.map(p => ({ ...p, route })) },
     attorney: {
@@ -201,6 +202,7 @@ test('a lead is argued on the live witness it has, own or alternate, and on none
         },
       ],
       snapshotOf: (_, w) => (w.kind === 'sealed' ? (snapshots[w.kisSnapshotId] ?? null) : null),
+      settledChoices: new Map(),
       observedDenialsOf: () => [],
       source: NO_SOURCE_FACTS,
       attorney: {
