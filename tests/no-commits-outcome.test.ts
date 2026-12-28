@@ -4,10 +4,18 @@
  * stop surfaces a typed reason with exit 1. Real git repos; the job-done case spawns the real
  * `kovo-dispatch.mjs job-done` hook end to end.
  */
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -23,8 +31,14 @@ import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
 import { formatPreExitChecklist } from '../scripts/lib/dispatch-preflight.mts'
 import type { JobDoneHeavyCall } from '../scripts/lib/job-done-offload.mts'
 import type { RunResult } from '../scripts/lib/post-job-remote-offload.mts'
-import { fileInLease } from './helpers/no-commits-fixture.ts'
+import {
+  classifyAside,
+  COMPILE_CACHE_ENV,
+  fileInLease,
+  seedBaseRepo,
+} from './helpers/no-commits-fixture.ts'
 import { checkerClosure, seedGraderTree } from './helpers/pinned-grader-fixture.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const roots: string[] = []
@@ -71,11 +85,7 @@ function commit(repo: string, rel: string, body: string, msg: string): string {
 function fixture() {
   const root = scratch()
   const repo = join(root, 'repo')
-  mkdirSync(repo)
-  sh(repo, 'init', '-q', '-b', 'main')
-  commit(repo, 'src/a.ts', 'export const a = 1\n', 'init')
-  const base = sh(repo, 'rev-parse', 'HEAD')
-  sh(repo, 'branch', 'agents/feat')
+  const base = seedBaseRepo(repo)
   return { root, repo, base, tmp: join(root, 'kovo-tmp') }
 }
 function brief(root: string, manifest: object | null): string {
@@ -96,7 +106,7 @@ const job = (base: string, promptFile: string | null): NoCommitsJob => ({
 const deps = (f: ReturnType<typeof fixture>) => ({
   repoRoot: f.repo,
   git,
-  env: { KOVO_TMPDIR: f.tmp, KOVO_POOL_OFF: '1' },
+  env: { ...COMPILE_CACHE_ENV, KOVO_TMPDIR: f.tmp, KOVO_POOL_OFF: '1' },
   inLease: fileInLease,
   say: () => {},
   runHeavy: (): RunResult => {
@@ -284,42 +294,65 @@ else process.exitCode = Number(mode)
 `
     const failed = commit(f.repo, 'src/check.mjs', check, 'failed head')
     const fix = commit(f.repo, 'src/fix.mjs', 'export const ok = true\n', 'cited')
+    const healJob = (cmd: string[]): NoCommitsJob => {
+      const promptFile = brief(f.root, { exit_commands: [{ id: 'tests', cmd }] })
+      return {
+        ...job(sh(f.repo, 'rev-parse', 'main'), promptFile),
+        lease: null,
+        alreadyFixedAfterSha: failed,
+      }
+    }
+    const d = deps(f)
     const claim = (
       cmd: string[],
-      over: Partial<NoCommitsDeps> = {},
+      over: Partial<NoCommitsDeps>,
+      env: Record<string, string | undefined>,
+    ) =>
+      classifyNoCommits(healJob(cmd), `ALREADY_ON_MAIN: ${fix}`, {
+        ...d,
+        ...over,
+        env: { ...process.env, ...d.env, ...env },
+      })
+    /** The same claim in its own process, so claims on separate fixtures overlap. */
+    const aside = (
+      t: TestContext,
+      cmd: string[],
       env: Record<string, string | undefined> = {},
       sha = fix,
-    ) => {
-      const promptFile = brief(f.root, { exit_commands: [{ id: 'tests', cmd }] })
-      const heal = { ...job(sh(f.repo, 'rev-parse', 'main'), promptFile), lease: null }
-      const d = deps(f)
-      return classifyNoCommits(
-        { ...heal, alreadyFixedAfterSha: failed },
-        `ALREADY_ON_MAIN: ${sha}`,
-        { ...d, ...over, env: { ...process.env, ...d.env, ...env } },
-      )
-    }
-    return { ...f, failed, fix, claim }
+    ) =>
+      classifyAside(t, {
+        root: f.root,
+        job: healJob(cmd),
+        text: `ALREADY_ON_MAIN: ${sha}`,
+        env: { ...process.env, ...d.env, ...env },
+      })
+    return { ...f, failed, fix, claim, aside }
   }
   const CHECK = [process.execPath, 'src/check.mjs']
 
-  it('(e) a killed, timed-out or unspawnable parent run is no proof the test was red', async () => {
-    assert.equal((await healExitCommand('1').claim(CHECK)).kind, 'already_on_main', 'TP twin')
-    for (const [mode, why, env] of [
-      ['kill', /killed by SIGKILL/, {}],
-      ['hang', /timed out after/, { KOVO_DELIVERABLE_TIMEOUT_MS: '700' }],
-    ] as const) {
-      const out = await healExitCommand(mode).claim(CHECK, {}, env)
+  it('(e) a killed, timed-out or unspawnable parent run is no proof the test was red', async t => {
+    const twin = async () =>
+      assert.equal((await healExitCommand('1').aside(t, CHECK)).kind, 'already_on_main', 'TP twin')
+    const faulted = (
+      [
+        ['kill', /killed by SIGKILL/, {}],
+        ['hang', /timed out after/, { KOVO_DELIVERABLE_TIMEOUT_MS: '700' }],
+      ] as const
+    ).map(async ([mode, why, env]) => {
+      const out = await healExitCommand(mode).aside(t, CHECK, env)
       assert.equal(out.kind, 'empty_unexpected', mode)
       assert.match(noCommitsResult(out).detail, why)
+    })
+    const unspawnable = async () => {
+      const f = healExitCommand('1')
+      writeFileSync(join(f.repo, 'tool'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      sh(f.repo, 'add', '-A')
+      sh(f.repo, 'commit', '-q', '-m', 'adds the tool')
+      const out = await f.aside(t, ['./tool'], {}, sh(f.repo, 'rev-parse', 'HEAD'))
+      assert.equal(out.kind, 'empty_unexpected')
+      assert.match(noCommitsResult(out).detail, /spawn failed/)
     }
-    const f = healExitCommand('1')
-    writeFileSync(join(f.repo, 'tool'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    sh(f.repo, 'add', '-A')
-    sh(f.repo, 'commit', '-q', '-m', 'adds the tool')
-    const out = await f.claim(['./tool'], {}, {}, sh(f.repo, 'rev-parse', 'HEAD'))
-    assert.equal(out.kind, 'empty_unexpected')
-    assert.match(noCommitsResult(out).detail, /spawn failed/)
+    await Promise.all([twin(), ...faulted, unspawnable()])
   })
 
   it('(e) a side-branch commit whose parent never held the failed head (no test file there) is no proof', async () => {
@@ -451,14 +484,23 @@ else process.exitCode = Number(mode)
       assert.ok(text.includes(m), m)
   })
 
-  it('real job-done hook: verified ALREADY_ON_MAIN settles exit 0, a bogus one fails closed', () => {
-    const f = fixture()
-    const landed = commit(f.repo, 'src/d.ts', 'export const d = 4\n', 'feat: d landed by a sibling')
-    const state = join(f.root, 'state')
-    const resultsDir = join(f.root, 'results')
-    mkdirSync(state, { recursive: true })
-    mkdirSync(resultsDir, { recursive: true })
-    const run = (resultText: string, heal: object = {}) => {
+  it('real job-done hook: verified ALREADY_ON_MAIN settles exit 0, a bogus one fails closed', async t => {
+    const seed = fixture()
+    const landed = commit(
+      seed.repo,
+      'src/d.ts',
+      'export const d = 4\n',
+      'feat: d landed by a sibling',
+    )
+    // Each hook run owns a copy of the repo, its state, results, ctx and log, so the runs overlap.
+    const run = async (resultText: string, heal: object = {}) => {
+      const root = scratch()
+      const f = { ...seed, root, repo: join(root, 'repo'), tmp: join(root, 'kovo-tmp') }
+      cpSync(seed.repo, f.repo, { recursive: true })
+      const state = join(f.root, 'state')
+      const resultsDir = join(f.root, 'results')
+      mkdirSync(state, { recursive: true })
+      mkdirSync(resultsDir, { recursive: true })
       const ctxJob = {
         stream: 'feat',
         mode: 'implement',
@@ -486,17 +528,18 @@ else process.exitCode = Number(mode)
         `[kovo-dispatch] RESULT b64=${Buffer.from(resultText).toString('base64')}\n` +
           '[kovo-dispatch] DONE status=clean exit=0 stream=feat\n',
       )
-      const r = spawnSync(
+      const r = await spawnAsync(
+        t,
         process.execPath,
         [join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'), 'job-done', '--ctx', ctxFile],
         {
           cwd: f.repo,
-          encoding: 'utf8',
           timeout: 30_000,
           env: {
             HOME: process.env.HOME,
             PATH: process.env.PATH,
             ...GIT_ENV,
+            ...COMPILE_CACHE_ENV,
             KOVO_STATE_DIR: state,
             KOVO_TMPDIR: f.tmp,
             JOB_NAME: 'feat',
@@ -512,21 +555,25 @@ else process.exitCode = Number(mode)
         result: JSON.parse(readFileSync(join(resultsDir, 'feat.json'), 'utf8')),
       }
     }
-    const ok = run(`ALREADY_ON_MAIN: ${landed}`)
+    // The CI heal ctx (no lease; the base already holds the fix): the failed head anchors the same claim.
+    const heal = { baseSha: landed, lease: null }
+    const claim = `ALREADY_ON_MAIN: ${landed}`
+    const [ok, bad, unanchored, healed] = await Promise.all([
+      run(claim),
+      run('ALREADY_ON_MAIN: 0123456789abcdef'),
+      run(claim, heal),
+      run(claim, { ...heal, alreadyFixedAfterSha: seed.base }),
+    ])
     assert.equal(ok.result.exit, 0)
     assert.equal(ok.result.detail, ALREADY_ON_MAIN_DETAIL)
     assert.match(
       ok.stderr,
       /NO_COMMITS_OUTCOME job=feat kind=already_on_main exit=0 verified_by=cited_ancestor/,
     )
-    const bad = run('ALREADY_ON_MAIN: 0123456789abcdef')
     assert.equal(bad.result.exit, 1)
     assert.match(bad.result.detail, /^empty-unexpected: already-on-main claim: unknown commit/)
 
-    // The CI heal ctx (no lease; the base already holds the fix): the failed head anchors the same claim.
-    const heal = { baseSha: landed, lease: null }
-    assert.equal(run(`ALREADY_ON_MAIN: ${landed}`, heal).result.exit, 1)
-    const healed = run(`ALREADY_ON_MAIN: ${landed}`, { ...heal, alreadyFixedAfterSha: f.base })
+    assert.equal(unanchored.result.exit, 1)
     assert.deepEqual([healed.result.exit, healed.result.detail], [0, ALREADY_ON_MAIN_DETAIL])
     assert.match(alreadyOnMainLine(healed.stderr, 'feat') ?? '', new RegExp(`cited=${landed}`))
     assert.equal(alreadyOnMainLine(healed.stderr, 'other'), null)
