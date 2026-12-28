@@ -183,14 +183,16 @@ describe('anonymous persistence (c60-0a7e94ea7d)', () => {
     return prgPersistenceWitness(all, probe, target, isRead, []).kind === 'persisted'
   }
   const link = (id: number, text: string) => `<a href="${PAGE}/${id}">${text}</a>`
-  test('TP: a server-rendered row names its record by the one item link it holds (recall-e53bf073c9)', () => {
-    const row = `<table><tr><td>${CANARY}</td><td>${link(41, 'Open')}</td></tr></table>`
+  test('TP: a server-rendered row names its record by the item link that shows the value (recall-e53bf073c9)', () => {
+    const row = `<table><tr><td>${link(41, CANARY)}</td><td>${link(41, 'Open')}</td></tr></table>`
     assert.equal(pageCleaned(row, 41), true)
     assert.equal(pageCleaned(row, 40), false)
   })
   test('REJECT: a page that ties the submission to no one row names none', () => {
     const other = `<ul><li>${link(40, 'Ada')}</li></ul>`
     const pages = {
+      // The link may lead to a related record that no page of the round listed.
+      'link that shows another text': `<ul><li>${CANARY} ${link(40, 'Lin')}</li></ul>`,
       flash: `<p>Pending: ${CANARY}</p>${other}`,
       'flash and row': `<p>${CANARY}</p><ul><li>${link(40, CANARY)}</li></ul>`,
       'layout row around the list': `<table><tr><td>${CANARY}${other}</td></tr></table>`,
