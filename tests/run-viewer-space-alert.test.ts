@@ -1,6 +1,6 @@
 /** The one message the fetch job sends when the disk for stored runs first runs low. */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -21,10 +21,11 @@ import {
   warnOnLowSpace,
 } from '../tools/run-viewer/collect/pull-sweep.mts'
 import { checkDiskReserve } from '../tools/run-viewer/collect/sweep-runs.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const VIEWER = join(import.meta.dirname, '../tools/run-viewer')
 const GIB = 1024 ** 3
-const ROOM_URL = 'http://127.0.0.1:8787/api/rooms/session-visualizer-v2/chat'
+const ROOM_URL = 'http://localhost:8787/api/rooms/session-visualizer-v2/chat'
 
 function tempDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-space-alert-'))
@@ -206,11 +207,8 @@ test('pull-sweep.mts itself warns once, and an unreachable room does not fail it
   const pull = async (...args: string[]) => {
     const command = [join(VIEWER, 'collect/pull-sweep.mts'), '--workers', 'worker-1']
     command.push('--roots', '~/nightly', '--dest', dest, '--min-free-gb', '0', ...args)
-    const child = spawn(process.execPath, command, { env, stdio: ['ignore', 'ignore', 'pipe'] })
-    t.after(() => child.kill('SIGKILL'))
-    let stderr = ''
-    child.stderr.setEncoding('utf8').on('data', text => (stderr += text))
-    const status = await new Promise(resolve => child.on('close', resolve))
+    const options = { cwd: dir, env, signal: t.signal }
+    const { status, stderr } = await spawnAsync(t, process.execPath, command, options)
     return { status, stderr }
   }
   const low = ['--warn-free-gb', '999999999']
@@ -220,8 +218,10 @@ test('pull-sweep.mts itself warns once, and an unreachable room does not fail it
   const stateFile = join(dest, 'free-space-warning.json')
   assert.equal(existsSync(stateFile), false)
 
+  // By name, as the installer's default has it; the room listens on the IPv4 address only.
+  const byName = room.url.replace('127.0.0.1', 'localhost')
   for (const _ of [1, 2])
-    assert.deepEqual(await pull(...low, '--warn-notify-url', room.url), { status: 0, stderr: '' })
+    assert.deepEqual(await pull(...low, '--warn-notify-url', byName), { status: 0, stderr: '' })
   assert.equal(room.posts.length, 1)
   assert.ok(existsSync(stateFile))
 

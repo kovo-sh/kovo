@@ -16,7 +16,7 @@
 #   --min-free-gb  stop fetching at this much free disk space, in GiB (default: 50)
 #   --warn-free-gb     post one message when less than this is free, in GiB; 0 for never (default: 250)
 #   --warn-notify-url  where to post it; '' for nowhere
-#                      (default: http://127.0.0.1:8787/api/rooms/session-visualizer-v2/chat)
+#                      (default: http://localhost:8787/api/rooms/session-visualizer-v2/chat)
 #   --remote-repo  the checkout on each worker (default: ~/guardian)
 #   --auth         tailscale (default): people sign in with their Tailscale account; token: one shared access token;
 #                  none: no sign-in, for everyone the private network lets reach this machine
@@ -42,7 +42,7 @@ ROOTS=
 DEST="$HOME/.local/share/kovo-run-viewer/runs"
 MIN_FREE_GB=50
 WARN_FREE_GB=250
-WARN_NOTIFY_URL=http://127.0.0.1:8787/api/rooms/session-visualizer-v2/chat
+WARN_NOTIFY_URL=http://localhost:8787/api/rooms/session-visualizer-v2/chat
 AUTH=tailscale
 ALLOWED_DOMAINS=
 ALLOWED_ACCOUNTS=
