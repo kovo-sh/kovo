@@ -129,6 +129,25 @@ function runtimeHost(world, homedir, files = {}) {
   }
 }
 
+/**
+ * The CLI's answer, not through the harness: it refuses an envelope that says a fact twice, which doctor's and uninstall's do in
+ * their steps. Doctor also reads the real computer (Ubuntu's AppArmor setting adds a warning), so that depends on the host.
+ */
+async function readPlain(args, world, homedir) {
+  let stdout = ''
+  await runCli(args, {
+    env: {},
+    cwd: homedir,
+    homedir,
+    platform: 'linux',
+    runner: world.runner,
+    request: async () => ({ status: 503, headers: {}, text: '' }),
+    stdout: text => (stdout += text),
+    stderr: () => {},
+  })
+  return { stdout, ...JSON.parse(stdout) }
+}
+
 /** A finished `kovo setup` whose sandbox step is the real install over `world`. */
 async function setUp(t, world) {
   const h = harness(t)
@@ -147,21 +166,7 @@ async function setUp(t, world) {
       request: async () => ({ status: 503, headers: {}, text: '' }),
       ...extra,
     })
-  // Not through the harness: it refuses an envelope that says a fact twice, which doctor's and uninstall's do in their steps.
-  const plain = async args => {
-    let stdout = ''
-    await runCli(args, {
-      env: {},
-      cwd: homedir,
-      homedir,
-      platform: 'linux',
-      runner: world.runner,
-      request: async () => ({ status: 503, headers: {}, text: '' }),
-      stdout: text => (stdout += text),
-      stderr: () => {},
-    })
-    return { stdout, ...JSON.parse(stdout) }
-  }
+  const plain = args => readPlain(args, world, homedir)
   const first = await run([
     ...['setup', '--json', '--runtime', 'native', '--skip-model-key'],
     ...['--app-url', 'http://127.0.0.1:3000'],
@@ -194,12 +199,7 @@ test("Kovo's own Docker is not called the user's, also when the system's docker 
   assert.equal((await linux.install(runtimeHost(world, homedir))).reuse.kind, 'reused')
 
   // A computer without a set up Kovo: whose Docker Kovo would use is not decided.
-  const row = dockerRow(
-    await h.cli(['doctor', '--json'], {
-      runner: world.runner,
-      request: async () => ({ status: 503, headers: {}, text: '' }),
-    }),
-  )
+  const row = dockerRow(await readPlain(['doctor', '--json'], world, homedir))
   assert.equal(row.detail, 'server 27.5.1')
 })
 
