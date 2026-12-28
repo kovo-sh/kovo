@@ -7,7 +7,9 @@
  *  - `declared`: a foreign-key column speaks only for the key it references. Columns joined by foreign keys share one key
  *    domain, so a 1:1 table keyed by its foreign key speaks for its parent, and a shared container is always reached;
  *  - `engine_generated_pk`: a table's own single-column key the engine draws. Two tables' counters meet by coincidence,
- *    so such a key never refers to another table's drawn key; every foreign key and `open` cell still refers to it;
+ *    so such a key never refers to another table's drawn key; every foreign key and `open` cell still refers to it. The
+ *    catalog says the engine can draw a key, never that it did: a row standing under the judged row's own key may be its
+ *    1:1 extension the app keyed by it (`extensionEdge`, `frontierRowSharesKey`, the read stage's `sharedKeyGrantsActor`);
  *  - `open`: anything else (an enum, a scale-0 number, a column with no declared key, a key the app itself assigns, a
  *    composite key's component). It may refer to any row whose key it spells.
  * Two cells meet when neither is `none` and either one is `open` or both speak for one key domain; a high-entropy id met
@@ -32,6 +34,7 @@ import type {
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
 import {
+  carriesObjectId,
   carriesToken,
   foldedId,
   holds,
@@ -218,12 +221,14 @@ const sameEntity = (a: LinkCell, b: LinkCell): boolean =>
   a.folded !== '' && a.folded === b.folded && speakTogether(a, b)
 
 /**
- * Whether `text` names a row key spelled `key`, whatever its column declares (the catalog only ever narrows it). Both
+ * Whether `text` names a row key spelled `key`, whatever its column declares (the catalog only ever narrows it). An object
+ * id is named in any spelling, joined to another id with no delimiter included (`carriesObjectId`: fail closed). Both
  * components of a two-level path (`4.7`) are keys, so a decimal spelling is split here: a column the catalog declares
  * fractional is never asked.
  */
 export const mayNameKey = (text: string, key: string): boolean =>
   carriesToken(text, key) ||
+  carriesObjectId(text, key) ||
   (isDecimalLiteral(text) && text.split('.').some(v => carriesToken(v, key)))
 const names = (cell: LinkCell, key: LinkCell): boolean =>
   cell.folded.includes(key.folded) && speakTogether(cell, key) && mayNameKey(cell.value, key.value)
@@ -326,6 +331,18 @@ function stepEdge(schema: LinkSchema, near: LinkNode, far: LinkNode): LinkEdge |
   if (inbound !== null) return { kind: inbound.kind, near: inbound.named, far: inbound.namer }
   const outbound = namingEdge(schema, near, far)
   return outbound && { kind: outbound.kind, near: outbound.namer, far: outbound.named }
+}
+
+/**
+ * `far`, a row of another table, stands under the very key of `near` and both keys are ones an engine can draw: `far` may
+ * be a 1:1 extension of `near` the app keyed by it. A key that is itself a foreign key names its own parent alone.
+ */
+function extensionEdge(near: LinkNode, far: LinkNode): LinkEdge | null {
+  const drawn = (n: LinkNode): LinkCell | undefined =>
+    n.keys.find(k => k.ref.kind === 'engine_generated_pk')
+  const [a, b] = [drawn(near), drawn(far)]
+  if (a === undefined || b === undefined || a.table === b.table) return null
+  return a.folded === b.folded ? { kind: 'same_pk', near: a, far: b } : null
 }
 
 // ---- the actor's side ----
@@ -458,7 +475,13 @@ export function evaluateActorLink(
     const hit = actorHit(node)
     if (hit !== null) return linked(trail, hit)
     for (const far of pending) {
-      const edge = stepEdge(schema, node, far)
+      // A held row under the judged row's key is walked as its extension, whoever but the actor holds it (a third party's
+      // guest row names the actor all the same); the stages judge the actor's own (its identity row, or its facet).
+      const extends1to1 =
+        trail.length === 0 &&
+        far.row.row.owner.kind === 'owned' &&
+        !holds(far.row.row, who.actor, scope)
+      const edge = stepEdge(schema, node, far) ?? (extends1to1 ? extensionEdge(node, far) : null)
       if (edge === null) continue
       pending.delete(far)
       reached.push({ node: far, trail: [...trail, edge] })
@@ -485,7 +508,9 @@ export function evaluateActorLink(
 /**
  * The frontier row `link` shares the judged row's key spelling (`target`'s) and may be what the probe's address names
  * instead, or the 1:1 row that grants access to it. A party's identity row is no such object: it is in the frontier
- * because the host read who the parties are, so it counts only when its own key refers to the judged row's by the catalog.
+ * because the host read who the parties are, so it counts only when its own key refers to the judged row's by the catalog,
+ * or when it is more than an identity: another holder's row whose foreign key names a further row of that holder (its 1:1
+ * facet of the judged row, `extensionEdge`). What such a row not held by the actor grants is walked by `evaluateActorLink`.
  */
 export function frontierRowSharesKey(s0: LinkRead, link: FrameRow, target: FrameRow): boolean {
   const spelled = foldedId(target.row.pk)
@@ -495,7 +520,12 @@ export function frontierRowSharesKey(s0: LinkRead, link: FrameRow, target: Frame
   const schema = linkSchemaOf(s0.fact.linkCatalog)
   if (schema.kind === 'absent') return false
   const [near, far] = [linkNodeOf(schema, target), linkNodeOf(schema, link)]
-  return far.cells.some(c => c.isKey && near.keys.some(k => sameEntity(c, k)))
+  if (far.cells.some(c => c.isKey && near.keys.some(k => sameEntity(c, k)))) return true
+  const holder = { principal: norm(link.row.owner.principal), tenant: norm(link.row.owner.tenant) }
+  if (holds(target.row, holder) || extensionEdge(near, far) === null) return false
+  const others = [...s0.links.values(), ...s0.rows.values()].filter(r => r !== link)
+  const held = nodesOf(schema, heldBy(others, holder, 'principal_or_tenant')).flatMap(n => n.keys)
+  return far.cells.some(c => c.ref.kind === 'declared' && held.some(k => sameEntity(c, k)))
 }
 
 // ---- the host's superset of the walk (`prove-db-grant-closure.ts`) ----

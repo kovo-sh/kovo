@@ -68,13 +68,31 @@ function regranted(fact: HostDbRowSnapshotFact): HostDbRowSnapshotFact {
   return signHostDbRowSnapshotFact({ ...rest, capture: { ...capture, links, digest } }, KEY)
 }
 
+/**
+ * The pin recorded the read stage's ambiguity guard for the owner-held row. The link walk now enters a row held under the
+ * judged key first (kernel-r305-dbown-w1-k-core-27bce2927f21-p0-930a225a23), so that read rejects by the link it names.
+ */
+const LINKED_ID = 'fp-access-row-held-by-the-owner'
+
 test('FP: every row under the judged key that entitles the actor leaves the read ambiguous', () => {
   assert.equal(pin.causalSealerPins.length, 3)
   for (const { id, request, expected } of pin.causalSealerPins) {
     const r = replay(request)
     assert.equal(r.confirmed, expected.confirmed, id)
-    assert.equal(reasonOf(r), expected.reason, id)
+    const reason = id === LINKED_ID ? 'db_row_diff_actor_linked' : expected.reason
+    assert.equal(reasonOf(r), reason, id)
   }
+})
+
+test('FP: the owner-held access row under the judged key is the link the reject names', () => {
+  const held = pin.causalSealerPins.find(({ id }) => id === LINKED_ID)
+  assert.ok(held)
+  const r = replay(held.request)
+  assert.ok(!r.ok && 'actorLink' in r.unsat)
+  assert.equal(r.unsat.actorLink?.target.table, 'records')
+  assert.equal(r.unsat.actorLink.target.value, '4')
+  assert.equal(r.unsat.actorLink.actor.value, '77')
+  assert.equal(r.unsat.actorLink.path?.[0]?.value, '4')
 })
 
 test('TP twin: the same rows granting another user confirm', () => {
