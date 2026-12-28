@@ -5,11 +5,12 @@
 import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
 } from './chromium-userns.mjs'
+import { canMap, idNamespace } from './linux-container.mjs'
 import {
   APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, listDir, readOrNull, RESUME_COMMAND, rootRunner,
   run, runtimeDir, shQuote, systemPath,
 } from './linux-host.mjs'
-import { recordKvmGroupAsk } from './linux-kvm.mjs'
+import { kvmAccess, recordKvmGroupAsk } from './linux-kvm.mjs'
 import { cannotScan, limitNames } from '../container-limits.mjs'
 import {
   engineCgroups, engineLimits, kvmGroupRoute, limitDelegation, sessionRuns, USER_BUS_HINT, userBus,
@@ -30,7 +31,10 @@ import {
  *   steps: RootStep[] }} HostBlocked something Kovo's root script cannot fix; `reasons` and `steps` are the rest, which it can
  * @typedef {{ reasons: string[], steps: RootStep[], missing: RootTool[] }} ToolNeed `missing`: Kovo knows no package manager
  *   here, so an administrator has to install these by hand
- * @typedef {{ name: string, distros: string[], packages: Record<RootTool, string>, install: (pkg: string) => string[],
+ * @typedef {'writable' | 'ostree' | 'read_only'} SystemFiles how packages get into /usr: the normal way, as a layer that
+ *   rpm-ostree adds to a read-only system image, or in no way Kovo knows
+ * @typedef {{ name: string, installsOn: Exclude<SystemFiles, 'read_only'>, distros: string[],
+ *   packages: Record<RootTool, string>, install: (pkg: string) => string[],
  *   remove: (pkg: string) => string, installed: (pkg: string) => string }} PackageManager `name` is its command, `distros`
  *   the os-release ids whose own manager it is, `packages` the package providing each tool, `remove` the undo command (it
  *   asks before removing),
@@ -52,6 +56,7 @@ const rpmInstalled = pkg => `rpm -q ${pkg} >/dev/null 2>&1`
 const PACKAGE_MANAGERS = Object.freeze([
   {
     name: 'pacman',
+    installsOn: 'writable',
     distros: ['arch'],
     packages: { newuidmap: 'shadow', nft: 'nftables', userBus: 'dbus' },
     // Never `-Sy <pkg>`: Arch does not support partial upgrades, and a full `-Syu` is the user's decision.
@@ -63,6 +68,7 @@ const PACKAGE_MANAGERS = Object.freeze([
   },
   {
     name: 'zypper',
+    installsOn: 'writable',
     distros: ['opensuse', 'suse', 'sles'],
     // Tumbleweed splits newuidmap out of `shadow`, but `shadow` requires a package that has it.
     packages: { newuidmap: 'shadow', nft: 'nftables', userBus: 'dbus-1' },
@@ -75,6 +81,7 @@ const PACKAGE_MANAGERS = Object.freeze([
   },
   {
     name: 'apt-get',
+    installsOn: 'writable',
     distros: ['debian', 'ubuntu'],
     packages: { newuidmap: 'uidmap', nft: 'nftables', userBus: 'dbus-user-session' },
     install: pkg => hinted(`apt-get update\napt-get install -y ${pkg}`,
@@ -85,6 +92,7 @@ const PACKAGE_MANAGERS = Object.freeze([
   },
   {
     name: 'dnf',
+    installsOn: 'writable',
     distros: ['fedora', 'rhel', 'centos'],
     packages: { newuidmap: 'shadow-utils', nft: 'nftables', userBus: 'dbus-broker' },
     install: pkg => [`dnf install -y ${pkg}`],
@@ -101,6 +109,7 @@ const PACKAGE_MANAGERS = Object.freeze([
     //   /etc/portage/binrepos.conf (new installs come with it). `--getbinpkg` uses it for this one command and compiles
     //   what it does not have. Kovo never writes that file or make.conf.
     name: 'emerge',
+    installsOn: 'writable',
     distros: ['gentoo'],
     packages: { newuidmap: 'sys-apps/shadow', nft: 'net-firewall/nftables', userBus: 'sys-apps/dbus' },
     install: pkg => hinted([
@@ -110,6 +119,22 @@ const PACKAGE_MANAGERS = Object.freeze([
     ].join('\n'), `Kovo: could not install package ${pkg}. The emerge output above says why. Fix that as root, then re-run this script.`),
     remove: pkg => `emerge --ask --depclean ${pkg}`,
     installed: pkg => `portageq has_version / ${pkg} >/dev/null 2>&1`,
+  },
+  {
+    // Fedora's own documentation (Silverblue and the other Atomic Desktops):
+    // - https://docs.fedoraproject.org/en-US/fedora-silverblue/technical-information/: /usr is read-only, /etc is writable.
+    // - https://docs.fedoraproject.org/en-US/fedora-silverblue/getting-started/: `rpm-ostree install` adds a package with its
+    //   standard Fedora name; `--apply-live` also applies it to the running system, else it needs a restart.
+    // rpm-ostree(1), https://github.com/coreos/rpm-ostree/blob/main/man/rpm-ostree.xml: `--idempotent` accepts a package that
+    // was requested before, `--allow-inactive` one that the image already has; `uninstall` makes a new deployment, which
+    // the next start uses.
+    name: 'rpm-ostree',
+    installsOn: 'ostree',
+    distros: ['fedora', 'rhel', 'centos'],
+    packages: { newuidmap: 'shadow-utils', nft: 'nftables', userBus: 'dbus-broker' },
+    install: pkg => [`rpm-ostree install --idempotent --allow-inactive --apply-live ${pkg}`],
+    remove: pkg => `rpm-ostree uninstall ${pkg}`,
+    installed: rpmInstalled,
   },
 ])
 
@@ -164,6 +189,8 @@ const FIREWALL_ERRORS = Object.freeze([
 ])
 /** Kernel modules behind nft / iptables-nft and behind legacy iptables. */
 const FIREWALL_MODULES = Object.freeze(['nf_tables', 'ip_tables'])
+/** The root script's last line. It cannot know who runs setup: an agent, or a person in a terminal. */
+const SCRIPT_DONE = 'Kovo: done. Go back to your coding agent. (No agent? Run kovo setup again.)'
 const SUBID_COUNT = 65_536
 const SUBID_FLOOR = 100_000
 
@@ -193,6 +220,37 @@ function hasSubidEntry(text, user, uid) {
   })
 }
 
+/** The subordinate ids of the user in this file; without any, the range Kovo's script would add. */
+function subidRanges(text, user, uid, start) {
+  const own = (text ?? '').split('\n').map(line => line.trim().split(':')).filter(([owner]) => owner === user || owner === uid)
+  return own.length === 0
+    ? [{ first: start, count: SUBID_COUNT }]
+    : own.map(([, first, count]) => ({ first: Number(first), count: Number(count) }))
+}
+
+/**
+ * Inside a container that does not have the ids the sandbox needs, `newuidmap` always fails, whatever root changes in there.
+ * Null when they are there, or when Kovo can use its VM instead.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {Parameters<typeof canMap>[1]} wanted @returns {Promise<HostBlocked | null>}
+ */
+async function containerBlocked(ctx, wanted) {
+  const ids = await idNamespace(ctx)
+  if (ids.kind === 'every_id' || canMap(ids, wanted) || (await kvmAccess(ctx.fs)).kind === 'usable') return null
+  return {
+    kind: 'blocked',
+    reason: `Kovo runs inside ${ids.where}, and this container does not allow the user ids Kovo's sandbox needs. ` +
+      'Nothing that is changed inside the container can fix that.',
+    // No command to continue with: run in here, it would only end here again.
+    remediation: [{
+      title: 'Run setup in a normal terminal of this computer instead, outside this container: `kovo setup`. ' +
+        'A coding agent that runs setup has to run outside the container too',
+      command: null,
+    }],
+    reasons: [],
+    steps: [],
+  }
+}
+
 /** Six-line AppArmor profile granting userns to Kovo's rootlesskit only (Docker's documented Ubuntu 24.04 fix). */
 export function apparmorProfile(rootlesskitPath) {
   return [
@@ -208,12 +266,19 @@ export function apparmorProfile(rootlesskitPath) {
 /**
  * Host prerequisites rootless Docker needs and only root can fix: everything that is missing, in one result. Returns the
  * root-fix script steps (empty when none) plus human reasons, or a blocked result when an administrator has to install
- * programs by hand (no known package manager). `kovo setup` and `kovo doctor` both read it.
+ * programs by hand (no known package manager, or a read-only system) or no step made here can help (inside a container).
+ * `kovo setup` and `kovo doctor` both read it.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {{ user: string, uid: string }} ident
  * @returns {Promise<HostFixes | HostBlocked>}
  */
 export async function hostFixes(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
+  const [subuid, subgid] = await Promise.all([readOrNull(ctx, '/etc/subuid'), readOrNull(ctx, '/etc/subgid')])
+  const start = nextSubidStart(subuid, subgid)
+  const inContainer = await containerBlocked(ctx, {
+    uids: subidRanges(subuid, ident.user, ident.uid, start), gids: subidRanges(subgid, ident.user, ident.uid, start),
+  })
+  if (inContainer !== null) return inContainer
   const hasUidmap = (await hasCommand(ctx, 'newuidmap')) && (await hasCommand(ctx, 'newgidmap'))
   const needs = [
     hasUidmap ? NO_NEED : await toolNeed(ctx, 'newuidmap'),
@@ -223,12 +288,10 @@ export async function hostFixes(ctx, ident) {
   const reasons = needs.flatMap(need => need.reasons)
   const steps = needs.flatMap(need => need.steps)
   const missing = needs.flatMap(need => need.missing)
-  const [subuid, subgid] = await Promise.all([readOrNull(ctx, '/etc/subuid'), readOrNull(ctx, '/etc/subgid')])
   const subuidOk = hasSubidEntry(subuid, ident.user, ident.uid)
   const subgidOk = hasSubidEntry(subgid, ident.user, ident.uid)
   if (!subuidOk || !subgidOk) {
     reasons.push(`user ${ident.user} has no subordinate id range`)
-    const start = nextSubidStart(subuid, subgid)
     const entry = `${ident.user}:${start}:${SUBID_COUNT}`
     const range = (what, file) => ({
       change: `adds a ${what} range (${SUBID_COUNT} ids) for your user ${ident.user} to ${file}`,
@@ -368,8 +431,8 @@ async function toolNeed(ctx, tool) {
 }
 
 /**
- * Kovo knows no package manager here: one result with every program an administrator has to install and, for the root
- * script, everything else. The firewall's kernel module joins it, so that it is no surprise after the install.
+ * Kovo knows no package manager here, or none that can install on a read-only system: one result with every program an
+ * administrator has to install and, for the root script, everything else. The firewall's kernel module joins it, so that it is no surprise after the install.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {RootTool[]} missing @param {string[]} reasons
  * @param {RootStep[]} steps @returns {Promise<HostBlocked>}
  */
@@ -378,11 +441,16 @@ async function installByHand(ctx, missing, reasons, steps) {
   const fix = await firewallModuleFix(ctx, module)
   const loads = fix.kind === 'step' ? { reasons: [`the kernel module ${module} is not loaded`], steps: [fix.step] } : NO_NEED
   const programs = numbered(missing.map(tool => `${TOOLS[tool].program} (usual package names: ${usualPackages(tool)})`))
+  const readOnly = (await systemFiles(ctx)) === 'read_only'
+  const why = readOnly
+    ? 'The system files of this computer (/usr) are read-only, so Kovo cannot install packages the normal way, and'
+    : "Kovo does not know this distro's package manager, so"
+  const how = readOnly ? 'in the way this system adds software' : 'with its package manager'
   return {
     kind: 'blocked',
     reason: `This computer has a problem Kovo cannot fix itself: ${missing.map(tool => TOOLS[tool].missing).join('; ')}. ` +
-      `Kovo does not know this distro's package manager, so an administrator of this computer has to install: ${programs}.`,
-    remediation: userThenSetup(`Ask an administrator of this computer to install these with its package manager: ${programs}`),
+      `${why} an administrator of this computer has to install: ${programs}.`,
+    remediation: userThenSetup(`Ask an administrator of this computer to install these ${how}: ${programs}`),
     reasons: [...reasons, ...loads.reasons],
     // Last: a module that does not load stops the script, and by then the other changes are made.
     steps: [...steps, ...loads.steps],
@@ -555,13 +623,29 @@ function profileStep(name, who, lines) {
 }
 
 /**
- * The distro's own package manager; null when Kovo knows none of the installed ones. os-release decides first, because
- * any distro can carry another's manager as an extra package. Its `ID` comes before the `ID_LIKE` families.
+ * How packages get into /usr here, from the mount that has it (`/usr` or `/`; the last one mounted there counts). The file
+ * /run/ostree-booted is how libostree itself knows that it runs the system (`OSTREE_PATH_BOOTED`,
+ * https://github.com/ostreedev/ostree/blob/main/src/libostree/ostree-sysroot.c).
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @returns {Promise<SystemFiles>}
+ */
+async function systemFiles(ctx) {
+  // proc_pid_mountinfo(5): `id parent major:minor root mountpoint options [fields] - type source super-options`
+  const mounts = ((await readOrNull(ctx, '/proc/self/mountinfo')) ?? '').split('\n').map(line => line.split(' '))
+  const mount = mounts.findLast(fields => fields[4] === '/usr') ?? mounts.findLast(fields => fields[4] === '/')
+  const readOnly = [mount?.[5], mount?.at(-1)].some(options => options?.split(',').includes('ro'))
+  if (!readOnly) return 'writable'
+  return (await exists(ctx, '/run/ostree-booted')) && (await hasCommand(ctx, 'rpm-ostree')) ? 'ostree' : 'read_only'
+}
+
+/**
+ * The distro's own package manager that can install here; null when Kovo knows none of the installed ones. os-release
+ * decides first, because any distro can carry another's manager as an extra package. Its `ID` comes before the `ID_LIKE` families.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @returns {Promise<PackageManager | null>}
  */
 async function packageManager(ctx) {
+  const files = await systemFiles(ctx)
   const installed = []
-  for (const manager of PACKAGE_MANAGERS) if (await hasCommand(ctx, manager.name)) installed.push(manager)
+  for (const manager of PACKAGE_MANAGERS) if (manager.installsOn === files && (await hasCommand(ctx, manager.name))) installed.push(manager)
   for (const id of await distroIds(ctx)) {
     const own = installed.find(manager => manager.distros.includes(id))
     if (own !== undefined) return own
@@ -597,7 +681,8 @@ async function packageStep(ctx, tool, change) {
 }
 
 /** @param {Awaited<ReturnType<typeof rootRunner>>} root @param {PackageManager} manager @param {string} pkg */
-const removeStep = (root, manager, pkg) => `run \`${root.command(manager.remove(pkg))}\` if nothing else needs it`
+const removeStep = (root, manager, pkg) =>
+  `run \`${root.command(manager.remove(pkg))}\` if nothing else needs it${manager.installsOn === 'ostree' ? ', then restart' : ''}`
 
 /** "(1) a; (2) b" @param {string[]} items */
 const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; ')
@@ -611,7 +696,7 @@ const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; '
 async function writeRootScript(ctx, reasons, steps) {
   const p = linuxPaths(ctx.homedir)
   const text = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu',
-    ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]), ''].join('\n')
+    ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]), `echo ${shQuote(SCRIPT_DONE)}`, ''].join('\n')
   const again = (await readOrNull(ctx, p.enableScript)) === text ? ' If the script printed an error, show it to your agent.' : ''
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.writeFile(p.enableScript, text, { mode: 0o700 })

@@ -94,6 +94,13 @@ RHEL family), `pacman` (Arch), `zypper` (openSUSE) or `emerge` (Gentoo). On Gent
 there is none, and uses binary packages only when a binary package host is already set up; otherwise it compiles, which
 can take several minutes.
 
+On a system whose `/usr` is read-only and that `rpm-ostree` runs (Fedora Silverblue, Kinoite and similar), the script adds
+the package with `rpm-ostree install --apply-live` instead of `dnf`, and needs no restart. The undo,
+`rpm-ostree uninstall`, needs one. On any other read-only system Kovo does not offer an install that cannot work: an
+administrator has to install the programs, as below.
+
+When the script worked, its last line is "Kovo: done. Go back to your coding agent." Without that line it did not finish.
+
 With any other package manager, setup returns `env_missing` and names every missing program at once, with the usual
 package names. The first `remediation[]` entry has no `command`: relay it, because an admin has to install those programs.
 If Kovo's script can make the other changes, the next entry holds its line for the same admin, and `data.message` lists
@@ -127,6 +134,13 @@ When a second `remediation[]` entry starts with "Instead of the script", there i
 admin gives the account access to KVM. Its command, `kovo setup --runtime vm --json`, works only after the steps in its
 text (they include a new login), so never run it before the user says they are done. The user needs only one of the two;
 after the script, run plain `kovo setup --json`, not the `--runtime vm` command.
+
+## Kovo runs inside a container (Toolbx, Distrobox)
+
+When `message` says that Kovo runs inside a container that does not allow the user ids its sandbox needs, no script or
+password can help, because the limit is set outside the container. Relay the message: the user runs setup in a normal
+terminal of the computer, and a coding agent has to run there too. Do not run `kovo setup` again inside the container.
+Setup does work inside a container that can use `/dev/kvm` or an existing Docker.
 
 ## Scans cannot run on this computer
 

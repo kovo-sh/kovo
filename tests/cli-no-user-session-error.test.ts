@@ -25,6 +25,9 @@ const host = (code: string | null) => ({
 })
 
 const kvmFs = (code: string | null) => ({
+  async readFile(path: string) {
+    throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
+  },
   async open() {
     if (code !== null) throw Object.assign(new Error(code), { code })
     return { close: async () => {} }

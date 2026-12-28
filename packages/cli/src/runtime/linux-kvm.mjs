@@ -1,6 +1,7 @@
 // Can this Linux user run Kovo's hardware-accelerated VM, and if not, why and what an admin can do about it. Kovo works on
 // Docker without it, so every step named here is optional. Effects go through the injected `ctx`.
 import { userInfo } from 'node:os'
+import { idNamespace } from './linux-container.mjs'
 import { distroIds, linuxPaths, readOrNull, rootRunner, run, shQuote } from './linux-host.mjs'
 
 /**
@@ -42,13 +43,28 @@ export async function kvmAccess(fs) {
 /**
  * The admin step that lets `user` use the Kovo VM: the kvm group, then a NEW login shell (group membership is read at
  * login). Literal user name: in an admin's root shell (`su`), `$USER` is root.
+ *
+ * Image-based systems (Fedora Atomic) can have the group only in /usr/lib/group. `usermod` reads /etc/group alone, and can
+ * then report success and change nothing. Fedora's documentation copies the group's line first ("Unable to add user to group",
+ * https://docs.fedoraproject.org/en-US/fedora-silverblue/troubleshooting/); the command also checks that it worked.
  * @param {KvmCtx} ctx @param {string} user
  */
 export async function kvmGroupSteps(ctx, user) {
   const name = shQuote(user)
   const root = await rootRunner(ctx)
-  return `have an admin run \`${root.command(`usermod -aG kvm ${name}`)}\` once, then start a new login shell (\`su - ${name}\`)`
+  const add = `usermod -aG kvm ${name}`
+  const hasGroup = async file => /^kvm:/m.test((await readOrNull(ctx, file)) ?? '')
+  const line = !(await hasGroup('/etc/group')) && (await hasGroup('/usr/lib/group')) ? `sh -c ${shQuote(copyGroupThen(add, name))}` : add
+  return `have an admin run \`${root.command(line)}\` once, then start a new login shell (\`su - ${name}\`)`
 }
+
+/** The guarded copy makes a second run harmless. @param {string} add @param {string} name the quoted user name */
+const copyGroupThen = (add, name) => [
+  'grep -q "^kvm:" /etc/group || grep "^kvm:" /usr/lib/group >> /etc/group',
+  add,
+  `if id -nG ${name} | tr " " "\\n" | grep -qx kvm; then echo "Kovo: done. Now start a new login shell."`,
+  'else echo "Kovo: the user is still not in the kvm group." >&2; exit 1; fi',
+].join('; ')
 
 /** Is `user` in the kvm group now, whether or not this login has it yet? @returns {Promise<boolean | null>} null: unknown */
 async function inKvmGroup(ctx, user) {
@@ -58,11 +74,12 @@ async function inKvmGroup(ctx, user) {
 
 /**
  * Remember that Kovo asked for {@link kvmGroupSteps}, so uninstall can name the undo. A user who is already in the group
- * was not added because of this ask.
+ * was not added because of this ask, and inside a container Kovo does not ask.
  * @param {Pick<import('./linux.mjs').RuntimeCtx, 'exec' | 'env' | 'fs' | 'homedir'>} ctx @param {string} user
  */
 export async function recordKvmGroupAsk(ctx, user) {
   if ((await kvmAccess(ctx.fs)).kind !== 'denied' || (await inKvmGroup(ctx, user)) !== false) return
+  if ((await idNamespace(ctx)).kind === 'some_ids') return
   const p = linuxPaths(ctx.homedir)
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.writeFile(p.kvmGroupAsked, `${user}\n`)
@@ -86,9 +103,11 @@ export async function kvmGroupChange(ctx) {
  */
 export async function probeKvm(ctx) {
   const access = await kvmAccess(ctx.fs)
+  if (access.kind === 'usable') return { kind: 'kvm' }
+  // Neither a group nor a kernel module can be added from in there.
+  const ids = await idNamespace(ctx)
+  if (ids.kind === 'some_ids') return { kind: 'no_kvm', reason: `Kovo runs inside ${ids.where} that cannot use /dev/kvm.` }
   switch (access.kind) {
-    case 'usable':
-      return { kind: 'kvm' }
     case 'absent':
       return { kind: 'no_kvm', reason: await absentReason(ctx) }
     case 'denied': {
