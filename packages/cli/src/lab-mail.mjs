@@ -31,7 +31,7 @@ const messageLines = m => [
 export async function cmdLabMail(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'lab mail', async plainEmit => {
     const home = resolveHome(ctx)
-    const lab = await resolveLabRepo(ctx, flags, { gitTopLevel, ...overrides }, loadSetupState(home, ctx.now()))
+    const lab = await resolveLabRepo(ctx, home, flags, { gitTopLevel, ...overrides }, loadSetupState(home, ctx.now()))
     const emit = labScopedEmit(plainEmit, lab)
     const boot = [remediation('Boot the lab, then have the app send its email', 'kovo lab boot')]
     const record = readLabRecord(home, labProjectName(lab.repo))

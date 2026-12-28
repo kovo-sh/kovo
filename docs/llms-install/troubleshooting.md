@@ -29,7 +29,7 @@ config hides a release this new, and Kovo does not override it.
 ## Which server image runs
 
 An npm install runs the server image released with its CLI version (`ghcr.io/kovo-sh/kovo:v<version>`). A
-`KOVO_INSTALL_REF` install runs the image built from the same commit as its CLI (`ghcr.io/kovo-sh/kovo:sha-<7 hex>`);
+`KOVO_INSTALL_REF` install runs the image built from the same commit as its CLI (`ghcr.io/kovo-sh/kovo:sha-<commit>`);
 on a branch whose commit has no image yet, it runs the nearest published one and warns. The CLI checks the running
 server after every start and stops with an `error` envelope naming both versions if they differ; run its
 `remediation[].command` (`kovo up --pull --json`). After a reinstall, the next `kovo setup` or `kovo lab boot` moves

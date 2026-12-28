@@ -44,7 +44,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-03 [ref:troubleshooting] Node is reused or downloaded pinned and hash-checked. «checked against a pinned SHA-256 hash»
 - S1-04 [ref:troubleshooting] Default npm source with integrity checks. «`npm audit signatures`»
 - S1-05 [ref:troubleshooting] A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
-- S1-06 [ref:troubleshooting] Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<7 hex>`» «`kovo up --pull --json`»
+- S1-06 [ref:troubleshooting] Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<commit>`» «`kovo up --pull --json`»
 - S1-07 [cli:stack-upgrade.mjs] On a git install, upgrading means re-running the installer it came from. «re-run the installer this Kovo came from»
 - S1-08 [ref:troubleshooting] A failed install changes nothing and never switches source. «it never switches to the other source»
 - S1-09 [ref:troubleshooting] An npm `min-release-age`/`before` setting can hide a new release; tell the user. «If the error names an npm setting such as `min-release-age` or `before`»

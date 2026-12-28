@@ -1,4 +1,5 @@
 // Production ports of the setup commands (tests override them), and picking the app to test.
+import { appFolders, knownFolder } from './app-folder.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown } from './lab-boot.mjs'
@@ -26,7 +27,9 @@ import { runtimeChoiceDeps } from './setup-runtime.mjs'
 import { ask, bootId, openBrowser } from './setup-host.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { jobDeps } from './setup-jobs.mjs'
+import { loadSetupState } from './setup-state.mjs'
 import { pullStackImages } from './stack.mjs'
+import { resolveHome } from './rpc.mjs'
 import { CliError } from './util.mjs'
 
 /** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
@@ -92,12 +95,16 @@ export async function pickApp(ctx, flags, deps, interactive) {
         candidates,
       }
   }
+  const known = path => {
+    const home = resolveHome(ctx)
+    return knownFolder(home, appFolders(loadSetupState(home, ctx.now())), path)
+  }
   const app =
     result.app.kind === 'url'
       ? { kind: 'url', url: result.app.origin }
       : choice.kind === 'github'
         ? { kind: 'github', url: choice.url, path: result.app.path }
-        : { kind: result.app.kind, path: result.app.path }
+        : { kind: result.app.kind, path: known(result.app.path) }
   // Kovo's own clone has the repository's bytes; a folder the user checked out may not.
   const scripts = app.kind === 'repo' || app.kind === 'folder' ? await deps.crlfScripts(ctx, app.path) : []
   return { kind: 'selected', app, crlfScripts: scripts }

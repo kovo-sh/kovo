@@ -1,6 +1,7 @@
 // The repo a lab-scoped command (`kovo lab boot|down`) acts on, and the remediation that keeps acting on it.
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { appFolders, knownFolder } from './app-folder.mjs'
 import { userShellQuote } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
@@ -17,25 +18,27 @@ import { CliError } from './util.mjs'
  * One rule for every lab-scoped command: explicit `--repo` wins; else the current folder when it has
  * `.kovo/lab.json` (a plain folder without git too); else the cwd's git repo when it has a `.kovo/` lab; else the
  * setup-selected app; else the cwd's git repo (a first boot before setup picked an app).
- * @param {{ cwd: string, platform: string }} ctx @param {{ repo?: string }} flags
+ * The repo is the path Kovo knows the folder by (`knownFolder`).
+ * @param {{ cwd: string, platform: string }} ctx @param {string} home @param {{ repo?: string }} flags
  * @param {{ gitTopLevel: (ctx: { cwd: string }) => Promise<string | null> }} deps
- * @param {{ app: import('./setup-state.mjs').SetupApp | null }} state
+ * @param {import('./setup-state.mjs').SetupState} state
  * @returns {Promise<LabRepo | null>} null when neither the current folder nor setup names a local app
  */
-export async function findLabRepo(ctx, flags, deps, state) {
+export async function findLabRepo(ctx, home, flags, deps, state) {
+  const known = path => knownFolder(home, appFolders(state), resolve(ctx.cwd, path))
   const selected = state.app && state.app.kind !== 'url' ? state.app.path : null
   const selectedRepo = selected === null ? null : resolve(ctx.cwd, selected)
   const { platform } = ctx
   if (flags.repo !== undefined) {
-    const repo = resolve(ctx.cwd, flags.repo)
-    const here = await findLabRepo(ctx, {}, deps, state)
+    const repo = known(flags.repo)
+    const here = await findLabRepo(ctx, home, {}, deps, state)
     return { kind: 'flag', repo, selectedRepo, platform, otherHere: here?.repo !== repo }
   }
   const otherHere = false
   const cwd = resolve(ctx.cwd)
-  if (existsSync(join(cwd, '.kovo', 'lab.json'))) return { kind: 'cwd', repo: cwd, selectedRepo, platform, otherHere }
+  if (existsSync(join(cwd, '.kovo', 'lab.json'))) return { kind: 'cwd', repo: known(cwd), selectedRepo, platform, otherHere }
   const top = await deps.gitTopLevel(ctx)
-  const cwdRepo = top === null ? null : resolve(ctx.cwd, top)
+  const cwdRepo = top === null ? null : known(top)
   if (cwdRepo !== null && existsSync(join(cwdRepo, '.kovo')))
     return { kind: 'cwd', repo: cwdRepo, selectedRepo, platform, otherHere }
   if (selectedRepo !== null) return { kind: 'setup_app', repo: selectedRepo, selectedRepo, platform, otherHere }
@@ -52,11 +55,11 @@ export async function resolveLabRepo(...args) {
 
 /**
  * The app setup chose, as the repo of the lab commands `kovo setup` and `kovo status` print; null without a local app.
- * @param {Parameters<typeof findLabRepo>[0]} ctx @param {Parameters<typeof findLabRepo>[2]} deps
- * @param {Parameters<typeof findLabRepo>[3]} state @returns {Promise<LabRepo | null>}
+ * @param {Parameters<typeof findLabRepo>[0]} ctx @param {string} home @param {Parameters<typeof findLabRepo>[3]} deps
+ * @param {Parameters<typeof findLabRepo>[4]} state @returns {Promise<LabRepo | null>}
  */
-export async function chosenLabRepo(ctx, deps, state) {
-  const here = await findLabRepo(ctx, {}, deps, state)
+export async function chosenLabRepo(ctx, home, deps, state) {
+  const here = await findLabRepo(ctx, home, {}, deps, state)
   if (here === null || here.selectedRepo === null) return null
   return { ...here, kind: 'setup_app', repo: here.selectedRepo, otherHere: here.repo !== here.selectedRepo }
 }

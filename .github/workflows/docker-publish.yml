@@ -228,6 +228,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.prep.outputs.oci_version }}
           tags: |
             type=raw,value=edge,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.prep.outputs.release_tag }},enable=${{ steps.prep.outputs.is_release == 'true' }}
             type=raw,value=${{ steps.prep.outputs.minor_tag }},enable=${{ steps.prep.outputs.enable_minor == 'true' }}
@@ -309,7 +310,8 @@ jobs:
           enable_minor="false"
           enable_latest="false"
           oci_version="sha-${short_sha}"
-          worker_image="ghcr.io/${owner}/kovo-worker:sha-${short_sha}"
+          # By the full commit: the short name can belong to another commit that starts with the same characters.
+          worker_image="ghcr.io/${owner}/kovo-worker:sha-${git_sha}"
 
           if [[ -n "$INPUT_RELEASE_TAG" ]]; then
             if [[ ! "$INPUT_RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
@@ -364,6 +366,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.prep.outputs.oci_version }}
           tags: |
             type=raw,value=edge,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.prep.outputs.release_tag }},enable=${{ steps.prep.outputs.is_release == 'true' }}
             type=raw,value=${{ steps.prep.outputs.minor_tag }},enable=${{ steps.prep.outputs.enable_minor == 'true' }}
@@ -486,6 +489,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ steps.prep.outputs.owner }}/kovo-worker
           tags: |
             type=raw,value=edge,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.prep.outputs.release_tag }},enable=${{ steps.prep.outputs.is_release == 'true' }}
             type=raw,value=${{ steps.prep.outputs.minor_tag }},enable=${{ steps.prep.outputs.enable_minor == 'true' }}
@@ -530,6 +534,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ steps.prep.outputs.owner }}/kovo
           tags: |
             type=raw,value=edge,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=long,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-,format=short,enable=${{ steps.prep.outputs.is_release != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.prep.outputs.release_tag }},enable=${{ steps.prep.outputs.is_release == 'true' }}
             type=raw,value=${{ steps.prep.outputs.minor_tag }},enable=${{ steps.prep.outputs.enable_minor == 'true' }}

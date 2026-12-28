@@ -390,7 +390,7 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
       throw new CliError('Usage: kovo lab vendor <name> --use fake|test|off', { exitCode: 8 })
     const deps = { gitTopLevel, ...overrides }
     const home = resolveHome(ctx)
-    const lab = await resolveLabRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
+    const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
     const emit = labScopedEmit(plainEmit, lab)
     const promptKey = deps.promptVendorKey ?? terminalKeyPrompt
     const chosen = await chooseVendor(lab.repo, name, /** @type {VendorUse} */ (flags.use), promptKey)
