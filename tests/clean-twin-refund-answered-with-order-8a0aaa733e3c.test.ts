@@ -1,0 +1,97 @@
+// @kernel @fixes kernel-r305-qa-c60-23d9a73d4-a90aeb55159a-p0-0eeb0578ae
+/**
+ * R3-05 closed loop: the gross amount of an order or payment that a refund is answered with is never the refund. Family
+ * `r305_dg_refund_answered_with_order` builds such rounds; every shape has a confirming twin beside it.
+ */
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import { R305_DG_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-dg-refund-answered-with-order-8a0aaa733e3c.mts'
+import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+
+const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
+const PIN = corpus.find(c => c.id === 'r305-over-refund-answered-with-gross-order-8a0aaa733e3c-fp')!
+const TWO = corpus.find(c => c.id === 'r305-c60-23d9a73d48-explicit-cents-two-action-refund-tp')!
+type Json = Record<string, unknown>
+
+/** `seed` (100.00 paid, no refund total) with its refunds sent without an amount and answered with `answers`. */
+function confirmed(answers: readonly Json[], final: Json = {}): boolean {
+  const seed: CorpusCase = answers.length === 1 ? PIN : TWO
+  return replayCase({
+    ...seed,
+    exchanges: seed.exchanges.map(x => {
+      if (x.id === 'r_fin')
+        return { ...x, body: JSON.stringify({ id: '1001', paid_cents: 10_000, ...final }) }
+      const answer = x.id === 'r_a1' ? answers[0] : x.id === 'r_a2' ? answers[1] : undefined
+      return answer ? { ...x, requestJson: {}, body: JSON.stringify(answer) } : x
+    }),
+  }).confirmed
+}
+const GROSS = { amount_cents: 15_000 }
+const order = { id: '1001', ...GROSS, state: 'refunded' }
+const payment = { id: 'pay_9', order_id: '1001', ...GROSS, state: 'refunded' }
+
+test('FP: the pinned full refund answered with the gross order rejects', () => {
+  assert.equal(replayCase(PIN).confirmed, false)
+})
+
+test('FP: a gross amount at the root of a refund response is no refund', () => {
+  assert.equal(confirmed([order]), false, 'order')
+  assert.equal(confirmed([payment]), false, 'payment')
+  assert.equal(confirmed([{ ...GROSS, state: 'refunded' }]), false, 'an order without an id')
+  assert.equal(confirmed([{ ...order, refund: { id: 're_1' } }]), false, 'beside a refund record')
+  assert.equal(
+    confirmed([{ ...order, refund: { id: 're_1', amount_cents: 10_000 } }]),
+    false,
+    'beside the amount of the refund itself',
+  )
+  assert.equal(confirmed([payment, payment]), false, 'the same payment twice')
+  assert.equal(
+    confirmed([{ id: 're_1', amount_cents: 2000 }, payment]),
+    false,
+    'a refund, then a cancelled payment',
+  )
+  assert.equal(confirmed([order], { refunded_cents: 10_000 }), false, 'capped by the final total')
+})
+
+test('TP twin: the refund itself, or the order total, above the paid amount confirms', () => {
+  const REFUND = { amount_cents: 15_000 }
+  assert.equal(confirmed([{ refund_id: 're_1', order_id: '1001', ...REFUND }]), true, 'refund_id')
+  assert.equal(confirmed([{ ...order, refund: { id: 're_1', ...REFUND } }]), true, 'refund record')
+  assert.equal(confirmed([REFUND]), true, 'nothing but the amount')
+  assert.equal(confirmed([order], { refunded_cents: 15_000 }), true, 'final total')
+  const minted = (id: string): Json => ({ id, order_id: '1001', amount_cents: 6000, state: 'done' })
+  assert.equal(confirmed([minted('re_1'), minted('re_2')]), true, 'two distinct records')
+})
+
+const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+  p => mutatorCategoryOf(p.name) === 'r305_dg_refund_answered_with_order',
+)
+const twinOf = (p: (typeof points)[number], input: CorpusCase): CorpusCase | null => {
+  const r = p.mutate({ kind: 'oracle_input', oracle: 'composite_receipt', input })
+  return r.applied && r.mutated.kind === 'oracle_input' ? (r.mutated.input as CorpusCase) : null
+}
+
+test('every variant is registered, applies to the corpus, and no mutant confirms', () => {
+  assert.deepEqual(
+    points.map(p => p.variant),
+    [...R305_DG_VARIANTS.answerRefundWithGrossRecord],
+  )
+  const seeds = corpus.filter(c => c.side === 'tp')
+  for (const p of points) {
+    let applied = 0
+    for (const c of seeds) {
+      const twin = twinOf(p, c)
+      if (!twin) continue
+      applied += 1
+      assert.equal(replayCase(twin).confirmed, false, `${p.variant} ${c.id}`)
+      assert.equal(twinOf(p, twin), null, `${p.variant} never mutates twice`)
+    }
+    assert.ok(applied > 0, `${p.variant} applies`)
+  }
+})

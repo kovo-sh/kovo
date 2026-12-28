@@ -483,23 +483,56 @@ export function refundTotalReader(
     final = totalOf(finJson)
   return baseline === 'ambiguous' || final === 'ambiguous' ? undefined : { baseline, final }
 }
-/** Whether `node` is the refund a response reports: its root, the holder of an explicit refund id, or a `refund` record. */
-const isRefundRecord = (response: unknown, node: object): boolean =>
-  node === response ||
-  Object.keys(node).some(
-    k => k.toLowerCase() !== 'id' && ECON_KEYS.refundId.includes(k.toLowerCase()),
-  ) ||
-  findBfsField(response, ['refund'], v => (v === node ? true : undefined), false) === true
+/**
+ * Whether `node` is the refund a response reports: the holder of an explicit refund id, a `refund` record, or a root
+ * that holds nothing but the amount.
+ *
+ * 8a0aaa733e3c: any other root is no proof. A refund route often answers with the updated order or payment, whose
+ * `amount_cents` is its gross amount.
+ */
+const isRefundRecord = (response: unknown, node: object): boolean => {
+  const keys = Object.keys(node).map(k => k.toLowerCase())
+  return (
+    keys.some(k => k !== 'id' && ECON_KEYS.refundId.includes(k)) ||
+    (node === response && keys.every(k => ECON_KEYS.actRefund.includes(k))) ||
+    findBfsField(response, ['refund'], v => (v === node ? true : undefined), false) === true
+  )
+}
+/**
+ * Whether several responses are each a record of their own: the same members, and a different bare `id` in each. The one
+ * order or payment that every refund updates shows the same `id` each time.
+ */
+function areDistinctRecords(responses: readonly unknown[]): boolean {
+  const roots = responses.map(r =>
+      r !== null && typeof r === 'object' && !Array.isArray(r) ? Object.entries(r) : [],
+    ),
+    ids = roots.flatMap(es =>
+      es.flatMap(([k, v]) => (k.toLowerCase() === 'id' ? (acctKeyOf(v) ?? []) : [])),
+    ),
+    shapes = roots.map(es => JSON.stringify(es.map(([k]) => k).sort()))
+  return (
+    roots.length > 1 &&
+    ids.length === roots.length &&
+    new Set(ids).size === ids.length &&
+    new Set(shapes).size === 1
+  )
+}
 /**
  * c60-23d9a73d48: each refund response's own amount in cents. One labelled in cents counts only in the refund's own
  * record (`isRefundRecord`), so the `amount_cents` of a payment or a fee is no refund. When any response shows an amount
  * without a label, the amounts count only if together they are exactly the growth of the order's total in cents.
+ *
+ * 8a0aaa733e3c: one at the root of a response that is not shown to be the refund counts only when the order's final
+ * refund total caps it (`windowRefunds`), or when the responses are distinct records (`areDistinctRecords`).
+ * Stated limit (fail closed): a single `{ id: 're_1', amount_cents: 14000 }` without a final total is refused, since on
+ * the wire it is the same as the payment of a partly paid order.
  */
 export function refundAmountsInCents(
   responses: readonly unknown[],
   totals: RefundReadTotals,
 ): readonly (number | undefined)[] {
-  const K = ECON_KEYS
+  const K = ECON_KEYS,
+    rootsCount = totals.final !== undefined || areDistinctRecords(responses)
   const amounts = responses.map(r => {
     const nodeWhere = (accept: (n: object) => boolean) =>
       findBfsField(
@@ -508,12 +541,18 @@ export function refundAmountsInCents(
         (v, n) => (Number.isFinite(v) && accept(n) ? n : undefined),
         true,
       )
-    const own = nodeWhere(n => isRefundRecord(r, n)),
-      node = own ?? nodeWhere(n => heldUnder(n, K.actRefundCents).length === 0)
+    const node =
+      nodeWhere(n => isRefundRecord(r, n)) ??
+      nodeWhere(n => n === r) ??
+      nodeWhere(n => heldUnder(n, K.actRefundCents).length === 0)
     if (node === undefined) return { labelled: true, value: undefined }
-    return heldUnder(node, K.actRefundCents).length > 0
-      ? { labelled: true, value: labelledCents(node, K.actRefundCents, K.actRefundUnlabelled) }
-      : { labelled: false, value: heldUnder(node, K.actRefundUnlabelled)[0] }
+    if (heldUnder(node, K.actRefundCents).length === 0)
+      return { labelled: false, value: heldUnder(node, K.actRefundUnlabelled)[0] }
+    const counts = rootsCount || isRefundRecord(r, node)
+    return {
+      labelled: true,
+      value: counts ? labelledCents(node, K.actRefundCents, K.actRefundUnlabelled) : undefined,
+    }
   })
   const values = amounts.map(a => a.value)
   if (amounts.every(a => a.labelled)) return values
