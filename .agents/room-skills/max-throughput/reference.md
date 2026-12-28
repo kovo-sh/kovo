@@ -33,7 +33,7 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 ### Transport & Security Invariant (non-negotiable)
 
 - **Code in:** committed `HEAD` only via `git bundle` streamed over SSH stdin (no remote git credentials; untracked/ignored/secret files never leave host). GitHub auth and coordinator source keys stay strictly local ([AGENTS.md](../../../AGENTS.md#environment-safety--credentials)); `scripts/kovo-pool-sync.mjs` structurally refuses `*.pat`, `github*`, and `~/.config/guardian-git`.
-- **Credentials in:** derived runtime provider keys (`$KOVO_DATA_DIR/credentials/<profile-id>`) sync via `scripts/kovo-pool-sync.mjs --with-creds` (base64 over SSH stdin into `0600` files) or ephemeral `0600` files in `0700` `mktemp` dirs wiped by `trap … EXIT` (never in argv, env, logs, repos, or local shell vars; print profile names only). `~/.codex/auth.json` never leaves `local`.
+- **Credentials in:** derived runtime provider keys (`$KOVO_DATA_DIR/credentials/<profile-id>`) sync via `scripts/kovo-pool-sync.mjs --with-creds` (base64 over SSH stdin into `0600` files) or ephemeral `0600` files in `0700` `mktemp` dirs wiped by `trap … EXIT` (never in argv, env, logs, repos, or local shell vars; print profile names only). `~/.codex/auth.json` is never copied between nodes; each attested node signs in itself.
 - **Results out:** commits (as bundles) + secret-free JSON/SQLite (`scorecard.json`, `report.json`, `findings.json`, `kovo.sqlite`) into a `0700` dir outside git working trees. Strict host-alias validation (`ssh … -- <host>`).
 
 ## 2. The 5 Standing Velocity Primitives (Continuous AIMD Feeder)
