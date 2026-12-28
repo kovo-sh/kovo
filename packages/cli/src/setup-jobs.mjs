@@ -602,16 +602,26 @@ export const labWarnings = result => (result.warnings ?? []).map(({ code, messag
 
 /**
  * The warnings of a restore that ended while no `kovo setup` call was waiting for it (it took longer than a call waits,
- * or the start job ran it): its unread "ready" is taken, so they are told once. The "ready" of a `kovo lab boot` stays for
- * that command. @param {string} home @param {SetupState} state @param {number} now @returns {Warning[]}
+ * or the start job ran it); null without such a restore. Only looks, so `kovo status` can show them on every call. The
+ * "ready" of a `kovo lab boot` is for that command. @param {string} home @param {SetupState} state @returns {Warning[] | null}
+ */
+export function unreadRestoreWarnings(home, state) {
+  const repo = labRecorded(state)
+  const left = repo === null ? null : readJob(home, labJobName(repo))
+  if (left?.kind !== 'finished' || left.task?.kind !== 'lab_restore' || left.result.kind !== 'ready') return null
+  return labWarnings(/** @type {Extract<LabJobResult, { kind: 'ready' }>} */ (left.result))
+}
+
+/**
+ * {@link unreadRestoreWarnings} for `kovo setup`: the restore's "ready" is taken, so they are told once.
+ * @param {string} home @param {SetupState} state @param {number} now @returns {Warning[]}
  */
 export function takeRestoreWarnings(home, state, now) {
+  const warnings = unreadRestoreWarnings(home, state)
   const repo = labRecorded(state)
-  if (repo === null) return []
-  const left = readJob(home, labJobName(repo))
-  if (left?.kind !== 'finished' || left.task?.kind !== 'lab_restore' || left.result.kind !== 'ready') return []
+  if (warnings === null || repo === null) return []
   dropOutdatedReady(home, labJobName(repo), now)
-  return labWarnings(/** @type {Extract<LabJobResult, { kind: 'ready' }>} */ (left.result))
+  return warnings
 }
 
 /** @param {JobPoll<LabJobResult>} poll @returns {LabRevival} */
