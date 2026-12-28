@@ -198,7 +198,9 @@ export function effectiveFailbackDemotedUntilMs(
 ): number {
   const untilMs = failbackDemotedUntilMs(state)
   const d = state?.demotion
-  return d && capCooldownMs !== undefined ? Math.min(untilMs, d.holdFromMs + capCooldownMs) : untilMs
+  return d && capCooldownMs !== undefined
+    ? Math.min(untilMs, d.holdFromMs + capCooldownMs)
+    : untilMs
 }
 
 /**

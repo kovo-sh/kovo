@@ -18,7 +18,10 @@ import {
   noteFailbackFaultEpisode,
 } from '../src/server/runtime/llm/provider-circuit-failback.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
-import { compareFallbackLatency, recentLatencyMedian } from '../src/server/runtime/llm/provider-latency.ts'
+import {
+  compareFallbackLatency,
+  recentLatencyMedian,
+} from '../src/server/runtime/llm/provider-latency.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
 
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'

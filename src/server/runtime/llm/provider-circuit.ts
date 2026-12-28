@@ -86,7 +86,11 @@ import {
   tripBackoffMs,
 } from './provider-circuit-record.ts'
 import { checkStreamDropEpisode } from './provider-contracts.ts'
-import { compareFallbackLatency, type FallbackLatencyVerdict, latencyP99 } from './provider-latency.ts'
+import {
+  compareFallbackLatency,
+  type FallbackLatencyVerdict,
+  latencyP99,
+} from './provider-latency.ts'
 
 export type {
   ProviderCircuitBreakerOptions,
@@ -396,7 +400,10 @@ export class ProviderCircuitBreakerRouter {
     if (now >= untilMs) return untilMs
     const fallbacks = candidates
       .slice(candidates.findIndex(c => c.id === id) + 1)
-      .filter(c => ['routable', 'probe'].includes(this.availability(c.id, now)))
+      .filter(c => {
+        const availability = this.availability(c.id, now)
+        return availability === 'routable' || availability === 'probe'
+      })
     const standIn = fallbacks.find(c => this.isHealthy(c.id, now)) ?? fallbacks[0]
     if (!standIn || this.fallbackVerdict(standIn.id, id, now) === null) return untilMs
     return effectiveFailbackDemotedUntilMs(state, this.slowFallbackHoldMs())
@@ -415,10 +422,7 @@ export class ProviderCircuitBreakerRouter {
   ): ProviderFailbackRelease | null {
     const verdict = this.fallbackVerdict(pinned.providerId, leadId, now)
     const lead = this.providers.get(leadId)?.failback
-    if (
-      verdict === null ||
-      now < effectiveFailbackDemotedUntilMs(lead, this.slowFallbackHoldMs())
-    )
+    if (verdict === null || now < effectiveFailbackDemotedUntilMs(lead, this.slowFallbackHoldMs()))
       return null
     return {
       ...verdict,
