@@ -3,23 +3,23 @@
  * made after the job's dispatch base (never the base or older main history) that touches the job's lease, and with no
  * `## Deliverable Check` manifest (or no lease) the outcome is `unverified` (exit 1), never `already_on_main`.
  */
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { classifyNoCommits, noCommitsResult } from '../scripts/lib/no-commits-outcome.mts'
-import { commit, noCommitsFixture, sh } from './helpers/no-commits-fixture.ts'
+import { classifyAside, commit, noCommitsFixture, sh } from './helpers/no-commits-fixture.ts'
 
 const fixtures: Array<ReturnType<typeof noCommitsFixture>> = []
 after(() => fixtures.forEach(f => f.dispose()))
-const fresh = () => {
-  const f = noCommitsFixture()
+const fresh = (f = noCommitsFixture()) => {
   fixtures.push(f)
   return f
 }
 const holdsB = { must_exist: [{ kind: 'file', path: 'src/b.ts' }], must_not_exist: [] }
 
-describe('ALREADY_ON_MAIN bare claim', () => {
+// Side by side: every case owns its fixture directory and none changes process-wide state.
+describe('ALREADY_ON_MAIN bare claim', { concurrency: true }, () => {
   it('citing the dispatch base itself (or older history) never settles, manifest or not', async () => {
     const f = fresh()
     for (const promptFile of [
@@ -93,16 +93,17 @@ describe('ALREADY_ON_MAIN bare claim', () => {
     assert.equal(noCommitsResult(out).exit, 0)
   })
 
-  it('a CI heal claim is never trusted bare: no manifest, a red main, or a commit that fixed nothing', async () => {
+  it('a CI heal claim is never trusted bare: no manifest, a red main, or a commit that fixed nothing', async t => {
     const f = fresh()
     const landed = commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'the fix')
     const later = commit(f.repo, 'src/c.ts', 'export const c = 3\n', 'not the fix')
     const claim = (promptFile: string, sha: string) =>
-      classifyNoCommits(
-        { ...f.job(promptFile, null), baseSha: later, alreadyFixedAfterSha: f.base },
-        `ALREADY_ON_MAIN: ${sha}`,
-        f.deps,
-      )
+      classifyAside(t, {
+        root: f.root,
+        job: { ...f.job(promptFile, null), baseSha: later, alreadyFixedAfterSha: f.base },
+        text: `ALREADY_ON_MAIN: ${sha}`,
+        env: f.deps.env,
+      })
     assert.equal((await claim(f.brief(holdsB), landed)).kind, 'already_on_main')
     assert.equal((await claim(f.brief(null), landed)).kind, 'unverified')
     const red = { must_exist: [{ kind: 'file', path: 'src/nope.ts' }], must_not_exist: [] }
@@ -116,23 +117,25 @@ describe('ALREADY_ON_MAIN bare claim', () => {
 
   /** A CI heal claim whose check runs `src/check.mjs` as a real exit command. */
   const healClaim = (
+    t: TestContext,
     f: ReturnType<typeof noCommitsFixture>,
     failed: string,
     sha: string,
     cmd = [process.execPath, 'src/check.mjs'],
     env: Record<string, string> = {},
   ) =>
-    classifyNoCommits(
-      {
+    classifyAside(t, {
+      root: f.root,
+      job: {
         ...f.job(f.brief({ exit_commands: [{ id: 'tests', cmd }] }), null),
         baseSha: sh(f.repo, 'rev-parse', 'main'),
         alreadyFixedAfterSha: failed,
       },
-      `ALREADY_ON_MAIN: ${sha}`,
-      { ...f.deps, env: { ...process.env, ...f.deps.env, ...env } },
-    )
+      text: `ALREADY_ON_MAIN: ${sha}`,
+      env: { ...process.env, ...f.deps.env, ...env },
+    })
 
-  it('a CI heal never settles on a stream commit forked before the failed head; its merge commit can', async () => {
+  it('a CI heal never settles on a stream commit forked before the failed head; its merge commit can', async t => {
     const f = fresh()
     sh(f.repo, 'checkout', '-q', '-b', 'side')
     const side = commit(f.repo, 'src/fix.mjs', 'export const ok = true\n', 'stream commit')
@@ -140,7 +143,7 @@ describe('ALREADY_ON_MAIN bare claim', () => {
     // Flake class: the check is green on the failed head itself, but its file is absent on the old fork point.
     const flaky = commit(f.repo, 'src/check.mjs', 'process.exit(0)\n', 'adds the flaky test')
     sh(f.repo, 'merge', '-q', '--no-ff', '--no-edit', 'side')
-    const out = await healClaim(f, flaky, side)
+    const out = await healClaim(t, f, flaky, side)
     assert.equal(out.kind, 'empty_unexpected')
     assert.match(noCommitsResult(out).detail, /first parent .* does not contain failed head/)
 
@@ -153,12 +156,12 @@ describe('ALREADY_ON_MAIN bare claim', () => {
     const unrelated = commit(g.repo, 'src/c.ts', 'export const c = 3\n', 'still red')
     sh(g.repo, 'merge', '-q', '--no-ff', '--no-edit', 'side')
     const merge = sh(g.repo, 'rev-parse', 'HEAD')
-    assert.equal((await healClaim(g, red, merge)).kind, 'already_on_main')
+    assert.equal((await healClaim(t, g, red, merge)).kind, 'already_on_main')
     // Its parent is red and main is green, but the check is still red on the commit itself.
-    assert.equal((await healClaim(g, red, unrelated)).kind, 'empty_unexpected')
+    assert.equal((await healClaim(t, g, red, unrelated)).kind, 'empty_unexpected')
   })
 
-  it('a CI heal never reads a faulted parent run (kill, wrapped kill, timeout, spawn failure) as red', async () => {
+  it('a CI heal never reads a faulted parent run (kill, wrapped kill, timeout, spawn failure) as red', async t => {
     const f = fresh()
     const failed = commit(f.repo, 'src/other.ts', 'export const o = 1\n', 'failed head')
     // Green once src/b.ts exists; before that the run ends the way `mode` says.
@@ -172,22 +175,27 @@ if (!existsSync('src/b.ts')) {
 `
     commit(f.repo, 'src/check.mjs', body, 'check')
     const landed = commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'cited')
+    // Each run owns a copy of the repo, so the runs overlap.
     const run = (mode: string, env = {}) =>
-      healClaim(f, failed, landed, [process.execPath, 'src/check.mjs', mode], env)
-    assert.equal((await run('1')).kind, 'already_on_main', 'an observed test failure is red')
-    for (const [mode, why, env] of [
-      ['kill', /killed by SIGKILL/, {}],
-      ['137', /exit 137/, {}],
-      ['hang', /timed out after/, { KOVO_DELIVERABLE_TIMEOUT_MS: '700' }],
-    ] as const) {
+      healClaim(t, fresh(f.copy()), failed, landed, [process.execPath, 'src/check.mjs', mode], env)
+    const observedRed = async () =>
+      assert.equal((await run('1')).kind, 'already_on_main', 'an observed test failure is red')
+    const faulted = (
+      [
+        ['kill', /killed by SIGKILL/, {}],
+        ['137', /exit 137/, {}],
+        ['hang', /timed out after/, { KOVO_DELIVERABLE_TIMEOUT_MS: '700' }],
+      ] as const
+    ).map(async ([mode, why, env]) => {
       const out = await run(mode, env)
       assert.equal(out.kind, 'empty_unexpected', mode)
       assert.match(noCommitsResult(out).detail, why)
-    }
+    })
+    await Promise.all([observedRed(), ...faulted])
     writeFileSync(join(f.repo, 'tool'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
     sh(f.repo, 'add', '-A')
     sh(f.repo, 'commit', '-q', '-m', 'adds the tool')
-    const spawn = await healClaim(f, failed, sh(f.repo, 'rev-parse', 'HEAD'), ['./tool'])
+    const spawn = await healClaim(t, f, failed, sh(f.repo, 'rev-parse', 'HEAD'), ['./tool'])
     assert.equal(spawn.kind, 'empty_unexpected')
     assert.match(noCommitsResult(spawn).detail, /spawn failed/)
   })
