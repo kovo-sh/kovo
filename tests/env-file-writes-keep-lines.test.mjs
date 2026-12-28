@@ -111,11 +111,7 @@ for (const [what, text, line = 1] of TAKEN_IN)
 
 /** [what, before, after] */
 const SAVED = [
-  [
-    'a complete key block goes as a whole',
-    `A=1\nKEY="${PEM}"\nB=2\n`,
-    'A=1\nB=2\nKEY=new\n',
-  ],
+  ['a complete key block goes as a whole', `A=1\nKEY="${PEM}"\nB=2\n`, 'A=1\nB=2\nKEY=new\n'],
   [
     'complete JSON goes as a whole',
     'A=1\nKEY=\'{\n  "a": ["b"]\n}\n\' # why\nB=2\n',
