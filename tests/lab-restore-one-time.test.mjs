@@ -168,8 +168,7 @@ async function bootedLab(t, services) {
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
   /** The computer restarts: what still ran was killed. */
   const reboot = () => {
-    for (const [name, row] of state.rows)
-      if (row.State === 'running') ends(name, 137)
+    for (const [name, row] of state.rows) if (row.State === 'running') ends(name, 137)
     Object.assign(state, { runs: [], ups: [], removed: [] })
   }
   /** Docker stops and starts `names` by itself. */
@@ -331,7 +330,10 @@ test('restoring a lab that still runs with data in memory runs nothing', async t
 })
 
 test('when a restart fails after the emptied database started, the next one still fills it', async t => {
-  const { state, reboot, restarted, restore } = await bootedLab(t, withDb(WAITED_ON, { tmpfs: ['/data'] }))
+  const { state, reboot, restarted, restore } = await bootedLab(
+    t,
+    withDb(WAITED_ON, { tmpfs: ['/data'] }),
+  )
   reboot()
   state.refuses = 'web'
   assert.equal((await restore()).kind, 'failed')
