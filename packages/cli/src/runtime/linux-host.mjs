@@ -104,8 +104,9 @@ export async function readOrNull(ctx, path) {
   try {
     return await ctx.fs.readFile(path, 'utf8')
   } catch (err) {
-    // ESRCH: the process ended between the open and the read of its /proc file.
-    if (err?.code === 'ENOENT' || err?.code === 'EACCES' || err?.code === 'ESRCH') return null
+    // ESRCH: the process ended between the open and the read of its /proc file. EPERM: a /proc mounted with `hidepid=1` closes
+    // the files of other users' processes this way.
+    if (['ENOENT', 'EACCES', 'EPERM', 'ESRCH'].includes(err?.code)) return null
     throw err
   }
 }
@@ -115,7 +116,7 @@ export async function listDir(ctx, path) {
   try {
     return await ctx.fs.readdir(path)
   } catch (err) {
-    if (err?.code === 'ENOENT' || err?.code === 'EACCES') return []
+    if (['ENOENT', 'EACCES', 'EPERM'].includes(err?.code)) return []
     throw err
   }
 }

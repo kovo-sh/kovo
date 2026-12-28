@@ -11,7 +11,7 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
 import { retireSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
-import { KEPT_DATA } from './runtime/linux-engine-data.mjs'
+import { isKeptData } from './runtime/linux-engine-data.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
 import { loadSetupState } from './setup-state.mjs'
@@ -362,10 +362,10 @@ function hasOwnedRuntime(ctx) {
   }
 }
 
-/** Is there data of Kovo's Docker that was set aside as damaged? It is in the folder that the sandbox's cleanup deletes. */
+/** Is there data of Kovo's Docker that was set aside as damaged, or left by a trial? It is in the folder that the sandbox's cleanup deletes. */
 function hasKeptEngineData(ctx) {
   const { root } = linuxPaths(ctx.homedir)
-  return ctx.platform === 'linux' && existsSync(root) && readdirSync(root).some(name => KEPT_DATA.test(name))
+  return ctx.platform === 'linux' && existsSync(root) && readdirSync(root).some(isKeptData)
 }
 
 /**
