@@ -4,9 +4,7 @@
  * in-process proof host against a 127.0.0.1 app.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { after, describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
   buildWorkerSystemPrompt,
@@ -17,10 +15,7 @@ import {
   NON_AUTHZ_PROVING_PATHS,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { closeSettledRound } from '../src/server/verify/coding-prove/prove-host-gap.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { rejectedSettlement } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const FAMILIES = [
@@ -47,7 +42,10 @@ describe('the non-AuthZ families are first-class proving paths', () => {
     )
     for (const e of entries) {
       const oracle = e?.[2] ?? e?.[1]
-      assert.ok(resolveOracleRoute(oracle), `--oracle ${oracle} routes`)
+      assert.ok(
+        oracle !== undefined && resolveOracleRoute(oracle) !== null,
+        `--oracle ${oracle} routes`,
+      )
     }
   })
 
@@ -60,8 +58,10 @@ describe('the non-AuthZ families are first-class proving paths', () => {
       telemetry: { recordCounter: () => {} },
     }
     for (const kind of ['root', 'child_verify'] as const) {
-      const [head] = buildWorkerSystemPrompt(rt, 'https://app-a.test/', kind).split('\nRun facts:\n')
-      assert.ok(head?.includes(NON_AUTHZ_PROVING_PATHS), kind)
+      const [head = ''] = buildWorkerSystemPrompt(rt, 'https://app-a.test/', kind).split(
+        '\nRun facts:\n',
+      )
+      assert.ok(head.includes(NON_AUTHZ_PROVING_PATHS), kind)
       assert.match(head, /tenancy_canary \/ access_control is no default/, kind)
     }
   })
@@ -78,15 +78,10 @@ describe('the non-AuthZ families are first-class proving paths', () => {
 })
 
 describe('the AuthZ rejections a worker loops on name the other families', () => {
-  const disposers: Array<() => Promise<void> | void> = []
-  after(async () => {
-    for (const fn of disposers.reverse()) await fn()
-  })
-
   /** Notes are readable by every signed-in user; `/api/refresh-index` answers a static body to anyone. */
-  async function proveHost() {
+  async function proveHost(t: TestContext) {
     const notes = new Map<string, unknown>()
-    const server = createServer((req, res) => {
+    const app = await listenDisposable(t, (req, res) => {
       let raw = ''
       req.on('data', c => (raw += String(c)))
       req.on('end', () => {
@@ -100,20 +95,18 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
           notes.set(String(id), { id, ...(JSON.parse(raw) as object) })
           return send(201, notes.get(String(id)))
         }
-        const note = notes.get(req.url?.split('/').at(-1) ?? '')
+        const note = notes.get(req.url?.split('/')[3] ?? '')
         return note === undefined ? send(404, { error: 'not_found' }) : send(200, note)
       })
     })
-    await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-    disposers.push(() => new Promise<void>(r => server.close(() => r())))
     const rt = await createSeamScanRuntime({
-      target: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      target: app.origin,
       personas: {
         a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' },
         b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'member' },
       },
     })
-    disposers.push(() => rt.dispose())
+    t.after(() => rt.dispose())
     return (oracle: string, script: string, mode?: string) =>
       rt.kernel.runProofScript({ oracle, script, ...(mode === undefined ? {} : { mode }) })
   }
@@ -128,6 +121,20 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
       `,
     },
     {
+      // The prediction is committed by the seeding tenant, not the probing one, so the pair cannot be attributed.
+      code: 'invalid_tenant_attribution',
+      ...{ oracle: 'tenancy_handle_squat', mode: 'sequential_prediction' },
+      script: `
+        const a = kovo.user('a'), b = kovo.user('b')
+        const mine = await (await a.fetch('/api/notes', { method: 'POST', json: { note: 'mine' } })).json()
+        const next = String(mine.id + 1)
+        await kovo.control('commit', () => b.fetch('/api/notes/' + next))
+        await kovo.control('victimSetup', () =>
+          b.fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('victimCanary') } }))
+        await kovo.probe(() => a.fetch('/api/notes/' + next), { params: { handle: next } })
+      `,
+    },
+    {
       code: 'no_persisted_resource',
       ...{ oracle: 'missing_authentication', mode: undefined },
       script: `
@@ -137,8 +144,8 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
     },
   ]
   for (const { code, oracle, mode, script } of cases)
-    test(`${code}: the hint ends its own words with one pivot line`, async () => {
-      const out = await (await proveHost())(oracle, script, mode)
+    test(`${code}: the hint ends its own words with one pivot line`, async t => {
+      const out = await (await proveHost(t))(oracle, script, mode)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, code, JSON.stringify(out))
       const lines = (out.hint ?? '').split('\n')
@@ -146,25 +153,10 @@ describe('the AuthZ rejections a worker loops on name the other families', () =>
       assert.notEqual(lines[0], NON_AUTHZ_PIVOT, 'the reason comes first')
     })
 
-  /** The production round close over a relayed kernel code, on a host with nowhere to seal a capsule. */
-  const closed = (reasonCode: string) =>
-    closeSettledRound(
-      { kernelSnapshots: { kind: 'unavailable' } } as unknown as ProveHostCore,
-      { round: 1, exchanges: [], browserAttestations: [] } as unknown as RoundState,
-      { oracle: 'tenancy_canary', script: '' },
-      rejectedSettlement('/api/notes/1', reasonCode, `${reasonCode}: why`),
-    ).result
-
-  test('invalid_tenant_attribution: the round close adds the pivot after the reason, verdict unchanged', () => {
-    const code = 'invalid_tenant_attribution'
-    const out = closed(code)
-    assert.deepEqual([out.confirmed, out.reasonCode], [false, code])
-    assert.equal(out.hint, `${code}: why\n${NON_AUTHZ_PIVOT}`)
-    assert.equal(closed('probe_not_2xx').hint, 'probe_not_2xx: why')
-  })
-
-  test('a rejection with another cause carries no pivot', async () => {
-    const out = await (await proveHost())(
+  test('a rejection with another cause carries no pivot', async t => {
+    const out = await (
+      await proveHost(t)
+    )(
       'missing_authentication',
       `await kovo.control(() => kovo.user('a').fetch('/api/notes', { method: 'POST', json: { note: 'x' } }))
        await kovo.probe(() => kovo.users.anon.fetch('/api/notes', { method: 'POST', json: { note: 'x' } }))`,

@@ -229,7 +229,10 @@ describe('b) no victimCanary is the reason code plus the read-only pivot', () =>
         const code = unsent ? 'victim_canary_handle_not_transmitted' : 'missing_host_victim_canary'
         assert.deepEqual(
           { reasonCode, hint },
-          { reasonCode: code, hint: `${code}: ${READ_ONLY_PIVOT}${unsent ? '' : `\n${NON_AUTHZ_PIVOT}`}` },
+          {
+            reasonCode: code,
+            hint: `${code}: ${READ_ONLY_PIVOT}${unsent ? '' : `\n${NON_AUTHZ_PIVOT}`}`,
+          },
         )
       }
     }
