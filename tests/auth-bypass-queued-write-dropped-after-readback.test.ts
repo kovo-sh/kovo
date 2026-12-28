@@ -23,14 +23,14 @@ const OWNER_HEADERS = { ...JSON_TYPE, authorization: 'Bearer owner-a-token-0001'
 
 type Hop = Partial<RawFactExchangeInput> & { readonly exchangeId: string }
 
-/** The verdict (`confirmed`, or its reject code) on the hops in their host order. */
+/** The verdict (`confirmed`, or its reject code) on the hops in their host order, all on the live target as the host attests. */
 function judge(hops: readonly Hop[]): string {
   const v = settleAuthBypassLedger({
     targetOrigin: ORIGIN,
     priorRun: [],
     keptAnswers: new Map(),
     keptRequests: new Map(),
-    universes: new Map(),
+    universes: new Map(hops.map(hop => [hop.exchangeId, { kind: 'canonical' }])),
     canaries: [],
     controls: ['ctl'],
     probes: ['prb'],

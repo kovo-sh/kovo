@@ -271,7 +271,13 @@ export interface ContentRound {
   readonly isOneRoute: (a: ArmEntry, b: ArmEntry) => boolean
   /** `crossed` only adds to `denied`, on no other attested universe, and no write between may have opened the operation. */
   readonly crossesGateOf: (denied: ArmEntry, crossed: ArmEntry) => boolean
+  /** Whether the host attests that two exchanges reached one state universe (the live target or one lab fork). */
+  readonly universeRelation: (a: Exchange, b: Exchange) => UniverseRelation
 }
+
+type Exchange = Pick<RunEntry, 'exchangeId'>
+/** One attested universe, two, or `unknown`: one of the two is unattested and may be any. */
+export type UniverseRelation = 'same' | 'other' | 'unknown'
 
 export type ContentWitness = 'canary' | 'owner_read' | 'state_delta' | 'none'
 
@@ -753,9 +759,13 @@ function servesOwnerValue(round: ContentRound): boolean {
   })
 }
 
-/** The written value `v` that `after` shows, held over every later answer to that read (`null`: it was dropped). */
+/**
+ * The written value `v` that `after` shows, held over every later answer to that read (`null`: it was dropped). Another
+ * fork's state says nothing of this one: an answer surely from there is no reread, and only a write surely on the
+ * readback's own universe explains a loss.
+ */
 function heldValue(
-  { p, probe, control, ledger, prior }: ContentRound,
+  { p, probe, control, ledger, prior, universeRelation }: ContentRound,
   before: ArmEntry,
   after: ArmEntry,
   v: string,
@@ -774,7 +784,17 @@ function heldValue(
     },
     readable: x => readingOf(x) !== null,
   })
-  return effect && confirmReadbackEffect(effect)
+  if (effect === null) return null
+  const { window } = effect
+  const relationOf = (x: CustodyArm): UniverseRelation => universeRelation(after, x.fact)
+  return confirmReadbackEffect({
+    ...effect,
+    window: {
+      ...window,
+      mayReread: x => relationOf(x) !== 'other' && window.mayReread(x),
+      explains: (w, later) => relationOf(w) === 'same' && window.explains(w, later),
+    },
+  })
 }
 
 function changesState(round: ContentRound): boolean {
@@ -782,7 +802,13 @@ function changesState(round: ContentRound): boolean {
   if (!isWrite(p, probe)) return false
   const written = [...new Set(authoredValues(probe))].filter(isNamingValue)
   if (written.length === 0) return false
-  const reads = ledger.filter(e => personaOf(e) !== null && isRead(p, e) && isServed(e))
+  const reads = ledger.filter(
+    e =>
+      personaOf(e) !== null &&
+      isRead(p, e) &&
+      isServed(e) &&
+      round.universeRelation(probe, e) !== 'other',
+  )
   const sentElsewhere = (e: RunEntry, v: string): boolean => !round.isDenied(e) && sends(e, v)
   return reads
     .filter(after => isBefore(p, probe, after))
@@ -802,6 +828,8 @@ function changesState(round: ContentRound): boolean {
         before =>
           isBefore(p, before, probe) &&
           isSameRead(p, before, after) &&
+          // An unattested probe may be either read's: reads surely of two universes still show no change.
+          round.universeRelation(before, after) !== 'other' &&
           servedReading(before) !== null &&
           landed.some(
             v =>
