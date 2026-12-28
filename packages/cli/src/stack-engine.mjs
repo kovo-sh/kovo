@@ -1,0 +1,255 @@
+// The engine and compose calls behind every stack command: settings, runtime, docker-proxy socket, and their failures.
+// The per-operation caches (runtime, socket, published VM port) live here only.
+import { existsSync } from 'node:fs'
+import * as fsp from 'node:fs/promises'
+import { isIP } from 'node:net'
+import { userInfo } from 'node:os'
+import { resolveDockerSocket } from './docker-socket.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
+import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
+import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
+import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
+import { distroStopped } from './runtime/windows.mjs'
+import { setupStatePath } from './setup-state.mjs'
+import { DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, stackPaths } from './stack-files.mjs'
+import { CliError, parseIntOption, readState, stackConnection } from './util.mjs'
+import { IMAGE_TAG_RE, imagesForTag, installSource, serverPin } from './version.mjs'
+
+/**
+ * The bind lands verbatim in the compose short-syntax port mapping `"${KOVO_BIND_HOST}:${KOVO_PORT}:8000"`, whose
+ * host_ip Compose only accepts as an IP literal. Normalize `localhost` (also healing a saved `kovo-cli.json` bind)
+ * and refuse anything else here, before any state write, pin file or image pull.
+ */
+function normalizeBindHost(raw) {
+  const bind = String(raw).trim()
+  if (bind.toLowerCase() === 'localhost') return DEFAULT_BIND
+  if (isIP(bind) === 0) throw new CliError(`--bind must be an IP address such as 127.0.0.1 (got "${bind}").`)
+  return bind
+}
+
+/** Resolve stack settings: flag > process env > `<home>/.env` > saved state > default. */
+export function resolveStackConfig(ctx, home, flags = {}, { forUp = false } = {}) {
+  const dotenv = readDotEnv(stackPaths(home).env)
+  const state = readState(home)
+  const pick = (...vals) => vals.find(v => v !== undefined && v !== null && String(v).trim() !== '')
+  const portRaw = pick(flags.port, ctx.env.KOVO_PORT, dotenv.KOVO_PORT, state.port, DEFAULT_PORT)
+  const port = parseIntOption('port', String(portRaw), { min: 1, max: 65535 })
+  const bind = normalizeBindHost(pick(flags.bind, ctx.env.KOVO_BIND_HOST, ctx.env.KOVO_BIND, dotenv.KOVO_BIND_HOST, state.bind, DEFAULT_BIND))
+  // `kovo up` always runs the server image this install pins (install.json, else this CLI's release) unless --tag is
+  // explicit; `ctx.installSource` is a test seam (production contexts read the CLI's own install.json).
+  const pin = serverPin((ctx.installSource ?? installSource)())
+  const tag = String(forUp ? pick(flags.tag, pin.tag) : pick(flags.tag, state.tag, pin.tag))
+  if (!IMAGE_TAG_RE.test(tag)) throw new CliError(`--tag must be a Docker image tag such as ${pin.tag} (got "${tag}").`)
+  const images = imagesForTag(tag)
+  const kovoImage = pick(ctx.env.KOVO_IMAGE, images.kovoImage)
+  const workerImage = pick(ctx.env.KOVO_WORKER_IMAGE, images.workerImage)
+  const project = String(pick(ctx.env.KOVO_COMPOSE_PROJECT, state.project, DEFAULT_PROJECT))
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(project)) throw new CliError('KOVO_COMPOSE_PROJECT must be a lowercase compose project name.')
+  // Kovo only answers on loopback origins (or KOVO_PUBLIC_ORIGIN): `origin` is the Host/Origin we present.
+  return { home, port, bind, tag, pin, kovoImage, workerImage, project, ...stackConnection({ bind, port }) }
+}
+
+/**
+ * Environment passed to `docker compose` (exact variable names used by docker-compose.yml). `dockerSock` is the
+ * resolved host engine socket docker-proxy mounts (`resolveDockerSocket`; rootless-aware).
+ */
+export function composeEnv(ctx, config, dockerSock) {
+  return {
+    ...ctx.env,
+    KOVO_VERSION: config.tag,
+    KOVO_IMAGE: config.kovoImage,
+    KOVO_WORKER_IMAGE: config.workerImage,
+    KOVO_PORT: String(config.port),
+    KOVO_BIND_HOST: config.bind,
+    KOVO_DOCKER_SOCK: dockerSock.path,
+  }
+}
+
+// Share one runtime and one socket resolution across a stack operation.
+const runtimes = new WeakMap()
+const dockerSockByConfig = new WeakMap()
+
+/**
+ * Why a stack command could not get Kovo's managed engine running (`ensureRunning` returned non-ready). A restart without a reason is Windows'.
+ * @param {{kind: 'missing', plan: string} | {kind: 'restart_required', reason?: string} | {kind: 'blocked' | 'needs_human', reason: string}} result
+ */
+export function managedEngineError(result) {
+  const reason = result.kind === 'restart_required' && result.reason === undefined
+    ? 'Windows needs a restart to finish preparing the sandbox.'
+    : redactText((result.kind === 'missing' ? result.plan : result.reason) ?? 'Kovo could not start its sandbox engine.')
+  const command = 'kovo setup --json'
+  return new CliError(reason, {
+    hint: `Run \`${command}\` to finish preparing the sandbox.`,
+    remediation: [{ code: 'sandbox_not_ready', message: 'Finish preparing the sandbox', command }],
+  })
+}
+
+/** Kovo VM dashboard forwards established per stack config (QEMU drops them when the VM restarts). */
+const vmPublished = new WeakMap()
+
+/**
+ * The engine a stack command drives. On the Kovo VM the dashboard port is also forwarded from host 127.0.0.1 into
+ * the guest (idempotent), so `http://127.0.0.1:<port>` works after every VM (re)start, as with a native engine.
+ */
+export async function stackRuntime(ctx, config) {
+  const runtime = await engineRuntime(ctx, config)
+  if (runtime.engine !== VM_ENGINE) return runtime
+  let published = vmPublished.get(config)
+  if (!published) {
+    published = runtime.publish({ hostPort: config.port, guestPort: config.port }).then(result => {
+      if (result.kind === 'ok') return runtime
+      throw new CliError(`Kovo could not publish its dashboard port from the Kovo VM: ${redactText(result.reason)}`, {
+        hint: 'Free the port (or pass --port), then run `kovo setup --json` again.',
+      })
+    })
+    vmPublished.set(config, published)
+  }
+  return published
+}
+
+async function engineRuntime(ctx, config) {
+  if (ctx.stackRuntime) return ctx.stackRuntime
+  if (ctx.platform !== 'win32' && !existsSync(setupStatePath(config.home))) return systemDocker()
+  let pending = runtimes.get(ctx)
+  if (!pending) {
+    // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
+    pending = runtimeFor(ctx, false).ensureRunning().then(result => {
+      if (result.kind === 'ready') return result
+      throw managedEngineError(result)
+    })
+    runtimes.set(ctx, pending)
+  }
+  return pending
+}
+
+/** @param {import('./runtime/index.mjs').ReadyRuntime} runtime */
+function runtimeEnv(runtime, env) {
+  if (runtime.engine === 'wsl-kovo') {
+    const names = [
+      'KOVO_VERSION', 'KOVO_IMAGE', 'KOVO_WORKER_IMAGE', 'KOVO_PORT', 'KOVO_BIND_HOST', 'KOVO_DOCKER_SOCK',
+      'KOVO_PUBLIC_ORIGIN', 'KOVO_TELEMETRY', 'KOVO_WORKER_SCRATCH_VOLUME', 'DO_NOT_TRACK',
+    ].filter(name => env[name] !== undefined)
+    const windowsOnly = new Set([...names, 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG'])
+    const forwarded = (env.WSLENV ?? '').split(':').filter(entry => entry && !windowsOnly.has(entry.split('/')[0]))
+    return { ...env, WSLENV: [...forwarded, ...names].join(':') }
+  }
+  if (!('dockerHost' in runtime) || runtime.dockerHost === null) return env
+  const selected = { ...env, DOCKER_HOST: runtime.dockerHost }
+  delete selected.DOCKER_CONTEXT
+  // QEMU's host forward reaches the guest on its slirp NIC, never its loopback; only the forward binds the host (on
+  // 127.0.0.1), and slirp accepts no other inbound traffic.
+  if (runtime.engine === VM_ENGINE && selected.KOVO_BIND_HOST !== undefined) selected.KOVO_BIND_HOST = '0.0.0.0'
+  return selected
+}
+
+export async function runStackDocker(ctx, config, args, options = {}) {
+  const runtime = await stackRuntime(ctx, config)
+  const [command, ...argv] = runtime.dockerArgv(args)
+  return ctx.runner(command, argv, { ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
+}
+
+/** The docker-proxy socket for `config` (memoized per config object). */
+export function stackDockerSocket(ctx, config) {
+  let resolved = dockerSockByConfig.get(config)
+  if (!resolved) {
+    resolved = stackRuntime(ctx, config).then(runtime => {
+      if (runtime.engine === 'wsl-kovo') return { path: '/var/run/docker.sock', source: 'kovo WSL distro' }
+      if (runtime.engine === VM_ENGINE) return { path: '/var/run/docker.sock', source: 'Kovo VM' }
+      const runner = (_command, args, options) => runStackDocker(ctx, config, args, options)
+      return resolveDockerSocket({ ...ctx, runner, env: runtimeEnv(runtime, ctx.env) }, readDotEnv(stackPaths(config.home).env))
+    })
+    dockerSockByConfig.set(config, resolved)
+  }
+  return resolved
+}
+
+export function composeArgs(config) {
+  return ['compose', ...composeProjectArgs(config)]
+}
+
+function composeProjectArgs(config) {
+  const paths = stackPaths(config.home)
+  const args = ['--project-name', config.project, '--project-directory', config.home, '-f', paths.compose]
+  if (existsSync(paths.pin)) args.push('-f', paths.pin)
+  if (existsSync(paths.localLab)) args.push('-f', paths.localLab)
+  if (existsSync(paths.userOverride)) args.push('-f', paths.userOverride)
+  return args
+}
+
+export async function runCompose(ctx, config, args, options = {}) {
+  const runtime = await stackRuntime(ctx, config)
+  const [command, ...argv] = runtime.composeArgv(args)
+  return ctx.runner(command, argv, { cwd: config.home, ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
+}
+
+export async function compose(ctx, config, args, options = {}) {
+  const env = composeEnv(ctx, config, await stackDockerSocket(ctx, config))
+  return runCompose(ctx, config, [...composeProjectArgs(config), ...args], { ...options, env })
+}
+
+export function requireStack(config) {
+  const paths = stackPaths(config.home)
+  if (!existsSync(paths.compose)) {
+    throw new CliError(`No Kovo stack found in ${config.home}.`, { hint: 'Run `kovo up` first (or pass --dir).' })
+  }
+}
+
+/**
+ * A failed Docker command as an error. Docker names the cause last, so the last lines are kept whole; only earlier
+ * lines of a long log are left out, and the message says how many.
+ * @param {string} what @param {{ code: number, stdout?: string, stderr?: string }} res
+ */
+export function dockerFailure(what, res) {
+  const lines = String(res.stderr || res.stdout || '')
+    .replace(ANSI_ESCAPES, '')
+    .split(/\r?\n|\r/)
+    .map(line => line.trim())
+    .filter(Boolean)
+  const tail = lines.slice(-LAB_BOOT_LOG_TAIL_LINES).map(line => redactText(line, { max: Number.POSITIVE_INFINITY }))
+  const left = lines.length - tail.length
+  const detail = [...(left > 0 ? [`[${left} earlier lines left out]`] : []), ...tail].join(' | ')
+  return new CliError(`${what} failed (exit ${res.code})${detail ? `: ${detail}` : ''}.`, { hint: 'Run `kovo doctor` to diagnose Docker.' })
+}
+
+/**
+ * On Windows, `failure` (a clause without its period) as an error that says the kovo WSL distro has stopped, when it
+ * has: then a refused connection or a silent engine is only the symptom. Null everywhere else.
+ * @param {string} failure @returns {Promise<CliError | null>}
+ */
+export async function stoppedDistroError(ctx, config, failure) {
+  if ((await stackRuntime(ctx, config)).engine !== 'wsl-kovo' || !(await distroStopped(runtimeCommandContext(ctx)))) return null
+  const command = 'kovo setup --json'
+  return new CliError(`${failure}: the \`kovo\` WSL distro that Kovo runs in has stopped.`, {
+    hint: `Run \`${command}\` to start it again.`,
+    remediation: [{ code: 'sandbox_stopped', message: "Start Kovo's WSL distro again", command }],
+  })
+}
+
+/** `compose up` failures; a missing user session ({@link noUserSessionError}) or user bus gets a plain message. */
+export async function composeUpFailure(ctx, res) {
+  const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
+  if (isUserBusFailure(text)) {
+    const remediation = [{ code: 'no_user_bus', message: USER_BUS_HINT, command: 'kovo setup --json' }]
+    return new CliError(NO_USER_BUS, { hint: USER_BUS_HINT, remediation })
+  }
+  if (!/\/sys\/fs\/cgroup\/user\.slice\/user-\d+\.slice/.test(text)) return dockerFailure('`docker compose up -d`', res)
+  const user = userInfo().username
+  return noUserSessionError(user, await kvmGroupRoute({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp }, user))
+}
+
+/**
+ * A `su` / `sudo -u` / cron login has no systemd user session: rootless dockerd's systemd cgroup driver finds no user
+ * slice, so no container starts. The kvm-group route to the Kovo VM comes first when /dev/kvm exists but is denied.
+ * @param {string} user
+ * @param {Awaited<ReturnType<typeof kvmGroupRoute>>} kvm
+ */
+export function noUserSessionError(user, kvm) {
+  const native = `log in as ${user} directly (SSH or the desktop session), then run \`kovo setup --json\``
+  const hint = kvm.kind === 'kvm_group' ? `${kvm.title}: \`${kvm.command}\`. Or ${native}.` : `${native[0].toUpperCase()}${native.slice(1)}.`
+  return new CliError(
+    'Docker could not start Kovo\'s containers: this login has no systemd user session (it was opened with `su`, '
+      + '`sudo -u` or cron), so the engine cannot create container cgroups.',
+    { hint },
+  )
+}

@@ -1,0 +1,162 @@
+// The Kovo home's files on disk: where they are, how they are written, and what the CLI generates into them.
+//
+// Layout of the Kovo home (`~/.kovo`, `KOVO_HOME`, or `--dir`):
+//   docker-compose.yml            bundled copy of the repo's compose file (CLI-managed)
+//   docker/chromium-seccomp.json  bundled Chromium userns seccomp profile (CLI-managed)
+//   compose.kovo-cli.yml          generated image pins for this CLI version (CLI-managed)
+//   compose.kovo-local-lab.yml    local-lab consent overlay, written once by `kovo lab boot` (CLI-managed)
+//   compose.override.yml          optional user customizations (never touched; auto-included)
+//   .env                          optional user settings/secrets (never touched)
+//   kovo-cli.json                 non-secret CLI state (tag, port, bind, managed file hashes)
+//   session.json                  owner-only (0600) session for `kovo scan` / `kovo runs`
+import { createHash } from 'node:crypto'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { STATE_FILE, readState } from './util.mjs'
+import { CLI_VERSION } from './version.mjs'
+
+const ASSETS_DIR = fileURLToPath(new URL('../assets/', import.meta.url))
+export const BUNDLED_COMPOSE = join(ASSETS_DIR, 'docker-compose.yml')
+export const BUNDLED_SECCOMP = join(ASSETS_DIR, 'chromium-seccomp.json')
+
+export const COMPOSE_FILE = 'docker-compose.yml'
+export const SECCOMP_FILE = join('docker', 'chromium-seccomp.json')
+export const PIN_FILE = 'compose.kovo-cli.yml'
+export const USER_OVERRIDE_FILE = 'compose.override.yml'
+export const LOCAL_LAB_FILE = 'compose.kovo-local-lab.yml'
+export const DEFAULT_PORT = 8000
+export const DEFAULT_BIND = '127.0.0.1'
+export const DEFAULT_PROJECT = 'kovo'
+export const SERVICES = Object.freeze(['kovo', 'docker-proxy'])
+
+const sha256 = buf => createHash('sha256').update(buf).digest('hex')
+
+export function stackPaths(home) {
+  return {
+    home,
+    compose: join(home, COMPOSE_FILE),
+    seccomp: join(home, SECCOMP_FILE),
+    pin: join(home, PIN_FILE),
+    localLab: join(home, LOCAL_LAB_FILE),
+    userOverride: join(home, USER_OVERRIDE_FILE),
+    state: join(home, STATE_FILE),
+    env: join(home, '.env'),
+  }
+}
+
+export function writeAtomic(file, content, mode = 0o644) {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, content, { mode })
+  try {
+    renameSync(tmp, file)
+    chmodSync(file, mode)
+  } catch (error) {
+    rmSync(tmp, { force: true })
+    throw error
+  }
+}
+
+export function writeState(home, patch) {
+  const next = { ...readState(home), ...patch, cliVersion: CLI_VERSION, updatedAt: new Date().toISOString() }
+  writeAtomic(stackPaths(home).state, `${JSON.stringify(next, null, 2)}\n`, 0o600)
+  return next
+}
+
+/** Minimal `.env` reader (KEY=VALUE, optional quotes, `#` comments) — read-only, never rewritten. */
+export function readDotEnv(file) {
+  const out = {}
+  let raw
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch {
+    return out
+  }
+  for (const line of raw.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line)
+    if (!m) continue
+    let value = m[2]
+    if (/^(['"]).*\1$/.test(value)) value = value.slice(1, -1)
+    else value = value.replace(/\s+#.*$/, '')
+    out[m[1]] = value
+  }
+  return out
+}
+
+/**
+ * Materialize the bundled compose + seccomp files into `home`. CLI-managed files are kept in sync
+ * with the bundled version (so a CLI upgrade upgrades the topology); a file the user edited by hand
+ * is backed up to `<file>.bak-<timestamp>` before being replaced. `.env`, `compose.override.yml`,
+ * session/state files, and Docker volumes are never touched.
+ */
+export function materializeStack(home, { now = Date.now } = {}) {
+  const paths = stackPaths(home)
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  const state = readState(home)
+  const managed = state.managedFiles ?? {}
+  const result = { created: [], updated: [], unchanged: [], backups: [] }
+  const nextManaged = {}
+  for (const [rel, src, dest] of [[COMPOSE_FILE, BUNDLED_COMPOSE, paths.compose], [SECCOMP_FILE, BUNDLED_SECCOMP, paths.seccomp]]) {
+    const bundled = readFileSync(src)
+    const bundledHash = sha256(bundled)
+    nextManaged[rel] = bundledHash
+    if (!existsSync(dest)) {
+      mkdirSync(dirname(dest), { recursive: true, mode: 0o755 })
+      writeAtomic(dest, bundled)
+      result.created.push(rel)
+      continue
+    }
+    const currentHash = sha256(readFileSync(dest))
+    if (currentHash === bundledHash) {
+      result.unchanged.push(rel)
+      continue
+    }
+    if (managed[rel] !== currentHash) {
+      const backup = `${dest}.bak-${new Date(now()).toISOString().replace(/[:.]/g, '-')}`
+      copyFileSync(dest, backup)
+      result.backups.push(backup)
+    }
+    writeAtomic(dest, bundled)
+    result.updated.push(rel)
+  }
+  writeState(home, { managedFiles: nextManaged })
+  return result
+}
+
+/** Generated compose overlay pinning the server image and the worker image the server spawns. */
+export function renderPinFile({ kovoImage, workerImage }) {
+  return [
+    '# Generated by @kovo-sh/cli — pins the Kovo images for this CLI version. Regenerated by `kovo up`;',
+    '# put your own customizations in compose.override.yml instead (it is auto-included).',
+    'services:',
+    '  kovo:',
+    `    image: ${JSON.stringify(kovoImage)}`,
+    '    environment:',
+    `      KOVO_WORKER_IMAGE: ${JSON.stringify(workerImage)}`,
+    '',
+  ].join('\n')
+}
+
+/**
+ * Consent overlay for local-lab targets: sets the server's documented `KOVO_ALLOW_LOCAL_LAB=1` opt-in on the `kovo`
+ * service only (docker-proxy and the server's LabRunner refusal are untouched). Written when the user chooses an app
+ * that needs a lab; the user's own compose.override.yml is never edited.
+ */
+export function renderLocalLabFile() {
+  return [
+    '# Generated by @kovo-sh/cli when you chose an app that runs in a local lab (`kovo lab boot`).',
+    '# It allows the Kovo server to test lab origins such as http://<lab>-web:3000. Delete it and run `kovo up` to revoke.',
+    'services:',
+    '  kovo:',
+    '    environment:',
+    '      KOVO_ALLOW_LOCAL_LAB: "1"',
+    '',
+  ].join('\n')
+}
+
+/** @returns {{ kind: 'enabled', file: string } | { kind: 'not_enabled' }} whether the consent overlay is in place */
+export function localLabConsent(home) {
+  const file = stackPaths(home).localLab
+  return existsSync(file) && readFileSync(file, 'utf8') === renderLocalLabFile() ? { kind: 'enabled', file } : { kind: 'not_enabled' }
+}
