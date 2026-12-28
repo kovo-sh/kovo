@@ -1,0 +1,27 @@
+// A docker program for the tests of an orderly shutdown, for `$FAKE_DOCKER/containers.json` and `$FAKE_DOCKER/log`.
+
+/** The docker program: containers in a JSON file, and every stop in a log. `compose stop` stops a project's services in turn. */
+export const FAKE_DOCKER = `#!${process.execPath}
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs')
+const [file, log] = [process.env.FAKE_DOCKER + '/containers.json', process.env.FAKE_DOCKER + '/log']
+if (!existsSync(file)) { console.error('Cannot connect to the Docker daemon'); process.exit(1) }
+const args = process.argv.slice(2)
+const all = JSON.parse(readFileSync(file, 'utf8'))
+const project = (args.find(a => a.startsWith('label=')) ?? '').split('=')[2]
+if (args[0] === 'ps') {
+  const found = all.filter(c => c.running && (project === undefined || c.project === project))
+  console.log(found.map(c => (args.includes('-q') ? c.id : c.project)).join('\\n'))
+} else if (args[0] === 'inspect') {
+  if (!args[2].includes('"unless-stopped"')) throw new Error('unexpected format ' + args[2])
+  for (const c of all.filter(c => args.includes(c.id))) console.log(c.restart === 'unless-stopped' ? c.id : '')
+} else if (args[0] === 'compose' && args[1] === '-p' && args[3] === 'stop' && args.length === 4) {
+  appendFileSync(log, 'orderly stop of ' + args[2] + '\\n')
+  // Another lab's stop runs at the same time.
+  const now = JSON.parse(readFileSync(file, 'utf8'))
+  for (const c of now) if (c.project === args[2]) Object.assign(c, { running: false, byHand: true })
+  writeFileSync(file, JSON.stringify(now))
+} else if (args[0] === 'start') {
+  for (const c of all) if (args.includes(c.id)) Object.assign(c, { running: true, byHand: false })
+  writeFileSync(file, JSON.stringify(all))
+} else throw new Error('unexpected docker ' + args.join(' '))
+`
