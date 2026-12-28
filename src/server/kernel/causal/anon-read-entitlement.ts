@@ -49,11 +49,16 @@
  *      it, unless an accepted write in between names the row (`confirmReadbackEffect`). An app may list a submission
  *      as pending once and then drop it. The write must name the row beside EVERY read of the target before the probe
  *      (c60-830600bebf): a record that any of them links is older than the probe, so its delete explains nothing.
+ *      So is a record that any other answer before the probe shows ({@link showsItem}: its own page, page 2 of the list).
  * Any failed condition fails closed (`mutation_not_persisted`).
  */
+import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
+import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import {
   clockSpanOf,
@@ -89,7 +94,8 @@ import {
   writesCreditedTarget,
 } from '../support/write-held.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
-import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { asJson, readBodyJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { isRecordIdKey } from '../support/tenancy-record-id-keys.ts'
 
 /** The transcript entry fields this judge reads (structurally a `ReceiptTranscriptEntry`). */
 export interface AnonReadEntry {
@@ -392,21 +398,117 @@ const responsePlane = (s: ImpactStep): string =>
     ...Object.values(s.responseHeaders ?? {}),
   ].join('\n')
 
+const segmentsOf = (pathname: string): readonly string[] => pathname.split('/').filter(Boolean)
+
+/** `href`, resolved on `base`, is the item `row` directly below the list `list`, or a page below that item. */
+function addressesItem(href: string, base: string, list: PrgTarget, row: string): boolean {
+  let url: URL
+  try {
+    url = new URL(href, base)
+  } catch {
+    return false // an unparseable link names no item
+  }
+  const item = [...segmentsOf(list.pathname), row]
+  const at = segmentsOf(url.pathname)
+  return url.origin === list.origin && item.every((segment, i) => at[i] === segment)
+}
+
+/** An element of the markup `text`, balanced or not, links the item (`true` too when the markup was not read whole). */
+function markupLinksItem(text: string, page: string, list: PrgTarget, row: string): boolean {
+  const { tokens, truncated } = htmlDomTokens(text)
+  if (truncated) return true
+  const elements = tokens.flatMap(t =>
+    t.kind === 'startTag' || t.kind === 'rawText'
+      ? [{ name: t.name, attributes: t.attributes }]
+      : [],
+  )
+  const own = elements.find(t => t.name === 'base')?.attributes.find(a => a.name === 'href')?.value
+  let base = page
+  try {
+    if (own !== undefined) base = new URL(decodeHtmlWireCharRefs(own), page).href
+  } catch {
+    base = page // WHATWG HTML 4.2.3: an unparseable base falls back to the page's own address
+  }
+  return elements.some(t =>
+    t.attributes.some(
+      a =>
+        (a.name === 'href' || a.value.includes('/')) &&
+        addressesItem(decodeHtmlWireCharRefs(a.value), base, list, row),
+    ),
+  )
+}
+
+/**
+ * The answer `e` shows that the item `row` of the list `list` exists: it served the item's own address, redirected there,
+ * or its body links that address or holds a JSON record with that own id. A cut or unread `2xx` may show it (fail closed);
+ * a refusal or a not-found answer never does.
+ */
+function showsItem(e: AnonReadbackEntry, list: PrgTarget, row: string): boolean {
+  const { step } = e
+  const origin = originOf(e)
+  if (!origin) return false
+  let page: string
+  try {
+    page = new URL(step.pathAndQuery ?? step.route ?? '/', new URL(origin.trim())).href
+  } catch {
+    return false // an unparseable address names no item
+  }
+  if (outcomeIsRedirect(foldStatus(step.status)))
+    return Object.entries(step.responseHeaders ?? {}).some(
+      ([name, value]) =>
+        name.trim().toLowerCase() === 'location' && addressesItem(value, page, list, row),
+    )
+  if (carriesBrokerCutMark(step.responseHeaders)) return true
+  if (!answeredWhole(step)) return false
+  if (addressesItem(page, page, list, row)) return true
+  const json = readBodyJson(step)
+  if (json.kind === 'unread') return true
+  if (json.kind === 'absent') return markupLinksItem(responsePlane(step), page, list, row)
+  const leaves = collectJsonLeavesBounded(json.value)
+  if (leaves.kind !== 'ok') return true
+  return leaves.value.some(
+    ({ key, value }) =>
+      (isRecordIdKey(key) && String(value) === row) ||
+      (typeof value === 'string' &&
+        ((value.includes('/') && addressesItem(value, page, list, row)) ||
+          (value.includes('<') && markupLinksItem(value, page, list, row)))),
+  )
+}
+
 /** The canary `after` serves, as an effect that held on every later read of the same page by the same reader. */
 function heldCanary<E extends AnonReadbackEntry>(
   entries: readonly E[],
   /** The authenticated reads of the target recorded after the probe. */
   reads: readonly E[],
   /** `befores`: every authenticated read of the target recorded before the probe. */
-  arms: { readonly befores: readonly E[]; readonly probe: E; readonly after: E },
+  arms: {
+    readonly befores: readonly E[]
+    readonly probe: E
+    readonly after: E
+    readonly location: PrgTarget
+  },
   canary: string,
 ): ConfirmedReadbackEffect<E> | null {
-  const { befores, probe, after } = arms
+  const { befores, probe, after, location } = arms
   const factOf = (e: E) =>
     recordedFact({ ...e.step, ...(e.origin === undefined ? {} : { origin: e.origin }) })
   const [sent, now] = [probe, after].map(factOf)
   const baselines = befores.map(factOf)
-  const leakedRowId = now ? soleRowShowing(now, canary) : null
+  const shownRowId = now ? soleRowShowing(now, canary) : null
+  // A page's row may only link an older record; a JSON record holds the canary itself, and a probe that names the record
+  // changed it, so either way its delete explains the loss.
+  const probeNames = (row: string): boolean => {
+    if (!sent) return false
+    if (segmentsOf(sent.pathAndQuery.split('?', 1)[0]!).includes(row)) return true
+    const leaves = sent.decodeSucceeded ? collectJsonLeavesBounded(sent.args) : null
+    return leaves?.kind === 'ok' && leaves.value.some(l => String(l.value) === row)
+  }
+  const isOlder =
+    shownRowId !== null &&
+    readStepJson(after.step).kind === 'absent' &&
+    !probeNames(shownRowId) &&
+    entries.slice(0, entries.indexOf(probe)).some(e => showsItem(e, location, shownRowId))
+  const leakedRowId = isOlder ? null : shownRowId
   const rank = new Map(entries.map((e, i) => [e, { i, span: clockSpanOf(e) }]))
   return confirmReadbackEffect({
     read: after,
@@ -499,7 +601,7 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
     for (const after of reads) {
       if (after.i < at || !containsToken(responsePlane(after.e.step), canary.value)) continue
       if (!before) continue
-      const arms = { befores, probe, after: after.e }
+      const arms = { befores, probe, after: after.e, location }
       const held = heldCanary(
         entries,
         reads.flatMap(r => (r.i > at ? [r.e] : [])),
