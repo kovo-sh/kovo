@@ -18,7 +18,7 @@ Requirements: Node.js >= 20.11 and Docker with the Compose v2 plugin.
 | Command | What it does |
 | --- | --- |
 | `kovo up [--port 8000] [--bind 127.0.0.1] [--tag vX.Y.Z] [--pull] [--no-wait] [--timeout 180] [--json]` | Writes `docker-compose.yml` and `docker/chromium-seccomp.json` into the Kovo home, pulls the pinned `kovo` and `kovo-worker` images, starts the stack, waits for `/health`, and prints a sign-in link. |
-| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]` | Upgrades an existing stack in place. Run it as `npx @kovo-sh/cli@latest upgrade` to get the newest release. It refuses while a scan is running or queued (unless you pass `--force`), refreshes the stack files, always pulls the pinned `kovo` and `kovo-worker` images, recreates the containers, and waits for `/health`. |
+| `kovo upgrade [--tag vX.Y.Z] [--force] [--url <url>] [--no-wait] [--timeout 180] [--json]` | Upgrades an existing stack in place. Run it as `npx @kovo-sh/cli@latest upgrade` to get the newest release. It refuses while a scan is running or queued (unless you pass `--force`), refreshes the stack files, pulls the pinned `kovo` and `kovo-worker` images if they are missing, recreates the containers, and waits for `/health`. |
 | `kovo down [--volumes]` | Stops the stack. Your data volumes are kept unless you pass `--volumes`. |
 | `kovo status [--url <url>] [--json]` | Shows `docker compose ps` and the `/health` result. |
 | `kovo logs [--service kovo\|docker-proxy] [--follow] [--tail <n>]` | Shows or follows container logs. |

@@ -775,6 +775,7 @@ test('kovo upgrade fails closed when a running server cannot be checked for acti
     if (args[0] === 'version') return { code: 0, stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }), stderr: '' }
     if (args[0] === 'compose' && args[1] === 'version') return { code: 0, stdout: 'v2.29.1\n', stderr: '' }
     if (args.includes('exec')) return { code: 1, stdout: '', stderr: 'no such container' }
+    if (args[0] === 'image') return { code: 1, stdout: '', stderr: 'No such image' }
     if (args.includes('ps') && args.includes('-q')) return { code: 0, stdout: 'kovoid\n', stderr: '' }
     if (args[0] === 'inspect') return { code: 0, stdout: JSON.stringify(RELEASE_LABELS), stderr: '' }
     return { code: 0, stdout: '', stderr: '' }

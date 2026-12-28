@@ -1,5 +1,5 @@
 // Base images outside the sealed build. Kovo's lab builder (`lab-build.mjs`) has no route out but its build gate, so
-// before the builds Kovo pulls every image the lab's Dockerfiles build on through the engine, on its normal network
+// before the builds Kovo gets every image the lab's Dockerfiles build on through the engine, on its normal network
 // (so any registry, mirror or engine login works), and hands each one to the sealed build as a named build context:
 //
 //   read     each built service's Dockerfile (or `dockerfile_inline`) from the host repo: `FROM`, `COPY --from=<image>`
@@ -8,7 +8,10 @@
 //            A reference must resolve from the Dockerfile text or a non-secret build arg: one using a build arg whose
 //            value holds a `.kovo/.env` value, or an image context that does, is refused, since the boot output lists
 //            what was pulled. A Dockerfile the repo does not hold (a remote context, a missing file) pulls nothing: its build reports the problem
-//   pull     `docker pull <ref>` through the engine
+//   get      an image the engine has is used as it is, like `docker build` does: pulling it again could move the user's tag
+//            to a newer image and leave the old one without a name. Only a missing one is pulled (`docker pull <ref>`), and
+//            only that is recorded as Kovo's (`stack-files.mjs` `pulled-images`). One that is there but cannot be used
+//            (another processor type, damaged) fails the boot with what to do; Kovo never replaces it
 //   export   `docker save` into `<kovo home>/lab-images/<project>/`, unpacked into an OCI layout (the engine's images are
 //            not the builder's: the docker-container driver keeps its own store)
 //   build    `compose build` gets an override on stdin naming each layout as the build's `additional_contexts` entry for
@@ -21,7 +24,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { extractPlainTar } from './extract-tgz.mjs'
-import { boundedLogTail, output } from './lab-network.mjs'
+import { boundedLogTail, lastLine, output } from './lab-network.mjs'
+import { pulledImages } from './stack-files.mjs'
+import { printedCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -34,6 +39,8 @@ import { boundedLogTail, output } from './lab-network.mjs'
  * @typedef {{ kind: 'staged', dir: string, override: string | null }
  *   | { kind: 'failed', reason: string, logTail: string[] }} BaseImageStage `override`: the `compose build` override
  *   (JSON, fed on stdin) naming each layout; null when nothing was pulled. `dir`: the layouts, removed after the builds
+ * @typedef {{ kind: 'present', platform: string | null } | { kind: 'missing' } | { kind: 'unreadable', reason: string, logTail: string[] }}
+ *   EngineImage what the engine has under a reference; `platform`: `os/arch[/variant]`, null when the image names none
  * @typedef {{ name: string, from: 'dockerfile' | 'build_args', value: string, via: UsedArg[] }} UsedArg a variable a
  *   reference used; `via`: the variables a Dockerfile default expanded from (`ARG IMAGE=${REG}/app` carries `REG`)
  * @typedef {{ ref: string, line: number, args: UsedArg[] }} DockerfileImage
@@ -57,6 +64,8 @@ const DIRECTIVE = /^\s*#\s*([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(.*?)\s*$/
 /** A heredoc opener in a RUN / COPY / ADD line: `<<EOF`, `<<-EOF`, `<<"EOF"`. */
 const HEREDOC = /<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)\2/g
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*/
+/** `image inspect` of a reference the engine does not have (Docker, Podman); any other failure is not "missing". */
+const NO_SUCH_IMAGE = /no such image|image not known/i
 
 /**
  * A pullable image reference: its registry and the short name BuildKit looks named contexts up by
@@ -384,9 +393,67 @@ const refuse = why => ({ kind: /** @type {const} */ ('refused'), reason: `${why}
 /** @param {string} path */
 const isFile = path => existsSync(path) && statSync(path).isFile()
 
+/** @param {LabEngine} engine @param {string} ref @returns {Promise<EngineImage>} */
+async function engineImage(engine, ref) {
+  const res = await engine.docker(['image', 'inspect', '--format', '{{json .}}', ref])
+  if (res.code !== 0) {
+    if (NO_SUCH_IMAGE.test(output(res))) return { kind: 'missing' }
+    return { kind: 'unreadable', reason: lastLine(res), logTail: boundedLogTail(output(res)) }
+  }
+  try {
+    const { Os: os, Architecture: arch, Variant: variant } = JSON.parse(res.stdout)
+    return { kind: 'present', platform: os && arch ? [os, arch, variant].filter(Boolean).join('/') : null }
+  } catch (error) {
+    return { kind: 'unreadable', reason: error instanceof Error ? error.message : String(error), logTail: [] }
+  }
+}
+
+/** `os/arch` of a platform. @param {string} platform */
+const osArch = platform => platform.split('/').slice(0, 2).join('/')
+
 /**
- * Pull every planned image through the engine (its normal network) and export each as an OCI layout for the sealed
- * build. On failure the partial layouts are removed.
+ * The engine's own platform when it is known that it cannot run an image of `platform`, else null: an engine that emulates
+ * the other processor type (Docker Desktop, binfmt) runs it, and then `docker build` accepts the image too.
+ * @param {LabEngine} engine @param {string} platform @returns {Promise<string | null>}
+ */
+async function cannotRun(engine, platform) {
+  const version = await engine.docker(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
+  const own = version.stdout.trim()
+  if (version.code !== 0 || own === osArch(platform)) return null
+  // The engine's own builder has the name of the Docker context, and lists the emulated platforms too.
+  const context = await engine.docker(['context', 'show'])
+  if (context.code !== 0) return null
+  const builder = await engine.docker(['buildx', 'inspect', context.stdout.trim()])
+  const runs = /^Platforms:\s*(.+)$/m.exec(builder.stdout)?.[1].split(',').map(p => osArch(p.trim().replace(/\*$/, '')))
+  return builder.code !== 0 || runs === undefined || runs.includes(osArch(platform)) ? null : own
+}
+
+/**
+ * Export an image for the sealed build. Docker's containerd image store exports a multi-platform image that is there for
+ * another processor type only when that platform is named.
+ * @param {LabEngine} engine @param {string} archive @param {string} ref @param {string | null} platform
+ */
+async function saveImage(engine, archive, ref, platform) {
+  const saved = await engine.docker(['save', '-o', archive, ref])
+  if (saved.code === 0 || platform === null) return saved
+  const named = await engine.docker(['save', '--platform', platform, '-o', archive, ref])
+  return named.code === 0 ? named : saved
+}
+
+const RETRY = 'then retry `kovo lab boot --json`.'
+/** @param {string} ref @param {string} platform @param {string} own the engine's platform */
+const otherProcessor = (ref, platform, own) =>
+  `The base image ${ref} in your Docker is for ${platform}, but this Docker runs ${own} and cannot run it. Kovo does not ` +
+  `replace an image you already have. Get the right one with \`${printedCommand('docker', ['pull', '--platform', own, ref])}\` (to keep ` +
+  `the old one, first give it another name with \`docker tag\`), or name an image for ${own} in the Dockerfile, ${RETRY}`
+/** @param {string} ref @param {string} why */
+const unusable = (ref, why) =>
+  `Kovo could not read the base image ${ref} from your Docker: ${why}. Kovo does not replace an image you already have. If ` +
+  `Docker works and the disk is not full, the image is damaged: download it again with \`${printedCommand('docker', ['pull', ref])}\`, ${RETRY}`
+
+/**
+ * Export every planned image as an OCI layout for the sealed build, pulling through the engine (its normal network) only
+ * the ones it does not have. On failure the partial layouts are removed.
  * @param {LabEngine} engine @param {{ home: string, project: string, plan: Extract<BaseImagePlan, { kind: 'planned' }> }}
  *   where `home`: the Kovo home (the lab compose working directory)
  * @returns {Promise<BaseImageStage>}
@@ -403,8 +470,16 @@ export async function stageBaseImages(engine, { home, project, plan }) {
       rmSync(dir, { recursive: true, force: true })
       return { kind: /** @type {const} */ ('failed'), reason, logTail }
     }
-    const pulled = await engine.docker(['pull', ref])
-    if (pulled.code !== 0) {
+    const image = await engineImage(engine, ref)
+    if (image.kind === 'unreadable') return fail(unusable(ref, image.reason), image.logTail)
+    const platform = image.kind === 'present' ? image.platform : null
+    // What Kovo pulled is what the registry has for this engine, so there is no better one to ask for.
+    if (platform !== null && !pulledImages(home).includes(ref)) {
+      const own = await cannotRun(engine, platform)
+      if (own !== null) return fail(otherProcessor(ref, platform, own), [])
+    }
+    const pulled = image.kind === 'missing' ? await engine.docker(['pull', ref]) : null
+    if (pulled !== null && pulled.code !== 0) {
       const tail = boundedLogTail(output(pulled))
       return fail(
         `Kovo could not pull the base image ${ref} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. ` +
@@ -414,16 +489,20 @@ export async function stageBaseImages(engine, { home, project, plan }) {
       )
     }
     const archive = join(dir, `${i}.tar`)
-    const saved = await engine.docker(['save', '-o', archive, ref])
+    const saved = await saveImage(engine, archive, ref, platform)
     if (saved.code !== 0) {
       const tail = boundedLogTail(output(saved))
+      if (image.kind === 'present') return fail(unusable(ref, lastLine(saved)), tail)
       return fail(`Kovo could not export the base image ${ref} for its sealed build: ${tail.at(-1) ?? `exit ${saved.code}`}`, tail)
     }
     const layout = join(dir, String(i))
     mkdirSync(layout)
     const digest = await unpackLayout(archive, layout)
     rmSync(archive, { force: true })
-    if (digest.kind === 'failed') return fail(`Kovo could not read the exported base image ${ref}: ${digest.reason}`, [])
+    if (digest.kind === 'failed') {
+      const pulledBad = `Kovo could not read the exported base image ${ref}: ${digest.reason}`
+      return fail(image.kind === 'present' ? unusable(ref, digest.reason) : pulledBad, [])
+    }
     layouts.set(ref, `oci-layout://${LAB_IMAGES_DIR}/${project}/${i}@${digest.digest}`)
   }
   const services = Object.fromEntries(
