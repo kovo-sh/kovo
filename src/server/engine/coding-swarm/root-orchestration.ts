@@ -100,6 +100,7 @@ import {
 import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
+import { UnownedQueueFeed } from './unowned-queue.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
@@ -246,6 +247,8 @@ export class RootOrchestrator {
   private finished: TerminalDisposition | null = null
   /** Results appended since the last served turn that read them (`acknowledgeDeliveries`). */
   private unread: UnreadDelivery = NOTHING_UNREAD
+  /** What `wait_for_workers` already told the Root's live context of the unowned queue. */
+  private readonly queueFeed = new UnownedQueueFeed()
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
   private plane: RunSharedPlane | null = null
   /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
@@ -297,6 +300,11 @@ export class RootOrchestrator {
    */
   acknowledgeDeliveries(): void {
     this.unread = NOTHING_UNREAD
+  }
+
+  /** A checkpoint reset opened a fresh context: the next `wait_for_workers` states the whole unowned queue again. */
+  noteFreshContext(): void {
+    this.queueFeed.restart()
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -495,7 +503,7 @@ export class RootOrchestrator {
     if (waitSec !== undefined && (typeof waitSec !== 'number' || !(waitSec > 0)))
       return refusal('wait_for_workers: waitSec must be a positive number')
     const delivery = await this.o.host.waitForWorkers(waitSec, () =>
-      rootHostSummaryOf(this.surface()),
+      rootHostSummaryOf(this.surface(), this.queueFeed),
     )
     const { reports, openLeads } = this.unread
     this.unread = {

@@ -1,7 +1,7 @@
 /**
  * Prover fan-out boost. Rung 1, hermetic, `$0`:
  *   - a shared-pool run's width follows its budget and host headroom, and no container slot refuses a worker;
- *   - the Root brief sends idle slots to the unproved served routes, by the keys `route-coverage.json` really has;
+ *   - the Root brief sends idle slots to the unproved served routes, by the keys a queue row really has;
  *   - that wording reaches the Root's brief only: the head every child shares does not carry it.
  */
 import assert from 'node:assert/strict'
@@ -23,11 +23,13 @@ import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import type { OpenOperationRow } from '../src/server/engine/coding-swarm/unproved-operations.ts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
-import { EMPTY_COVERAGE, emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const TABLES = { RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS }
 const SLOT = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
@@ -137,15 +139,15 @@ describe('Root prove fan-out onto unproved served routes', () => {
     { kind: 'whitebox', repoRoot: '/repos', liveBaseUrl: TARGET },
     { kind: 'blackbox', liveBaseUrl: TARGET },
   ] as const
-  const lineOf = (targetMode: (typeof modes)[number]): string => {
-    const lines = renderRootBrief({
+  const briefOf = (targetMode: (typeof modes)[number]): string[] =>
+    renderRootBrief({
       target: TARGET,
       targetMode,
       maxChildren: 100,
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
-    })
-      .split('\n')
-      .filter(line => line.startsWith('Prove fan-out: '))
+    }).split('\n')
+  const lineOf = (targetMode: (typeof modes)[number]): string => {
+    const lines = briefOf(targetMode).filter(line => line.startsWith('Prove fan-out: '))
     assert.equal(lines.length, 1)
     return lines[0]!
   }
@@ -155,27 +157,27 @@ describe('Root prove fan-out onto unproved served routes', () => {
       const line = lineOf(mode)
       assert.match(
         line,
-        /unproved served routes and idle_worker_slots > 0, spawn parallel prove workers/,
+        /queue has rows, idle_worker_slots > 0 and budget is left, keep spawning parallel prove workers/,
       )
       assert.match(line, /without waiting for every directory to be explored/)
-      assert.match(line, /operations answered 3xx in authEvidence with empty proofs/)
-      assert.match(line, /unsent_mutating_ops with sibling2xxPersonas/)
+      assert.match(line, /exact operation, origin, answering personas and outstanding families/)
       // The model picks how many: no worker count, and no gate on finishing.
       assert.doesNotMatch(line.replace('idle_worker_slots > 0', '').replace(/[23]xx/g, ''), /\d/)
       assert.doesNotMatch(line, /finish_scan/)
     }
   })
 
-  it('names only keys route-coverage.json has', () => {
-    const line = lineOf(modes[0])
-    for (const key of [
-      'unproved_cross_persona_2xx',
-      'unproved_single_persona_2xx',
-      'unsent_mutating_ops',
-    ] as const) {
-      assert.ok(key in EMPTY_COVERAGE, key)
-      assert.ok(line.includes(key), key)
+  it('the queue line names every key a queue row has', () => {
+    const row: OpenOperationRow = {
+      method: 'GET',
+      pathTemplate: '/reports',
+      origin: toCanonicalOrigin(TARGET)!,
+      answeringPersonas: {},
+      proveAttempts: 0,
+      outstandingProofFamilies: ['authz'],
     }
+    const line = briefOf(modes[0]).find(l => l.startsWith('Unowned queue: ')) ?? ''
+    for (const key of ['unownedOperations', ...Object.keys(row)]) assert.ok(line.includes(key), key)
   })
 
   it('stays out of every prompt a child reads', () => {

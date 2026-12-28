@@ -2,7 +2,7 @@
  * Actor-scoped open work (Rung 1, hermetic, `$0`, < 5s) over the real surface ledger, source-route sink, adapter and Root
  * dispatch:
  *   - an access verdict answers for the persona its probe was sent as, never for another one served there;
- *   - a read served to an account another route refused leads the other reads;
+ *   - a read served to an account another route refused names that account;
  *   - unsent writes take turns between resource families, the source-spelled ones first;
  *   - the prompts say what is never scored, when to fan out and to try unauthenticated, and gate nothing.
  */
@@ -11,7 +11,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { ROOT_FOOTER_SAMPLE_OPS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
@@ -23,7 +22,6 @@ import {
   buildWorkerSystemPrompt,
   type SwarmSessionKind,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { servedBySignal } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 
 const A = 'http://app-a.test'
 const REJECTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
@@ -74,7 +72,10 @@ function surface() {
     },
     openSource: () => adapter.coverage().unproved_source_routes.map(r => r.op),
     unsent: () => adapter.coverage().unsent_mutating_ops.map(r => r.op),
-    served: () => servedBySignal(adapter.tally().unproved.rows).map(r => r.op),
+    refusedElsewhere: () => {
+      const { crossPersona2xx, singlePersona2xx } = adapter.tally().unproved.rows
+      return [...crossPersona2xx, ...singlePersona2xx].map(r => [r.op, r.refusedElsewhere])
+    },
   }
 }
 
@@ -92,8 +93,8 @@ describe('an access verdict answers for its own persona', () => {
       {
         op: OP,
         origin: A,
-        judged: ['access_control'],
-        unproved: ['input_execution'],
+        judged: ['authz'],
+        unproved: ['input_execution', 'header_contract'],
         unjudgedPersonas: ['ada'],
       },
     ])
@@ -108,11 +109,12 @@ describe('an access verdict answers for its own persona', () => {
     assert.deepEqual(s.openServed(), ['PATCH /orders/:id'])
     s.judge('PATCH /orders/7', 'max', UNARMED)
     s.judge('PATCH /orders/7', 'max', REJECTED, 'xss_stored')
+    s.judge('PATCH /orders/7', 'max', REJECTED, 'open_redirect')
     assert.deepEqual(s.openServed(), ['PATCH /orders/:id'], 'no kernel judged access as max')
     assert.deepEqual(
       s.adapter.coverage().partly_judged.map(r => [r.unproved, r.unjudgedPersonas]),
       [[[], ['max']]],
-      'both families have a verdict and the operation is still listed',
+      'every asked family has a verdict and the operation is still listed',
     )
     s.judge('PATCH /orders/7', 'max')
     assert.deepEqual(s.openServed(), [])
@@ -143,25 +145,23 @@ describe('an access verdict answers for its own persona', () => {
 })
 
 describe('a read served to a persona another route refused', () => {
-  it('ranks above every other read and below every write', () => {
+  it('names the refused persona on its row, and every row keeps first-seen order', () => {
     const s = surface()
     s.answer('GET /items/7', 'ada', 200)
     s.answer('GET /summary', 'mia', 200)
     s.answer('POST /items', 'ada', 201)
-    assert.deepEqual(s.served(), ['POST /items', 'GET /items/:id', 'GET /summary'])
     s.answer('GET /settings', 'mia', 403)
-    assert.deepEqual(s.served(), ['POST /items', 'GET /summary', 'GET /items/:id'])
     assert.deepEqual(
       s.adapter.coverage().unproved_single_persona_2xx.map(r => [r.op, r.refusedElsewhere]),
       [
-        ['POST /items', []],
-        ['GET /summary', ['mia']],
         ['GET /items/:id', []],
+        ['GET /summary', ['mia']],
+        ['POST /items', []],
       ],
     )
   })
 
-  it('an anonymous refusal, a refusal of a state and a judged persona rank nothing', () => {
+  it('an anonymous refusal, a refusal of a state and a judged persona name nobody', () => {
     const s = surface()
     s.answer('GET /items/7', 'ada', 200)
     s.answer('GET /summary', 'mia', 200)
@@ -169,12 +169,19 @@ describe('a read served to a persona another route refused', () => {
     s.answer('GET /settings', 'anonymous', 403)
     s.answer('GET /draft', 'mia', 200)
     s.answer('GET /draft', 'mia', 403)
-    assert.deepEqual(s.served()[0], 'GET /items/:id')
+    const named = () => s.refusedElsewhere().filter(([, refused]) => refused?.length !== 0)
+    assert.deepEqual(named(), [])
     s.answer('GET /settings', 'mia', 403)
-    assert.deepEqual(s.served()[0], 'GET /summary')
+    assert.deepEqual(named(), [
+      ['GET /summary', ['mia']],
+      ['GET /draft', ['mia']],
+    ])
     s.judge('GET /summary', 'mia')
     s.judge('GET /draft', 'mia')
-    assert.deepEqual(s.served(), ['GET /items/:id', 'GET /summary'])
+    assert.deepEqual(s.refusedElsewhere(), [
+      ['GET /summary', []],
+      ['GET /items/:id', []],
+    ])
   })
 })
 
@@ -186,11 +193,11 @@ describe('unsent_mutating_ops takes turns between resource families', () => {
   const BULK = Array.from({ length: 60 }, (_, i) => `POST /api/v1/bulk/${word(i)}`)
   const DEEP = ['POST /api/v1/keys', 'POST /api/v1/teams/{id}/seats', 'POST /api/v1/hooks']
 
-  it('a large spec prefix never pushes a deep family out of the sample, and no row is dropped', () => {
+  it('a large spec prefix never pushes a deep family off the head of the list, and no row is dropped', () => {
     const s = surface()
     s.declare(...BULK, ...DEEP)
     const unsent = s.unsent()
-    const top = unsent.slice(0, ROOT_FOOTER_SAMPLE_OPS)
+    const top = unsent.slice(0, 10)
     for (const op of DEEP) assert.ok(top.includes(op.replace('{id}', ':id')), top.join())
     assert.equal(new Set(unsent).size, BULK.length + DEEP.length)
   })
@@ -263,14 +270,14 @@ describe('prompt facts, never gates', () => {
     }
   })
 
-  it('the Root brief spawns small named batches after a wait, and finish_scan stays ungated', () => {
-    const [line, ...others] = brief
-      .split('\n')
-      .filter(l => l.startsWith('After wait_for_workers: '))
-    assert.ok(line !== undefined && others.length === 0)
-    assert.match(line, /unproved_\* or unsent_\* rows no worker owns/)
-    assert.match(line, /idle_worker_slots > 0 and ample budget is left/)
-    assert.match(line, /small named batches of those rows \(3-5 routes each\)/)
+  it('the Root brief spawns small named batches off the unowned queue, and finish_scan stays ungated', () => {
+    const lines = brief.split('\n')
+    const [queue, ...others] = lines.filter(l => l.startsWith('Unowned queue: '))
+    assert.ok(queue !== undefined && others.length === 0)
+    assert.match(queue, /every wait_for_workers result carries unownedOperations/)
+    const fanout = lines.find(l => l.startsWith('Prove fan-out: ')) ?? ''
+    assert.match(fanout, /queue has rows, idle_worker_slots > 0 and budget is left/)
+    assert.match(fanout, /small named batches of related rows/)
     assert.doesNotMatch(brief, /finish_scan/)
   })
 
@@ -282,7 +289,7 @@ describe('prompt facts, never gates', () => {
     const { unproved } = s.adapter.tally()
     assert.equal(
       renderOpenWork({ idleSlots: 3, anchoredDirs: share, unproved }),
-      'idle_worker_slots=3 unvisited_dirs=2 unproved_served_2xx=1 [GET /summary]',
+      'idle_worker_slots=3 unvisited_dirs=2 unproved_served_2xx=1',
     )
   })
 })

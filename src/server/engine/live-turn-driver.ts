@@ -26,6 +26,7 @@ import { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
 import type { Run, Store } from '../store.ts'
 import { createKvPrefixGuard, type KvPrefixTelemetry } from './live-turn-kv-prefix.ts'
 import { createCassetteRecorder } from './cassette.ts'
+import { outsizesOverflow } from '../runtime/llm/model-pool.ts'
 import { computeProviderRetryBackoffMs, shouldRetryProviderTransport } from '../runtime/llm/retry-backoff.ts'
 import { v9SessionKey } from './v9-session-key.ts'
 import type { ContextTurnUsage } from './swarm-worker.ts'
@@ -510,6 +511,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     const tried = new Set<string>()
     const failureSummaries: string[] = []
     const overflowWindows: number[] = []
+    const holdsPrompt = (p: ResolvedModelProfile): boolean =>
+      outsizesOverflow(resolveProviderRuntimePolicy(p), Math.max(0, ...overflowWindows))
     const exhaustion = new TurnExhaustion<CandidateAttemptOutcome>()
 
     for (let i = 0; i < plan.length; i += 1) {
@@ -611,7 +614,11 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       }
       if (single) failureSummaries.length = 0 // a re-sent profile reports its latest failure (+ the attempt count)
       failureSummaries.push(`${candidate.name} [${kind}, ${outcome.elapsedMs}ms]: ${cleanMsg}`)
-      if (kind === 'context_overflow') overflowWindows.push(resolveProviderRuntimePolicy(candidate).contextWindow)
+      if (kind === 'context_overflow') {
+        overflowWindows.push(resolveProviderRuntimePolicy(candidate).contextWindow)
+        // No profile up to the refused window can hold this prompt: only a strictly larger one is a failover target.
+        plan.splice(i + 1, plan.length, ...plan.slice(i + 1).filter(holdsPrompt))
+      }
       // Only a typed transient provider failure (or a stall) re-sends to a lone profile; anything else fails fast.
       const transient = outcome.retryable === true && outcome.hard !== true && (outcome.providerFailure != null || kind === 'stall_timeout')
       // Every profile has the same request size limit, so an oversized turn is not sent to the next one either.
@@ -651,7 +658,9 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         tally.bump(LLM_COUNTERS.retryWaitMs, waitedMs)
       } else if (!nextCandidate && (transient || outcome.hard === true)) {
         // Routed hops exhausted while untried siblings cool: wait for the soonest recovery and re-route to it.
-        const wait = await awaitCoolingSibling({ ...deps, req, circuit: circuitRouter, hardFailed, pool: deps.pool, tried })
+        const wait = await awaitCoolingSibling({
+          ...deps, req, circuit: circuitRouter, hardFailed, pool: deps.pool.filter(holdsPrompt), tried,
+        })
         if (wait) {
           tally.bump(LLM_COUNTERS.retryWaitMs, wait.waitedMs)
           if (deps.checkRunLimit() !== null || req.signal?.aborted || deps.signal.aborted) return terminated()
@@ -675,12 +684,12 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     }
     const across = `${tried.size} profile(s)${single ? ` in ${plan.length} attempt(s)` : ''}`
     const failure = `v9 turn ${req.turn} (${req.asset.assetId}) failed across ${across}: ${failureSummaries.join(' | ')}`
-    // Every candidate rejected the prompt size: a typed `context_overflow` lets the worker's ContextCompactor fold and
+    // Every candidate tried rejected the prompt size and no larger window was left: a typed `context_overflow` lets the worker's ContextCompactor fold and
     // re-send this turn (one-shot planners keep the generic failure; they carry no foldable history).
     if (!oneShotPlanner && overflowWindows.length > 0 && overflowWindows.length === failureSummaries.length) {
       const contextWindow = Math.min(...overflowWindows)
       try {
-        deps.storage.event(deps.run.id, 'v9.option7.context_overflow', `Option 7 v9 prompt overflowed every profile on ${req.asset.assetId} turn ${req.turn}.`, {
+        deps.storage.event(deps.run.id, 'v9.option7.context_overflow', `Option 7 v9 prompt overflowed every profile window tried on ${req.asset.assetId} turn ${req.turn}.`, {
           assetId: req.asset.assetId, branchId: req.branchId, turn: req.turn, promptTokens, contextWindow,
           recoveryWindow: overflowHalveWindow(contextWindow),
         })

@@ -9,7 +9,6 @@
  * last parameter, on the same origin, and a source route is listed under its mounted spelling only on a mount the app
  * itself named (`mountedSpellingsOf`).
  */
-import { ROOT_FOOTER_SAMPLE_OPS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import type {
   ObservedMountFact,
@@ -20,7 +19,6 @@ import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
-import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import {
   routeSettlesNonAuthz,
   routesOfLabel,
@@ -32,23 +30,24 @@ import { isRedirect, mountedSpellingsOf, placeOf } from './mounted-source-spelli
 /** What a proof asks of an operation, read off its route row's own declarations. */
 export type ProofFamily =
   /** Who may reach it (tenancy, role, missing authentication, disclosure). */
-  | 'access_control'
+  | 'authz'
   /** What its input reaches: an interpreter, a file, a callback, a browser script. */
   | 'input_execution'
   /** What its response headers let through: a redirect, a CORS grant, a split header. */
-  | 'header_redirect'
+  | 'header_contract'
   /** What another site's page can do with it (CSRF, framing, socket hijack, sign-in leak). */
   | 'cross_site'
   /** Whether its state machine holds (races, tokens, session ends). */
   | 'protocol_state'
 
-/** The families every operation is asked: `partlyJudged` lists a judged one until both have a verdict. */
-const OPEN_ON_EVERY_OPERATION = ['access_control', 'input_execution'] as const
+/** The families every operation is asked: it stays open until each has a verdict. */
+const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
+type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
 
 /** An operation some family's verdict of this run judged while another family, or another served persona, is still open. */
 export interface PartlyJudgedRow extends UnprovedOperationRow {
   readonly judged: readonly ProofFamily[]
-  readonly unproved: readonly (typeof OPEN_ON_EVERY_OPERATION)[number][]
+  readonly unproved: readonly AskedProofFamily[]
   /** Who was answered `2xx` there and sent no access-control probe a kernel judged, first-seen order. */
   readonly unjudgedPersonas: readonly string[]
 }
@@ -57,6 +56,23 @@ export interface PartlyJudgedRow extends UnprovedOperationRow {
 export interface UnprovedOperationRow {
   readonly op: string
   readonly origin: CanonicalOrigin
+}
+
+/**
+ * One operation with a proof family still open: answered `2xx` or by a redirect, or named by source or a spec whether or
+ * not a request reached it. Raw facts only: no rank, no severity, no next step.
+ */
+export interface OpenOperationRow {
+  readonly method: string
+  /** `/template[?declared-branch][#protocol-op]`, spelled as the app serves it. */
+  readonly pathTemplate: string
+  readonly origin: CanonicalOrigin
+  /** Every persona this run saw answered there and each distinct status it drew (`{}`: no request reached it). */
+  readonly answeringPersonas: Readonly<Record<string, readonly number[]>>
+  /** Settled prove rounds of this run on it, whatever each verdict. */
+  readonly proveAttempts: number
+  /** Asked families no kernel judged there; `authz` stays while a persona served `2xx` has no verdict of its own. */
+  readonly outstandingProofFamilies: readonly AskedProofFamily[]
 }
 
 /** An unproved operation answered `2xx`. */
@@ -103,10 +119,8 @@ export interface RefusedCollectionRow extends UnprovedOperationRow {
 }
 
 /**
- * The five access-control lists, and `partlyJudged` (first-seen order). `crossPersona2xx`, `singlePersona2xx` and
- * `redirectOnly` read writes first, then reads served to a persona refused elsewhere, then object-ID reads, then
- * collection reads (`bySignal`), `singlePersona2xx` only after the rows whose answers already set personas side by side
- * (`isCrossPersonaSignal`). `sourceRoutes` and `deleteBesideCollection403` keep first-seen order.
+ * The five access-control lists, `partlyJudged` and `open`, each in first-seen order; `singlePersona2xx` first lists the
+ * rows whose answers already set personas side by side (`isCrossPersonaSignal`).
  */
 export interface UnprovedOperations {
   readonly sourceRoutes: readonly UnprovedOperationRow[]
@@ -115,6 +129,8 @@ export interface UnprovedOperations {
   readonly redirectOnly: readonly RedirectOnlyRow[]
   readonly deleteBesideCollection403: readonly RefusedCollectionRow[]
   readonly partlyJudged: readonly PartlyJudgedRow[]
+  /** Every operation with a proof family still open (`unowned-queue.ts` reads it). */
+  readonly open: readonly OpenOperationRow[]
 }
 
 /** The counts of {@link UnprovedOperations} and the rows they count (the footer's `unproved_*` segments). */
@@ -141,11 +157,11 @@ function proofFamilyOf(route: ProveOracleDescriptor): ProofFamily {
   const { effectPlane, settlement } = route.spec
   switch (effectPlane) {
     case 'state':
-      return routeSettlesNonAuthz(route) ? 'protocol_state' : 'access_control'
+      return routeSettlesNonAuthz(route) ? 'protocol_state' : 'authz'
     case 'cross_site_boundary':
       return 'cross_site'
     case 'sink_boundary':
-      return settlement === 'header_contract' ? 'header_redirect' : 'input_execution'
+      return settlement === 'header_contract' ? 'header_contract' : 'input_execution'
     default:
       return assertNever(effectPlane, 'RouteEffectPlane')
   }
@@ -179,7 +195,7 @@ function judgedCoverageOf(o: SurfaceOperationRecord): JudgedCoverage {
   const judgments = judgmentsOf(o)
   const families = [...new Set(judgments.map(j => j.family))]
   const probed = new Set(
-    judgments.filter(j => j.family === 'access_control').map(j => canonicalPersonaId(j.persona)),
+    judgments.filter(j => j.family === 'authz').map(j => canonicalPersonaId(j.persona)),
   )
   const served = o.answers.filter(a => a.phase !== 'prior_run' && is2xx(a.status))
   const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(
@@ -261,30 +277,37 @@ const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ),
 ]
 
-/** A row to rank: only one answered `2xx` can name personas refused elsewhere. */
-type RankedRow = UnprovedOperationRow | ServedRow
-
-/**
- * `DELETE` / `PUT` / `PATCH` (0), other writes (1), reads served to a persona another operation refused (2), reads naming
- * an object id in their path (3), other reads (4).
- */
-function signalRankOf(row: RankedRow): number {
-  const { op } = row
-  const { method, path } = splitLeadOperationKey(op)
-  if (isStateChangingMethod(method)) return method === 'POST' ? 1 : 0
-  if ('refusedElsewhere' in row && row.refusedElsewhere.length > 0) return 2
-  const [template = ''] = splitOperationSuffix(path).path.split('?', 1)
-  return template.split('/').includes(':id') ? 3 : 4
+/** `null` once every asked family is judged; `record` is `null` for a mounted spelling nothing was sent to. */
+function openRowOf(
+  origin: CanonicalOrigin,
+  key: string,
+  record: SurfaceOperationRecord | null,
+): OpenOperationRow | null {
+  const judged = record === null ? null : judgedCoverageOf(record)
+  const outstandingProofFamilies = OPEN_ON_EVERY_OPERATION.filter(family =>
+    family === 'authz' ? !judged?.isAccessSettled : !judged?.families.includes(family),
+  )
+  if (outstandingProofFamilies.length === 0) return null
+  const statuses = new Map<string, Set<number>>()
+  for (const { phase, persona, status } of record?.answers ?? [])
+    if (phase !== 'prior_run')
+      statuses.set(persona, (statuses.get(persona) ?? new Set()).add(status))
+  const { method, path } = splitLeadOperationKey(key)
+  return {
+    method,
+    pathTemplate: path,
+    origin,
+    answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
+    proveAttempts: (record?.proofs ?? [])
+      .filter(p => p.phase !== 'prior_run')
+      .reduce((sum, p) => sum + p.attempts, 0),
+    outstandingProofFamilies,
+  }
 }
 
-/** The rows by {@link signalRankOf}, equal ones in the order given. */
-const bySignal = <Row extends RankedRow>(rows: readonly Row[]): Row[] =>
-  [...rows].sort((a, b) => signalRankOf(a) - signalRankOf(b))
-
-/** Every unproved operation answered `2xx`, by signal alone; between equals the cross-persona ones come first. */
-export const servedBySignal = (
-  u: Pick<UnprovedOperations, 'crossPersona2xx' | 'singlePersona2xx'>,
-): (CrossPersonaRow | SinglePersonaRow)[] => bySignal([...u.crossPersona2xx, ...u.singlePersona2xx])
+/** Whether this run saw the operation answered `2xx` or by a redirect. */
+const isServed = (o: SurfaceOperationRecord): boolean =>
+  o.answers.some(a => a.phase !== 'prior_run' && (is2xx(a.status) || isRedirect(a.status)))
 
 export function unprovedOperationsOf(
   operations: readonly SurfaceOperationRecord[],
@@ -301,6 +324,8 @@ export function unprovedOperationsOf(
   const redirectOnly: RedirectOnlyRow[] = []
   const deleteBesideCollection403 = new Map<string, RefusedCollectionRow>()
   const partlyJudged: PartlyJudgedRow[] = []
+  // Keyed by operation: a route spelled both unmounted and mounted is one row, with the mounted one's facts.
+  const open = new Map<string, OpenOperationRow>()
   for (const o of operations) {
     const { origin, operation } = o.identity
     const row = { op: operation.key, origin }
@@ -308,12 +333,17 @@ export function unprovedOperationsOf(
     const unproved = OPEN_ON_EVERY_OPERATION.filter(family => !judged.includes(family))
     if (judged.length > 0 && (unproved.length > 0 || unjudgedPersonas.length > 0))
       partlyJudged.push({ ...row, judged, unproved, unjudgedPersonas })
+    const mounted = mountedSpellingOf(o)
+    if (o.sources.length > 0 || isServed(o)) {
+      const at = mounted?.operation ?? operation
+      const openRow = openRowOf(origin, at.key, mounted === null ? o : mounted.record)
+      if (openRow !== null) open.set(placeOf(origin, at.key), openRow)
+    }
     if (isAccessSettled) continue
     // Served here, so never refused here: any refusal is another operation's.
     const refusedElsewhere = servedPersonasOf(o.answers).filter(
       p => unjudgedPersonas.includes(p) && refusedSomewhere.has(p),
     )
-    const mounted = mountedSpellingOf(o)
     const access = isStateChangingMethod(operation.method) ? 'write' : 'read'
     const cross = crossPersonasOf(o.answers)
     const served = servedPersonasOf(o.answers)
@@ -343,11 +373,12 @@ export function unprovedOperationsOf(
   }
   return {
     sourceRoutes: [...sourceRoutes.values()],
-    crossPersona2xx: bySignal(crossPersona2xx),
-    singlePersona2xx: [...bySignal(signalled), ...bySignal(oneSided)],
-    redirectOnly: bySignal(redirectOnly),
+    crossPersona2xx,
+    singlePersona2xx: [...signalled, ...oneSided],
+    redirectOnly,
     deleteBesideCollection403: [...deleteBesideCollection403.values()],
     partlyJudged,
+    open: [...open.values()],
   }
 }
 
@@ -360,15 +391,8 @@ function opNamesOf(rows: readonly UnprovedOperationRow[]): string[] {
   return rows.map(r => (isMultiOrigin ? `${r.op} @${r.origin}` : r.op))
 }
 
-/** `[POST /a; PUT /b/:id; +N more]`: the first `ROOT_FOOTER_SAMPLE_OPS` rows and how many the sample leaves out. */
-export function renderOpSample(rows: readonly UnprovedOperationRow[]): string {
-  const shown = opNamesOf(rows).slice(0, ROOT_FOOTER_SAMPLE_OPS)
-  const rest = rows.length - shown.length
-  return `[${[...shown, ...(rest > 0 ? [`+${rest} more`] : [])].join('; ')}]`
-}
-
 /** `N [DELETE /a/:id; DELETE /b/:id]`, every row named; `''` when there is none. */
-export function renderRefusedCollectionRows(rows: readonly RefusedCollectionRow[]): string {
+export function renderNamedRows(rows: readonly UnprovedOperationRow[]): string {
   if (rows.length === 0) return ''
   return `${rows.length} [${opNamesOf(rows).join('; ')}]`
 }

@@ -92,6 +92,12 @@ export function orderProfiles(
   return pinned > 0 ? [out[pinned], ...out.filter((_, k) => k !== pinned)] : out
 }
 
+/** Whether a profile may still hold a prompt that already overflowed a window of `overflowedWindow` tokens (`0`: none). */
+export const outsizesOverflow = (
+  p: Pick<ResolvedModelProfile, 'contextWindow'>,
+  overflowedWindow: number,
+): boolean => p.contextWindow > overflowedWindow
+
 /**
  * Whether `candidate`'s typed failure may fail over to one of the round's `later` profiles: a context overflow only
  * to a strictly larger declared window (no other profile can hold the prompt the provider just refused).
@@ -102,7 +108,7 @@ export function canFailover(
   later: readonly Pick<ResolvedModelProfile, 'contextWindow'>[],
 ): boolean {
   if (failure.kind === 'context_overflow')
-    return later.some(p => p.contextWindow > candidate.contextWindow)
+    return later.some(p => outsizesOverflow(p, candidate.contextWindow))
   return failureKindPolicy(failure.kind).failover
 }
 

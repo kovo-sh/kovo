@@ -161,6 +161,7 @@ const fullFacts: RootFooterFacts = {
       deleteBesideCollection403: 1,
       rows: {
         partlyJudged: [],
+        open: [],
         sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({ op, origin })),
         crossPersona2xx: [
           {
@@ -244,14 +245,14 @@ describe('typed Root footer legend + delta footer', () => {
     const first = renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
-    // The full footer states each count beside the coverage file and samples the operations behind five of them.
+    // The full footer states each count beside the coverage file and names only the refused-collection DELETEs.
     assert.ok(
       footer.includes(
-        ' unproved_source_routes=4 unproved_cross_persona_2xx=3 (reads=2 writes=1) [GET /a; GET /b; POST /c] ' +
-          'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) [GET /f] ' +
-          'unproved_redirect_only=1 (reads=0 writes=1) [POST /g] ' +
+        ' unproved_source_routes=4 unproved_cross_persona_2xx=3 (reads=2 writes=1) ' +
+          'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
+          'unproved_redirect_only=1 (reads=0 writes=1) ' +
           'unproved_delete_beside_collection_403=1 [DELETE /d/:id] ' +
-          'unsent_mutating_ops=1 (sibling_2xx=1) [POST /e] get_only_paths=1 ' +
+          'unsent_mutating_ops=1 (sibling_2xx=1) get_only_paths=1 ' +
           'unsent_allowed_methods=1 idle_worker_slots=2 ',
       ),
       footer,

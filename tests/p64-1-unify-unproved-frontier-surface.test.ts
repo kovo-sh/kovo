@@ -4,7 +4,6 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ROOT_FOOTER_SAMPLE_OPS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { isMountRedirect } from '../src/server/core/url/mount-prefix.ts'
@@ -104,30 +103,28 @@ const word = (i: number): string =>
   `area-${[...String(i).padStart(4, '0')].map(d => 'bcdfghjklm'[Number(d)]).join('')}`
 
 describe('unproved_cross_persona_2xx', () => {
-  it('names a bounded sample beside its exact count', () => {
+  it('counts every row, and the coverage lists each', () => {
     const { adapter, answer, root } = rootOver()
-    const names = Array.from({ length: ROOT_FOOTER_SAMPLE_OPS + 2 }, (_, i) => `/${word(i)}`)
+    const names = Array.from({ length: 12 }, (_, i) => `/${word(i)}`)
     for (const name of names) for (const p of ['mia', 'max']) answer(`GET ${name}`, p, 200)
-    const shown = names.slice(0, ROOT_FOOTER_SAMPLE_OPS).map(name => `GET ${name}`)
-    const text = `=${names.length} (reads=${names.length} writes=0) [${shown.join('; ')}; +2 more] `
+    const text = `=${names.length} (reads=${names.length} writes=0) `
     assert.ok(root.hostFacts().includes(` unproved_cross_persona_2xx${text}`), root.hostFacts())
     assert.equal(adapter.coverage().unproved_cross_persona_2xx.length, names.length)
   })
 })
 
 describe('unproved_redirect_only', () => {
-  it('lists Post/Redirect/Get writes first, then redirect-only reads, until a kernel judges them', () => {
+  it('lists redirect-only reads and Post/Redirect/Get writes in first-seen order until a kernel judges them', () => {
     const { adapter, answer, prove, root } = rootOver()
     answer('GET /go', 'mia', 302, '/landing')
     answer('POST /orders', 'mia', 302, '/orders/:id')
     answer('POST /orders', 'max', 303, '/login')
     assert.ok(
-      root
-        .hostFacts()
-        .includes(' unproved_redirect_only=2 (reads=1 writes=1) [POST /orders; GET /go] '),
+      root.hostFacts().includes(' unproved_redirect_only=2 (reads=1 writes=1) '),
       root.hostFacts(),
     )
     assert.deepEqual(adapter.coverage().unproved_redirect_only, [
+      { op: 'GET /go', origin: A, access: 'read', personas: ['mia'], locations: ['/landing'] },
       {
         op: 'POST /orders',
         origin: A,
@@ -135,7 +132,6 @@ describe('unproved_redirect_only', () => {
         personas: ['mia', 'max'],
         locations: ['/orders/:id', '/login'],
       },
-      { op: 'GET /go', origin: A, access: 'read', personas: ['mia'], locations: ['/landing'] },
     ])
     prove('POST /orders')
     prove('GET /go')
@@ -201,10 +197,7 @@ describe('a source route the app redirects under a mount', () => {
     answer('POST /en/orders', 'mia', 200)
     answer('POST /orders', 'mia', 303, '/en/orders')
     assert.deepEqual(sourceRoutes(), ['POST /orders'])
-    assert.match(
-      root.hostFacts(),
-      / unproved_redirect_only=1 \(reads=0 writes=1\) \[POST \/orders\] /,
-    )
+    assert.match(root.hostFacts(), / unproved_redirect_only=1 \(reads=0 writes=1\) /)
   })
 
   it('a mount is literal segments in front of the same template', () => {
@@ -233,7 +226,7 @@ describe('the Root footer and finish_scan', () => {
       const footer = root.hostFacts()
       assert.match(footer, new RegExp(` unvisited_dirs=${count} `))
       assert.ok(!footer.includes('src/'), footer)
-      assert.equal(footer.split('POST /').length - 1, ROOT_FOOTER_SAMPLE_OPS)
+      assert.ok(!footer.includes('POST /') && !footer.includes('GET /'), footer)
       return footer.replaceAll(/\d+/g, 'N')
     }
     assert.equal(over(400), over(40))

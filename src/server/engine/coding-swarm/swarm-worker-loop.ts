@@ -61,6 +61,7 @@ import { messagesPast } from './board-read-cursors.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type { RootHostSummary } from './root-surface-facts.ts'
+import { renderWaitResult } from './unowned-queue.ts'
 import type {
   RootStopWorkerOutcome,
   RootWaitDelivery,
@@ -353,7 +354,7 @@ export class SwarmWorkerPool {
       if (err instanceof RangeError) return { text: err.message, reports: 0, openLeads: 0 }
       throw err
     }
-    const text = JSON.stringify(result, null, 1)
+    const text = renderWaitResult(result)
     return { text, reports: result.reports.length, openLeads: result.openLeads.length }
   }
 

@@ -8,7 +8,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import { ROOT_FOOTER_SAMPLE_OPS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { restActionQueryOf } from '../src/server/core/http/request-dispatch-identity.ts'
 import {
@@ -29,7 +28,6 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { renderOpSample } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
@@ -118,7 +116,7 @@ function harness(t: TestContext) {
 describe('unsent_mutating_ops order', () => {
   it('a source-spelled object write leads any number of phantom collection writes', t => {
     const h = harness(t)
-    const words = Array.from({ length: ROOT_FOOTER_SAMPLE_OPS + 2 }, (_, i) => 'x'.repeat(i + 1))
+    const words = Array.from({ length: 12 }, (_, i) => 'x'.repeat(i + 1))
     h.declare(...words.map(w => `POST /phantom-${w}`), 'DELETE /phantom/{id}')
     // Every phantom sits on a path that already served a persona; the real write does not.
     for (const w of words) h.send(`GET /phantom-${w}`)
@@ -131,8 +129,6 @@ describe('unsent_mutating_ops order', () => {
       'POST /phantom-x',
     ])
     assert.equal(unsent.length, words.length + 3, 'no row is dropped')
-    const sample = renderOpSample(h.adapter.coverage().unsent_mutating_ops)
-    assert.ok(sample.startsWith('[PATCH /resource/:id; '), sample)
   })
 
   it('a route whose words the anchored file does not spell gains no rank', t => {
