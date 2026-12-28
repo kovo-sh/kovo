@@ -1,5 +1,6 @@
 /**
- * The clean-twin fuzzer's one `worker_threads` pool (`scripts/kernel-clean-twin-fuzzer.mts`): the bounded
+ * The kernel fuzzers' one `worker_threads` pool. The TP-invariance fuzzer (`scripts/kernel-tp-invariance-fuzzer.mts`)
+ * queues its two sides and its noise families on it; in the clean-twin fuzzer (`scripts/kernel-clean-twin-fuzzer.mts`) the bounded
  * model checker's families, the Tier-B axiom check, the single-mutator fuzz shards, the persisted-replay shards and the
  * benign-noise families all queue FIFO on the same `W =
  * clamp(floor(cpus / 2), 2, 8)` workers, so each worker loads the kernel module graph once and the lanes overlap
@@ -28,6 +29,7 @@ import type { NoiseLane } from './clean-twin-noise-lane.mts'
 import type { PersistedPlan, PersistedReport } from './clean-twin-persisted-lane.mts'
 import type { ModelSeed } from './clean-twin-model-cells.mts'
 import type { TierBReport } from './clean-twin-tierb-axioms.mts'
+import type { Fixture, FuzzOptions, FuzzRun } from './tp-invariance-engine.mts'
 
 /** `tierBCheck` over one seed (`runTierBShards` in `clean-twin-tierb-axioms.mts`); a `full` plan also stores every edit. */
 export interface TierBJob {
@@ -49,9 +51,13 @@ export interface PersistedJob {
   readonly pins: readonly CorpusPin[]
 }
 
+/** Which readings of a capsule the noise lane joins: the in-memory entrypoints, or those and the stored capsule's. */
+export type NoiseObserver = 'in_memory' | 'with_persisted'
+
 /** `runNoiseLane` with every noise mutator over the pins of one proof family. */
 export interface NoiseJob {
   readonly kind: 'noise'
+  readonly observer: NoiseObserver
   readonly pins: readonly CorpusPin[]
   readonly seed: number
   readonly exhaustive: boolean
@@ -64,7 +70,14 @@ export interface BmcJob {
   readonly tier: BmcTier
 }
 
-export type PoolJob = TierBJob | FuzzJob | PersistedJob | NoiseJob | BmcJob
+/** `runFuzz` through the untouched kernel over one side's corpus fixtures (`runFuzzOnPool`). */
+export interface TpInvarianceJob {
+  readonly kind: 'tp_invariance'
+  readonly fixtures: readonly Fixture[]
+  readonly opts: FuzzOptions
+}
+
+export type PoolJob = TierBJob | FuzzJob | PersistedJob | NoiseJob | BmcJob | TpInvarianceJob
 
 /** The pool's last message to a worker: end the thread with `process.exit(0)` (its `exit` hooks run). */
 export interface PoolClose {
@@ -87,6 +100,7 @@ export interface PoolReplies {
   readonly persisted: PersistedReport
   readonly noise: NoiseLane
   readonly bmc: BmcSuiteReport
+  readonly tp_invariance: FuzzRun
 }
 
 /** A worker's one message per job: the job's value, or the message of the throw that ended it. */

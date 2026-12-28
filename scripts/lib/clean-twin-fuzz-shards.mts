@@ -73,6 +73,7 @@ import { evaluateConservationSubject } from './clean-twin-corpus-conservation-se
 import {
   type CleanTwinPool,
   type FuzzShardReport,
+  type NoiseObserver,
   PoolJobThrew,
   shardRanges,
 } from './clean-twin-worker-pool.mts'
@@ -252,16 +253,21 @@ export async function runPersistedPins(
 }
 
 /**
- * The benign-noise lane over `pins` on `pool`, one job per proof family (each family is its own draw). A pin already known
- * to drift when stored has no joint verdict to preserve: the persisted lane reports it.
+ * The benign-noise lane over `pins` on `pool`, one job per proof family (each family is its own draw). Under a
+ * `with_persisted` observer a pin already known to drift when stored has no joint verdict to preserve: the persisted lane
+ * reports it.
  */
 export async function runNoiseShards(
   pool: CleanTwinPool,
   pins: readonly CorpusPin[],
-  opts: { readonly seed: number; readonly exhaustive: boolean },
+  opts: {
+    readonly seed: number
+    readonly exhaustive: boolean
+    readonly observer: NoiseObserver
+  },
 ): Promise<NoiseLane> {
   const families = Map.groupBy(
-    pins.filter(p => !KNOWN_PERSISTED_DRIFT.has(p.fixture)),
+    pins.filter(p => opts.observer === 'in_memory' || !KNOWN_PERSISTED_DRIFT.has(p.fixture)),
     p => p.pin.request.family,
   )
   return mergeNoiseLanes(

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @coord-callable: run the TP-invariance + mirror-decoy kernel fuzzer and print the FN death-map
 /**
- * TP-invariance + mirror-decoy fuzzer (`<5s`, `$0`, deterministic): the opposite direction of
+ * TP-invariance + mirror-decoy fuzzer (`$0`, deterministic): the opposite direction of
  * `scripts/kernel-clean-twin-fuzzer.mts`.
  *
  * Every replayable confirmed TP of `tests/parity/corpus/*.json` and every rejecting clean twin sharing its archetype
@@ -31,6 +31,9 @@
  *
  *   node scripts/kernel-tp-invariance-fuzzer.mts [--json <path>] [--death-map <md>] [--no-combos]
  *       [--baseline <path>] [--update-baseline] [--fail-on-fp[=true|false]] [--exhaustive] [--cassettes <path>] [--seed <n>]
+ * The corpus replays on the kernel fuzzers' worker pool (`scripts/lib/clean-twin-worker-pool.mts`), one job per side and per
+ * noise family. A job that throws or a worker that dies is an uncaught throw: exit 1 with no counterexample line, no
+ * baseline written.
  * Exit 0 ok, 1 mirror-decoy FP, FP identity miss or baseline regression, 2 usage / unreadable baseline or cassettes / vacuous run.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -40,12 +43,10 @@ import { fileURLToPath } from 'node:url'
 import { readProofGtCassettes } from './lib/proof-gt-cassette.mts'
 import { NOISE_PRESERVE_MUTATORS } from './lib/clean-twin-mutator.mts'
 import { observeCapsule } from './lib/clean-twin-obligation.mts'
-import {
-  kisSeedsOf,
-  type NoiseLane,
-  type NoiseSeed,
-  runNoiseLane,
-} from './lib/clean-twin-noise-lane.mts'
+import type { CorpusPin } from './lib/clean-twin-corpus-seeds.mts'
+import { runNoiseShards } from './lib/clean-twin-fuzz-shards.mts'
+import { type NoiseLane, runNoiseLane } from './lib/clean-twin-noise-lane.mts'
+import { type CleanTwinPool, createCleanTwinPool } from './lib/clean-twin-worker-pool.mts'
 import { cassetteAlias, cassetteFixtures } from './lib/tp-invariance-cassettes.mts'
 import {
   type BaselineDiff,
@@ -59,10 +60,9 @@ import {
 } from './lib/tp-invariance-baseline.mts'
 import {
   discoverFixtures,
-  kernelEvaluate,
   runFuzz,
-  type Evaluate,
-  type Fixture,
+  runFuzzOnPool,
+  type FuzzOptions,
   type FuzzRun,
 } from './lib/tp-invariance-engine.mts'
 import {
@@ -179,40 +179,59 @@ function summaryLine(
   )
 }
 
+type NoiseOptions = Pick<FuzzOptions, 'exhaustive' | 'seed'>
+
 interface FixtureSource {
-  readonly fixtures: readonly Fixture[]
-  readonly evaluate: Evaluate
+  /** The wire fixtures under every transform, pair and stack. */
+  readonly fuzz: (opts: FuzzOptions) => Promise<FuzzRun>
+  /** The benign-noise lane over the source's causal capsules. */
+  readonly noise: (opts: NoiseOptions) => Promise<NoiseLane>
   readonly skipped: readonly IdentityMiss[]
-  readonly noiseSeeds: readonly NoiseSeed[]
   /** Causal capsules fuzzed from `--cassettes` (0 on the corpus). */
   readonly causalCassettes: number
   /** A fixture's name on stderr. */
   readonly nameOf: (fixtureId: string) => string
 }
 
-/** Corpus fixtures (the gate) or, with `--cassettes`, recorded Proof-GT cassettes; throws on unreadable cassettes. */
-function fixtureSource(args: Args): FixtureSource {
+/**
+ * Corpus fixtures (the gate), replayed on `pool`, or, with `--cassettes`, recorded Proof-GT cassettes, replayed here (their
+ * evaluator closes over the loaded snapshots, which no worker holds); throws on unreadable cassettes.
+ */
+function fixtureSource(args: Args, pool: CleanTwinPool): FixtureSource {
   if (args.cassettes !== null) {
-    const { causal, ...source } = cassetteFixtures(readProofGtCassettes(args.cassettes))
-    return { ...source, causalCassettes: causal, nameOf: cassetteAlias }
+    const { causal, skipped, fixtures, evaluate, noiseSeeds } = cassetteFixtures(
+      readProofGtCassettes(args.cassettes),
+    )
+    return {
+      fuzz: async opts => runFuzz(fixtures, evaluate, opts),
+      noise: async opts => runNoiseLane(noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, opts),
+      skipped,
+      causalCassettes: causal,
+      nameOf: cassetteAlias,
+    }
   }
   const cases = loadCorpus(ROOT)
+  const fixtures = discoverFixtures(cases)
+  const pins = cases.flatMap(c =>
+    (c.causalSealerPins ?? []).map((pin): CorpusPin => ({
+      fixture: `${c.id}#${pin.id}`,
+      caseId: c.id,
+      pin,
+    })),
+  )
   return {
-    fixtures: discoverFixtures(cases),
-    evaluate: kernelEvaluate,
+    fuzz: opts => runFuzzOnPool(pool, fixtures, opts),
+    noise: ({ exhaustive, seed }) =>
+      runNoiseShards(pool, pins, { exhaustive, seed, observer: 'in_memory' }),
     skipped: [],
-    noiseSeeds: kisSeedsOf(cases),
     causalCassettes: 0,
     nameOf: id => id,
   }
 }
 
 /** The noise lane a baseline records: every noise mutator on every capsule instead of the gate's draw. */
-const recordedNoise = (source: FixtureSource): NoiseLane =>
-  runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, {
-    exhaustive: true,
-    seed: GATE_SEED,
-  })
+const recordedNoise = (source: FixtureSource): Promise<NoiseLane> =>
+  source.noise({ exhaustive: true, seed: GATE_SEED })
 
 /** Why a run may not become the baseline: `broken` (exit 1) or `incomplete` (no full verdict, exit 2). */
 interface Refusal {
@@ -244,7 +263,7 @@ const withNoise = (fuzzed: FuzzRun, source: FixtureSource, noise: NoiseLane): Fu
   unreadable: noise.unreadable,
 })
 
-function main(): number {
+async function main(pool: CleanTwinPool): Promise<number> {
   const started = performance.now()
   let args: Args
   let baseline: TpInvarianceBaseline | null
@@ -256,24 +275,19 @@ function main(): number {
       throw new UsageError(
         `baseline ${args.baseline} is missing (generate it with --update-baseline)`,
       )
-    source = fixtureSource(args)
+    source = fixtureSource(args, pool)
   } catch (err) {
     process.stderr.write(`${TAG}: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
-  const fuzzed = runFuzz(source.fixtures, source.evaluate, {
-    combos: args.combos,
-    exhaustive: args.exhaustive,
-    seed: args.seed,
-  })
-  const noise = runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, args)
+  const opts: FuzzOptions = { combos: args.combos, exhaustive: args.exhaustive, seed: args.seed }
+  const [fuzzed, noise] = await Promise.all([source.fuzz(opts), source.noise(opts)])
   const run = withNoise(fuzzed, source, noise)
   const diff = diffBaseline(run, baseline)
   const report = buildReport(run, diff)
   const ms = Math.round(performance.now() - started)
-  // Main-thread CPU since start (module load + replay; GC / JIT helper threads excluded): the contention-independent
-  // `<5s` compute budget the gate test pins.
-  const cpu = process.threadCpuUsage()
+  // Whole-process CPU since start: the replay runs on the pool's threads, which this thread's own clock never sees.
+  const cpu = process.cpuUsage()
   const cpuMs = Math.round((cpu.user + cpu.system) / 1000)
   if (args.json)
     writeOut(args.json, `${JSON.stringify({ ...report, elapsedMs: ms, cpuMs }, null, 2)}\n`)
@@ -371,7 +385,7 @@ function main(): number {
     // A gate draw that may not be recorded is refused as it stands, before the exhaustive lane runs.
     let refusal = refusalOf(report, diff, noise)
     if (refusal === null) {
-      const lane = recordedNoise(source)
+      const lane = await recordedNoise(source)
       const recorded = withNoise(fuzzed, source, lane)
       const change = diffBaseline(recorded, baseline)
       const recordedReport = buildReport(recorded, change)
@@ -397,4 +411,12 @@ function main(): number {
   return incomplete ? 2 : 0
 }
 
-process.exitCode = main()
+/** One worker per side of the wire fixtures and two for the noise families: more would wait on the longer side anyway. */
+const POOL_WORKERS = 4
+
+const pool = createCleanTwinPool(POOL_WORKERS)
+try {
+  process.exitCode = await main(pool)
+} finally {
+  await pool.close()
+}

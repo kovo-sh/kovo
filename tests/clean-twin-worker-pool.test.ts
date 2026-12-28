@@ -2,6 +2,7 @@
  * The clean-twin fuzzer's worker pool (`scripts/lib/clean-twin-worker-pool.mts`), structurally (no timing):
  * - the fuzz lane on the pool is exactly one `fuzzCleanTwins` pass over the same fixtures;
  * - a job that throws rejects with `PoolJobThrew` (a deterministic fault, CLI exit 2) and its worker keeps serving;
+ * - the TP-invariance run split by side on the pool is exactly one in-thread `runFuzz`;
  * - shard ranges tile `[0, count)` contiguously;
  * - the Tier-B axiom check never depends on the partition: one pool job per seed merges to one in-thread `tierBCheck`;
  * - the real CLI (`--no-scenarios --input`, one fuzz job): the job that throws exits 2, the pool starts one worker for
@@ -36,6 +37,15 @@ import {
   PoolJobThrew,
   shardRanges,
 } from '../scripts/lib/clean-twin-worker-pool.mts'
+import { GATE_SEED } from '../scripts/lib/tp-invariance-baseline.mts'
+import {
+  discoverFixtures,
+  type FuzzRun,
+  kernelEvaluate,
+  runFuzz,
+  runFuzzOnPool,
+} from '../scripts/lib/tp-invariance-engine.mts'
+import { loadCorpus } from '../scripts/lib/tp-invariance-replay.mts'
 import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { scanSource } from '../scripts/lib/test-impact-graph.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -148,6 +158,22 @@ test('the Tier-B check on the pool, one job per seed, equals one in-thread tierB
     tierBCheck(seeds.slice(0, 1), MODEL_EVALUATORS),
   )
   assert.deepEqual(await runTierBShards(pool, [], 'full'), tierBCheck([], MODEL_EVALUATORS))
+})
+
+test('the TP-invariance run on the pool, one job per side, equals one in-thread runFuzz over the same fixtures', async () => {
+  const all = discoverFixtures(loadCorpus(REPO))
+  const fixtures = (['tp', 'fp'] as const).flatMap(s => all.filter(f => f.side === s).slice(0, 4))
+  const opts = { combos: true, exhaustive: false, seed: GATE_SEED }
+  const pooled = await runFuzzOnPool(pool, fixtures, opts)
+  const whole = runFuzz(fixtures, kernelEvaluate, opts)
+  /** The run with its rows in one fixed order: the pool lists one side after the other. */
+  const ordered = (run: FuzzRun) => ({
+    ...run,
+    cells: run.cells.toSorted((a, b) => (a.cell < b.cell ? -1 : 1)),
+    inapplicablePairs: run.inapplicablePairs.toSorted(),
+  })
+  assert.deepEqual(ordered(pooled), ordered(whole))
+  assert.ok(whole.inapplicablePairs.length > 0 && whole.cells.some(c => c.side === 'fp'))
 })
 
 test('shard ranges tile [0, count) contiguously', () => {
