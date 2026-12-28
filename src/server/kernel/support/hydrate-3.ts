@@ -686,8 +686,8 @@ export function refundAmountsInCents(
   const known = amounts.every(a => a.labelled || a.value !== undefined)
   return known && growth === sum ? values : responses.map(() => undefined)
 }
-/** A form value every parser reads as the same number; `undefined` for any other text, or one a double cannot carry. */
-function parseStrictFormAmount(raw: string): number | undefined {
+/** Decimal text every parser reads as the same number; `undefined` for any other text, or one a double cannot carry. */
+function parseStrictAmount(raw: string): number | undefined {
   // @syntactic-regex: wire-grammar RFC 8259 non-negative decimal numeral (no leading zero, sign, exponent or whitespace)
   if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw)) return undefined
   const wj = parseWireJsonText(raw)
@@ -707,7 +707,7 @@ function queryAgreesOnRefund(target: string | undefined, amount: number): boolea
   return (
     plane.kind !== 'malformed_percent_encoding' &&
     plane.entries.every(
-      ([k, v]) => !ECON_KEYS.actRefund.includes(k) || parseStrictFormAmount(v) === amount,
+      ([k, v]) => !ECON_KEYS.actRefund.includes(k) || parseStrictAmount(v) === amount,
     )
   )
 }
@@ -748,7 +748,7 @@ function requestedFormRefund(e: HEntry, body: string): number | undefined {
   // Counted before any value is read: `amount_cents=14000&amount=full` names two amounts.
   const matches = plane.entries.filter(([k]) => ECON_KEYS.actRefund.includes(k))
   if (matches.length !== 1) return undefined
-  const amount = parseStrictFormAmount(matches[0]![1])
+  const amount = parseStrictAmount(matches[0]![1])
   return amount !== undefined && queryAgreesOnRefund(e.step.pathAndQuery, amount)
     ? amount
     : undefined
@@ -773,19 +773,25 @@ export function requestedRefund(e: HEntry | undefined): number | undefined {
   const asked = heldUnder(body, ECON_KEYS.actRefund)
   return asked.length === 1 ? asked[0] : undefined
 }
-/** The smallest cumulative refund total a refund response shows: it only caps the refund amounts, whatever its unit. */
+/**
+ * The smallest cumulative refund total a refund response shows: it only caps the refund amounts, whatever its unit.
+ * c60-4c7a535f2d: decimal text counts as its number; any other text is a total nobody can read, so it caps them at 0.
+ */
 export function responseRefundTotal(response: unknown): number | undefined {
   const shown: number[] = []
+  const totalsUnder = (o: object, keys: readonly string[]): readonly number[] =>
+    Object.entries(o).flatMap(([k, v]) => {
+      if (!keys.includes(k.toLowerCase())) return []
+      if (typeof v === 'string') return [parseStrictAmount(v) ?? 0]
+      return typeof v === 'number' && Number.isFinite(v) ? [v] : []
+    })
+  const onObjectEnd = (o: object): void => {
+    const cents = totalsUnder(o, ECON_KEYS.refundedCents)
+    shown.push(...(cents.length > 0 ? cents : totalsUnder(o, ECON_KEYS.refunded)))
+  }
   walkJsonBounded(
     response,
-    leafVisitor(() => undefined, {
-      onObjectEnd: o =>
-        void shown.push(
-          ...([ECON_KEYS.refundedCents, ECON_KEYS.refunded]
-            .map(keys => heldUnder(o, keys))
-            .find(held => held.length > 0) ?? []),
-        ),
-    }),
+    leafVisitor(() => undefined, { onObjectEnd }),
   )
   return shown.length > 0 ? Math.min(...shown) : undefined
 }
