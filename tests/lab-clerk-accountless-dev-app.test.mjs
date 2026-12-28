@@ -261,7 +261,11 @@ test('a boot gives compose both keys as process env only: never argv, never the 
   const compose = []
   const engine = {
     kovoProject: 'kovo',
-    docker: async args => assert.fail(`no docker call: ${args.join(' ')}`),
+    // Only the question a failed boot asks: is the engine alive?
+    docker: async args =>
+      args[0] === 'version'
+        ? { code: 0, stdout: '29.1.3\n', stderr: '' }
+        : assert.fail(`no docker call: ${args.join(' ')}`),
     compose: async (args, options) => {
       compose.push({ args, env: options?.env })
       // Compose echoing an interpolated value into its error: the boot result must not carry it.

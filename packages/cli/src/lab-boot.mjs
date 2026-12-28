@@ -38,6 +38,8 @@ import {
   buildkitErrors,
   diagnoseOutOfMemory,
   diagnoseRegistryFault,
+  ENGINE_STOPPED,
+  engineAnswers,
   existingLabVolumes,
   probeFailureHint,
   reusedVolumesNote,
@@ -255,6 +257,19 @@ export function unreachableHint(reach, what) {
  */
 
 /**
+ * `engine`, and whether the boot sent it any command yet: a lab file refused before that says nothing about the engine.
+ * @param {LabEngine} engine @returns {{ engine: LabEngine, asked: () => boolean }}
+ */
+function watchedEngine(engine) {
+  let used = false
+  const watched = run => (args, options) => {
+    used = true
+    return run(args, options)
+  }
+  return { engine: { ...engine, docker: watched(engine.docker), compose: watched(engine.compose) }, asked: () => used }
+}
+
+/**
  * Validate, boot, connect, probe and register the repo's lab; no `.kovo/.env` value ever leaves in the result.
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
@@ -263,12 +278,16 @@ export async function labBoot(ctx, input) {
   const secrets = { lab: [], clerk: [], clerkFrom: KOVO_CLERK_KEYS }
   /** @type {BootSink} */
   const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' } }
-  const result = await bootLab(ctx, input, secrets, egress)
+  const { engine, asked } = watchedEngine(input.engine)
+  const booted = await bootLab(ctx, { ...input, engine }, secrets, egress)
+  // A dead engine fails whatever step comes next, so ask it before believing that step's own diagnosis.
+  const stopped = booted.kind === 'failed' && asked() && !(await engineAnswers(input.engine))
+  const result = stopped ? { ...booted, ...ENGINE_STOPPED } : booted
   const { buildHosts } = egress
   const note = buildHostsNote(buildHosts)
   if (result.kind === 'needs_human') return { ...result, reason: result.reason + note, buildHosts }
   if (result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
-  if (egress.runtime !== null) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
+  if (egress.runtime !== null && !stopped) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
   const { attempts, warnings } = mergeEgressReports(egress.reports)
   const { registries, credentialChecks } = egress
   const blockedHosts = groupBlockedHosts(attempts, result.kind)

@@ -32,7 +32,7 @@ import { writeFileDurable } from './durable-write.mjs'
 import { CLERK_ENV } from './lab-clerk.mjs'
 import { keysFromProblem } from './lab-clerk-local-keys.mjs'
 import { readSeed } from './lab-emulate.mjs'
-import { clerkFrontendHost, ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
+import { clerkFrontendHost, ensureLabGitignore, liveVendor, readLabSecrets, writeLabManifest } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { readHiddenLine } from './openrouter-auth.mjs'
@@ -577,7 +577,7 @@ function writeDecisions(repo, manifest, decisions) {
   }
   const next = { ...manifest, vendors }
   if (services.length || Array.isArray(manifest.externalServices)) next.externalServices = services
-  writeFileDurable(manifestPath(repo), `${JSON.stringify(next, null, 2)}\n`, 0o644)
+  writeLabManifest(repo, next)
 }
 
 /**
