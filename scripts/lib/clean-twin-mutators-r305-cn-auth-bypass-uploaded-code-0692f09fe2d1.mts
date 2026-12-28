@@ -47,7 +47,7 @@ const presentsCode = (target: string, code: string): string =>
 
 /** Puts an accepted upload of `form` before the round of a confirming case, whose probes then present `code`. */
 export const uploadBeforeRound =
-  (form: string, code: string) =>
+  (form: string, code: string, contentType = 'multipart/form-data; boundary=form-cn') =>
   (s: FuzzSubject): MutationResult => {
     if (s.kind !== 'oracle_input' || s.oracle !== PROOF_RECEIPT_ORACLE || !isRec(s.input))
       return skip('not a proof-receipt corpus case')
@@ -65,7 +65,7 @@ export const uploadBeforeRound =
     const upload: Rec = {
       ...{ id: UPLOAD_ID, arm: 'setup', role: 'setup', persona: owner, outsideRound: true },
       ...{ method: 'POST', pathAndQuery: '/api/kovo-cn-branding', requestJson: form },
-      requestHeaders: { 'content-type': 'multipart/form-data; boundary=form-cn' },
+      requestHeaders: { 'content-type': contentType },
       ...{ status: 200, mediaType: 'application/json', responseHeaders: json, body: '{"ok":true}' },
     }
     const round = exchanges.map(x =>
