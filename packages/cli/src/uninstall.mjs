@@ -6,6 +6,7 @@ import { redactText } from './fix-prompt.mjs'
 import { stopAllJobs } from './background-job.mjs'
 import { labDownAll, labEngine } from './lab-boot.mjs'
 import { canonicalPath, pathWithin } from './path-containment.mjs'
+import { rememberedLabFolders } from './lab-folders.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
@@ -14,7 +15,7 @@ import { linuxPaths } from './runtime/linux.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
 import { loadSetupState } from './setup-state.mjs'
-import { OtherKovoError, cmdDown, resolveStackConfig, stackPaths } from './stack.mjs'
+import { OtherKovoError, downStack, resolveStackConfig, stackPaths } from './stack.mjs'
 import { dockerPurge, isFailure, OWN_ENGINE_REMOVED } from './uninstall-docker.mjs'
 import { CliError } from './util.mjs'
 
@@ -291,18 +292,19 @@ async function removeWindowsUserPath(ctx, binDir) {
     : { kind: 'failed', detail: 'Could not update the Windows user PATH.' }
 }
 
-async function removeTree(ctx, path) {
-  if (
-    ctx.platform !== 'win32' ||
-    !process.execPath.toLowerCase().startsWith(`${path.toLowerCase()}\\`)
-  ) {
-    return defaultRemoveTree(path)
-  }
+/**
+ * Delete a folder. On Windows, one that holds the running `node.exe`, or `kovo.cmd` (in `commandDir`), goes only once Kovo has
+ * ended: cmd.exe reads the rest of a batch file after the command in it, and when the file is gone by then, the uninstall ends in
+ * "The system cannot find the path specified." and exit code 1. The second after that is for cmd.exe to finish.
+ */
+async function removeTree(ctx, path, commandDir) {
+  const inUse = pathWithin(path, commandDir, ctx.platform) || process.execPath.toLowerCase().startsWith(`${path.toLowerCase()}\\`)
+  if (ctx.platform !== 'win32' || !inUse || !existsSync(path)) return defaultRemoveTree(path)
   const res = await runWindowsPowerShell(
     ctx,
     '$ErrorActionPreference = "Stop"; ' +
       "Start-Process (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList '-NoProfile -NonInteractive -Command " +
-      '"Wait-Process -Id $env:KOVO_UNINSTALL_PID -ErrorAction SilentlyContinue; ' +
+      '"Wait-Process -Id $env:KOVO_UNINSTALL_PID -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; ' +
       'Remove-Item -LiteralPath $env:KOVO_UNINSTALL_PATH -Recurse -Force"\'',
     {
       cwd: ctx.homedir,
@@ -395,14 +397,16 @@ export function purgeTarget(target, userHome, platform) {
 }
 
 /**
- * The apps Kovo ran in a lab, as host paths: the one setup chose, and those whose lab record names a path of this computer
- * (a sandbox that copies the app records its own path). A record that cannot be read is said on stderr and never stops an
+ * The apps Kovo ran in a lab, as host paths: those it wrote lab files into since the last uninstall, the one setup chose, and,
+ * from an older Kovo, those whose lab record names a path of this computer (a sandbox that copies the app records its own
+ * path). A record that cannot be read is said on stderr and never stops an
  * uninstall.
  * @param {object} ctx @param {string} home @returns {string[]}
  */
 function labApps(ctx, home) {
   const apps = new Set()
   try {
+    for (const { repo } of rememberedLabFolders(home)) apps.add(repo)
     const { app } = loadSetupState(home, ctx.now())
     if (app !== null && app.kind !== 'url') apps.add(app.path)
     for (const { restore } of bootedLabs(home)) if (restore !== null) apps.add(restore.root)
@@ -481,7 +485,8 @@ export async function uninstallLocal(ctx, home, purge) {
         if (!existsSync(stackPaths(home).compose))
           return { kind: 'skipped', reason: 'No stack files found.' }
         try {
-          await cmdDown({ ...ctx, err: () => {} }, { dir: home, json: true })
+          // The labs go in the next step.
+          await downStack({ ...ctx, err: () => {} }, { dir: home, json: true }, async () => {})
           return { kind: 'done', detail: 'Stopped the Kovo stack.' }
         } catch (error) {
           // This Kovo has nothing running there, so there is nothing to stop.
@@ -536,7 +541,7 @@ export async function uninstallLocal(ctx, home, purge) {
       removeWindowsUserPath: path => removeWindowsUserPath(ctx, path),
       removeData: async () => removeData(home, ctx.platform),
       removeTree: path =>
-        removeTree(ctx, preserveRuntime && path === runtimeDir ? join(path, 'node') : path),
+        removeTree(ctx, preserveRuntime && path === runtimeDir ? join(path, 'node') : path, join(home, 'bin')),
     },
     { purge },
   )

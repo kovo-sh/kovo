@@ -27,7 +27,7 @@ import {
   STEP_COMMANDS,
   stoppedData,
 } from './setup-state.mjs'
-import { appPlaceRefusal, assertSameApp } from './setup-app.mjs'
+import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
@@ -246,11 +246,34 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     const say = emit
     emit = (status, message, data = {}, fixes = [], more = []) => say(status, message, data, fixes, [...warnings, ...more])
   }
-  const requestedApp = explicitApp(flags)
-  if (requestedApp !== undefined && isPassed(state.steps.app) && state.app !== null)
-    await assertSameApp(ctx, requestedApp, state.app, deps.gitTopLevel)
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
+  }
+  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home } }
+  /** Tell the user at once, and again in this call's final message. */
+  const say = text => {
+    ctx.err(`[kovo] ${text}`)
+    emit = withNote(emit, text)
+  }
+  /** Say `text` now and in this call's final message, when there is something to say. @param {string | null} text */
+  const tell = text => {
+    if (text !== null) say(text)
+  }
+  const requestedApp = explicitApp(flags)
+  if (requestedApp !== undefined && state.app !== null) {
+    const change = await changeApp(local, home, state, requestedApp, flags, deps)
+    if (change.kind === 'needs_human') {
+      const still = `${change.reason} Nothing was changed.`
+      return emit('needs_human', still, { ...statusData(state), candidates: change.candidates }, change.fixes)
+    }
+    if (change.kind === 'changed') {
+      state = change.state
+      say(change.note)
+      if (change.app.kind !== 'url') {
+        emit = withCrlfWarning(emit, ctx, change.app.path, change.crlfScripts)
+        tell(await deps.appDriveNote(local, change.app.path))
+      }
+    }
   }
   const runtime = deps.runtime(ctx, interactive)
   if (state.restartPending && state.restart?.bootId === (await deps.bootId(ctx))) {
@@ -261,7 +284,6 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     saveSetupState(home, state)
   }
   dropShownFailures(home, state, ctx.now())
-  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home } }
   // A revival that runs a step's job shows that step, like the step machine below does.
   const announce = step => show(step, true)
   // The window shows a failed lab boot but leaves it for the agent, which must read it before another boot starts.
@@ -280,15 +302,6 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     const result = await runtime.install()
     if (result.kind === 'ready') local.stackRuntime = result
     return { kind: 'finished', result }
-  }
-  /** Tell the user at once, and again in this call's final message. */
-  const say = text => {
-    ctx.err(`[kovo] ${text}`)
-    emit = withNote(emit, text)
-  }
-  /** Say `text` now and in this call's final message, when there is something to say. @param {string | null} text */
-  const tell = text => {
-    if (text !== null) say(text)
   }
   await deps.allowWslUp(local)
   // Also when the engine answers and nothing starts it: inside WSL its keeper can be gone.
@@ -325,6 +338,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, deadline, announce, reader)
     if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   }
+  if (isPassed(state.steps.start)) state = await stopLeftLabs(local, home, state, deps, say)
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   const lab =
     live.lab === 'proven'

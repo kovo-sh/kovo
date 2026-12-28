@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { pendingKeyFile } from './openrouter-signin.mjs'
+import { forgetLabFolders } from './lab-folders.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
@@ -63,6 +64,8 @@ export async function cmdUninstall(ctx, flags) {
     const dataFolder = !flags.purge && existsSync(home) ? home : null
     const dockerNotes = docker.notes.map(text => ` ${text}`).join('')
     const note = `${dockerNotes}${stillHereNote(kept, dataFolder)}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
+    // This answer names them. A purge has deleted the list with the rest.
+    if (result.kind === 'uninstalled' || result.kind === 'needs_root') forgetLabFolders(home)
     if (result.kind === 'uninstalled') {
       // A future reinstall must start the stopped stack again.
       if (!flags.purge) {

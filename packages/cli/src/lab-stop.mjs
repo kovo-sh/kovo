@@ -1,0 +1,93 @@
+// Stop a lab and keep it: `kovo down` does it to every running lab, and `kovo setup` to the lab of an app the user moved on
+// from. The containers and their data stay, so the normal restore (`lab-restore.mjs`) starts the lab again, as it does after a
+// computer restart. (`kovo lab down` is the one that removes a lab.)
+import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
+import { labProjectName, RELAY_LABEL } from './lab-engine.mjs'
+import { labsToBringBack, markStoppedByDown, rememberedLabFolders } from './lab-folders.mjs'
+import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { readLabRecord } from './lab-record.mjs'
+import { osProcessPort } from './openrouter-signin.mjs'
+import { loadSetupState } from './setup-state.mjs'
+
+/**
+ * @typedef {import('./lab-network.mjs').LabEngine['docker']} Docker
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
+ * @typedef {{ kind: 'stopped' } | { kind: 'not_running' } | { kind: 'failed', reason: string }} LabStop
+ * @typedef {{ name: string, stop: LabStop, returns: boolean }} StoppedLab `name`: its app folder, else its compose project;
+ *   `returns`: the next start of Kovo brings it back
+ */
+
+const JOB_PREFIX = 'lab-'
+/** The background job that boots or restores this lab (`labJobName` in `setup-jobs.mjs`). @param {string} project */
+const jobOf = project => `${JOB_PREFIX}${project.slice(LAB_PROJECT_PREFIX.length)}`
+
+/**
+ * Stop one lab: first a boot or restore under way, which would start containers again, then its containers.
+ * @param {Clock} ctx @param {Docker} docker @param {string} home @param {string} project @returns {Promise<LabStop>}
+ */
+export async function stopLab(ctx, docker, home, project) {
+  const job = jobOf(project)
+  const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
+  const ended = await endJob(home, job, port)
+  if (ended.kind === 'outlived')
+    return { kind: 'failed', reason: `its background job (process ${ended.record.pid}) is still running` }
+  // It was stopped on purpose: nobody has to read how it ended.
+  if (ended.kind === 'ended') forgetEnded(home, job, ended.record, ctx.now())
+  const ids = []
+  for (const label of [PROJECT_LABEL, RELAY_LABEL]) {
+    const listed = await docker(['ps', '-q', '--filter', `label=${label}=${project}`])
+    if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
+    ids.push(...listed.stdout.split(/\s+/).filter(Boolean))
+  }
+  if (ids.length === 0) return { kind: ended.kind === 'ended' ? 'stopped' : 'not_running' }
+  const stopped = await docker(['stop', ...ids])
+  return stopped.code === 0 ? { kind: 'stopped' } : { kind: 'failed', reason: lastLine(stopped) }
+}
+
+/**
+ * The labs that run now or are being started.
+ * @param {Clock} ctx @param {Docker} docker @param {string} home
+ * @returns {Promise<{ kind: 'read', projects: string[] } | { kind: 'failed', reason: string }>}
+ */
+async function runningLabs(ctx, docker, home) {
+  const jobs = runningJobs(home, ctx.now()).filter(name => name.startsWith(JOB_PREFIX))
+  const projects = new Set(jobs.map(name => `${LAB_PROJECT_PREFIX}${name.slice(JOB_PREFIX.length)}`))
+  for (const label of [PROJECT_LABEL, RELAY_LABEL]) {
+    const listed = await docker(['ps', '--filter', `label=${label}`, '--format', `{{.Label "${label}"}}`])
+    if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
+    for (const name of listed.stdout.split(/\s+/)) if (name.startsWith(LAB_PROJECT_PREFIX)) projects.add(name)
+  }
+  return { kind: 'read', projects: [...projects].sort() }
+}
+
+/** The app folder of a lab on this computer; null when Kovo does not know it. @param {Clock} ctx @param {string} home @param {string} project */
+function labFolder(ctx, home, project) {
+  const remembered = rememberedLabFolders(home).find(lab => lab.project === project)
+  if (remembered !== undefined) return remembered.repo
+  // A lab an older Kovo booted. The record has the path the sandbox sees, which is another one where the sandbox has a copy.
+  const { app } = loadSetupState(home, ctx.now())
+  const paths = [app === null || app.kind === 'url' ? null : app.path, readLabRecord(home, project)?.restore?.root ?? null]
+  return paths.find(path => path !== null && labProjectName(path) === project) ?? null
+}
+
+/**
+ * Stop every running lab of this Kovo (`kovo down`), and note which ones the next start brings back.
+ * @param {Clock} ctx @param {Docker} docker @param {string} home
+ * @param {boolean} ownEngine nobody else has labs in this Docker; else only a lab this Kovo has written down is its own
+ * @returns {Promise<{ kind: 'done', labs: StoppedLab[] } | { kind: 'failed', reason: string }>}
+ */
+export async function stopRunningLabs(ctx, docker, home, ownEngine) {
+  const running = await runningLabs(ctx, docker, home)
+  if (running.kind === 'failed') return running
+  /** @type {StoppedLab[]} */
+  const labs = []
+  for (const project of running.projects) {
+    const repo = labFolder(ctx, home, project)
+    if (!ownEngine && repo === null && readLabRecord(home, project) === null) continue
+    // Before the stop, so that a stop that ends halfway is undone by the next start too.
+    if (readLabRecord(home, project) !== null) markStoppedByDown(home, project, repo)
+    const stop = await stopLab(ctx, docker, home, project)
+    labs.push({ name: repo ?? project, stop, returns: labsToBringBack(home).some(lab => lab.project === project) })
+  }
+  return { kind: 'done', labs }
+}

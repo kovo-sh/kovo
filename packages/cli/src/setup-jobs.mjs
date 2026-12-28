@@ -16,6 +16,7 @@ import { blockedHostsSummary } from './lab-egress.mjs'
 import {
   connectedLabRpc, labBoot, labEngine, labProjectName, LAB_COMPOSE_FILE, LAB_PROJECT_PREFIX, recordLabHostPorts,
 } from './lab-boot.mjs'
+import { clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { labVmDeps } from './lab-vm.mjs'
@@ -236,7 +237,10 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   let lab = null
   try {
     result = await executeTask(ctx, home, task, deps, onProgress, onSource)
-    if (task.kind === 'start' && result.kind === 'ready') lab = await takeLabRecovery(ctx, home, deps, onProgress)
+    if (task.kind === 'start' && result.kind === 'ready') {
+      lab = await takeLabRecovery(ctx, home, deps, onProgress)
+      await startStoppedLabs(ctx, home, deps, lab === null ? null : lab.repo)
+    }
     // The lab's job goes on from here and checks at its own end.
     if (lab === null) await checkScans(ctx, home, task, result, deps, onProgress)
   } catch (error) {
@@ -287,7 +291,7 @@ function logFailure(home, task, result) {
  * Kovo runs again: when the lab setup booted is down, take its per-lab job (which `kovo lab boot` and `kovo lab down`
  * respect) before the start job ends, so no poll in between finds nothing running.
  * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {(progress: JobProgress) => void} onProgress
- * @returns {Promise<{ name: string, task: JobTask, startedAt: number } | null>} null: nothing this job can do for the lab
+ * @returns {Promise<{ name: string, task: JobTask, startedAt: number, repo: string } | null>} null: nothing this job can do for the lab
  */
 async function takeLabRecovery(ctx, home, deps, onProgress) {
   const state = loadSetupState(home, ctx.now())
@@ -299,7 +303,25 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
   const { task } = recovery
   const name = labJobName(task.repo)
   const startedAt = ctx.now()
-  return takeJob(home, name, task, startedAt) ? { name, task, startedAt } : null
+  return takeJob(home, name, task, startedAt) ? { name, task, startedAt, repo: task.repo } : null
+}
+
+/**
+ * Start the restore of every lab `kovo down` stopped, each in its own background job, except the one of `skip`. How it ends
+ * stays in the job's record for the next command that asks about that lab.
+ * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps @param {string | null} skip an app folder
+ * @returns {Promise<string[]>} the app folders whose lab is starting
+ */
+export async function startStoppedLabs(ctx, home, deps, skip) {
+  const repos = labsToBringBack(home).map(({ repo }) => repo).filter(repo => repo !== skip)
+  for (const repo of repos) {
+    // From before the lab was stopped.
+    dropOutdatedReady(home, labJobName(repo), ctx.now())
+    await awaitJob(ctx, home, labJobName(repo), { kind: 'lab_restore', repo }, {
+      spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
+    })
+  }
+  return repos
 }
 
 /** `labSource` for a lab job, with the copy as its progress. */
@@ -310,6 +332,7 @@ function copyForEngine(ctx, deps, repo, onProgress) {
 
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
 async function executeTask(ctx, home, task, deps, onProgress, onSource) {
+  if (task.kind === 'lab_boot' || task.kind === 'lab_restore') clearStoppedByDown(home, labProjectName(task.repo))
   switch (task.kind) {
     case 'lab_boot': {
       if (serverOutdated(ctx, home)) {

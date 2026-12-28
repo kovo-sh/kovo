@@ -86,6 +86,24 @@ const START_MENU_REMOVE = "$p = Join-Path $env:APPDATA 'Microsoft\\Windows\\Star
   + 'if (Test-Path -LiteralPath $n) '
   + "{ Remove-Item -LiteralPath $n -Recurse -Force; if (-not (Test-Path -LiteralPath $n)) { 'KOVO_NOTIFICATIONS_REMOVED' } }; exit 0"
 
+/**
+ * WSL's settings that keep a distro out of the Start menu and out of Windows Terminal
+ * (https://learn.microsoft.com/windows/wsl/build-custom-distro). WSL reads the file only while it registers a distro, before
+ * Kovo can write into a new one, so {@link HIDE_ENTRIES} removes what it has made by then.
+ */
+const DISTRIBUTION_CONF = `# Written by Kovo: this distro is Kovo's sandbox, not a Linux to open.
+[shortcut]
+enabled = false
+[windowsterminal]
+enabled = false
+`
+/** Remove the Start-menu shortcut and the Windows Terminal profile WSL made for Kovo's distro, by the paths WSL recorded. */
+const HIDE_ENTRIES = "$ErrorActionPreference = 'Stop'; "
+  + "Get-ChildItem -LiteralPath 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss' | "
+  + `ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } | Where-Object { $_.DistributionName -ceq '${DISTRO}' } | `
+  + 'ForEach-Object { foreach ($f in $_.ShortcutPath, $_.TerminalProfilePath) '
+  + '{ if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force } } }'
+
 /** Pinned official downloads (exact version + SHA-256, verified before use). */
 export const PINS = {
   wslMsi: {
@@ -265,6 +283,24 @@ async function ensureDistroDockerd(ctx) {
   ])
 }
 
+/** Present once {@link hideDistro} has run for the distro that is registered now. */
+const hiddenMarker = ctx => join(kovoDir(ctx), 'run', 'wsl-hidden')
+
+/**
+ * Keep Kovo's distro out of the Start menu and Windows Terminal: its settings for the next time WSL registers it, and what WSL
+ * made this time. A failure is logged and not tried again before the distro is registered anew: Kovo works either way.
+ * @param {RuntimeCtx} ctx
+ */
+async function hideDistro(ctx) {
+  const write = ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-c', 'cat > /etc/wsl-distribution.conf']
+  const conf = await run(ctx, 'wsl', write, { input: DISTRIBUTION_CONF })
+  if (conf.code !== 0) ctx.log(`windows: could not write /etc/wsl-distribution.conf: ${wslFailure(conf)}`)
+  const hidden = await run(ctx, 'powershell', [...PS, '-Command', HIDE_ENTRIES])
+  if (hidden.code !== 0) ctx.log(`windows: could not hide the kovo distro (code ${hidden.code}): ${hidden.stderr.trim()}`)
+  await ctx.fs.mkdir(dirname(hiddenMarker(ctx)), { recursive: true })
+  await ctx.fs.writeFile(hiddenMarker(ctx), '')
+}
+
 /**
  * A distro provisioned before Kovo installed buildx gets Alpine's signed `docker-cli-buildx` package (compose builds
  * through buildx; without it compose falls back to the classic builder). A failure is logged, never fatal.
@@ -285,7 +321,10 @@ export async function detect(ctx) {
   await markWslOobeComplete(ctx)
   if (await kovoDistroExists(ctx)) {
     const engine = await ensureDistroDockerd(ctx)
-    return engine.kind === 'up' ? wslRuntime() : engine
+    if (engine.kind !== 'up') return engine
+    // A distro from before Kovo did this.
+    if (!(await exists(ctx, hiddenMarker(ctx)))) await hideDistro(ctx)
+    return wslRuntime()
   }
   return {
     kind: 'missing',
@@ -569,6 +608,8 @@ async function provisionDistro(ctx, fix) {
 async function startDistro(ctx) {
   const engine = await ensureDistroDockerd(ctx)
   if (engine.kind !== 'up') return engine
+  // WSL has just registered it, whatever an earlier one was.
+  await hideDistro(ctx)
   ctx.log('windows: kovo distro ready')
   return wslRuntime()
 }

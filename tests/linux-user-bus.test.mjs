@@ -111,6 +111,9 @@ function fakeHost({
       if (cmd === 'uname') return ok('x86_64\n')
       if (cmd === 'loginctl') return ok('yes\n')
       if (cmd === 'systemctl') return systemctl(args)
+      // The desktop's password dialog is registered with polkit for this session.
+      if (cmd === 'busctl' && args.includes('RegisterAuthenticationAgent'))
+        return failed('Call failed: An authentication agent already exists for the given subject')
       if (cmd === 'busctl')
         return files.has(BUS) ? ok('s "0123abcd"\n') : failed('Connection refused')
       if (cmd === 'sh' && args[1] === 'command -v "$1"')

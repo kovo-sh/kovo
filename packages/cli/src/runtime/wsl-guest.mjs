@@ -210,5 +210,6 @@ export async function windowsDriveNote(ctx, folder) {
   if (mount.type !== 'virtiofs' && !(mount.type === '9p' && /(^|,)aname=drvfs(;|,|$)/.test(mount.options))) return null
   const distro = (await distroName(ctx)) ?? 'this Linux'
   return `The app is on a Windows drive (${folder}), and ${distro} reads that slowly: starting the app can take many minutes. It is ` +
-    `much faster when the app is in ${distro}'s own home folder: move it there, then choose it again.`
+    `much faster when the app is in ${distro}'s own home folder: move it there, then choose it again with ` +
+    '`kovo setup --json --app-folder <new folder>`.'
 }

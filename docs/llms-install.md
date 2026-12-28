@@ -182,6 +182,9 @@ Pass the choice back with `kovo setup --json` plus `--app-current`, `--app-folde
 `--app-url <url>`. Before you pass `--app-url`, read https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/live-app.md
 (a live app is the last resort).
 
+To test another app later, run the same command with the new choice; no reset is needed. The sandbox and the model key
+stay, and the lab of the app before is stopped with its data kept. While a scan runs, Kovo refuses the change.
+
 If the app needs a lab file, write `<repo>/.kovo/lab.compose.yml`, a Docker Compose file that starts the app and its
 dependencies. Secrets go only in `.kovo/.env`.
 
@@ -256,5 +259,8 @@ https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troublesho
 
 `kovo uninstall --json` removes the labs, stops the stack and removes the `kovo` command while keeping Kovo data.
 `kovo uninstall --purge --json` also removes Kovo data and its managed sandbox (on macOS, the `kovo` Colima VM and its
-disk in `~/.colima`). `data.message` names what is still on the computer afterwards and why, for example the app's own
-`.kovo/` folder or WSL: tell the user, and delete none of it unless they ask.
+disk in `~/.colima`). `data.message` names what is still on the computer afterwards and why, for example the
+`.kovo/` folder of each app Kovo ran, or WSL: tell the user, and delete none of it unless they ask.
+
+To only free the memory Kovo uses, run `kovo down`: it stops Kovo and every running lab and keeps their data. The next
+`kovo setup --json` or `kovo up` starts them again.

@@ -17,6 +17,7 @@ import { RESUME_TASK } from '../packages/cli/src/runtime/windows.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { stackPaths } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -147,7 +148,7 @@ function windows(t) {
         world.running = true
         return ok()
       }
-      return (cmd, args) => {
+      return (cmd, args, options) => {
         const line = args.join(' ')
         if (cmd === 'wsl') return wsl(args)
         if (cmd === 'schtasks') {
@@ -159,6 +160,7 @@ function windows(t) {
           return ok()
         }
         if (cmd === 'powershell') {
+          runScheduledRemoval(options)
           if (line.includes('KOVO_LISTED='))
             return ok(`KOVO_LISTED=Ubuntu\r\n${world.listed ? 'KOVO_LISTED=kovo\r\n' : ''}`)
           if (line.includes('KOVO_SHORTCUT_REMOVED')) {

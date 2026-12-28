@@ -3,12 +3,9 @@
 // and blame the sandbox engine), so it stops the job first and leaves a finished record that says why: a poll
 // of that job reports it `cancelled` by `kovo lab down`, which is no failure of Kovo or of the lab file. Once `kovo lab down`
 // has told the user, that end counts as read (`markRead`) and the next `kovo lab boot` boots.
-import { JOB_WAIT_MS, peekJob, publishJob, readJob, signalJob } from './background-job.mjs'
+import { endJob, publishJob } from './background-job.mjs'
 import { isPidAlive } from './openrouter-signin.mjs'
 import { labJobName } from './setup-jobs.mjs'
-
-/** How often the stop re-checks that the job process is gone. */
-const STOP_POLL_MS = 200
 
 /**
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, kill: (pid: number) => void,
@@ -38,23 +35,17 @@ export const stoppedReason = (task, was) =>
  */
 export async function stopLabJob(home, repo, port = osStopPort) {
   const name = labJobName(repo)
-  if (peekJob(home, name, port.now())?.kind !== 'running') return { kind: 'idle' }
-  const record = readJob(home, name)
-  // Finished between the two reads: nothing left to stop.
-  if (record?.kind !== 'running') return { kind: 'idle' }
+  const ended = await endJob(home, name, port)
+  if (ended.kind === 'idle') return ended
+  const { record } = ended
   const task = record.task?.kind === 'lab_restore' ? 'lab_restore' : 'lab_boot'
   const was = record.progress.label
-  signalJob(record.pid, port.kill)
-  const until = port.now() + JOB_WAIT_MS
-  while (port.isAlive(record.pid)) {
-    if (port.now() >= until)
-      return {
-        kind: 'failed',
-        reason: `Kovo asked the running lab ${task === 'lab_boot' ? 'boot' : 'restore'} (process ${record.pid}) to stop, ` +
-          'but it is still running. Run `kovo lab down --json` again.',
-      }
-    await port.sleep(STOP_POLL_MS)
-  }
+  if (ended.kind === 'outlived')
+    return {
+      kind: 'failed',
+      reason: `Kovo asked the running lab ${task === 'lab_boot' ? 'boot' : 'restore'} (process ${record.pid}) to stop, ` +
+        'but it is still running. Run `kovo lab down --json` again.',
+    }
   publishJob(home, name, { ...record, kind: 'finished', result: { kind: 'cancelled', reason: stoppedReason(task, was) } })
   return { kind: 'stopped', task, was }
 }

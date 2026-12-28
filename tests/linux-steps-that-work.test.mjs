@@ -65,6 +65,13 @@ function fakeHost({ commands = [], files = {}, env = {}, kvm = 'ENOENT', install
     exec: async (cmd, args) => {
       if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
       if (cmd === 'uname') return ok(args[0] === '-r' ? '6.12.0\n' : 'x86_64\n')
+      if (cmd === 'loginctl' && args.includes('--property=Display')) return ok('2\n')
+      // The desktop's password dialog is registered with polkit for this session.
+      if (cmd === 'busctl' && args.includes('RegisterAuthenticationAgent'))
+        return {
+          ...failed,
+          stderr: 'Call failed: An authentication agent already exists for the given subject',
+        }
       if (cmd !== 'sh') return failed
       const there = commands.includes(args.at(-1))
       return there || installed.some(pkg => args[1].includes(`rpm -q ${pkg} `)) ? ok() : failed

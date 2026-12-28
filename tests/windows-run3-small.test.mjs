@@ -29,6 +29,7 @@ import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { setupLogFile } from '../packages/cli/src/setup-log.mjs'
 import { pullStackImages, resolveStackConfig } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -370,10 +371,11 @@ function computer() {
     pc.values.add(name)
     return ok()
   }
-  pc.runner = async (cmd, args) => {
+  pc.runner = async (cmd, args, options) => {
     if (cmd === 'reg') return reg(args)
     if (cmd === 'wsl') return args[0] === '--version' && pc.wsl ? ok('WSL: 3.0.5.0\r\n') : fail()
     if (cmd !== 'powershell') return fail()
+    runScheduledRemoval(options)
     const script = args.join(' ')
     pc.scripts.push(script)
     return ok(script.includes('KOVO_SHORTCUT_REMOVED') ? pc.startMenu : '')

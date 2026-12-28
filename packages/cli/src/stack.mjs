@@ -18,6 +18,8 @@ import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
+import { labsToBringBack } from './lab-folders.mjs'
+import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop } from './runtime/index.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState } from './util.mjs'
 import {
@@ -198,7 +200,19 @@ export async function startStack(ctx, flags) {
   return { config, note, summary: { ...summary, healthy: true } }
 }
 
-export async function cmdUp(ctx, flags) {
+/**
+ * Start the restore of the labs `kovo down` stopped, each in its background job.
+ * @returns {Promise<string[]>} their app folders
+ */
+async function bringLabsBack(ctx, home, overrides) {
+  if (labsToBringBack(home).length === 0) return []
+  // Loaded here only: the setup jobs are built on this module.
+  const { jobDeps, startStoppedLabs } = await import('./setup-jobs.mjs')
+  return startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null)
+}
+
+/** @param {{ setup?: object }} [overrides] setup port overrides for hermetic tests */
+export async function cmdUp(ctx, flags, overrides = {}) {
   const started = ctx.now()
   let config, summary
   try {
@@ -216,7 +230,8 @@ export async function cmdUp(ctx, flags) {
       if (!flags.json) ctx.err(`[kovo] Could not mint a pairing link: ${error.message}`)
     }
   }
-  const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null }
+  const labs = await bringLabsBack(ctx, summary.dir, overrides.setup)
+  const result = { ...summary, pairingUrl: pairing?.url ?? null, pairingExpiresAt: pairing?.expiresAt ?? null, labs }
   if (flags.json) return emitAgentEnvelope(upEnvelope(result, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
   emitUp(ctx, result)
   return 0
@@ -226,12 +241,13 @@ export async function cmdUp(ctx, flags) {
 function upEnvelope(summary, durationMs) {
   const state = summary.healthy === null ? 'starting' : 'running'
   const signIn = summary.pairingUrl ? ` Sign in once with ${summary.pairingUrl} (one-time link; kovo login mints a new one).` : ''
+  const labs = summary.labs.map(lab => ` The lab of ${lab} is starting again in the background.`).join('')
   return {
     schemaVersion: AGENT_SCHEMA_VERSION,
     command: 'up',
     status: 'ok',
     exitCode: AGENT_EXIT_CODES.ok,
-    data: { message: `Kovo ${summary.tag} is ${state} at ${summary.url}.${signIn}`, ...summary },
+    data: { message: `Kovo ${summary.tag} is ${state} at ${summary.url}.${signIn}${labs}`, ...summary },
     warnings: summary.warnings,
     remediation: [],
     telemetry: { durationMs, runId: null },
@@ -248,6 +264,7 @@ function emitUp(ctx, summary) {
   } else if (summary.healthy === null) {
     ctx.out('  Sign in    : run `kovo login` once the stack is healthy')
   }
+  for (const lab of summary.labs) ctx.out(`  Lab        : ${lab} (starting again in the background)`)
   ctx.out(`  Stack dir  : ${summary.dir}`)
   ctx.out('')
 }
@@ -286,7 +303,48 @@ async function refuseOtherKovo(ctx, config) {
   if (other !== null) throw new OtherKovoError(other)
 }
 
+/** `kovo down`: the stack, then the labs. @returns {Promise<number>} */
 export async function cmdDown(ctx, flags) {
+  /** @type {string[]} */
+  let running = []
+  await downStack(ctx, flags, async config => {
+    running = await stopLabsToo(ctx, config)
+  })
+  if (running.length === 0) return 0
+  throw new CliError(`The stack was stopped, but Kovo could not stop ${running.join('; ')}.`, {
+    hint: 'Run `kovo down` again. To remove the lab of an app with its data instead: `kovo lab down --repo <app folder>`.',
+  })
+}
+
+/**
+ * Stop the labs, which use most of the memory, and say so. @returns {Promise<string[]>} those that still run, and why
+ */
+async function stopLabsToo(ctx, config) {
+  const docker = (args, options) => runStackDocker(ctx, config, args, options)
+  const stopped = await stopRunningLabs(ctx, docker, config.home, isOwnEngine(await stackRuntime(ctx, config)))
+  if (stopped.kind === 'failed') return [`the labs, because Docker did not list them (${redactText(stopped.reason)})`]
+  const failures = []
+  for (const { name, stop, returns } of stopped.labs) {
+    if (stop.kind === 'failed') {
+      failures.push(`the lab of ${name} (${redactText(stop.reason)})`)
+      // Said here too: a problem with the volumes ends the command with that instead.
+      ctx.err(`[kovo] The lab of ${name} still runs: ${redactText(stop.reason)}`)
+      continue
+    }
+    const next = returns
+      ? 'The next `kovo up` or `kovo setup --json` starts it again.'
+      : 'To start it again, run `kovo lab boot --json` for its app.'
+    ctx.err(`[kovo] Stopped the lab of ${name}. Its containers and data were kept. ${next}`)
+  }
+  return failures
+}
+
+/**
+ * Stop this Kovo's stack.
+ * @param {(config: ReturnType<typeof resolveStackConfig>) => Promise<void>} afterStop runs once the stack is stopped, before
+ *   anything about the volumes is reported
+ */
+export async function downStack(ctx, flags, afterStop) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   requireStack(config)
@@ -296,6 +354,7 @@ export async function cmdDown(ctx, flags) {
   const holders = flags.volumes === true ? await dataVolumeHolders(ctx, config) : []
   const res = await compose(ctx, config, args, { stdio: flags.json ? 'pipe' : 'inherit' })
   if (res.code !== 0) throw dockerFailure('`docker compose down`', res)
+  await afterStop(config)
   await letThisWslStop(ctx)
   if (res.leftAlone) ctx.err(`[kovo] ${res.leftAlone}`)
   if (holders.length > 0) {
@@ -313,7 +372,6 @@ export async function cmdDown(ctx, flags) {
   ctx.err(flags.volumes === true
     ? '[kovo] Stack stopped and volumes removed (all scan data deleted).'
     : '[kovo] Stack stopped. Data volumes kept (pass --volumes to delete them).')
-  return 0
 }
 
 /** Parse `docker compose ps --format json` (JSON array or JSON-lines, depending on compose version). */

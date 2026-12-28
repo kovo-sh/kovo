@@ -14,7 +14,7 @@ import { dropRuntimeReady, installRuntimeJob, stepJobStatus } from './setup-jobs
 import { completed, failed, remediation, runtimeOutcome, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { cannotScan } from './container-limits.mjs'
 import { isPassed, linuxEngine, saveSetupState, selectedLinuxEngine, selectRuntime } from './setup-state.mjs'
-import { OtherKovoError, cmdDown, stackPaths } from './stack.mjs'
+import { OtherKovoError, downStack, stackPaths } from './stack.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -221,7 +221,8 @@ async function stopSandbox(ctx, home, engine) {
   }
   if (existsSync(stackPaths(home).compose)) {
     try {
-      await cmdDown({ ...ctx, err: () => {} }, { dir: home, json: true })
+      // Not its labs: a note to bring them back would start them in the other sandbox, which has none of their containers.
+      await downStack({ ...ctx, err: () => {} }, { dir: home, json: true }, async () => {})
     } catch (error) {
       // Only another Kovo runs there: this one has nothing to stop.
       if (!(error instanceof OtherKovoError)) throw error
