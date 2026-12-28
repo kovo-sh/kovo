@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-router'
 import { StrictMode, useCallback } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { RunFilters } from '../shared.ts'
+import { FILTER_NAMES, type RunsSearch, withFilters } from '../shared.ts'
 import { RunPage, WithRun, type RunSearch } from './run-page.tsx'
 import { RunsPage } from './runs-page.tsx'
 import './viewer.css'
@@ -25,21 +25,29 @@ const textOf = (search: Record<string, unknown>, name: string) => {
 const runsRoute = createRoute({
   getParentRoute: () => root,
   path: '/',
-  validateSearch: (search: Record<string, unknown>): RunFilters =>
-    Object.assign(
-      {},
-      ...['app', 'benchmark', 'result', 'since', 'until'].map(name => textOf(search, name)),
-    ),
+  validateSearch: (search: Record<string, unknown>): RunsSearch => {
+    const page = Number(search.page)
+    return Object.assign(
+      Number.isSafeInteger(page) && page > 1 ? { page } : {},
+      ...FILTER_NAMES.map(name => textOf(search, name)),
+    )
+  },
   component: function Runs() {
-    const filters = runsRoute.useSearch()
+    const shown = runsRoute.useSearch()
     const navigate = runsRoute.useNavigate()
     return (
       <RunsPage
-        filters={filters}
+        search={shown}
         onFilter={change =>
           void navigate({
-            search: (previous: RunFilters) => ({ ...previous, ...change }),
+            search: (previous: RunsSearch) => withFilters(previous, change),
             replace: true,
+          })
+        }
+        onPage={(page, { replace }) =>
+          void navigate({
+            search: (previous: RunsSearch) => ({ ...previous, page: page > 1 ? page : undefined }),
+            replace,
           })
         }
       />

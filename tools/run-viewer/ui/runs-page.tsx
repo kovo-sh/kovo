@@ -1,6 +1,6 @@
 /** The runs list: one line per run, newest first, filtered by app, benchmark, result and date. */
 import { Link } from '@tanstack/react-router'
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { Notice } from './run-timeline/page-frame.tsx'
 import {
@@ -15,17 +15,19 @@ import { Badge } from '../../../src/components/ui/badge.tsx'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import {
   type DiskReserve,
-  filterRuns,
+  FILTER_NAMES,
   NOT_RECORDED,
+  pageNumbers,
+  rangeText,
   resultText,
   type RunFilters,
   type RunRow,
   type RunsList,
+  type RunsSearch,
   splitCaseVariant,
 } from '../shared.ts'
-import { useJson } from './use-json.ts'
+import { noteSeen, scrollTopFor, useRunsList } from './use-runs-list.ts'
 
-const REFRESH_MS = 10_000
 const CELL = 'border-b border-line px-2.5 py-1.5 align-top'
 /** A short value that stays on one line. */
 const SHORT_CELL = `${CELL} whitespace-nowrap shrink-0`
@@ -40,21 +42,24 @@ const COLUMNS = [
 ] as const
 const FIELD = 'h-[26px] rounded-control border border-line-2 bg-raise px-2 text-[12.5px] text-fg'
 
-/** The list as it was last seen, for coming back from a run; unfiltered at the top until it is first shown. */
-let lastSeen: { filters: RunFilters; scrollTop: number } = { filters: {}, scrollTop: 0 }
-export const lastSeenFilters = (): RunFilters => lastSeen.filters
+interface RunsPageProps {
+  /** What the address says. */
+  readonly search: RunsSearch
+  readonly onFilter: (change: RunFilters) => void
+  /** `replace`: without a new entry in the browser's history. */
+  readonly onPage: (page: number, how: { readonly replace: boolean }) => void
+}
 
-const isSameFilters = (a: RunFilters, b: RunFilters): boolean =>
-  (['app', 'benchmark', 'result', 'since', 'until'] as const).every(name => a[name] === b[name])
-
-export function RunsPage({
-  filters,
-  onFilter,
-}: {
-  filters: RunFilters
-  onFilter: (change: RunFilters) => void
-}) {
-  const state = useJson<RunsList>('/api/runs', REFRESH_MS)
+export function RunsPage(props: RunsPageProps) {
+  const { search, onPage } = props
+  const { state, showNewest } = useRunsList(search)
+  const isCurrent = state.kind === 'ready' && state.asked === search
+  // A page past the end was answered with the last one, so the address says that too.
+  const actualPage = isCurrent ? state.list.page : null
+  useEffect(() => {
+    if (actualPage !== null && actualPage !== (search.page ?? 1))
+      onPage(actualPage, { replace: true })
+  }, [actualPage, search, onPage])
   return (
     <main className="flex h-screen min-w-0 flex-col overflow-clip bg-panel text-fg">
       <h1 className="m-0 flex h-11 flex-none items-center border-b border-line px-[18px] text-[13px] font-medium">
@@ -78,7 +83,13 @@ export function RunsPage({
               Showing the last loaded list. The latest refresh failed: {state.problem}
             </Notice>
           )}
-          <LoadedRuns list={state.data} filters={filters} onFilter={onFilter} />
+          <LoadedRuns
+            {...props}
+            list={state.list}
+            listed={state.search}
+            isLoading={!isCurrent}
+            showNewest={showNewest}
+          />
         </>
       )}
     </main>
@@ -108,27 +119,34 @@ export function ViewerCommit({ commit }: { commit: string | null }) {
 
 function LoadedRuns({
   list,
-  filters,
+  listed,
+  isLoading,
+  search: filters,
   onFilter,
-}: {
+  onPage,
+  showNewest,
+}: RunsPageProps & {
   list: RunsList
-  filters: RunFilters
-  onFilter: (change: RunFilters) => void
+  /** What `list` answers; `search` may be ahead of it. */
+  listed: RunsSearch
+  isLoading: boolean
+  showNewest: () => void
 }) {
-  const shown = useMemo(() => filterRuns(list.runs, filters), [list, filters])
   const scroller = useRef<HTMLDivElement>(null)
-  const isPlaced = useRef(false)
   // The rows are in the page by now, so the old position exists again.
   useLayoutEffect(() => {
     const element = scroller.current!
-    if (!isPlaced.current && isSameFilters(lastSeen.filters, filters))
-      element.scrollTop = lastSeen.scrollTop
-    isPlaced.current = true
-    lastSeen = { filters, scrollTop: element.scrollTop }
-  }, [filters])
-  const valuesOf = (of: (run: RunRow) => string | null) =>
-    [...new Set(list.runs.map(run => of(run) ?? NOT_RECORDED))].sort()
-  const pick = (name: 'app' | 'benchmark' | 'result', label: string, values: string[]) => (
+    const scrollTop = scrollTopFor(listed)
+    if (element.scrollTop !== scrollTop) element.scrollTop = scrollTop
+    noteSeen({ search: listed, scrollTop: element.scrollTop, asOf: list.asOf })
+  }, [listed, list])
+  const jumpToNewest = () => {
+    if (list.page > 1) return onPage(1, { replace: false })
+    scroller.current!.scrollTop = 0
+    noteSeen({ scrollTop: 0 })
+    showNewest()
+  }
+  const pick = (name: 'app' | 'benchmark' | 'result', label: string) => (
     <Field label={label}>
       <select
         className={FIELD}
@@ -137,7 +155,7 @@ function LoadedRuns({
       >
         <option value="">All</option>
         {/* A shared link may name a value no run here has. */}
-        {[...new Set([...values, ...(filters[name] ? [filters[name]] : [])])].map(value => (
+        {[...new Set([...list.facets[name], ...(filters[name] ? [filters[name]] : [])])].map(value => (
           <option key={value}>{value}</option>
         ))}
       </select>
@@ -153,7 +171,7 @@ function LoadedRuns({
       />
     </Field>
   )
-  const isFiltered = Object.values(filters).some(Boolean)
+  const isFiltered = FILTER_NAMES.some(name => filters[name])
   return (
     <>
       {list.diskReserve?.diskReserveReached && <DiskReserveNotice reserve={list.diskReserve} />}
@@ -161,17 +179,9 @@ function LoadedRuns({
         <Notice key={problem}>{problem}</Notice>
       ))}
       <div className="flex flex-none flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-[18px] py-2">
-        {pick(
-          'app',
-          'App',
-          valuesOf(run => run.app),
-        )}
-        {pick(
-          'benchmark',
-          'Benchmark',
-          valuesOf(run => run.benchmark),
-        )}
-        {pick('result', 'Result', valuesOf(resultText))}
+        {pick('app', 'App')}
+        {pick('benchmark', 'Benchmark')}
+        {pick('result', 'Result')}
         {day('since', 'From')}
         {day('until', 'To')}
         {isFiltered && (
@@ -191,8 +201,8 @@ function LoadedRuns({
         <ViewerCommit commit={list.viewerCommit} />
         <span role="status" className="text-[12.5px] text-fg-subtle">
           {isFiltered
-            ? `${fmtN(shown.length)} of ${plural(list.runs.length, 'run')}`
-            : plural(list.runs.length, 'run')}
+            ? `${fmtN(list.total)} of ${plural(list.allRuns, 'run')}`
+            : plural(list.allRuns, 'run')}
         </span>
       </div>
       {list.machines.length > 0 && (
@@ -211,21 +221,89 @@ function LoadedRuns({
           ))}
         </dl>
       )}
-      <div
-        ref={scroller}
-        className="min-h-0 flex-1 overflow-auto"
-        onScroll={event => {
-          lastSeen = { ...lastSeen, scrollTop: event.currentTarget.scrollTop }
-        }}
-      >
-        <RunsTable runs={shown} />
-        {shown.length === 0 && (
-          <p className="m-0 px-[18px] py-4 text-[12.5px] text-fg-subtle">
-            {isFiltered ? 'No run matches these filters.' : 'No runs in these folders yet.'}
-          </p>
-        )}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <NewRuns count={list.newRuns} onShow={jumpToNewest} />
+        <div
+          ref={scroller}
+          aria-busy={isLoading}
+          className="min-h-0 flex-1 overflow-auto"
+          onScroll={event => noteSeen({ scrollTop: event.currentTarget.scrollTop })}
+        >
+          <RunsTable runs={list.runs} />
+          {list.runs.length === 0 && (
+            <p className="m-0 px-[18px] py-4 text-[12.5px] text-fg-subtle">
+              {isFiltered ? 'No run matches these filters.' : 'No runs in these folders yet.'}
+            </p>
+          )}
+        </div>
       </div>
+      <PageBar list={list} onPage={page => onPage(page, { replace: false })} />
     </>
+  )
+}
+
+/** Lies over the list, so that it moves no row either. */
+export function NewRuns({ count, onShow }: { count: number; onShow: () => void }) {
+  return (
+    <div
+      aria-live="polite"
+      className="pointer-events-none absolute inset-x-0 top-9 z-10 flex justify-center"
+    >
+      {count > 0 && (
+        <button
+          type="button"
+          className={cn(runBtn({ variant: 'primary' }), 'pointer-events-auto')}
+          onClick={onShow}
+        >
+          {plural(count, 'new run')}
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function PageBar({ list, onPage }: { list: RunsList; onPage: (page: number) => void }) {
+  const { page, pageCount } = list
+  const step = (label: string, to: number) => (
+    <button
+      type="button"
+      className={runBtn({ size: 'sm' })}
+      disabled={to < 1 || to > pageCount}
+      onClick={() => onPage(to)}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <nav
+      aria-label="Pages of runs"
+      className="flex flex-none flex-wrap items-center gap-1.5 border-t border-line px-[18px] py-2 text-[12.5px] text-fg-subtle"
+    >
+      {step('Previous', page - 1)}
+      {pageNumbers(page, pageCount).map((n, i) =>
+        n === null ? (
+          <span key={`gap-${i}`} aria-hidden="true">
+            …
+          </span>
+        ) : (
+          <button
+            key={n}
+            type="button"
+            aria-label={`Page ${n}`}
+            aria-current={n === page ? 'page' : undefined}
+            className={cn(
+              runBtn({ size: 'sm', variant: n === page ? 'ghostOn' : 'ghost' }),
+              'tabular-nums',
+            )}
+            onClick={() => onPage(n)}
+          >
+            {fmtN(n)}
+          </button>
+        ),
+      )}
+      {step('Next', page + 1)}
+      <span className="ml-auto tabular-nums">{rangeText(list)}</span>
+    </nav>
   )
 }
 

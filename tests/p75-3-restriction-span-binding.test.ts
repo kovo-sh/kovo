@@ -66,9 +66,11 @@ describe('1. what the check is told', () => {
   })
 
   test('the reviewer case file carries no cited-restriction paragraph', () => {
-    const file = '../src/server/verify/policy-corroboration/case-file.ts'
-    const source = readFileSync(new URL(file, import.meta.url), 'utf8')
-    assert.ok(!source.includes('CITED RESTRICTIONS'))
+    for (const name of ['case-file.ts', 'review-standard.ts', 'case-doc.ts', 'case-text.ts']) {
+      const file = `../src/server/verify/policy-corroboration/${name}`
+      const source = readFileSync(new URL(file, import.meta.url), 'utf8')
+      assert.ok(!source.includes('CITED RESTRICTIONS'), name)
+    }
   })
 
   test('the enum-free eval arm keeps the binding rules: they follow its cut and never name the enum', () => {

@@ -68,11 +68,16 @@ test('TP twin: a list returning the content its siblings guard is still a violat
   assert.equal(refusedFactOf('tenant_private_or_state_change'), null)
 })
 
-test('case-file.ts names no fixture and no oracle class', () => {
-  const source = readFileSync(
-    join(import.meta.dirname, '../src/server/verify/policy-corroboration/case-file.ts'),
-    'utf8',
-  ).toLowerCase()
+test('case-file.ts and the modules behind it name no fixture and no oracle class', () => {
+  const source = ['case-file.ts', 'review-standard.ts', 'case-doc.ts', 'case-text.ts']
+    .map(name =>
+      readFileSync(
+        join(import.meta.dirname, '../src/server/verify/policy-corroboration', name),
+        'utf8',
+      ),
+    )
+    .join('\n')
+    .toLowerCase()
   const words = new Set(source.match(/[a-z0-9_]+(?:-[a-z0-9_]+)*/g))
   const apps = readdirSync(join(import.meta.dirname, 'fixtures/c111-open-by-design/apps'))
   const cases = loadG4Cases().map(c => c.id)

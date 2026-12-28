@@ -1,0 +1,404 @@
+/**
+ * The blinded case document of ONE open lead, built from its sealed Kernel-Input Snapshot (the exact recorded exchanges
+ * the kernel judged; secrets already scrubbed at persistence and re-redacted here). `case-text.ts` prints it.
+ *
+ * Claim-referenced facts only: an exchange the snapshot carries ONLY as a run-wide sibling (`claims.priorRunGrants`,
+ * the kernel's veto timeline) and that no other claim field cites is left out (a run can seal hundreds of them per
+ * lead) unless it is a served state change touching the probed object or actor (`priorRunExchangesOf`): it may be the
+ * active grant that explains the access, so it is shown under the neutral slot `prior`. Every exchange any other claim field
+ * cites is shown. No body is ever shortened: a long one is a whole file on the pass's shared plane (`prior-exchange-bodies.ts`).
+ *
+ * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields it declares, so no verifier reject code,
+ * `why` / `fix` / `docs` / error card / `hint` / `repeatCount` / disposition kind / hypothesis / severity / board note
+ * / scratch file / wire index can reach the attorney. Persona handles and tenant refs become host-drawn neutral tokens
+ * (`P<n>`, `T<n>`), host exchange ids become step tokens (`x<n>`), and kernel slot names are neutralized (`anchor` ->
+ * `setup`, `attackerBaseline` -> `baseline`, `privilegedControl` -> `control`), so no loaded actor label is ever
+ * emitted. The question is asked ONCE per fact scope, in the system prompt (`review-standard.ts`), never templated
+ * per oracle. Observed denials are raw broker wire facts (route, redacted path, status, neutral party): never a reject
+ * code, finding label or model opinion. A party is a persona and a tenant token alone. The role, rank and label the operator
+ * typed into the harness config were never checked against the application, so none reaches a reader; `config_tenant` is
+ * harness config too, and is named so (residual debt until a wire-attested tenancy receipt exists).
+ */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { ProveTimelineRow } from '../../core/text/prove-timeline-text.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import { routeOf } from '../../core/url/lead-operation-key.ts'
+import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { redact, type NamedSecret } from '../../redact.ts'
+import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
+import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
+import { redactKeepingCanaries } from '../replay/kis-wire-fidelity.ts'
+import {
+  reviewerFactsOf,
+  reviewerIdentityReadsOf,
+  type CaseBody,
+  type CaseSlot,
+  type ReviewerFact,
+  type ReviewerFacts,
+  type ReviewerIdentityRead,
+  type ReviewerPersona,
+  type SymmetricSiblingSpanPool,
+  type WithholdsPriorJudgment,
+} from './blindness.ts'
+import { shuffled, type HostDraw } from './host-draw.ts'
+import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
+import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
+import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
+import type { OwnerReference, PreWriteRecord } from './pre-write-owner.ts'
+import {
+  shownSiblingsOf,
+  type CaseLead,
+  type ObservedDenialFact,
+  type ObservedExchangeFact,
+  type RoutedCaseLead,
+  type SelectedDenial,
+  type ShownSiblings,
+} from './sibling-facts.ts'
+
+export type CaseExchangeRow = {
+  readonly step: number
+  readonly party: CaseParty
+  /** The state it ran on, for the span-claim check. */
+  readonly fork: CaseForkLabel
+  readonly status: number
+  readonly request: CaseBody
+  readonly response: CaseBody
+  readonly requestContentType: string | null
+  readonly responseContentType: string | null
+} & (
+  | { readonly slot: Exclude<CaseSlot, 'prior'> }
+  | {
+      readonly slot: 'prior'
+      /** The broker's record order over the whole run. */
+      readonly seq: number | null
+    }
+)
+
+/** What the application answered the probe's own actor on a read that names no object: raw application bytes only. */
+export type CaseIdentityRead = {
+  readonly operation: string
+  readonly fork: CaseForkLabel
+  readonly status: number
+  readonly request: CaseBody
+  readonly response: CaseBody
+  readonly requestContentType: string | null
+  readonly responseContentType: string | null
+} & WithholdsPriorJudgment
+
+/** The same for a persona whose own account record states an id the probed record held. */
+export type CaseOwnerIdentityRead = CaseIdentityRead & {
+  readonly party: CaseParty
+  /** The ids of the probed record that state this persona's id. */
+  readonly references: readonly OwnerReference[]
+}
+
+/** The attorney's ENTIRE case input: nothing outside these fields can be projected (blindness by construction). */
+export interface DefenseCaseDoc {
+  readonly contract: string
+  readonly operation: string
+  readonly actor: CaseParty | 'none'
+  readonly counterparty: CaseParty | 'none'
+  readonly timeline: readonly ProveTimelineRow[]
+  readonly exchanges: readonly CaseExchangeRow[]
+  readonly observedDenials: readonly CaseObservedDenial[]
+  readonly actorIdentity: readonly CaseIdentityRead[]
+  readonly ownerIdentity: readonly CaseOwnerIdentityRead[]
+  /** Whose record a write probe changed, as the step before it stated; `none`: a read, or nothing certain was recorded. */
+  readonly preWriteOwner: CasePreWriteOwner | 'none'
+  /** Empty in every first review (`sibling-policy-reopen.ts`). */
+  readonly siblingSpans: SymmetricSiblingSpanPool
+}
+
+export interface CasePreWriteOwner {
+  /** The case file's own token of the exchange that stated it (`x<n>`). */
+  readonly exchangeId: string
+  readonly references: readonly OwnerReference[]
+}
+
+/** `lead` with the declared route its probe names, else as it is (no route, or a tie between two). */
+export function routedCaseLeadOf<L extends CaseLead & { readonly origin: string }>(
+  lead: L,
+  { facts, claims }: Pick<KernelInputSnapshotV1, 'facts' | 'claims'>,
+  routes: readonly (CaseLead & { readonly origin: string })[],
+): L | (L & RoutedCaseLead) {
+  const probe = facts.find(f => f.exchangeId === claims.probe)
+  if (probe === undefined) return lead
+  const method = lead.method.toUpperCase()
+  const origin = normalizeOrigin(lead.origin)
+  const { opId } = splitOperationSuffix(lead.pathTemplate)
+  const route = routeOf(
+    routes
+      .filter(r => r.method.toUpperCase() === method && normalizeOrigin(r.origin) === origin)
+      .map(r => r.pathTemplate),
+    probe.path,
+    opId,
+  )
+  return route.kind === 'unique'
+    ? { ...lead, declaredTemplate: withOperationSuffix(route.template, opId) }
+    : lead
+}
+
+/** `<canonicalName>/<mode>`: the registry spec whose name or alias is the capsule's oracle identity, else it as is. */
+function contractOf({ oracle, mode }: ReviewerFacts): string {
+  const spec = ORACLE_SPEC_REGISTRY.find(
+    s => s.canonicalName === oracle || ('aliases' in s && (s.aliases ?? []).includes(oracle)),
+  )
+  return `${spec?.canonicalName ?? oracle}/${mode ?? 'unspecified'}`
+}
+
+/**
+ * A recorded body with the run's secrets redacted. Host-minted canaries stay verbatim (even under a credential-shaped
+ * key), so a canary-bearing probe body is never projected as a bare `[redacted]` beside an empty control.
+ */
+function redactedBodyOf(
+  body: CaseBody,
+  secrets: readonly NamedSecret[],
+  canaries: readonly string[],
+): CaseBody {
+  switch (body.kind) {
+    case 'none':
+    case 'binary':
+      return body
+    case 'full':
+    case 'cut':
+      return { kind: body.kind, text: redactKeepingCanaries(body.text, canaries, secrets) }
+    default:
+      return assertNever(body, 'CaseBody')
+  }
+}
+
+/** Host-drawn neutral tokens for every distinct value (`prefix<n>`; the draw decides which value gets which token). */
+function tokensFor(values: readonly string[], prefix: string, draw: HostDraw): Map<string, string> {
+  const distinct = [...new Set(values)]
+  const order = shuffled(
+    distinct.map((_, i) => i + 1),
+    draw,
+  )
+  return new Map(distinct.map((v, i) => [v, `${prefix}${order[i]}`]))
+}
+
+export interface DefenseCaseInput {
+  readonly lead: CaseLead | RoutedCaseLead
+  readonly snapshot: KernelInputSnapshotV1
+  readonly secrets: readonly NamedSecret[]
+  readonly draw: HostDraw
+  /**
+   * What the run recorded beside the lead on its origin, for any persona; only the denials and identity reads
+   * `shownSiblingsOf` selects reach the case file.
+   */
+  readonly observedDenials: readonly ObservedDenialFact[]
+}
+
+/**
+ * The fact's request target: its path plus the recorded query (none when the query is empty). Pairs are
+ * `encodeURIComponent`-encoded, the exact form `redact` registers as a secret variant, so a secret in a query value
+ * redacts on the encoded target.
+ */
+const requestTargetOf = (f: ReviewerFact): string => {
+  const pairs = kisQueryPairsOf(f).map(
+    ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`,
+  )
+  return pairs.length === 0 ? f.path : `${f.path}?${pairs.join('&')}`
+}
+
+/**
+ * Build the blinded case document from one lead's sealed snapshot (pure over the host draw). `shown`: what
+ * `shownSiblingsOf` selects from the same input, which the intake computes once for the document and its acquittal key.
+ */
+export const defenseCaseDocOf = (
+  { snapshot, ...context }: DefenseCaseInput,
+  shown: ShownSiblings = shownSiblingsOf({ snapshot, ...context }),
+): DefenseCaseDoc =>
+  caseDocOf(reviewerFactsOf(snapshot), context, blindedSiblingsOf(snapshot, shown))
+
+/** The selected sibling facts, their recorded reads already under the reviewer's projection. */
+interface BlindedSiblings {
+  readonly denials: readonly SelectedDenial[]
+  readonly identityReads: readonly ReviewerIdentityRead[]
+  readonly ownerIdentity: readonly {
+    readonly persona: ReviewerPersona
+    readonly references: readonly OwnerReference[]
+    readonly reads: readonly ReviewerIdentityRead[]
+  }[]
+  readonly preWrite: PreWriteRecord | null
+}
+
+function blindedSiblingsOf(
+  snapshot: KernelInputSnapshotV1,
+  { denials, identityReads, ownerIdentity, preWrite }: ShownSiblings,
+): BlindedSiblings {
+  return {
+    denials,
+    preWrite,
+    identityReads: reviewerIdentityReadsOf(snapshot, identityReads),
+    ownerIdentity: ownerIdentity.map(({ persona: handle, references, reads }) => {
+      const tenantRef = snapshot.personas.find(p => p.handle === handle)?.tenantRef ?? null
+      const persona = { handle, tenantRef }
+      return { persona, references, reads: reviewerIdentityReadsOf(snapshot, reads) }
+    }),
+  }
+}
+
+/** Render the projected facts: the capsule itself, with what its judge concluded, is out of reach here. */
+function caseDocOf(
+  reviewed: ReviewerFacts,
+  { lead, secrets, draw }: Pick<DefenseCaseInput, 'lead' | 'secrets' | 'draw'>,
+  { denials, identityReads, ownerIdentity, preWrite }: BlindedSiblings,
+): DefenseCaseDoc {
+  const { personas, canaries, slots } = reviewed
+  const facts = [...reviewed.facts]
+    .map((f, i) => ({ f, i }))
+    .sort(
+      (a, b) =>
+        (a.f.seq ?? Number.MAX_SAFE_INTEGER) - (b.f.seq ?? Number.MAX_SAFE_INTEGER) || a.i - b.i,
+    )
+    .map(({ f }) => f)
+  const tenantOfHandle = new Map(personas.map(p => [p.handle, p.tenantRef]))
+  const isAnon = (f: ReviewerFact): boolean => f.isAnonymous
+  const probe = facts.find(f => f.exchangeId === slots.probe)
+  const siblingPersonas = [
+    ...denials.flatMap(({ d }) =>
+      d.kind === 'unpaired_denial' ? [d.refused.persona] : [d.refused.persona, d.served.persona],
+    ),
+    ...ownerIdentity.map(({ persona }) => persona),
+  ]
+  const personaTokens = tokensFor(
+    [
+      ...facts.flatMap(f => (isAnon(f) ? [] : [f.actorPersona!])),
+      ...siblingPersonas.map(p => p.handle),
+    ],
+    'P',
+    draw,
+  )
+  const tenantOf = (f: ReviewerFact): string | null =>
+    f.actorTenant ?? (f.actorPersona === null ? null : (tenantOfHandle.get(f.actorPersona) ?? null))
+  const tenantOfPersona = (p: ReviewerPersona): string | null =>
+    p.tenantRef ?? tenantOfHandle.get(p.handle) ?? null
+  const tenantTokens = tokensFor(
+    [
+      ...facts.flatMap(f => {
+        const t = tenantOf(f)
+        return t === null ? [] : [t]
+      }),
+      ...siblingPersonas.flatMap(p => {
+        const t = tenantOfPersona(p)
+        return t === null ? [] : [t]
+      }),
+    ],
+    'T',
+    draw,
+  )
+  const partyFor = (handle: string | null, tenant: string | null): CaseParty => ({
+    persona: handle === null ? 'anonymous' : personaTokens.get(handle)!,
+    tenant: tenant === null ? 'none' : tenantTokens.get(tenant)!,
+  })
+  const partyOf = (f: ReviewerFact): CaseParty =>
+    partyFor(isAnon(f) ? null : f.actorPersona, tenantOf(f))
+  // A sibling party the claim already shows keeps its claim party; any other persona uses its configured tenant.
+  const factOfHandle = new Map<string, ReviewerFact>()
+  for (const f of facts)
+    if (!isAnon(f) && !factOfHandle.has(f.actorPersona!)) factOfHandle.set(f.actorPersona!, f)
+  const partyOfPersona = (p: ReviewerPersona): CaseParty => {
+    const fact = factOfHandle.get(p.handle)
+    return fact === undefined ? partyFor(p.handle, tenantOfPersona(p)) : partyOf(fact)
+  }
+  const forkOf = forkLabelsOf()
+  const observedOf = (x: ObservedExchangeFact): CaseObservedExchange => ({
+    party: partyOfPersona(x.persona),
+    path: redact(x.path, secrets),
+    status: x.status,
+    fork: forkOf(x.universe),
+  })
+  const grants = new Set(reviewed.priorRunGrants)
+  const slotOf = (id: string): CaseSlot =>
+    grants.has(id) ? 'prior' : (slots.nameOf.get(id) ?? 'other')
+  const byId = new Map(facts.map(f => [f.exchangeId, f]))
+  const anchor = slots.anchor === null ? undefined : byId.get(slots.anchor)
+  const actor = probe === undefined ? 'none' : partyOf(probe)
+  const counterparty =
+    anchor === undefined || probe === undefined || anchor.actorPersona === probe.actorPersona
+      ? 'none'
+      : partyOf(anchor)
+  // Host exchange ids are replaced by step tokens (`x<n>`): an id can carry a fixture / persona label.
+  // The recorded query selects the executed branch the attorney must weigh, so it stays on the projected path.
+  const timeline: ProveTimelineRow[] = facts.map((f, i) => ({
+    step: i + 1,
+    exchangeId: `x${i + 1}`,
+    method: f.method.toUpperCase(),
+    path: redact(requestTargetOf(f), secrets),
+    status: f.status,
+    diverged: null,
+  }))
+  const typeOf = (contentType: string | null): string | null =>
+    contentType === null ? null : redact(contentType, secrets)
+  const rows = facts.map((f, i): CaseExchangeRow => {
+    const slot = slotOf(f.exchangeId)
+    const recorded = {
+      step: i + 1,
+      party: partyOf(f),
+      fork: forkOf(f.universe),
+      status: f.status,
+      request: redactedBodyOf(f.request, secrets, canaries),
+      response: redactedBodyOf(f.response, secrets, canaries),
+      requestContentType: typeOf(f.requestContentType),
+      responseContentType: typeOf(f.responseContentType),
+    }
+    return slot === 'prior' ? { ...recorded, slot, seq: f.seq } : { ...recorded, slot }
+  })
+  const identityReadOf = (r: ReviewerIdentityRead): CaseIdentityRead => ({
+    operation: `${r.method.toUpperCase()} ${redact(r.path, secrets)}`,
+    fork: forkOf(r.universe),
+    status: r.status,
+    request: redactedBodyOf(r.request, secrets, canaries),
+    response: redactedBodyOf(r.response, secrets, canaries),
+    requestContentType: typeOf(r.requestContentType),
+    responseContentType: typeOf(r.responseContentType),
+  })
+  const referencesOf = (references: readonly OwnerReference[]): readonly OwnerReference[] =>
+    references.map(({ name, value }) => ({
+      name: redact(name, secrets),
+      value: redact(value, secrets),
+    }))
+  const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
+  // A multiplexed lead's route already ends in its `#<opId>`.
+  const named = splitOperationSuffix(lead.pathTemplate).opId === reviewed.opId
+  const opId = reviewed.opId === null || named ? '' : `#${reviewed.opId}`
+  return {
+    contract: contractOf(reviewed),
+    operation: `${lead.method.toUpperCase()} ${lead.pathTemplate}${opId}`,
+    actor,
+    counterparty,
+    timeline,
+    exchanges: shuffled(rows, draw),
+    observedDenials: shuffled(
+      denials.map(({ d, outcome, refusedParty, scope }): CaseObservedDenial => ({
+        ...(d.kind === 'redirect_denial'
+          ? { outcome: 'redirected', location: redact(d.location, secrets) }
+          : { outcome: outcome === 'not_found' ? 'not_found' : 'refused' }),
+        refusedParty,
+        scope,
+        operation: `${d.method.toUpperCase()} ${redact(d.routeTemplate, secrets)}`,
+        refused: observedOf(d.refused),
+        served: d.kind === 'unpaired_denial' ? 'none' : observedOf(d.served),
+      })),
+      draw,
+    ),
+    actorIdentity: shuffled(identityReads.map(identityReadOf), draw),
+    ownerIdentity: shuffled(
+      ownerIdentity.flatMap(({ persona, references, reads }) => {
+        const owner = { party: partyOfPersona(persona), references: referencesOf(references) }
+        return reads.map((r): CaseOwnerIdentityRead => ({ ...owner, ...identityReadOf(r) }))
+      }),
+      draw,
+    ),
+    preWriteOwner:
+      preWrite === null || statedAt < 0
+        ? 'none'
+        : {
+            exchangeId: `x${statedAt + 1}`,
+            references: referencesOf(preWrite.references),
+          },
+    siblingSpans: NO_SIBLING_SPANS,
+  }
+}

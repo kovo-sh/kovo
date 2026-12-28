@@ -168,10 +168,10 @@ describe('E2-A cooldown anti-bounce', () => {
     const primary = makeProfile('ab-primary', 18621, 300)
     const secondary = makeProfile('ab-secondary', 18622, 100)
     const s = harness([primary, secondary])
-    // Cold first turn: primary 429 with a 1s Retry-After (the minimum pool cooldown) -> immediate failover.
-    s.plan.set('ab-primary', [{ status: 429, retryAfter: '1' }])
+    // Cold first turn: the primary's 429 and its one retry's 429 (1s Retry-After, the minimum pool cooldown) -> failover.
+    s.plan.set('ab-primary', [{ status: 429, retryAfter: '0.01' }, { status: 429, retryAfter: '1' }])
     const started = Date.now()
-    assert.deepEqual(await s.turnHits('t1'), ['ab-primary', 'ab-secondary'])
+    assert.deepEqual(await s.turnHits('t1'), ['ab-primary', 'ab-primary', 'ab-secondary'])
     checkPerfBudget({ file: import.meta.filename, name: 'cold-429-failover', ms: Date.now() - started, budgetMs: 900 })
     assert.deepEqual(await s.turnHits('t2'), ['ab-secondary'])
 
@@ -202,14 +202,22 @@ describe('E2-A short Retry-After same-provider warm retry', () => {
     assert.ok(Date.now() - started >= 30, 'honors the short Retry-After before retrying')
     assert.deepEqual(await s.turnHits('t3'), ['wr-warm'])
     assert.equal(switches(s.hits), 0)
-    assert.deepEqual(s.failures.map(f => f.id), ['wr-warm'])
+    assert.deepEqual(s.failures, [], 'a rejection its retry recovered from is no health failure')
   })
 
-  test('long Retry-After, auth errors, cold profiles, and disabled transport retries fail over immediately', async () => {
+  test('a cold profile gets the same one retry before any failover', async () => {
+    const s = harness([makeProfile('cr-cold', 18633, 300), makeProfile('cr-next', 18634, 100)])
+    s.plan.set('cr-cold', [{ status: 429, retryAfter: '0.02' }])
+    assert.deepEqual(await s.turnHits('t1'), ['cr-cold', 'cr-cold'])
+    assert.deepEqual(await s.turnHits('t2'), ['cr-cold'])
+    assert.deepEqual(s.failures, [])
+  })
+
+  test('long Retry-After, auth errors, and disabled transport retries fail over immediately', async () => {
     const cases: Array<{ name: string; reply: Reply; warmFirst: boolean; extra?: Partial<ProviderOptions> }> = [
       { name: 'long-retry-after', reply: { status: 429, retryAfter: '30' }, warmFirst: true },
       { name: 'auth', reply: { status: 401 }, warmFirst: true },
-      { name: 'cold-first-turn', reply: { status: 429, retryAfter: '0.02' }, warmFirst: false },
+      { name: 'cold-long-retry-after', reply: { status: 429, retryAfter: '30' }, warmFirst: false },
       { name: 'retries-disabled', reply: { status: 429, retryAfter: '0.02' }, warmFirst: true, extra: { maxTransportRetries: 0 } },
     ]
     for (const [i, c] of cases.entries()) {

@@ -3,7 +3,7 @@
 // network, root or real home is used.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test, { after } from 'node:test'
@@ -27,19 +27,19 @@ const RESTART =
   `The system was updated, and the files of the running kernel (${OLD}) are gone, so Kovo's sandbox cannot start. ` +
   'Restart the computer, then run `kovo setup --json`.'
 
-// Every other file is a fake; the lock of the engine's start is a real one.
-const HOME = mkdtempSync(join(tmpdir(), 'kovo-kernel-restart-'))
-after(() => rmSync(HOME, { recursive: true, force: true }))
-
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = { code: 1, stdout: '', stderr: '' }
+
+/** Kovo's start lock is a real file, so the home of the fakes is a real folder. */
+const FAKE_HOME = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-fake-home-')))
+after(() => rmSync(FAKE_HOME, { recursive: true, force: true }))
 
 /**
  * An Arch host with Kovo's rootless Docker installed. The engine starts once its firewall module can load: it is loaded
  * (`host.module`). `folders` are the kernels with a folder in /lib/modules.
  */
 function archHost(folders) {
-  const home = HOME
+  const home = FAKE_HOME
   const p = linux.linuxPaths(home, {})
   const files = new Map([
     ['/run/systemd/system', ''],

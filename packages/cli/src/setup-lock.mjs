@@ -11,7 +11,7 @@
 // The step name in the record is only for display (`kovo status`): when it cannot be written, setup goes on and the lock
 // still names its owner. On Windows any process that has a lock file open can make a call on it fail for a moment, so every
 // call here is retried (`retryWhileOpen`).
-// `acquireLockFile` is the one lock-file primitive: the setup lock and the background-job claims both use it.
+// `acquireLockFile` is the one lock-file primitive: the setup lock, the background-job claims and `takeTurn` use it.
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -20,17 +20,20 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { uptime } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { runDir } from './openrouter-signin.mjs'
 import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { procIdentity } from './process-identity.mjs'
 import { appendSetupLog } from './setup-log.mjs'
+
+const TURN_POLL_MS = 1_000
 
 const lockPath = home => join(runDir(home), 'setup.lock')
 
@@ -210,6 +213,54 @@ export function acquireLockFile(path, record, own) {
 /** A fresh lock record for `pid`, with its boot/start-time identity. @returns {LockRecord} */
 export function lockRecord(pid, nowMs) {
   return { pid, step: null, startedAt: new Date(nowMs).toISOString(), identity: procIdentity(pid) }
+}
+
+/** Remove `folder` and its parents up to `first`, as far as they are empty. */
+function removeEmptyFolders(folder, first) {
+  for (let path = folder; ; path = dirname(path)) {
+    try {
+      rmdirSync(path)
+    } catch (error) {
+      if (['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(error?.code)) return
+      throw error
+    }
+    if (path === first) return
+  }
+}
+
+/**
+ * Wait for the lock file `path` and take it: one at a time, also within this process. A holder that died is taken over. The
+ * folders made for the lock go with it when nothing else is in them: a setup that only refuses leaves nothing behind.
+ * @param {string} path @param {(ms: number) => Promise<void>} sleep @param {() => void} onWait called once, when another holds it
+ * @returns {Promise<() => void>} ends the turn
+ */
+export async function takeTurn(path, sleep, onWait) {
+  const folder = dirname(path)
+  /** @type {string | undefined} */
+  let made
+  for (let waited = false; ; ) {
+    made = mkdirSync(folder, { recursive: true, mode: 0o700 }) ?? made
+    let lock
+    try {
+      lock = acquireLockFile(path, lockRecord(process.pid, Date.now()), 'held')
+    } catch (error) {
+      // The holder before this one just removed the folder it had made.
+      if (error?.code === 'ENOENT') continue
+      throw error
+    }
+    if (lock.kind === 'acquired') {
+      const { release } = lock
+      return () => {
+        release()
+        if (made !== undefined) removeEmptyFolders(folder, made)
+      }
+    }
+    if (!waited) onWait()
+    waited = true
+    await sleep(TURN_POLL_MS)
+    // A virtual clock's sleep can end without the event loop turning, and a holder in this process needs it to go on.
+    await new Promise(resolve => setImmediate(resolve))
+  }
 }
 
 /**

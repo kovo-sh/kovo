@@ -1,16 +1,20 @@
 // The data of Kovo's rootless Docker when the engine does not start: is it the data's fault? A failed start alone never says so.
 // The proof is that the same engine ends again on the data, and answers on an empty folder. Only then, and only when no process
 // has the data open, is it kept under another name; the user is told, and the next setup makes a new, empty sandbox.
-// The callers hold the turn of the engine's start (`start-turn.mjs`), so no other command of Kovo's starts one meanwhile.
-import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { engineEnded, tryEngineOn } from './linux-engine.mjs'
-import { exists, linuxPaths, listDir, realPath, rootRunner, shQuote } from './linux-host.mjs'
+import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
+import { exists, linuxPaths, listDir, realPath, RESUME_COMMAND, rootRunner, shQuote } from './linux-host.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 
-/** The names {@link setDataAside} gives. */
+/** The names of what is set aside: {@link setDataAside}, {@link keepOldTrial}. */
 export const KEPT_DATA = /^data\.kept-/
+const TRIAL_SUFFIX = '-trial'
+
+/** What a folder of {@link keptDataFolders} holds, in words for the user. @param {string} path */
+export const keptDataWords = path =>
+  path.endsWith(TRIAL_SUFFIX) ? "a folder of Kovo's Docker from a check that was cut off" : "data that Kovo's Docker could not start with"
 
 /** The folders of data that were set aside. @param {RuntimeCtx} ctx @returns {Promise<string[]>} */
 export async function keptDataFolders(ctx) {
@@ -29,9 +33,50 @@ export async function removeDataCommand(ctx, path) {
   return (await rootRunner(ctx)).command(`rm -rf ${shQuote(path)}`)
 }
 
-/** dockerd is root in its user namespace, so its empty folder goes the same way as its data. @param {RuntimeCtx} ctx */
+/** What dockerd itself makes in `volumes` at its first start. */
+const EMPTY_VOLUMES = Object.freeze(['metadata.db', 'backingFsBlockDev'])
+
+/** The names in `path`; none when it is missing. Unlike `listDir`, a folder that cannot be read is an error, not an empty one. */
+async function namesIn(ctx, path) {
+  try {
+    return await ctx.fs.readdir(path)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw error
+  }
+}
+
+/** A new name for a folder that is set aside. @param {RuntimeCtx} ctx @param {string} [suffix] */
+const keptName = (ctx, suffix = '') =>
+  join(linuxPaths(ctx.homedir).root, `data.kept-${new Date().toISOString().replace(/[:.]/g, '-')}${suffix}`)
+
+/**
+ * Make room for a trial. A folder that is there is from a trial that was cut off, and nobody knows what its engine was used
+ * for since: it is kept and named like damaged data, never deleted.
+ * @param {RuntimeCtx} ctx
+ */
+async function keepOldTrial(ctx) {
+  const { trialData } = linuxPaths(ctx.homedir)
+  if ((await namesIn(ctx, trialData)).length === 0) return
+  await stopSideEngines(ctx)
+  const kept = keptName(ctx, TRIAL_SUFFIX)
+  await ctx.fs.rename(trialData, kept)
+  ctx.log(`linux runtime: the folder of a cut-off check is kept as ${kept}`)
+}
+
+/**
+ * Delete the folder of the trial that just ended, unless an engine still runs on it or something was made in it. dockerd is
+ * root in its user namespace, so the folder goes the same way as its data.
+ * @param {RuntimeCtx} ctx
+ */
 async function removeTrial(ctx) {
   const p = linuxPaths(ctx.homedir)
+  const containers = await namesIn(ctx, join(p.trialData, 'containers'))
+  const volumes = (await namesIn(ctx, join(p.trialData, 'volumes'))).filter(name => !EMPTY_VOLUMES.includes(name))
+  if (containers.length + volumes.length > 0 || (await engineRunsOn(ctx, p.trialData))) {
+    ctx.log(`linux runtime: ${p.trialData} was used, so it stays`)
+    return
+  }
   const rm = await ctx.exec(p.rootlesskit, ['rm', '-rf', p.trialData], { env: ctx.env })
   if (rm.code !== 0) ctx.log(`linux runtime: could not delete ${p.trialData}: ${rm.stderr.trim()}`)
 }
@@ -48,9 +93,13 @@ export async function refusesData(ctx, ident, mode) {
   try {
     // On the data once more, now that nothing else of Kovo's runs.
     if ((await tryEngineOn(ctx, ident, p.dataRoot)) !== 'ended') return false
-    await removeTrial(ctx)
-    // A name no engine had before: one that answers from there was started here, just now.
-    const empty = await tryEngineOn(ctx, ident, join(p.trialData, randomUUID()))
+    // dockerd also ends at once when another engine has the data open (one whose pidfile is lost): then the data is fine.
+    if (await engineRunsOn(ctx, p.dataRoot)) {
+      ctx.log(`linux runtime: another engine runs on ${p.dataRoot}`)
+      return false
+    }
+    await keepOldTrial(ctx)
+    const empty = await tryEngineOn(ctx, ident, p.trialData)
     await removeTrial(ctx)
     return empty === 'answers'
   } catch (error) {
@@ -116,9 +165,24 @@ export async function setDataAside(ctx) {
   } catch (error) {
     return { kind: 'left', reason: `could not find out whether a process still uses ${p.dataRoot}: ${error?.message ?? error}` }
   }
-  const kept = join(p.root, `data.kept-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+  const kept = keptName(ctx)
   await ctx.fs.rm(p.manifest, { recursive: true, force: true })
   await ctx.fs.rename(p.dataRoot, kept)
   ctx.log(`linux runtime: engine data kept as ${kept}`)
   return { kind: 'kept', path: kept }
+}
+
+/**
+ * The engine's data was damaged and is set aside: what the user has to know.
+ * @param {RuntimeCtx} ctx @param {string} kept its new name @param {string} tail the end of the engine's log
+ * @returns {Promise<Extract<import('./linux.mjs').InstallResult, { kind: 'blocked' }>>}
+ */
+export async function keptDataResult(ctx, kept, tail) {
+  return {
+    kind: 'blocked',
+    reason: `The data of Kovo's Docker is now kept as ${kept}, with any earlier runs and test accounts in it. Run setup again to ` +
+      'make a new, empty sandbox. Docker starts without that data, but not with it. If you do not need it, delete it with ' +
+      `\`${await removeDataCommand(ctx, kept)}\`. Last log lines:\n${tail.trim()}`,
+    remediation: [{ title: 'Run setup again to make a new, empty sandbox', command: RESUME_COMMAND }],
+  }
 }

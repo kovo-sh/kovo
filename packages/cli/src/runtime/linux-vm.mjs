@@ -15,11 +15,10 @@ import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
 import { probeKvm } from './linux-kvm.mjs'
 import {
-  checkDisk, createDisk, exists, findDisk, newInstance, recordProvisioned, setDiskAside, writeWhole,
+  checkDisk, createDisk, exists, findDisk, newInstance, recordProvisioned, setDiskAside, startTurn, writeWhole,
 } from './linux-vm-disk.mjs'
 import { ENDS_AT_LOGOUT, outliveLogin } from './linux-vm-session.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
-import { startTurn } from './start-turn.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -149,8 +148,7 @@ export async function startVm(ctx, artifacts, opts) {
       ])
     }
     for (const dir of [p.vm, p.run, p.logs]) await ctx.fs.mkdir(dir, { recursive: true, mode: 0o700 })
-    // Without a turn a second start would take a VM that is being provisioned for an unfinished one and restart it.
-    const endTurn = await startTurn(ctx, join(p.run, 'vm-start.lock'), () => opts.onProgress('Waiting for another start of the Kovo VM.'))
+    const endTurn = await startTurn(ctx, p, opts.onProgress)
     try {
       return await startInTurn(ctx, p, artifacts, opts)
     } finally {

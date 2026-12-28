@@ -63,21 +63,27 @@ async function expect(
 async function checkPages(viewer: Viewer, commit: string): Promise<void> {
   const get = (path: string) => expect(viewer, path, { commit, status: 200 })
   await get('/')
-  const { runs, viewerCommit } = JSON.parse(await get('/api/runs')) as RunsList
+  const { runs, viewerCommit, pageCount } = JSON.parse(await get('/api/runs')) as RunsList
   if (viewerCommit !== commit)
     throw new Error(
       `The pages were built from ${viewerCommit ?? 'no known commit'}, not ${commit}.`,
     )
-  const ids = runs.flatMap(({ runId, state }) => (state.kind === 'open' && runId ? [runId] : []))
-  for (const id of ids) {
-    const path = `/api/runs/${encodeURIComponent(id)}`
-    // One damaged copy says nothing about the release, so the next run is tried.
-    if ((JSON.parse(await get(path)) as RunPage).kind !== 'open') continue
-    await get(`${path}/timeline`)
-    return
+  let tried = 0
+  let rows = runs
+  for (let page = 1; ; page += 1) {
+    for (const { runId, state } of rows) {
+      if (state.kind !== 'open' || !runId) continue
+      tried += 1
+      const path = `/api/runs/${encodeURIComponent(runId)}`
+      // One damaged copy says nothing about the release, so the next run is tried.
+      if ((JSON.parse(await get(path)) as RunPage).kind !== 'open') continue
+      await get(`${path}/timeline`)
+      return
+    }
+    if (!(page < pageCount)) break
+    rows = (JSON.parse(await get(`/api/runs?page=${page + 1}`)) as RunsList).runs
   }
-  if (ids.length > 0)
-    throw new Error(`None of the ${ids.length} runs listed as open could be opened.`)
+  if (tried > 0) throw new Error(`None of the ${tried} runs listed as open could be opened.`)
 }
 
 /** Starts the release in `root` on a socket of its own, looks at the runs with it and stops it. Throws when it fails. */

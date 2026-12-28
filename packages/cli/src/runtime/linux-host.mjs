@@ -57,6 +57,8 @@ export function linuxPaths(home, env) {
     manifest: join(root, 'install.json'),
     run,
     pidfile: join(run, 'dockerd.pid'),
+    /** Held by the one command that looks for, starts or repairs the engine. */
+    engineLock: join(run, 'dockerd-start.lock'),
     /** The background dockerd's XDG_RUNTIME_DIR (its socket's dir), written beside the pidfile. */
     engineDir: join(run, 'dockerd.runtime-dir'),
     xdgFallback: join(run, 'xdg-runtime'),

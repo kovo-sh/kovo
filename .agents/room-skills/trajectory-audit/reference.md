@@ -15,7 +15,7 @@ node scripts/next-council-gate.mjs --record-proposal \
 
 Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md` with raw facts and repo/history pointers (zero secrets or raw probe strings; do **not** censor granular failure evidence):
 
-1. **North-star scoreboard:** live warm-farm recall & `confirmed` count across recent sweeps and completed councils (`trajectoryAudit.evidence.window` + ledger entries), split by AuthZ vs. non-AuthZ and `--no-llm` vs. `agentic`, with clean-twin FP (`0.0%` invariant) per sweep.
+1. **North-star scoreboard:** live warm-farm recall & `confirmed` count across recent sweeps and completed councils (`trajectoryAudit.evidence.window` + ledger entries), split by AuthZ vs. non-AuthZ, with clean-twin FP (`0.0%` invariant) per sweep.
 2. **Proof-GT ceiling & Gate 0:** latest Gate 0 `PROVABLE_0FP` ceiling and held-out proof-feasibility counts so seats can separate recall/harness gaps from eval/GT ceilings.
 3. **Cost & wall-clock trend:** `$/FINDING` and `WALL_S` from latest warm-farm / `scripts/arena-race.ts` scorecards when available.
 4. **Codebase LOC split (non-test TS from `HEAD`), paired with each recent council's `netLocDelta`:**

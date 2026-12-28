@@ -42,6 +42,7 @@ const DST_SCOPE: readonly string[] = [
   'src/server/engine/live-turn-call-ids.ts',
   'src/server/engine/live-turn-cooldown-wait.ts',
   'src/server/engine/live-turn-driver.ts',
+  'src/server/engine/live-turn-peak-load-retry.ts',
   'src/server/engine/live-turn-timeouts.ts',
   'src/server/orchestration/run-fork-prewarm.ts',
   'src/server/orchestration/run-session-judged.ts',

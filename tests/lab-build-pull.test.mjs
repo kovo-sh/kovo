@@ -50,6 +50,9 @@ test("linux runtime: Kovo's own docker CLI runs every command (plain docker, bui
       readFile: async () => {
         throw Object.assign(new Error('absent'), { code: 'ENOENT' })
       },
+      readdir: async () => {
+        throw Object.assign(new Error('absent'), { code: 'ENOENT' })
+      },
     },
     exec: async (cmd, args) => {
       calls.push([cmd, ...args])

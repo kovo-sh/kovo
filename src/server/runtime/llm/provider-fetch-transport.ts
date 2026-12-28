@@ -127,7 +127,7 @@ export function classifyProviderFailure(
 
 /**
  * The `fetch` of one provider attempt: credential stamping, outbound scrubbing, egress policy, stream watchdogs, usage
- * and telemetry. It sends the turn once (re-sent only to drop a request knob the provider rejected); retries, failover
+ * and telemetry. It sends the turn once (re-sent only to adapt a request knob the provider rejected); retries, failover
  * and the logical call budget belong to `providerPool`.
  */
 export function makeFetch(
@@ -357,7 +357,7 @@ export function makeFetch(
           const errorBody = await readProviderErrorBody(response)
           if (errorBody.kind === 'unreadable' && totalSignal.aborted) throw errorBody.cause
           const errText = errorBody.kind === 'read' ? errorBody.text : ''
-          // Self-bounding: at most one retry per rejected request knob.
+          // Self-bounding: a rejected knob is dropped, a rejected effort value replaced at most twice before that.
           const strippedWire = withoutRejectedKnob(settings, wire, response.status, errText)
           if (strippedWire !== null) {
             wire = strippedWire

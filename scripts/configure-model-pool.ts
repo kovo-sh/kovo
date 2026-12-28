@@ -44,7 +44,7 @@ export interface PoolTierPreset {
    * so stale rows are upgraded in place.
    */
   readonly contextWindow: number
-  readonly thinkingLevel: 'medium'
+  readonly thinkingLevel: 'high'
   readonly inputCostPerMtok: number
   readonly cachedInputCostPerMtok: number
   readonly outputCostPerMtok: number
@@ -61,7 +61,7 @@ export const POOL_TIER_PRESETS: readonly PoolTierPreset[] = [
     protocol: 'chat-completions',
     priority: 300,
     contextWindow: 1_048_576,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'high',
     inputCostPerMtok: 0,
     cachedInputCostPerMtok: 0,
     outputCostPerMtok: 0,
@@ -75,7 +75,7 @@ export const POOL_TIER_PRESETS: readonly PoolTierPreset[] = [
     protocol: 'chat-completions',
     priority: 200,
     contextWindow: 1_048_576,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'high',
     inputCostPerMtok: 0,
     cachedInputCostPerMtok: 0,
     outputCostPerMtok: 0,
@@ -97,7 +97,7 @@ export const VERCEL_GATEWAY_PRESETS: readonly PoolTierPreset[] = [
     priority: 50,
     // Vercel AI Gateway `/v1/models`: context_window 1048576.
     contextWindow: 1_048_576,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'high',
     inputCostPerMtok: 0.07,
     cachedInputCostPerMtok: 0.002,
     outputCostPerMtok: 0.35,
@@ -112,7 +112,7 @@ export const VERCEL_GATEWAY_PRESETS: readonly PoolTierPreset[] = [
     priority: 50,
     // Vercel AI Gateway `/v1/models`: context_window 1048576.
     contextWindow: 1_048_576,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'high',
     // cache_write $1.25/M equals the policy's derived 1.25x input rate, so no explicit cache-write field is stored.
     inputCostPerMtok: 1.0,
     cachedInputCostPerMtok: 0.03,

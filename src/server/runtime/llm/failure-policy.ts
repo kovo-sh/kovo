@@ -78,8 +78,10 @@ export interface FailurePolicy {
     readonly maxRetryAfterSleepMs: number
     /** Cap on exponential transport backoff when no `Retry-After` is present. */
     readonly maxBackoffMs: number
-    /** E2-A: longest `Retry-After` worth waiting on the warm (pinned) profile instead of a cold failover. */
+    /** Longest `Retry-After` worth one wait on the same profile instead of a cold failover (peak-load rejections). */
     readonly maxWarmRetryAfterMs: number
+    /** Uniform jitter window of that one wait when the provider sent no `Retry-After`. */
+    readonly peakLoadRetryJitterMs: { readonly minMs: number; readonly maxMs: number }
   }
 }
 
@@ -121,6 +123,7 @@ export const FAILURE_POLICY: FailurePolicy = Object.freeze({
     maxRetryAfterSleepMs: 10_000,
     maxBackoffMs: 4_000,
     maxWarmRetryAfterMs: 8_000,
+    peakLoadRetryJitterMs: Object.freeze({ minMs: 500, maxMs: 2_500 }),
   }),
 })
 
@@ -136,6 +139,17 @@ export function resolveStatusFailureRule(status: number, policy: FailurePolicy =
     if (rule.range && status >= rule.range[0] && status <= rule.range[1]) return rule
   }
   return null
+}
+
+/** HTTP status of a provider overload (Anthropic `overloaded_error`): peak load, unlike every other `server` status. */
+const OVERLOADED_STATUS = 529
+
+/** Whether the provider refused the request for load alone (429 rate limit or 529 overload), so it may serve it shortly. */
+export function isPeakLoadRejection(failure: {
+  readonly kind: ProviderFailureCode
+  readonly status?: number
+}): boolean {
+  return failure.kind === 'rate_limited' || (failure.kind === 'server' && failure.status === OVERLOADED_STATUS)
 }
 
 /** Clamp a provider `Retry-After` / burst hint into the bounded rate-limit cooldown window. */
