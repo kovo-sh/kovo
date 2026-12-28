@@ -39,18 +39,22 @@ test('@kernel Family DM: a real compensation confirms on a seed, an unrelated nu
     }
 })
 
-test('@kernel the sealer pins of the recorded P0 reach their verdict', () => {
-  const file = './parity/corpus/r305-dose-unrelated-number-4f39fec5cae2-fp.json'
-  const { causalSealerPins } = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
-    readonly causalSealerPins: readonly CausalSealerPin[]
-  }
-  assert.deepEqual(
-    causalSealerPins.map(p => p.side),
-    ['tp', 'fp', 'fp'],
-  )
-  for (const pin of causalSealerPins) {
-    const r = createKernel().evaluateCausalProof(pin.request)
-    assert.equal(r.ok, pin.side === 'tp', JSON.stringify(r))
-    if (!r.ok) assert.match(JSON.stringify(r.unsat), /"dose_not_held"/)
-  }
-})
+for (const id of [
+  'r305-dose-unrelated-number-4f39fec5cae2-fp',
+  'r305-dose-two-unit-fields-9c41e7d20ab6-fp',
+])
+  test(`@kernel the sealer pins of ${id} reach their verdict`, () => {
+    const file = new URL(`./parity/corpus/${id}.json`, import.meta.url)
+    const { causalSealerPins } = JSON.parse(readFileSync(file, 'utf8')) as {
+      readonly causalSealerPins: readonly CausalSealerPin[]
+    }
+    assert.deepEqual(
+      causalSealerPins.map(p => p.side),
+      ['tp', 'fp', 'fp'],
+    )
+    for (const pin of causalSealerPins) {
+      const r = createKernel().evaluateCausalProof(pin.request)
+      assert.equal(r.ok, pin.side === 'tp', JSON.stringify(r))
+      if (!r.ok) assert.match(JSON.stringify(r.unsat), /"dose_not_held"/)
+    }
+  })

@@ -1178,9 +1178,15 @@ const actsBesideProbe = (w: FactExchange, r: RecordedRound): boolean =>
   [w, r.probe].every(f => f.transport === 'rest' && actsOn(f, r.readback)) &&
   acceptedBesideReadback(w, r.readback, r.probe)
 
+/** The amount `f` states at the argument path `path` (`null`: none there, or its arguments were not read whole). */
+const amountAt = (f: FactExchange, path: string): number | null => {
+  const leaf = argLeavesOf(f).find(l => l.path === path)
+  return leaf === undefined ? null : amountOf(leaf)
+}
+
 /**
  * `w`, one of the writes `between` the credited read and a later one, compensates the very amount the value moved by
- * (`recall-b30c5e1e01`, `recall-a3862d6f15`): in a field where the probe states its own amount (`isOwnAmount`), and in any
+ * (`recall-b30c5e1e01`, `recall-a3862d6f15`): in one of the `fields` where the probe states its own amount, and in any
  * encoding, all accepted actions `between` on `w`'s path add up to it. The same number in any other field (a limit, a
  * page size) is no amount. An action that states none there, or an unread one among them, explains no move.
  */
@@ -1189,19 +1195,15 @@ export function compensatesMove(
   between: readonly FactExchange[],
   r: RecordedRound,
   move: number,
-  isOwnAmount: (amount: number) => boolean,
+  fields: readonly string[],
 ): boolean {
   if (!Number.isFinite(move) || move === 0 || !actsBesideProbe(w, r)) return false
-  const amountAt = (f: FactExchange, path: string): number | null => {
-    const leaf = argLeavesOf(f).find(l => l.path === path)
-    return leaf === undefined ? null : amountOf(leaf)
-  }
   const actions = between.filter(x => sameResource(x, w) && actsBesideProbe(x, r))
-  return argLeavesOf(r.probe).some(leaf => {
-    const own = amountOf(leaf)
-    if (own === null || !isOwnAmount(own)) return false
+  return fields.some(path => {
+    const own = amountAt(r.probe, path)
+    if (own === null) return false
     // An unread amount makes the sum `NaN`, which equals no move.
-    const sum = actions.reduce((total, x) => total + (amountAt(x, leaf.path) ?? Number.NaN), 0)
+    const sum = actions.reduce((total, x) => total + (amountAt(x, path) ?? Number.NaN), 0)
     // On the probe's own endpoint the probe's sign moves the value further on, never back.
     return sameAmount(sum, move) && !(sameResource(w, r.probe) && sum * own > 0)
   })
@@ -1213,7 +1215,25 @@ export const statesMove = (
   between: readonly FactExchange[],
   r: RecordedRound,
   move: number,
-): boolean => compensatesMove(w, between, r, move, () => true)
+): boolean =>
+  compensatesMove(
+    w,
+    between,
+    r,
+    move,
+    argLeavesOf(r.probe).map(l => l.path),
+  )
+
+/**
+ * The sole argument path where a unit-dose `probe` states one unit, a record's own id apart. None when it states no unit,
+ * or states one in two fields: nothing on the wire then says which of them is the amount.
+ */
+export function unitFieldOf(probe: FactExchange): readonly string[] {
+  const units = argLeavesOf(probe).filter(
+    leaf => !isRecordIdKey(leaf.key) && Math.abs(amountOf(leaf) ?? 0) === 1,
+  )
+  return units.length === 1 ? units.map(l => l.path) : []
+}
 
 /** One accepted attempt of a repeated write, between the reads around it. */
 export interface RecordedAttempt {
