@@ -5,7 +5,8 @@
   "description": "Counterexamples to P0s pmr-a7d6293f7688, kernel-r305-qa-lane-c-race-f-cdeb9d405f49-p0-a466f1f856 and kernel-r305-qa-lane-c-race-f-cdeb9d405f49-p0-a79c1f01a3. Every run creates its own shift, then two members compete for its seat. (1) After both twins settled, an owner raises the default limit to two; the burst then sends the identical create and both members are legally seated. (2) The identical create answers a shift with capacity 2 to the burst and 1 to the twins. The adapter (src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts) read setups only from the create on, and only their requests; it must reject both: sequential_order_uncovered. The TP pins create every shift alike, one after a policy write sent before every run, and confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/mixed-op-race-target-order.ts"
     ],
     "classes": [
       "mixed_op_race",
