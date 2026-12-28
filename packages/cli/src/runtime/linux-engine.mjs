@@ -195,14 +195,44 @@ function unitFolders(ctx) {
   return [wants, user, dirname(user), dirname(dirname(user))]
 }
 
-/** Make the folders of the unit, and note which ones were not there: an uninstall removes only those. @param {RuntimeCtx} ctx */
+/** When `path` was made, in epoch ms; null when it is not there or the file system does not say. @param {RuntimeCtx} ctx @param {string} path */
+async function madeAt(ctx, path) {
+  try {
+    const { birthtimeMs } = await ctx.fs.stat(path)
+    return birthtimeMs > 0 ? birthtimeMs : null
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'EACCES') return null
+    throw error
+  }
+}
+
+/**
+ * The folders of the unit that Kovo made: those it noted, or, where an older Kovo noted none, those that are newer than
+ * `~/.kovo`. The user's own config folder is never one of the latter.
+ * @param {RuntimeCtx} ctx @returns {Promise<string[]>}
+ */
+export async function kovosUnitFolders(ctx) {
+  const { unitFoldersMade } = linuxPaths(ctx.homedir)
+  const noted = await readOrNull(ctx, unitFoldersMade)
+  if (noted !== null) return noted.split('\n').filter(Boolean)
+  const newer = []
+  for (const folder of unitFolders(ctx).slice(0, -1)) {
+    if (!(await exists(ctx, folder))) continue
+    const [made, kovo] = [await madeAt(ctx, folder), await madeAt(ctx, join(ctx.homedir, '.kovo'))]
+    if (made !== null && kovo !== null && made > kovo) newer.push(folder)
+  }
+  return newer
+}
+
+/** Make the folders of the unit, and note which ones Kovo made: an uninstall removes only those. @param {RuntimeCtx} ctx */
 async function makeUnitFolders(ctx) {
   const folders = unitFolders(ctx)
+  const before = await kovosUnitFolders(ctx)
   const first = await ctx.fs.mkdir(folders[0], { recursive: true })
-  if (first === undefined) return
+  const isNew = folder => first !== undefined && (folder === first || folder.startsWith(`${first}/`))
+  const made = folders.filter(folder => isNew(folder) || before.includes(folder))
+  if (made.length === 0) return
   const p = linuxPaths(ctx.homedir)
-  const before = (await readOrNull(ctx, p.unitFoldersMade))?.split('\n') ?? []
-  const made = folders.filter(folder => folder === first || folder.startsWith(`${first}/`) || before.includes(folder))
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.writeFile(p.unitFoldersMade, `${made.join('\n')}\n`)
 }
@@ -210,12 +240,11 @@ async function makeUnitFolders(ctx) {
 /**
  * Remove the folders Kovo made for its unit, as far as they are empty (uninstall). One with something else in it stays, and so
  * does the note, for a later uninstall.
- * @param {RuntimeCtx} ctx @returns {Promise<string[]>} the removed folders
+ * @param {RuntimeCtx} ctx @param {string[]} made {@link kovosUnitFolders}, read while the unit was there
+ * @returns {Promise<string[]>} the removed folders
  */
-export async function removeUnitFolders(ctx) {
+export async function removeUnitFolders(ctx, made) {
   const { unitFoldersMade } = linuxPaths(ctx.homedir)
-  const made = (await readOrNull(ctx, unitFoldersMade))?.split('\n')
-  if (made === undefined) return []
   const removed = []
   for (const folder of unitFolders(ctx).filter(name => made.includes(name))) {
     try {
@@ -229,6 +258,53 @@ export async function removeUnitFolders(ctx) {
     }
   }
   await ctx.fs.rm(unitFoldersMade, { recursive: true, force: true })
+  return removed
+}
+
+/**
+ * The runtime dirs whose `docker` folder is of Kovo's engine: the engine runs there now, or its containerd's settings in that
+ * folder name Kovo's data. Every rootless Docker of this user uses the same folder, and the last one that started wrote them.
+ * Read it before the engine stops.
+ * @param {RuntimeCtx} ctx @returns {Promise<string[]>}
+ */
+export async function kovosRuntimeDirs(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  const recorded = (await readOrNull(ctx, p.engineDir))?.trim()
+  const uid = await run(ctx, 'id', ['-u'])
+  const session = uid.code === 0 ? await runtimeDir(ctx, uid.stdout.trim()) : ctx.env.XDG_RUNTIME_DIR?.trim()
+  const own = await engineProcess(ctx)
+  const live = own.kind === 'background' ? recorded : own.kind === 'user_service' ? session : undefined
+  const dirs = []
+  for (const dir of new Set([recorded, session])) {
+    if (!dir) continue
+    const settings = await readOrNull(ctx, join(dir, 'docker', 'containerd', 'containerd.toml'))
+    if (settings === null ? dir === live : isKovoEngine(p, settings)) dirs.push(dir)
+  }
+  return dirs
+}
+
+/**
+ * Remove what the stopped engine left in its runtime dir: its `docker` folder, and the `runc` folder that its runc makes there.
+ * Other programs run runc too, so that one goes only when it is empty.
+ * @param {RuntimeCtx} ctx @param {string[]} dirs {@link kovosRuntimeDirs} @returns {Promise<string[]>} the removed folders
+ */
+export async function removeRuntimeFolders(ctx, dirs) {
+  const removed = []
+  for (const dir of dirs) {
+    const [docker, runc] = [join(dir, 'docker'), join(dir, 'runc')]
+    for (const [path, remove] of [
+      [docker, () => ctx.fs.rm(docker, { recursive: true, force: true })],
+      [runc, () => ctx.fs.rmdir(runc)],
+    ]) {
+      if (!(await exists(ctx, path))) continue
+      try {
+        await remove()
+        removed.push(path)
+      } catch (error) {
+        ctx.log(`linux runtime: could not remove ${path}: ${error?.message ?? error}`)
+      }
+    }
+  }
   return removed
 }
 

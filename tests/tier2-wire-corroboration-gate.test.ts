@@ -221,7 +221,10 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     operation: { kind: 'decoded', effect: 'read' },
     conflictingDenials: [],
   } as const
-  const base = { operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' }
+  const base = {
+    ...{ operation: 'op', packetSha256: '', outcome, premise, intakeCommitSha: 'c' },
+    preWriteOwner: 'none' as const,
+  }
   const refusals: readonly (readonly [ThinWireSettlement, string])[] = [
     [
       { kind: 'refused', reason: 'anonymous_public_object', detail: 'd' },

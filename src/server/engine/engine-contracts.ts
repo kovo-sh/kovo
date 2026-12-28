@@ -97,6 +97,8 @@ export interface EngineHttpResponse {
   readonly exchangeId: string
   readonly headers?: Readonly<Record<string, string>>
   readonly bodyText?: string
+  /** The URL that answered, when the broker followed a redirect to it; absent = the requested URL answered. */
+  readonly landedUrl?: string
   /** True when the broker cut the body at its response-size cap (live broker transport). */
   readonly bodyTruncated?: boolean
   /** Broker binary custody (`responseBinaryCustodyOf`); absent = none captured. */

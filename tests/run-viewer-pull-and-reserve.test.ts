@@ -446,6 +446,32 @@ cd "$HOME" && exec sh -c "$*"
   assert.equal(pullSecond([], '').status, 1)
 })
 
+test('a --worker-repo for a machine that is not fetched from is refused, by both commands', t => {
+  const home = tempDir(t)
+  const pull = (args: readonly string[]) =>
+    spawnSync(
+      process.execPath,
+      [join(VIEWER, 'collect/pull-sweep.mts'), '--roots', '~/runs/nightly', ...args],
+      { encoding: 'utf8', env: { ...process.env, HOME: home } },
+    )
+  const install = (args: readonly string[]) => installDevbox(home, ['--dry-run', ...args])
+  const workers = ['--workers', 'worker-1,worker-10']
+  const known = ['--worker-repo', 'worker-10=~/own']
+  for (const command of [pull, install])
+    // Part of a name, or a name read as a pattern, is no match.
+    for (const host of ['worker-2', 'worker', 'worker-1.', 'Worker-1']) {
+      const args = [...workers, ...known, '--worker-repo', `${host}=~/own`]
+      const { status, stderr } = command(args)
+      assert.equal(status, 2, stderr)
+      const reason = `--worker-repo names ${host}, which is not one of the --workers: worker-1,worker-10`
+      assert.ok(stderr.includes(reason), stderr)
+    }
+  assert.deepEqual(readdirSync(home), [])
+  const { status, stdout, stderr } = install([...workers, ...known])
+  assert.equal(status, 0, stderr)
+  assert.ok(stdout.includes('--worker-repo "worker-10=~/own"'), stdout)
+})
+
 test('a path on a worker is a plain one', () => {
   for (const path of ['~/guardian', '/srv/runs', '.local/share/x'])
     assert.ok(isRemotePath(path), path)

@@ -129,6 +129,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
       redirectLocationTemplate: null,
       allowedMethods: [],
+      formActions: [],
     })
   })
 

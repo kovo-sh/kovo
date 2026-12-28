@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -264,12 +265,14 @@ const EXTRAS = ['rootlesskit', 'dockerd-rootless.sh']
 
 /**
  * A computer without KVM or a user's systemd, where the pinned downloads are served. `world.starts`: does the engine stay up
- * on this data folder; `world.slow`: it runs, but never answers.
+ * on this data folder; `world.slow`: it runs, but never answers; `world.hidesOthers`: /proc leaves out other users' processes.
  */
 function rootless(t) {
   const homedir = tempHome(t)
   const p = linux.linuxPaths(homedir, {})
   const world = { starts: () => true, slow: false, tried: [], fetched: [], engine: null }
+  // Kovo resolves its own paths, and the temp folder can be behind a symlink (on a Mac it is).
+  const homes = [homedir, realpathSync(homedir)]
   const archive = names =>
     tgz(names.map(name => entry({ name: `docker/${name}`, mode: 0o755, data: name })))
   const files = {
@@ -316,13 +319,14 @@ function rootless(t) {
   }
   const system = path => {
     if (path in SYSTEM_FILES) return SYSTEM_FILES[path]
+    if (path === '/proc') return world.hidesOthers ? [] : ['1']
     if (world.engine && path === `/proc/${world.engine.pid}/cmdline`) return p.dockerdRootless
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
   }
   const over =
     name =>
     async (path, ...rest) =>
-      path.startsWith(homedir) ? fsp[name](path, ...rest) : system(path)
+      homes.some(home => path.startsWith(home)) ? fsp[name](path, ...rest) : system(path)
   const ctx = {
     ...{
       homedir,
@@ -337,7 +341,12 @@ function rootless(t) {
       world.fetched.push(url)
       return new Response(served(url))
     },
-    fs: { ...fsp, ...Object.fromEntries(['readFile', 'access', 'open'].map(n => [n, over(n)])) },
+    fs: {
+      ...fsp,
+      ...Object.fromEntries(
+        ['readFile', 'readdir', 'readlink', 'access', 'open'].map(n => [n, over(n)]),
+      ),
+    },
   }
   const runtime = linux.createLinuxRuntime({ x86_64: pins, aarch64: pins })
   const database = join(p.dataRoot, 'volumes', 'kovo_data', 'kovo.sqlite')
@@ -413,6 +422,26 @@ test('data the engine cannot start with is kept, with a command that deletes it,
   // A full uninstall deletes it the same way as the data in use.
   assert.equal((await pc.cleanup()).kind, 'cleaned')
   assert.ok(!existsSync(pc.p.root))
+})
+
+test('damaged data that a hidden process may use stays, and install and start say why, where and what to do', async t => {
+  const pc = await withDockerData(t)
+  pc.world.starts = dataRoot => !existsSync(join(dataRoot, 'volumes'))
+  pc.world.hidesOthers = true
+  for (const start of [pc.install, pc.ensureRunning]) {
+    const told = await start()
+    assert.equal(told.kind, 'blocked', JSON.stringify(told))
+    assert.ok(told.reason.includes(`its data in ${pc.p.dataRoot},`), told.reason)
+    assert.match(told.reason, /whether a process still uses it: \/proc does not list every process/)
+    assert.ok(told.reason.includes(`\`mv ${pc.p.dataRoot} ${pc.p.root}/data.kept-`), told.reason)
+    assert.deepEqual(pc.kept(), [])
+    assert.equal(readFileSync(pc.database, 'utf8'), 'the database')
+  }
+  // The command it names works, and the next setup starts empty.
+  const [, command] = /`(mv [^`]+)`/.exec((await pc.install()).reason)
+  assert.equal(spawnSync('/bin/sh', ['-c', command]).status, 0)
+  assert.equal((await pc.install()).kind, 'ready')
+  assert.equal(pc.kept().length, 1)
 })
 
 test('an engine that does not start for another reason, or is only slow, leaves its data in place', async t => {

@@ -24,7 +24,9 @@ import {
 } from '../../core/http/request-dispatch-identity.ts'
 import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { OperationSpelling } from '../../core/coverage/operation-identity.ts'
+import { extractHtmlFormActions } from '../../core/http/csrf-extract.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
 import { allowedMethodsOf } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -58,6 +60,8 @@ export interface RouteHop {
   readonly redirectLocationTemplate: string | null
   /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
   readonly allowedMethods: readonly string[]
+  /** The operations the answered page's `<form>`s submit to, scrubbed and spelled as a sent hop is (`[]`: none). */
+  readonly formActions: readonly OperationSpelling[]
   readonly exchangeId: string
 }
 
@@ -147,6 +151,9 @@ export interface AnsweredHop {
   readonly proveHop: boolean
   readonly status: number
   readonly responseHeaders: HeaderBag
+  /** The URL that answered (a followed redirect's target): what the page's relative form actions resolve against. */
+  readonly pageUrl: string
+  readonly responseBody: string
   readonly exchangeId: string
   readonly operationKeyOf: (exchangeId: string) => string | null
 }
@@ -172,6 +179,44 @@ function overrideBodyOf(req: RuntimeHttpRequest): string | null {
     : `_method=${encodeURIComponent(part.value)}`
 }
 
+/** `text`, or `''` when it spells a host value: a query or protocol op is left out whole, never folded in place. */
+const hostFreeOf = (text: string, mints: readonly string[]): string =>
+  carriesHostValue(text, mints) ? '' : text
+
+/** The path template of one request and its dispatch query; `query`: what else of its query the surface ledger reads. */
+function requestSpellingOf(
+  method: string,
+  url: URL,
+  wireRoute: string,
+  mints: readonly string[],
+): { readonly template: string; readonly query: string } {
+  const names = sentParamNamesOf(url).filter(name => hostFreeOf(name, mints) !== '')
+  return {
+    template: `${normalizePathTemplate(wireRoute)}${hostFreeOf(dispatchQueryOf(method, url), mints)}`,
+    query: surfaceQueryOf(hostFreeOf(restActionQueryOf(method, url), mints), names),
+  }
+}
+
+/** The operations an answered page's forms submit to; an action no scrub can align is counted, never guessed. */
+function formActionsOf(
+  h: AnsweredHop,
+  mints: readonly string[],
+  bump: (name: string) => void,
+): OperationSpelling[] {
+  const page = new URL(h.pageUrl)
+  const mediaType = headerCI(h.responseHeaders, 'content-type')
+  return extractHtmlFormActions(mediaType, h.responseBody, page).flatMap(({ method, path }) => {
+    const url = new URL(`${page.origin}${path}`)
+    const route = scrubWireRoute(url.pathname, mints)
+    if (route === null) {
+      bump('route_ledger.unaligned_form_action')
+      return []
+    }
+    const { template, query } = requestSpellingOf(method, url, route, mints)
+    return [{ origin: page.origin, method, path: `${template}${query}` }]
+  })
+}
+
 function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | null {
   const { req, persona, status, exchangeId } = h
   const lane = hopLaneOf(req, h.proveHop)
@@ -195,21 +240,16 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     headers: req.headers ?? {},
     body: overrideBodyOf(req),
   })
-  const dispatch = dispatchQueryOf(method, url)
-  const { opId: protocolOp } = splitOperationSuffix(h.operationKeyOf(exchangeId))
-  // A dispatch query or protocol op spelling a host value is left out whole, never folded in place.
-  const hostFree = (part: string): string => (carriesHostValue(part, mints) ? '' : part)
-  const template = `${normalizePathTemplate(wireRoute)}${hostFree(dispatch)}`
-  const names = sentParamNamesOf(url).filter(name => hostFree(name) !== '')
-  const query = surfaceQueryOf(hostFree(restActionQueryOf(method, url)), names)
+  const { template, query } = requestSpellingOf(method, url, wireRoute, mints)
+  const protocolOp = hostFreeOf(splitOperationSuffix(h.operationKeyOf(exchangeId)).opId, mints)
   return {
     lane,
     origin: url.origin,
     fork: egressUniverseOf(req.forkDial),
     method,
     wireRoute,
-    opId: `${method} ${withOperationSuffix(template, hostFree(protocolOp))}`,
-    surfacePath: withOperationSuffix(`${template}${query}`, hostFree(protocolOp)),
+    opId: `${method} ${withOperationSuffix(template, protocolOp)}`,
+    surfacePath: withOperationSuffix(`${template}${query}`, protocolOp),
     persona,
     status,
     // A value no single segment holds folds the whole path (the redirect itself stays a fact).
@@ -220,6 +260,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     // An answer no route could be read for says nothing about the path that stands in for it.
     allowedMethods:
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),
+    formActions: formActionsOf(h, mints, bump),
     exchangeId,
   }
 }

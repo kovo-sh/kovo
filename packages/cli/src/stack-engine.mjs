@@ -13,11 +13,13 @@ import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
 import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
+import { recordingPull } from './pulled-image-ids.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import {
   DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, scratchVolumeName, stackPaths,
 } from './stack-files.mjs'
 import { freeProject, prepareUp, stopOrDown } from './stack-guard.mjs'
+import { isKovoRef } from './stack-owner.mjs'
 import { CliError, parseIntOption, readState, stackConnection } from './util.mjs'
 import { IMAGE_TAG_RE, imagesForTag, installSource, serverPin } from './version.mjs'
 
@@ -161,9 +163,15 @@ function runtimeEnv(runtime, env) {
 
 export async function runStackDocker(ctx, config, args, options = {}) {
   const runtime = await stackRuntime(ctx, config)
-  const [command, ...argv] = runtime.dockerArgv(args)
-  const result = await ctx.runner(command, argv, { ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
-  if (args[0] === 'pull' && result.code === 0) recordPulledImage(config.home, /** @type {string} */ (args.at(-1)))
+  const docker = (dockerArgs, more = {}) => {
+    const [command, ...argv] = runtime.dockerArgv(dockerArgs)
+    return ctx.runner(command, argv, { ...more, env: runtimeEnv(runtime, options.env ?? ctx.env) })
+  }
+  if (args[0] !== 'pull') return docker(args, options)
+  const ref = /** @type {string} */ (args.at(-1))
+  const pull = () => docker(args, options)
+  const result = isKovoRef(ref) ? await recordingPull(docker, config.home, ref, pull) : await pull()
+  if (result.code === 0) recordPulledImage(config.home, ref)
   return result
 }
 

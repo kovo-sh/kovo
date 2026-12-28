@@ -324,12 +324,13 @@ function listedEfforts(errText: string): readonly ReasoningEffort[] | null {
 }
 
 /** Why a body lost its reasoning. */
-type ReasoningStripReason =
+export type ReasoningStripReason =
   | 'refused_without_alternatives'
   | 'no_supported_effort_left'
   | 'negotiated_efforts_refused'
 
-type ReasoningAdaptation =
+/** How a refusal changed the reasoning of the request that is re-sent. */
+export type ReasoningAdaptation =
   | { readonly event: 'reasoning_effort_negotiated'; readonly from: string; readonly to: string }
   | {
       readonly event: 'reasoning_stripped'
@@ -337,10 +338,17 @@ type ReasoningAdaptation =
       readonly reason: ReasoningStripReason
     }
 
-/** One structured line per adapted refusal, so a run that lost or changed its reasoning always says so. */
-function reportReasoning(settings: CapabilitySettings, adaptation: ReasoningAdaptation): void {
+type ReasoningAdaptationObserver = (adaptation: ReasoningAdaptation) => void
+
+/** One structured line (and one observer call) per adapted refusal, so a run that lost its reasoning says so. */
+function reportReasoning(
+  settings: CapabilitySettings,
+  adaptation: ReasoningAdaptation,
+  onAdaptation: ReasoningAdaptationObserver | undefined,
+): void {
   const { model, protocol } = settings
   console.warn(JSON.stringify({ ...adaptation, model, protocol }))
+  onAdaptation?.(adaptation)
 }
 
 /** `wire` with the next effort the pair supports, which it remembers; otherwise why its reasoning has to go. */
@@ -348,6 +356,7 @@ function renegotiateEffort(
   settings: CapabilitySettings,
   wire: OutboundWire,
   errText: string,
+  onAdaptation: ReasoningAdaptationObserver | undefined,
 ): OutboundWire | ReasoningStripReason {
   const from = effortOf(wire.payload)
   const key = pairKey(settings)
@@ -363,7 +372,7 @@ function renegotiateEffort(
   const { requested } = wire.effort
   const to = negotiatedEffort(contract, requested)
   if (to === null) return 'no_supported_effort_left'
-  reportReasoning(settings, { event: 'reasoning_effort_negotiated', from, to })
+  reportReasoning(settings, { event: 'reasoning_effort_negotiated', from, to }, onAdaptation)
   const stage = wire.effort.stage === 'requested' ? 'negotiated' : 'fallback'
   return { ...rewired(wire, withEffort(wire.payload, to)), effort: { requested, stage } }
 }
@@ -382,6 +391,7 @@ export function withoutRejectedKnob(
   wire: OutboundWire,
   status: number,
   errText: string,
+  onAdaptation?: ReasoningAdaptationObserver,
 ): OutboundWire | null {
   if (
     status === 400 &&
@@ -390,11 +400,11 @@ export function withoutRejectedKnob(
   ) {
     const payload = withoutReasoning(wire.payload)
     if (payload !== wire.payload) {
-      const next = renegotiateEffort(settings, wire, errText)
+      const next = renegotiateEffort(settings, wire, errText, onAdaptation)
       if (typeof next !== 'string') return next
       noteRefusal(settings, 'reasoning')
       const from = effortOf(wire.payload)
-      reportReasoning(settings, { event: 'reasoning_stripped', from, reason: next })
+      reportReasoning(settings, { event: 'reasoning_stripped', from, reason: next }, onAdaptation)
       return { ...rewired(wire, payload), effort: null }
     }
   }

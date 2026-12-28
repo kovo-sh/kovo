@@ -2,7 +2,7 @@
  * A loopback AF_UNIX stand-in for the host `kovo-sensor-bpf` daemon's wire (the external boundary of
  * `lab-ebpf-sensor-collector.ts`): it answers every request in order exactly as the daemon contract in
  * `ops/kovo-sensor-bpf/kovo-sensor-bpf.c` does (`watch_add` -> `watch_added`, `watch_remove` -> `watch_removed`,
- * `fence` -> `fenced`). Tests write event frames on the client socket themselves.
+ * `fence` -> `fenced`, `uprobe_add` -> `uprobe_added`). Tests write event frames on the client socket themselves.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { Socket } from 'node:net'
@@ -15,6 +15,8 @@ export interface SensorRequest {
   readonly op: string
   readonly cgroupIds?: string[]
   readonly seq?: string
+  readonly path?: string
+  readonly offset?: string
 }
 
 export interface LoopbackSensorDaemon {
@@ -28,6 +30,8 @@ export interface LoopbackSensorDaemon {
 export interface LoopbackSensorOptions {
   /** Rewrite the ids of the FIRST `watch_add` ack (a lying daemon). */
   readonly firstAck?: (want: string[]) => string[]
+  /** Refuse every `uprobe_add` with this errno. */
+  readonly uprobeErrno?: number
   /** Write frames before the default answer of `request` (e.g. events that precede a `fenced`). */
   readonly before?: (request: SensorRequest, socket: Socket) => void
 }
@@ -35,7 +39,7 @@ export interface LoopbackSensorOptions {
 export const sensorFrame = (value: Record<string, unknown>): string =>
   `${JSON.stringify({ v: 1, ...value })}\n`
 
-function answer(request: SensorRequest): string {
+function answer(request: SensorRequest, uprobeErrno: number | undefined): string {
   switch (request.op) {
     case 'watch_add':
       return sensorFrame({ type: 'watch_added', cgroupIds: request.cgroupIds })
@@ -43,6 +47,12 @@ function answer(request: SensorRequest): string {
       return sensorFrame({ type: 'watch_removed', cgroupIds: request.cgroupIds })
     case 'fence':
       return sensorFrame({ type: 'fenced', seq: request.seq })
+    case 'uprobe_add':
+      return sensorFrame(
+        uprobeErrno === undefined
+          ? { type: 'uprobe_added', offset: request.offset }
+          : { type: 'uprobe_failed', offset: request.offset, errno: uprobeErrno },
+      )
     default:
       throw new Error(`loopback sensor daemon: unknown op ${request.op}`)
   }
@@ -76,7 +86,7 @@ export async function loopbackSensorDaemon(
           const cgroupIds = opts.firstAck?.(want) ?? want
           socket.write(sensorFrame({ type: 'watch_added', cgroupIds }))
           deliver({ socket, watchAdd: { cgroupIds: want } })
-        } else socket.write(answer(request))
+        } else socket.write(answer(request, opts.uprobeErrno))
       }
     })
   }

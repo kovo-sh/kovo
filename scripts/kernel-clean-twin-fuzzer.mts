@@ -295,7 +295,11 @@ async function runNoiseRun(
   args: Args,
 ): Promise<NoiseRun> {
   const baseline = parseBaseline(JSON.parse(readFileSync(NOISE_BASELINE, 'utf8')) as unknown)
-  const lane = await runNoiseShards(pool, pins, { seed: args.seed, exhaustive: args.soak })
+  const lane = await runNoiseShards(pool, pins, {
+    seed: args.seed,
+    exhaustive: args.soak,
+    observer: 'with_persisted',
+  })
   return { lane, diff: diffBaseline(lane, baseline) }
 }
 

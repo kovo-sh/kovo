@@ -78,39 +78,35 @@ export interface LabTapStatementBracket {
   close(signal: AbortSignal): Promise<ForkStatementRead>
 }
 
-/** One run's tap statements of one SQL dialect, retained only inside open brackets. */
-export class LabTapStatementLog {
-  readonly engine: TapStatementEngine
+/**
+ * The open brackets of one statement log: every statement or unread observation is kept in each open bracket, and a
+ * bracket closes only after the log's {@link TapDrainFence} settled. Nothing is retained while none is open.
+ */
+export class StatementBrackets {
   readonly #open = new Set<OpenBracket>()
   readonly #fence: TapDrainFence
 
-  constructor(engine: TapStatementEngine, fence: TapDrainFence) {
-    this.engine = engine
+  constructor(fence: TapDrainFence) {
     this.#fence = fence
   }
 
-  /** Feed one decoded tap event of the run (any protocol; only this log's dialect is kept, and only while open). */
-  observe(observed: DbWireObservation): void {
-    if (this.#open.size === 0 || observed.event.protocol !== this.engine) return
-    const of = statementOf(observed.event)
-    if (of.kind === 'none') return
+  get idle(): boolean {
+    return this.#open.size === 0
+  }
+
+  statement(statement: Omit<ForkStatement, 'record' | 'at'>): void {
+    for (const bracket of this.#open)
+      bracket.statements.push({ ...statement, record: bracket.records++, at: '' })
+  }
+
+  /** An observation the host could not read: every open bracket reads back `truncated` with its first cause. */
+  unread(cause: string): void {
     for (const bracket of this.#open) {
-      const record = bracket.records
       bracket.records += 1
-      if (of.kind === 'unreadable') bracket.cause ??= of.cause
-      else if (observed.peer.kind !== 'attested') bracket.cause ??= 'db_tap_peer_unattested'
-      else
-        bracket.statements.push({
-          record,
-          session: observed.connectionId,
-          at: '',
-          kind: of.statementKind,
-          sql: of.sql,
-        })
+      bracket.cause ??= cause
     }
   }
 
-  /** Start retaining this dialect's statements until the returned bracket closes. */
   open(): LabTapStatementBracket {
     const bracket: OpenBracket = { statements: [], records: 0, cause: null }
     this.#open.add(bracket)
@@ -124,5 +120,35 @@ export class LabTapStatementLog {
         : { kind: 'truncated', statements, cursor, cause }
     }
     return { close: signal => (read ??= settle(signal)) }
+  }
+}
+
+/** One run's tap statements of one SQL dialect, retained only inside open brackets. */
+export class LabTapStatementLog {
+  readonly engine: TapStatementEngine
+  readonly #brackets: StatementBrackets
+
+  constructor(engine: TapStatementEngine, fence: TapDrainFence) {
+    this.engine = engine
+    this.#brackets = new StatementBrackets(fence)
+  }
+
+  /** Feed one decoded tap event of the run (any protocol; only this log's dialect is kept, and only while open). */
+  observe(observed: DbWireObservation): void {
+    if (this.#brackets.idle || observed.event.protocol !== this.engine) return
+    const of = statementOf(observed.event)
+    if (of.kind === 'none') return
+    if (of.kind === 'unreadable') return this.#brackets.unread(of.cause)
+    if (observed.peer.kind !== 'attested') return this.#brackets.unread('db_tap_peer_unattested')
+    this.#brackets.statement({
+      session: observed.connectionId,
+      kind: of.statementKind,
+      sql: of.sql,
+    })
+  }
+
+  /** Start retaining this dialect's statements until the returned bracket closes. */
+  open(): LabTapStatementBracket {
+    return this.#brackets.open()
   }
 }

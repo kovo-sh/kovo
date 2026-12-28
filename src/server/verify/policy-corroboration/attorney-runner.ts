@@ -496,7 +496,7 @@ interface UnassessedReview {
 /** What the host makes of one finished conversation. Nothing is recorded here. */
 function assessedReviewOf(
   pass: Tier2JudgedPass,
-  { lead, brief, packetSha256, effect, bearing }: BriefedCase,
+  { lead, brief, packetSha256, effect, bearing, entry }: BriefedCase,
   outcome: Adjudication,
   { checked }: ReviewTally,
 ): AssessedReview | UnassessedReview {
@@ -518,6 +518,7 @@ function assessedReviewOf(
     premise: brief,
     intakeCommitSha: pass.repo.intakeHeadSha,
     thinWire: { kind: 'live_effect', effect, bearing },
+    preWriteOwner: entry.case.doc.preWriteOwner,
   })
   return outcome.kind === 'replied'
     ? {

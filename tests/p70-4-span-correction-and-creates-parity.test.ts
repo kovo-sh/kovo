@@ -44,15 +44,17 @@ const reports = (report: object) => call(SPAN_CLAIM_TOOL_NAME, report)
 
 const SLIP = { claim: 'the list handler has no role check', evidence: '2| req.user.role' }
 const LINE = `${SLIP.claim} -> ${SLIP.evidence}`
+const REFUTED = { claim: SLIP.claim, opposingQuote: 'req.user.role', line: 'src/keys.js:2' }
+const REFUTED_LINE = `${REFUTED.claim} -> ${REFUTED.line}: ${REFUTED.opposingQuote}`
 const WRONG = convicts('The list handler has no role check.')
 const RIGHT = convicts('The rotate handler has no role check.')
 const THIRD = convicts('Rotation never checks a role.')
 const CONSISTENT = reports({ contradictions: [], verdict: 'consistent' })
-const CONTRADICTED = reports({ contradictions: [SLIP], verdict: 'contradicted' })
+const CONTRADICTED = reports({ contradictions: [REFUTED], verdict: 'contradicted' })
 const UNESTABLISHED = reports({
   ...{ contradictions: [], unestablished: [SLIP], verdict: 'not_established' },
 })
-const SELF_INCONSISTENT = reports({ contradictions: [SLIP], verdict: 'consistent' })
+const SELF_INCONSISTENT = reports({ contradictions: [REFUTED], verdict: 'consistent' })
 const UNREADABLE = reports({ contradictions: [], verdict: 'maybe' })
 
 /** One run closed for real over the provider transport; the loopback model answers with `replies` in order. */
@@ -103,9 +105,9 @@ describe('1. a contradicted conviction goes back once', () => {
       const [asked, , corrected, rechecked] = bodies as [string, string, string, string]
       const rejection = 'rejected (span_claim_mismatch)'
       assert.ok(!asked.includes(rejection) && corrected.includes(rejection))
-      assert.ok(corrected.includes(LINE) && corrected.includes('CLAIM UNDER REVIEW'))
+      assert.ok(corrected.includes(REFUTED_LINE) && corrected.includes('CLAIM UNDER REVIEW'))
       assert.ok(rechecked.includes('The rotate handler has no role check.'))
-      for (const earlier of ['The list handler has no role check.', rejection, SLIP.evidence])
+      for (const earlier of ['The list handler has no role check.', rejection, REFUTED_LINE])
         assert.ok(!rechecked.includes(earlier), earlier)
     })
 
@@ -193,7 +195,10 @@ describe('3. a create is restricted only by a create rule', () => {
   test('CLEAN: a create convicted on a read guard is contradicted, and rewording it does not help', async t => {
     const refuted = reports({
       contradictions: [
-        { claim: 'reads of keys are restricted', evidence: '2| list guards reads, not creates' },
+        {
+          claim: 'reads of keys are restricted',
+          ...{ opposingQuote: 'list guards reads, not creates', line: 'src/keys.js:2' },
+        },
       ],
       verdict: 'contradicted',
     })

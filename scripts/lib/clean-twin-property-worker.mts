@@ -1,8 +1,8 @@
 /**
  * `worker_threads` body of the clean-twin fuzzer's pool (`clean-twin-worker-pool.mts`): answers every `PoolJob`
  * message with exactly one `PoolReply` — the Tier-B axiom check's report over the job's seed, one bounded-model-checker
- * family's report, or a fuzz, persisted-replay or benign-noise shard's report. It reads no disk but the family modules a `bmc` job loads, and recomputes
- * no other job's inputs; a job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra
+ * family's report, or a fuzz, persisted-replay, benign-noise or TP-invariance shard's report. It reads no disk but the
+ * modules a `bmc` or `tp_invariance` job loads, and recomputes no other job's inputs; a job that throws replies `threw` (a deterministic fault), so only a dead worker is an infra
  * fault. Messages are handled strictly in order, so a `close` never cuts off an earlier job's reply. The pool's `close`
  * message ends the thread with `process.exit(0)`: its `process` `exit` hooks run (the gate unit tracer's exit
  * handshake), but a natural exit's `beforeExit` work does not. A worker inherits its parent's `--import` preloads, so a
@@ -41,12 +41,18 @@ async function runJob(job: PoolJob): Promise<PoolReplies[PoolJob['kind']]> {
     case 'noise': {
       const seeds = job.pins.map(p => noiseSeedOf(p.caseId, p.pin))
       const observeAll = (s: FuzzSubject) => [...observeCapsule(s), observePersisted(s)]
-      return runNoiseLane(seeds, NOISE_PRESERVE_MUTATORS, observeAll, job)
+      const observer = job.observer === 'in_memory' ? observeCapsule : observeAll
+      return runNoiseLane(seeds, NOISE_PRESERVE_MUTATORS, observer, job)
     }
     case 'bmc': {
       const specs = (await loadBmcFamilies()).filter(f => f.id === job.family)
       if (specs.length !== 1) throw new Error(`unregistered bmc family ${job.family}`)
       return runBmcSuite(specs, { tier: job.tier })
+    }
+    case 'tp_invariance': {
+      // Loaded on demand: the clean-twin fuzzer's workers never replay a wire fixture.
+      const { kernelEvaluate, runFuzz } = await import('./tp-invariance-engine.mts')
+      return runFuzz(job.fixtures, kernelEvaluate, job.opts)
     }
     default:
       return assertNever(job)

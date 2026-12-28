@@ -19,7 +19,11 @@ export const sameFolder = (a, b) => realPath(a) === realPath(b)
  */
 export const isSideFolder = (p, folder) => realPath(folder).startsWith(`${p.root}/`) && !sameFolder(folder, p.dataRoot)
 
-/** Every live process of Kovo's engine that names a data folder. @param {RuntimeCtx} ctx @returns {Promise<EngineProcess[]>} */
+/**
+ * Every live process of Kovo's engine that names a data folder. One that this user may not read (`/proc` can hide other users)
+ * is not Kovo's: its engine runs as this user.
+ * @param {RuntimeCtx} ctx @returns {Promise<EngineProcess[]>}
+ */
 async function engineProcesses(ctx) {
   const p = linuxPaths(ctx.homedir)
   const pids = (await listDir(ctx, '/proc')).filter(name => /^\d+$/.test(name))

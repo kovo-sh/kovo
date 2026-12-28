@@ -234,7 +234,7 @@ test('a folder left by an earlier trial is kept under a name the user is told, n
   assert.match(what(data), /could not start with/)
 })
 
-test('a trial folder that something was made in stays', async t => {
+test('a trial folder that something was made in is kept under a name the user is told', async t => {
   const made = join('volumes', 'mine', 'file')
   const pc = installed(t, {
     onAnswer: ({ folder }) => {
@@ -243,7 +243,10 @@ test('a trial folder that something was made in stays', async t => {
   })
   put(join(pc.p.dataRoot, 'damaged'))
   assert.equal((await pc.ensureRunning()).kind, 'blocked')
-  assert.equal(readFileSync(join(pc.p.trialData, made), 'utf8'), 'mine')
+  const trial = pc.kept().find(name => name.endsWith('-trial'))
+  assert.equal(readFileSync(join(pc.p.root, trial, made), 'utf8'), 'mine')
+  const named = (await keptData(pc.ctx)).map(({ path }) => path)
+  assert.ok(named.includes(join(pc.p.root, trial)), named.join())
 })
 
 test('data that another engine has open is not damaged', async t => {

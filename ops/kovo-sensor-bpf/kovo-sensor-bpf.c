@@ -18,7 +18,8 @@
  *                     {"v":1,"type":"execve"|"execveat","cgroupId":"..","filename":"<b64>","argv":["<b64>"],"ret":-2,"truncated":false}
  *                     {"v":1,"type":"file_open","cgroupId":"..","dev":"<u64>","ino":"<u64>","flags":N}
  *                     {"v":1,"type":"connect4","cgroupId":"..","proto":"tcp","daddr":"169.254.169.254","dport":80}
- *                     {"v":1,"type":"sqlite_prepare","cgroupId":"..","sql":"<b64>","truncated":false}
+ *                     {"v":1,"type":"sqlite_prepare","cgroupId":"..","sql":"<b64>","truncated":false}  (`truncated`: the
+ *                                                                        statement may run on past `sql`)
  *                     {"v":1,"type":"lost","cgroupId":"..","count":N}  (only to that cgroup's watchers)
  *
  * `file_open.dev` is the userspace `st_dev` encoding (glibc `makedev`) of the kernel `s_dev`, so it compares with a
@@ -32,6 +33,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -255,14 +257,33 @@ static int exec_line(char *line, size_t cap, const struct ksb_event *ev, const c
 	return n;
 }
 
+/* The captured statement: `size` ends right after its NUL, or is the whole struct when `truncated`. */
+static int on_sql_event(const struct ksb_sql_event *ev, size_t size)
+{
+	static char enc[(KSB_SQL_BYTES + 2) / 3 * 4 + 1];
+	static char line[sizeof(enc) + 128];
+	size_t cap = size - offsetof(struct ksb_sql_event, sql);
+	size_t len = strnlen(ev->sql, cap);
+	/* No NUL inside the record: its framing is incomplete, so the text is never reported as whole. */
+	int truncated = ev->truncated || len == cap;
+	b64(enc, (const unsigned char *)ev->sql, len);
+	int n = snprintf(line, sizeof(line),
+			 "{\"v\":1,\"type\":\"sqlite_prepare\",\"cgroupId\":\"%llu\",\"sql\":\"%s\",\"truncated\":%s}\n",
+			 (unsigned long long)ev->cgroup_id, enc, truncated ? "true" : "false");
+	deliver(ev->cgroup_id, line, (size_t)n);
+	return 0;
+}
+
 static int on_event(void *ctx, void *data, size_t size)
 {
 	(void)ctx;
+	const struct ksb_sql_event *sql = data;
+	if (size > offsetof(struct ksb_sql_event, sql) && size <= sizeof(*sql) && sql->type == KSB_SQLITE_PREPARE)
+		return on_sql_event(sql, size);
 	if (size < sizeof(struct ksb_event))
 		return 0;
 	const struct ksb_event *ev = data;
 	static char line[16384];
-	char enc[KSB_PATH_BYTES * 2];
 	int n = 0;
 	switch (ev->type) {
 	case KSB_EXECVE:
@@ -285,12 +306,6 @@ static int on_event(void *ctx, void *data, size_t size)
 			     (unsigned long long)ev->cgroup_id, ev->flags == KSB_PROTO_UDP ? "udp" : "tcp", ip, ev->dport);
 		break;
 	}
-	case KSB_SQLITE_PREPARE:
-		b64_str(enc, ev->path, sizeof(ev->path));
-		n = snprintf(line, sizeof(line),
-			     "{\"v\":1,\"type\":\"sqlite_prepare\",\"cgroupId\":\"%llu\",\"sql\":\"%s\",\"truncated\":%s}\n",
-			     (unsigned long long)ev->cgroup_id, enc, ev->truncated ? "true" : "false");
-		break;
 	default:
 		return 0;
 	}

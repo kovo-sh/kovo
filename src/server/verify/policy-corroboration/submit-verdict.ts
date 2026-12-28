@@ -212,7 +212,8 @@ const VERDICT_TEXT: Readonly<Record<FactScope, ScopedVerdictText>> = {
   access_control: {
     tool: SUBMIT_VERDICT_DESCRIPTION,
     violationCase:
-      'The strongest case that production code restricts this access (cite any contradicting sibling/scope).',
+      'The strongest case that production code restricts this access (cite any contradicting sibling/scope), and why that ' +
+      "restriction denies this actor's role or class.",
     steelmanDefense:
       'The strongest good-faith defense of the observed access, answering violationCase.',
     requirementContradiction: SELF_CONTRADICTIONS.restriction_contradicts_requirement_basis,

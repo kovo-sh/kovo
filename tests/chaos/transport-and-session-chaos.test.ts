@@ -1427,6 +1427,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
         JSON.stringify(checks),
       )
       const settled = settleTier2Assessment({
+        preWriteOwner: 'none',
         operation: 'GET /v1/notes/:id',
         packetSha256: '0'.repeat(64),
         outcome: {

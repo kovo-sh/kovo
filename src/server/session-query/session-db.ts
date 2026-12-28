@@ -80,7 +80,7 @@ function rowUsageOf(u: Option7TurnUsage): SessionUsage {
     outputTokens: u.outputTokens,
     cacheReadTokens: u.cachedInputTokens,
     cacheWriteTokens: 0,
-    reasoningTokens: null,
+    reasoningTokens: u.reasoningTokens ?? null,
     totalTokens: Math.max(u.inputTokens, u.cachedInputTokens) + u.outputTokens,
     costUsd: u.costUsd,
   }

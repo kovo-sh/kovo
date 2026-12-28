@@ -99,6 +99,7 @@ function rowOf(runId: string, lead: VerificationLead): VerificationLeadInput {
 
 function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
+    preWriteOwner: 'none',
     operation,
     packetSha256: 'a'.repeat(64),
     premise: {

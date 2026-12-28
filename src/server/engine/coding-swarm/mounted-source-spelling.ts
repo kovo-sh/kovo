@@ -14,7 +14,7 @@ import type {
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
-import { isMountRedirect } from '../../core/url/mount-prefix.ts'
+import { isMountRedirect, joinMountPath } from '../../core/url/mount-prefix.ts'
 
 /** The mounted operation a source spelling stands for; `record` is `null` while nothing named or sent that method there. */
 export interface MountedSpelling {
@@ -107,7 +107,8 @@ export function mountedSpellingsOf(
     withCollection(template).every(path =>
       answersOn(origin, path).every(
         a =>
-          a.status === 404 || (isRedirect(a.status) && a.locationTemplate === `${prefix}${path}`),
+          a.status === 404 ||
+          (isRedirect(a.status) && a.locationTemplate === joinMountPath(prefix, path)),
       ),
     )
   const prefixes = new Map<CanonicalOrigin, Set<string>>()
@@ -132,9 +133,11 @@ export function mountedSpellingsOf(
     const { origin, operation } = o.identity
     const [only, ...others] = [...(prefixes.get(origin) ?? [])].flatMap(prefix => {
       const variant = operation.dispatch === '' ? '' : `?${operation.dispatch}`
-      const path = `${prefix}${operation.template}${variant}`
+      const path = `${joinMountPath(prefix, operation.template)}${variant}`
       const at = surfaceOperationOf(operation.method, path, 'source')
-      return at !== null && isHit(answersOn(origin, at.template)) ? [{ at, prefix }] : []
+      // A template that already spells the whole mount is no other operation.
+      if (at === null || at.template === operation.template) return []
+      return isHit(answersOn(origin, at.template)) ? [{ at, prefix }] : []
     })
     if (only === undefined || others.length > 0) return null
     if (!isOnlyUnder(origin, only.prefix, operation.template)) return null

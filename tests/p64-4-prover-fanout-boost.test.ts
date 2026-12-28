@@ -183,7 +183,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       outstandingProofFamilies: ['authz'],
     }
     const [item] = frontierItemsOf({
-      ...{ open: [row], unsentMutating: [], unsentAllowed: [], dirs: null },
+      ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [], dirs: null },
     })
     assert.equal(
       renderFrontierItem(item!, 'open'),

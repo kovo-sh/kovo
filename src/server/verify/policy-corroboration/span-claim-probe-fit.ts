@@ -98,7 +98,7 @@ const noticeOf = (scope: CutScope, chars: number): readonly string[] => [
   'fits this request. A body it shortened is marked cut and has hostOmittedCharacters: the reviewer could read those',
   'characters, you cannot. For such a body this replaces the rule that what a cut body leaves out is merely unknown:',
   'report contradicted when a claim states a field, a value or an absence that only the omitted characters could confirm,',
-  'and give "not shown: hostOmittedCharacters" as the evidence. A claim the shown bytes confirm is not affected.',
+  'and give "not shown: hostOmittedCharacters" as the opposingQuote. A claim the shown bytes confirm is not affected.',
 ]
 
 /** `probe` in a request whose other text already takes `otherBytes`. */

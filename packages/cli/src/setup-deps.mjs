@@ -16,6 +16,7 @@ import {
 } from './openrouter-signin.mjs'
 import { startImagePrefetch } from './image-prefetch.mjs'
 import { testModelProfile } from './model-credit.mjs'
+import { listSavedModels } from './setup-kept-key.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
 import { allowWslUp, appDriveNote, runtimeCommandContext, wslNews } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
@@ -113,6 +114,7 @@ export const setupDeps = {
   prepareOpenRouter,
   saveOpenRouter,
   testModel: testModelProfile,
+  listSavedModels,
   stageModel,
   readStagedModel,
   listCandidates,

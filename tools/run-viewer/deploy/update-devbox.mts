@@ -9,7 +9,8 @@
  *   previous  what it ran before that
  *   fallback  what to go back to; there only while the viewer is not known to be up after a switch
  *   rejected  a release that did not come up; not tried again until something in it changes
- * and `failure-notice.json`, there from the message about a failure until the one about the recovery.
+ * and `failure-notice.json`, there from the message about a failure until the one about the recovery, or from the first
+ * failed fetch until one works again.
  *
  * Exit codes: 0 up to date, updated, or another update is under way; 1 failed, as status.json says; 2 wrong usage.
  */
@@ -33,6 +34,8 @@ import { buildRelease, run, VIEWER } from './build-release.ts'
 import { checkRelease, type Viewer, whyNotLive } from './check-viewer.ts'
 
 const DEFAULT_NOTIFY_URL = 'http://localhost:8787/api/rooms/session-visualizer-v2/chat'
+/** An hour: GitHub is often away for a few minutes, and nobody can do anything about it. */
+const DEFAULT_FETCH_FAIL_DEBOUNCE_SEC = '3600'
 const USAGE = `Usage: node tools/run-viewer/deploy/update-devbox.mts --app <dir> --roots <dir>
          --auth <tailscale|token|none> --live <unix:path|http://host:port> --live-host <host>
   --app        folder for the releases
@@ -42,7 +45,9 @@ const USAGE = `Usage: node tools/run-viewer/deploy/update-devbox.mts --app <dir>
   --live-host  a host name it answers to
   [--live-wait-seconds <n>]  how long a restarted viewer may take to answer (default: 120)
   [--notify-url <url>]       where to post that updates fail, and that they work again; '' for nowhere
-                             (default: ${DEFAULT_NOTIFY_URL})`
+                             (default: ${DEFAULT_NOTIFY_URL})
+  [--fetch-fail-debounce-sec <n>]  how long fetches must have kept failing before that is posted
+                             (default: ${DEFAULT_FETCH_FAIL_DEBOUNCE_SEC})`
 const SERVICE = 'kovo-run-viewer-devbox.service'
 const REPO = resolve(import.meta.dirname, '../../..')
 /** A ref of its own, so that a fetch never gets in the way of work in the checkout. */
@@ -98,6 +103,7 @@ function readArgs() {
     ...{ app: string, roots: string, auth: string, live: string, 'live-host': string },
     'live-wait-seconds': { type: 'string', default: '120' },
     'notify-url': { type: 'string', default: DEFAULT_NOTIFY_URL },
+    'fetch-fail-debounce-sec': { type: 'string', default: DEFAULT_FETCH_FAIL_DEBOUNCE_SEC },
   } as const
   try {
     return parseArgs({ options }).values
@@ -118,6 +124,9 @@ if (!(liveWaitMs > 0)) usageError('--live-wait-seconds must be a number above ze
 const notifyUrl = args['notify-url'] === '' ? null : args['notify-url']
 if (notifyUrl !== null && !/^https?:$/.test(URL.parse(notifyUrl)?.protocol ?? ''))
   usageError("--notify-url must be an http or https URL, or '' for none.")
+if (!/^\d+(\.\d+)?$/.test(args['fetch-fail-debounce-sec']))
+  usageError('--fetch-fail-debounce-sec must be a number, zero or more.')
+const fetchFailDebounceMs = Number(args['fetch-fail-debounce-sec']) * 1000
 const app = resolve(args.app)
 const runs = resolve(args.roots)
 const live: Viewer = { address: args.live, host: args['live-host'] }
@@ -246,6 +255,9 @@ const noticeSent = z.object({
   main: z.string().nullable(),
   isViewerDown: z.boolean(),
 })
+/** Fetches fail, and nobody has been told yet. */
+const fetchFailurePending = z.object({ firstFetchFailureAt: z.iso.datetime() })
+const noticeState = z.union([noticeSent, fetchFailurePending])
 const NOTICE_FILE = join(app, 'failure-notice.json')
 const NOTIFY_TIMEOUT_MS = 15_000
 /** Enough for the first lines, which name the cause; status.json has the rest. */
@@ -269,6 +281,10 @@ function failureText(failure: Extract<Status, { state: 'failed' }>): string {
   return `Run viewer update${target} failed (${stage}). ${now}\n${summary}`
 }
 
+function writeNotice(notice: z.output<typeof noticeState>): void {
+  writeFileAtomic(NOTICE_FILE, `${JSON.stringify(notice, null, 2)}\n`, 0o600)
+}
+
 async function post(url: string, text: string): Promise<void> {
   const response = await fetch(url, {
     ...{ method: 'POST', headers: { 'Content-Type': 'application/json' } },
@@ -282,13 +298,18 @@ async function post(url: string, text: string): Promise<void> {
 
 /**
  * One message for each version that fails, one more when the viewer goes down with it, and one when updates work again.
+ * Failed fetches are only told of once they have gone on for a while, unless the viewer is down as well.
  * A message that does not get through is only reported: the next update tries again.
  */
 async function notify(url: string, status: Status): Promise<void> {
   try {
-    const sent = existsSync(NOTICE_FILE)
-      ? noticeSent.parse(JSON.parse(readFileSync(NOTICE_FILE, 'utf8')))
+    const state = existsSync(NOTICE_FILE)
+      ? noticeState.parse(JSON.parse(readFileSync(NOTICE_FILE, 'utf8')))
       : null
+    const pending = state !== null && 'firstFetchFailureAt' in state ? state : null
+    const sent = state !== null && 'notifiedAt' in state ? state : null
+    // With a version of main, the fetch worked, whatever came after it.
+    if (pending !== null && status.main !== null) rmSync(NOTICE_FILE)
     if (status.state !== 'failed') {
       if (sent === null) return
       await post(url, `Run viewer update recovered: now running ${status.running}.`)
@@ -299,11 +320,14 @@ async function notify(url: string, status: Status): Promise<void> {
     // A failed fetch names no version, so it is no new one either.
     const version = status.main ?? sent?.main ?? null
     if (sent?.main === version && (sent.isViewerDown || !isViewerDown)) return
-    await post(url, failureText(status))
-    const notice: z.output<typeof noticeSent> = {
-      ...{ notifiedAt: new Date().toISOString(), main: version, isViewerDown },
+    if (status.stage === 'fetch' && !isViewerDown) {
+      const now = new Date()
+      const firstFetchFailureAt = pending?.firstFetchFailureAt ?? now.toISOString()
+      if (pending === null) writeNotice({ firstFetchFailureAt })
+      if (now.getTime() - Date.parse(firstFetchFailureAt) < fetchFailDebounceMs) return
     }
-    writeFileAtomic(NOTICE_FILE, `${JSON.stringify(notice, null, 2)}\n`, 0o600)
+    await post(url, failureText(status))
+    writeNotice({ notifiedAt: new Date().toISOString(), main: version, isViewerDown })
   } catch (error) {
     // fetch itself only says "fetch failed".
     const cause = error instanceof Error && error.cause ? `: ${messageOf(error.cause)}` : ''

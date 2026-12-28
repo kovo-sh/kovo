@@ -229,6 +229,12 @@ const KERNEL = {
 > &
   Record<string, NonRefutedRejectClass>
 
+/** The codes of a round that showed no role gate to bypass: their hint adds the non-AuthZ pivot (`prove-host-gap.ts`). */
+export const RBAC_PIVOT_CODES = [
+  'missing_role_restriction_premise',
+  'missing_privileged_control',
+] as const satisfies readonly (keyof typeof KERNEL)[]
+
 /**
  * Same-tenant role reject codes: the retired `intra_tenant_rbac` lattice's (only recorded rounds still carry them), the C59-M2
  * `resource_scoped_rbac` oracle (`kernel/oracles/resource-scoped-rbac.ts`) and the AuthZ kernel's wire RBAC core

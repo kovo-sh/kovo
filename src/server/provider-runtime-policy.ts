@@ -156,6 +156,7 @@ export interface ProviderOptionsForInput {
   secrets?: SecretSource
   onUsage?: UsageCallback
   onTelemetry?: TelemetryCallback
+  onReasoningAdaptation?: ProviderOptions['onReasoningAdaptation']
   onStreamActivity?: () => void
   onPermitGranted?: () => void
   onProfileSuccess?: (profileId: string) => void
@@ -597,6 +598,7 @@ export function providerOptionsFor(
     ...(overrides.beforeCall ? { beforeCall: overrides.beforeCall } : {}),
     ...(overrides.onUsage ? { onUsage: overrides.onUsage } : {}),
     ...(overrides.onTelemetry ? { onTelemetry: overrides.onTelemetry } : {}),
+    ...(overrides.onReasoningAdaptation ? { onReasoningAdaptation: overrides.onReasoningAdaptation } : {}),
     ...(overrides.onStreamActivity ? { onStreamActivity: overrides.onStreamActivity } : {}),
     ...(overrides.onPermitGranted ? { onPermitGranted: overrides.onPermitGranted } : {}),
     ...(overrides.onProfileSuccess ? { onProfileSuccess: overrides.onProfileSuccess } : {}),

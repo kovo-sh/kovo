@@ -32,7 +32,8 @@ describe('a bracket that cannot arm sends no peer write ahead of the owner readb
       'a flag write, its peer replay sent',
       FLAG_WRITE,
       ['anonymous', 'carol', 'alice'],
-      'missing_mutation_canary',
+      // The owner-only app refused the probe: the round stands on that refusal, not on the mint the probe lacked.
+      'probe_not_ok_or_empty_data',
     ],
     [
       'a canary write, its peer deferred',

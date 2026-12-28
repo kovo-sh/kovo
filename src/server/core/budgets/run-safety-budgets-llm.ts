@@ -159,6 +159,10 @@ export const LLM_REQUEST_DEFAULT_MAX_BYTES = 4 * 1024 * 1024
  */
 export const SPAN_CLAIM_REQUEST_MAX_BYTES = LLM_REQUEST_DEFAULT_MAX_BYTES / 2
 
+/** Longest wait for OpenRouter's record of a finished generation; past it the turn keeps no upstream name. */
+// kovo-cap: physical:OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS
+export const OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS = 3_000
+
 /**
  * Physical read ceiling for ONE committed blob a Tier 2 Judged citation resolves (`git show <intakeHeadSha>:<path>`,
  * `policy-corroboration/span-attestor.ts`): a larger blob fails the citation closed as `blob_over_ceiling`.

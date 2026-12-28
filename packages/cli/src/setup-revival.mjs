@@ -5,7 +5,7 @@ import { dropOutdatedReady, peekJob, readJob } from './background-job.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { isKeptByUninstall } from './lab-folders.mjs'
+import { isRestorable, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
@@ -13,7 +13,7 @@ import {
 } from './setup-job-poll.mjs'
 import { kovoFixes } from './setup-job-report.mjs'
 import { localConnection } from './setup-recovery.mjs'
-import { isPassed, labProjectId } from './setup-state.mjs'
+import { isPassed, labBootedAt, labProjectId, lastLabBoot } from './setup-state.mjs'
 import { stackFingerprint, startedStackUnchanged } from './stack-fingerprint.mjs'
 import { assertNever } from './util.mjs'
 
@@ -177,16 +177,47 @@ export const setupLabBoot = (state, repo) =>
     composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false,
   })
 
+/** @typedef {Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>} AskFirst its files changed since it last booted */
+
 /**
- * What setup's lab step starts: the restore of a lab a plain uninstall kept, so that its data stays as it was (a boot runs
- * the seeds again), else a boot. One whose containers are gone, with the sandbox for example, is booted; when Docker does not
- * say whether they are, nothing starts. A job that runs or ended unread is what the caller polls, so Docker is not asked.
+ * The one rule for the lab of `repo` while it is not known to run, however the user comes back to it (another app before, a new
+ * install, `kovo down`): Kovo restores a lab whose record says that a boot completed, because a boot runs the seeds again on the
+ * data that was kept, and boots any other. A lab whose files changed since its last boot is somebody's work: only `kovo lab boot`
+ * says that it is ready. A job at work goes on.
+ * @param {string} home @param {SetupState} state @param {string} repo @param {number} now
+ * @returns {{ kind: 'restore' } | { kind: 'boot' } | AskFirst}
+ */
+function labWay(home, state, repo, now) {
+  if (liveLabBoot(home, repo, now)) return { kind: 'boot' }
+  if (labJobRunning(home, repo, now)) return { kind: 'restore' }
+  const project = labProjectName(repo)
+  const bootedAt = labBootedAt(state, repo) ?? keptLabBootedAt(home, project)
+  const consent = labBootConsent(bootedAt === null ? state : lastLabBoot({ ...state, labBootedAt: bootedAt }), repo)
+  if (consent.kind === 'ask') return consent
+  return { kind: isRestorable(home, project) ? 'restore' : 'boot' }
+}
+
+/**
+ * {@link labWay} for the commands setup and status print: while a lab is kept or was just restored, they lead to setup.
+ * @param {string} home @param {SetupState} state @param {number} now @returns {import('./setup-state.mjs').LabReturn}
+ */
+export function labReturn(home, state, now) {
+  const repo = appRepo(state)
+  return repo !== null && labWay(home, state, repo, now).kind === 'restore' ? 'restore' : 'boot'
+}
+
+/**
+ * What setup's lab step starts, by {@link labWay}. A lab whose containers are gone, with the sandbox for example, is booted; when
+ * Docker does not say whether they are, nothing starts. A job that runs or ended unread is what the caller polls, so Docker is
+ * not asked.
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {string} repo @param {JobDeps} deps
- * @returns {Promise<Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }> | JobError>}
+ * @returns {Promise<Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }> | AskFirst | JobError>}
  */
 export async function setupLabTask(ctx, home, state, repo, deps) {
+  const way = labWay(home, state, repo, ctx.now())
+  if (way.kind === 'ask') return way
+  if (way.kind === 'boot') return setupLabBoot(state, repo)
   const project = labProjectName(repo)
-  if (!isKeptByUninstall(home, project)) return setupLabBoot(state, repo)
   const job = peekJob(home, labJobName(repo), ctx.now())
   if (job !== null && job.kind !== 'crashed') return { kind: 'lab_restore', repo }
   const there = await deps.labEngine(ctx, home).docker(['ps', '-aq', '--filter', `label=${PROJECT_LABEL}=${project}`])
@@ -199,7 +230,7 @@ export async function setupLabTask(ctx, home, state, repo, deps) {
 
 /**
  * What brings the lab setup booted back: nothing when it still answers, the restore of the recorded lab, or, when Kovo has
- * no record of it (`kovo lab down`, a lost write), a new boot, unless its files changed since the last one. The one decision
+ * no record of it (`kovo lab down`, a lost write), what {@link labWay} says: a new boot, unless its files changed. The one decision
  * the start job and `kovo setup` share. A "ready" the lab's job left unread before the lab went down is dropped.
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
  * @returns {Promise<{ kind: 'live' } | { kind: 'job', task: Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }> }
@@ -216,8 +247,8 @@ export async function labRecovery(ctx, home, state, deps, deadline) {
     case 'down':
       return { kind: 'job', task: { kind: 'lab_restore', repo } }
     case 'unrecorded': {
-      const consent = liveLabBoot(home, repo, ctx.now()) ? null : labBootConsent(state, repo)
-      return consent?.kind === 'ask' ? consent : { kind: 'job', task: setupLabBoot(state, repo) }
+      const way = labWay(home, state, repo, ctx.now())
+      return way.kind === 'ask' ? way : { kind: 'job', task: setupLabBoot(state, repo) }
     }
     default:
       throw new Error(`unexpected lab liveness ${JSON.stringify(live)}`)

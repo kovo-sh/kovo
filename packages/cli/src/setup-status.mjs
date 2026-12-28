@@ -11,13 +11,14 @@ import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import {
-  JOB_WAIT_MS, labLiveness, markFailureShown, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
+  JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
 } from './setup-jobs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 
 const STATUS = 'kovo status --json'
+const KEPT_LAB = 'Kovo kept the lab of this app with its data. Run setup to go on with it; it is not booted again.'
 
 /** @param {object} overrides setup port overrides for hermetic tests */
 export async function cmdSetupStatus(ctx, flags, overrides = {}) {
@@ -32,7 +33,8 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     const loaded = run ? onDisk : (await recheckModelCredit(ctx, home, onDisk, deps.testModel)).state
     const state = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
     // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
-    const data = { ...statusData(state), server: serverStatus(ctx, home) }
+    const lab = labReturn(home, state, ctx.now())
+    const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
     if (run) {
       // Records of the parked steps describe the previous run, not this one.
       const steps = data.steps.map(rec =>
@@ -129,7 +131,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     }
     const message = data.complete
       ? 'Kovo setup is complete.'
-      : (data.next.reason ?? `Next setup step: ${data.next.step}.`)
+      : (data.next.reason ?? (data.next.step === 'lab_boot' && lab === 'restore' ? KEPT_LAB : `Next setup step: ${data.next.step}.`))
     if (state.restartPending) {
       // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.
       const restart = restartStatusWithSignIn(state, RESTART_QUESTION, restartChoices)

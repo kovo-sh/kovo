@@ -1,9 +1,9 @@
 /**
  * Council 2 M2: the 1-request SQL Token-Containment Law (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex,
  * zero-wordlist). One probe request carries a host-minted breakout canary `V` (random text around ONE host-placed SQL
- * quote at `quoteOffset`); the server's own statement log (Postgres `csvlog`, MySQL `general_log`) records the text it
- * executed. The probe confirms only when ONE statement the probe alone could have caused shows, by SQL lexical grammar
- * (`core/text/sql-tokens.ts`) and nothing else:
+ * quote at `quoteOffset`); the server's own statement log (Postgres `csvlog`, MySQL `general_log`, the host's uprobe on
+ * SQLite's prepare entry) records the text it executed. The probe confirms only when ONE statement the probe alone could
+ * have caused shows, by SQL lexical grammar (`core/text/sql-tokens.ts`) and nothing else:
  *  1. `V` verbatim and contiguous inside the statement, inside the whole contiguous slot value `S` the probe sent;
  *  2. a string literal that opens strictly before `S` (the application's quote: never a byte the client sent) and
  *     closes exactly at `V`'s host-minted quote;
@@ -19,7 +19,8 @@
  * An escaped literal (`''` / `\'`), a bound parameter, a client-side-interpolated ORM query and a split-word search
  * never carry `V` raw (`baseline_is_bound_param`); a literal or comment wholly holding `V`, a quote the client opened
  * (a SQL console, a filter DSL) and a statement-log site other than the server's top-level client-statement logger (a
- * stored function's `RAISE`, an internal / nested query, an absent `csvlog` location) never confirm.
+ * stored function's `RAISE`, an internal / nested query, an absent `csvlog` location) never confirm. Nor does a SQLite
+ * `"..."`: it may be an identifier or a string literal (`ambiguous_double_quoted`), so its close proves no breakout.
  * An unquoted canary (`host_minted_unquoted`: a subquery `(select(N)-N)` over two random numbers and ONE host-placed
  * binary SQL operator) proves the same breakout for a slot the application interpolates with no quote at all:
  *  U1. `S` is a plain scalar base followed by `V` and nothing else, and stands whole and contiguous in the statement;
@@ -40,7 +41,14 @@
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
 import {
+  endReadings,
+  gapEnds,
+  isSqlQuote,
   lexSqlTokens,
+  sameToken,
+  tokenEndAt,
+  withoutComments,
+  type LexedText,
   type SqlDialect,
   type SqlLiteralDelimiter,
   type SqlToken,
@@ -82,13 +90,14 @@ export type HostBreakoutCanary = Exclude<SqlBreakoutCanary, { readonly kind: 'mo
 /**
  * Where the statement log's own site attests the entry: `client_statement` (the server's top-level statement logger:
  * the Postgres `csvlog` `location` of the simple-query / execute-message logger, a MySQL `general_log` `Query` /
- * `Execute` row), `other_site` (a user-logged message such as a stored function's `RAISE`, an internal or nested
- * query) or `absent` (no location column was logged).
+ * `Execute` row, a statement handed to SQLite's own `sqlite3_prepare_v2` / `_v3`), `other_site` (a user-logged message
+ * such as a stored function's `RAISE`, an internal or nested query) or `absent` (no location column was logged).
  */
 export type SqlLogLocation = 'client_statement' | 'other_site' | 'absent'
 export type SqlStatementSource =
   | { readonly engine: 'postgres'; readonly log: 'csvlog'; readonly location: SqlLogLocation }
   | { readonly engine: 'mysql'; readonly log: 'general_log'; readonly location: SqlLogLocation }
+  | { readonly engine: 'sqlite'; readonly log: 'prepare_uprobe'; readonly location: SqlLogLocation }
 export interface SqlStatementEntry {
   readonly orderEpochId: OrderEpochId
   readonly hostOrder: number
@@ -157,8 +166,6 @@ const stampedOn = (epoch: OrderEpochId, s: OrderSpan | null): s is OrderSpan =>
   isOrder(s.startOrder) &&
   isOrder(s.endOrder) &&
   s.startOrder < s.endOrder
-/** The SQL quote characters a host canary may place (`'` string literals; `"` MySQL string literals). */
-const isSqlQuote = (ch: string): boolean => ch === "'" || ch === '"'
 /** Whether a literal of `delimiter` closes at a lone `quote` character (a dollar-quoted body never closes at one). */
 function closesAt(delimiter: SqlLiteralDelimiter, quote: string): boolean {
   switch (delimiter) {
@@ -184,6 +191,7 @@ function isBreakoutSyntax(kind: SqlToken['kind']): boolean {
     case 'numeric_literal':
     case 'bound_param':
     case 'quoted_identifier':
+    case 'ambiguous_double_quoted':
     case 'executable_comment_open':
       return false
     default:
@@ -392,26 +400,6 @@ function canaryPlaced(c: HostBreakoutCanary): boolean {
   }
 }
 
-/** A lexed text: its tokens with comments dropped, each compared by {@link sameToken}. */
-interface LexedText {
-  readonly text: string
-  readonly tokens: readonly SqlToken[]
-}
-const withoutComments = (tokens: readonly SqlToken[]): readonly SqlToken[] =>
-  tokens.filter(t => t.kind !== 'comment')
-const tokenText = (text: string, t: SqlToken): string =>
-  t.kind === 'word' ? t.text : text.slice(t.start, t.end)
-/** Whether token `i` of `a` and token `k` of `b` are the same SQL token (words case-insensitively). */
-function sameToken(a: LexedText, i: number, b: LexedText, k: number): boolean {
-  const [x, y] = [a.tokens[i], b.tokens[k]]
-  return (
-    x !== undefined &&
-    y !== undefined &&
-    x.kind === y.kind &&
-    tokenText(a.text, x) === tokenText(b.text, y)
-  )
-}
-
 /** The bare word (lower case) or operator character at `k`, else `null`. */
 const wordAt = (tokens: readonly SqlToken[], k: number): string | null => {
   const t = tokens[k]
@@ -435,23 +423,6 @@ function isScalarOperator(op: string | null): boolean {
       return true
     default:
       return false
-  }
-}
-function isScalarToken(kind: SqlToken['kind'] | undefined): boolean {
-  switch (kind) {
-    case 'numeric_literal':
-    case 'string_literal':
-    case 'bound_param':
-    case 'word':
-    case 'quoted_identifier':
-      return true
-    case 'operator':
-    case 'comment':
-    case 'executable_comment_open':
-    case undefined:
-      return false
-    default:
-      return unknownToken(kind)
   }
 }
 const isSortBy = (tokens: readonly SqlToken[], k: number): boolean =>
@@ -505,11 +476,11 @@ function opensScalarValue(before: readonly SqlToken[], dialect: SqlDialect): boo
       const head = wordAt(before, open - 1)
       return head === 'in' || head === 'values' || isScalarOperator(operatorAt(before, open - 1))
     }
-    const mysqlLimitPair =
-      dialect === 'mysql' &&
+    const limitPair =
+      (dialect === 'mysql' || dialect === 'sqlite') &&
       before[last - 1]?.kind === 'numeric_literal' &&
       wordAt(before, last - 2) === 'limit'
-    return mysqlLimitPair || inSortList(before, last)
+    return limitPair || inSortList(before, last)
   }
   switch (wordAt(before, last)) {
     case 'limit':
@@ -525,77 +496,28 @@ function opensScalarValue(before: readonly SqlToken[], dialect: SqlDialect): boo
   }
 }
 
-/** Where a text may stop reading as plain SQL: a quote, a block comment or a dollar tag. */
-function isOpenerAt(text: string, k: number): boolean {
-  const ch = text.charAt(k)
-  if (isSqlQuote(ch) || ch === '`') return true
-  return ch === '$' || (ch === '/' && text.charAt(k + 1) === '*')
-}
-/**
- * The readings of client text `t` that reach its own start or end: whole; up to its last opener when the whole is
- * unreadable (an apostrophe in a cookie); and after that opener.
- */
-function endReadings(t: string, dialect: SqlDialect): readonly LexedText[] {
-  const lex = (text: string): readonly LexedText[] => {
-    const r = lexSqlTokens(text, dialect)
-    return r.kind === 'lexed' ? [{ text, tokens: withoutComments(r.tokens) }] : []
+function isScalarToken(kind: SqlToken['kind'] | undefined): boolean {
+  switch (kind) {
+    case 'numeric_literal':
+    case 'string_literal':
+    case 'bound_param':
+    case 'word':
+    case 'quoted_identifier':
+    case 'ambiguous_double_quoted':
+      return true
+    case 'operator':
+    case 'comment':
+    case 'executable_comment_open':
+    case undefined:
+      return false
+    default:
+      return unknownToken(kind)
   }
-  let cut = t.length - 1
-  while (cut >= 0 && !isOpenerAt(t, cut)) cut -= 1
-  const whole = lex(t)
-  if (cut < 0) return whole
-  const head = whole.length > 0 ? whole : lex(t.slice(0, cut))
-  return [...head, ...lex(t.slice(cut + (t.charAt(cut) === '/' ? 2 : 1)))]
-}
-/** For each index of `t`, where SQL reads on past the whitespace and comments opening there (one right-to-left pass). */
-function gapEnds(t: string): Int32Array {
-  const ends = new Int32Array(t.length + 1)
-  ends[t.length] = t.length
-  const closes: number[] = []
-  let nearestClose = -1
-  let lineEnd = t.length
-  for (let i = t.length - 1; i >= 0; i--) {
-    const ch = t.charAt(i)
-    ends[i] = i
-    if (ch === '\n' || ch === '\r') lineEnd = i
-    if (ch <= ' ') ends[i] = ends[i + 1]!
-    else if (t.startsWith('*/', i)) {
-      nearestClose = i + 2
-      closes.push(nearestClose)
-    } else if (t.startsWith('/*', i)) {
-      let close = closes.pop() ?? nearestClose
-      if (close === i + 3) close = closes.pop() ?? -1 // the `*/` of `/*/` closes nothing
-      if (close > i) ends[i] = ends[close]!
-    } else if (ch === '#' || t.startsWith('--', i)) ends[i] = ends[lineEnd]!
-  }
-  return ends
 }
 /** A client text with its {@link gapEnds}. */
 interface ClientText {
   readonly text: string
   readonly gaps: Int32Array
-}
-/** Whether `ch` runs on in a word or number beside it (`$` opens a template variable, so it never does). */
-const isRunChar = (ch: string): boolean =>
-  (ch >= '0' && ch <= '9') ||
-  (ch >= 'a' && ch <= 'z') ||
-  (ch >= 'A' && ch <= 'Z') ||
-  ch === '_' ||
-  ch >= '\u0080'
-/** The index past token `k` of `b` standing whole at `i` of `text`, else `-1`. */
-function tokenEndAt(text: string, i: number, b: LexedText, k: number): number {
-  const token = b.tokens[k]
-  if (token === undefined) return -1
-  const end = i + token.end - token.start
-  const same =
-    token.kind === 'word'
-      ? text.slice(i, end).toLowerCase() === token.text
-      : text.startsWith(b.text.slice(token.start, token.end), i)
-  if (!same) return -1
-  const runs = (ch: string): boolean =>
-    isRunChar(ch) || (token.kind === 'numeric_literal' && ch === '.')
-  if (runs(text.charAt(i)) && runs(text.charAt(i - 1))) return -1
-  return runs(text.charAt(end - 1)) && runs(text.charAt(end)) ? -1 : end
 }
 /** Whether a token is a value, so a template variable may have put it there. */
 function isValueToken(kind: SqlToken['kind'] | undefined): boolean {
@@ -604,16 +526,23 @@ function isValueToken(kind: SqlToken['kind'] | undefined): boolean {
 /**
  * The token pairs of `before` (each by its first index) that show whose SQL leads into the slot: the last two, the first
  * two and, when the token before the last is a scalar a template variable may have filled in (`"a" = 4 LIMIT`, sent as
- * `"a" = $x LIMIT $y`), the nearest pair before that scalar holding no value.
+ * `"a" = $x LIMIT $y`), the nearest pair before that scalar holding no value. A SQLite `"..."` may be that value or a name,
+ * so the nearest pair under each reading counts.
  */
 function contextPairs(before: LexedText): readonly number[] {
   const { tokens } = before
   const last = tokens.length - 1
   if (last < 1) return []
   if (!isScalarToken(tokens[last - 1]?.kind)) return [last - 1, 0]
-  let k = last - 3
-  while (k > 0 && (isValueToken(tokens[k]?.kind) || isValueToken(tokens[k + 1]?.kind))) k -= 1
-  return k > 0 ? [last - 1, 0, k] : [last - 1, 0]
+  const nearest = (doubleQuotedIsValue: boolean): number => {
+    const holdsValue = (n: number): boolean =>
+      isValueToken(tokens[n]?.kind) ||
+      (doubleQuotedIsValue && tokens[n]?.kind === 'ambiguous_double_quoted')
+    let k = last - 3
+    while (k > 0 && (holdsValue(k) || holdsValue(k + 1))) k -= 1
+    return k
+  }
+  return [last - 1, 0, ...new Set([nearest(false), nearest(true)])].filter((k, n) => n < 2 || k > 0)
 }
 /**
  * Whether client text `c` holds one of the {@link contextPairs} `pairs` of `before` side by side. Read from the raw text, never

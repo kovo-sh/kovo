@@ -16,14 +16,15 @@ import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 
-const REAL = { claim: 'line 3 is guarded', evidence: '3| return rows' }
+const REAL = { claim: 'line 3 is guarded', opposingQuote: 'return rows', line: 'src/a.js:3' }
+const OPEN = { claim: 'line 3 is guarded', evidence: 'no cited line shows a guard' }
 const CONSISTENT = JSON.stringify({ contradictions: [], verdict: 'consistent' })
 const CONTRADICTED = JSON.stringify({ contradictions: [REAL], verdict: 'contradicted' })
 const SELF_CONTRADICTING = JSON.stringify({ contradictions: [REAL], verdict: 'consistent' })
 const CUT = '{"contradictions": [], "verdict": "consis'
 const PROSE = 'verdict: consistent'
 const NOT_ESTABLISHED = JSON.stringify({
-  ...{ contradictions: [], unestablished: [REAL], verdict: 'not_established' },
+  ...{ contradictions: [], unestablished: [OPEN], verdict: 'not_established' },
 })
 
 /** The external LLM edge, scripted: each reply files the listed raw arguments, and an unscripted call throws. */
@@ -89,7 +90,7 @@ describe('a report that is no JSON is asked for again, at most twice', () => {
       const { finding, requests } = await checkOver([[garbled], [CONTRADICTED]])
       assert.deepEqual(finding, {
         kind: 'contradicted',
-        detail: `${REAL.claim} -> ${REAL.evidence}`,
+        detail: `${REAL.claim} -> ${REAL.line}: ${REAL.opposingQuote}`,
       })
       assert.equal(requests.length, 2)
     })

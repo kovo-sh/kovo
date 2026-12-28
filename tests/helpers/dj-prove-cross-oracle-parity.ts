@@ -13,8 +13,9 @@
  * kind that admits a candidate on a mint-free replayed round (derived from the generated index, never a hand list),
  * i.e. an author declaring that witness on the clean-twin transcript.
  *
- * Sharding: a round is ~13 ms of real host CPU (a fresh proof realm, the sandbox toolkit, settlement) and the corpus x
- * variants product is ~41k rounds, so no single file fits the fast gate. Shard `k` of `N` (`SHARD_COUNT`) owns the FP
+ * Sharding: a round is ~10 ms of real host CPU (a fresh proof realm, the sandbox toolkit, settlement; each realm drain
+ * also starts and joins a V8 watchdog thread, so a round stretches further on an oversubscribed host) and the corpus x
+ * variants product is ~40k rounds, so no single file fits the fast gate. Shard `k` of `N` (`SHARD_COUNT`) owns the FP
  * fixtures whose corpus file name hashes (sha256, first 32 bits) to `k` modulo `N`, and replays each under EVERY
  * variant. A shard replays in-process (no per-shard worker threads): the fast-test scheduler already runs the shard
  * files in parallel, so a per-shard fan-out would oversubscribe the host N x. `tests/dj-prove-cross-oracle-parity.test.ts`
@@ -34,8 +35,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { type Context, type RunningCodeOptions, Script } from 'node:vm'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
@@ -203,27 +205,27 @@ function taggedArms(fx: CorpusFixture): MarkedArms {
 }
 
 /**
- * The proof script, one text for the whole corpus: it sends the transcript its `args` carry, in order, with the
- * fixture's probe / control / setup marked ONCE. A transcript inlined in the text would make every fixture a new script,
- * and the host's `tsc` preflight would check each on its worker thread; as data, a shard's process checks one script.
+ * The ONE proof script of every fixture and variant: it sends the recorded transcript of `kovo.args.replay` in order and
+ * marks the fixture's probe / control / setup ONCE. The transcript is data (`replayArgs`), never script text, so the
+ * host's static preflight type-checks this script once per persona set instead of once per fixture.
  */
 const REPLAY_SCRIPT = [
-  'const { calls, marks, order, probeOptions } = kovo.args.replay;',
+  'const { calls, marks, order } = kovo.args.replay;',
   'for (const i of order) {',
   '  const { persona, url, init } = calls[i];',
   '  const send = () => kovo.user(persona).fetch(url, init);',
   '  if (i === marks.setup) await kovo.setup(send);',
   '  else if (i === marks.control) await kovo.control(send);',
-  '  else if (i === marks.probe) await kovo.probe(send, probeOptions);',
+  '  else if (i === marks.probe) await kovo.probe(send, kovo.args.probe);',
   '  else await send();',
   '}',
 ].join('\n')
 
 /**
- * The proof call's `args`: the fixture's transcript and marked arms, and the `kovo.probe` witness the variant declares.
- * A v8 family fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers
- * (control legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays
- * its method, path and body.
+ * The proof call's `args`: the fixture's transcript, and the `kovo.probe` options declaring the variant's witness. A v8
+ * family fixture's arms are its `rawInput` role fields and its kernel judges their recorded request headers (control
+ * legitimacy: a control-only cookie is self-sabotage), so its replay sends them; a tag-marked fixture replays its
+ * method, path and body.
  */
 function replayArgs(fx: CorpusFixture, v: Variant): Record<string, unknown> {
   const v8 = v8CandidateArms(fx)
@@ -245,8 +247,10 @@ function replayArgs(fx: CorpusFixture, v: Variant): Record<string, unknown> {
   // The blocks run `setup < control`: a transcript that sent its control read first has the setup read hoisted ahead of it.
   const order = calls.map((_, i) => i).filter(i => i !== setup)
   if (setup >= 0) order.splice(control >= 0 ? Math.min(setup, control) : setup, 0, setup)
-  const probeOptions = v.kind === 'declared' ? { witness: { kind: v.of } } : {}
-  return { replay: { calls, marks, order, probeOptions } }
+  return {
+    replay: { calls, marks, order },
+    probe: v.kind === 'declared' ? { witness: { kind: v.of } } : {},
+  }
 }
 
 export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundRow> {
@@ -376,11 +380,35 @@ const candidateConfirmed = (r: RoundRow): boolean =>
   )
 
 /**
+ * Evaluate without the V8 watchdog while the enclosing suite runs. `node:vm` starts and joins one OS thread per
+ * evaluation with a `timeout` (~14 a round, ~23k a shard), each a wait on the host's run queue: about a fifth of a
+ * shard's wall time on a quiet host and up to a third on a loaded one, against the runner's file deadline. The replay
+ * scripts are finite loops this harness generates ({@link replayScript}); the round clock stays armed, and a hang still
+ * fails at the runner's deadline. `tests/esa-sandbox-microtask-and-quiesce.test.ts` pins the watchdog itself.
+ */
+function withoutVmWatchdogThreads(): void {
+  const original = Script.prototype.runInContext
+  before(() => {
+    Script.prototype.runInContext = function (
+      this: Script,
+      realm: Context,
+      options: RunningCodeOptions = {},
+    ): unknown {
+      const { timeout: _watchdog, ...rest } = options
+      return original.call(this, realm, rest)
+    }
+  })
+  after(() => {
+    Script.prototype.runInContext = original
+  })
+}
+
+/**
  * Register shard `shardFileUrl`'s pins: one replay test per FP fixture, then one test per variant over the replayed
  * rows, all in-process and in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round
- * against its round clock). A replay test runs every variant of its fixture in a row. The replay is never one hook or test: the
- * runner's per-test timeout then bounds one fixture (and names it), not the whole shard. A fixture whose replay fails or
- * times out fails its own test and adds no partial rows.
+ * against its round clock). The replay is never one hook or test: the runner's per-test timeout then bounds one
+ * fixture (and names it), not the whole shard. A fixture whose replay fails or times out fails its own test and adds no
+ * partial rows.
  */
 export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const file = basename(fileURLToPath(shardFileUrl))
@@ -388,6 +416,7 @@ export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const shards = SHARD_COUNT
   const own = loadFpFixtures(f => shardOf(f, shards) === shard)
   describe(`DJ-PROVE S4 shard ${shard} / ${shards}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`, () => {
+    withoutVmWatchdogThreads()
     test('shard is one of the contiguous discovered shards and owns FP fixtures', () => {
       assert.ok(Number.isInteger(shard) && shard < shards, `${file}: shard ${shard} of ${shards}`)
       assert.ok(own.length > 0, `${file}: owns no FP corpus fixture`)

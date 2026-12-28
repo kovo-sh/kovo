@@ -16,8 +16,9 @@ export const corpusCase = (id: string): CorpusCase =>
 
 /**
  * The real CLI, its libraries and the real kernel over a corpus of a few cases, with one noise mutator (`mutate`, the
- * body of `subject => MutationResult`; `calls` counts its calls, `first` is its first subject) in place of the
- * registered noise families.
+ * body of `subject => MutationResult`; `calls` counts the run's calls, `first` is the thread's first subject) in place of the
+ * registered noise families. The count lives in the checkout: the gate draw and the exhaustive lane are two pool jobs, and
+ * either may land on a fresh worker.
  */
 export function miniCheckout(
   root: string,
@@ -27,6 +28,7 @@ export function miniCheckout(
 ) {
   const dir = join(root, name)
   const corpusDir = join(dir, 'tests/parity/corpus')
+  const callLog = join(dir, 'mutator-calls.log')
   mkdirSync(corpusDir, { recursive: true })
   cpSync(join(ROOT, CLI), join(dir, CLI))
   cpSync(join(ROOT, 'scripts/lib'), join(dir, 'scripts/lib'), {
@@ -37,7 +39,9 @@ export function miniCheckout(
     symlinkSync(join(ROOT, rel), join(dir, rel))
   writeFileSync(
     join(dir, 'scripts/lib/clean-twin-mutators-noise-hum.mts'),
-    `let calls = 0\nlet first = null\nconst mutate = subject => {\n  calls++\n  first ??= subject\n  ${mutate}\n}\n` +
+    `import { appendFileSync, statSync } from 'node:fs'\nconst log = ${JSON.stringify(callLog)}\n` +
+      `let first = null\nconst mutate = subject => {\n  appendFileSync(log, '.')\n` +
+      `  const calls = statSync(log).size\n  first ??= subject\n  ${mutate}\n}\n` +
       `export const MUTATOR_FAMILY_MODULE = { kind: 'noise_preserve', order: 1, over: 'any', category: 'noise_hum',\n` +
       `  mutators: [{ name: 'hum', mutate }] }\n`,
   )
@@ -59,6 +63,7 @@ export function miniCheckout(
   ) => {
     const before = JSON.stringify({ schema: BASELINE_SCHEMA, sampler: SAMPLER, fn: [], ok })
     writeFileSync(baseline, before)
+    writeFileSync(callLog, '')
     const cli = join(dir, CLI)
     const res = await spawnAsync(
       t,

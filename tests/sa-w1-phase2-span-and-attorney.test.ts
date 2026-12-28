@@ -141,12 +141,16 @@ test('F-11: a guard attribute is shown tagged, never live; a commented-out one s
 test('F-12: contradictions are a list; any entry beside consistent, or a malformed list, fails closed', () => {
   const decode = (contradictions: unknown, verdict: string) =>
     decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }))
-  const entry = { claim: 'line 3 has no guard', evidence: '#[IsGranted]' }
+  const entry = {
+    claim: 'line 3 has no guard',
+    opposingQuote: '#[IsGranted]',
+    line: 'src/Keys.php:3',
+  }
   assert.deepEqual(decode([], 'consistent'), { kind: 'consistent' })
   for (const verdict of ['consistent', 'contradicted'])
     assert.deepEqual(decode([entry], verdict), {
       kind: 'contradicted',
-      detail: 'line 3 has no guard -> #[IsGranted]',
+      detail: 'line 3 has no guard -> src/Keys.php:3: #[IsGranted]',
     })
   for (const malformed of ['', 'None', null])
     assert.equal(decode(malformed, 'consistent').kind, 'decode_failed', JSON.stringify(malformed))

@@ -303,6 +303,15 @@ async function runCandidateAttempt(
     },
     beforeCall: deps.assertRunLimit,
     onTelemetry: tally.observe,
+    onReasoningAdaptation: ({ event, model, protocol, from, ...change }) => {
+      const to = 'to' in change ? change.to : 'none'
+      try {
+        const message = `${candidate.name} refused reasoning effort ${from ?? 'unset'}; the turn was re-sent with ${to}.`
+        deps.storage.event(deps.run.id, `llm.${event}`, message, {
+          provider: candidate.name, profileId: candidate.id, model, protocol, from, ...change, to,
+        })
+      } catch { /* telemetry is additive; the transport also logs the adaptation */ }
+    },
     // B2: the sanitized pi-ai stream buffers events until terminal, so liveness flips on the first upstream SSE
     // frame instead; a healthy, actively streaming sibling is never preempted by another turn's stall trip.
     onStreamActivity: () => {
@@ -319,7 +328,10 @@ async function runCandidateAttempt(
       // The turn's own cost (summed over its calls) meters per-worker USD shares without the whole-run meter.
       const costUsd = (usage?.costUsd ?? 0) + u.costUsd
       const cachedInputTokens = u.cachedInputTokens ?? 0
-      usage = { actualInputTokens: u.inputTokens, actualOutputTokens: u.outputTokens, cachedInputTokens, costUsd }
+      usage = {
+        actualInputTokens: u.inputTokens, actualOutputTokens: u.outputTokens, cachedInputTokens, costUsd,
+        ...(u.reasoningTokens ? { reasoningTokens: u.reasoningTokens } : {}),
+      }
       spend.record({ usd: u.costUsd, tokens, turns: 1 }) // a refused write stays in the fail-closed in-memory backlog
     },
     onProfileSuccess: id => { try { recordProfileSuccess(id, deps.storage) } catch { /* ignore */ } },

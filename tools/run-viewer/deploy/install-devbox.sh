@@ -19,7 +19,7 @@
 #   --warn-notify-url  where to post it; '' for nowhere
 #                      (default: http://localhost:8787/api/rooms/session-visualizer-v2/chat)
 #   --remote-repo  the checkout on each worker (default: ~/guardian)
-#   --worker-repo  the checkout on that one worker instead, as <host>=<path>; repeatable, the last one for a host counts
+#   --worker-repo  the checkout on that one of the --workers instead, as <host>=<path>; repeatable, the last for a host counts
 #   --auth         tailscale (default): people sign in with their Tailscale account; token: one shared access token;
 #                  none: no sign-in, for everyone the private network lets reach this machine
 #   --allowed-domains   whole domains whose accounts may open the viewer; not one where anyone can get an account
@@ -118,6 +118,8 @@ WORKER_REPO_FLAGS=
 for value in "${WORKER_REPOS[@]}"; do
   [[ "$value" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*=(~/|/)?\.?[A-Za-z0-9_][A-Za-z0-9_./-]*$ && "/${value#*=}/" != */../* ]] ||
     fail "--worker-repo must be <machine name>=<plain path>, not $value"
+  [[ ",$WORKERS," == *",${value%%=*},"* ]] ||
+    fail "--worker-repo names ${value%%=*}, which is not one of the --workers: $WORKERS"
   WORKER_REPO_FLAGS+=" --worker-repo \"$value\""
 done
 
