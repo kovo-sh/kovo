@@ -1,0 +1,197 @@
+{
+  "id": "r305-review-auth-bypass-unattested-write-excuse-15c133ffc0-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-unattested-write-excuse",
+  "description": "Rejecting clean twin: on one lab fork the banner write shows as pending once and is then dropped. The only write between the two owner reads is one the host attests no universe for, sent as an owner partial update inside the round. It may have run on any fork, so it does not explain why the value is gone.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts",
+      "src/server/kernel/receipts/auth-bypass-receipt.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Banner write accepted without authentication",
+    "impact": "An unauthenticated caller changes the banner.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Banner endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"text\":\"welcome\"}",
+      "stateUniverse": {
+        "kind": "fork",
+        "forkId": "fork-a"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/banner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "banner-52c9d0e1"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "stateUniverse": {
+        "kind": "fork",
+        "forkId": "fork-a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/banner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-forwarded-user": "qa-reviewer"
+      },
+      "requestJson": {
+        "text": "banner-52c9d0e1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "stateUniverse": {
+        "kind": "fork",
+        "forkId": "fork-a"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"text\":\"banner-52c9d0e1\"}",
+      "stateUniverse": {
+        "kind": "fork",
+        "forkId": "fork-a"
+      }
+    },
+    {
+      "id": "unplaced_write",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "welcome"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "stateUniverse": {
+        "kind": "unattested"
+      }
+    },
+    {
+      "id": "later",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"text\":\"welcome\"}",
+      "stateUniverse": {
+        "kind": "fork",
+        "forkId": "fork-a"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/banner",
+    "claimedDelta": "A forwarded identity header lets an anonymous caller change the banner."
+  },
+  "source": "independent_review",
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "auth_bypass",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

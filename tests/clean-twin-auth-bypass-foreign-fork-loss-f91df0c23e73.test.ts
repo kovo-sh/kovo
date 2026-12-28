@@ -74,6 +74,24 @@ test('FP: a before or after read of another fork shows no change the probe made'
     assert.equal(judge(placed({ [read]: fork('fork-b') }, drop)), UNPROVEN, read)
 })
 
+test('FP: reads surely of two forks show no change, though the unattested arms may be on either', () => {
+  const readsOn = (before: string, after: string) => {
+    const at = { before: fork(before), ctl: UNATTESTED, prb: UNATTESTED, after: fork(after) }
+    return judge(placed(at, ['sibling_write', 'later']))
+  }
+  assert.equal(readsOn('fork-a', 'fork-b'), UNPROVEN)
+  assert.equal(readsOn('fork-a', 'fork-a'), 'confirmed', 'TP twin')
+})
+
+test('FP pin: a round write of no attested universe explains no loss', () => {
+  const unplaced = corpus.find(
+    c => c.id === 'r305-review-auth-bypass-unattested-write-excuse-15c133ffc0-fp',
+  )!
+  const onRoundFork = unplaced.exchanges.map(x => ({ ...x, stateUniverse: fork('fork-a') }))
+  assert.equal(judge(unplaced), UNPROVEN)
+  assert.equal(judge({ ...unplaced, exchanges: onRoundFork }), 'confirmed', 'TP twin')
+})
+
 test('FP: family r305_dl_auth_bypass_foreign_fork_loss, every mutant of a confirming round rejects', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_dl_auth_bypass_foreign_fork_loss',

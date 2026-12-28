@@ -828,6 +828,8 @@ function changesState(round: ContentRound): boolean {
         before =>
           isBefore(p, before, probe) &&
           isSameRead(p, before, after) &&
+          // An unattested probe may be either read's: reads surely of two universes still show no change.
+          round.universeRelation(before, after) !== 'other' &&
           servedReading(before) !== null &&
           landed.some(
             v =>
