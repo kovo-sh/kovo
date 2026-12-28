@@ -192,7 +192,7 @@ const OPEN: RouteCoverageFacts = {
 }
 
 describe('Root dynamic observation: raw route summary, remaining wall time, free finish_scan', () => {
-  it('carries the live route count and the file path, never a route name', async () => {
+  it('carries the live route count, the file path and the open work, never a route no one was served', async () => {
     const { root, summaries, call } = rootOf(OPEN)
     const hostDir = tmp()
     root.bindSharedPlane({ hostDir, mountedAt: '/kovo-shared' })
@@ -218,7 +218,7 @@ describe('Root dynamic observation: raw route summary, remaining wall time, free
         spendUsd: 0.5,
         budgetUsd: 2,
         secondsLeft: 480,
-        openWork: 'idle_worker_slots=2 unvisited_dirs=unknown unproved_served_2xx=0',
+        openWork: 'idle_worker_slots=2 unvisited_dirs=0 unproved_served_2xx=0',
       },
     ])
     assert.deepEqual(JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8')), OPEN)

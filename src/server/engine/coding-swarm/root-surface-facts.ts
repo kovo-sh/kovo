@@ -24,7 +24,7 @@ import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 
-/** The raw host summary on every `wait_for_workers` result (counts and a path; the lists stay on disk). */
+/** The raw host summary on every `wait_for_workers` result (counts, a path and one sampled line; the full lists stay on disk). */
 export interface RootHostSummary {
   readonly activeChildren: number
   readonly maxChildren: number

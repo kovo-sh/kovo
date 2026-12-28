@@ -15,6 +15,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { plainRejectHintOf } from '../src/server/verify/coding-prove/prove-reject-plain-text.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const A = 'http://app-a.test'
@@ -281,5 +282,18 @@ describe('wait_for_workers hostSummary.openWork', () => {
     const args = { disposition: 'inconclusive', summary: 'done' }
     assert.deepEqual(await call('finish_scan', args), { kind: 'finished', ...args })
     assert.deepEqual(launched, [])
+  })
+})
+
+describe('the sealed-effect reject hint', () => {
+  it('closes this operation only and names its unproved sibling methods', () => {
+    const hint = plainRejectHintOf({ kind: 'policy_effect_sealed', effect: 'disclosure' })
+    assert.ok(
+      hint?.diagnosis.endsWith(
+        'Do not prove this operation again: move on to other unproved operations ' +
+          '(including unproved sibling methods on this item path).',
+      ),
+      hint?.diagnosis,
+    )
   })
 })
