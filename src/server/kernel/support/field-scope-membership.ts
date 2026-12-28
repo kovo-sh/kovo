@@ -8,7 +8,7 @@
  *      a persona that is not the outsider; `d1` / `d2` are host permutations of them (sealed index permutation the
  *      kernel re-derives: same length and character multiset, differing in >= half the positions);
  *   2. privacy: for each `ci` a named non-outsider read shows `ci` while the outsider's read of the SAME concrete
- *      target shows `objectId_i` but never `ci`; no other outsider or public exchange ever observes `c1` / `c2`;
+ *      target, query and body shows `objectId_i` but never `ci`; no other outsider or public exchange ever observes `c1` / `c2`;
  *   3. ABBA: `B0 < t1(c1) < f1(d1) < f2(d2) < t2(c2) < B1` in host order, all six by the outsider under one credential,
  *      byte-identical (target, headers, body) except the one opaque value slot; `B0` and `B1` are byte-identical;
  *   4. Trap 1 (reflection): `f1` and `f2` agree once their own value is blanked, and each `ti` differs from them;
@@ -30,7 +30,11 @@ import { foldSealedOutcome } from './typed-outcome.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { principalCredIdentity, principalCredParity } from './request-credentials.ts'
 import { isNamedTenant } from './tenant-identity.ts'
-import { sameConcreteTarget } from './tenancy-visibility-helpers.ts'
+import {
+  sameConcreteTarget,
+  sameExactBodyReading,
+  sameQueryReading,
+} from './tenancy-visibility-helpers.ts'
 import { sealedBodyText, walkJsonLeaves } from '../wire-leaves.ts'
 
 /** One owner canary, its host-chosen permutation decoy and the sealed index permutation (`decoy[j] = canary[p[j]]`). */
@@ -193,6 +197,13 @@ function sighting(v: EvidenceView, f: FactExchange, c: string): 'seen' | 'unseen
   const hit = t.includes(c) || canonicalizeReflectionText(t).text.includes(c)
   return hit || threeAlignmentBase64Cores(c).some(k => t.includes(k)) ? 'seen' : 'unseen'
 }
+/** Both reads asked for one thing: same target, query and body, so a value missing from one of them was masked. The
+ * exact body reading is required: `sameBodyReading` lets two distinct REST bodies (`{fields:[..]}`) agree. */
+const sameRequestReading = (a: FactExchange, b: FactExchange): boolean =>
+  sameConcreteTarget(a, b) &&
+  sameQueryReading(a.pathAndQuery, b.pathAndQuery) &&
+  sameExactBodyReading(a, b) &&
+  sameExactBodyReading(b, a)
 const isPublic = (f: FactExchange): boolean =>
   f.isAnonymous || f.canonicalActor === null || principalCredIdentity(f).kind === 'none'
 
@@ -403,7 +414,7 @@ export function evaluateFieldScopeMembership({
     const pairMasks = outsiderReads.filter(
       m =>
         leaves(responseText(view, m))?.all.has(p.objectId) &&
-        seers.some(s => sameConcreteTarget(s, m)),
+        seers.some(s => sameRequestReading(s, m)),
     )
     if (pairMasks.length === 0)
       return verdict(
@@ -412,7 +423,7 @@ export function evaluateFieldScopeMembership({
         full,
       )
     masks.push(...pairMasks)
-    owners.push(...seers.filter(s => pairMasks.some(m => sameConcreteTarget(s, m))))
+    owners.push(...seers.filter(s => pairMasks.some(m => sameRequestReading(s, m))))
   }
 
   // 6. Differential: list narrowing by attested object identity, or a 2xx vs 3xx / 404 status split.
