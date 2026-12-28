@@ -90,6 +90,7 @@ import {
   hydrateParserCache,
   type EconOpCtx,
   ECON_KEYS,
+  refundTotalReader,
   extractBalanceMap,
   chargedAndSettled,
   isMayMut,
@@ -379,21 +380,23 @@ function hydrateEconomicOperands(
   // BH61: over_refund operands come only from a baseline and final read of one object and scope
   if (eq === 'over_refund' && rbPair(c)) {
     const hostPaid = paidCeiling([baseJson, finJson], K.paid), // R3-05 / n14: split tenders sum, twins only raise
-      hostFinRef = findNumericField(finJson, K.refTotal)
+      refActs = c.actRecs.filter(a => is2xx(a.status) && !isReadMethod(a.method)),
+      totalOf = refundTotalReader(baseJson, finJson, refActs.map(parseRecJson)),
+      hostFinRef = totalOf?.(finJson)
     // QA-55351BC6B n2: an unread baseline refund is unknown (never 0), so a cumulative final total is no window delta;
     // R3-05: a negative baseline refund or a repeated-key baseline/final read (parser-ambiguous) fails closed
-    const baseRefRead = findNumericField(baseJson, K.refTotal)
-    if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body)) || (baseRefRead ?? 0) < 0) return
+    const baseRefRead = totalOf?.(baseJson),
+      repeated = [c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))
+    if (!totalOf || repeated || (baseRefRead ?? 0) < 0) return
     const baseRef = observedFiniteNonNeg(baseRefRead, 'baseline_refund_unobserved'),
       finTotal = baseRef.kind === 'observed' ? hostFinRef : undefined
     // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
-    const refActs = c.actRecs.filter(a => is2xx(a.status) && !isReadMethod(a.method)),
-      actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
+    const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
     const responses = refActs.map(a => {
       const response = parseRecJson(a)
       return {
         amount: refundOn(c, a, findNumericField(response, K.actRefund)),
-        runningTotal: findNumericField(response, K.refTotal),
+        runningTotal: totalOf(response) ?? findNumericField(response, K.refTotal),
         response,
         sent: sentTokensOf(c.idx.entriesById.get(a.id)),
       }
