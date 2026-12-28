@@ -122,6 +122,8 @@ export type ProveRoundScriptPhase = (
     readonly roundAbort: AbortController
     readonly timeoutMs: number
     readonly cancel: AbortSignal | null
+    /** Release the script's pending timers (a race replay runs the script once per twin). */
+    readonly clearTimers: () => void
   },
 ) => Promise<RoundExecutionResult | null>
 
@@ -322,6 +324,7 @@ async function runIsolatedRound(
       roundAbort,
       timeoutMs,
       cancel,
+      clearTimers: sandbox.timers.clearAll,
     })
     // The script phase halted the script (`roundAbort`): any straggling continuation now parks, while host
     // settlement (anonymous controls, settlement replays) runs under its own phase signal.

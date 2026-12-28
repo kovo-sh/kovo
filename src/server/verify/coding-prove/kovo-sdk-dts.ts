@@ -162,7 +162,7 @@ function sdkDts(personaIds: string): string {
     KOVO_CROSS_SITE_DECLARATIONS,
     KOVO_TARGET_LOGS_DECLARATIONS,
     KOVO_AUTH_JAR_DECLARATIONS,
-    '/** The proof-script sandbox API (no fetch, no require, no timers, no process). */',
+    '/** The proof-script sandbox API (no fetch, no require, no process; `setTimeout` / `clearTimeout` are standard). */',
     'interface KovoSandbox {',
     members.join('\n'),
     '}',

@@ -107,11 +107,11 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
   })
 
   it('refuses an unguarded call of a name the realm does not define, before any send', async () => {
-    const script = `const r = await kovo.user('alice').fetch('/a')\nsetTimeout(() => r, 10)\nawait ko.http('alice', 'GET /b')`
+    const script = `const r = await kovo.user('alice').fetch('/a')\nprocess.nextTick(() => r)\nawait ko.http('alice', 'GET /b')`
     const out = await lint(script)
     assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
-    assert.match(out!.diagnostic.observed, /'setTimeout' is not defined in the proof-script realm/)
+    assert.match(out!.diagnostic.observed, /'process' is not defined in the proof-script realm/)
     assert.match(out!.diagnostic.fix.join('\n'), /kovo\.settle/)
     assert.match(out!.diagnostic.fix.join('\n'), /script:3:\d+ TS\d+ 'ko' is not defined/)
     const { host, sent } = countingHost()
@@ -119,6 +119,11 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
     assert.equal(real.reasonCode, 'script_error')
     assert.equal(real.preflightRefused, true)
     assert.deepEqual(sent, [])
+  })
+
+  it('admits the standard timers', async () => {
+    const script = `const t = setTimeout(() => {}, 10)\nclearTimeout(t)\nawait new Promise(r => setTimeout(r, 1))`
+    assert.equal(await lint(script), null)
   })
 
   it('refuses an option typo, never an implicit global or a computed init (no static guess)', async () => {

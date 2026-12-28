@@ -20,6 +20,7 @@ import {
   type ProveFetchWebRealm,
 } from './prove-realm-fetch-web.ts'
 import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
+import { installProveTimerRealm, type ProveTimerPort } from './prove-realm-timers.ts'
 import { materializeRealmArgument, realmArgumentIdentity } from './vm-rejection-scope.ts'
 import { registerRealmShimPrototype } from './prove-realm-snapshot.ts'
 import { installProveDomRealm } from './prove-dom-linkedom.ts'
@@ -369,14 +370,16 @@ function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
 export interface ProveScriptGlobals {
   /** `afterEach(fn)`: a LIFO post-settlement cleanup whose failures become `cleanup_warnings` (`prove-host-sandbox.ts`). */
   readonly afterEach: (fn: unknown) => void
+  /** The host half of the standard `setTimeout` / `clearTimeout` (`prove-realm-timers.ts`). */
+  readonly timers: ProveTimerPort
 }
 
 /** Proof-script sandbox: a contextified global (`openProveRealm`: strict options, own microtask queue drained under `clock`;
  *  a later `createContext` returns it unchanged) with a membrane-wrapped `kovo`, buffered `console`, realm shims (`URL`, `URLSearchParams`,
  *  `TextEncoder` / `TextDecoder`, `btoa` / `atob`), `Buffer` / `Blob` / `File`, read-only `DOMParser` + form-aware `FormData`
  *  (`installProveDomRealm`), a standard `Response` (`installProveResponseRealm`), per-user `EventSource`
- *  (`installProveEventSourceRealm`), poisoned `fetch` / `WebSocket`;
- *  no `require` / timers / I/O / `process`, realm-own intrinsics. */
+ *  (`installProveEventSourceRealm`), standard `setTimeout` / `clearTimeout` (`installProveTimerRealm`), poisoned
+ *  `fetch` / `WebSocket`; no `require` / I/O / `process`, realm-own intrinsics. */
 export function buildProveSandboxGlobals(
   kovo: object,
   /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
@@ -404,6 +407,7 @@ export function buildProveSandboxGlobals(
     ...classes,
     ...installProveResponseRealm(sandbox, membrane, classes),
     ...web.bind(membrane, classes),
+    ...installProveTimerRealm(sandbox, membrane, scriptGlobals.timers),
   }))
     sandbox[name] = value
   const protos = Object.values(sandbox).flatMap(g =>

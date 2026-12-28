@@ -16,11 +16,11 @@ const SCRIPTS = {
   /** The clean script changed by one member name: an SDK misuse. */
   misuse: CLEAN.replace('kovo.user(', 'kovo.userr('),
   missingArgument: 'await kovo.mint();',
-  undefinedGlobal: 'setTimeout(() => 1, 5);',
+  undefinedGlobal: 'setInterval(() => 1, 5);',
   warningOnly: 'const f = x => x;\nconst n: number = "s";\nconsole.log(f(n));',
   /** Declares names the other scripts read off the SDK and the realm: must not leak into a later program. */
   shadowing:
-    'const kovo: any = {};\nfunction setTimeout(f: unknown, n: number) {}\nsetTimeout(kovo.userr, 1);',
+    'const kovo: any = {};\nfunction setInterval(f: unknown, n: number) {}\nsetInterval(kovo.userr, 1);',
   syntaxError: 'const = 1;',
 } as const
 type Name = keyof typeof SCRIPTS

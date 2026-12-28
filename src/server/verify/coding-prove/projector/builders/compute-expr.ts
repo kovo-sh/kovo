@@ -255,6 +255,11 @@ function storedRenderGapOf(
   }
 }
 
+/** The whole stored order as one line of blocks: its first block is the read a `missing_stored_baseline` round lacks. */
+const STORED_BASELINE_RECIPE =
+  'Next: const render = () => user.fetch(<render url>); await kovo.setup(render); await kovo.control(() => ' +
+  "store(m.benign)); await kovo.control('afterRead', render); await kovo.probe(() => store(m.expr), { after: render })"
+
 /** The gap's observed steps beside the stored order (the script reads which arm to add). */
 function storedRenderGapHint(f: StoredRenderGapFacts): string {
   const steps = (s: readonly number[]): string => (s.length === 0 ? 'none' : s.join(', '))
@@ -262,7 +267,7 @@ function storedRenderGapHint(f: StoredRenderGapFacts): string {
     `Missing ${f.missing.join(', ')}. Stored order (m = kovo.mint('mathChallenge')): read the render route, ` +
     `store m.benign, read it, store m.expr, read it. Recorded steps: benign store ${f.benignStoreStep ?? 'none'}, challenge store ` +
     `${f.challengeStoreStep ?? 'none'}, bound reads ${steps(f.boundReadSteps)}, unbound reads ` +
-    `${steps(f.unboundReadSteps)}.`
+    `${steps(f.unboundReadSteps)}.${f.missing.includes('baseline_read') ? ` ${STORED_BASELINE_RECIPE}` : ''}`
   )
 }
 

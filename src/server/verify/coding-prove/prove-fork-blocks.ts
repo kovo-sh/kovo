@@ -67,6 +67,7 @@ import { type ScriptRunMark, scriptRunMarkOf, signInsAddedBy } from './prove-rac
 import { withRaw429Hops } from './prove-rate-limit-probe.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
+import { CONTROL_KEYS, PROBE_KEYS } from './prove-sdk-misuse-hints.ts'
 import {
   isProveWitnessKind,
   PROVE_WITNESS_KINDS,
@@ -88,9 +89,6 @@ const BLOCKS_USAGE =
   'await kovo.probe(() => outsider.fetch(url), { observe?: () => owner.fetch(url) | before?, after?, witness?, ' +
   "params?, raw429? }); await kovo.control('<slot>', fn, { observe? }) fills one named settlement slot (any " +
   'KovoControlRole of kovo.d.ts, such as commit, baseline, recheck), before or after the probe'
-
-const CONTROL_KEYS = ['observe'] as const
-const PROBE_KEYS = ['observe', 'before', 'after', 'witness', 'params', 'raw429'] as const
 
 /** The name of an unnamed `kovo.control(fn)`. */
 const DEFAULT_CONTROL = 'control'
@@ -530,7 +528,8 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         throw misuse(
           block,
           'sent the browserExecNonce, so the clean twin would run the payload it controls for: plant it inside ' +
-            `kovo.probe. ${CROSS_USER_STORED_BROWSER}`,
+            `kovo.probe. Here send the same request with a plain value: kovo.${block}(() => writer.fetch(url, <init ` +
+            `without the nonce>)). ${CROSS_USER_STORED_BROWSER}`,
         )
     }
     let value: T

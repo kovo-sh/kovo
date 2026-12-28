@@ -22,6 +22,7 @@ import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prov
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 import { HOST_REJECT_CODES } from '../src/server/verify/leads/reject-codes/host.ts'
+import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type Reply = readonly [status: number, body: unknown]
@@ -149,30 +150,30 @@ describe('5. realm-exact preflight globals', () => {
   }
 
   it('resolves exactly the globals buildProveSandboxGlobals exposes', () => {
-    const realm = buildProveSandboxGlobals({}, {}, new ProveRoundClock(liveHostRuntime), {
-      afterEach: () => undefined,
-    })
+    const clock = new ProveRoundClock(liveHostRuntime)
+    const realm = buildProveSandboxGlobals({}, {}, clock, INERT_PROVE_SCRIPT_GLOBALS)
     const names = Array.from(
       new Script('Object.getOwnPropertyNames(globalThis)').runInContext(realm) as string[],
     )
     assert.ok(names.includes('kovo') && names.includes('DOMParser') && names.includes('Buffer'))
+    assert.ok(names.includes('setTimeout') && names.includes('clearTimeout'))
     assert.deepEqual(undefinedOf(names), [])
     // Every host global Node or a browser adds and the realm lacks reads as undefined.
     const absent = [
       ...Object.getOwnPropertyNames(globalThis).filter(n => /^[A-Za-z]\w*$/.test(n)),
       ...['window', 'document', 'localStorage', 'XMLHttpRequest', 'status', 'name'],
     ].filter(n => !names.includes(n))
-    assert.ok(absent.includes('setTimeout') && absent.includes('AbortController'))
+    assert.ok(absent.includes('setInterval') && absent.includes('AbortController'))
     assert.deepEqual(undefinedOf(absent), absent)
   })
 
-  it('refuses setTimeout with zero sends and cites kovo.settle', async () => {
+  it('refuses setInterval with zero sends and cites kovo.settle', async () => {
     const { prove, sent } = hostOf()
     const out = await prove(`await kovo.user('alice').fetch('/items', { method: 'POST', json: {} })
-await new Promise(r => setTimeout(r, 500))`)
+await new Promise(r => setInterval(r, 500))`)
     assert.equal(out.preflightRefused, true, JSON.stringify(out))
     assert.equal(out.errorLine, 2)
-    assert.match(out.hint ?? '', /'setTimeout' is not defined[^]*kovo\.settle/)
+    assert.match(out.hint ?? '', /'setInterval' is not defined[^]*kovo\.settle/)
     assert.deepEqual(sent, [])
   })
 
@@ -194,11 +195,11 @@ await new Promise(r => setTimeout(r, 500))`)
 
   it('allows probes, caught calls, script-defined names and plain reads', () => {
     for (const script of [
-      `typeof setTimeout === 'function' && setTimeout(() => 1, 1)`,
-      `setTimeout?.(() => 1)`,
-      `globalThis.setTimeout?.(() => 1)`,
+      `typeof setInterval === 'function' && setInterval(() => 1, 1)`,
+      `setInterval?.(() => 1)`,
+      `globalThis.setInterval?.(() => 1)`,
       `try { structuredClone({}) } catch { console.log('none') }`,
-      `const setTimeout = f => f()\nsetTimeout(() => 1)`,
+      `const setInterval = f => f()\nsetInterval(() => 1)`,
       `later = () => 1\nlater()`,
       `const w = window`,
     ])

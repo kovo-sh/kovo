@@ -18,6 +18,7 @@ const REALM_NAMES = new Script('Object.getOwnPropertyNames(globalThis)', {
 function realmGlobalNames(): readonly string[] {
   const realm = buildProveSandboxGlobals({}, {}, new ProveRoundClock(liveHostRuntime), {
     afterEach: () => undefined,
+    timers: { arm: () => 0, clear: () => undefined },
   })
   return Array.from(REALM_NAMES.runInContext(realm) as ArrayLike<string>)
 }

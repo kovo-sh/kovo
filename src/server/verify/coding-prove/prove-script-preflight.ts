@@ -9,7 +9,7 @@
  *   - compile: a script V8 cannot compile on the rounds' exact compile path;
  *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (`sandbox_api_misuse`: an unknown member or option key, a
  *     refused string literal such as an unknown persona id, a missing required argument) and an unguarded call
- *     of a name the sandbox realm does not define (`setTimeout`, `new AbortController()`),
+ *     of a name the sandbox realm does not define (`setInterval`, `new AbortController()`),
  *     `prove-ts-check.ts`, or phase blocks every round refuses for their order (`prove-ts-phase-shape-lint.ts`);
  *     every other strict diagnostic is an advisory line of the refusal, or of the round's own
  *     later `script_error` ({@link preflightAdvisoriesOf}).
@@ -268,8 +268,8 @@ function hardErrorTextOf(e: TsPreflightHardError): {
         code: 'script_error',
         lead: 'ReferenceError',
         expected:
-          'only globals the proof-script realm defines (kovo, afterEach, console and the Web classes of ' +
-          '/kovo-sdk/kovo.d.ts; no timers, no DOM window, no Node modules)',
+          'only globals the proof-script realm defines (kovo, afterEach, console, setTimeout / clearTimeout and the Web ' +
+          'classes of /kovo-sdk/kovo.d.ts; no DOM window, no process, no Node modules)',
         repair:
           `remove the ${e.name} call (probe an optional global with \`typeof ${e.name}\`); to wait for state, ` +
           '`await kovo.settle(() => user.fetch(url))` re-runs the read on the host until it converges',

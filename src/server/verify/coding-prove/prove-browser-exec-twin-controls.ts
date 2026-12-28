@@ -191,8 +191,10 @@ export function unarmedBrowserExecHint(
       )
     case 'stored_write_missing':
       return (
-        'No accepted write carried the browserExecNonce before the probe page opened. Send the payload with ' +
-        "kovo.mint('browserExecNonce') in a state-changing request that answers 2xx, then open the viewer's page."
+        'No accepted write carried the browserExecNonce before the probe page opened. Send it in a state-changing ' +
+        'request that answers 2xx inside kovo.probe (never kovo.setup / kovo.control), then open the viewer page: ' +
+        "const nonce = kovo.mint('browserExecNonce'); await kovo.probe(() => writer.fetch(<write url>, <init carrying " +
+        'nonce>), { observe: async () => { const page = await viewer.newPage(); await page.goto(<page url>) } })'
       )
     case 'stored_write_unrecorded':
       return (
@@ -221,7 +223,9 @@ function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass, round: TwinHintRo
         "No clean render of the viewer's page backs the probe. Before the planting write, visit the viewer's clean URL: " +
         'kovo.control(async () => { const page = await viewer.newPage(); await page.goto(<clean url>) }), where viewer is ' +
         'the user whose page the probe opens (user.newPage()); or await viewer.fetch(<clean url>) before the planting ' +
-        'write, and the host renders the clean twin itself.'
+        'write, and the host renders the clean twin itself. When each write creates its own page, the control visits a ' +
+        'benign one: const id = await kovo.setup(() => save(<plain text>)); await kovo.control(async () => { const page = ' +
+        'await viewer.newPage(); await page.goto(<page of id>) }), save being the same write without the nonce.'
       )
     }
     default:

@@ -3,7 +3,7 @@
  * (`prove-ts-check.ts`) in place of `lib.dom.d.ts`. Nothing here is a hand-kept list: the global names are read off a
  * realm `buildProveSandboxGlobals` really opens (`prove-type-surface.ts`), and the declaration is `lib.dom.d.ts` with
  *   - every type (`interface` / `type`) kept, so DOM-typed values (`Document`, `HTMLFormElement`, ...) still check;
- *   - every VALUE (`declare var` / `function` / `namespace`) the realm does not expose dropped (`setTimeout`,
+ *   - every VALUE (`declare var` / `function` / `namespace`) the realm does not expose dropped (`setInterval`,
  *     `AbortController`, `document`, `window`: a V8 `ReferenceError` at run time);
  *   - a realm global no declaration file names (`Buffer`, a newer V8 intrinsic) declared `any`.
  */
