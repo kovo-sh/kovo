@@ -122,7 +122,7 @@ function installed(t, options) {
   const pc = computer(homedir, options)
   mkdirSync(pc.xdg)
   put(pc.p.manifest, '{}\n')
-  for (const program of [pc.p.docker, pc.p.dockerd, pc.p.rootlesskit]) put(program)
+  for (const name of ['docker', 'compose', 'buildx', 'dockerd', 'rootlesskit']) put(pc.p[name])
   put(pc.p.dockerdRootless, ENGINE, 0o755)
   put(pc.database, 'the database')
   return pc

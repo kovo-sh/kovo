@@ -29,11 +29,7 @@ interface Clients {
   BUILDX_VERSION: string
   clientsInstalled(ctx: object): Promise<boolean>
   installClients(ctx: object, pins?: PinTable): Promise<void>
-  installBinaries(
-    ctx: object,
-    pins: Pins & { arch: string },
-    opts: { engine: boolean },
-  ): Promise<void>
+  installBinaries(ctx: object, pins: Pins & { arch: string }): Promise<void>
   kovoClientsReady(home: string, engine: string, dockerHost: string): Record<string, unknown>
 }
 interface Engine {
@@ -154,7 +150,11 @@ describe('linux-clients', () => {
   const table = (pins: Pins): PinTable => ({ x86_64: pins, aarch64: clients.PINS.aarch64 })
 
   test('installs the docker CLI, compose and buildx, but no engine and no manifest', async t => {
-    const h = host(t, cmd => (cmd === 'tar' ? ok() : failed()))
+    const h = host(t, (cmd, args) => {
+      if (cmd === 'tar') h.files.set(h.p.docker, '')
+      const program = args.includes('compose') ? 'compose' : args.includes('buildx') && 'buildx'
+      return cmd === 'tar' || h.files.has(h.p[program || 'docker']) ? ok('v1\n') : failed()
+    })
     await clients.installClients(h.ctx, table(served))
     assert.deepEqual(h.urls, [url.docker, url.compose, url.buildx])
     assert.ok(h.files.has(h.p.compose))
@@ -164,7 +164,7 @@ describe('linux-clients', () => {
 
   test('the engine install also takes the rootless extras', async t => {
     const h = host(t, cmd => (cmd === 'tar' ? ok() : failed()))
-    await clients.installBinaries(h.ctx, { arch: 'x86_64', ...served }, { engine: true })
+    await clients.installBinaries(h.ctx, { arch: 'x86_64', ...served })
     assert.deepEqual(h.urls, [url.docker, url.extras, url.compose, url.buildx])
   })
 
@@ -190,7 +190,7 @@ describe('linux-clients', () => {
   test('installed means every file is there and buildx runs; then nothing is downloaded', async t => {
     let runs = true
     let says = 'github.com/docker/buildx v0.39.1\n'
-    const h = host(t, (_cmd, args) => (args.includes('buildx') && runs ? ok(says) : failed()))
+    const h = host(t, (_cmd, args) => (runs || !args.includes('buildx') ? ok(says) : failed()))
     h.files.set(h.p.docker, '').set(h.p.compose, '')
     assert.equal(await clients.clientsInstalled(h.ctx), false)
     h.files.set(h.p.buildx, '')

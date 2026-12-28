@@ -1,10 +1,12 @@
 // What is left on this computer of the sandbox Kovo ran in, when its engine does not answer. Setup reads it before it installs
 // anything again (`setup-sandbox-gone.mjs`); every other command reads it to say why the engine does not answer. It only looks.
 import { accessSync, constants, lstatSync, readFileSync, statSync } from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { runtimeCommandContext, runWindowsPowerShell } from './runtime/index.mjs'
+import { isOurPid } from './runtime/linux-engine.mjs'
 import { linuxPaths } from './runtime/linux-host.mjs'
-import { vmPaths } from './runtime/linux-vm.mjs'
+import { livePid, vmPaths } from './runtime/linux-vm.mjs'
 import { KOVO_ENGINE_SOURCE, macPaths } from './runtime/macos.mjs'
 import { DISTRO } from './runtime/windows.mjs'
 import { linuxEngine, loadSetupState } from './setup-state.mjs'
@@ -50,13 +52,13 @@ function look(base, path) {
 const unreadable = path => kept(`Kovo could not check whether its sandbox is still in ${path}, so setup installed nothing. ` +
   `If that folder is on a drive that is not connected, connect it, ${AGAIN}.`)
 
-/** The process a Kovo pidfile names still runs, and is still Kovo's (its command line names `mark`). */
-function stillRuns(pidfile, mark) {
+/** Does the background engine that Kovo's pidfile names still run? @param {string} homedir @param {string} pidfile */
+async function engineStillRuns(homedir, pidfile) {
   try {
     const pid = readFileSync(pidfile, 'utf8').trim()
-    return /^\d+$/.test(pid) && readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(mark)
+    return /^\d+$/.test(pid) && (await isOurPid({ fs: fsp, homedir }, pid))
   } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return false
+    if (error?.code === 'ENOENT') return false
     throw error
   }
 }
@@ -64,12 +66,12 @@ function stillRuns(pidfile, mark) {
 export const RUNS_WITHOUT_FILES = kept("Files of Kovo's sandbox are gone, but it still runs, so setup installed nothing over it. " +
   `Restart this computer, ${AGAIN}.`)
 
-/** @param {{ homedir: string }} ctx @returns {SandboxLeft} */
-function vmLeft({ homedir }) {
+/** @param {{ homedir: string }} ctx @returns {Promise<SandboxLeft>} */
+async function vmLeft({ homedir }) {
   const p = vmPaths(homedir)
   const disk = look(homedir, p.disk)
   if (disk === 'unknown') return unreadable(p.vm)
-  if (disk === 'absent') return stillRuns(p.pidfile, p.disk) ? RUNS_WITHOUT_FILES : GONE
+  if (disk === 'absent') return (await livePid({ fs: fsp }, p)) !== null ? RUNS_WITHOUT_FILES : GONE
   // The install boots the disk that is there, also when the small files that say what it is are gone: it never makes a disk
   // over one, and keeps one it cannot use under another name (`linux-vm-disk.mjs`). Files it cannot look at may come back.
   return [p.provisioned, p.instance].some(file => look(homedir, file) === 'unknown') ? unreadable(p.vm) : PROGRAMS_GONE
@@ -84,8 +86,8 @@ function readable(file) {
   }
 }
 
-/** @param {{ homedir: string }} ctx @returns {SandboxLeft} Kovo's own rootless Docker */
-function rootlessLeft({ homedir }) {
+/** @param {{ homedir: string }} ctx @returns {Promise<SandboxLeft>} Kovo's own rootless Docker */
+async function rootlessLeft({ homedir }) {
   const p = linuxPaths(homedir)
   const [manifest, data] = [look(homedir, p.manifest), look(homedir, p.dataRoot)]
   if (manifest === 'unknown' || data === 'unknown') return unreadable(p.root)
@@ -93,7 +95,7 @@ function rootlessLeft({ homedir }) {
   if (manifest === 'present') return readable(p.manifest) ? PROGRAMS_GONE : unreadable(p.root)
   // The install puts the programs back and starts the engine on the data that is there (`runtime/linux.mjs`).
   if (data === 'present') return PROGRAMS_GONE
-  return stillRuns(p.pidfile, p.root) ? RUNS_WITHOUT_FILES : GONE
+  return (await engineStillRuns(homedir, p.pidfile)) ? RUNS_WITHOUT_FILES : GONE
 }
 
 /**
@@ -217,7 +219,7 @@ export async function sandboxLeft(ctx, home, state) {
   switch (ctx.platform) {
     case 'linux': {
       if (linuxEngine(state) === 'vm') return vmLeft(ctx)
-      const own = rootlessLeft(ctx)
+      const own = await rootlessLeft(ctx)
       if (engine === 'kovo-rootless-docker') return own
       // The reused Docker answers: only its compose is missing, which the install adds.
       const info = await runtimeCommandContext(ctx).exec('docker', ['info'], { timeoutMs: PROBE_TIMEOUT_MS })

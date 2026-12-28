@@ -13,6 +13,7 @@ import { createConnection, createServer as createNetServer } from 'node:net'
 import { join } from 'node:path'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
+import { commandLineOrNull } from './linux-host.mjs'
 import { probeKvm } from './linux-kvm.mjs'
 import {
   checkDisk, createDisk, exists, findDisk, newInstance, recordProvisioned, setDiskAside, startTurn, writeWhole,
@@ -26,6 +27,7 @@ import { holdRestart, NOT_RESTARTED, restarted } from './sick-vm.mjs'
  * @typedef {{ env?: Record<string, string | undefined>, timeoutMs?: number }} ExecOptions
  * @typedef {{
  *   readFile(path: string, enc: 'utf8'): Promise<string>,
+ *   readlink(path: string): Promise<string>,
  *   writeFile(path: string, data: string, opts?: { mode?: number, flush?: boolean }): Promise<void>,
  *   rename(from: string, to: string): Promise<void>,
  *   link(from: string, to: string): Promise<void>,
@@ -638,8 +640,7 @@ async function readOrNull(ctx, path) {
     return await ctx.fs.readFile(path, 'utf8')
   } catch (error) {
     const code = /** @type {any} */ (error)?.code
-    // ESRCH: the process ended between the open and the read of its /proc file.
-    if (code === 'ENOENT' || code === 'ESRCH') return null
+    if (code === 'ENOENT') return null
     throw error
   }
 }
@@ -664,11 +665,14 @@ async function powerOffBySsh(ctx, p) {
   return asked.code === 0
 }
 
-/** The QEMU pid from the pidfile, only while that process is alive AND is Kovo's VM (its argv names our disk). */
-async function livePid(ctx, p) {
+/**
+ * The QEMU pid from the pidfile, only while that process is alive AND is Kovo's VM (its argv names our disk).
+ * @param {{ fs: Pick<VmCtx['fs'], 'readFile' | 'readlink'> }} ctx @param {ReturnType<typeof vmPaths>} p @returns {Promise<number | null>}
+ */
+export async function livePid(ctx, p) {
   const text = (await readOrNull(ctx, p.pidfile))?.trim()
   if (!text || !/^\d+$/.test(text)) return null
-  const cmdline = await readOrNull(ctx, `/proc/${text}/cmdline`)
+  const cmdline = await commandLineOrNull(ctx, text)
   return cmdline !== null && cmdline.includes(optValue(p.disk)) ? Number(text) : null
 }
 

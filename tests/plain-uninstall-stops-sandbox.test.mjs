@@ -194,7 +194,15 @@ function insideWsl(t) {
     files: (homedir, world) => {
       const p = linuxPaths(homedir, {})
       put(p.manifest, '{}\n')
-      for (const file of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) put(file)
+      for (const file of [
+        p.docker,
+        p.compose,
+        p.buildx,
+        p.dockerd,
+        p.dockerdRootless,
+        p.rootlesskit,
+      ])
+        put(file)
       put(p.unit, `"--data-root" "${p.dataRoot}"\n`)
       put(p.wslKeeper)
       put(join(p.dataRoot, 'volumes', 'scans'), DATA)

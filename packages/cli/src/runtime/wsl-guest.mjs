@@ -14,7 +14,7 @@
 // - config.cpp makes `/run/WSL/1_interop`, init's own way to Windows, and util.cpp lets every user connect to it. A call through
 //   it needs no terminal window and no session, so it also works from a systemd service and from a background job.
 import { readFileSync } from 'node:fs'
-import { commandPath, exists, identity, linuxPaths, listDir, readOrNull, realPath, run } from './linux-host.mjs'
+import { commandLineOrNull, commandPath, exists, identity, linuxPaths, listDir, readOrNull, realPath, run } from './linux-host.mjs'
 import { wslFailure } from './windows.mjs'
 
 /**
@@ -84,21 +84,11 @@ export async function windowsProgram(ctx, program) {
   return commandPath(ctx, program.slice(program.lastIndexOf('\\') + 1))
 }
 
-/** The command line of a process; none when it has ended. @param {FileCtx} ctx @param {string} pid */
-async function commandLine(ctx, pid) {
-  try {
-    return ((await readOrNull(ctx, `/proc/${pid}/cmdline`)) ?? '').split('\0')
-  } catch (error) {
-    if (/** @type {any} */ (error)?.code === 'ESRCH') return []
-    throw error
-  }
-}
-
 /** The keepers that run now: one, or more when two `kovo` commands started one at once. @param {WslCtx} ctx */
 async function keeperPids(ctx) {
   const { wslKeeper } = linuxPaths(ctx.homedir)
   const pids = (await listDir(/** @type {any} */ (ctx), '/proc')).filter(name => /^\d+$/.test(name))
-  const lines = await Promise.all(pids.map(pid => commandLine(ctx, pid)))
+  const lines = await Promise.all(pids.map(async pid => (await commandLineOrNull(ctx, pid))?.split('\0') ?? []))
   return pids.filter((_, i) => lines[i][1] === '-f' && lines[i][2] === wslKeeper)
 }
 

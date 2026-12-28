@@ -128,7 +128,14 @@ function fakeHost({
   /** Kovo's engine is installed (nothing to download); `running`: it was started by an older Kovo, without cgroupfs. */
   const install = ({ running = false } = {}) => {
     files.set(p.manifest, '{}\n')
-    for (const program of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit])
+    for (const program of [
+      p.docker,
+      p.compose,
+      p.buildx,
+      p.dockerd,
+      p.dockerdRootless,
+      p.rootlesskit,
+    ])
       files.set(program, '')
     if (running) files.set(p.unit, linux.systemdUnit(p, [], {}, []))
     host.service = running
