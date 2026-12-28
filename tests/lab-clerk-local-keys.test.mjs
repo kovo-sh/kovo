@@ -247,7 +247,9 @@ test('a boot passes the keys as compose process env only: never argv, output or 
     kovoProject: 'kovo',
     // Only the question a failed boot asks: is the engine alive?
     docker: async args =>
-      args[0] === 'version' ? { code: 0, stdout: '29.1.3\n', stderr: '' } : assert.fail(`no docker call: ${args.join(' ')}`),
+      args[0] === 'version'
+        ? { code: 0, stdout: '29.1.3\n', stderr: '' }
+        : assert.fail(`no docker call: ${args.join(' ')}`),
     compose: async (args, options) => {
       compose.push({ args, env: options?.env })
       return { code: 1, stdout: '', stderr: `invalid build arg ${APP.pk}\ninvalid value ${APP.sk}` }
