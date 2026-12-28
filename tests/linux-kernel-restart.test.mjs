@@ -155,8 +155,14 @@ test('the pacman hint says to restart after a kernel update before running the s
   const fixes = await hostFixes(ctx, { user: 'ana', uid: '1000' })
   const script = ['set -eu', ...fixes.steps[0].lines].join('\n')
   // Run in a real shell that finds no command, so the install fails and the hint is printed.
-  const run = spawnSync('/bin/sh', ['-c', script], { env: { PATH: '/nonexistent' }, encoding: 'utf8' })
-  assert.match(run.stderr, /pacman -Syu\)\. If that update installed a new kernel, restart the computer\. Then re-run/)
+  const run = spawnSync('/bin/sh', ['-c', script], {
+    env: { PATH: '/nonexistent' },
+    encoding: 'utf8',
+  })
+  assert.match(
+    run.stderr,
+    /pacman -Syu\)\. If that update installed a new kernel, restart the computer\. Then re-run/,
+  )
 })
 
 test('kovo setup asks for the restart until it happened, then goes on by itself', async t => {
@@ -177,7 +183,11 @@ test('kovo setup asks for the restart until it happened, then goes on by itself'
     assert.equal(data.complete, false)
     assert.equal(data.restartPending, false)
     assert.equal(data.sandboxScript, undefined)
-    assert.deepEqual(data.next, { kind: 'needs_human', step: 'runtime', command: 'kovo setup --json' })
+    assert.deepEqual(data.next, {
+      kind: 'needs_human',
+      step: 'runtime',
+      command: 'kovo setup --json',
+    })
     assert.deepEqual(
       envelope.remediation.map(({ message, command }) => ({ message, command })),
       [{ message: 'Restart the computer, then continue setup', command: 'kovo setup --json' }],
