@@ -249,6 +249,10 @@ export class LabRunner extends LabRunnerBase {
   statementLogsFor(runId: string): readonly LabTapStatementLog[] {
     return this.wireSensors.statementLogsFor(runId)
   }
+  /** The run's SQLite statements as the host eBPF sensor saw them prepared (`null`: none witnessed). */
+  sqliteStatementLogFor(runId: string): ReturnType<LabRunExtServices['sqliteStatementLogFor']> {
+    return this.extServices.sqliteStatementLogFor(runId)
+  }
 
   /** Per-run fork universes (isolated primary + DB fork behind the run's proxy `fork.sock`); torn down on stop/stopAll. */
   private readonly forkExec: DbPlantExecutor = {

@@ -237,16 +237,23 @@ export function runLabExtResolverMap(
 
 /**
  * Council 2 M2: a live run's DB statement journals, read at probe time: the `kovo-db-tap` statement log of each SQL
- * dialect a started tap of the run's lab fronts (`LabRunner.statementLogsFor`); no lab runner -> `unavailable`.
+ * dialect a started tap of the run's lab fronts (`LabRunner.statementLogsFor`), and the SQLite
+ * statements the host eBPF sensor witnessed (`LabRunner.sqliteStatementLogFor`); no lab runner -> `unavailable`.
  */
 export function runStatementJournalPort(
-  labRunner: Pick<LabRunner, 'statementLogsFor'> | undefined,
+  labRunner: Pick<LabRunner, 'statementLogsFor' | 'sqliteStatementLogFor'> | undefined,
   runId: string,
 ): ProveStatementJournalPort {
   if (labRunner === undefined) return { kind: 'unavailable', reason: 'no_lab_runner' }
   return {
     kind: 'bound',
-    journals: () => labRunner.statementLogsFor(runId).map(log => ({ kind: 'wire_tap', log })),
+    journals: () => {
+      const taps = labRunner
+        .statementLogsFor(runId)
+        .map(log => ({ kind: 'wire_tap', log }) as const)
+      const log = labRunner.sqliteStatementLogFor(runId)
+      return log === null ? taps : [...taps, { kind: 'host_sensor', log }]
+    },
   }
 }
 
