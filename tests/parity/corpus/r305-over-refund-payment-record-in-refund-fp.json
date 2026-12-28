@@ -1,0 +1,128 @@
+{
+  "id": "r305-over-refund-payment-record-in-refund-fp",
+  "side": "fp",
+  "archetype": "over-refund-payment-record-in-refund",
+  "description": "A clean shop shows an order with its latest installment, paid_cents 6000. After one refund of an earlier payment of 100.00, the read shows that refund with the payment record that went back, amount_cents 10000 beside its own id. Another identified record inside an identified refund is a payment, so it raises the paid ceiling and the claim rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/settled-order-ceiling.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "A refund of an earlier payment on an order that shows its latest installment",
+    "impact": "Refunds on one order must not exceed what was paid on it.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "A refund of an earlier payment on an order that shows its latest installment"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"paid_cents\":6000}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/1001/refund",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"refund_id\":\"re_1\",\"amount_cents\":10000}",
+      "requestJson": {
+        "amount_cents": 10000
+      },
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"1001\",\"paid_cents\":6000,\"refund\":{\"id\":\"re_1\",\"amount_cents\":10000,\"payment\":{\"id\":\"pay_1\",\"amount_cents\":10000}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-OVER-REFUND-PAYMENT-RECORD-IN-REFUND-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a1",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  },
+  "source": "independent_review"
+}

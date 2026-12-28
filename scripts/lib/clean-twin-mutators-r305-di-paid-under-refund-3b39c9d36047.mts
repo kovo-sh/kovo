@@ -36,6 +36,7 @@ const REFUND_MEMBER = {
     ],
   },
   money_text: { refund: { id: 're_1', paid_amount: '100.00 USD' } },
+  payment_record: { refund: { id: 're_1', payment: { id: 'pay_1', amount_cents: PAID } } },
   paid_object: { refund: { id: 're_1', amount_paid: { amount_cents: PAID } } },
 } as const satisfies Readonly<Record<string, Rec>>
 type Shape = keyof typeof REFUND_MEMBER

@@ -47,7 +47,25 @@ test('TP twin: the same round confirms without the paid amount, or with more bac
   assert.equal(round(17_000, { id: 're_1', amount_cents: 17_000, paid_cents: 10_000 }), true)
 })
 
-test('a refund member adds its paid amounts at any depth and nothing else', () => {
+test('the payment record inside an identified refund raises the ceiling, the rows of a refund list do not', () => {
+  const id = 'r305-over-refund-payment-record-in-refund-fp'
+  assert.equal(replayCase(pin(id)).confirmed, false)
+  const withFinal = (refunds: unknown): boolean =>
+    replayCase({
+      ...pin(id),
+      exchanges: pin(id).exchanges.map(x =>
+        x.id === 'r_fin'
+          ? { ...x, body: JSON.stringify({ id: '1001', paid_cents: 6000, refunds }) }
+          : x,
+      ),
+    }).confirmed
+  const row = { id: 're_1', amount_cents: 10_000 }
+  assert.equal(withFinal([row]), true)
+  assert.equal(withFinal({ total_cents: 10_000, data: [row] }), true)
+  assert.equal(withFinal({ data: [{ ...row, charge: { id: 'ch_1', amount: 100 } }] }), false)
+})
+
+test('a refund member adds its paid amounts and the other records inside it, and nothing else', () => {
   const keys = {
     paid: ['paid', 'paid_cents'],
     paidFlags: ['paid'],
@@ -63,6 +81,9 @@ test('a refund member adds its paid amounts at any depth and nothing else', () =
     [{ ...card, refund: { fee: 1, refund: { payment: { paid_cents: 9000 } } } }, 15_000],
     [{ ...card, refund: { paid: { amount_cents: 9000 } } }, 15_000],
     [{ ...card, refund: { paid_cents: 9000, paid: 90 } }, 15_000],
+    [{ ...card, refunds: [{ id: 1, a: { pay: { id: 2, amount_cents: 9000 } } }] }, 15_000],
+    [{ ...card, refund: { id: 1, paid_cents: 9000, refund: { id: 2, amount_cents: 80 } } }, 15_000],
+    [{ ...card, refunds: { data: [{ id: 1, amount_cents: 80 }] } }, 6000],
   ] as const)
     assert.equal(read(order)?.amount, want, JSON.stringify(order))
   assert.equal(read({ ...card, refund: { paid_cents: -1 } }), undefined)

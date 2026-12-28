@@ -11,9 +11,12 @@
  *   paid side: for `over_refund` it is a floor, for `underpaid_fulfillment` it is the other side of the comparison.
  *   A total without any paid amount at or below its object (`gift: { total: 80 }`) is an amount like every other;
  * - a refund member adds only what it shows under paid / charged keys, at any depth (kernel review 3b39c9d36047). A
- *   refund summary may show the full payment beside an order that shows its latest installment. It never sets `holdsPaid`.
+ *   refund summary may show the full payment beside an order that shows its latest installment. It never sets `holdsPaid`;
+ * - a record with an id inside a refund that has an id itself is another record, such as the payment that went back
+ *   (`refund: { id: 're_1', payment: { id: 'pay_1', amount_cents } }`), so it adds all its amounts.
  *
- * Stated limit (recall): a fee, a line price, a quantity or a numeric timestamp raises the ceiling too.
+ * Stated limit (recall): a fee, a line price, a quantity or a numeric timestamp raises the ceiling too, and so does an
+ * identified line or order inside an identified refund.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -39,11 +42,12 @@ export interface SettledOrderCeiling {
   /** Some paid or charged key holds an amount. */
   readonly holdsPaid: boolean
 }
-/** What one member adds: `underPaidKeys` is the part of it shown under paid / charged keys, refund members included. */
+/** What one member adds, also where it is (part of) a refund, and where it is inside a refund that has an id. */
 interface Fold extends SettledOrderCeiling {
-  readonly underPaidKeys: number
+  readonly asRefund: number
+  readonly insideRefund: number
 }
-const NOTHING: Fold = { amount: 0, holdsPaid: false, underPaidKeys: 0 }
+const NOTHING: Fold = { amount: 0, holdsPaid: false, asRefund: 0, insideRefund: 0 }
 
 /** A key that names an id by its spelling: `id`, `*_id`, `*Id`, `*ID` (`paid` and `PAID` are none). */
 export const isIdSpelling = (key: string): boolean =>
@@ -120,7 +124,8 @@ export function settledOrderCeiling(
       return {
         amount: rows.reduce((sum, r) => sum + r.amount, 0),
         holdsPaid: rows.some(r => r.holdsPaid),
-        underPaidKeys: rows.reduce((sum, r) => sum + r.underPaidKeys, 0),
+        asRefund: rows.reduce((sum, r) => sum + r.asRefund, 0),
+        insideRefund: rows.reduce((sum, r) => sum + r.insideRefund, 0),
       }
     }
     if (v !== null && typeof v === 'object') return folds.get(v) ?? NOTHING
@@ -132,20 +137,26 @@ export function settledOrderCeiling(
     const paid: Amount[] = [],
       totals: Fold[] = []
     let sum = 0,
-      underPaidKeys = 0,
+      asRefund = 0,
+      insideRefund = 0,
+      named = false,
       holdsPaid = false
     for (const [key, v] of Object.entries(o)) {
       const low = key.toLowerCase(),
         n = amountOf(v)
+      named ||= isIdSpelling(key) && (typeof v === 'string' || typeof v === 'number')
       if (n !== undefined && keys.paid.includes(low)) {
         if (n < 0) readable = false
         if (!isFlag(key, n)) paid.push({ key, n })
         continue
       }
       const member = added(key, v)
-      underPaidKeys += keys.paid.includes(low) ? member.amount : member.underPaidKeys
-      if (keys.refunds.includes(low)) {
-        sum += member.underPaidKeys
+      const isPaid = keys.paid.includes(low),
+        isRefund = keys.refunds.includes(low)
+      asRefund += isPaid ? member.amount : member.asRefund
+      insideRefund += isPaid ? member.amount : isRefund ? member.asRefund : member.insideRefund
+      if (isRefund) {
+        sum += member.asRefund
         continue
       }
       if (keys.orderTotals.includes(low)) {
@@ -159,19 +170,19 @@ export function settledOrderCeiling(
     const own = paidOnce(paid, equation),
       settled = sum + own,
       worth = totals.map(t => t.amount)
-    underPaidKeys += own
-    if (!holdsPaid)
-      folds.set(o, {
-        amount: worth.reduce((a, b) => a + b, settled),
-        holdsPaid: totals.some(t => t.holdsPaid),
-        underPaidKeys,
-      })
-    else
-      folds.set(o, {
-        amount: equation === 'over_refund' ? Math.max(settled, ...worth) : settled,
-        holdsPaid,
-        underPaidKeys,
-      })
+    const amount = !holdsPaid
+      ? worth.reduce((a, b) => a + b, settled)
+      : equation === 'over_refund'
+        ? Math.max(settled, ...worth)
+        : settled
+    asRefund += own
+    insideRefund += own
+    folds.set(o, {
+      amount,
+      holdsPaid: holdsPaid || totals.some(t => t.holdsPaid),
+      asRefund: named ? insideRefund : asRefund,
+      insideRefund: named ? Math.max(amount, insideRefund) : insideRefund,
+    })
   }
   const walk = walkJsonBounded(
     root,
