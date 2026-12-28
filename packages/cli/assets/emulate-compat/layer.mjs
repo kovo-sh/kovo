@@ -32,6 +32,26 @@ const PORT_POLL_PAUSE_MS = 100
 const SERVICE_NAME = /^[a-z][a-z0-9-]*$/
 /** The one top-level seed key that is not a service (Emulate's named tokens). */
 const SEED_TOKENS_KEY = 'tokens'
+/** Starts the log line of a failure caused by what the lab file gave this container (`emulateFault` in the CLI's
+ * `lab-emulate-layer.mjs` reads it). Any other failure is Kovo's own. */
+const LAB_FILE_FAULT = 'kovo-compat lab-file-fault: '
+
+/** The seed, the arguments, the environment or the mounts the lab file gave are wrong. */
+class LabFileFault extends Error {}
+
+/**
+ * Run a step that reads what the lab file gave. An `Error` it throws on purpose, or one whose code is in `codes`, is the
+ * lab file's; a crash (`TypeError`, ...) stays Kovo's.
+ * @template T @param {() => T | Promise<T>} step @param {string[]} [codes] @returns {Promise<T>}
+ */
+async function readingLabFile(step, codes = []) {
+  try {
+    return await step()
+  } catch (error) {
+    const deliberate = Object.getPrototypeOf(error) === Error.prototype && error.code === undefined
+    throw deliberate || codes.includes(error?.code) ? new LabFileFault(error.message, { cause: error }) : error
+  }
+}
 
 /**
  * Parse Emulate's `start` arguments. Flags the layer does not understand are refused rather than dropped.
@@ -121,6 +141,31 @@ function freePort() {
   })
 }
 
+/**
+ * Whether Emulate starts here without the lab's seed: then the seed is why it exited, else this image is. Each service
+ * starts alone, on loopback, and is stopped as soon as it listens.
+ * @param {string[]} emulateCommand @param {string[]} services
+ */
+async function startsWithoutSeed([command, ...prefix], services) {
+  for (const service of services) {
+    const port = await freePort()
+    const args = [...prefix, 'start', '--host', '127.0.0.1', '--port', String(port), '--service', service]
+    const child = spawn(command, args, { stdio: 'ignore' })
+    let done = false
+    const ended = new Promise(resolve => {
+      child.once('exit', resolve)
+      child.once('error', resolve)
+    }).then(() => {
+      done = true
+    })
+    while (!done && !(await accepts(port))) await new Promise(resolve => setTimeout(resolve, PORT_POLL_PAUSE_MS))
+    if (done) return false
+    child.kill('SIGTERM')
+    await ended
+  }
+  return true
+}
+
 /** @param {import('node:http').Server} server @param {number} port @param {string} host */
 function listen(server, port, host) {
   return new Promise((resolve, reject) => {
@@ -149,19 +194,28 @@ function closeServer(server) {
  */
 export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
   const args = parseStartArgs(argv)
-  if (args.kind === 'usage') throw new Error(`usage: layer.mjs start --host <addr> --seed <file> --service <names>: ${args.message}`)
-  const seed = JSON.parse(readFileSync(args.seedPath, 'utf8'))
-  if (seed === null || typeof seed !== 'object' || Array.isArray(seed)) throw new Error(`${args.seedPath} is not a JSON object`)
+  if (args.kind === 'usage') throw new LabFileFault(`usage: layer.mjs start --host <addr> --seed <file> --service <names>: ${args.message}`)
+  let seed
+  try {
+    seed = JSON.parse(readFileSync(args.seedPath, 'utf8'))
+  } catch (error) {
+    throw new LabFileFault(`cannot read the seed ${args.seedPath}: ${error.message}`, { cause: error })
+  }
+  if (seed === null || typeof seed !== 'object' || Array.isArray(seed))
+    throw new LabFileFault(`${args.seedPath} is not a JSON object`)
   const front = tlsFile === null ? null : readFrontConfig(tlsFile)
-  const fixes = await loadFixes(args.services, seed, { env: process.env, log, fronted: front?.hosts ?? [] })
-  const ownSeeds = await emulateSeeds(args.services, seed)
+  // A service's code that does not load is Kovo's fault, never the seed's.
+  for (const service of args.services) await serviceModule(service)
+  const host = { env: process.env, log, fronted: front?.hosts ?? [] }
+  const fixes = await readingLabFile(() => loadFixes(args.services, seed, host))
+  const ownSeeds = await readingLabFile(() => emulateSeeds(args.services, seed))
 
   /** @type {PortMapping[]} */
   const ports = []
   for (const service of args.services) {
     const publicPort = seed[service]?.port
     if (!(Number.isInteger(publicPort) && publicPort > 0 && publicPort < 65536))
-      throw new Error(`the seed gives ${service} no pinned port`)
+      throw new LabFileFault(`the seed gives ${service} no pinned port`)
     ports.push({ service, publicPort, internalPort: await freePort() })
   }
   // Emulate reads its ports from the seed, so it gets a copy with each service's internal port and each service's own
@@ -169,7 +223,8 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
   // writes must use.
   const derived = { ...seed }
   for (const { service, internalPort } of ports) derived[service] = { ...ownSeeds.get(service), port: internalPort }
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-compat-'))
+  // A `read_only` service without a `/tmp` tmpfs has nowhere to write.
+  const dir = await readingLabFile(() => mkdtempSync(join(tmpdir(), 'kovo-compat-')), ['EROFS', 'EACCES'])
   const derivedPath = join(dir, 'emulate.config.json')
   writeFileSync(derivedPath, JSON.stringify(derived), { mode: 0o600 })
 
@@ -207,14 +262,20 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
     // (connection refused) it would see from Emulate alone.
     for (const { internalPort } of ports) {
       while (!(await accepts(internalPort))) {
-        if (childDone) throw new Error(`Emulate exited before it listened on its internal port ${internalPort}`)
+        if (childDone) {
+          const why = `Emulate exited before it listened on its internal port ${internalPort}`
+          if (await startsWithoutSeed(emulateCommand, args.services))
+            throw new LabFileFault(`${why}, and it starts without the seed: the seed holds something Emulate cannot read`)
+          throw new Error(why)
+        }
         await new Promise(resolve => setTimeout(resolve, PORT_POLL_PAUSE_MS))
       }
     }
     for (const { service, publicPort, internalPort } of ports) {
       const server = createProxy({ service, upstreamPort: internalPort, fixes: fixes.get(service) ?? [], log })
       servers.push(server)
-      await listen(server, publicPort, args.host)
+      // A seed port two services share, or one this user may not open.
+      await readingLabFile(() => listen(server, publicPort, args.host), ['EADDRINUSE', 'EACCES'])
       log(`kovo-compat service=${service} listening=${args.host}:${publicPort} emulate=127.0.0.1:${internalPort}`)
     }
     if (front !== null) {
@@ -238,7 +299,8 @@ async function main() {
     const tlsFile = process.env[FAKE_TLS_ENV] ?? null
     layer = await startLayer({ argv: process.argv.slice(2), emulateCommand: ['emulate'], tlsFile, log })
   } catch (error) {
-    log(`kovo-compat failed: ${error instanceof Error ? error.message : String(error)}`)
+    const start = error instanceof LabFileFault ? LAB_FILE_FAULT : 'kovo-compat failed: '
+    log(`${start}${error instanceof Error ? error.message : String(error)}`)
     process.exit(1)
   }
   let stopping = false

@@ -1,0 +1,197 @@
+/**
+ * Every image the CLI itself builds on, runs or pulls is named with a digest, so nothing the user's Docker already has
+ * under a tag can take its place (an older Node under `node:22-bookworm-slim` once stopped every lab with fakes).
+ *
+ * Read from `packages/cli/{src,assets}`, by position: an `image` property, a const or property named `*IMAGE` /
+ * `*IMAGES`, a `FROM` / `COPY --from=` line in a string or a Dockerfile, the image argument of a `pull` / `run` /
+ * `create` argument list, and `image:` in YAML. A reference that is only a variable is checked where the variable is
+ * set. Kovo's own published images (`ghcr.io/kovo-sh/`) are named by release tag, since a source tree cannot hold the
+ * digest of an image built from it; `server-pin.mjs` checks them. Images of the user's lab file are never in these files.
+ */
+import ts from 'typescript-v6'
+import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
+
+const ROOTS = ['packages/cli/src', 'packages/cli/assets']
+const SOURCE = /\.m?[jt]s$/
+const PINNED = /@sha256:[0-9a-f]{64}$/
+const OWN_IMAGE = /^ghcr\.io\/kovo-sh\//
+const VARIABLE_ONLY = /^\$\{[^{}]*\}$/
+const COMPOSE_DEFAULT = /^\$\{\w+:?-(.*)\}$/
+const IMAGE_NAME = /(?:^image|IMAGES?)$/
+const FROM_LINE = /^\s*(?:FROM\s+(?:--\S+\s+)*|COPY\s+(?:--\S+\s+)*--from=)(\S+)/
+const YAML_IMAGE = /^\s*(?:-\s+)?(?:image|\w*_IMAGE):\s*["']?([^\s"'#]+)/
+/** `name:tag` or `name@digest`, as an argument (not `KEY=value`, a flag or a path). */
+const IMAGE_SHAPE =
+  /^[a-z0-9][a-z0-9._/-]*(?::[0-9]+\/[a-z0-9._/-]+)?(?::\w[\w.-]*)?(?:@sha256:[0-9a-f]+)?$/
+const STARTS_IMAGE = new Set(['pull', 'run', 'create'])
+
+function isPinned(ref: string): boolean {
+  const fallback = COMPOSE_DEFAULT.exec(ref)?.[1]
+  if (fallback !== undefined) return isPinned(fallback)
+  return VARIABLE_ONLY.test(ref) || OWN_IMAGE.test(ref) || PINNED.test(ref)
+}
+
+/** The image arguments of `pull <image>` / `run ... <image>`: words of the shape of a tagged image that follow no flag. */
+function commandImages(words: readonly (string | null)[]): string[] {
+  const verb = words[0] === 'docker' ? 1 : 0
+  if (!STARTS_IMAGE.has(words[verb] ?? '')) return []
+  return words.filter((w, i): w is string => {
+    if (w === null || i <= verb || !IMAGE_SHAPE.test(w)) return false
+    const before = words[i - 1]
+    const free = before === null || before === undefined || !before.startsWith('-')
+    return free && (/[:@]/.test(w) || words[verb] === 'pull')
+  })
+}
+
+type Report = (line: number, ref: string) => void
+
+function checkText(text: string, firstLine: number, report: Report): void {
+  text.split('\n').forEach((line, i) => {
+    const from = FROM_LINE.exec(line)?.[1]
+    // `COPY --from=build` and `FROM scratch` name no image.
+    if (
+      from !== undefined &&
+      from !== 'scratch' &&
+      (!line.includes('--from=') || /[:@/]/.test(from))
+    )
+      report(firstLine + i, from)
+  })
+}
+
+/** The exported string constants of the CLI, by name: a template in another file may use one. */
+function exportedStrings(sources: readonly ts.SourceFile[]): Map<string, ts.Expression> {
+  const out = new Map<string, ts.Expression>()
+  for (const st of sources.flatMap(sf => [...sf.statements])) {
+    if (
+      !ts.isVariableStatement(st) ||
+      !st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+    )
+      continue
+    for (const d of st.declarationList.declarations)
+      if (ts.isIdentifier(d.name) && d.initializer && ts.isStringLiteralLike(d.initializer))
+        out.set(d.name.text, d.initializer)
+  }
+  return out
+}
+
+function checkSource(
+  sf: ts.SourceFile,
+  shared: ReadonlyMap<string, ts.Expression>,
+  report: Report,
+): void {
+  const consts = new Map(shared)
+  const collect = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
+      consts.set(node.name.text, node.initializer)
+    ts.forEachChild(node, collect)
+  }
+  collect(sf)
+  const lineOf = (node: ts.Node): number =>
+    sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+  /** A literal's text, a template's with string constants filled in and `${...}` for anything else. */
+  const textOf = (node: ts.Node): string | null => {
+    if (ts.isStringLiteralLike(node)) return node.text
+    if (!ts.isTemplateExpression(node)) return null
+    const span = (s: ts.TemplateSpan): string => {
+      const set = ts.isIdentifier(s.expression) ? consts.get(s.expression.text) : undefined
+      return (set !== undefined && ts.isStringLiteralLike(set) ? set.text : '${}') + s.literal.text
+    }
+    return node.head.text + node.templateSpans.map(span).join('')
+  }
+  /** Every image an expression in an image position can be. */
+  const checkImage = (wrapped: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): void => {
+    const node = unwrapExpression(wrapped)
+    if (seen.has(node)) return
+    const next = new Set(seen).add(node)
+    const text = textOf(node)
+    if (text !== null) report(lineOf(node), text)
+    else if (ts.isConditionalExpression(node))
+      for (const branch of [node.whenTrue, node.whenFalse]) checkImage(branch, next)
+    else if (ts.isBinaryExpression(node))
+      for (const side of [node.left, node.right]) checkImage(side, next)
+    else if (ts.isIdentifier(node)) {
+      const set = consts.get(node.text)
+      if (set !== undefined) checkImage(set, next)
+    } else if (ts.isCallExpression(node)) for (const arg of node.arguments) checkImage(arg, next)
+    else if (ts.isArrayLiteralExpression(node)) for (const el of node.elements) checkImage(el, next)
+    else if (ts.isObjectLiteralExpression(node))
+      for (const p of node.properties)
+        if (ts.isPropertyAssignment(p)) checkImage(p.initializer, next)
+  }
+  const visit = (node: ts.Node): void => {
+    if ((ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node)) && node.initializer) {
+      const name =
+        ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name) ? node.name.text : ''
+      // An `image` object (a VM disk image, a compose model) is no reference.
+      if (IMAGE_NAME.test(name) && !(name === 'image' && !isReference(node.initializer)))
+        checkImage(node.initializer)
+    }
+    const text = textOf(node)
+    if (text !== null) checkText(text, lineOf(node), report)
+    if (ts.isArrayLiteralExpression(node)) {
+      const words = node.elements.map(textOf)
+      for (const ref of commandImages(words))
+        report(lineOf(node.elements[words.lastIndexOf(ref)]!), ref)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+}
+
+/** Whether an `image` value can be a reference: not an object, an array or a call's result. */
+const isReference = (node: ts.Expression): boolean =>
+  !ts.isObjectLiteralExpression(node) &&
+  !ts.isArrayLiteralExpression(node) &&
+  !ts.isCallExpression(node)
+
+function check(ctx: RepoInvariantContext): readonly string[] {
+  const out = new Set<string>()
+  const files = ROOTS.flatMap(root => (ctx.exists(root) ? ctx.files(root) : []))
+  const shared = exportedStrings(files.filter(f => SOURCE.test(f)).map(f => ctx.sourceFile(f)))
+  for (const file of files) {
+    const report: Report = (line, ref) => {
+      if (!isPinned(ref))
+        out.add(
+          `${file}:${line}: the image ${ref} has no digest; name it as <image>:<tag>@sha256:<digest>`,
+        )
+    }
+    if (SOURCE.test(file)) checkSource(ctx.sourceFile(file), shared, report)
+    else if (/\.ya?ml$/.test(file))
+      ctx
+        .read(file)
+        .split('\n')
+        .forEach((line, i) => {
+          const ref = YAML_IMAGE.exec(line)?.[1]
+          if (ref !== undefined) report(i + 1, ref)
+        })
+    else if (/(?:^|\/)Dockerfile[^/]*$/.test(file)) checkText(ctx.read(file), 1, report)
+    else if (/\.(?:sh|ps1)$/.test(file))
+      ctx
+        .read(file)
+        .split('\n')
+        .forEach((line, i) => {
+          const words = line.trim().split(/\s+/)
+          const at = words.indexOf('docker')
+          if (at !== -1 && !line.trim().startsWith('#'))
+            for (const ref of commandImages(words.slice(at))) report(i + 1, ref)
+        })
+  }
+  return [...out]
+}
+
+const DIGEST = `sha256:${'0'.repeat(64)}`
+export const invariant: RepoInvariant = {
+  id: 'cli-images-pinned',
+  description: 'every image the CLI builds on, runs or pulls has a digest',
+  check,
+  fixtures: {
+    clean: {
+      'packages/cli/src/a.mjs': `export const GATE_IMAGE = 'node:22@${DIGEST}'\nexport const file = \`FROM \${GATE_IMAGE}\`\n`,
+      'packages/cli/assets/docker-compose.yml': `services:\n  a:\n    image: proxy:1@${DIGEST}\n  b:\n    image: ghcr.io/kovo-sh/kovo:\${V:-latest}\n`,
+    },
+    violating: {
+      'packages/cli/src/a.mjs': `export const file = ['# made by Kovo', 'FROM node:22-bookworm-slim'].join('\\n')\n`,
+    },
+  },
+}

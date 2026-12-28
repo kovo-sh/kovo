@@ -27,6 +27,9 @@ const ASSETS = join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')
 const emulate = await import(
   pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-emulate.mjs')).href
 )
+const { GATE_IMAGE } = await import(
+  pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'lab-egress.mjs')).href
+)
 const windows = await import(
   pathToFileURL(join(ROOT, 'packages', 'cli', 'src', 'setup-windows.mjs')).href
 )
@@ -85,7 +88,7 @@ test('a seeded lab gets the pinned Dockerfile and a byte-identical copy of the c
   )
   const lines = dockerfile.split('\n').filter(line => line !== '' && !line.startsWith('#'))
   assert.deepEqual(lines, [
-    'FROM node:22-bookworm-slim',
+    `FROM ${GATE_IMAGE}`,
     'COPY emulate-install/ /opt/emulate/',
     'RUN cd /opt/emulate && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=http && npm cache clean --force',
     'ENV PATH=/opt/emulate/node_modules/.bin:$PATH',

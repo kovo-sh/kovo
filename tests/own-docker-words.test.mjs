@@ -265,6 +265,14 @@ test('an uninstall script that fails halfway stays, and does not say that it is 
 const KOVO_IMAGE = 'ghcr.io/kovo-sh/kovo:v1.0.0'
 const WORKER_IMAGE = 'ghcr.io/kovo-sh/kovo-worker:v1.0.0'
 
+/** The proxy image as the compose file of the stack names it. */
+function proxyInCompose() {
+  const compose = readFileSync(join(ROOT, 'packages/cli/assets/docker-compose.yml'), 'utf8')
+  const ref = /image: (tecnativa\/\S+@sha256:[0-9a-f]{64})\n/.exec(compose)?.[1]
+  assert.ok(ref, 'the compose file pins the proxy image')
+  return ref
+}
+
 /** `kovo uninstall --purge` of a Kovo that was installed again after its folder was deleted, before setup ran. */
 async function purge(t, world) {
   const homedir = tempDir(t)
@@ -323,6 +331,28 @@ test("the proxy image an earlier Kovo left is named as maybe Kovo's, with the co
     [PROXY, 'debian:13'],
   )
   // The name Kovo looks for is the one its stack runs.
-  const compose = readFileSync(join(ROOT, 'packages/cli/assets/docker-compose.yml'), 'utf8')
-  assert.ok(compose.includes(`image: ${PROXY}\n`))
+  assert.equal(proxyInCompose().split('@')[0], PROXY)
+})
+
+test('the proxy image this Kovo pulled is found by its digest alone, and another digest of it is not', async t => {
+  const [repository, digest] = [PROXY.split(':')[0], proxyInCompose().split('@')[1]]
+  // Docker gives an image that was pulled by digest no tag.
+  const pulled = (name, hash) => ({
+    ...image(name, 25e6, '2026-01-01T00:00:00Z'),
+    RepoTags: [],
+    RepoDigests: [`${repository}@${hash}`],
+  })
+  const mine = pulled('this', digest)
+  const other = pulled('other', `sha256:${'0'.repeat(64)}`)
+  const world = computer({
+    images: [mine, other, image(KOVO_IMAGE, 5.4e9, '2026-06-01T00:00:00Z')],
+  })
+  const { data } = await purge(t, world)
+  const id = mine.Id.slice('sha256:'.length, 'sha256:'.length + 12)
+  assert.ok(
+    data.message.includes(`${repository} (${id}), 25 MB. This image may be Kovo's`),
+    data.message,
+  )
+  assert.ok(data.message.includes(`\`docker image rm ${id}\``), data.message)
+  assert.deepEqual(world.images, [mine, other])
 })

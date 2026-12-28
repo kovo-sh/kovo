@@ -47,6 +47,7 @@ import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
 import { isPublicDnsShape, labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
 import { closeToHost, lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 import { isHostName } from './lab-repo-config.mjs'
+import { GATE_IMAGE } from './node-image.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -145,8 +146,7 @@ const TRUST_COPY_SCRIPT = [
 ].join('\n')
 /** Lets the gate (non-root, no capabilities) listen on ports below 1024 inside its own network namespace. */
 const LOW_PORTS_SYSCTL = 'net.ipv4.ip_unprivileged_port_start'
-/** Emulate's own pinned base image (`lab-emulate-layer.mjs`), by multi-arch index digest. */
-export const GATE_IMAGE = 'node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e'
+export { GATE_IMAGE }
 const GATE_SOURCE = readFileSync(new URL('../assets/lab-egress/gate.mjs', import.meta.url), 'utf8')
 const GATE_CONFIG_ENV = 'KOVO_EGRESS_GATE'
 /** Loopback names a build step reaches without any proxy. */

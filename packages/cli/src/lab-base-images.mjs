@@ -25,6 +25,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { extractPlainTar } from './extract-tgz.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
+import { GATE_IMAGE } from './node-image.mjs'
 import { pulledImages } from './stack-files.mjs'
 import { printedCommand } from './user-command.mjs'
 
@@ -37,8 +38,9 @@ import { printedCommand } from './user-command.mjs'
  *   | { kind: 'refused', reason: string }} BaseImagePlan `uses` per built service; `refs`: every image to pull, once;
  *   `registries`: the registries they come from
  * @typedef {{ kind: 'staged', dir: string, override: string | null }
- *   | { kind: 'failed', fixBy: 'compose_file' | 'this_computer', reason: string, logTail: string[] }} BaseImageStage
- *   `fixBy`: `compose_file` when a pull failed, `this_computer` when an image that is there cannot be used; `override`: the `compose build` override
+ *   | { kind: 'failed', fixBy: 'compose_file' | 'this_computer' | 'kovo', reason: string, logTail: string[] }} BaseImageStage
+ *   `fixBy`: `compose_file` when a pull failed (`kovo`: of Kovo's own image), `this_computer` when an image
+ *   that is there cannot be used; `override`: the `compose build` override
  *   (JSON, fed on stdin) naming each layout; null when nothing was pulled. `dir`: the layouts, removed after the builds
  * @typedef {{ kind: 'present', platform: string | null } | { kind: 'missing' } | { kind: 'unreadable', reason: string, logTail: string[] }}
  *   EngineImage what the engine has under a reference; `platform`: `os/arch[/variant]`, null when the image names none
@@ -476,7 +478,7 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
   mkdirSync(dir, { recursive: true })
   /** @type {Map<string, string>} */
   const layouts = new Map()
-  /** @param {string} reason @param {string[]} logTail @param {'compose_file' | 'this_computer'} fixBy */
+  /** @param {string} reason @param {string[]} logTail @param {'compose_file' | 'this_computer' | 'kovo'} fixBy */
   const fail = (reason, logTail, fixBy = 'this_computer') => {
     rmSync(dir, { recursive: true, force: true })
     return { kind: /** @type {const} */ ('failed'), fixBy, reason, logTail }
@@ -500,13 +502,13 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
     const pulled = image.kind === 'missing' ? await engine.docker(['pull', ref]) : null
     if (pulled !== null && pulled.code !== 0) {
       const tail = boundedLogTail(output(pulled))
-      return fail(
-        `Kovo could not pull the base image ${ref} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. ` +
-          'Check the image name and tag in the Dockerfile (a private image needs the engine signed in to its ' +
-          'registry), then retry `kovo lab boot --json`.',
-        tail,
-        'compose_file',
-      )
+      const why = `Kovo could not pull the base image ${ref} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. `
+      const fix = ref === GATE_IMAGE
+        ? "It is the base of Kovo's own fake vendor container, so the lab file is not wrong: check that this computer can " +
+          `download from Docker Hub, ${RETRY}`
+        : 'Check the image name and tag in the Dockerfile (a private image needs the engine signed in to its ' +
+          `registry), ${RETRY}`
+      return fail(why + fix, tail, ref === GATE_IMAGE ? 'kovo' : 'compose_file')
     }
     const archive = join(dir, `${i}.tar`)
     const saved = await saveImage(engine, archive, ref, platform)

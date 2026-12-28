@@ -13,7 +13,7 @@
 
 services:
   docker-proxy:
-    image: tecnativa/docker-socket-proxy:0.3
+    image: tecnativa/docker-socket-proxy:0.3@sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2
     restart: unless-stopped
     # Host-side engine socket (read-only, proxy only). Defaults to the rootful socket; `kovo up` sets
     # KOVO_DOCKER_SOCK to the active engine socket (rootless: $XDG_RUNTIME_DIR/docker.sock / DOCKER_HOST).
