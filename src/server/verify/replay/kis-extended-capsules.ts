@@ -603,6 +603,29 @@ function factOfArm(a: KisArm, schema: ArmIdentitySchema): KisFact | null {
   }
 }
 
+/** The exchange id the fact of an arm carries ({@link factOfArm}): a wire arm's is the one its host witness signed. */
+const factIdOf = (a: KisArm): string =>
+  a.kind === 'wire' ? a.arm.hostWitness.signedExchangeId : a.arm.exchangeId
+
+/**
+ * The fact of the exchange `id` in a capsule: what `facts` holds, or {@link capsuleFactViewOf} derives, for that id.
+ * `armsOf` answers the capsule's arms that pass a filter, in kernel input order; `null`: none of them projects a fact.
+ */
+export function capsuleFactById(
+  s: CapsuleBody,
+  schema: ArmIdentitySchema,
+  id: string,
+  armsOf: (isWanted: (arm: KisArm) => boolean) => readonly KisArm[],
+): KisFact | null {
+  const isDerived =
+    s.causal !== undefined || s.headerContract !== undefined || s.scenario !== undefined
+  for (const arm of armsOf(a => factIdOf(a) === id && !(isDerived && a.kind === 'fact'))) {
+    const fact = factOfArm(arm, schema)
+    if (fact !== null) return fact
+  }
+  return null
+}
+
 /** The kernel input of a capsule whose `facts` are only a derived view. */
 type CapsuleBody = Pick<KisArmHolder, 'causal' | 'headerContract' | 'scenario'>
 

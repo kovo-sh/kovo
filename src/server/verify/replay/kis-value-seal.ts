@@ -16,6 +16,7 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { JWT_RE, KNOWN_CREDENTIAL_TOKEN_RE } from '../../../secret-redaction.ts'
 import { decodeComponentOrNull } from '../../kernel/wire-leaves.ts'
+import { spelledCandidatesOf } from './kis-credential-index.ts'
 import {
   credentialSlotSeal,
   type CredentialSlotSeal,
@@ -24,7 +25,12 @@ import {
   travellingCredentials,
 } from './kis-credential-slot-seal.ts'
 import { userPassHalvesOf } from './kis-fingerprint.ts'
-import { redactKeepingCanaries } from './kis-wire-fidelity.ts'
+import type { KisTextWork } from './kis-text-work.ts'
+import {
+  type BinarySecretScanResult,
+  redactKeepingCanaries,
+  scanKisBytes,
+} from './kis-wire-fidelity.ts'
 
 declare const SEALED_CREDENTIAL_TEXT: unique symbol
 /** Text whose named credential values are sealed. Only such text may reach the free-text scrub, which erases equality. */
@@ -37,12 +43,16 @@ export const sealedCredentialText = (text: string): SealedCredentialText =>
 export interface CapsuleValueSeal {
   /** Host-minted values kept verbatim (`capsuleShieldedCanariesOf`). */
   readonly canaries: readonly string[]
+  /** The text-only redaction work, which may be shared between capsules. */
+  readonly texts: KisTextWork
   /** A credential-slot value -> its fingerprint, host canaries embedded in it verbatim. */
   readonly sealSlot: CredentialSlotSeal
   /** Text with each credential of the capsule it spells replaced by that credential's fingerprint. */
   readonly sealText: (text: string) => SealedCredentialText
   /** Canary-shielded `redact()` (already sealed values survive it). */
   readonly redact: (text: SealedCredentialText, keep?: readonly string[]) => string
+  /** What a secret scan of recorded bytes finds: only `clean` ones persist. */
+  readonly scanBytes: (bytes: Uint8Array) => BinarySecretScanResult
   /** Whether a header value is a credential: one by its own name (`isNamed`), or by its name on another exchange. */
   readonly isCredentialLine: (value: string, isNamed: boolean) => boolean
 }
@@ -59,16 +69,20 @@ export function collectingSeal(
   canaries: readonly string[],
   out: CollectedCredentials,
   isMasked: (value: string) => boolean,
+  texts: KisTextWork,
 ): CapsuleValueSeal {
   const scan = (text: string): SealedCredentialText => {
     // @syntactic-regex: redaction `JWT_RE` — a shape `redact()` scrubs
-    for (const [token] of text.matchAll(JWT_RE)) out.slotValues.add(token)
+    if (text.includes('eyJ')) for (const [token] of text.matchAll(JWT_RE)) out.slotValues.add(token)
     // @syntactic-regex: redaction `KNOWN_CREDENTIAL_TOKEN_RE` — a shape `redact()` scrubs
     for (const [token] of text.matchAll(KNOWN_CREDENTIAL_TOKEN_RE)) out.slotValues.add(token)
     return sealedCredentialText(text)
   }
   return {
     canaries,
+    texts,
+    // A binary body is no credential slot: this walk reads nothing in it.
+    scanBytes: () => ({ kind: 'clean' }),
     sealSlot: v => {
       // A key relayed as half of a user-pass credential is a credential wherever else it is spelled.
       for (const value of [v, ...userPassHalvesOf(v)]) out.slotValues.add(value)
@@ -122,27 +136,30 @@ export function capsuleValueSealOf(capsule: {
   /** {@link decodedPathSegmentsOf} the capsule's recorded requests. */
   readonly pathSegments: ReadonlySet<string>
   readonly opId: string | null
+  readonly texts: KisTextWork
 }): CapsuleValueSeal {
-  const { canaries, collected, pathSegments, opId } = capsule
+  const { canaries, collected, pathSegments, opId, texts } = capsule
   const { slotValues, headerLines } = collected
   const sealable = sealableCredentials(slotValues, canaries, capsule.verbatim)
-  const travelling = travellingCredentials(sealable)
+  const sealableIn = spelledCandidatesOf(sealable)
+  const travellingIn = spelledCandidatesOf(travellingCredentials(sealable))
   const routeWords = new Set(routeLiteralsOf(opId))
   const handles = new Set(sealable.filter(v => pathSegments.has(v) && !routeWords.has(v)))
   const sealSlot = credentialSlotSeal(canaries, slotValues)
   return {
     canaries,
+    texts,
+    scanBytes: bytes => scanKisBytes(bytes, canaries, texts),
     sealSlot,
-    sealText: v =>
-      sealedCredentialText(
-        sealTravellingCredentials(
-          sealHandles(v, handles, sealSlot),
-          travelling,
-          canaries,
-          sealSlot,
-        ),
-      ),
-    redact: (v, keep = []) => redactKeepingCanaries(v, [...keep, ...canaries]),
+    sealText: v => {
+      // Unescaped text that spells no sealable value holds no handle and no travelling credential.
+      if (!v.includes('%') && sealableIn(v).length === 0) return sealedCredentialText(v)
+      const handled = sealHandles(v, handles, sealSlot)
+      return sealedCredentialText(
+        sealTravellingCredentials(handled, travellingIn, canaries, sealSlot),
+      )
+    },
+    redact: (v, keep = []) => redactKeepingCanaries(v, [...keep, ...canaries], [], texts),
     isCredentialLine: (value, isNamed) => isNamed || headerLines.has(value),
   }
 }

@@ -326,6 +326,12 @@ export const KIS_RUN_STORAGE_CEILING_BYTES = 512 * 1024 * 1024 // kovo-cap: phys
 export const KIS_SNAPSHOT_JSON_CEILING = 4 * 1024 * 1024 // kovo-cap: physical: per-capsule KIS JSON ceiling
 
 /**
+ * Physical memory ceiling on the texts one run's KIS redaction memo holds (`kis-text-work.ts`, 256 MiB). Past it a new
+ * text is redacted from scratch at every proof: slower, with the same output.
+ */
+export const KIS_TEXT_MEMO_MAX_BYTES = 256 * 1024 * 1024 // kovo-cap: physical: per-run KIS redaction memo memory ceiling
+
+/**
  * Physical zip-bomb ceiling on the ZIP / gzip / tar members KIS sanitization and the broker's binary body custody
  * (`archive-member-bytes.ts`) decode to scan a binary response for secrets (32 MiB, equal to the kernel's own binary
  * export decode ceiling, so every member the kernel can read is scanned). Past it the member stays unscanned and the
