@@ -69,6 +69,8 @@ for (const file of [
   'packages/cli/src/uninstall.mjs',
   'packages/cli/bin/kovo.mjs',
   'packages/cli/assets/chromium-seccomp.json',
+  'packages/cli/assets/emulate-install/package-lock.json',
+  'packages/cli/package.json',
   'install/install.sh',
   'install/install.ps1',
 ])
@@ -76,13 +78,12 @@ for (const file of [
     assert.deepEqual(land(t, [file]), { started: true, kinds: ['review_started'], reviews: 1 })
   })
 
-test('a landing of docs, tests or a shipped lockfile alone is still skipped', t => {
+test('a landing of docs or tests alone is still skipped', t => {
   const files = [
     'docs/a.md',
     'install/README.md',
     'packages/cli/README.md',
     'packages/cli/src/notes.md',
-    'packages/cli/assets/emulate-install/package-lock.json',
     'tests/cli.test.mjs',
   ]
   assert.deepEqual(land(t, files), { started: false, kinds: ['review_skipped'], reviews: 0 })
