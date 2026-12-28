@@ -483,6 +483,7 @@ the ready message says so in one line (`Stripe: using Kovo fake; ask to use your
 | `stripe` | `payment_intents`        | One-time payments with PaymentIntents                       | works                                                                |
 | `stripe` | `checkout_sessions`      | Checkout Sessions and the hosted Checkout page              | works                                                                |
 | `stripe` | `one_time_prices`        | Products and one-time prices                                | works                                                                |
+| `stripe` | `inline_prices`          | `price_data` in Checkout, subscriptions and schedules       | works                                                                |
 | `stripe` | `expand`                 | The `expand` parameter on any call                          | works                                                                |
 | `stripe` | `customer_search`        | `/v1/customers/search`                                      | works                                                                |
 | `stripe` | `recurring_prices`       | Prices with `recurring` (plans)                             | works                                                                |
@@ -495,6 +496,10 @@ the ready message says so in one line (`Stripe: using Kovo fake; ask to use your
 | `stripe` | `webhooks`               | Signed webhook events sent to the app                       | works                                                                |
 | `stripe` | `test_clocks`            | Moving billing time forward                                 | works                                                                |
 | `stripe` | `account`                | The `/v1/account` lookup                                    | works                                                                |
+| `stripe` | `payment_links`          | Payment Links                                               | lacks: no Payment Links API or page                                  |
+| `stripe` | `invoice_items`          | Invoice items, and invoices the app creates itself          | lacks: no invoice items, and no invoice the app creates itself       |
+| `stripe` | `subscription_items`     | The `/v1/subscription_items` calls                          | lacks: only the `items` of a subscription                            |
+| `stripe` | `quotes`                 | Quotes                                                      | lacks: no Quotes API                                                 |
 | `stripe` | `other`                  | Any other Stripe call                                       | lacks: not checked against the fake                                  |
 | `slack`  | `chat`                   | Post, update and delete messages (`chat.*`)                 | works                                                                |
 | `slack`  | `conversations`          | Channels, DMs, members and history                          | works                                                                |

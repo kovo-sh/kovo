@@ -13,6 +13,7 @@ import {
   invoice as invoiceShape,
   invoiceLine,
   invoicePayment,
+  oneTimeLine,
   testClock,
 } from './shapes.mjs'
 
@@ -22,6 +23,9 @@ import {
  *   customer: (id: string) => Promise<StripeObject | null>,
  *   customers: () => Promise<StripeObject[]>,
  *   price: (id: string) => Promise<StripeObject | null>,
+ *   product: (id: string) => Promise<StripeObject | null>,
+ *   createProduct: (fields: Record<string, string>) => Promise<StripeObject>,
+ *   createPrice: (fields: Record<string, string>) => Promise<StripeObject>,
  *   createCustomer: (fields: Record<string, string>) => Promise<StripeObject>,
  *   createPaymentIntent: (fields: Record<string, string>) => Promise<StripeObject>,
  *   confirmPaymentIntent: (id: string, paymentMethod: string) => Promise<StripeObject>,
@@ -34,14 +38,28 @@ import {
  *   PendingEvent `customer`: whom the event is about, also when its object does not say (`customerOf`)
  * @typedef {{ test_clock: string | null, default_payment_method: string | null }} CustomerExtra
  * @typedef {{ recurring: { interval: string, interval_count: number } | null, lookup_key: string | null,
- *   nickname: string | null }} PriceExtra
+ *   nickname: string | null, unit_amount_decimal: string | null, tax_behavior: string, active: boolean }} PriceExtra
+ *   `unit_amount_decimal`: only when it is no whole number; `active`: false for an inline price
+ * @typedef {{ images: string[], tax_code: string | null, unit_label: string | null, default_price: string | null }}
+ *   ProductExtra
+ * @typedef {{ id: string, price: string, quantity: number, metadata: Record<string, string> }} SessionLine
  * @typedef {{ payment_method: string | null, last_payment_error: StripeObject | null, status: string | null }} IntentExtra
- * @typedef {{ mode: string, line_items: { price: string, quantity: number }[], subscription_data: Record<string, any>,
+ * @typedef {{ mode: string, line_items: SessionLine[], subscription_data: Record<string, any>,
  *   allow_promotion_codes: boolean | null, client_reference_id: string | null, customer_email: string | null,
  *   currency: string | null, amount_subtotal: number | null, amount_total: number | null,
  *   customer: string | null, subscription: string | null, invoice: string | null, payment_intent: string | null,
  *   payment_status: string | null, status: string | null, customer_details: StripeObject | null }} SessionExtra
  */
+
+/** What the ledger knows of a price it was told nothing about. @type {PriceExtra} */
+const PLAIN_PRICE = {
+  recurring: null,
+  lookup_key: null,
+  nickname: null,
+  unit_amount_decimal: null,
+  tax_behavior: 'unspecified',
+  active: true,
+}
 
 /** Stripe's answer to a declined card. */
 const DECLINED = 'Your card was declined.'
@@ -84,6 +102,8 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
   const customers = new Map()
   /** @type {Map<string, PriceExtra>} */
   const prices = new Map()
+  /** @type {Map<string, ProductExtra>} */
+  const products = new Map()
   /** @type {Map<string, IntentExtra>} */
   const intents = new Map()
   /** @type {Map<string, SessionExtra>} */
@@ -107,6 +127,9 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
   const customerExtra = id =>
     customers.get(id) ?? { test_clock: null, default_payment_method: null }
   const setCustomer = (id, patch) => customers.set(id, { ...customerExtra(id), ...patch })
+
+  /** @param {string} id @param {Partial<PriceExtra>} patch */
+  const setPrice = (id, patch) => prices.set(id, { ...PLAIN_PRICE, ...prices.get(id), ...patch })
 
   /** The customer an object belongs to: an invoice payment names only its invoice. @param {StripeObject} object */
   const customerOf = object => {
@@ -139,6 +162,8 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
         return decorateCustomer(obj) || changed
       case 'price':
         return decoratePrice(obj) || changed
+      case 'product':
+        return decorateProduct(obj) || changed
       case 'payment_intent':
         return decorateIntent(obj) || changed
       case 'checkout.session':
@@ -183,18 +208,38 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
     return true
   }
 
+  function decorateProduct(p) {
+    const extra = products.get(p.id)
+    if (extra === undefined) return false
+    return fillMissing(p, {
+      default_price: extra.default_price,
+      images: extra.images,
+      marketing_features: [],
+      package_dimensions: null,
+      shippable: null,
+      statement_descriptor: null,
+      tax_code: extra.tax_code,
+      type: 'service',
+      unit_label: extra.unit_label,
+      updated: p.created,
+      url: null,
+    })
+  }
+
   function decoratePrice(p) {
-    const extra = prices.get(p.id) ?? { recurring: null, lookup_key: null, nickname: null }
+    const extra = prices.get(p.id) ?? PLAIN_PRICE
     fillMissing(p, {
       billing_scheme: 'per_unit',
       lookup_key: extra.lookup_key,
       nickname: extra.nickname,
-      tax_behavior: 'unspecified',
+      tax_behavior: extra.tax_behavior,
       tiers_mode: null,
       transform_quantity: null,
       unit_amount_decimal:
-        p.unit_amount === null || p.unit_amount === undefined ? null : String(p.unit_amount),
+        extra.unit_amount_decimal ??
+        (p.unit_amount === null || p.unit_amount === undefined ? null : String(p.unit_amount)),
     })
+    if (!extra.active) p.active = false
     if (extra.recurring === null) {
       if (!('recurring' in p)) p.recurring = null
       return true
@@ -341,13 +386,15 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
    * A draft invoice for `sub` over one period, set as its latest invoice.
    * @param {EmulatePort} io @param {StripeObject} sub @param {string} reason @param {{ start: number, end: number }} period
    * @param {boolean} trial @param {number} at
+   * @param {{ price: StripeObject, quantity: number }[]} once one-time prices billed on this invoice only
    */
-  async function draft(io, sub, reason, period, trial, at) {
+  async function draft(io, sub, reason, period, trial, at, once = []) {
     const customer = (await io.customer(sub.customer)) ?? { id: sub.customer }
     const id = newId('in')
     const lines = sub.items.data.map(item =>
       invoiceLine(id, sub, item, period.start, period.end, trial),
     )
+    for (const item of once) lines.push(oneTimeLine(id, sub, item.price, item.quantity, at))
     const dueDate =
       sub.collection_method === 'send_invoice' ? at + (sub.days_until_due ?? 30) * DAY_S : null
     const cycle = reason === 'subscription_cycle'
@@ -500,6 +547,8 @@ export function createLedger({ now, checkoutTtl, checkoutOrigin }) {
   return {
     customers: { extra: customerExtra, set: setCustomer },
     prices,
+    setPrice,
+    products,
     intents,
     sessions,
     methods,
