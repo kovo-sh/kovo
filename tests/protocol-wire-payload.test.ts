@@ -17,7 +17,7 @@ import {
 } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import { MAX_WIRE_BODY_CHARS } from '../src/server/kernel/wire-leaves.ts'
 import { requestPayloadOf } from '../src/server/protocol/wire-payload.ts'
-import { requestBodyViewOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import { requestBodyViewOf } from '../src/server/verify/coding-prove/prove-csrf-request-view.ts'
 
 /** The first and last copies agree, so neither the first-wins nor the last-wins reading shows the middle one. */
 const MIDDLE_COPY = '{"k":"a","k":"b","\\u006b":"a"}'

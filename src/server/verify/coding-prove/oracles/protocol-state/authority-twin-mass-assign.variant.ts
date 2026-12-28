@@ -14,7 +14,7 @@ import type { AuthorityTwinMassAssignInput } from '../../../../kernel/oracles/pr
 import { decodeOp } from '../../../../kernel/oracles/protocol-state-mass-premise.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
 import type { ProtocolCustodyRequest } from '../../../inline/non-authz-dispatch.ts'
-import { requestJsonOf } from '../../prove-csrf-token-carrier.ts'
+import { requestJsonOf } from '../../prove-csrf-request-view.ts'
 import { personaInfoOf } from '../../prove-host-core.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
 import { resolveBenignReadPath } from '../../prove-mass-assign-read-path.ts'

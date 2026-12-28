@@ -45,7 +45,7 @@ import {
   type TypedDeltaUnarmedReason,
   typedDeltaEffectOf,
 } from './prove-causal-temporal-producer.ts'
-import { requestBodyViewOf } from './prove-csrf-token-carrier.ts'
+import { requestBodyViewOf } from './prove-csrf-request-view.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'

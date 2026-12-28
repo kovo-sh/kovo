@@ -9,10 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  csrfTokenStateOf,
-  requestJsonOf,
-} from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import { requestJsonOf } from '../src/server/verify/coding-prove/prove-csrf-request-view.ts'
 
 const TOKEN = 'a41f0c9e7d2b5836e1c4+Zq/8='
 const CANARY = 'cnry_7b1e0c'

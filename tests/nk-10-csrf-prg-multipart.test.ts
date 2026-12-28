@@ -9,11 +9,8 @@ import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  csrfTokenStateOf,
-  requestBodyViewOf,
-  requestJsonOf,
-} from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import { requestBodyViewOf, requestJsonOf } from '../src/server/verify/coding-prove/prove-csrf-request-view.ts'
 import type { ProveWireBody } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { listenDisposable } from './helpers/disposable.ts'

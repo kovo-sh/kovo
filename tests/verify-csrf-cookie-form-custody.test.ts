@@ -11,10 +11,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  csrfTokenStateOf,
-  requestBodyViewOf,
-} from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import { csrfTokenStateOf } from '../src/server/verify/coding-prove/prove-csrf-token-carrier.ts'
+import { requestBodyViewOf } from '../src/server/verify/coding-prove/prove-csrf-request-view.ts'
 
 const [TOKEN, ROTATED, SID, CANARY, APP, CROSS] = [
   'a3f9c27e10b84d65e2c1',

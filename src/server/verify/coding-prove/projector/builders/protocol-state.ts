@@ -232,9 +232,11 @@ export function settleProtocolState(
     shaped.premiseGap && kernelRejected(out, 'restricted_premise_missing')
       ? `${shaped.premiseGap}. `
       : ''
+  const tokenHint =
+    shaped.tokenGap && kernelRejected(out, 'probe_token_not_bypassed') ? `${shaped.tokenGap}. ` : ''
   const rejectionHint = out.confirmed
     ? out.reason
-    : `${out.reason}${mismatch}${premiseHint}${armHintOf(oracle)}`
+    : `${out.reason}${mismatch}${premiseHint}${tokenHint}${armHintOf(oracle)}`
   // The kernel's obligation diff stays its own; the control-vs-probe operation (or the hint's arm gap) rides beside it.
   const targetFacts = targetMismatch
     ? armTargetMismatchOf(contractOf(oracle), cited, 'control')
