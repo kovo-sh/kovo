@@ -327,8 +327,11 @@ named one and was `ok`), else it opens `/`. When `/` looks the same signed out, 
 itself and saves the first one the app answers differently signed in.
 `inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
 (`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. Find it in the app's code
-and replace `<path>` in the suggested command; ask the user for one if the code does not tell you. Testing again without a new
-request answers the same, so Kovo then reuses the session of its last sign-in instead of signing in again. Another request, a
+and replace `<path>` in the suggested command; ask the user for one if the code does not tell you.
+Kovo also tries the request with a made-up credential of the same form, because an app that takes any credential proves no account.
+When the app gives that one the same answer, name a path that shows who is signed in or, if every path answers it, make the lab
+check credentials (its real sign-in service, or an emulator that refuses unknown ones), then boot it and test again.
+Testing again without a new request answers the same, so Kovo then reuses the session of its last sign-in instead of signing in again. Another request, a
 new lab boot or `--fresh` makes it sign in again. If the app's API does not read the browser session at all, use a token account: see
 "Token accounts for an API that ignores cookies" above. When `message` says Kovo blocked a request the sign-in page needs, the problem is
 in Kovo: do not change `--login-url` or the secret. Follow `remediation`: when Kovo's rule for what a sign-in page may send refused
