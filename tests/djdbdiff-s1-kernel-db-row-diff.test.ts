@@ -1341,7 +1341,7 @@ describe('DJ-DBDIFF S7: typed credit, pre-probe link, calibration, marker and ru
       extra: { s0: actorRow, s1: actorRow, s2: actorRow, s3: actorRow },
       planted: true,
     })
-    assert.equal(miss(r).reason, 'db_row_diff_row_owner_unattested')
+    assert.equal(miss(r).reason, 'db_row_diff_actor_linked')
     // Paired TP: the actor row beside it, unlinked, never vetoes.
     const tp = settle({
       ...flipped,
@@ -1493,7 +1493,7 @@ describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window
         s3: { ...listed, ...FLIPPED_ONLY },
       },
     }
-    assert.equal(reason(inList), 'db_row_diff_row_owner_unattested')
+    assert.equal(reason(inList), 'db_row_diff_actor_linked')
     const join = row(
       'tasks',
       'j-1',
@@ -1509,7 +1509,7 @@ describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window
       s2: [...actorRow, join],
       s3: [...actorRow, join],
     }
-    assert.equal(reason({ ...flipped, extra: joined }), 'db_row_diff_row_owner_unattested')
+    assert.equal(reason({ ...flipped, extra: joined }), 'db_row_diff_actor_linked')
     // Paired TP: the actor's own row present, no cell or join row linking it to the judged row.
     assert.equal(settle({ ...flipped, extra: both }).confirmed, true)
   })

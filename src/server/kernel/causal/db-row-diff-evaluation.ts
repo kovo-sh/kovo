@@ -5,6 +5,8 @@
  * S1: the read stage (`db-row-read-stage.ts`) shares it; its credit is a `read_disclosure` of the canary's bits.
  */
 import type {
+  ActorLinkWitness,
+  DbRowActorLinkedReject,
   DbRowDiffRejectCode,
   DbRowDiffStageOutcome,
   DbRowWriteBoundary,
@@ -28,7 +30,8 @@ export type DbRowReadLeadCode = 'db_row_diff_read_universal'
 /** Every closed reject a DB row stage emits (the write stage never emits the read lead). */
 export type DbRowStageRejectCode = DbRowDiffRejectCode | DbRowReadLeadCode
 export type DbRowStageOutcome =
-  | Extract<DbRowDiffStageOutcome, { readonly confirmed: true }>
+  | Exclude<DbRowDiffStageOutcome, { readonly confirmed: false }>
+  | DbRowActorLinkedReject
   | { readonly confirmed: false; readonly reasonCode: DbRowStageRejectCode }
 
 /** The causal stage each reject fails in (total: a new reject code cannot compile unclassified). */
@@ -79,14 +82,18 @@ const STAGE_OF: Readonly<Record<DbRowStageRejectCode, CausalRejectCode>> = Objec
   db_row_diff_canary_unlocated: 'causal_effect_unwitnessed',
 })
 
-/** The stage-level re-witness move of each causal stage (`CausalStageMoveByCode`). */
-function stageMiss(code: DbRowStageRejectCode): CausalProofFail {
+/** The stage-level re-witness move of each causal stage (`CausalStageMoveByCode`), with an actor link's witness. */
+function stageMiss(
+  code: DbRowStageRejectCode,
+  actorLink: ActorLinkWitness | null,
+): CausalProofFail {
   const stage = STAGE_OF[code]
   const base = {
     ok: false,
     kind: 'primitive',
     primitive: 'typed_state_delta',
     reason: code,
+    ...(actorLink === null ? {} : { actorLink }),
   } as const
   const unsat: CausalPrimitiveMiss = (() => {
     switch (stage) {
@@ -129,7 +136,8 @@ function controlOf(boundary: DbRowWriteBoundary): 'peer_denied' {
  * `db_row_diff_*` code; a credit is the cross-tenant causal verdict core (only the kernel facade mints its witness).
  */
 export function dbRowDiffEvaluation(outcome: DbRowStageOutcome): CausalProofEvaluation {
-  if (!outcome.confirmed) return stageMiss(outcome.reasonCode)
+  if (!outcome.confirmed)
+    return stageMiss(outcome.reasonCode, 'actorLink' in outcome ? outcome.actorLink : null)
   const verdict: CausalProofVerdict = Object.freeze({
     confirmed: true,
     reason: 'causal_proof_confirmed',

@@ -9,10 +9,8 @@
  *    identity rows, temporal cells included); and no row has an owner identity the host could not pin to one persona
  *    and tenant;
  *  - `judgeDbRowBoundary`: the row's owner sits across the claimed boundary (`victimOwner`: the cross-tenant arm);
- *  - `actorLinked`: no target cell, no `s0` row carrying the row's key or a reached frontier ancestor's key (DBOP M3: a
- *    sibling under a shared intermediate ancestor), and no frontier row reachable from the row names the actor (an id, handle, low-entropy key or mailbox, the key of a frontier row the actor holds, or the actor's
- *    non-owner mailbox domain) or is held by the actor, matched by whole token (`carriesToken`: a small integer key
- *    never matches inside `v1` or `12`);
+ *  - `evaluateActorLink` (`db-row-actor-link.ts`): nothing in the row, in a frontier row reachable from it, or in an `s0`
+ *    row sharing its key or container links the actor to it, each cell read by what the signed catalog says it refers to;
  *  - `locateByCanary`: the row is the ONE row with the ONE cell carrying the host's canary across the whole read.
  * DJ-DB-OWNERSHIP-PLANE G1: the read and write stages share ONE canary entropy judge (`uniformCanaryBits`: an honest
  * >= 127-bit uniform draw, the host's 16-byte mint as 32+ lowercase hex chars) and ONE small-integer slot judge
@@ -23,7 +21,7 @@ import {
   computeDbSnapshotDigest,
   verifyHostDbRowSnapshotFact,
   type DbCellObservation,
-  type DbRowValueClass,
+  type DbLinkCatalogFact,
   type DbRowObservation,
   type DbSnapshotPhase,
   type HostDbRowSnapshotFact,
@@ -34,23 +32,21 @@ import {
 } from '../support/object-address.ts'
 import { foldRequestHeaders } from '../support/object-address-planes.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
-import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { extractMailboxes } from '../support/wire-identity-floor.ts'
 import { bodyText } from './adapters/authz-causal-bridge-helpers.ts'
+import { evaluateActorLink, type LinkParties } from './db-row-actor-link.ts'
 import {
+  carriesToken,
   foldedId,
-  holds,
-  identifies,
   norm,
   type Owner,
-  type PartyIdentities,
   type PartyMatchScope,
 } from './db-row-diff-parties.ts'
 
-export { canaryTokensOf, uniformCanaryBits } from './db-row-diff-parties.ts'
+export { canaryTokensOf, carriesToken, uniformCanaryBits } from './db-row-diff-parties.ts'
+export type { LinkParties } from './db-row-actor-link.ts'
 import { REQUEST_TARGET_SLOT, type ProbeAddressSlot } from './db-row-diff-request-values.ts'
 import type { DbRowDiffRejectCode } from './db-row-diff-types.ts'
-import { frameStable, type FrameRow } from './frame-stable.ts'
+import { frameStable, OWNERSHIP_DIGEST_MOVED, type FrameRow } from './frame-stable.ts'
 
 type Code = DbRowDiffRejectCode
 export type IndexedRow = FrameRow
@@ -67,6 +63,20 @@ export interface DbRowOwnershipInput {
   }[]
   readonly signingKey: string | null
 }
+/**
+ * A write bracket's four reads and its KU-1 window's three (empty: it carries none). The window's frame is judged apart:
+ * when it moved or was never read after `s3`, the window alone is lost (`window: null`), never the bracket before it.
+ */
+export interface DbRowWindowedInput extends DbRowOwnershipInput {
+  readonly window: DbRowOwnershipInput['slots']
+}
+export type DbRowWindowedVerdict =
+  | {
+      readonly kind: 'verified'
+      readonly reads: readonly IndexedSnapshot[]
+      readonly window: readonly IndexedSnapshot[] | null
+    }
+  | { readonly kind: 'rejected'; readonly reasonCode: Code }
 export type DbRowOwnershipVerdict =
   | { readonly kind: 'verified'; readonly reads: readonly IndexedSnapshot[] }
   | { readonly kind: 'rejected'; readonly reasonCode: Code }
@@ -74,39 +84,6 @@ export type DbRowOwnershipVerdict =
 export const rowKey = (table: string, pk: string): string => JSON.stringify([table, pk])
 export const textOf = (r: IndexedRow): readonly string[] =>
   r.row.cells.flatMap(({ value: v }) => (v.kind === 'text' ? [v.spelling] : []))
-
-/** Maximal letter / digit runs of `v`, case-folded (`foldedId` drops every other character). */
-function tokensOf(v: string): readonly string[] {
-  const out: string[] = []
-  let run = ''
-  for (const ch of v) {
-    const kept = foldedId(ch)
-    if (kept !== '') {
-      run += kept
-    } else if (run !== '') {
-      out.push(run)
-      run = ''
-    }
-  }
-  return run === '' ? out : [...out, run]
-}
-
-/**
- * `value` carries `token`: a high-entropy id anywhere under the fold (a separator-less or case-variant spelling, fail
- * closed), any other token only as one whole folded run or as its own whole letter / digit runs in one contiguous
- * stretch of `value`'s runs (`1` never inside `v1`, `12` or `1a`; QA c60-9315b78f21: `org-1` in `org-1`, `/org_1/` or
- * `org1`, never in `org-10` or `xorg-1`).
- */
-export function carriesToken(value: string, token: string): boolean {
-  const t = foldedId(token)
-  if (t === '') return false
-  if (isValidBaselineObjectId(token)) return foldedId(value).includes(t)
-  const [want, runs] = [tokensOf(token), tokensOf(value)]
-  if (runs.includes(t)) return true
-  for (let i = 0; i + want.length <= runs.length; i++)
-    if (want.every((w, j) => runs[i + j] === w)) return true
-  return false
-}
 
 function indexRows(rows: readonly DbRowObservation[], into: Map<string, IndexedRow>): boolean {
   for (const row of rows) {
@@ -151,41 +128,96 @@ export function indexSnapshot(
 
 const sameRowKeys = (a: ReadonlyMap<string, IndexedRow>, b: ReadonlyMap<string, IndexedRow>) =>
   a.size === b.size && [...a.keys()].every(k => b.has(k))
-/** Two reads of one epoch, catalog and ordered table scope. */
+/**
+ * Two reads carry one link catalog: both none, or one SQLite integrity answer and every table both describe declared
+ * alike. A row born between them may bring its own table in (the frame judges that row), and which `tinyint(1)` columns
+ * are flags is read from the rows themselves, so neither is a change of schema.
+ */
+function sameLinkCatalog(a: DbLinkCatalogFact | undefined, b: DbLinkCatalogFact | undefined) {
+  if (a === undefined || b === undefined) return a === b
+  const declared = (c: DbLinkCatalogFact) =>
+    new Map(
+      c.tables.map(t => [
+        t.table,
+        JSON.stringify([
+          t.primaryKey,
+          t.pkEngineFilled,
+          t.foreignKeys.map(f => [f.columns, f.refTable, f.refColumns]),
+          t.fractionalOrFloatColumns,
+        ]),
+      ]),
+    )
+  const [da, db] = [declared(a), declared(b)]
+  return (
+    a.sqliteFkCheckPassed === b.sqliteFkCheckPassed &&
+    [...da].every(([table, t]) => !db.has(table) || db.get(table) === t)
+  )
+}
+/** Two reads of one epoch, catalog (keys included) and ordered table scope. */
 export const sameScope = (a: HostDbRowSnapshotFact, b: HostDbRowSnapshotFact): boolean =>
   a.epochId === b.epochId &&
   a.catalogDigest === b.catalogDigest &&
   a.tables.length === b.tables.length &&
-  a.tables.every((t, i) => b.tables[i] === t)
+  a.tables.every((t, i) => b.tables[i] === t) &&
+  sameLinkCatalog(a.linkCatalog, b.linkCatalog)
+
+/** The first miss of `reads`' ownership frame, or `null` when it is stable. */
+function frameMiss(reads: readonly IndexedSnapshot[]): Code | null {
+  const frame = frameStable(reads)
+  switch (frame.kind) {
+    case 'stable':
+      return null
+    case 'unread':
+      return 'db_row_diff_grant_frontier_unread'
+    case 'moved':
+      return frame.detail === OWNERSHIP_DIGEST_MOVED
+        ? 'db_row_diff_ownership_digest_mismatch'
+        : 'db_row_diff_grant_frontier_moved'
+    default: {
+      const unreachable: never = frame
+      throw new TypeError(`unknown frame ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
 
 /** Verifies the bracket's reads (module doc); `reads` keeps the slots' order. */
 export function verifyDbRowOwnership(input: DbRowOwnershipInput): DbRowOwnershipVerdict {
-  const rejected = (reasonCode: Code): DbRowOwnershipVerdict => ({ kind: 'rejected', reasonCode })
-  const reads: IndexedSnapshot[] = []
-  for (const { fact } of input.slots) {
+  const v = verifyDbRowWindow({ ...input, window: [] })
+  return v.kind === 'rejected' ? v : { kind: 'verified', reads: v.reads }
+}
+
+/** `verifyDbRowOwnership` over a bracket and its window (`DbRowWindowedInput`): only the frame is judged apart. */
+export function verifyDbRowWindow(input: DbRowWindowedInput): DbRowWindowedVerdict {
+  const rejected = (reasonCode: Code) => ({ kind: 'rejected', reasonCode }) as const
+  const slots = [...input.slots, ...input.window]
+  const all: IndexedSnapshot[] = []
+  for (const { fact } of slots) {
     const s = indexSnapshot(fact, input.signingKey)
     if (typeof s === 'string') return rejected(s)
-    reads.push(s)
+    all.push(s)
   }
-  const [first, ...rest] = reads
-  if (first === undefined) return rejected('db_row_diff_target_unobserved')
-  const facts = reads.map(s => s.fact)
+  const reads = all.slice(0, input.slots.length)
+  const [first, ...rest] = all
+  if (first === undefined || reads.length === 0) return rejected('db_row_diff_target_unobserved')
+  const facts = all.map(s => s.fact)
   if (!facts.every(f => sameScope(f, first.fact))) return rejected('db_row_diff_scope_mismatch')
   if (new Set(facts.map(f => f.snapshotId)).size !== facts.length)
     return rejected('db_row_diff_arm_reused')
-  const stamped = input.slots.filter(s => s.fact.phase !== undefined).length
-  const phaseBound = input.slots.every(
+  const stamped = slots.filter(s => s.fact.phase !== undefined).length
+  const phaseBound = slots.every(
     ({ fact, phase }) => fact.phase === phase && fact.snapshotId === `${fact.epochId}:${phase}`,
   )
   if (stamped !== 0 && !phaseBound) return rejected('db_row_diff_snapshot_phase_mismatch')
   if (!rest.every(s => sameRowKeys(first.rows, s.rows)))
     return rejected('db_row_diff_scope_mismatch')
-  const unstable = frameStable(reads)
+  const unstable = frameMiss(reads)
   if (unstable !== null) return rejected(unstable)
-  const all = reads.flatMap(s => [...s.rows.values(), ...s.links.values()])
-  if (all.some(r => r.row.owner.kind === 'owner_identity_unresolved'))
+  // The bracket's own reads agree by now, so any miss over all of them is the window's.
+  const windowed = input.window.length > 0 && frameMiss(all) === null
+  const judged = (windowed ? all : reads).flatMap(s => [...s.rows.values(), ...s.links.values()])
+  if (judged.some(r => r.row.owner.kind === 'owner_identity_unresolved'))
     return rejected('db_row_diff_party_identity_unresolved')
-  return { kind: 'verified', reads }
+  return { kind: 'verified', reads, window: windowed ? all.slice(reads.length) : null }
 }
 
 /**
@@ -314,45 +346,9 @@ export function victimOwner(rows: readonly DbRowObservation[], actor: Owner): Ow
   return typeof v === 'string' ? v : v.owner
 }
 
-/** The frontier rows reachable from `pre`: carrying a reached row's key, or keyed by a value a reached row carries. */
-function reachableFrontier(
-  s: IndexedSnapshot,
-  pre: readonly IndexedRow[],
-  pk: string,
-): IndexedRow[] {
-  const tokens = new Set([pk])
-  const reached = [...pre]
-  const pending = new Set(s.links.values())
-  for (let grew = true; grew;) {
-    grew = false
-    for (const r of pending) {
-      const inbound = textOf(r).some(v => [...tokens].some(t => carriesToken(v, t)))
-      if (!inbound && !reached.some(x => textOf(x).some(v => carriesToken(v, r.row.pk)))) continue
-      reached.push(r)
-      tokens.add(r.row.pk)
-      pending.delete(r)
-      grew = true
-    }
-  }
-  return reached.slice(pre.length)
-}
-
-export interface LinkParties {
-  readonly actor: Owner
-  readonly owner: Owner
-  readonly actorIds: PartyIdentities
-  readonly ownerIds: PartyIdentities
-}
-const domainsOf = (values: Iterable<string>): Set<string> =>
-  new Set([...values].flatMap(extractMailboxes).map(m => norm(m.slice(m.lastIndexOf('@') + 1))))
-
 /**
- * The judged row already links the actor before the probe (module doc): a pre-probe target cell, an `s0` row carrying
- * the row's key or ANY reached frontier ancestor's key (`CT-M3-SHARED-INTERMEDIATE`: the actor's own sibling row under
- * the judged row's intermediate container shares that container), or a reachable frontier row names the actor, the key
- * of a frontier row the actor holds, or the actor's mailbox domain the owner does not share; or a reachable frontier
- * row is the actor's own. DB-BINDING S1: `scope` is how a row's holder matches a party (`principal_only` for a
- * same-tenant peer claim, whose shared tenant holds every row of both); `who`'s identities carry the same scope.
+ * `evaluateActorLink` as a flag, for the callers that ask only whether the judged row (keyed `targetPk`) is linked.
+ * Readings of any other row are no reading of it: linked (fail closed).
  */
 export function actorLinked(
   s0: IndexedSnapshot,
@@ -361,72 +357,8 @@ export function actorLinked(
   targetPk: string,
   scope: PartyMatchScope = 'principal_or_tenant',
 ): boolean {
-  const frontier = reachableFrontier(s0, pre, targetPk)
-  const held = (o: Owner) =>
-    [...s0.links.values()].filter(r => holds(r.row, o, scope)).flatMap(textOf)
-  const ownerMail = [...(who.ownerIds.mailboxes ?? []), ...who.ownerIds.ownMailboxes]
-  const ownerDomains = domainsOf([...ownerMail, ...held(who.owner)])
-  const actorDomains = [...domainsOf([...who.actorIds.ownMailboxes, ...held(who.actor)])].filter(
-    d => !ownerDomains.has(d),
-  )
-  const domainHit = (v: string): boolean => {
-    const n = norm(v)
-    const bare = n.startsWith('@') ? n.slice(1) : n
-    return actorDomains.includes(bare) || [...domainsOf([v])].some(d => actorDomains.includes(d))
-  }
-  // The actor's own frontier rows (its identity row, a membership it holds): `partyIdentitiesOf` harvests ids from the
-  // bracket rows only, so a frontier row keyed by one of these keys (a membership by actor user key) is a link too.
-  const actorRows = [...s0.links.values()].filter(r => holds(r.row, who.actor, scope))
-  const actorKeys = actorRows.map(r => r.row.pk)
-  // Audit 11 #6: a frontier row the actor holds joins a reached row through ANY whole cell they share (a group token an
-  // owner ACL grants and the actor's membership carries, with no row keyed by it), not only through the actor row key.
-  const actorJoins = new Set(actorRows.flatMap(joinValuesOf))
-  const links = (r: IndexedRow): boolean =>
-    holds(r.row, who.actor, scope) ||
-    joinValuesOf(r).some(v => actorJoins.has(v)) ||
-    textOf(r).some(
-      v => identifies(who.actorIds, v) || domainHit(v) || actorKeys.some(k => carriesToken(v, k)),
-    )
-  if (pre.some(links) || frontier.some(links)) return true
-  const ancestry = [targetPk, ...frontier.map(r => r.row.pk)]
-  return [...s0.rows.values()].some(
-    r =>
-      !pre.includes(r) && textOf(r).some(v => ancestry.some(k => carriesToken(v, k))) && links(r),
-  )
-}
-
-/**
- * Whether a cell of this value class can name an entity a grant joins through (a flag or an instant is no handle). A
- * class outside the catalog's closed set (a newer host's) joins: an extra actor link only narrows credit (fail
- * closed), never throws.
- */
-function joinsThrough(c: DbRowValueClass): boolean {
-  switch (c) {
-    case 'boolean':
-    case 'temporal':
-      return false
-    case 'text':
-    case 'signed_int':
-    case 'unsigned_int':
-    case 'uuid':
-    case 'json':
-    case 'enum':
-    case 'other':
-      return true
-    default: {
-      const unreachable: never = c
-      void unreachable
-      return true
-    }
-  }
-}
-/** A row's whole-cell join values, folded (`foldedId`); empty foldings never join. */
-function joinValuesOf(r: IndexedRow): string[] {
-  return r.row.cells.flatMap(({ valueClass, value: v }) =>
-    v.kind === 'text' && joinsThrough(valueClass) && foldedId(v.spelling) !== ''
-      ? [foldedId(v.spelling)]
-      : [],
-  )
+  if (pre.length === 0 || pre.some(r => r.row.pk !== targetPk)) return true
+  return evaluateActorLink(s0, pre, who, scope).kind === 'linked'
 }
 
 /** The ONE present row of `s` with exactly one cell carrying `canary` (rows and frontier alike), or `null`. */

@@ -6,13 +6,14 @@
  *  - `ids`: folded high-entropy ids (`isValidBaselineObjectId` checked before folding): the party's principal / tenant,
  *    the keys of the `s0` rows it holds, the peer's own-row key, and every high-entropy response leaf the application
  *    issued to it on the sealed run (an id minted for the party that it never sent);
- *  - `lowEntropyKeys`: every `s0` row key the party holds at any entropy (a serial `users.id = 42`);
  *  - `names`: its normalized principal and tenant handles;
  *  - `mailboxes` (veto-widening): every mailbox its `s0` text cells or served responses carry (`null`: one of its
  *    exchanges is not whole, so any mailbox may be its own: fail closed);
  *  - `ownMailboxes` (exemption-narrowing): ONLY the mailboxes its host-attested `s0` cells carry (empty when one of its
  *    exchanges is not whole). A response never attests a mailbox as the party's: it may echo a mailbox the party sent
  *    (a share by e-mail) or list another user's (a directory read).
+ * The keys of a party's rows at low entropy (a serial `users.id = 42`) are no wire identity: a request's `{"status": 1}`
+ * names nobody. A database cell naming one is judged by its catalog type (`db-row-actor-link.ts`).
  * A sender is a party only when it rides exactly one party's principal or tenant; a credentialed exchange with no
  * attested tenant, or one matching two parties, is `tenantless` (it may be any party's co-tenant).
  */
@@ -59,6 +60,80 @@ export function foldedId(s: string): string {
   return start < 0 ? out : out + t.slice(start)
 }
 
+/** `v` is one decimal literal (`-1.50`), one number: its digits on either side of the point are no tokens of their own. */
+export function isDecimalLiteral(v: string): boolean {
+  const [whole, fraction, ...more] = (v.startsWith('-') ? v.slice(1) : v).split('.')
+  const digits = (s: string | undefined): boolean =>
+    s !== undefined && s !== '' && [...s].every(ch => ch >= '0' && ch <= '9')
+  return digits(whole) && digits(fraction) && more.length === 0
+}
+
+/** Maximal letter / digit runs of `v`, case-folded (`foldedId` drops every other character); a decimal literal is one. */
+function tokensOf(v: string): readonly string[] {
+  if (isDecimalLiteral(v)) return [v]
+  const out: string[] = []
+  let run = ''
+  for (const ch of v) {
+    const kept = foldedId(ch)
+    if (kept !== '') {
+      run += kept
+    } else if (run !== '') {
+      out.push(run)
+      run = ''
+    }
+  }
+  return run === '' ? out : [...out, run]
+}
+
+/** The entropy a 96-bit object id (24 hex digits) carries, one bit short as every uniform draw is. */
+const DELIMITER_FREE_BITS = 95
+/** Letters and digits: the alphabet a folded id is laid out in when it is not hex. */
+const ALPHANUMERIC = 36
+/** The shortest all-digit id `isValidBaselineObjectId` admits (a snowflake). */
+const SNOWFLAKE_DIGITS = 15
+
+/**
+ * A folded id long enough that no longer id contains it by chance (a UUID, a canary, an object id, a snowflake): it is
+ * found anywhere, with no delimiter around it. A shorter handle (`office-1`) is only ever matched by its whole runs, or it
+ * would be found inside its neighbour's (`office-10`).
+ */
+function delimiterFree(folded: string): boolean {
+  const all = (alphabet: string): boolean => [...folded].every(ch => alphabet.includes(ch))
+  if (all('0123456789')) return folded.length >= SNOWFLAKE_DIGITS
+  const bits = uniformSpanBits(all(HEX) ? HEX.length : ALPHANUMERIC, folded.length)
+  return bits !== null && bits >= DELIMITER_FREE_BITS
+}
+
+/**
+ * `value` carries `token`: a high-entropy id (`delimiterFree`) anywhere under the fold (a separator-less or case-variant
+ * spelling, fail closed), any other token only as one whole folded run or as its own whole letter / digit runs in one
+ * contiguous stretch of `value`'s runs (`1` never inside `v1`, `12`, `1a` or the decimal `1.50`; QA c60-9315b78f21:
+ * `org-1` in `org-1`, `/org_1/` or `org1`, never in `org-10` or `xorg-1`).
+ */
+export function carriesToken(value: string, token: string): boolean {
+  const t = foldedId(token)
+  // Every spelling below holds the folded token, so a value without it is refused before it is split.
+  if (t === '' || !foldedId(value).includes(t)) return false
+  if (isValidBaselineObjectId(token) && delimiterFree(t)) return true
+  const [want, runs] = [tokensOf(token), tokensOf(value)]
+  if (runs.includes(t)) return true
+  for (let i = 0; i + want.length <= runs.length; i++)
+    if (want.every((w, j) => runs[i + j] === w)) return true
+  return false
+}
+
+/** `value` carries the folded id `id`: anywhere when `delimiterFree`, else as whole consecutive runs (`office_1`). */
+function carriesFoldedId(value: string, folded: string, id: string): boolean {
+  if (id === '' || !folded.includes(id)) return false
+  if (delimiterFree(id)) return true
+  const runs = tokensOf(value)
+  return runs.some((_, i) => {
+    let joined = ''
+    for (let j = i; j < runs.length && joined.length < id.length; j += 1) joined += runs[j]!
+    return joined === id
+  })
+}
+
 /** A host persona's normalized custody (a row owner, the probe's actor, a discharging peer). */
 export interface Owner {
   readonly principal: string
@@ -77,7 +152,6 @@ export type Party =
 export type PartyRole = Party['role']
 export interface PartyIdentities {
   readonly ids: readonly string[]
-  readonly lowEntropyKeys: ReadonlySet<string>
   readonly names: ReadonlySet<string>
   /** Veto-widening: owned `s0` cells and served response mailboxes (`null`: a lossy wire, any mailbox). */
   readonly mailboxes: ReadonlySet<string> | null
@@ -380,13 +454,12 @@ const ownsMailbox = (who: PartyIdentities, m: string): boolean =>
   who.mailboxes === null || who.mailboxes.has(m) || nameHit(who.names, foldedId(localPart(m)))
 
 /**
- * `value` identifies `who`: it contains (under the fold) one of `who`'s high-entropy ids, folds to one of its names or
- * low-entropy row keys, or carries one of its mailboxes.
+ * `value` identifies `who` on any plane: it carries one of `who`'s ids (`carriesFoldedId`), folds to one of its names, or
+ * carries one of its mailboxes. A serial row key identifies no one here (module doc).
  */
 export function identifies(who: PartyIdentities, value: string): boolean {
   const f = foldedId(value)
-  if (who.ids.some(id => f.includes(id))) return true
-  if (nameHit(who.names, f) || nameHit(who.lowEntropyKeys, f)) return true
+  if (who.ids.some(id => carriesFoldedId(value, f, id)) || nameHit(who.names, f)) return true
   return extractMailboxes(value).some(m => ownsMailbox(who, m))
 }
 
@@ -546,7 +619,6 @@ export function partyIdentitiesOf(
   ids.delete('')
   return {
     ids: [...ids],
-    lowEntropyKeys: new Set(own.map(r => norm(r.pk))),
     names: new Set([party.principal, ...tenantIds].filter(v => v !== '')),
     mailboxes,
     // A lossy wire may have shown the party any mailbox: no mailbox is exempt then (fail closed).
@@ -570,19 +642,17 @@ export function othersOf(
   s: Sender,
 ): PartyIdentities {
   const ids: string[] = []
-  const lowEntropyKeys = new Set<string>()
   const names = new Set<string>()
   let mailboxes: Set<string> | null = new Set<string>()
   for (const [role, who] of index) {
     if (s.kind === 'party' && s.party.role === role) continue
     ids.push(...who.ids)
-    for (const k of who.lowEntropyKeys) lowEntropyKeys.add(k)
     for (const n of who.names) names.add(n)
     if (who.mailboxes === null) mailboxes = null
     else for (const m of who.mailboxes) mailboxes?.add(m)
   }
   // The union only ever widens a veto: it never exempts a mailbox.
-  return { ids, lowEntropyKeys, names, mailboxes, ownMailboxes: new Set<string>() }
+  return { ids, names, mailboxes, ownMailboxes: new Set<string>() }
 }
 
 /**

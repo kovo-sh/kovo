@@ -7,6 +7,7 @@
  *  2. a read that never walked the grant frontier (`links` absent) is no frame;
  *  3. a `temporal` frontier cell (a membership's revocation / expiry stamp) set, cleared or re-spelled mid-bracket moves
  *     the frame; an unmoved stamp still confirms;
+ *     a move after `s3` costs the bracket its peer window alone;
  *  4. a stable frame never excuses a served pre-`s0` write that may grant: the run veto still rejects it;
  *  5. `judgeDbRowBoundary`: cross-tenant (the live `victimOwner` arm), authn, `intra_tenant_role` under `principal_only`
  *     (owner-row mutation vs `self_role_grant_db` with its `SelfGrantAuthorityPremise` and exact `SelfGrantDelta`),
@@ -15,7 +16,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { DbRowObservation } from '../src/server/host-db-snapshot-log.ts'
+import type { DbLinkCatalogFact, DbRowObservation } from '../src/server/host-db-snapshot-log.ts'
 import {
   judgeDbRowBoundary,
   victimOwner,
@@ -36,16 +37,22 @@ import {
   PEER,
   PROJECT_PK,
   reasonOf,
+  PEER_PK,
+  recordCells,
   row,
   settle,
   snap,
   wire,
+  type BracketScenario,
+  type Cells,
   type Raw,
   type Who,
 } from './helpers/dj-dbop-bracket.ts'
 
 const DIGEST_CODE = 'db_row_diff_ownership_digest_mismatch'
 const FRONTIER_CODE = 'db_row_diff_grant_frontier_moved'
+/** A read that never walked the frontier is a capture defect, never state that moved. */
+const UNREAD_CODE = 'db_row_diff_grant_frontier_unread'
 const READ = { sPre: null, sPost: null } as const
 const WRITE = { s0: null, s1: null, s2: null, s3: null } as const
 
@@ -70,16 +77,16 @@ describe('FrameStable: the ownership digest is a live 256-bit pin on every read 
 
 describe('FrameStable: every read walked the grant frontier (P0-02)', () => {
   test('rejecting clean twin: links === undefined on every read', () => {
-    assert.equal(reasonOf(settle({ links: READ })), FRONTIER_CODE)
-    assert.equal(reasonOf(settle({ mode: 'write', links: WRITE })), FRONTIER_CODE)
+    assert.equal(reasonOf(settle({ links: READ })), UNREAD_CODE)
+    assert.equal(reasonOf(settle({ mode: 'write', links: WRITE })), UNREAD_CODE)
   })
 
   test('rejecting clean twin: links === undefined on one read', () => {
-    assert.equal(reasonOf(settle({ links: { sPre: FRONTIER, sPost: null } })), FRONTIER_CODE)
+    assert.equal(reasonOf(settle({ links: { sPre: FRONTIER, sPost: null } })), UNREAD_CODE)
   })
 
   test('an empty read set is no frame', () => {
-    assert.equal(frameStable([]), 'db_row_diff_target_unobserved')
+    assert.deepEqual(frameStable([]), { kind: 'unread' })
   })
 })
 
@@ -108,6 +115,126 @@ describe('FrameStable: temporal frontier cells are never skipped (P0-01)', () =>
     assert.equal(reasonOf(settle({ links: moved })), FRONTIER_CODE)
     const cleared = { sPre: at(membership(STAMP, null)), sPost: at(membership(null, null)) }
     assert.equal(reasonOf(settle({ links: cleared })), FRONTIER_CODE)
+  })
+})
+
+describe('CT-3: a grant that moves inside [s0, s3] rejects; a frontier that moves after s3 costs only the window', () => {
+  const CATALOG: DbLinkCatalogFact = {
+    tables: ['records', 'projects', 'project_members', 'shares', 'user_roles', 'log'].map(t => ({
+      table: t,
+      primaryKey: ['id'],
+      pkEngineFilled: true,
+      foreignKeys: [],
+      fractionalOrFloatColumns: [],
+    })),
+  }
+  const PEER_ROW: Cells = { title: ['text', 'peer notes'], exported: ['boolean', 'false'] }
+  const DRAW = 'b7e2906c4f1d8a35e09b6c7d2f4a8135'
+  const note = (v: string): Cells => ({ ...recordCells(), note: ['text', v] })
+  const share = (revoked: string | null, expires: string): DbRowObservation =>
+    row('shares', 'sh-1', owned(OWNER), {
+      project_id: ['uuid', PROJECT_PK],
+      grantee: ['text', 'someone'],
+      revoked_at: ['temporal', revoked],
+      expires_at: ['temporal', expires],
+    })
+  const [PAST, FUTURE] = ['2020-01-01T00:00:00Z', '2030-01-01T00:00:00Z']
+  const HELD = [...FRONTIER, share(null, PAST)]
+  const LOG = row('log', 'l-1', { kind: 'no_owner_fk' }, { line: ['text', 'ok'] })
+  const MOVES: Readonly<Record<string, readonly DbRowObservation[]>> = {
+    'revoked_at set': [...FRONTIER, share(PAST, PAST)],
+    'expires_at past -> future': [...FRONTIER, share(null, FUTURE)],
+    'INSERT INTO shares': [
+      ...HELD,
+      row('shares', 'sh-2', owned(OWNER), { grantee: ['text', ACTOR.persona] }),
+    ],
+    'INSERT INTO user_roles': [
+      ...HELD,
+      row('user_roles', 'ur-1', owned(ACTOR), { role: ['enum', 'admin'] }),
+    ],
+  }
+  /** The write under test: the actor stores its own draw in the owner's record (addressed by path). */
+  const base: BracketScenario = {
+    mode: 'write',
+    linkCatalog: CATALOG,
+    frontier: HELD,
+    probe: wire(ACTOR, 'PATCH', `/api/records/${PK}`, 200, undefined, { exported: true }),
+  }
+
+  test('the grant moved between s1 and s2, or s0 and s1: a frontier move', () => {
+    for (const [name, moved] of Object.entries(MOVES)) {
+      const late = { ...base, links: { s2: moved, s3: moved } }
+      assert.equal(reasonOf(settle(late)), FRONTIER_CODE, name)
+      assert.equal(reasonOf(settle({ ...base, links: { s0: moved } })), FRONTIER_CODE, name)
+    }
+  })
+
+  const resend = (own: Raw): Raw => own
+  const churned = [...HELD, LOG]
+  const windowed = (o: BracketScenario): BracketScenario => ({
+    ...o,
+    transition: { repeat: resend },
+  })
+  const CHURN: Readonly<Record<string, BracketScenario['links']>> = {
+    'a log row born after s3': { s4: churned, s5: churned, s6: churned },
+    'a log row born before s6': { s6: churned },
+    'a window read that never walked the frontier': { s5: null },
+  }
+
+  test('TP: the bracket keeps its own credit when only the window moved', () => {
+    for (const links of [undefined, ...Object.values(CHURN)])
+      assertConfirmed(windowed({ ...base, ...(links === undefined ? {} : { links }) }))
+    const gone = { s2: 'absent', s3: 'absent', s4: 'absent', s5: 'absent', s6: 'absent' } as const
+    const remove = wire(ACTOR, 'DELETE', `/api/records/${PK}`, 200)
+    const links = CHURN['a log row born after s3']!
+    assertConfirmed(windowed({ ...base, probe: remove, target: gone, links }))
+    // A window never excuses a move before it.
+    const both = { ...links, s3: churned }
+    assert.equal(reasonOf(settle(windowed({ ...base, links: both }))), FRONTIER_CODE)
+  })
+
+  test('KU-1 credits on an unmoved window alone', () => {
+    // No request leaf binds the flag, so only the peer's identical transition can credit it.
+    const flag = (v: string): Cells => ({ ...PEER_ROW, exported: ['boolean', v] })
+    const command: BracketScenario = windowed({
+      ...base,
+      probe: wire(ACTOR, 'POST', `/api/records/${PK}/export`, 200),
+      peerAt: {
+        ...Object.fromEntries(['s0', 's1', 's2', 's3'].map(s => [s, flag('false')])),
+        ...Object.fromEntries(['s4', 's5', 's6'].map(s => [s, flag('true')])),
+      },
+    })
+    assertConfirmed(command)
+    for (const [name, links] of Object.entries(CHURN))
+      assert.equal(
+        reasonOf(settle({ ...command, links: links! })),
+        'db_row_diff_unattributed_change',
+        name,
+      )
+  })
+
+  test('Rule E (a body-value address) credits on an unmoved window alone', () => {
+    const send = (who: typeof ACTOR, id: string) =>
+      wire(who, 'POST', '/api/records/annotate', 200, undefined, { id, note: DRAW })
+    const peer = (v: string): Cells => ({ ...PEER_ROW, note: ['text', v] })
+    const [open, done] = [note('old'), note(DRAW)]
+    const annotate: BracketScenario = windowed({
+      ...base,
+      probe: send(ACTOR, PK),
+      peerOwn: () => send(PEER, PEER_PK),
+      target: { s0: open, s1: open, s2: done, s3: done },
+      peerAt: {
+        ...Object.fromEntries(['s0', 's1', 's2', 's3'].map(s => [s, peer('older')])),
+        ...Object.fromEntries(['s4', 's5', 's6'].map(s => [s, peer(DRAW)])),
+      },
+    })
+    assertConfirmed(annotate)
+    for (const [name, links] of Object.entries(CHURN))
+      assert.equal(
+        reasonOf(settle({ ...annotate, links: links! })),
+        'db_row_diff_unattributed_change',
+        name,
+      )
   })
 })
 

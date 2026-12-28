@@ -420,11 +420,7 @@ describe('S4 W1: a cleanly refused write yields its DB bracket to the later writ
 
   it('fail closed: a 4xx that moved the row keeps its bracket and never confirms the later probe', async t => {
     const r = await proveRetry(t, 'audited_422', RETRY, 'kept')
-    assertRejected(
-      r,
-      'causal_boundary_uncontrolled',
-      /primitive:db_row_diff_row_owner_unattested\b/,
-    )
+    assertRejected(r, 'causal_boundary_uncontrolled', /primitive:db_row_diff_actor_linked\b/)
   })
 })
 

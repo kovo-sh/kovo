@@ -16,6 +16,7 @@
  * goes through the round's exact-value mint scrub, then `redact()`, then the console line ceiling.
  */
 import type { ProveRejectionFactsWire } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ActorLinkCell } from '../../kernel/causal/db-row-diff-types.ts'
 import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
 import type {
   KernelCitations,
@@ -84,6 +85,12 @@ export type RejectionWitness =
       readonly nextMove: WorkerCausalMove | null
       readonly citation: RejectionCitation | null
       readonly fact: RoundRejectFacts | null
+      /** `db_row_diff_actor_linked` only: the columns that link the judged row to the actor, never their values. */
+      readonly actorLink?: {
+        readonly kind: string
+        readonly target: string
+        readonly actor: string
+      }
     }
   | {
       readonly kind: 'typed_fact'
@@ -261,6 +268,8 @@ function witnessOf(
   }
   const citation = citations ? citationOf(citations, exchanges) : null
   if (primitiveMiss !== undefined) {
+    const link = primitiveMiss.actorLink
+    const at = (c: ActorLinkCell): string => leaf(`${c.table}.${c.column}`)
     return {
       kind: 'primitive',
       primitive: primitiveMiss.primitive,
@@ -268,6 +277,9 @@ function witnessOf(
       nextMove: workerMoveOf(primitiveMiss),
       citation,
       fact,
+      ...(link === undefined
+        ? {}
+        : { actorLink: { kind: link.kind, target: at(link.target), actor: at(link.actor) } }),
     }
   }
   if (fact !== null) return { kind: 'typed_fact', fact, citation }
