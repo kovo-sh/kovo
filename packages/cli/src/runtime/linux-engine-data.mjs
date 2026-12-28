@@ -2,6 +2,7 @@
 // The proof is that the same engine ends again on the data, and answers on an empty folder. Only then, and only when no process
 // has the data open, is it kept under another name; the user is told, and the next setup makes a new, empty sandbox.
 import { basename, join } from 'node:path'
+import { lockHolder } from '../setup-lock.mjs'
 import { engineEnded, tryEngineOn } from './linux-engine.mjs'
 import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
 import { exists, linuxPaths, listDir, realPath, RESUME_COMMAND, rootRunner, shQuote } from './linux-host.mjs'
@@ -23,10 +24,29 @@ export const keptDataWords = path =>
     ? "a folder of Kovo's Docker from a check that was cut off"
     : "data that Kovo's Docker could not start with"
 
-/** The folders of data that were set aside, and what a trial left. @param {RuntimeCtx} ctx @returns {Promise<string[]>} */
-export async function keptDataFolders(ctx) {
+/**
+ * Every folder of data that was set aside and the trial's, also one that is in use: for the holder of the start lock, once the
+ * engine has ended.
+ * @param {RuntimeCtx} ctx @returns {Promise<string[]>}
+ */
+export async function sideDataFolders(ctx) {
   const { root } = linuxPaths(ctx.homedir)
   return (await listDir(ctx, root)).filter(isKeptData).sort().map(name => join(root, name))
+}
+
+/**
+ * The folders of data that nothing uses any more: what was set aside, and what a trial left. Not one that an engine of Kovo's
+ * serves, and not the trial's while another command holds the start lock: its check may be using it. The lock is read before the
+ * folders: a check that takes it later first tries the engine on its data, so a trial folder seen now is from an earlier one.
+ * @param {RuntimeCtx} ctx @returns {Promise<string[]>}
+ */
+export async function keptDataFolders(ctx) {
+  const { engineLock, trialData } = linuxPaths(ctx.homedir)
+  const checking = lockHolder(engineLock, process.pid, 'held') !== null
+  const unused = []
+  for (const folder of await sideDataFolders(ctx))
+    if (!(checking && folder === trialData) && !(await engineRunsOn(ctx, folder))) unused.push(folder)
+  return unused
 }
 
 /**
@@ -177,21 +197,28 @@ async function dataUser(ctx) {
   return null
 }
 
+/** @typedef {{ kind: 'left', reason: string, fix: string }} LeftData nothing was moved; `fix`: what the user does about it */
+
 /**
  * Keep the data of the stopped engine under a new name, unless a process still uses it or that cannot be told. The install record
  * goes first: without it the next setup looks at what is left, and either finds this data again or a sandbox that is gone.
- * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'kept', path: string } | { kind: 'left', reason: string }>} `left`: nothing
- *   was moved
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'kept', path: string } | LeftData>}
  */
 export async function setDataAside(ctx) {
   const p = linuxPaths(ctx.homedir)
+  const kept = keptName(ctx)
   try {
     const pid = await dataUser(ctx)
-    if (pid !== null) return { kind: 'left', reason: `process ${pid} still uses ${p.dataRoot}` }
+    if (pid !== null) {
+      const fix = `End process ${pid} (\`ps -p ${pid} -f\` shows what it is) or restart this computer. The next setup then sets the ` +
+        'data aside'
+      return { kind: 'left', reason: `process ${pid} still uses it`, fix }
+    }
   } catch (error) {
-    return { kind: 'left', reason: `could not find out whether a process still uses ${p.dataRoot}: ${error?.message ?? error}` }
+    const fix = 'Restart this computer, so that nothing uses the data any more, and then set it aside with ' +
+      `\`mv ${shQuote(p.dataRoot)} ${shQuote(kept)}\`. The next setup makes a new, empty sandbox`
+    return { kind: 'left', reason: `Kovo could not find out whether a process still uses it: ${error?.message ?? error}`, fix }
   }
-  const kept = keptName(ctx)
   await ctx.fs.rm(p.manifest, { recursive: true, force: true })
   await ctx.fs.rename(p.dataRoot, kept)
   ctx.log(`linux runtime: engine data kept as ${kept}`)
@@ -210,5 +237,21 @@ export async function keptDataResult(ctx, kept, tail) {
       'make a new, empty sandbox. Docker starts without that data, but not with it. If you do not need it, delete it with ' +
       `\`${await removeDataCommand(ctx, kept)}\`. Last log lines:\n${tail.trim()}`,
     remediation: [{ title: 'Run setup again to make a new, empty sandbox', command: RESUME_COMMAND }],
+  }
+}
+
+/**
+ * The engine's data is damaged and stays where it is: why, and what the user does. All of it is in the reason, because a command
+ * that only needs the engine shows nothing else; the log comes last, where a long text is cut.
+ * @param {RuntimeCtx} ctx @param {LeftData} left @param {string} tail the end of the engine's log
+ * @returns {Extract<import('./linux.mjs').InstallResult, { kind: 'blocked' }>}
+ */
+export function leftDataResult(ctx, { reason, fix }, tail) {
+  return {
+    kind: 'blocked',
+    reason: `Kovo's rootless Docker did not start with its data in ${linuxPaths(ctx.homedir).dataRoot}, but it starts without it. ` +
+      `Kovo left the data in place, with any earlier runs and test accounts in it, because ${reason}. ${fix}. ` +
+      `Last log lines:\n${tail.trim()}`,
+    remediation: [{ title: 'Do what the message says about the data, then run setup again', command: RESUME_COMMAND }],
   }
 }
