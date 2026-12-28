@@ -28,11 +28,15 @@ function mintCustodyOf(
   return recorded ? 'counterparty' : 'unattributed'
 }
 
-/** The mints of the capsule by custody (`claims.victimCanary` without a mint record is unattributed). */
+/**
+ * The mints of the capsule by custody (`claims.victimCanary` without a mint record is unattributed). A planted marker several
+ * personas hold is recorded once per holder: a value the actor holds too is its own, whoever else holds it.
+ */
 export function mintsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Map<string, MintCustody> {
   const out = new Map<string, MintCustody>()
   for (const mint of snapshot.canaries)
-    if (mint.value !== '') out.set(mint.value, mintCustodyOf(snapshot, mint, probe))
+    if (mint.value !== '' && out.get(mint.value) !== 'own')
+      out.set(mint.value, mintCustodyOf(snapshot, mint, probe))
   const victim = snapshot.claims.victimCanary
   if (typeof victim === 'string' && victim !== '' && !out.has(victim))
     out.set(victim, 'unattributed')
