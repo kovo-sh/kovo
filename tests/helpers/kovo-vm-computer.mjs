@@ -24,6 +24,8 @@ export function tempHome(t) {
  * `world.sick`: what is dead in the VM that runs, `docker` or `ssh`, for `world.sickChecks` checks; a new start heals it when
  * `world.heals`. `world.obeys`: the guest shuts down when it is asked to; `world.qmp`: QEMU's own socket answers.
  * `world.events`: how the VM started and ended. `world.scans`: what the Kovo server says about its scans.
+ * `world.answers`: who still gets an answer from a Docker that is not dead: the Kovo `server` in the VM, or the `socket` an earlier
+ * command forwarded. `world.guestCompose`: the guest has compose.
  */
 export function computer(t, home = tempHome(t)) {
   const p = vmPaths(home)
@@ -45,6 +47,8 @@ export function computer(t, home = tempHome(t)) {
     events: [],
     progress: [],
     scans: { kind: 'none' },
+    answers: { server: false, socket: false },
+    guestCompose: true,
   }
   let vm = null
   let seed = null
@@ -97,6 +101,8 @@ export function computer(t, home = tempHome(t)) {
     if (args.at(-1) === 'poweroff') return shutDown('poweroff')
     if (args.at(-1).startsWith('docker info') && isDead('docker'))
       return fail('Cannot connect to the Docker daemon')
+    if (args.at(-1).includes('compose') && !world.guestCompose)
+      return fail("docker: 'compose' is not a docker command")
     const { guest } = vm
     const key = readFileSync(`${args[args.indexOf('-i') + 1]}.pub`, 'utf8').trim()
     if (!world.boots || guest.key !== key) return fail('Connection closed', 255)
@@ -127,6 +133,20 @@ export function computer(t, home = tempHome(t)) {
     }
     return { write, on: (event, cb) => (on[event] = cb), destroy: () => {} }
   }
+  /** Docker's own socket, through a forward that still works. */
+  const dockerPing = () => {
+    const on = {}
+    const status = world.sick === 'docker' ? '500 Internal Server Error' : '200 OK'
+    const write = text => {
+      assert.match(text, /^GET \/_ping HTTP\/1\.0\r\n/)
+      setImmediate(() => on.data?.(Buffer.from(`HTTP/1.0 ${status}\r\n\r\nOK`)))
+    }
+    return { write, on: (event, cb) => (on[event] = cb), destroy: () => {} }
+  }
+  const connect = path => {
+    if (path === p.dockerSocket) return vm && world.answers.socket ? dockerPing() : null
+    return vm && world.qmp ? qmp() : null
+  }
   const ctx = {
     homedir: home,
     env: {},
@@ -149,7 +169,7 @@ export function computer(t, home = tempHome(t)) {
       },
     },
     net: {
-      connectUnix: async () => (vm && world.qmp ? qmp() : Promise.reject(new Error('refused'))),
+      connectUnix: async path => connect(path) ?? Promise.reject(new Error('refused')),
       serveHttp: async routes => {
         seed = routes
         return { port: 1, close: async () => {} }
@@ -158,6 +178,7 @@ export function computer(t, home = tempHome(t)) {
     },
     sleep,
     interruptedScans: async () => world.scans,
+    serverReachesDocker: async () => vm !== null && world.answers.server && world.sick !== 'docker',
     log: () => {},
   }
   const artifacts = {
