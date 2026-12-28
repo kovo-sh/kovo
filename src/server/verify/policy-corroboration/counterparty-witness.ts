@@ -6,9 +6,9 @@
  *
  *   - `same_object_served`: another principal was served the very same request with the same leaves, but for those the
  *     host attests as per-request (`isPerRequestLeaf`). Either it is of another known tenant (whether that record is meant
- *     to be shared is the reviewer's question; where an argument names the object, a selector the route may ignore, the
- *     actor's own baseline must lack some of the leaves, or two empty exports match), or the request names no object at
- *     all and the route draws a role line: a same-tenant principal the wire ranks above the actor (`dominatesOnWire`)
+ *     to be shared is the reviewer's question; where only a non-path argument names the object, a selector the route may
+ *     ignore, the actor's own baseline must lack some of the leaves, or two empty exports match; a path id names it
+ *     whatever arguments ride along), or the request names no object at all and the route draws a role line: a same-tenant principal the wire ranks above the actor (`dominatesOnWire`)
  *     was served it and another was refused;
  *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
  *     own later read of the same operation does not show, and which no write on the actor's side (its own, a same-tenant
@@ -231,7 +231,9 @@ export function counterpartyWitnessOf(
     )
   }
 
-  const ignorableSelector = decodedRequestOf(probe).argSlots.some(slot => slot.location !== 'path')
+  // Only a non-path argument can select the object: a path id already names it, whatever filter or format rides along.
+  const { argSlots } = decodedRequestOf(probe)
+  const ignorableSelector = argSlots.length > 0 && argSlots.every(slot => slot.location !== 'path')
   // Another principal's `403` or typed `2xx` refusal of a request that names no object: the operation is restricted by role.
   const drawsRoleLine =
     namesNoObject(probe) &&

@@ -192,7 +192,9 @@ describe('b) a mutationCanary sent off the probe stays fail-closed', () => {
       if (twin === 'clean') app.setClean()
       const out = await prove(script, 'write')
       assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
-      assert.equal(out.reasonCode, 'missing_mutation_canary', `${twin}: ${JSON.stringify(out)}`)
+      // The clean twin refuses the probe, and that refusal is named before the mint it lacked.
+      const expected = twin === 'clean' ? 'probe_not_ok_or_empty_data' : 'missing_mutation_canary'
+      assert.equal(out.reasonCode, expected, `${twin}: ${JSON.stringify(out)}`)
       assert.doesNotMatch(out.hint ?? '', /mutation_canary_exchange_mismatch/, twin)
     }
   })

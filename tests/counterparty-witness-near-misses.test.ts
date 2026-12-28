@@ -123,6 +123,40 @@ describe('per-request leaves of the same object', () => {
   })
 })
 
+describe('a foreign read with no actor baseline', () => {
+  const memo = { id: 42, title: 'Globex merger memo' }
+  const byPath = '/api/records/42'
+  const round = (path: string, query: Record<string, string>, theirs: object, mine: object) =>
+    witnessOf(get(OWNER, path, theirs, query), get(ACTOR, path, mine, query))
+
+  test('a path id names the object, whatever filter or format argument rides along', () => {
+    assert.equal(round(byPath, {}, memo, memo), 'same_object_served')
+    assert.equal(
+      round(byPath, { format: 'full', archived: 'false' }, memo, memo),
+      'same_object_served',
+    )
+  })
+
+  test('an argument that alone selects the object still needs the baseline', () => {
+    const list = '/api/records'
+    assert.equal(round(list, { id: '42' }, memo, memo), null)
+    const asked = { id: '42' }
+    assert.equal(
+      witnessOf(get(OWNER, list, memo, asked), get(ACTOR, list, []), get(ACTOR, list, memo, asked)),
+      'same_object_served',
+    )
+  })
+
+  test('a path id excuses no other body, no other path id, no refusal and no same-tenant reader', () => {
+    const asked = { format: 'full' }
+    const probe = get(ACTOR, byPath, memo, asked)
+    assert.equal(round(byPath, asked, memo, { id: 42, title: 'Lunch menu' }), null)
+    assert.equal(witnessOf(get(OWNER, '/api/records/43', memo, asked), probe), null)
+    assert.equal(witnessOf({ ...get(OWNER, byPath, memo, asked), status: 403 }, probe), null)
+    assert.equal(witnessOf(get(ADMIN, byPath, memo, asked), probe), null)
+  })
+})
+
 describe('role line of a request that names no object', () => {
   const path = '/api/admin/audit-log'
   const log = { entries: [{ actor: 'Ines Okafor', action: 'role changed' }] }

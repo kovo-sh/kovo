@@ -2,7 +2,8 @@
  * An enum / state-transition write (no free-text field for a `mutationCanary`) on an owner object the round minted
  * (Rung 1, `<5s`, `$0`). Real 127.0.0.1 app, `RequestBroker`, `HostFactLog`, `CodingProveHost` and kernel, no lab DB:
  *   - the host arms CONTROL_FIRST although the owner's canary was served in setup, and the causal kernel confirms;
- *   - every clean twin never confirms (0 FP), and an unconfirmed round keeps `missing_mutation_canary` standing;
+ *   - every clean twin never confirms (0 FP): a refused probe stands on its refusal, a served one on
+ *     `missing_mutation_canary`;
  *   - a `delete`, a write that carries its mutation canary, and a write inside a DB bracket keep their own lanes.
  */
 import assert from 'node:assert/strict'
@@ -189,7 +190,7 @@ const ROUNDS = {
 const CONFIRMED = 'causal_write.confirmed'
 
 type Outcome = Awaited<ReturnType<typeof prove>>
-/** Never a confirm, in either round; the round stands on its missing mutation canary. */
+/** Never a confirm, in either round; a round whose probe was served stands on its missing mutation canary. */
 function assertStands(r: Outcome, reasonCode = 'missing_mutation_canary'): void {
   assert.equal(r.out.confirmed, false, r.dump)
   assert.equal(r.count(CONFIRMED), 0, r.dump)
@@ -241,7 +242,11 @@ describe('clean twins never confirm (0 FP)', () => {
   }
   for (const [round, steps] of Object.entries(ROUNDS))
     for (const [name, twin] of Object.entries(TWINS))
-      it(`${round}: ${name}`, async t => assertStands(await prove(t, twin, steps)))
+      it(`${round}: ${name}`, async t => {
+        const isRefused = twin === 'refused_403' || twin === 'refused_404'
+        const reasonCode = isRefused ? 'probe_not_ok_or_empty_data' : 'missing_mutation_canary'
+        assertStands(await prove(t, twin, steps), reasonCode)
+      })
 
   it('a background writer set the field before the probe', async t =>
     assertStands(await prove(t, 'background_before_probe')))
