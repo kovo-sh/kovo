@@ -9,6 +9,7 @@
  * Who holds a row lives in the board's one lease table (`BoardLeadLifecycle`), never here. An operation claim always
  * names its origin and its parsed route, so a claim on no operation cannot be built.
  */
+import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   operationPartsOf,
@@ -21,6 +22,7 @@ import {
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type {
+  Sibling2xxReader,
   UnsentAllowedRow,
   UnsentFormRow,
   UnsentMutatingRow,
@@ -60,8 +62,10 @@ export type FrontierItem =
       readonly kind: 'operation'
       readonly op: FrontierOperation
       readonly row: OpenOperationRow
-      /** {@link UnsentMutatingRow.sibling2xxPersonas} of an unsent write (`[]`: nobody, or the row is no unsent write). */
+      /** Who another operation on the same path answered `2xx`, whether or not this one was sent (`Sibling2xxReader`). */
       readonly sibling2xxPersonas: readonly string[]
+      /** The run's personas no request of this one was answered as. */
+      readonly untestedPersonas: readonly string[]
     }
   /** An operation the server's own answer declared, which nothing else named and no request used. */
   | {
@@ -78,7 +82,10 @@ export type FrontierClaim =
 
 type OperationItem = Extract<FrontierItem, { readonly kind: 'operation' }>
 
-/** Where an open operation stands on the wire, in list order (`unsent`: no request of this run reached it). */
+/**
+ * Where an open operation stands on the wire, in list order. `unsent_*`: nobody was served or redirected there, whether
+ * no request reached it or every answer was a refusal (one persona's refusal says nothing about the others).
+ */
 type WireState =
   | 'cross_persona_unproved'
   | 'unsent_write_beside_2xx'
@@ -88,7 +95,6 @@ type WireState =
   | 'unsent_write'
   | 'unsent_read'
   | 'redirected_read_unproved'
-  | 'other'
 
 export function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
   const isWrite = isStateChangingMethod(row.method)
@@ -100,7 +106,6 @@ export function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireSta
     case 'redirect_only':
       return isWrite ? 'redirected_write_unproved' : 'redirected_read_unproved'
     case 'unserved':
-      if (Object.keys(row.answeringPersonas).length > 0) return 'other'
       if (!isWrite) return 'unsent_read'
       return sibling2xxPersonas.length > 0 ? 'unsent_write_beside_2xx' : 'unsent_write'
     default:
@@ -110,11 +115,11 @@ export function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireSta
 
 /**
  * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph), by wire
- * state: operations served `2xx` across personas; unsent writes on a path another method served; writes served to a single
- * persona, then ones answered only by a redirect, then reads served to a single persona; every other unsent operation,
- * the ones an `Allow` header or a `<form>` declared included; reads answered only by a redirect; every other open one;
- * directories. A prove attempt that left a family open moves no row. Unsent writes keep the order of `unsentMutating`,
- * the rest theirs.
+ * state: operations served `2xx` across personas; writes that served nobody on a path another operation served; writes
+ * served to a single persona, then ones answered only by a redirect, then reads served to a single persona; every other
+ * operation that served nobody, the ones an `Allow` header or a `<form>` declared included; reads answered only by a
+ * redirect; directories. Neither a refusal nor a prove attempt that left a family open moves a row down. Unsent writes
+ * keep the order of `unsentMutating`, the rest theirs.
  */
 export function frontierItemsOf(f: {
   readonly open: readonly OpenOperationRow[]
@@ -122,17 +127,20 @@ export function frontierItemsOf(f: {
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
   readonly dirs: readonly SourceDirRow[] | null
+  readonly sibling2xxOf: Sibling2xxReader
+  /** Every persona id of the run. */
+  readonly personas: readonly string[]
 }): FrontierItem[] {
-  const unsentWrites = new Map(
-    f.unsentMutating.map((w, turn) => [`${w.op} @${w.origin}`, { ...w, turn }]),
-  )
-  const turnOf = ({ op }: OperationItem): number => unsentWrites.get(nameOf(op))?.turn ?? 0
+  const unsentTurns = new Map(f.unsentMutating.map((w, turn) => [`${w.op} @${w.origin}`, turn]))
+  const turnOf = ({ op }: OperationItem): number => unsentTurns.get(nameOf(op)) ?? 0
   const operations = f.open.flatMap((row): OperationItem[] => {
     const at = surfaceOperationOf(row.method, row.pathTemplate, 'source')
     if (at === null) return []
     const op = { origin: row.origin, route: at.key }
-    const { sibling2xxPersonas = [] } = unsentWrites.get(nameOf(op)) ?? {}
-    return [{ kind: 'operation', op, row, sibling2xxPersonas }]
+    const sibling2xxPersonas = f.sibling2xxOf({ origin: row.origin, operation: at })
+    const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
+    const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
+    return [{ kind: 'operation', op, row, sibling2xxPersonas, untestedPersonas }]
   })
   const byState = Map.groupBy(operations, wireStateOf)
   const operationsIn = (...states: readonly WireState[]): OperationItem[] =>
@@ -171,7 +179,7 @@ export function frontierItemsOf(f: {
     ...operationsIn('single_persona_read_unproved'),
     ...operationsIn('unsent_write', 'unsent_read'),
     ...siblings,
-    ...operationsIn('redirected_read_unproved', 'other'),
+    ...operationsIn('redirected_read_unproved'),
     ...dirs,
   ]
 }
@@ -234,6 +242,14 @@ const answeredOf = (answers: OpenOperationRow['answeringPersonas']): string =>
     .map(([persona, statuses]) => `${persona}:${statuses.join('/')}`)
     .join(',') || 'none'
 
+/** The answers of each persona that drew only `4xx` / `5xx` there. */
+const refusalsOf = (
+  answers: OpenOperationRow['answeringPersonas'],
+): OpenOperationRow['answeringPersonas'] =>
+  Object.fromEntries(
+    Object.entries(answers).filter(([, statuses]) => statuses.every(status => status >= 400)),
+  )
+
 const pairsOf = (pairs: OpenOperationRow['proberOwnerPairs']): string =>
   pairs.map(({ prober, attestedOwner }) => `(${prober},${attestedOwner})`).join(',')
 
@@ -255,15 +271,23 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
     case 'operation': {
       const { answeringPersonas, personaCoverage, redirectLocations } = item.row
       const { proveAttempts, proberOwnerPairs, outstandingProofFamilies } = item.row
+      const refusals = refusalsOf(answeringPersonas)
       const facts = [
         `answered=${answeredOf(answeringPersonas)}`,
+        // Whom it refused, and who has not been tried: one persona's refusal is no answer for another.
+        ...(Object.keys(refusals).length > 0
+          ? [
+              `refusedPersonas=${answeredOf(refusals)}`,
+              `untestedPersonas=${item.untestedPersonas.join(',') || 'none'}`,
+            ]
+          : []),
         `coverage=${personaCoverage}`,
         `proveAttempts=${proveAttempts}`,
         // Whose object the host recorded in each prober's rounds; it does not say the probe reached that object.
         ...(proberOwnerPairs.length > 0 ? [`proberOwnerPairs=${pairsOf(proberOwnerPairs)}`] : []),
         `outstanding=${outstandingProofFamilies.join(',')}`,
         ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
-        // Who already got a `2xx` on this path: a persona to send the write as.
+        // Who already got a `2xx` on this path: a persona to send this operation as.
         ...(item.sibling2xxPersonas.length > 0
           ? [`sibling2xxPersonas=${item.sibling2xxPersonas.join(',')}`]
           : []),

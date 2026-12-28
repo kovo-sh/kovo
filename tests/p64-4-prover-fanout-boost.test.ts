@@ -184,6 +184,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
     }
     const [item] = frontierItemsOf({
       ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [], dirs: null },
+      ...{ sibling2xxOf: () => [], personas: ['ada'] },
     })
     assert.equal(
       renderFrontierItem(item!, 'open'),
