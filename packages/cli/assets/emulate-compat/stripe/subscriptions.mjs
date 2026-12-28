@@ -18,9 +18,11 @@ import {
   mergeMetadata,
   newId,
   oneOf,
+  replaceEntries,
   str,
 } from './params.mjs'
 import { cardDeclined, changedFields, noSuch } from './ledger.mjs'
+import { createInlinePrices } from './inline-prices.mjs'
 import { createSchedules } from './schedules.mjs'
 import {
   ENDED,
@@ -58,11 +60,16 @@ const PAYMENT_BEHAVIORS = /** @type {const} */ ([
   'error_if_incomplete',
   'pending_if_incomplete',
 ])
+/** Items of a subscription bill every period; `price_data` names an existing product there. */
+const ITEM_RULES = /** @type {const} */ ({ recurring: 'required', productData: 'refused' })
+/** `add_invoice_items` bill once, on the first invoice. */
+const ONCE_RULES = /** @type {const} */ ({ recurring: 'refused', productData: 'refused' })
 const COLLECTION = /** @type {const} */ (['charge_automatically', 'send_invoice'])
 
 /** @param {import('./ledger.mjs').Ledger} ledger */
 export function createSubscriptions(ledger) {
   const subs = ledger.subscriptions
+  const inline = createInlinePrices(ledger)
   /** @type {Set<string>} subscriptions whose `trial_will_end` went out for their current trial end */
   const warned = new Set()
 
@@ -96,24 +103,16 @@ export function createSubscriptions(ledger) {
   }
 
   /** @param {EmulatePort} io @param {import('./params.mjs').ParamValue[]} raw @param {string} param @returns {Promise<ItemInput[]>} */
-  async function itemsFrom(io, raw, param) {
-    const out = []
-    for (const [i, entry] of raw.entries()) {
-      const at = `${param}[${i}]`
-      if (!isParams(entry)) throw new StripeError(400, `Invalid ${at}`, { param: at })
-      const priceId = str(entry.price, `${at}[price]`) ?? str(entry.plan, `${at}[plan]`)
-      if (priceId === null)
-        throw new StripeError(400, `Missing required param: ${at}[price].`, {
-          param: `${at}[price]`,
-        })
-      const price = await recurringPrice(io, priceId, `${at}[price]`)
-      out.push({
-        price,
-        quantity: int(entry.quantity, `${at}[quantity]`) ?? 1,
+  async function itemsFrom(io, raw, param, rules = ITEM_RULES) {
+    const prices = await inline.prices(io, raw, param, rules, false)
+    return prices.map((price, i) => {
+      const entry = /** @type {Params} */ (raw[i])
+      return {
+        price: /** @type {StripeObject} */ (price),
+        quantity: int(entry.quantity, `${param}[${i}][quantity]`) ?? 1,
         metadata: mergeMetadata({}, entry.metadata),
-      })
-    }
-    return out
+      }
+    })
   }
 
   /** Stripe bills every item of a subscription together: one currency, one interval. @param {StripeObject[]} prices */
@@ -159,9 +158,10 @@ export function createSubscriptions(ledger) {
   /**
    * Create a subscription (also from Checkout and from a schedule).
    * @param {EmulatePort} io
-   * @param {{ customer: string, items: ItemInput[], trialEnd: number | null, paymentMethod: string | null,
+   * @param {{ customer: string, items: ItemInput[], once: ItemInput[], trialEnd: number | null, paymentMethod: string | null,
    *   collection: string, daysUntilDue: number | null, behavior: string, metadata: Record<string, string>,
-   *   description: string | null, at: number, created: 'settled' | 'incomplete_until_paid' }} p `created`: what
+   *   description: string | null, at: number, created: 'settled' | 'incomplete_until_paid' }} p
+   *   `once`: one-time prices billed with the first invoice, also when a trial starts; `created`: what
    *   `customer.subscription.created` shows: the status once the first invoice is settled (the API, a schedule), or
    *   `incomplete` followed by `customer.subscription.updated` once the first invoice is paid (Checkout)
    */
@@ -169,7 +169,12 @@ export function createSubscriptions(ledger) {
     if (p.items.length === 0)
       throw new StripeError(400, 'Missing required param: items.', { param: 'items' })
     const { currency, every: interval } = sameBilling(p.items.map(i => i.price))
-    const charge = p.trialEnd === null && p.collection === 'charge_automatically'
+    if (p.once.some(i => i.price.currency !== currency))
+      throw new StripeError(400, `Every price of this subscription must be in ${currency}.`, {
+        param: 'add_invoice_items',
+      })
+    const charge =
+      (p.trialEnd === null || p.once.length > 0) && p.collection === 'charge_automatically'
     if (charge && p.behavior === 'error_if_incomplete') {
       const pm = ledger.chargeMethod({
         default_payment_method: p.paymentMethod,
@@ -213,10 +218,11 @@ export function createSubscriptions(ledger) {
       { start: p.at, end },
       p.trialEnd !== null,
       p.at,
+      p.once,
     )
     ledger.finalize(inv, p.at)
     if (p.trialEnd !== null) {
-      await ledger.collect(io, inv, null, p.at)
+      await ledger.collect(io, inv, ledger.chargeMethod(sub), p.at)
       sub.status = 'trialing'
     } else if (p.collection === 'send_invoice') sub.status = 'active'
     else if (p.behavior === 'default_incomplete') sub.status = 'incomplete'
@@ -242,6 +248,8 @@ export function createSubscriptions(ledger) {
     const customer = await requireCustomer(io, str(p.customer, 'customer'), 'customer')
     const at = ledger.timeOf(customer.id)
     const items = await itemsFrom(io, list(p.items, 'items'), 'items')
+    const added = list(p.add_invoice_items, 'add_invoice_items')
+    const once = await itemsFrom(io, added, 'add_invoice_items', ONCE_RULES)
     const ref = str(p.default_payment_method, 'default_payment_method')
     const pm =
       ref === null || ref === ''
@@ -250,6 +258,7 @@ export function createSubscriptions(ledger) {
     const sub = await createFrom(io, {
       customer: customer.id,
       items,
+      once,
       trialEnd: trialEndParam(p, at),
       paymentMethod: pm?.id ?? null,
       collection: oneOf(
@@ -335,18 +344,19 @@ export function createSubscriptions(ledger) {
   /** Apply `items` of an update: change, add or delete items. @param {EmulatePort} io */
   async function applyItems(io, sub, raw, at) {
     const items = [...sub.items.data]
+    // A changed item may keep its price; a new one must name one.
+    const prices = await inline.prices(io, raw, 'items', ITEM_RULES, true)
     for (const [i, entry] of raw.entries()) {
       const param = `items[${i}]`
       if (!isParams(entry)) throw new StripeError(400, `Invalid ${param}`, { param })
       const id = str(entry.id, `${param}[id]`)
-      const priceId = str(entry.price, `${param}[price]`)
+      const price = prices[i]
       const quantity = int(entry.quantity, `${param}[quantity]`)
       if (id === null) {
-        if (priceId === null)
+        if (price === null)
           throw new StripeError(400, `Missing required param: ${param}[price].`, {
             param: `${param}[price]`,
           })
-        const price = await recurringPrice(io, priceId, `${param}[price]`)
         items.push(
           subscriptionItem(
             sub.id,
@@ -367,8 +377,8 @@ export function createSubscriptions(ledger) {
         continue
       }
       const item = { ...items[at_] }
-      if (priceId !== null) {
-        item.price = await recurringPrice(io, priceId, `${param}[price]`)
+      if (price !== null) {
+        item.price = price
         item.plan = planOf(item.price)
       }
       if (quantity !== null) item.quantity = quantity
@@ -396,6 +406,12 @@ export function createSubscriptions(ledger) {
       throw new StripeError(
         400,
         'A canceled subscription can only update its cancellation_details and metadata.',
+      )
+    if (p.add_invoice_items !== undefined)
+      throw new StripeError(
+        400,
+        "Kovo's Stripe stand-in takes add_invoice_items only when a subscription is created.",
+        { param: 'add_invoice_items' },
       )
     const before = structuredClone(sub)
     const mark = ledger.mark()
@@ -698,6 +714,14 @@ export function createSubscriptions(ledger) {
     release: sch.release,
     cancelSchedule: sch.cancelSchedule,
     advance,
+    inline,
+    save: () => ({ warned, schedules: sch.schedules }),
+    /** @param {{ warned: Set<string>, schedules: Map<string, StripeObject> }} saved */
+    load(saved) {
+      warned.clear()
+      for (const id of saved.warned) warned.add(id)
+      replaceEntries(sch.schedules, saved.schedules)
+    },
   }
 }
 

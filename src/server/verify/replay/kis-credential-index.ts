@@ -10,9 +10,9 @@ const LEAD_CHARS = 8
 /** Slots of the rolling-hash table (a power of two, so a hash masks onto it). */
 const SLOTS = 1 << 16
 const HASH_BASE = 31
-/** Up to this many credentials, one native search each beats the pass over the text (measured on 5 KB and 100 KB texts,
- * percent-encoded and plain: the two cross between 40 and 64). It picks the faster search and never changes the answer. */
-const NATIVE_SEARCH_CREDENTIALS = 40
+/** Up to this many credentials, one native search each beats the pass over the text (measured on a recorded proof of
+ * 1,918 facts: faster at every count tried, up to 300). It picks the faster search and never changes the answer. */
+const NATIVE_SEARCH_CREDENTIALS = 300
 
 /** The credentials `text` spells, in list order. */
 export type SpelledCandidates = (text: string) => readonly string[]

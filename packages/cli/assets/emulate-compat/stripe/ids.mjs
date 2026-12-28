@@ -69,6 +69,17 @@ export function createIdAliases(seed) {
       }),
     /** Name every alias in `text` by the Emulate id it stands for. @param {string} text */
     inward: text => text.replace(ALIAS_TOKEN, token => emulateOf.get(token) ?? token),
+    /** @type {import('../keep/keeper.mjs').Kept} the names the app already holds */
+    kept: {
+      save: () => aliasOf,
+      load(saved) {
+        for (const [id, name] of saved) {
+          aliasOf.set(id, name)
+          emulateOf.set(name, id)
+        }
+      },
+      start() {},
+    },
   }
 }
 
@@ -116,6 +127,7 @@ export function withStripeIds(ids, fixes) {
     id: 'stripe-ids-in',
     probe: 'Stripe-shaped ids (no `-` in any id)',
     appliesTo: () => true,
+    kept: ids.kept,
     async onRequest(req) {
       const target = `${req.url.pathname}${req.url.search}`
       const path = ids.inward(target)

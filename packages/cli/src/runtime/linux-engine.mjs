@@ -1,18 +1,20 @@
 // Kovo's rootless dockerd on Linux: start it (a systemd user service when the user lingers, else a background process with a
 // pidfile), wait for it, and read its log. Effects go through the injected `ctx`.
 import { dirname, join } from 'node:path'
+import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
 import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
 import { labWallScript, walledDockerd } from './lab-wall.mjs'
 import { managedDocker } from './linux-clients.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import { askFolder, folderOf, sameFolder, servesAnother } from './linux-engine-folder.mjs'
-import { LAB_SLICE_UNIT, labsScript } from './linux-lab-shutdown.mjs'
+import { LAB_SLICE_UNIT, labsScript, STOP_TIME_FORMAT } from './linux-lab-shutdown.mjs'
 import {
   commandLineOrNull, commandPath, exists, identity, isKovoEngine, LAB_SLICE, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run,
   runtimeDir, SERVICE_NAME, shQuote, systemPath,
 } from './linux-host.mjs'
 import { firewallTool } from './linux-root-fixes.mjs'
 import { cgroupDriverArgs, stopDockerd, waitForUserManager } from './linux-session.mjs'
+import { readStopTimes, sayChanges, stopLine } from './stop-wait.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 
@@ -21,6 +23,13 @@ const ENGINE_START_POLL_MS = 1_000
 /** How long one `systemctl` command waits for the engine to stop. The stop itself may take longer ({@link stopService}). */
 const ENGINE_STOP_TIMEOUT_MS = 60_000
 const ENGINE_STOP_POLL_MS = 1_000
+/**
+ * Ends a service that does not stop, and the containers it leaves: they are not among its own processes. systemd does not start it
+ * again, because it was told to stop it.
+ */
+const END_ENGINE = `systemctl --user kill --signal=KILL ${SERVICE_NAME} ${LAB_SLICE}`
+/** The service on systemd's bus, which escapes every other character than letters and digits. */
+const SERVICE_OBJECT = `/org/freedesktop/systemd1/unit/${SERVICE_NAME.replace(/[^a-zA-Z0-9]/g, c => `_${c.charCodeAt(0).toString(16)}`)}`
 /** The folders every unit searches after Kovo's own. */
 const UNIT_DIRS = Object.freeze(['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'])
 /**
@@ -296,11 +305,16 @@ export async function removeRuntimeFolders(ctx, dirs) {
   return removed
 }
 
+/** @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p */
+async function writeLabsScript(ctx, p) {
+  await ctx.fs.writeFile(p.labsScript, labsScript(p), { mode: 0o755 })
+  await ctx.fs.chmod(p.labsScript, 0o755)
+}
+
 /** Write the unit of this launch, with what it needs to stop the labs in order, and make the user manager read it. */
 async function writeUnit(ctx, launch) {
   const p = linuxPaths(ctx.homedir)
-  await ctx.fs.writeFile(p.labsScript, labsScript(p), { mode: 0o755 })
-  await ctx.fs.chmod(p.labsScript, 0o755)
+  await writeLabsScript(ctx, p)
   await ctx.fs.writeFile(p.sliceUnit, LAB_SLICE_UNIT)
   // Without systemd's cgroup driver no container is a unit of its own, and dockerd takes no slice.
   const args = launch.cgroupDriver.length === 0 ? [...launch.args, '--cgroup-parent', LAB_SLICE] : launch.args
@@ -311,7 +325,7 @@ async function writeUnit(ctx, launch) {
 /** Remove the unit and its slice. @param {RuntimeCtx} ctx */
 export async function removeUnit(ctx) {
   const p = linuxPaths(ctx.homedir)
-  for (const file of [p.unit, p.sliceUnit]) await ctx.fs.rm(file, { recursive: true, force: true })
+  for (const file of [p.unit, p.sliceUnit, p.serviceOff]) await ctx.fs.rm(file, { recursive: true, force: true })
 }
 
 /**
@@ -327,7 +341,7 @@ export async function updateUnit(ctx) {
   try {
     if (unit.includes(p.labsScript)) {
       // The unit runs the script by its path, so a new text needs nothing else.
-      if ((await readOrNull(ctx, p.labsScript)) !== labsScript(p)) await ctx.fs.writeFile(p.labsScript, labsScript(p), { mode: 0o755 })
+      if ((await readOrNull(ctx, p.labsScript)) !== labsScript(p)) await writeLabsScript(ctx, p)
       return
     }
     await writeUnit(ctx, await dockerdLaunch(ctx, await identity(ctx)))
@@ -394,6 +408,7 @@ export async function startEngine(ctx, ident) {
     await makeUnitFolders(ctx)
     await writeUnit(ctx, launch)
     const start = await run(ctx, 'systemctl', ['--user', 'enable', '--now', SERVICE_NAME])
+    if (start.code === 0) await ctx.fs.rm(p.serviceOff, { recursive: true, force: true })
     if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }
     await logServiceFailed(ctx, start)
     // Off before its file goes: `enable` made a link to it, and systemd would keep starting it next to the background dockerd.
@@ -484,16 +499,101 @@ async function startedOneAnswers(ctx, endpoint, dataRoot) {
 }
 
 /**
+ * How far systemd is with a stop of the service, and since when; null when it does not stop it. From its bus and not from
+ * `systemctl`, whose times are for people.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ now: 'stop_script' | 'engine', since: number } | null>}
+ */
+async function serviceStop(ctx) {
+  const manager = 'org.freedesktop.systemd1'
+  const asked = await run(ctx, 'busctl', ['--user', 'get-property', manager, SERVICE_OBJECT, `${manager}.Unit`,
+    'ActiveState', 'SubState', 'InactiveExitTimestamp', 'ActiveExitTimestamp'])
+  const said = /^s "deactivating"\ns "([^"]*)"\nt (\d+)\nt (\d+)$/.exec(asked.stdout.trim())
+  if (asked.code !== 0 || said === null) return null
+  // A service that never got as far as active has only the first time of this run.
+  return { now: said[1] === 'stop' ? 'stop_script' : 'engine', since: Math.max(Number(said[2]), Number(said[3])) / 1_000 }
+}
+
+/** The labs that still run and the stop times of every running container, by Docker itself; null when it does not answer. */
+async function askEngine(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  const [cmd, ...base] = managedDocker(p)
+  const env = engineEnv(ctx, `unix://${join(await runtimeDir(ctx, (await identity(ctx)).uid), 'docker.sock')}`)
+  const listed = await run(ctx, cmd, [...base, 'ps', '--format', `{{.ID}} {{.Label "${PROJECT_LABEL}"}}`], env)
+  if (listed.code !== 0) return null
+  const containers = listed.stdout.split('\n').filter(Boolean).map(line => line.split(' '))
+  const labs = [...new Set(containers.map(([, project]) => project))].filter(name => name?.startsWith(LAB_PROJECT_PREFIX)).sort()
+  const written = await writtenStopTimes(ctx)
+  if (written.kind === 'known' || containers.length === 0) return { labs, times: written }
+  // The stop script is about to write them, or it is of an older Kovo.
+  const asked = await run(ctx, cmd, [...base, 'inspect', '--format', STOP_TIME_FORMAT, ...containers.map(([id]) => id)], env)
+  return { labs, times: asked.code === 0 ? readStopTimes(asked.stdout) : written }
+}
+
+/** What the stop script wrote down: when it began, then the times. @returns {Promise<import('./stop-wait.mjs').StopTimes>} */
+async function writtenStopTimes(ctx) {
+  const written = await readOrNull(ctx, linuxPaths(ctx.homedir).stopTimes)
+  return written === null ? { kind: 'unknown' } : readStopTimes(written.slice(written.indexOf('\n') + 1))
+}
+
+/**
+ * One line about the stop of the service that goes on ({@link stopLine}).
+ * @param {RuntimeCtx} ctx @param {number} since when this command began to wait, for a systemd that does not say when the stop began
+ */
+async function engineStopLine(ctx, since) {
+  const stop = (await serviceStop(ctx)) ?? { now: 'stop_script', since }
+  const about = { what: "Kovo's Docker to stop", since: stop.since, force: END_ENGINE }
+  if (stop.now === 'engine') {
+    const doing = 'the stop of its labs is over, and Docker ends what else runs in it, then itself'
+    return stopLine({ ...about, doing, times: await writtenStopTimes(ctx) }, ctx.now())
+  }
+  const docker = await askEngine(ctx)
+  const first = 'it first stops what runs in it, each lab in its own order'
+  if (docker === null) {
+    return stopLine({ ...about, doing: `${first}, but Docker does not answer`, times: await writtenStopTimes(ctx) }, ctx.now())
+  }
+  const left = docker.labs.length === 0 ? '' : ` (still running: ${docker.labs.join(', ')})`
+  return stopLine({ ...about, doing: `${first}${left}`, times: docker.times }, ctx.now())
+}
+
+/**
+ * {@link engineStopLine} for a command that waits for the one that stops the engine: null until that one says it too, because most
+ * stops are over in seconds.
+ * @param {RuntimeCtx} ctx @returns {Promise<string | null>}
+ */
+export async function longEngineStop(ctx) {
+  const stop = await serviceStop(ctx)
+  return stop === null || ctx.now() - stop.since < ENGINE_STOP_TIMEOUT_MS ? null : engineStopLine(ctx, stop.since)
+}
+
+/**
+ * A stop of the service that an earlier command began goes on without that command (Ctrl+C). Wait for its end: until then the engine
+ * is no longer one to use, and not yet one to start.
+ * @param {RuntimeCtx} ctx @returns {ReturnType<typeof stopService>}
+ */
+export async function endBegunStop(ctx) {
+  if (!(await exists(ctx, linuxPaths(ctx.homedir).unit))) return { kind: 'stopped' }
+  const active = await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])
+  return active.stdout.trim() === 'deactivating' ? stopService(ctx, 'stop') : { kind: 'stopped' }
+}
+
+/**
  * Stop the engine's service and wait until it has ended. It stops the labs in it first, so this can take minutes: as long as
  * systemd says that the service is stopping, nothing has failed, and its own stop time is the only limit. When `systemctl` gives up
- * waiting, the stop goes on, and the same command waits for it again.
+ * waiting, the stop goes on, and the same command waits for it again. `disable` turns it off before it
+ * stops, so after a wait that was interrupted {@link restartEngine} turns it on again.
  * @param {RuntimeCtx} ctx @param {'stop' | 'disable'} how `disable`: also for later starts of the computer
  * @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', running: boolean, reason: string }>} `running`: the engine still runs,
  *   or was stopping when systemd was last able to say
  */
 export async function stopService(ctx, how) {
   const args = ['--user', ...(how === 'stop' ? ['stop'] : ['disable', '--now']), SERVICE_NAME]
-  const tell = label => ctx.notice({ kind: 'progress', label, step: 0, total: null })
+  if (how === 'disable') {
+    const p = linuxPaths(ctx.homedir)
+    await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
+    await ctx.fs.writeFile(p.serviceOff, '')
+  }
+  const tell = sayChanges(ctx)
+  let since = 0
   for (let waited = false; ; waited = true) {
     const stop = await ctx.exec('systemctl', args, { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS })
     const active = stop.code === 0 ? null : await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])
@@ -506,7 +606,8 @@ export async function stopService(ctx, how) {
     if (state !== 'deactivating') {
       return { kind: 'failed', running: waited || active.code === 0, reason: stop.stderr.trim() || `systemctl exited ${stop.code}` }
     }
-    if (!waited) tell("waiting for Kovo's Docker to stop: it first stops what runs in it, each lab in its own order")
+    if (!waited) since = ctx.now()
+    tell(await engineStopLine(ctx, since))
     await ctx.sleep(ENGINE_STOP_POLL_MS)
   }
 }
@@ -563,7 +664,10 @@ export async function restartEngine(ctx, ident) {
   if (await exists(ctx, p.unit)) {
     // Rewrite the unit so an engine installed by an older Kovo picks up the current launch (e.g. the sandbox DNS).
     await writeUnit(ctx, launch)
-    const start = await run(ctx, 'systemctl', ['--user', 'start', SERVICE_NAME])
+    // A service that the user turned off stays so.
+    const on = (await exists(ctx, p.serviceOff)) ? ['enable', '--now'] : ['start']
+    const start = await run(ctx, 'systemctl', ['--user', ...on, SERVICE_NAME])
+    if (start.code === 0) await ctx.fs.rm(p.serviceOff, { recursive: true, force: true })
     if (start.code === 0) return { mode: 'systemd', xdg: await runtimeDir(ctx, ident.uid) }
     await logServiceFailed(ctx, start)
   }

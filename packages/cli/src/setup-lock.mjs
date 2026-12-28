@@ -236,14 +236,15 @@ function removeEmptyFolders(folder, first) {
 /**
  * Wait for the lock file `path` and take it: one at a time, also within this process. A holder that died is taken over. The
  * folders made for the lock go with it when nothing else is in them: a setup that only refuses leaves nothing behind.
- * @param {string} path @param {(ms: number) => Promise<void>} sleep @param {() => void} onWait called once, when another holds it
+ * @param {string} path @param {(ms: number) => Promise<void>} sleep @param {(owner: LockRecord) => unknown} onWait called, and
+ * waited for, at every try that finds another one holding it
  * @returns {Promise<() => void>} ends the turn
  */
 export async function takeTurn(path, sleep, onWait) {
   const folder = dirname(path)
   /** @type {string | undefined} */
   let made
-  for (let waited = false; ; ) {
+  for (;;) {
     made = mkdirSync(folder, { recursive: true, mode: 0o700 }) ?? made
     let lock
     try {
@@ -260,8 +261,7 @@ export async function takeTurn(path, sleep, onWait) {
         if (made !== undefined) removeEmptyFolders(folder, made)
       }
     }
-    if (!waited) onWait()
-    waited = true
+    await onWait(lock.owner)
     await sleep(TURN_POLL_MS)
     // A virtual clock's sleep can end without the event loop turning, and a holder in this process needs it to go on.
     await new Promise(resolve => setImmediate(resolve))

@@ -17,7 +17,8 @@ import { readSeed } from './lab-emulate.mjs'
  *   prefixes
  * @typedef {{ label: string, hosts: string[], runtimeOnlyHosts: string[], seedHosts: (seed: Record<string, any>) => string[],
  *   assetHosts: string[], testKey: VendorTestKey | null, accountless: boolean,
- *   webhookSecret: { prefix: string } | null, fakeKeys: { env: string, prefix: string }[], features: VendorFeature[],
+ *   webhookSecret: { prefix: string } | null, fakeKeys: { env: string, prefix: string }[],
+ *   dataPages: string | null, features: VendorFeature[],
  *   testGaps: VendorTestGap[] }} VendorSpec a layer
  *   service file's `vendor` export; `hosts`: the vendor's API host names (faked: routed to the fake; test: allowed out);
  *   `runtimeOnlyHosts`: the `hosts` faked only while the lab runs, because image builds download from them too;
@@ -26,7 +27,8 @@ import { readSeed } from './lab-emulate.mjs'
  *   them, never a credential); `testGaps`: used features test mode cannot exercise in the lab; `testKey` is null for a
  *   vendor without test-mode keys; `accountless`: test mode needs no key from the user (`lab-clerk.mjs`);
  *   `webhookSecret`: the prefix of the webhook signing secret Kovo mints for the fake (null: the fake signs no
- *   webhooks); `fakeKeys`: the variables and prefixes of the keys Kovo mints for the fake
+ *   webhooks); `fakeKeys`: the variables and prefixes of the keys Kovo mints for the fake; `dataPages`: the pages of an app
+ *   that fail when the fake lost its data (null: an app reads nothing back from it)
  * @typedef {{ kind: 'undecided' } | { kind: 'decided', use: VendorUse, decidedBy: 'kovo' }
  *   | { kind: 'decided', use: VendorUse, decidedBy: 'user', accepted: string[] }} VendorDecision `accepted`: the used
  *   features the fake lacked when the user picked it (empty for test and off)
@@ -58,14 +60,15 @@ export async function vendorCatalog() {
       && spec.testGaps.every(g => typeof g?.id === 'string' && typeof g.gap === 'string')
     const keysOk = Array.isArray(spec?.fakeKeys)
       && spec.fakeKeys.every(k => ENV_NAME.test(k?.env ?? '') && typeof k.prefix === 'string')
+    const pagesOk = spec?.dataPages === null || typeof spec?.dataPages === 'string'
     const webhookOk = spec?.webhookSecret === null || typeof spec?.webhookSecret?.prefix === 'string'
     const accountlessOk = typeof spec?.accountless === 'boolean' && (!spec.accountless || spec.testKey !== null)
     const featuresOk = Array.isArray(spec?.features) && spec.features.every(featureOk)
     if (typeof mod.service !== 'string' || typeof spec?.label !== 'string' || !featuresOk || !hostsOk || !webhookOk || !accountlessOk
-      || !testGapsOk || !keysOk || typeof spec.seedHosts !== 'function')
+      || !testGapsOk || !keysOk || !pagesOk || typeof spec.seedHosts !== 'function')
       throw new Error(
         `the Kovo compatibility layer's services/${file} does not export service and vendor (label, hosts, ` +
-          'runtimeOnlyHosts (some of hosts), seedHosts, assetHosts, accountless, webhookSecret, fakeKeys, ' +
+          'runtimeOnlyHosts (some of hosts), seedHosts, assetHosts, accountless, webhookSecret, fakeKeys, dataPages, ' +
           'features: { id, fake: works } or { id, fake: lacks, gap, signIn }, testGaps: { id, gap })',
       )
     out.set(mod.service, spec)

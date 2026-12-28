@@ -16,10 +16,22 @@ import {
   vendorJson,
 } from '../credential-gate.mjs'
 import { isObject, mediaType, replaceJson, successJson } from '../fix-json.mjs'
+import { checkoutForm, productExtra, sessionLines } from '../stripe/inline-prices.mjs'
 import { cardDeclined, changedFields, createLedger, noSuch } from '../stripe/ledger.mjs'
 import { billingPages } from '../stripe/pages.mjs'
-import { StripeError, bool, decodeParams, int, isParams, list, str } from '../stripe/params.mjs'
+import {
+  StripeError,
+  bool,
+  decodeParams,
+  int,
+  isParams,
+  list,
+  listPage,
+  replaceEntries,
+  str,
+} from '../stripe/params.mjs'
 import { MISSING_KEY, billingRoutes, matchRoute } from '../stripe/routes.mjs'
+import { lineAmount } from '../stripe/shapes.mjs'
 import { createSubscriptions } from '../stripe/subscriptions.mjs'
 import { createIdAliases, withStripeIds } from '../stripe/ids.mjs'
 import { DELIVERY, createWebhooks, seedEndpoints } from '../stripe/webhooks.mjs'
@@ -45,11 +57,13 @@ export const vendor = {
   accountless: false,
   webhookSecret: { prefix: 'whsec_' },
   fakeKeys: [],
+  dataPages: 'checkout, billing and subscription pages, and any page that shows a customer or an invoice',
   features: [
     { id: 'customers', fake: 'works' },
     { id: 'payment_intents', fake: 'works' },
     { id: 'checkout_sessions', fake: 'works' },
     { id: 'one_time_prices', fake: 'works' },
+    { id: 'inline_prices', fake: 'works' },
     { id: 'expand', fake: 'works' },
     { id: 'customer_search', fake: 'works' },
     { id: 'recurring_prices', fake: 'works' },
@@ -62,6 +76,10 @@ export const vendor = {
     { id: 'webhooks', fake: 'works' },
     { id: 'test_clocks', fake: 'works' },
     { id: 'account', fake: 'works' },
+    { id: 'payment_links', fake: 'lacks', gap: 'no Payment Links API or page', signIn: false },
+    { id: 'invoice_items', fake: 'lacks', gap: 'no invoice items, and no invoice the app creates itself', signIn: false },
+    { id: 'subscription_items', fake: 'lacks', gap: 'only the `items` of a subscription', signIn: false },
+    { id: 'quotes', fake: 'lacks', gap: 'no Quotes API', signIn: false },
     { id: 'other', fake: 'lacks', gap: 'not checked against the fake', signIn: false },
   ],
   // Used features the vendor's test mode cannot exercise in the lab (`kovo lab boot` reports them untested).
@@ -152,16 +170,20 @@ function checkPaths(paths) {
 /**
  * Expand one dotted path in place: an id string at a step is replaced by the object it names (`load`), an array at a
  * step expands each element, and the rest of the path continues inside. A null or absent field stays as it is, as in
- * Stripe.
+ * Stripe, except a Checkout Session's `line_items`, which Stripe leaves out until they are asked for (`lines`).
  * @param {unknown} node @param {string[]} steps @param {(id: string) => Promise<unknown>} load
+ * @param {(session: string) => Promise<object>} lines
  */
-async function expandPath(node, steps, load) {
+async function expandPath(node, steps, load, lines) {
   const [head, ...rest] = steps
-  if (head === undefined || !isObject(node) || !(head in node)) return
+  if (head === undefined || !isObject(node)) return
+  if (head === 'line_items' && node.object === 'checkout.session' && !(head in node))
+    node[head] = await lines(String(node.id))
+  if (!(head in node)) return
   if (typeof node[head] === 'string') node[head] = await load(node[head])
   if (rest.length === 0) return
   const value = node[head]
-  for (const child of Array.isArray(value) ? value : [value]) await expandPath(child, rest, load)
+  for (const child of Array.isArray(value) ? value : [value]) await expandPath(child, rest, load, lines)
 }
 
 /** A Stripe error as the API answers it. @param {StripeError} error */
@@ -214,7 +236,7 @@ export function fixes({ seed, tokens, env, log, fronted }) {
       interval: String(r.interval),
       interval_count: Number(r.interval_count ?? 1),
     }
-    ledger.prices.set(price.id, {
+    ledger.setPrice(price.id, {
       recurring,
       lookup_key: price.lookup_key ?? null,
       nickname: price.nickname ?? null,
@@ -287,6 +309,9 @@ export function fixes({ seed, tokens, env, log, fronted }) {
         }
       },
       price: id => read(`/v1/prices/${enc(id)}`),
+      product: id => read(`/v1/products/${enc(id)}`),
+      createProduct: fields => write('/v1/products', fields),
+      createPrice: fields => write('/v1/prices', fields),
       createCustomer: fields => write('/v1/customers', fields),
       createPaymentIntent: fields => write('/v1/payment_intents', fields),
       confirmPaymentIntent: (id, pm) =>
@@ -338,6 +363,10 @@ export function fixes({ seed, tokens, env, log, fronted }) {
     return found
   }
 
+  /** A Checkout Session's `line_items`, for `expand`: the first page. */
+  const expandedLines = io => async session =>
+    listPage(await sessionLines(ledger, io, session), {}, `/v1/checkout/sessions/${session}/line_items`)
+
   /** What each Emulate write the layer watches records and emits, once Emulate answered it. */
   const captured = new WeakMap()
   /** @type {WeakMap<import('../proxy.mjs').FixRequest, string[]>} the expand paths each request asked for */
@@ -354,7 +383,8 @@ export function fixes({ seed, tokens, env, log, fronted }) {
       checkPaths(paths)
       const answer = structuredClone(await route({ io, params, ids, path: req.url.pathname }))
       const load = loader(io)
-      for (const path of paths) await expandPath(answer, path.split('.'), load)
+      const lines = expandedLines(io)
+      for (const path of paths) await expandPath(answer, path.split('.'), load, lines)
       return vendorJson(200, answer, 'application/json')
     } catch (error) {
       if (error instanceof StripeError) return errorResponse(error)
@@ -400,6 +430,9 @@ export function fixes({ seed, tokens, env, log, fronted }) {
       flush()
     }
   }
+
+  /** @param {import('../proxy.mjs').FixRequest} req */
+  const rawForm = async req => new URLSearchParams((await req.body()).toString('utf8'))
 
   /** Capture what an Emulate write needs before it is forwarded. @param {import('../proxy.mjs').FixRequest} req */
   async function capture(req) {
@@ -451,14 +484,30 @@ export function fixes({ seed, tokens, env, log, fronted }) {
       }
       return { kind: 'customer_updated', params, before }
     }
-    if (req.method === 'POST' && path === '/v1/prices')
-      return { kind: 'price_created', params: await requestParams(req) }
-    if (req.method === 'POST' && path === '/v1/products')
-      return { kind: 'created', type: 'product.created' }
+    if (req.method === 'POST' && path === '/v1/prices') {
+      const params = await requestParams(req)
+      return { kind: 'price_created', params, form: await subs.inline.priceForm(io, params, await rawForm(req)) }
+    }
+    if (req.method === 'POST' && path === '/v1/products') {
+      const params = await requestParams(req)
+      const data = params.default_price_data
+      const rules = /** @type {const} */ ({ recurring: 'allowed', productData: 'allowed' })
+      // The product does not exist yet: check the rest of its price now, and make it once Emulate named the product.
+      const price = isParams(data)
+        ? subs.inline.draft({ ...data, product: 'prod_new' }, 'default_price_data', rules)
+        : null
+      return { kind: 'product_created', extra: productExtra(params, ''), price }
+    }
     if (req.method === 'POST' && path === '/v1/payment_intents')
       return { kind: 'created', type: 'payment_intent.created' }
-    if (req.method === 'POST' && path === '/v1/checkout/sessions')
-      return { kind: 'session_created', params: await requestParams(req) }
+    if (req.method === 'POST' && path === '/v1/checkout/sessions') {
+      const params = await requestParams(req)
+      const found = await subs.inline.checkoutLines(io, params)
+      if (found.kind === 'emulate_answers') return null
+      const { lines } = found
+      const form = found.inline ? checkoutForm(await rawForm(req), lines) : null
+      return { kind: 'session_created', params, lines, form }
+    }
     if (req.method === 'POST' && parts[2] === 'payment_intents' && parts[4] === 'confirm')
       return { kind: 'intent_confirmed' }
     if (req.method === 'POST' && parts[2] === 'payment_intents' && parts[4] === 'cancel')
@@ -497,33 +546,39 @@ export function fixes({ seed, tokens, env, log, fronted }) {
         return seen.before === null ? undefined : ledger.emit('customer.deleted', seen.before)
       case 'price_created': {
         const r = seen.params.recurring
-        if (isParams(r))
-          ledger.prices.set(obj.id, {
-            recurring: {
-              interval: str(r.interval, 'recurring[interval]') ?? 'month',
-              interval_count: int(r.interval_count, 'recurring[interval_count]') ?? 1,
-            },
-            lookup_key: str(seen.params.lookup_key, 'lookup_key'),
-            nickname: str(seen.params.nickname, 'nickname'),
-          })
+        ledger.setPrice(obj.id, {
+          recurring: isParams(r)
+            ? {
+                interval: str(r.interval, 'recurring[interval]') ?? 'month',
+                interval_count: int(r.interval_count, 'recurring[interval_count]') ?? 1,
+              }
+            : null,
+          lookup_key: str(seen.params.lookup_key, 'lookup_key'),
+          nickname: str(seen.params.nickname, 'nickname'),
+          unit_amount_decimal: obj.unit_amount === null ? str(seen.params.unit_amount_decimal, 'unit_amount_decimal') : null,
+          tax_behavior: str(seen.params.tax_behavior, 'tax_behavior') ?? 'unspecified',
+        })
         ledger.decorate(obj)
         return ledger.emit('price.created', obj)
       }
+      case 'product_created': {
+        ledger.products.set(obj.id, seen.extra)
+        const { price } = seen
+        const made =
+          price === null
+            ? null
+            : await subs.inline.make(io, { ...price, product: { kind: 'existing', id: obj.id } }, true)
+        ledger.products.set(obj.id, { ...seen.extra, default_price: made?.id ?? null })
+        ledger.decorate(obj)
+        return ledger.emit('product.created', obj)
+      }
       case 'session_created': {
         const p = seen.params
-        const items = list(p.line_items, 'line_items')
-          .filter(isParams)
-          .map(li => ({ price: String(li.price), quantity: Number(li.quantity ?? 1) }))
-        let total = 0
-        let currency = null
-        for (const li of items) {
-          const price = await io.price(li.price)
-          total += (price?.unit_amount ?? 0) * li.quantity
-          currency ??= price?.currency ?? null
-        }
+        const total = seen.lines.reduce((sum, li) => sum + lineAmount(li.price, li.quantity), 0)
+        const currency = seen.lines[0]?.price.currency ?? null
         ledger.sessions.set(obj.id, {
           mode: String(p.mode),
-          line_items: items,
+          line_items: seen.lines.map(li => ({ ...li, price: li.price.id })),
           subscription_data: isParams(p.subscription_data) ? p.subscription_data : {},
           allow_promotion_codes: bool(p.allow_promotion_codes, 'allow_promotion_codes'),
           client_reference_id: str(p.client_reference_id, 'client_reference_id'),
@@ -578,6 +633,16 @@ export function fixes({ seed, tokens, env, log, fronted }) {
       id: 'stripe-billing',
       probe: 'subscriptions.create',
       appliesTo: () => true,
+      kept: {
+        save: () => ({ ledger: ledger.save(), subs: subs.save(), webhooks: webhooks.save(), portals }),
+        load(saved) {
+          ledger.load(saved.ledger)
+          subs.load(saved.subs)
+          webhooks.load(saved.webhooks)
+          replaceEntries(portals, saved.portals)
+        },
+        start: webhooks.start,
+      },
       async onRequest(req) {
         const path = req.url.pathname
         if (path.startsWith('/checkout/') || path.startsWith('/p/session/')) {
@@ -606,7 +671,11 @@ export function fixes({ seed, tokens, env, log, fronted }) {
           await subs.advance(port(req), null, now())
           const seen = await capture(req)
           if (seen !== null) captured.set(req, seen)
-          return { kind: 'forward' }
+          if (!seen?.form) return { kind: 'forward' }
+          const headers = new Headers(req.headers)
+          headers.delete('content-length')
+          const body = Buffer.from(seen.form.toString())
+          return { kind: 'rewrite', url: req.url, headers, body, note: 'made-inline-prices' }
         } catch (error) {
           if (error instanceof StripeError)
             return {
@@ -676,7 +745,8 @@ export function fixes({ seed, tokens, env, log, fronted }) {
           if (!loaded.has(id)) loaded.set(id, load(id))
           return loaded.get(id)
         }
-        for (const path of paths) await expandPath(answer, path.split('.'), once)
+        const lines = expandedLines(port(req))
+        for (const path of paths) await expandPath(answer, path.split('.'), once, lines)
         return replaceJson(res, answer, 'inlined-expanded-objects')
       },
     },

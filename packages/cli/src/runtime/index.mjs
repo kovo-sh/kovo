@@ -46,9 +46,12 @@ function hostFor(ctx, interactive) {
     env: ctx.env,
     sleep: ctx.sleep,
     interactive,
-    // `kovo setup` passes `onRuntimeNotice` to surface a waiting UAC dialog or VM progress; other callers have no
-    // one to tell.
-    notice: event => ctx.onRuntimeNotice?.(event),
+    now: ctx.now,
+    // `kovo setup` and `kovo uninstall` pass `onRuntimeNotice` to surface a waiting UAC dialog or VM progress. Every other command
+    // tells its user only of a wait that has no limit.
+    notice: ctx.onRuntimeNotice ?? (event => {
+      if (event.kind === 'progress' && event.total === null) ctx.err(`[kovo] ${event.label}`)
+    }),
     // Loaded here only: it is built on the stack commands, which run on this module.
     interruptedScans: async () => (await import('../sandbox-use.mjs')).interruptedScans(ctx, resolveHome(ctx)),
     serverReachesDocker: async () => (await import('../sandbox-use.mjs')).serverReachesDocker(ctx, resolveHome(ctx)),

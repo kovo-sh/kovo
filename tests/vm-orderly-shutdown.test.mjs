@@ -17,7 +17,8 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { startVm, vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
+import { removeVm, startVm, stopVm, vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
+import { lockRecord } from '../packages/cli/src/setup-lock.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
 import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 
@@ -57,8 +58,22 @@ function computer(t, { systemd = true, takesUnit = true } = {}) {
   const [bin, guest] = [join(home, 'fake-bin'), join(home, 'guest')]
   const [log, containersFile] = [join(guest, 'log'), join(guest, 'containers.json')]
   for (const dir of [bin, guest]) mkdirSync(dir)
-  writeFileSync(join(bin, 'docker'), FAKE_DOCKER, { mode: 0o755 })
-  const world = { takesUnit, takesOrder: true, launches: 0, calls: [] }
+  writeFileSync(join(bin, 'docker.cjs'), FAKE_DOCKER, { mode: 0o755 })
+  // What a power cut at the first stop of a lab would leave.
+  writeFileSync(
+    join(bin, 'docker'),
+    `#!/bin/sh
+[ "$1" != compose ] || cp '${guest}/labs-to-start' '${guest}/run-labs-stopping' '${guest}/synced' '${home}/'
+exec '${bin}/docker.cjs' "$@"
+`,
+    { mode: 0o755 },
+  )
+  writeFileSync(join(bin, 'sync'), `#!/bin/sh\necho "$*" >>'${guest}/synced'\n`, { mode: 0o755 })
+  // Programs, not shell functions: dash, the /bin/sh of Debian and Ubuntu, refuses a function name with a hyphen.
+  for (const openrc of ['rc-update', 'rc-service'])
+    writeFileSync(join(bin, openrc), '#!/bin/sh\n', { mode: 0o755 })
+  /** `stopping`: how often the guest still says that it stops its labs, before QEMU ends. */
+  const world = { takesUnit, takesOrder: true, launches: 0, calls: [], stopping: 0 }
   /** @type {{ pid: number, cgroup: string, ended: Promise<void>, kill: () => void } | null} */
   let qemu = null
   const units = new Map()
@@ -70,6 +85,7 @@ function computer(t, { systemd = true, takesUnit = true } = {}) {
     text
       .replaceAll('/usr/local/sbin/', `${guest}/`)
       .replaceAll('/var/lib/kovo', guest)
+      .replaceAll('/run/kovo-', `${guest}/run-`)
       .replaceAll('/etc/init.d/', `${guest}/init-`)
   const env = { PATH: `${bin}:/usr/bin:/bin`, FAKE_DOCKER: guest }
   const execute = async (cmd, args, env) => {
@@ -82,13 +98,20 @@ function computer(t, { systemd = true, takesUnit = true } = {}) {
   }
   /** A script Kovo sends to the guest: only the one of the labs runs, the others are not of this test. */
   const guestScript = async command => {
+    if (command.startsWith('date ')) {
+      if (world.stopping === 0) return ok('1798000000\nno\n')
+      if (--world.stopping === 0) {
+        qemu.kill()
+        await qemu?.ended
+      }
+      return ok('1798000000\n1798000000\nnull\n')
+    }
     const encoded = /^echo (\S+) \| base64 -d \| sh$/.exec(command)?.[1]
     const text = encoded === undefined ? '' : Buffer.from(encoded, 'base64').toString()
     if (!text.includes('/etc/init.d/kovo-labs')) return ok('kovo-chromium-userns: unrestricted\n')
     services.add('kovo-labs')
-    const openrc = 'rc-update() { :; }\nrc-service() { :; }\n'
     const mkdir = 'mkdir() { :; }\n'
-    return execute('/bin/sh', ['-c', openrc + mkdir + inGuest(text)], env)
+    return execute('/bin/sh', ['-c', mkdir + inGuest(text)], env)
   }
   /**
    * The guest's `poweroff`: OpenRC stops its services in the reverse of `after`, Docker stops what still runs, and QEMU ends.
@@ -97,7 +120,7 @@ function computer(t, { systemd = true, takesUnit = true } = {}) {
   const guestPowerOff = () => {
     const init = join(guest, 'init-kovo-labs')
     const first =
-      services.has('kovo-labs') && /^ {2}after docker$/m.test(readFileSync(init, 'utf8'))
+      services.has('kovo-labs') && /^ {2}after docker( |$)/m.test(readFileSync(init, 'utf8'))
     return [
       `log() { echo "$*" >>'${log}'; }`,
       'ebegin() { :; }; eend() { :; }',
@@ -175,7 +198,9 @@ sh '${guest}/power-off' >/dev/null 2>&1 &
   }
   const missing = () => Object.assign(new Error('no such file'), { code: 'ENOENT' })
   const ctx = {
-    ...{ homedir: home, env: { PATH: env.PATH }, exec, sleep: async () => {}, log: () => {} },
+    ...{ homedir: home, env: { PATH: env.PATH }, exec, log: () => {} },
+    ...{ sleep: () => new Promise(resolve => setImmediate(resolve)) },
+    ...{ now: () => Date.now(), notice: () => {} },
     fs: {
       ...fsp,
       open: async (path, flags) =>
@@ -206,6 +231,9 @@ sh '${guest}/power-off' >/dev/null 2>&1 &
   }
   return {
     ...{ home, p, world, units, containers, save, stopUnit },
+    /** A file of the guest as it was when the first lab was told to stop. */
+    atFirstStop: name => readFileSync(join(home, name), 'utf8').trim().split('\n'),
+    leftInGuest: name => existsSync(join(guest, name)),
     pid: () => qemu?.pid ?? null,
     async start() {
       const opts = { cpus: 2, memoryMb: 2048, diskGb: 64, onProgress: () => {} }
@@ -344,4 +372,169 @@ test('without systemd nothing changes: the VM starts, and nothing asks for a uni
   assert.equal((await pc.start()).session.kind, 'ends_at_logout')
   assert.ok(!pc.world.calls.some(call => call.startsWith('busctl')))
   assert.equal(pc.units.size, 0)
+})
+
+test('before the first lab stops, the list of labs is on the disk and the stop times are written down', async t => {
+  const pc = computer(t)
+  await pc.start()
+  pc.save(LAB_AND_KOVO.map(c => (c.id === 'db' ? { ...c, stopTimeout: 900 } : c)))
+  assert.deepEqual(await pc.shutdown(), IN_ORDER)
+  assert.deepEqual(pc.atFirstStop('labs-to-start'), ['web', 'db'])
+  assert.match(pc.atFirstStop('synced')[0], /\/labs-to-start$/)
+  const [began, ...times] = pc.atFirstStop('run-labs-stopping')
+  assert.match(began, /^\d{10}$/)
+  assert.deepEqual(times, ['null', '900', 'null', 'null'])
+  assert.ok(!pc.leftInGuest('run-labs-stopping'), 'gone once the labs have stopped')
+})
+
+// ---- `stopVm`: Kovo tells the VM to shut down, and waits ----
+
+const SECOND = 1_000
+const MINUTE = 60 * SECOND
+const NOON = new Date(2026, 11, 28, 12, 0).getTime()
+/** The guest's clock is not the host's. */
+const GUEST_BEHIND = 90 * SECOND
+class Interrupted extends Error {}
+
+/**
+ * A running VM on a clock that moves only while Kovo waits. Told to shut down, the guest stops its labs for `labsMs`, and QEMU ends
+ * `restMs` later. `times`: the stop times that the guest wrote down; `answers`: does it answer over ssh, at a time after the order?
+ */
+function runningVm(
+  t,
+  { labsMs, restMs = 5 * SECOND, times = 'null\n600\n', answers = () => true },
+) {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-vm-stop-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const p = vmPaths(home)
+  for (const dir of [p.vm, p.run]) mkdirSync(dir, { recursive: true })
+  writeFileSync(p.disk, 'the disk')
+  writeFileSync(p.pidfile, '4242\n')
+  writeFileSync(p.runState, JSON.stringify({ sshPort: 2222, accel: 'kvm', forwards: [] }))
+  const vm = { home, p, now: 0, told: null, killedAt: null, labels: [], interruptAt: Infinity }
+  const since = () => (vm.told === null ? -1 : vm.now - vm.told)
+  vm.runs = () => vm.killedAt === null && since() < labsMs + restMs
+  const guest = () => {
+    if (!vm.runs() || !answers(since())) return no('Connection refused', 255)
+    const date = ms => Math.floor((NOON + ms - GUEST_BEHIND) / 1_000)
+    const stopping = vm.told !== null && since() < labsMs
+    return ok(`${date(vm.now)}\n${stopping ? `${date(vm.told)}\n${times}` : 'no\n'}`)
+  }
+  vm.ctx = {
+    homedir: home,
+    env: {},
+    log: () => {},
+    now: () => NOON + vm.now,
+    notice: ({ label }) => vm.labels.push(label),
+    sleep: async ms => {
+      vm.now += ms
+      await new Promise(resolve => setImmediate(resolve))
+      if (vm.now < vm.interruptAt) return
+      vm.interruptAt = Infinity
+      throw new Interrupted()
+    },
+    exec: async (cmd, args) => {
+      if (cmd === 'kill') vm.killedAt = vm.now
+      if (cmd === 'ssh' && args.at(-1).startsWith('date ')) return guest()
+      return ok()
+    },
+    fs: {
+      ...fsp,
+      readFile: async (path, encoding) => {
+        if (path !== '/proc/4242/cmdline') return fsp.readFile(path, encoding)
+        if (vm.runs()) return `qemu\0file=${p.disk}\0`
+        throw Object.assign(new Error('no such process'), { code: 'ENOENT' })
+      },
+    },
+    net: {
+      connectUnix: async () => {
+        const on = {}
+        const say = msg => setImmediate(() => on.data?.(`${JSON.stringify(msg)}\n`))
+        say({ QMP: {} })
+        const write = text => {
+          const { execute, id } = JSON.parse(text)
+          if (execute === 'system_powerdown') vm.told ??= vm.now
+          say({ id, return: {} })
+        }
+        return { write, on: (event, cb) => (on[event] = cb), destroy: () => {} }
+      },
+    },
+  }
+  return vm
+}
+
+test('stopVm waits as long as the guest stops its labs, and says so', async t => {
+  const vm = runningVm(t, { labsMs: 9 * MINUTE })
+  assert.deepEqual(await stopVm(vm.ctx), { kind: 'stopped', how: 'powerdown' })
+  assert.ok(vm.now >= 9 * MINUTE)
+  assert.equal(vm.labels.length, 2, vm.labels.join('\n'))
+  assert.match(
+    vm.labels[0],
+    /^waiting for Kovo's VM to shut down since 12:00: .*labs in it, each in its own order$/,
+  )
+  assert.match(vm.labels[1], /has shut down/)
+})
+
+test('past the stop times of its labs the line says how to end the VM by force, and Kovo still waits', async t => {
+  const vm = runningVm(t, { labsMs: 30 * MINUTE })
+  assert.equal((await stopVm(vm.ctx)).how, 'powerdown')
+  assert.match(vm.labels[1], /\(610 s\)\. To end it by force, run `kill -KILL 4242`: .* is lost$/)
+})
+
+test('the 60 tries count from the end of the labs: a guest that hangs after it is ended', async t => {
+  const vm = runningVm(t, { labsMs: 5 * MINUTE, restMs: Infinity })
+  assert.equal((await stopVm(vm.ctx)).how, 'killed')
+  const tries = (vm.killedAt - 5 * MINUTE) / SECOND
+  assert.ok(tries >= 58 && tries <= 62, `${tries} s`)
+})
+
+test('a guest that no longer answers is ended after 60 tries, also when it was stopping its labs', async t => {
+  const dead = runningVm(t, { labsMs: Infinity, answers: () => false })
+  assert.equal((await stopVm(dead.ctx)).how, 'killed')
+  assert.deepEqual([dead.killedAt, dead.labels], [60 * SECOND, []])
+
+  const gone = runningVm(t, { labsMs: Infinity, answers: since => since < 2 * MINUTE })
+  assert.equal((await stopVm(gone.ctx)).how, 'killed')
+  const tries = (gone.killedAt - 2 * MINUTE) / SECOND
+  assert.ok(tries >= 58 && tries <= 62, `${tries} s`)
+})
+
+test('a guest that is slow to answer at first is still heard', async t => {
+  const vm = runningVm(t, { labsMs: 9 * MINUTE, answers: since => since > 30 * SECOND })
+  assert.equal((await stopVm(vm.ctx)).how, 'powerdown')
+})
+
+test('a removal of the VM that is interrupted while it waits deletes nothing; the next one goes on', async t => {
+  const vm = runningVm(t, { labsMs: 9 * MINUTE })
+  vm.interruptAt = 3 * MINUTE
+  await assert.rejects(removeVm(vm.ctx), Interrupted)
+  assert.ok(vm.runs() && existsSync(vm.p.disk))
+  assert.equal((await removeVm(vm.ctx)).kind, 'removed')
+  assert.ok(vm.now >= 9 * MINUTE && vm.killedAt === null && !existsSync(vm.p.vm))
+})
+
+test('a command that waits while another one stops the VM says which, since when, and what that waits for', async t => {
+  const vm = runningVm(t, { labsMs: 30 * MINUTE })
+  const { child } = startForTest(t, 'sleep', ['600'], { cwd: vm.home })
+  const lock = join(vm.p.run, 'vm-start.lock')
+  writeFileSync(lock, JSON.stringify(lockRecord(child.pid, NOON)))
+  vm.told = 0
+  const { sleep } = vm.ctx
+  vm.ctx.sleep = async ms => {
+    await sleep(ms)
+    if (!vm.runs()) rmSync(lock, { force: true })
+  }
+  assert.deepEqual(await stopVm(vm.ctx), { kind: 'stopped', how: 'not_running' })
+  const who = `(process ${child.pid}), which has been working on Kovo's VM since 12:00`
+  assert.ok(vm.labels[0].includes(`${who}. It is waiting for Kovo's VM to shut down`), vm.labels[0])
+  assert.match(vm.labels[1], /kill -KILL 4242/)
+})
+
+test('a start while the guest still stops its labs waits for the end, then boots the VM again', async t => {
+  const pc = computer(t)
+  await pc.start()
+  pc.world.stopping = 3
+  await pc.start()
+  assert.equal(pc.world.stopping, 0)
+  assert.equal(pc.world.launches, 2)
 })

@@ -47,7 +47,8 @@
  *      same-session reads).
  *   4. the canary holds (c60-0a7e94ea7d): no later readable answer to `afterRead`'s own read, by the same reader, lacks
  *      it, unless an accepted write in between names the row (`confirmReadbackEffect`). An app may list a submission
- *      as pending once and then drop it.
+ *      as pending once and then drop it. The write must name the row beside EVERY read of the target before the probe
+ *      (c60-830600bebf): a record that any of them links is older than the probe, so its delete explains nothing.
  * Any failed condition fails closed (`mutation_not_persisted`).
  */
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
@@ -396,15 +397,16 @@ function heldCanary<E extends AnonReadbackEntry>(
   entries: readonly E[],
   /** The authenticated reads of the target recorded after the probe. */
   reads: readonly E[],
-  arms: { readonly before: E; readonly probe: E; readonly after: E },
+  /** `befores`: every authenticated read of the target recorded before the probe. */
+  arms: { readonly befores: readonly E[]; readonly probe: E; readonly after: E },
   canary: string,
 ): ConfirmedReadbackEffect<E> | null {
-  const { before, probe, after } = arms
+  const { befores, probe, after } = arms
   const factOf = (e: E) =>
     recordedFact({ ...e.step, ...(e.origin === undefined ? {} : { origin: e.origin }) })
-  const [was, sent, now] = [before, probe, after].map(factOf)
+  const [sent, now] = [probe, after].map(factOf)
+  const baselines = befores.map(factOf)
   const leakedRowId = now ? soleRowShowing(now, canary) : null
-  const cited = was && sent && now && { probe: sent, readback: now, before: was }
   const rank = new Map(entries.map((e, i) => [e, { i, span: clockSpanOf(e) }]))
   return confirmReadbackEffect({
     read: after,
@@ -418,8 +420,10 @@ function heldCanary<E extends AnonReadbackEntry>(
       readable: e => answeredWhole(e.step) && readStepJson(e.step).kind !== 'unread',
       explains: w => {
         const fact = factOf(w)
-        return (
-          !!cited && !!fact && writesCreditedTarget(fact, { ...cited, targetId: null, leakedRowId })
+        if (!sent || !now || !fact || baselines.length === 0) return false
+        const cited = { probe: sent, readback: now, targetId: null, leakedRowId }
+        return baselines.every(
+          before => before !== null && writesCreditedTarget(fact, { ...cited, before }),
         )
       },
     },
@@ -485,6 +489,8 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
       ? [{ e, i }]
       : [],
   )
+  const befores = reads.flatMap(r => (r.i < at ? [r.e] : []))
+  const [before] = befores
   let isDropped = false
   for (const canary of canaries) {
     const planted = entries.some(e => e !== probe && plantsCanary(e, canary))
@@ -492,16 +498,15 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
     if (planted || stale) continue
     for (const after of reads) {
       if (after.i < at || !containsToken(responsePlane(after.e.step), canary.value)) continue
-      const before = reads.find(r => r.i < at)
       if (!before) continue
-      const arms = { before: before.e, probe, after: after.e }
+      const arms = { befores, probe, after: after.e }
       const held = heldCanary(
         entries,
         reads.flatMap(r => (r.i > at ? [r.e] : [])),
         arms,
         canary.value,
       )
-      if (held) return persisted(before.e, held)
+      if (held) return persisted(before, held)
       isDropped = true
     }
   }

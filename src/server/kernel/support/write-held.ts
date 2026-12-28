@@ -35,6 +35,7 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
 import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
 import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
 import { foldOutcome, writeAccepted } from '../../protocol/wire-outcome.ts'
@@ -581,20 +582,71 @@ function wireTargetId(
   return null
 }
 
+/** The decoded text runs of a server-rendered `page`, and its elements in order (`null`: {@link renderedPage} reads none). */
+function pageTextOf(
+  page: FactExchange,
+): { readonly runs: readonly string[]; readonly spans: readonly HtmlElementSpan[] } | null {
+  const rendered = renderedPage(page)
+  if (rendered === null) return null
+  const runs = htmlDomTokens(rendered.text).tokens.flatMap(t => {
+    if (t.kind === 'text') return [decodeHtmlWireCharRefs(t.raw)]
+    return t.kind === 'rawText' ? [decodeHtmlWireCharRefs(t.text)] : []
+  })
+  return { runs, spans: rendered.spans }
+}
+
 /**
- * `w` may only add a row beside the credited one: a `POST` where the readback lists records, after a probe that was refused
- * or that names no `target`, so its answer names no created row ({@link createdRowId} cannot tell the rows apart then). A
- * server-rendered readback may always be a listing when the round names no `target`.
+ * `w` puts back the text the probe replaced on one server-rendered record (`recall-3991293d0d`): it sends the probe's own
+ * operation again, and the page before the probe is the readback with each text the probe sent replaced by the one `w`
+ * sends in the same field. Both pages have the same elements and no row element ({@link ROW_ELEMENTS}), so nothing was
+ * added or pushed off. Any other text of `w` may be a newer row on a page that shows only the newest one.
  */
-const mayAddListedRow = (
+function restoresPageText(
   w: FactExchange,
   readback: FactExchange,
   probe: FactExchange,
+  before: FactExchange,
+): boolean {
+  if (!sameResource(w, probe) || !bindEvidence([operationRequirement(probe, w)]).bound) return false
+  const [was, now] = [pageTextOf(before), pageTextOf(readback)]
+  if (was === null || now === null || !sameResource(before, readback)) return false
+  const sameElements =
+    was.spans.length === now.spans.length &&
+    was.spans.every((s, i) => s.name === now.spans[i]!.name && !ROW_ELEMENTS.has(s.name))
+  if (!sameElements || was.runs.length !== now.runs.length) return false
+  const swaps = argLeavesOf(w).flatMap(l => {
+    const written = String(argLeafAt(probe, l.path)?.value ?? '')
+    const restored = String(l.value)
+    return written && restored && written !== restored ? [{ written, restored }] : []
+  })
+  const undone = now.runs.map(run =>
+    swaps.reduce((text, { written, restored }) => text.replaceAll(written, () => restored), run),
+  )
+  return (
+    undone.every((run, i) => run === was.runs[i]) && now.runs.some((run, i) => run !== was.runs[i])
+  )
+}
+
+/**
+ * `w` may only add a row beside the credited one: a `POST` where the readback lists records, after a probe that was refused
+ * or that names no `target`, so its answer names no created row ({@link createdRowId} cannot tell the rows apart then). A
+ * readback that was not found lists nothing, so the read `before` the probe says what its address holds
+ * (`recall-1f6fa91021`). A server-rendered page may always be a listing when the round names no `target`, unless `w`
+ * provably restores its text ({@link restoresPageText}).
+ */
+function mayAddListedRow(
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  before: FactExchange,
   target: string | null,
-): boolean =>
-  w.method === 'POST' &&
-  (target === null || isRefusedExchange(probe)) &&
-  (jsonReadingsOf(readback)?.some(r => outermostRecords(r)?.listed !== false) ?? target === null)
+): boolean {
+  if (w.method !== 'POST' || (target !== null && !isRefusedExchange(probe))) return false
+  const gone = outcomeIsNotFound(foldStatus(readback.status)) && sameResource(before, readback)
+  const json = jsonReadingsOf(gone ? before : readback)
+  if (json !== null) return json.some(r => outermostRecords(r)?.listed !== false)
+  return target === null && !restoresPageText(w, readback, probe, before)
+}
 
 /**
  * The probe replaced a singleton in place and minted it a new row id (`recall-0fb4689cf4`): a REST `PUT` to the
@@ -785,6 +837,10 @@ const argLeavesOf = (f: FactExchange): readonly JsonLeaf[] => {
   return leaves?.kind === 'ok' ? leaves.value : []
 }
 
+/** The scalar `f` sends at the argument path `path`. */
+const argLeafAt = (f: FactExchange, path: string): JsonLeaf | undefined =>
+  argLeavesOf(f).find(l => l.path === path)
+
 /**
  * `before` already held the record `row` at every place where the `readback` names it by own id (list positions apart), so
  * the probe changed that record and did not create it. An unread or server-rendered read shows no such place.
@@ -897,7 +953,7 @@ function writesReadbackTarget(
     if (!cited.some(c => sameQueryReading(w.pathAndQuery, c.pathAndQuery))) return false
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const item = target === null ? null : itemPathOf(target, readback, probe)
-    const mayAdd = mayAddListedRow(w, readback, probe, target)
+    const mayAdd = mayAddListedRow(w, readback, probe, before, target)
     if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
       if (!cited.some(c => sameResource(w, c)) || mayAdd) return false
       const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
@@ -1253,7 +1309,7 @@ const actsBesideProbe = (w: FactExchange, r: RecordedRound): boolean =>
 
 /** The amount `f` states at the argument path `path` (`null`: none there, or its arguments were not read whole). */
 const amountAt = (f: FactExchange, path: string): number | null => {
-  const leaf = argLeavesOf(f).find(l => l.path === path)
+  const leaf = argLeafAt(f, path)
   return leaf === undefined ? null : amountOf(leaf)
 }
 
@@ -1282,20 +1338,84 @@ export function compensatesMove(
   })
 }
 
-/** {@link compensatesMove} for a probe whose amount the judge does not know: any number it states may be it. */
+/** The numbers `f` states in its arguments, a record's own id apart (`null`: its arguments were not read whole). */
+const statedNumbers = (f: FactExchange): readonly JsonLeaf[] | null => {
+  const leaves = f.decodeSucceeded ? collectJsonLeavesBounded(f.args) : null
+  if (leaves?.kind !== 'ok') return null
+  return leaves.value.filter(l => !isRecordIdKey(l.key) && amountOf(l) !== null)
+}
+
+/** Every number `f` answers, by path (`null`: its JSON was not read whole). */
+const answeredNumbers = (f: FactExchange): readonly (readonly [string, number])[] | null => {
+  const walks = (jsonReadingsOf(f) ?? []).map(collectJsonLeavesBounded)
+  if (walks.length === 0) return null
+  const numbers: (readonly [string, number])[] = []
+  for (const walk of walks) {
+    if (walk.kind !== 'ok') return null
+    for (const leaf of walk.value) {
+      const n = amountOf(leaf)
+      if (n !== null) numbers.push([leaf.path, n])
+    }
+  }
+  return numbers
+}
+
+/** `move` may be just what the probe added: some number of the readback differs by it from the read before (or is unread). */
+const mayBeProbesOwnMove = ({ before, readback }: RecordedRound, move: number): boolean => {
+  const was = before === null ? null : answeredNumbers(before)
+  const now = answeredNumbers(readback)
+  if (was === null || now === null) return true
+  return now.some(([path, n]) => was.some(([at, m]) => at === path && sameAmount(n - m, move)))
+}
+
+/**
+ * {@link compensatesMove} for a probe that states no amount at all, such as a coupon code (`recall-354cb7af94`): no field of
+ * it says where an amount goes. So the accepted actions `between` must leave no choice: all of them were read, every number
+ * they state sits in one field of `w`'s own endpoint, which is not the probe's, and those numbers add up to the move. A loss
+ * of just what the probe added never counts ({@link mayBeProbesOwnMove}): the app's own reversal looks the same, and a setting
+ * may hold that number by chance.
+ */
+function solelyStatesMove(
+  w: FactExchange,
+  between: readonly FactExchange[],
+  r: RecordedRound,
+  move: number,
+): boolean {
+  if (!Number.isFinite(move) || move === 0 || !actsBesideProbe(w, r)) return false
+  if (sameResource(w, r.probe) || mayBeProbesOwnMove(r, move)) return false
+  const [field, ...others] = statedNumbers(w) ?? []
+  if (field === undefined || others.length > 0) return false
+  let sum = 0
+  for (const x of between.filter(b => actsBesideProbe(b, r))) {
+    const stated = statedNumbers(x)
+    if (stated === null) return false
+    const onEndpoint = sameResource(x, w)
+    if (stated.length !== (onEndpoint ? 1 : 0)) return false
+    // A number in another field than `w`'s makes the sum `NaN`, which equals no move.
+    if (onEndpoint) sum += amountAt(x, field.path) ?? Number.NaN
+  }
+  return sameAmount(sum, move)
+}
+
+/**
+ * {@link compensatesMove} for a probe whose amount the judge does not know: any number it states may be it. A probe that was
+ * read whole and states none is judged by {@link solelyStatesMove}.
+ */
 export const statesMove = (
   w: FactExchange,
   between: readonly FactExchange[],
   r: RecordedRound,
   move: number,
 ): boolean =>
-  compensatesMove(
-    w,
-    between,
-    r,
-    move,
-    argLeavesOf(r.probe).map(l => l.path),
-  )
+  statedNumbers(r.probe)?.length === 0
+    ? solelyStatesMove(w, between, r, move)
+    : compensatesMove(
+        w,
+        between,
+        r,
+        move,
+        argLeavesOf(r.probe).map(l => l.path),
+      )
 
 /**
  * The sole argument path where a unit-dose `probe` states one unit, a record's own id apart. None when it states no unit,

@@ -189,6 +189,15 @@ export function listPage(items, params, url) {
   return { object: 'list', data: page.slice(0, limit), has_more: page.length > limit, url }
 }
 
+/**
+ * Give `map` exactly the entries of `saved`; the map itself stays, since others hold it.
+ * @template K, V @param {Map<K, V>} map @param {ReadonlyMap<K, V>} saved
+ */
+export function replaceEntries(map, saved) {
+  map.clear()
+  for (const [key, value] of saved) map.set(key, value)
+}
+
 /** Newest first: by `created`, then by insertion order (later first). @param {Iterable<any>} values */
 export const newestFirst = values =>
   [...values]

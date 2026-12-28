@@ -394,10 +394,10 @@ esac
 `
   writeFileSync(docker, program, { mode: 0o755 })
   writeFileSync(join(root, '.env'), EARLY)
-  const labsToStart = join(root, 'again')
+  const [labsToStart, stopTimes] = [join(root, 'again'), join(root, 'times')]
   for (const [name, text] of [
-    ['native', labsScript({ root, docker, labsToStart })],
-    ['guest', guestLabsScript(labsToStart)],
+    ['native', labsScript({ root, docker, labsToStart, stopTimes })],
+    ['guest', guestLabsScript(labsToStart, stopTimes)],
   ]) {
     rmSync(join(root, 'stopped'), { force: true })
     const env = { PATH: `${root}:/usr/bin:/bin`, XDG_RUNTIME_DIR: root }

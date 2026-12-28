@@ -16,6 +16,10 @@ const LAYER_ASSETS = fileURLToPath(new URL('../assets/emulate-compat/', import.m
 /** Where the layer goes inside the build context, and inside the image. */
 const LAYER_DIR = 'kovo-compat'
 const IMAGE_LAYER_DIR = '/opt/kovo-compat'
+/** Where the image keeps the stand-ins' data: a folder of `node`'s own, which a new volume there takes over. */
+export const STAND_IN_DATA_DIR = '/var/lib/kovo-compat'
+/** The names of the volumes there, one per sidecar, start with this; a lab file may not use such a name. */
+export const STAND_IN_VOLUME_PREFIX = 'kovo-stand-in-data-'
 
 /** Emulate's pinned install (`assets/emulate-install/`): a package.json naming `emulate` 0.15.0 exactly and the npm
  * lockfile holding the resolved URL and SHA-512 integrity of it and of every dependency. `npm ci` installs only what
@@ -38,6 +42,7 @@ const EMULATE_DOCKERFILE = [
   `RUN cd ${IMAGE_INSTALL_DIR} && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=http && npm cache clean --force`,
   `ENV PATH=${IMAGE_INSTALL_DIR}/node_modules/.bin:$PATH`,
   `COPY --chmod=0755 ${LAYER_DIR}/ ${IMAGE_LAYER_DIR}/`,
+  `RUN mkdir -m 0700 ${STAND_IN_DATA_DIR} && chown node:node ${STAND_IN_DATA_DIR}`,
   'USER node',
   'WORKDIR /cfg',
   `ENTRYPOINT ["node", "${IMAGE_LAYER_DIR}/layer.mjs"]`,

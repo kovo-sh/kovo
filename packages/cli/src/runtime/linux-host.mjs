@@ -84,6 +84,10 @@ export function linuxPaths(home, env) {
     labsScript: join(root, 'bin', 'kovo-labs'),
     /** The containers that script stopped and starts again. */
     labsToStart: join(run, 'labs-to-start'),
+    /** Kovo turned the engine's service off, and the stop after that may have been interrupted: its next start turns it on again. */
+    serviceOff: join(run, 'dockerd-service.off'),
+    /** The stop times of the containers that ran when that script began, from then until the next start (`stop-wait.mjs`). */
+    stopTimes: join(run, 'container-stop-times'),
     /** What `systemctl --user enable` makes: the link that starts the unit with the user manager. */
     unitLink: join(home, '.config', 'systemd', 'user', 'default.target.wants', SERVICE_NAME),
   }

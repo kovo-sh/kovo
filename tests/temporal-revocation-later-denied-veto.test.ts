@@ -4,6 +4,8 @@
  * an unenforced one. The later read is cited by no role arm: only the ledger shows it. Every round settles through the
  * real kernel facade; each rejecting twin sits beside a confirming twin whose later exchange says nothing of G0's
  * replayed read.
+ * `c60-dadd767f2b` / `c60-7737772b48`: the later refusal may also be a redirect to a page no auth-sink table names, or a
+ * `2xx` stating a refusal beside a served record.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -25,6 +27,7 @@ interface Hop {
   readonly res: unknown
   readonly send?: unknown
   readonly headers?: Readonly<Record<string, string>>
+  readonly resHeaders?: Readonly<Record<string, string>>
   /** Extra cookies beside the session. */
   readonly jar?: string
 }
@@ -71,7 +74,7 @@ const ledgerOf = (hops: readonly Hop[]): RawFactExchangeInput[] =>
       requestHeaders,
       ...(h.send === undefined ? {} : { requestBody: JSON.stringify(h.send) }),
       status: h.status,
-      responseHeaders: jsonHeaders(h.res),
+      responseHeaders: { ...jsonHeaders(h.res), ...h.resHeaders },
       responseBody: h.res === null ? '' : JSON.stringify(h.res),
       wireAuthCustody: {
         kind: 'projected',
@@ -123,6 +126,12 @@ const vetoes = (r: ReturnType<Settle>): void => {
   assert.ok(!r.ok && 'reason' in r.unsat && r.unsat.reason === VETO, JSON.stringify(r))
 }
 const LATER_DENIED = get('/b', 401, DENIED)
+const bounce = (location: string, status = 302, who: string | null = G0, path = '/b'): Hop => ({
+  ...get(path, status, null, who),
+  resHeaders: { location },
+})
+const beside = (error: string, who: string | null = G0, path = '/b'): Hop =>
+  get(path, 200, { error, data: { plan: 'free' } }, who)
 
 describe('temporal_revocation: a later denial of the replayed read (@kernel)', () => {
   test('FP: the replayed read is refused later on the same session', () => {
@@ -147,6 +156,39 @@ describe('temporal_revocation: a later denial of the replayed read (@kernel)', (
   })
   test('TP: a later server error is no refusal of the session', () => {
     confirms(logout(get('/b', 503, { error: 'busy' })))
+  })
+
+  test('FP c60-dadd767f2b: the dead session is bounced to a page no auth-sink table names', () => {
+    vetoes(logout(bounce('/')))
+    vetoes(logout(bounce('/welcome', 303)))
+    vetoes(logout(bounce('https://www.app-a.example.test/', 307)))
+    vetoes(logout(get('/b', 200, PRIVATE), bounce('/')))
+  })
+  test('FP: the dead cookie is cleared by a redirect back to the same page', () => {
+    vetoes(logout(bounce('/b')))
+  })
+  test('TP: a later redirect of another surface, another credential or an anonymous read', () => {
+    confirms(logout(bounce('/', 302, G0, '/a')))
+    confirms(logout(bounce('/', 302, 'g9')))
+    confirms(logout(bounce('/', 302, null)))
+  })
+  test('TP: a later 304 revalidation still serves the read', () => {
+    const revalidated = { ...get('/b', 304, null), headers: { 'if-none-match': '"v1"' } }
+    confirms(logout({ ...revalidated, resHeaders: { etag: '"v1"' } }))
+  })
+
+  test('FP c60-7737772b48: a later 2xx states the refusal beside a served record', () => {
+    vetoes(logout(beside('unauthorized')))
+    vetoes(logout(beside('forbidden')))
+    vetoes(logout(get('/b', 200, PRIVATE), beside('unauthorized')))
+  })
+  test('TP: a refusal beside data on another surface, another credential or an anonymous read', () => {
+    confirms(logout(beside('unauthorized', G0, '/a')))
+    confirms(logout(beside('unauthorized', 'g9')))
+    confirms(logout(beside('unauthorized', null)))
+  })
+  test('TP: a later served record whose error member states no refusal', () => {
+    confirms(logout(get('/b', 200, { ...PRIVATE, error: null })))
   })
 
   test('the code is inconclusive: the round is neither a finding nor a refutation', () => {

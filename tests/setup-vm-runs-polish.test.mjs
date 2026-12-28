@@ -26,6 +26,7 @@ import test from 'node:test'
 import { rootCertificates } from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = name => import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', name)).href)
@@ -334,7 +335,7 @@ test('kovo upgrade on a main install points at the main installer, and says when
 })
 
 test('a sign-in Kovo itself blocked does not suggest upgrading the newest Kovo', () => {
-  const observation = {
+  const observation = withCause({
     step: 'open_sign_in',
     url: 'http://web:3000/login',
     httpStatus: 200,
@@ -342,7 +343,7 @@ test('a sign-in Kovo itself blocked does not suggest upgrading the newest Kovo',
     errorResponses: [],
     blockedRequests: [{ resourceType: 'script', url: null, code: 'c', reason: 'r', needed: true }],
     providerControl: null,
-  }
+  })
   const fix = update => signInObservationFix(observation, ['ada'], 'project-1', update)[0]
   const current = fix({ kind: 'current', what: 'commit aaaaaaaaaaaa of main' })
   assert.equal(current.command, null)

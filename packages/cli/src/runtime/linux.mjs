@@ -13,9 +13,9 @@ import {
   BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, managedDocker, PINS, programRuns, repairClients,
 } from './linux-clients.mjs'
 import {
-  endLinger, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid, kovosRuntimeDirs,
-  kovosUnitFolders, removeRuntimeFolders, removeUnit, removeUnitFolders, restartEngine, startEngine, stopService, updateUnit,
-  waitForEngine,
+  endBegunStop, endLinger, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot,
+  isOurPid, kovosRuntimeDirs, kovosUnitFolders, longEngineStop, removeRuntimeFolders, removeUnit,
+  removeUnitFolders, restartEngine, startEngine, stopService, updateUnit, waitForEngine,
 } from './linux-engine.mjs'
 import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
 import { keptDataResult, leftDataResult, refusesData, setDataAside, sideDataFolders } from './linux-engine-data.mjs'
@@ -30,6 +30,7 @@ import {
   rootlesskitStep, userBusFix, userThenSetup, writeRootUninstall,
 } from './linux-root-fixes.mjs'
 import { terminalRunner } from './linux-root-runner.mjs'
+import { sayChanges, turnLine } from './stop-wait.mjs'
 import {
   CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
 } from './linux-session.mjs'
@@ -65,12 +66,14 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  *   homedir: string,
  *   env: Record<string, string | undefined>,
  *   sleep(ms: number): Promise<void>,
+ *   now(): number,
  *   log(line: string): void,
  *   interactive: boolean,
  *   notice(event: RuntimeNotice): void,
- * }} RuntimeCtx
+ * }} RuntimeCtx `now`: the wall clock
  * @typedef {{ kind: 'progress', label: string, step: number, total: number | null }
- *   | { kind: 'engine_restarting', names: string }} RuntimeNotice `engine_restarting`: the engine stops now, with Kovo and its lab
+ *   | { kind: 'engine_restarting', names: string }} RuntimeNotice `total: null`: a wait that Kovo does not limit, so every command
+ *   says it to its user. `engine_restarting`: the engine stops now, with Kovo and its lab
  *   in it, and starts again so that it can limit containers (`names`)
  * @typedef {{ kind: 'none' } | { kind: 'unfinished', ids: string[] } | { kind: 'unknown', reason: string }} ScanUse
  * @typedef {{ project: string, scans: ScanUse }} SandboxUse `project`: the compose project of the Kovo server; `scans`: the
@@ -298,8 +301,16 @@ function missingPlan(found) {
 }
 
 /** Take the start lock of the engine. @param {RuntimeCtx} ctx @returns {Promise<() => void>} ends the turn */
-const engineTurn = ctx =>
-  takeTurn(linuxPaths(ctx.homedir).engineLock, ctx.sleep, () => ctx.log('linux runtime: waiting for another start of the engine'))
+function engineTurn(ctx) {
+  const tell = sayChanges(ctx)
+  let logged = false
+  return takeTurn(linuxPaths(ctx.homedir).engineLock, ctx.sleep, async owner => {
+    if (!logged) ctx.log('linux runtime: waiting for another start of the engine')
+    logged = true
+    // This very command asks from two places at once: there is no other one to name.
+    if (owner.pid !== process.pid) tell(await turnLine(ctx, owner, "Kovo's Docker", await longEngineStop(ctx), ctx.now()))
+  })
+}
 
 /**
  * One command at a time looks for the engine, starts it and repairs it: a second one waits, then finds the engine of the first.
@@ -316,7 +327,8 @@ async function oneStart(ctx, work) {
     return blocked(`Kovo could not write ${engineLock}: ${error?.message ?? error}`, 'Make that folder writable for this user')
   }
   try {
-    return await work()
+    const begun = await endBegunStop(ctx)
+    return begun.kind === 'failed' ? couldNotStart(`its last stop did not end: ${begun.reason}`) : await work()
   } finally {
     endTurn()
   }

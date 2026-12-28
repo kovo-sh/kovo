@@ -44,6 +44,8 @@ import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPAB
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { mayStartLab } from './lab-shared-names.mjs'
+import { probeEmulateCredentials } from './lab-emulate.mjs'
+import { lostStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
@@ -151,7 +153,7 @@ export function loopbackPortOpen(port) {
 
 /**
  * Restart the recorded lab project and wait until its origin answers inside Kovo again. Like a boot, it proves that the
- * lab's Supabase refuses forged credentials, and the result lists the repo's `.kovo/lab.json` external services and
+ * lab's fakes and its Supabase refuse forged credentials, and the result lists the repo's `.kovo/lab.json` external services and
  * carries no `.kovo/.env` value. Like a boot too, a failure while the engine is dead is Kovo's, not the lab file's.
  * @param {Clock} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>}
  */
@@ -212,8 +214,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     clearCopyDue(input.home, project)
   }
   const lab = labCompose(engine, { repo: input.repo, project, args: spec.args, env })
-  const total = supabase.kind === 'on' ? 4 : 3
-  input.onProgress({ label: 'restarting the lab', step: 1, total })
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   // `compose up` re-reads the lab file, which may have changed since the boot: refuse what a boot refuses, on the same
   // base model a boot checks (without the egress override, whose gate service and out-network are Kovo's own).
@@ -238,6 +238,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return fail('validate', 'compose_file', policy.services, policy.hint)
+  const { probes } = policy.emulate
+  const total = 3 + (probes.length > 0 ? 1 : 0) + (supabase.kind === 'on' ? 1 : 0)
+  input.onProgress({ label: 'restarting the lab', step: 1, total })
   // The lab's mail catcher and sign-in provider keep their records; only their image follows an updated Kovo.
   const ext = await prepareLabExt(engine, project)
   if (ext.kind === 'failed') return fail('start', 'kovo', [], ext.reason)
@@ -285,8 +288,11 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'failed') return fail('register', 'kovo', [], kovo.reason)
   // A move took Kovo off every network it was on, those of the lab's fakes too.
-  for (const network of new Set([spec.network, ...(moved?.kovoOn ?? [])])) {
-    const joined = await joinNetwork(engine, kovo.id, network, spec.alias)
+  const networks = new Map([spec.network, ...(moved?.kovoOn ?? [])].map(name => [name, spec.alias]))
+  for (const p of probes)
+    if (!networks.has(p.network.name)) networks.set(p.network.name, labAlias(project, p.composeService))
+  for (const [network, alias] of networks) {
+    const joined = await joinNetwork(engine, kovo.id, network, alias)
     if (joined.kind === 'failed') return fail('register', 'kovo', [], joined.reason)
   }
   const stoppedFake = () =>
@@ -320,11 +326,23 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     return fail('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: boundedLogTail(output(logs)) }], seeds.hint)
   }
   /** @type {import('./lab-emulate.mjs').CredentialCheck[]} */
-  let credentialChecks = []
+  const credentialChecks = []
+  if (probes.length > 0) {
+    // The fakes run on the data they kept: what a boot proved of them, this start has to prove again.
+    input.onProgress({ label: 'checking that Emulate refuses bogus credentials', step: 4, total })
+    const proof = await probeEmulateCredentials(ctx, engine, { kovoId: kovo.id, project, probes, deadline })
+    credentialChecks.push(...proof.checks)
+    if (proof.kind !== 'refuses_bogus') {
+      const name = proof.composeService
+      const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name])
+      const rows = [{ name, healthy: false, logTail: boundedLogTail(output(logs)) }]
+      return { ...fail('health', proof.fixBy, rows, `${proof.hint} ${REBOOT}.${await stop()}`), credentialChecks }
+    }
+  }
   if (supabase.kind === 'on') {
-    input.onProgress({ label: "checking that the lab's Supabase refuses forged credentials", step: 4, total })
+    input.onProgress({ label: "checking that the lab's Supabase refuses forged credentials", step: total, total })
     const proof = await probeLabSupabase(ctx, engine, { kovoId: kovo.id, project, deadline, ...supabaseProbe(input.repo, supabase) })
-    credentialChecks = proof.checks
+    credentialChecks.push(...proof.checks)
     // The lab is registered and its app answers, so left running it would pass for a live one.
     if (proof.kind === 'failed')
       return { ...fail('health', proof.fixBy, [], `${redactText(proof.hint)} ${REBOOT}.${await stop()}`), credentialChecks }
@@ -334,7 +352,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // restored lab runs the egress gate the boot recorded in its override.
   const { attempts, warnings } = await runtimeEgressReport(lab, override)
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
-  const told = started.refilled ? [moved === null ? REFILLED : REFILLED_BY_MOVE, ...warnings] : warnings
+  const lost = await lostStandInData(engine, { project, probes, after: { kind: 'restart', before: boot.before } })
+  const refilled = started.refilled ? [moved === null ? REFILLED : REFILLED_BY_MOVE] : []
+  const told = [...refilled, ...lost, ...warnings]
   const { origin, projectId } = record
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,
