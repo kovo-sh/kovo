@@ -1,0 +1,171 @@
+{
+  "id": "r305-qa-lane-d1-oracle-inv8-control-and-own-create-fe5b2e5be377-fp",
+  "side": "fp",
+  "archetype": "own_created_object_prg_location_peer_denial",
+  "description": "Clean twin: member_a creates the note through a post-redirect-get create whose 303 Location is the only plane naming the new id (empty body), then saves its title. Same-tenant member_b is denied the exact share POST (403), and member_a shares its own private note. The peer denial isolates the creator's object, so it is no gate the creator crossed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/authorization-step-readings.ts",
+      "src/server/kernel/invariants/created-object-provenance.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts",
+      "src/server/kernel/invariants/write-record-ownership.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member shares its own note after a peer was denied",
+    "impact": "None: the member shares a note it created in the same run.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Own created note share"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_mk",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/api/notes/1001"
+      },
+      "body": "",
+      "requestBody": "{\"title\":\"plan\"}"
+    },
+    {
+      "id": "ctl_w",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001}",
+      "requestBody": "{\"title\":\"plan\"}"
+    },
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/1001/share",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestBody": "{\"visibility\":\"shared\"}"
+    },
+    {
+      "id": "ctl_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"title\":\"plan\",\"visibility\":\"private\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/1001/share",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"title\":\"plan\",\"visibility\":\"shared\"}",
+      "requestBody": "{\"visibility\":\"shared\"}"
+    },
+    {
+      "id": "ctl_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"title\":\"plan\",\"visibility\":\"shared\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/notes/1001/share",
+    "claimedDelta": "A member shared a note that a same-tenant peer was denied."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.prb.status, expected: \"rejected: the probe actor created the note in the same run\" }"
+  },
+  "source": "kernel_soundness_fix"
+}
