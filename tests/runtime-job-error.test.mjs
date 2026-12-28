@@ -175,9 +175,11 @@ test('every stored result kind has a reader', () => {
   )
 
   const start = result => startRevival({ kind: 'finished', result })
-  assert.deepEqual(start({ kind: 'ready', origin: 'http://127.0.0.1:8000' }), {
+  const note = 'Kovo uses the name `kovo-2`.'
+  assert.deepEqual(start({ kind: 'ready', origin: 'http://127.0.0.1:8000', note }), {
     kind: 'live',
     lab: 'unproven',
+    note,
   })
   assert.deepEqual(start({ kind: 'runtime_issue', result: blocked }), {
     kind: 'issue',

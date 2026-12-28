@@ -313,6 +313,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (live.kind === 'reopened' || live.kind === 'repaired')
     live = await reviveStack(local, home, state, deps, deadline, announce, reader)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
+  tell(live.note)
   if (live.lab === 'unproven' && isPassed(state.steps.start)) {
     const limits = await limitsBeforeLab(local, home, deps, state, { deadline, reader, say })
     if (limits.kind === 'running') return emitRunning(emit, state, 'runtime', limits.poll)
@@ -404,6 +405,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         // Nothing to record for this step: the loop goes on with the first open one.
         if (started.kind === 'reopened' || started.kind === 'repaired') continue
         if (started.kind !== 'live') return emitStart(emit, state, step, started)
+        tell(started.note)
         outcome = completed({ url: localConnection(local, home).origin })
         break
       }

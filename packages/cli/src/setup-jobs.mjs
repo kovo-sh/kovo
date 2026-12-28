@@ -71,8 +71,9 @@ export const labBootEntry = ({ service, port }, ctx) =>
  *   port: number | null, projectId: string | null, learnBuildHosts: boolean }
  *   | { kind: 'lab_restore', repo: string }
  *   | { kind: 'start' } | { kind: 'runtime' }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL)
- * @typedef {{ kind: 'ready', origin: string } | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue }
- *   | JobError} StartResult
+ * @typedef {{ kind: 'ready', origin: string, note: string | null }
+ *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue }
+ *   | JobError} StartResult `note`: a sentence about this start that the user has to know
  * @typedef {{ kind: 'error', reason: string, fixes: import('./lab-network.mjs').KovoFix[] }} JobError `fixes`: the
  *   commands that resolve it, before the job is retried
  * @typedef {{ kind: 'cancelled', reason: string }} JobCancelled `kovo lab down` stopped the job (`lab-lock.mjs`)
@@ -95,9 +96,10 @@ export const labBootEntry = ({ service, port }, ctx) =>
  *   importRepo: (ctx: JobCtx, repo: string) => ReturnType<typeof windows.importRepo>,
  *   mirrorLabRepo: typeof labVmDeps.mirrorLabRepo, publishLabPorts: typeof labVmDeps.publishLabPorts,
  *   spawnJob: (ctx: JobCtx, deps: JobDeps) => SpawnJob }} JobDeps
- * @typedef {{ kind: 'live', lab: 'proven' | 'unproven' } | { kind: 'issue', result: import('./setup-recovery.mjs').RuntimeIssue } | { kind: 'running', poll: Extract<JobPoll,
+ * @typedef {{ kind: 'live', lab: 'proven' | 'unproven', note: string | null }
+ *   | { kind: 'issue', result: import('./setup-recovery.mjs').RuntimeIssue } | { kind: 'running', poll: Extract<JobPoll,
  *   { kind: 'running' }> } | JobError} StackRevival `lab: 'proven'`: the recorded
- *   live proof still holds, so neither the engine nor the lab needs a probe
+ *   live proof still holds, so neither the engine nor the lab needs a probe. `note`: what the start that brought it back has to say
  * @typedef {{ code: string, message: string }} Warning an envelope warning
  * @typedef {{ kind: 'live', warnings: Warning[] } | { kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
  *   | { kind: 'failed', result: LabJobResult } | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>} LabRevival
@@ -313,14 +315,15 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         await deps.loadImages(local, home, label => onProgress({ label, step: 2, total: 3 }))
         onProgress({ label: 'starting the Kovo server', step: 3, total: 3 })
       }
-      const { config } = unchanged
-        ? { config: resolveStackConfig(local, home, {}, { forUp: true }) }
+      const { config, note } = unchanged
+        ? { config: resolveStackConfig(local, home, {}, { forUp: true }), note: null }
         : await deps.startStack(local, { json: true })
       // The owner session of the server running now (a reset or engine switch may have removed session.json).
       const token = await deps.readContainerSessionToken(local, config)
       writeSession(home, { url: config.url, origin: config.origin, token })
-      recordStartedStack(home, { fingerprint, engine: runtime.engine })
-      return { kind: 'ready', origin: config.origin }
+      // Read again: the first start may have given the stack its name.
+      recordStartedStack(home, { fingerprint: stackFingerprint(local, home), engine: runtime.engine })
+      return { kind: 'ready', origin: config.origin, note: note ?? null }
     }
     default:
       return assertNever(task, 'job task')
@@ -438,7 +441,7 @@ export const jobDeps = {
  * @returns {Promise<StackRevival>}
  */
 export async function reviveStack(local, home, state, deps, deadline, announce, reader) {
-  if (!isPassed(state.steps.start)) return { kind: 'live', lab: 'unproven' }
+  if (!isPassed(state.steps.start)) return { kind: 'live', lab: 'unproven', note: null }
   const start = async () => startRevival(await pollTask(local, home, { kind: 'start' }, deps, deadline, reader))
   // A start under way owns the whole recovery, also once the server already answers.
   if (peekJob(home, START_JOB, local.now())?.kind === 'running') {
@@ -454,7 +457,7 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
     recorded !== null && !jobRuns && !outdated ? deps.liveProof.holds(local, home, recorded) : false,
   ])
   const healthy = health.ok && !outdated
-  if (healthy && (recorded === null || jobRuns || proven)) return { kind: 'live', lab: proven ? 'proven' : 'unproven' }
+  if (healthy && (recorded === null || jobRuns || proven)) return { kind: 'live', lab: proven ? 'proven' : 'unproven', note: null }
   announce('start')
   if (healthy) {
     const runtime = await deps.runtime(local, false).ensureRunning()
@@ -462,7 +465,7 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
     if (runtime.kind !== 'ready') return { kind: 'issue', result: runtime }
     if (startedStackUnchanged(home, stackFingerprint({ ...local, stackRuntime: runtime }, home))) {
       local.stackRuntime = runtime
-      return { kind: 'live', lab: 'unproven' }
+      return { kind: 'live', lab: 'unproven', note: null }
     }
   }
   dropOutdatedReady(home, START_JOB, local.now())
@@ -538,7 +541,7 @@ export function startRevival(poll) {
       const { result } = poll
       switch (result.kind) {
         case 'ready':
-          return { kind: 'live', lab: 'unproven' }
+          return { kind: 'live', lab: 'unproven', note: result.note ?? null }
         case 'runtime_issue':
           return { kind: 'issue', result: result.result }
         case 'error':

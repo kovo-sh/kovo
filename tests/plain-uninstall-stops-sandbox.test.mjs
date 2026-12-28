@@ -21,6 +21,8 @@ import { createContext } from '../packages/cli/src/util.mjs'
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
 const DATA = 'the database'
+/** A docker command on Kovo's own engine, which has no containers, volumes or networks. */
+const onEngine = args => ok(args.includes('ps') || args.includes('ls') ? '' : '29.0.0\n')
 
 function put(file, text = '') {
   mkdirSync(dirname(file), { recursive: true })
@@ -85,7 +87,7 @@ function mac(t) {
       const p = paths(homedir)
       if (cmd === 'sw_vers') return ok('15.1\n')
       if (cmd === 'sysctl') return ok('1\n')
-      if (cmd === 'env') return world.running ? ok('29.0.0\n') : failed('no engine')
+      if (cmd === 'env') return world.running ? onEngine(args) : failed('no engine')
       if (cmd === p.limactl || cmd === p.docker) return ok('1.0\n')
       if (cmd !== p.colima) return failed('not found')
       if (args[0] !== 'version') assert.equal(args[args.indexOf('--profile') + 1], 'kovo')
@@ -221,7 +223,7 @@ function insideWsl(t) {
         return ok()
       }
       if (cmd === 'sh') return ok('/usr/bin/x\n')
-      if ([cmd, ...args].includes(p.docker)) return world.running ? ok('29.0.0\n') : failed()
+      if ([cmd, ...args].includes(p.docker)) return world.running ? onEngine(args) : failed()
       return failed()
     },
   })
