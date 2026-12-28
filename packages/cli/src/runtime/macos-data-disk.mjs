@@ -40,7 +40,7 @@ async function lookAtDisk(ctx, file) {
 
 /**
  * Call before every `colima start`. `ok`: Colima will not format a disk that has data. `unknown`: it might, so do not start.
- * @param {import('./macos.mjs').RuntimeCtx} ctx @param {import('./macos.mjs').MacPaths} paths
+ * @param {import('./macos-host.mjs').RuntimeCtx} ctx @param {import('./macos-host.mjs').MacPaths} paths
  * @returns {Promise<{ kind: 'ok' } | { kind: 'unknown', reason: string }>}
  */
 export async function protectDataDisk(ctx, { dataDisk, colimaRecord }) {
