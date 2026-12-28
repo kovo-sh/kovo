@@ -20,7 +20,7 @@ import {
 } from './linux-root-fixes.mjs'
 import {
   CGROUP_INFO_ARGS, cgroupDriverArgs, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
-  userBusAnswers, waitForUserManager,
+  waitForUserManager,
 } from './linux-session.mjs'
 
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
@@ -326,7 +326,6 @@ export async function ensureRunning(ctx) {
  */
 async function lacksUserBus(ctx, engine) {
   const xdg = await runtimeDir(ctx, (await identity(ctx)).uid)
-  if (await userBusAnswers(ctx, xdg)) return false
   const [cmd, ...args] = engine.dockerArgv([...CGROUP_INFO_ARGS])
   const socket = /^unix:\/\/(\/.+)$/.exec(engine.dockerHost ?? '')?.[1]
   const dirs = socket === undefined ? [xdg] : [xdg, dirname(socket)]
