@@ -50,9 +50,9 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   open_leads:
     'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: the ones with a verified --at whose route ' +
     'answered 2xx',
-  unproved_source_routes: 'kovo-board route operations with no kernel prove yet',
+  unproved_source_routes: 'kovo-board route operations with no access prove yet',
   unproved_cross_persona_2xx:
-    'operations with no kernel prove yet that answered two or more personas 2xx in one state',
+    'operations with no access prove yet that answered two or more personas 2xx in one state',
   unproved_single_persona_2xx:
     "the same, to no two personas in one state (listed first: 2xx across forks, or beside another account's 403); " +
     'untried_by_others: no other persona was answered there',

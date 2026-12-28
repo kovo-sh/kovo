@@ -27,7 +27,7 @@ import { redact } from '../../redact.ts'
 import { type WorkerCausalMove, workerMoveOf } from './causal/producer-kit.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { type RoleSlotEvidence, roleSlotMissing } from './prove-rejection-browser-checklist.ts'
-import { rejectFactsWithLeaves } from './prove-reject-facts-types.ts'
+import { rejectFactsWithLeaves, type GrantWindowIntruderFacts } from './prove-reject-facts-types.ts'
 import type { RejectedRoundResult } from './prove-rejection-diagnostics.ts'
 import type { CanaryMatch, ProveStateDelta, VisibilityLeaf } from './prove-wire-diff.ts'
 
@@ -81,8 +81,8 @@ export type RejectionWitness =
       readonly kind: 'primitive'
       readonly primitive: CausalPrimitiveMiss['primitive']
       readonly reason: string
-      /** `null`: the kernel's stage move is one only the host could make. */
-      readonly nextMove: WorkerCausalMove | null
+      /** `null`: the kernel's stage move is one only the host could make, and no typed fact names the script's own. */
+      readonly nextMove: WorkerCausalMove | GrantWindowIntruderFacts['nextMove'] | null
       readonly citation: RejectionCitation | null
       readonly fact: RoundRejectFacts | null
       /** `db_row_diff_actor_linked` only: the columns that link the judged row to the actor, never their values. */
@@ -274,7 +274,8 @@ function witnessOf(
       kind: 'primitive',
       primitive: primitiveMiss.primitive,
       reason: leaf(primitiveMiss.reason),
-      nextMove: workerMoveOf(primitiveMiss),
+      nextMove:
+        fact?.kind === 'grant_window_intruder' ? fact.nextMove : workerMoveOf(primitiveMiss),
       citation,
       fact,
       ...(link === undefined

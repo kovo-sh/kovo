@@ -19,6 +19,8 @@ import {
   dispatchQueryOf,
   effectiveMethodOf,
   restActionQueryOf,
+  sentParamNamesOf,
+  surfaceQueryOf,
 } from '../../core/http/request-dispatch-identity.ts'
 import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
@@ -45,7 +47,10 @@ export interface RouteHop {
   readonly wireRoute: string
   /** `METHOD template[?dispatch][#protocol-op]`: the host-stamped operation, so multiplexed operations never collapse. */
   readonly opId: string
-  /** The path of `opId` as the surface ledger reads it: with the sent `?command=` / `?action=` of a REST path. */
+  /**
+   * The path of `opId` as the surface ledger reads it: with the sent `?command=` / `?action=` of a REST path and the names
+   * (never the values) of its other parameters.
+   */
   readonly surfacePath: string
   readonly persona: string
   readonly status: number
@@ -195,7 +200,8 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
   // A dispatch query or protocol op spelling a host value is left out whole, never folded in place.
   const hostFree = (part: string): string => (carriesHostValue(part, mints) ? '' : part)
   const template = `${normalizePathTemplate(wireRoute)}${hostFree(dispatch)}`
-  const action = hostFree(restActionQueryOf(method, url))
+  const names = sentParamNamesOf(url).filter(name => hostFree(name) !== '')
+  const query = surfaceQueryOf(hostFree(restActionQueryOf(method, url)), names)
   return {
     lane,
     origin: url.origin,
@@ -203,7 +209,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     method,
     wireRoute,
     opId: `${method} ${withOperationSuffix(template, hostFree(protocolOp))}`,
-    surfacePath: withOperationSuffix(`${template}${action}`, hostFree(protocolOp)),
+    surfacePath: withOperationSuffix(`${template}${query}`, hostFree(protocolOp)),
     persona,
     status,
     // A value no single segment holds folds the whole path (the redirect itself stays a fact).

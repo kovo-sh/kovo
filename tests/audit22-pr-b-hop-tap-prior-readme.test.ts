@@ -126,7 +126,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       lane: { kind: 'settled', workerId: 'root', roundId: 'prove-r1' },
       ...{ origin: APP, fork: { kind: 'fork', forkId: 'f1' }, method: 'GET' },
       wireRoute: '/api/notes/:id',
-      surfacePath: '/api/notes/:id',
+      surfacePath: '/api/notes/:id?q', // the parameter's name, never its value
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
       redirectLocationTemplate: null,
       allowedMethods: [],

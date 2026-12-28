@@ -115,6 +115,7 @@ describe('dynamic surfacing', () => {
       'unproved_single_persona_2xx',
       'unproved_redirect_only',
       'unproved_delete_beside_collection_403',
+      'partly_judged',
       'unsent_mutating_ops',
       'get_only_paths',
       'unsent_allowed_methods',
