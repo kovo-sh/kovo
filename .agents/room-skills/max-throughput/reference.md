@@ -57,12 +57,12 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 
 ## 5. 4-Track Cluster Saturation
 
-| Lane                               | Runs                                                            | Gate (all `$0`)                                                                      |
-| :--------------------------------- | :-------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
-| 1. Orthogonal coding               | up to **3** disjoint coding councils                            | `next-council-gate.mjs`: `codingCouncils < 3`                                        |
-| 2. Always-warm deliberation        | up to **2** read-only councils (`--pool remote`, stdout-direct) | `deliberatingCouncils < 2`, headless headroom `>= 25%` (gate `low_cluster_headroom`) |
-| 3. Idle-Docker shadow verification | `$0` `--no-llm` + 6 clean-twin shadow sweep                     | `0` active ephemeral containers on node (`CLUSTER_UNDERUTILIZED`)                    |
-| 4. Continuous QA                   | merge gates, kernel post-review, bug-hunt                       | existing feeder / pulse rules                                                        |
+| Lane                         | Runs                                                                     | Gate (all `$0`)                                                                      |
+| :--------------------------- | :----------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| 1. Orthogonal coding         | up to **3** disjoint coding councils                                     | `next-council-gate.mjs`: `codingCouncils < 3`                                        |
+| 2. Always-warm deliberation  | up to **2** read-only councils (`--pool remote`, stdout-direct)          | `deliberatingCouncils < 2`, headless headroom `>= 25%` (gate `low_cluster_headroom`) |
+| 3. Idle-node Proof-GT replay | `node scripts/proof-gt-replay.mts --fail-on-fp`, once per new `main` SHA | `0` active ephemeral containers on node (`CLUSTER_UNDERUTILIZED`)                    |
+| 4. Continuous QA             | merge gates, kernel post-review, bug-hunt                                | existing feeder / pulse rules                                                        |
 
 - **Approval boundary:** auto-run `$0` / read-only work silently (Lanes 2–3, gate re-runs); keep 1-tap `<pino-action>` before any new coding DAG (Lane 1), kernel changes listed in [human-only-decisions.md](../room-manager/rules/human-only-decisions.md) (routine kernel fixes go through R3-05 review without a card), release cut, or live Flash spend outside the active objective ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #14).
-- **`ACTION CLUSTER_UNDERUTILIZED`** (`parallel-pulse.sh`: 2+ online headless nodes, all `>= 60%` free, `< 6` jobs, and idle Docker or `0` jobs) → start Lane 3 shadow sweep on idle Docker nodes + `node scripts/next-council-gate.mjs --json` to fill Lane 2 (never auto-start a coding DAG from this alert alone).
+- **`ACTION CLUSTER_UNDERUTILIZED`** (`parallel-pulse.sh`: 2+ online headless nodes, all `>= 60%` free, `< 6` jobs, and idle Docker or `0` jobs) → run the Lane 3 replay + `node scripts/next-council-gate.mjs --json` to fill Lane 2 (never auto-start a coding DAG from this alert alone).

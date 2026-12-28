@@ -38,7 +38,7 @@ Follow the canonical 4-rung ladder in [`.agents/rules/test-ladder.md`](../../rul
 ## 5. Non-negotiable guardrails
 
 - **Zero target-app heuristics:** general mechanisms only; never per-app paths, names, or tables.
-- **`0.0%` clean-twin FP** on every dev & held-out claim; `agentic` strictly dominates `--no-llm`.
+- **`0.0%` clean-twin FP** on every dev & held-out claim.
 - **Structured `kovo.sqlite` evidence** before every conversion edit.
 - **Standing governance & routing limits (never waived by throughput):** [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md), [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md), [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md), [`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md), [`gemini-workers.md`](../room-manager/rules/gemini-workers.md), file leases, and secret hygiene.
 

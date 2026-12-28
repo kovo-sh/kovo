@@ -10,7 +10,7 @@ description: >-
 
 # Trajectory Audit Skill
 
-North star: live warm-farm `confirmed` findings on held-out real-world SaaS targets at strict **`0.0%` clean-twin FP** (both `--no-llm` floor and `agentic`).
+North star: live warm-farm `confirmed` findings on held-out real-world SaaS targets at strict **`0.0%` clean-twin FP**.
 
 > Raw-facts brief contents, strategic question, 5-seat dispatch, triangulation template & ledger commands: **[`reference.md`](reference.md)**.
 
