@@ -192,7 +192,8 @@ describe('scope-native reviewer contract', () => {
   // no-group answer, the redirected outcome, the owner-filtered listing, the owner identity reads, and the handler and
   // filter branch a cited restriction applies to, the checklist layout, the optional missing fact,
   // the same-resource owner rank, the inherited and unfiltered-option checks, and the acquittal evidence that replaced the
-  // structured no-group answer, and the create that only a create rule restricts), not re-measured on held-out decoys. The inherited and unfiltered-option checks are now
+  // structured no-group answer, the create that only a create rule restricts, and, in the claim check alone, the relied-on
+  // restriction a cited span has to establish and the conceded runtime grant), not re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const { system, tool, span } = textsOf('access_control')
@@ -200,7 +201,7 @@ describe('scope-native reviewer contract', () => {
     assert.deepEqual([system, tool, span].map(sha), [
       'f84a4098f2cdd586dd8c870e1c5f6b22eab177348293c3d909a7bcf757fcec2c',
       'd0698732cde946e0a0f01fc895d9d0f5171cdd374a23cee76526cf0890ef9558',
-      '214a8205c192a18e35d2362745b6798167c8c9667a22857ce648ac786c2857e6',
+      '0d792dcc9b28c3c9159ebf9bd38744453280fb4a86dadd485698f0664a1ef137',
     ])
   })
 
