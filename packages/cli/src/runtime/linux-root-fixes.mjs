@@ -17,6 +17,7 @@ import { cannotScan, limitNames } from '../container-limits.mjs'
 import {
   engineCgroups, engineLimits, kvmGroupRoute, limitDelegation, sessionRuns, USER_BUS_HINT, userBus,
 } from './linux-session.mjs'
+import { DOCKER_GROUP_POWER, installedDockerGap, joinDockerGroup } from './linux-system-docker.mjs'
 
 /**
  * @typedef {import('./linux.mjs').RootFollowUp} RootFollowUp
@@ -30,7 +31,8 @@ import {
  *   user units of the D-Bus session bus
  * @typedef {{ kind: 'fixes', reasons: string[], steps: RootStep[] }} HostFixes what the root script can fix (no steps: nothing)
  * @typedef {{ kind: 'blocked', reason: string, remediation: import('./linux.mjs').Remediation[], reasons: string[],
- *   steps: RootStep[] }} HostBlocked something Kovo's root script cannot fix; `reasons` and `steps` are the rest, which it can
+ *   steps: RootStep[], because?: 'no_systemd' }} HostBlocked something Kovo's root script cannot fix; `reasons` and `steps` are
+ *   the rest, which it can. `because`: {@link import('./linux.mjs').InstallResult}
  * @typedef {{ reasons: string[], steps: RootStep[], missing: RootTool[] }} ToolNeed `missing`: Kovo knows no package manager
  *   here, so an administrator has to install these by hand
  * @typedef {'writable' | 'ostree' | 'read_only'} SystemFiles how packages get into /usr: the normal way, as a layer that
@@ -283,34 +285,36 @@ async function containerBlocked(ctx, wanted) {
 
 /**
  * Without systemd a rootless Docker runs, but it cannot limit containers, so no scan could start after all the root steps.
- * Null when systemd runs this computer.
+ * A Docker of the whole computer can, so one that is installed only has to answer. Null when systemd runs this computer.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} user @returns {Promise<HostBlocked | null>}
  */
 async function systemdBlocked(ctx, user) {
   if (await exists(ctx, SYSTEMD_RUNS)) return null
+  const docker = await installedDockerGap(ctx, user)
+  if (docker !== null) return onlyUserCan(docker.reason, docker.title)
   const why = cannotScan('systemd does not run it, and without systemd Docker cannot limit containers unless it is installed for the ' +
     'whole computer. Every scan worker needs these limits')
   const kvm = await probeKvm(ctx)
   if (kvm.kind === 'kvm') {
     const remediation = [{ title: 'Use the Kovo VM, which works on this computer', command: 'kovo setup --runtime vm --json' }]
-    return { kind: 'blocked', reason: why, remediation, reasons: [], steps: [] }
+    return { kind: 'blocked', reason: why, remediation, reasons: [], steps: [], because: 'no_systemd' }
   }
-  const group = 'Membership of the group docker gives a user the same power as an administrator of this computer'
   return {
     kind: 'blocked',
     reason: `${why} There are two ways out: (1) turn on or allow KVM, so that Kovo can use its own VM; (2) install Docker for the ` +
-      `whole computer, which Kovo then reuses. ${group}.`,
+      `whole computer, which Kovo then reuses. ${DOCKER_GROUP_POWER}.`,
     remediation: [
       { title: `Either turn on or allow KVM, so that Kovo can use its own VM. ${kvm.reason.replace(/\.$/, '')}`, command: null },
       {
-        title: 'Or have an administrator install Docker for the whole computer, start its service and add the user ' +
-          `${user} to the group docker, then log in again. ${group}`,
+        title: 'Or have an administrator install Docker for the whole computer, start its service now, set it to start at every ' +
+          `start of this computer, and ${joinDockerGroup(user)}`,
         command: null,
       },
       { title: 'When one of the two is done, continue setup', command: RESUME_COMMAND },
     ],
     reasons: [],
     steps: [],
+    because: 'no_systemd',
   }
 }
 
@@ -563,9 +567,9 @@ async function installByHand(ctx, missing, reasons, steps) {
  * A {@link HostBlocked} as the plain result of a check that writes nothing (`detect`, `kovo doctor`).
  * @param {HostBlocked} found @returns {Extract<import('./linux.mjs').DetectResult, { kind: 'blocked' }>}
  */
-export function describeBlocked({ reason, remediation, reasons }) {
+export function describeBlocked({ reason, remediation, reasons, because }) {
   const more = reasons.length === 0 ? '' : ` Also needed, with one root script that Kovo setup writes: ${reasons.join('; ')}.`
-  return { kind: 'blocked', reason: `${reason}${more}`, remediation }
+  return { kind: 'blocked', reason: `${reason}${more}`, remediation, ...(because === undefined ? {} : { because }) }
 }
 
 /**
@@ -574,8 +578,9 @@ export function describeBlocked({ reason, remediation, reasons }) {
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {HostBlocked} found
  * @returns {Promise<Extract<import('./linux.mjs').InstallResult, { kind: 'blocked' }>>}
  */
-export async function blockedWithScript(ctx, { reason, remediation: [byHand, ...after], reasons, steps }) {
-  if (steps.length === 0) return { kind: 'blocked', reason, remediation: [byHand, ...after] }
+export async function blockedWithScript(ctx, found) {
+  const { reason, remediation: [byHand, ...after], reasons, steps } = found
+  if (steps.length === 0) return describeBlocked(found)
   const { root, command, about, script } = await writeRootScript(ctx, reasons, steps)
   return {
     kind: 'blocked',

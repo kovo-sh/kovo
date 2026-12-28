@@ -105,8 +105,19 @@ export function stopLinuxVm(ctx) {
 }
 
 /**
- * Uninstall without --purge: stop the Kovo VM and turn off the lingering Kovo turned on for it. Kovo's own rootless Docker
- * keeps running then, and needs it.
+ * Uninstall without --purge: stop and turn off what Kovo runs, its own Docker and its VM, and keep their data. The engine
+ * goes first: its service manager may run only while lingering is on.
+ * @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function retireLinuxSandbox(ctx) {
+  const engine = await linux.retireEngine({ ...hostFor(ctx, false), homedir: ctx.homedir })
+  if (engine.kind === 'failed') return { kind: 'failed', reason: `Kovo could not stop its Docker: ${engine.reason}` }
+  const vm = await retireLinuxVm(ctx)
+  return vm.kind === 'failed' ? { kind: 'failed', reason: `Kovo could not stop its VM: ${vm.reason}` } : { kind: 'stopped' }
+}
+
+/**
+ * Stop the Kovo VM and turn off the lingering Kovo turned on, unless Kovo's own Docker service is still on and needs it.
  */
 export async function retireLinuxVm(ctx) {
   const stopped = await stopLinuxVm(ctx)

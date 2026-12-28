@@ -9,7 +9,7 @@ import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
-import { retireLinuxVm, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
+import { retireLinuxSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
@@ -313,10 +313,21 @@ async function removeTree(ctx, path) {
     : { kind: 'failed', detail: `Could not schedule removal of ${path}.` }
 }
 
+/** @typedef {{ name: string, data: string }} KeptSandbox a sandbox Kovo made on Linux, and where its data is */
+
+/** @param {string} homedir @returns {KeptSandbox[]} */
+function linuxSandboxes(homedir) {
+  const [engine, vm] = [linuxPaths(homedir), vmPaths(homedir)]
+  return [
+    ...(existsSync(engine.manifest) ? [{ name: "Kovo's own Docker", data: engine.dataRoot }] : []),
+    ...(existsSync(vm.disk) ? [{ name: 'the Kovo VM', data: vm.disk }] : []),
+  ]
+}
+
 function hasOwnedRuntime(ctx) {
   switch (ctx.platform) {
     case 'linux':
-      return existsSync(linuxPaths(ctx.homedir).manifest) || existsSync(vmPaths(ctx.homedir).disk)
+      return linuxSandboxes(ctx.homedir).length > 0
     case 'darwin':
       return existsSync(macPaths({ homedir: () => ctx.homedir }).colima)
     case 'win32':
@@ -395,6 +406,7 @@ function labFolders(apps, home, platform) {
  * Wire the uninstaller to the selected local runtime and stack lifecycle. `keptPackages`: system packages Kovo's root
  * script installed on Linux, which the user may remove. `kvmGroup`: the kvm group change Kovo asked for, which they may undo.
  * `wsl`: `kept` when the sandbox is gone but WSL, which Kovo turned on, stays.
+ * `keptSandboxes`: what an uninstall without `purge` stopped and turned off on Linux, and kept with its data.
  * `labFolders`: the `.kovo/` folders in the user's apps, which stay. `docker`: what stays in the user's own Docker.
  */
 export async function uninstallLocal(ctx, home, purge) {
@@ -416,6 +428,8 @@ export async function uninstallLocal(ctx, home, purge) {
   let kvmGroup = { kind: 'none' }
   /** @type {'kept' | 'none'} */
   let wsl = 'none'
+  /** @type {KeptSandbox[]} */
+  let keptSandboxes = []
   const docker = dockerPurge(ctx, { home, config, ownedRuntime })
   // Read before the records that name the apps go.
   const apps = labApps(ctx, home)
@@ -455,9 +469,13 @@ export async function uninstallLocal(ctx, home, purge) {
           name: ctx.platform,
           run: async () => {
             if (preserveRuntime) {
-              // The Kovo VM keeps its disk (Kovo's data) but must not keep running after Kovo is gone.
-              const stopped = ctx.platform === 'linux' ? await retireLinuxVm(ctx) : { kind: 'stopped', how: 'not_running' }
-              if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(`Kovo could not stop its VM: ${stopped.reason}`) }
+              if (ctx.platform === 'linux') {
+                const stopped = await retireLinuxSandbox(ctx)
+                if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(stopped.reason) }
+                keptSandboxes = linuxSandboxes(ctx.homedir)
+                const kept = keptSandboxes.map(({ name, data }) => `${name} (data: ${data})`).join(', ')
+                return { kind: 'done', detail: `Stopped and turned off, and kept with its data: ${kept}.` }
+              }
               return {
                 kind: 'skipped',
                 reason: 'The managed sandbox contains Kovo data. Use --purge to remove it.',
@@ -499,6 +517,7 @@ export async function uninstallLocal(ctx, home, purge) {
     { purge },
   )
   return {
-    result, preserveRuntime, keptPackages, kvmGroup, wsl, labFolders: labFolders(apps, home, ctx.platform), docker: docker.report,
+    result, preserveRuntime, keptSandboxes, keptPackages, kvmGroup, wsl, labFolders: labFolders(apps, home, ctx.platform),
+    docker: docker.report,
   }
 }

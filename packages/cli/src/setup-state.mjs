@@ -337,6 +337,19 @@ export function reset(kovoHome, nowMs, from) {
 }
 
 /**
+ * Forget all of setup except which Linux sandbox Kovo ran on: its data was kept, and a later install must not choose the other
+ * one. The data decides then, so a fallback to native Docker is kept like a choice of it.
+ * @param {string} kovoHome @param {number} nowMs
+ */
+export function resetKeepingSandbox(kovoHome, nowMs) {
+  const before = loadSetupState(kovoHome, nowMs)
+  const next = reset(kovoHome, nowMs)
+  if (before.runtime === undefined && !isPassed(before.steps.runtime)) return
+  const engine = linuxEngine(before)
+  saveSetupState(kovoHome, { ...next, runtime: { setting: engine, engine } })
+}
+
+/**
  * Run `step` unless it is already done (idempotent resume). `run` receives the current state and returns an outcome.
  * @param {string} kovoHome @param {SetupStep} step @param {(state: SetupState) => Promise<StepOutcome>|StepOutcome} run
  * @param {() => number} now

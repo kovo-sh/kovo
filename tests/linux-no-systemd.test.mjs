@@ -12,6 +12,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import fsp from 'node:fs/promises'
@@ -338,7 +339,10 @@ test('uninstall turns the service off before it deletes the unit, and leaves no 
 test('no git on PATH: the lab boot says to install git, not to change the lab file', async t => {
   const h = harness(t)
   mkdirSync(join(h.repo, '.git'))
-  put(join(h.repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
+  const labFile = join(h.repo, '.kovo', 'lab.compose.yml')
+  put(labFile, 'services: {}\n')
+  // Clearly older than setup: its start is a whole millisecond, so a file of that same millisecond looks newer.
+  utimesSync(labFile, new Date(0), new Date(0))
   const runner = async cmd => (cmd === 'git' ? failed('spawn git ENOENT', 127) : failed())
   const setup = { labBoot }
   const { envelope } = await h.cli(['setup', '--json', '--app-current'], { setup, runner })

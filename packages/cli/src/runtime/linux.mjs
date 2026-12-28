@@ -72,15 +72,17 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {import('./linux-clients.mjs').ClientReady} ClientReady
  * @typedef {import('./linux-clients.mjs').PinTable} PinTable
  * @typedef {import('./linux-clients.mjs').ArtifactPins} ArtifactPins
- * @typedef {Ready | { kind: 'missing', plan: string } | { kind: 'blocked', reason: string, remediation: Remediation[] }}
- *   DetectResult
+ * @typedef {Ready | { kind: 'missing', plan: string }
+ *   | { kind: 'blocked', reason: string, remediation: Remediation[], because?: 'no_systemd' }} DetectResult
  * @typedef {Ready
  *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string, later: Remediation[],
  *     script: { changes: { change: string, undo: string }[] } }
  *   | { kind: 'restart_required', reason: string, action: string, resumeCommand: string }
- *   | { kind: 'blocked', reason: string, remediation: Remediation[], script?: { changes: { change: string, undo: string }[] } }}
+ *   | { kind: 'blocked', reason: string, remediation: Remediation[], because?: 'no_systemd',
+ *     script?: { changes: { change: string, undo: string }[] } }}
  *   InstallResult `restart_required`: an update removed the running kernel's modules; only the user can restart, and setup
- *   then goes on from `resumeCommand`. `blocked` has a `script` when Kovo's root script does part of what is missing
+ *   then goes on from `resumeCommand`. `blocked` has a `script` when Kovo's root script does part of what is missing.
+ *   `because: 'no_systemd'`: Kovo's own Docker can never scan here, and the text says so with every way out
  * @typedef {{ name: string, remove: string }} KeptPackage a system package Kovo's root script installed; uninstall keeps it.
  *   `remove` is the optional step, in plain words with the exact command
  * @typedef {{ kind: 'none', packages: KeptPackage[] } | { kind: 'needs_root', script: string, command: string, how: string,
@@ -584,6 +586,20 @@ async function endEngine(ctx, removed) {
     await ctx.fs.rm(p.pidfile, { recursive: true, force: true })
     await ctx.fs.rm(p.engineDir, { recursive: true, force: true })
     removed.push(p.pidfile)
+  }
+}
+
+/**
+ * Uninstall without --purge: stop Kovo's engine and turn it off, also for later starts of the computer. Its programs and data
+ * stay, so a later install finds it stopped and starts it again on the same data.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function retireEngine(ctx) {
+  try {
+    await endEngine(ctx, [])
+    return { kind: 'stopped' }
+  } catch (error) {
+    return { kind: 'failed', reason: String(error?.message ?? error) }
   }
 }
 
