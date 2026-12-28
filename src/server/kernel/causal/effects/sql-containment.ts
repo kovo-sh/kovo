@@ -41,26 +41,20 @@
  */
 import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
 import {
+  endReadings,
+  gapEnds,
+  isSqlQuote,
   lexSqlTokens,
+  sameToken,
+  tokenEndAt,
+  withoutComments,
+  type LexedText,
   type SqlDialect,
   type SqlLiteralDelimiter,
   type SqlToken,
 } from '../../../core/text/sql-tokens.ts'
 import { booleanPairBaseValueRejection } from '../../support/boolean-pair.ts'
 import { asJson } from '../../support/json-leaves.ts'
-import {
-  carriesPair,
-  contextPairs,
-  endReadings,
-  gapEnds,
-  isLastOperator,
-  isScalarToken,
-  isSqlQuote,
-  unknownToken,
-  withoutComments,
-  type ClientText,
-  type LexedText,
-} from './sql-containment-client-context.ts'
 import type {
   ObservationalQuotientResult,
   OrderSpan,
@@ -204,6 +198,7 @@ function isBreakoutSyntax(kind: SqlToken['kind']): boolean {
       return unknownToken(kind)
   }
 }
+const unknownToken = (_x: never): false => false
 /** The value of one ASCII hex digit, else `-1`. */
 function hexDigit(ch: string): number {
   const c = ch.charCodeAt(0)
@@ -499,6 +494,77 @@ function opensScalarValue(before: readonly SqlToken[], dialect: SqlDialect): boo
     default:
       return false
   }
+}
+
+function isScalarToken(kind: SqlToken['kind'] | undefined): boolean {
+  switch (kind) {
+    case 'numeric_literal':
+    case 'string_literal':
+    case 'bound_param':
+    case 'word':
+    case 'quoted_identifier':
+    case 'ambiguous_double_quoted':
+      return true
+    case 'operator':
+    case 'comment':
+    case 'executable_comment_open':
+    case undefined:
+      return false
+    default:
+      return unknownToken(kind)
+  }
+}
+/** A client text with its {@link gapEnds}. */
+interface ClientText {
+  readonly text: string
+  readonly gaps: Int32Array
+}
+/** Whether a token is a value, so a template variable may have put it there. */
+function isValueToken(kind: SqlToken['kind'] | undefined): boolean {
+  return kind === 'numeric_literal' || kind === 'string_literal' || kind === 'bound_param'
+}
+/**
+ * The token pairs of `before` (each by its first index) that show whose SQL leads into the slot: the last two, the first
+ * two and, when the token before the last is a scalar a template variable may have filled in (`"a" = 4 LIMIT`, sent as
+ * `"a" = $x LIMIT $y`), the nearest pair before that scalar holding no value. A SQLite `"..."` may be that value or a name,
+ * so the nearest pair under each reading counts.
+ */
+function contextPairs(before: LexedText): readonly number[] {
+  const { tokens } = before
+  const last = tokens.length - 1
+  if (last < 1) return []
+  if (!isScalarToken(tokens[last - 1]?.kind)) return [last - 1, 0]
+  const nearest = (doubleQuotedIsValue: boolean): number => {
+    const holdsValue = (n: number): boolean =>
+      isValueToken(tokens[n]?.kind) ||
+      (doubleQuotedIsValue && tokens[n]?.kind === 'ambiguous_double_quoted')
+    let k = last - 3
+    while (k > 0 && (holdsValue(k) || holdsValue(k + 1))) k -= 1
+    return k
+  }
+  return [last - 1, 0, ...new Set([nearest(false), nearest(true)])].filter((k, n) => n < 2 || k > 0)
+}
+/**
+ * Whether client text `c` holds one of the {@link contextPairs} `pairs` of `before` side by side. Read from the raw text, never
+ * from a lexed one: a statement template (`"a" = $x AND "b" = $y`) or a stray quote leaves a client text with no certain
+ * SQL reading, and that must never pass for "no client context".
+ */
+function carriesPair(c: ClientText, before: LexedText, pairs: readonly number[]): boolean {
+  for (let i = 0; i < c.text.length; i++)
+    for (const k of pairs) {
+      const end = tokenEndAt(c.text, i, before, k)
+      if (end >= 0 && tokenEndAt(c.text, c.gaps[end]!, before, k + 1) >= 0) return true
+    }
+  return false
+}
+/** Whether client reading `c` alone is the last operator of `before` (an operator field of a query builder). */
+function isLastOperator(c: LexedText, before: LexedText): boolean {
+  const last = before.tokens.length - 1
+  return (
+    c.tokens.length === 1 &&
+    before.tokens[last]?.kind === 'operator' &&
+    sameToken(c, 0, before, last)
+  )
 }
 
 /** What one occurrence of `V` in a client statement shows. */

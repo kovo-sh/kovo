@@ -300,3 +300,95 @@ export function lexSqlTokens(sql: string, dialect: SqlDialect): SqlLexResult {
   }
   return { kind: 'lexed', tokens }
 }
+
+/** The SQL quote characters a host canary may place (`'` string literals; `"` MySQL string literals). */
+export const isSqlQuote = (ch: string): boolean => ch === "'" || ch === '"'
+
+/** A lexed text: its tokens with comments dropped, each compared by {@link sameToken}. */
+export interface LexedText {
+  readonly text: string
+  readonly tokens: readonly SqlToken[]
+}
+export const withoutComments = (tokens: readonly SqlToken[]): readonly SqlToken[] =>
+  tokens.filter(t => t.kind !== 'comment')
+const tokenText = (text: string, t: SqlToken): string =>
+  t.kind === 'word' ? t.text : text.slice(t.start, t.end)
+/** Whether token `i` of `a` and token `k` of `b` are the same SQL token (words case-insensitively). */
+export function sameToken(a: LexedText, i: number, b: LexedText, k: number): boolean {
+  const [x, y] = [a.tokens[i], b.tokens[k]]
+  return (
+    x !== undefined &&
+    y !== undefined &&
+    x.kind === y.kind &&
+    tokenText(a.text, x) === tokenText(b.text, y)
+  )
+}
+
+/** Where a text may stop reading as plain SQL: a quote, a block comment, a dollar tag or a SQLite bracket. */
+function isOpenerAt(text: string, k: number, dialect: SqlDialect): boolean {
+  const ch = text.charAt(k)
+  if (isSqlQuote(ch) || ch === '`' || (dialect === 'sqlite' && ch === '[')) return true
+  return ch === '$' || (ch === '/' && text.charAt(k + 1) === '*')
+}
+/**
+ * The readings of client text `t` that reach its own start or end: whole; up to its last opener when the whole is
+ * unreadable (an apostrophe in a cookie); and after that opener.
+ */
+export function endReadings(t: string, dialect: SqlDialect): readonly LexedText[] {
+  const lex = (text: string): readonly LexedText[] => {
+    const r = lexSqlTokens(text, dialect)
+    return r.kind === 'lexed' ? [{ text, tokens: withoutComments(r.tokens) }] : []
+  }
+  let cut = t.length - 1
+  while (cut >= 0 && !isOpenerAt(t, cut, dialect)) cut -= 1
+  const whole = lex(t)
+  if (cut < 0) return whole
+  const head = whole.length > 0 ? whole : lex(t.slice(0, cut))
+  return [...head, ...lex(t.slice(cut + (t.charAt(cut) === '/' ? 2 : 1)))]
+}
+/** For each index of `t`, where SQL reads on past the whitespace and comments opening there (one right-to-left pass). */
+export function gapEnds(t: string): Int32Array {
+  const ends = new Int32Array(t.length + 1)
+  ends[t.length] = t.length
+  const closes: number[] = []
+  let nearestClose = -1
+  let lineEnd = t.length
+  for (let i = t.length - 1; i >= 0; i--) {
+    const ch = t.charAt(i)
+    ends[i] = i
+    if (ch === '\n' || ch === '\r') lineEnd = i
+    if (ch <= ' ') ends[i] = ends[i + 1]!
+    else if (t.startsWith('*/', i)) {
+      nearestClose = i + 2
+      closes.push(nearestClose)
+    } else if (t.startsWith('/*', i)) {
+      let close = closes.pop() ?? nearestClose
+      if (close === i + 3) close = closes.pop() ?? -1 // the `*/` of `/*/` closes nothing
+      if (close > i) ends[i] = ends[close]!
+    } else if (ch === '#' || t.startsWith('--', i)) ends[i] = ends[lineEnd]!
+  }
+  return ends
+}
+
+/** Whether `ch` runs on in a word or number beside it (`$` opens a template variable, so it never does). */
+const isRunChar = (ch: string): boolean =>
+  (ch >= '0' && ch <= '9') ||
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= 'A' && ch <= 'Z') ||
+  ch === '_' ||
+  ch >= '\u0080'
+/** The index past token `k` of `b` standing whole at `i` of `text`, else `-1`. */
+export function tokenEndAt(text: string, i: number, b: LexedText, k: number): number {
+  const token = b.tokens[k]
+  if (token === undefined) return -1
+  const end = i + token.end - token.start
+  const same =
+    token.kind === 'word'
+      ? text.slice(i, end).toLowerCase() === token.text
+      : text.startsWith(b.text.slice(token.start, token.end), i)
+  if (!same) return -1
+  const runs = (ch: string): boolean =>
+    isRunChar(ch) || (token.kind === 'numeric_literal' && ch === '.')
+  if (runs(text.charAt(i)) && runs(text.charAt(i - 1))) return -1
+  return runs(text.charAt(end - 1)) && runs(text.charAt(end)) ? -1 : end
+}
