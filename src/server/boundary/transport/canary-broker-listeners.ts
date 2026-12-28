@@ -4,12 +4,12 @@
  * start-up stays in the `canary-broker.ts` facade.
  */
 import type { Socket as DgramSocket } from 'node:dgram'
-import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import { randomBytes } from 'node:crypto'
 import { ListenerDropLedger, type ListenerDrop } from './canary-broker-listener-drops.ts'
 import { writeStaticCanaryResponse } from './canary-broker-static-response.ts'
+import { listenCanaryServer } from './canary-broker-listener-bind.ts'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
 import { CallbackBodyCapture, registerServedPlanSource } from './canary-broker-egress-capture.ts'
 import { captureEvaluatedProductHit } from './canary-broker-product-witness.ts'
@@ -494,9 +494,9 @@ export abstract class CanaryBrokerListenerBase {
     port: number
     baseUrl: string
   }> {
-    const server = tls ? createHttpsServer(tls, handler) : createServer(handler)
-    server.listen(port, host)
-    await once(server, 'listening')
+    const create = (): CallbackServer =>
+      tls ? createHttpsServer(tls, handler) : createServer(handler)
+    const server = await listenCanaryServer(kind, create, port, host)
     this.listenerErrors.attach(server, kind)
     server.unref()
     const addr = server.address()
