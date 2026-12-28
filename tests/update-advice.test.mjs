@@ -258,7 +258,12 @@ test('a VM package that is gone from its server comes with the update command; a
   const gone = await blocked(404)
   assert.equal(gone.kind, 'blocked')
   const { command } = updateCommand({ platform: 'linux', env: {} })
-  assert.ok(gone.reason.includes(`a newer Kovo carries fresh pins. To get one: update Kovo with \`${command}\``), gone.reason)
+  assert.ok(
+    gone.reason.includes(
+      `a newer Kovo carries fresh pins. To get one: update Kovo with \`${command}\``,
+    ),
+    gone.reason,
+  )
   assert.doesNotMatch((await blocked(503)).reason, /update Kovo/)
 })
 
