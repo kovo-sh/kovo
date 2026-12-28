@@ -130,6 +130,7 @@ import {
 import { type P0GateResult, p0DispatchGate } from './post-merge-p0-subsystem-lock.mts'
 import { type P0DeferRule, p0DeferPath, readP0DeferRules } from './post-merge-p0-defer-rules.mts'
 import { p0DeferRuleFor } from './post-merge-p0-chain-breaker.mts'
+import { p0Rejections } from './post-merge-p0-rejections.mts'
 import { type P0Chain, repoP0Brief, p0ChainLine, p0ChainOf } from './post-merge-p0-brief.mts'
 import { readProcessTable } from './merge-train-dispatch-owners.mts'
 import {
@@ -503,7 +504,14 @@ async function dispatchOne(
     const built = repoP0Brief(
       repo,
       f,
-      { kernel, chain: chain.chain, members: all, stall },
+      {
+        ...{ kernel, chain: chain.chain, members: all, stall },
+        rejections: p0Rejections(
+          [f.id, ...all.map(x => x.id)],
+          readLedger(ledger).records,
+          ctx.env,
+        ),
+      },
       { processes: () => readProcessTable(), say: deps.say },
     )
     if (built.kind === 'escalate') return fail(`deliverable check: ${built.detail}`)

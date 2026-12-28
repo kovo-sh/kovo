@@ -66,6 +66,7 @@ import {
   p0DispatchArgv,
   p0DispatchLogPath,
 } from './post-merge-p0-dispatch.mts'
+import { p0Rejections } from './post-merge-p0-rejections.mts'
 import { type P0Id, parseP0Id } from './post-merge-p0-id.mts'
 import { type P0BranchProgress, p0BranchProgress, readP0Stall } from './post-merge-p0-stall.mts'
 import {
@@ -321,7 +322,7 @@ function seedWidenedBranch(repo: string, id: string, start: P0WidenStart): void 
 
 /** The widen plan from the first attempt's result text (`decideP0Widen` maps a committed attempt's skips). */
 async function widenPlanFor(
-  { repo, stateDir, id, argv }: P0Attempt,
+  { repo, stateDir, id, argv, env }: P0Attempt,
   attemptText: string,
   { claimants, start }: { claimants: P0Claimants; start: P0WidenStart },
 ): Promise<P0WidenDecision> {
@@ -367,6 +368,7 @@ async function widenPlanFor(
       id,
       added: plan.added,
       start,
+      rejections: p0Rejections([id], readLedger(ledgerPath(stateDir)).records, env),
     })
   } catch (err) {
     // Every throw here is an infra read fault (DAG / kernel-manifest / promptFile I/O or JSON): retryable, never

@@ -13,6 +13,7 @@ import { isLandingSubject } from './kovo-dispatch-wait-merged.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
 import { type FoldedFinding } from './post-merge-review-ledger.mts'
+import type { P0Rejection } from './post-merge-p0-rejections.mts'
 import { p0IdOfBranch, p0Stream, p0WidenedStream } from './post-merge-p0-superseded.mts'
 import {
   LEASE_WIDEN_PREFIX,
@@ -175,6 +176,21 @@ const continuationTemplate = (stream: string): string[] => [
   '3. Re-validate and land through the merge train as usual.',
 ]
 
+/** Template section for a fix whose kernel review said no (the quoted `kernel review rejection` entries). */
+const rejectionTemplate = (rejections: readonly P0Rejection[]): string[] =>
+  rejections.length === 0
+    ? []
+    : [
+        '',
+        '## An earlier fix was rejected by the independent kernel review',
+        'Its counterexamples are quoted below as `kernel review rejection`, with the rejected branch and head.',
+        '1. Your commit must reject every quoted counterexample, with a rejecting corpus pin per class.',
+        '2. Never flip, weaken or delete an existing confirming test or pin to get there. When nothing else closes a',
+        '   counterexample, commit nothing and name those tests in your final message: that is an owner decision.',
+      ]
+const rejectionQuotes = (rejections: readonly P0Rejection[]): string[] =>
+  rejections.map(r => quote(`kernel review rejection ${r.name}`, r.text))
+
 /**
  * Generated template (must lint clean on its own) + quoted evidence (may need the raw-terms flag). Every
  * externally-sourced string (rule id, file path, blamed branch name: free text chosen by other streams) lives
@@ -186,6 +202,8 @@ interface P0BriefOptions {
   members: readonly BriefFinding[]
   /** Stalled-branch continuation: the dead dispatcher's verdict line(s) + log tail (redacted), else null. */
   stall: { verdict: string; tail: string } | null
+  /** Saved kernel review rejections of earlier fixes for these findings (post-merge-p0-rejections.mts). */
+  rejections: readonly P0Rejection[]
   /** The blamed landing (p0LandingOf) the `Revert-of:` trailer instruction names. */
   landing: P0Landing
   /** The `## Deliverable Check` section (repairDeliverableCheck; '' for a stream that is not cutover-shaped). */
@@ -205,7 +223,7 @@ export const findingQuotes = (x: BriefFinding, tag: string): string[] => [
 
 export function buildP0Brief(
   f: BriefFinding,
-  { kernel, chain, members, stall, landing, deliverable }: P0BriefOptions,
+  { kernel, chain, members, stall, rejections, landing, deliverable }: P0BriefOptions,
 ) {
   const stream = p0Stream(f.id)
   const ids = [f.id, ...members.map(m => m.id)]
@@ -270,6 +288,7 @@ export function buildP0Brief(
     ...(members.length ? groupTemplate(ids) : []),
     ...(chain ? chainTemplate(chain) : []),
     ...(stall ? continuationTemplate(stream) : []),
+    ...rejectionTemplate(rejections),
     '',
   ].join('\n')
   const evidence = [
@@ -300,6 +319,7 @@ export function buildP0Brief(
           quote('previous dispatcher log tail', stall.tail),
         ]
       : []),
+    ...rejectionQuotes(rejections),
     '',
   ].join('\n')
   return { stream, template, evidence, text: `${template}${deliverable}\n${evidence}` }
@@ -367,7 +387,7 @@ export type P0WidenStart =
   | { readonly kind: 'main' }
   | { readonly kind: 'first-attempt'; readonly tip: string }
 
-function widenStartLines(id: string, start: P0WidenStart): string[] {
+function widenStartLines(id: string, start: P0WidenStart, rejected: boolean): string[] {
   switch (start.kind) {
     case 'main':
       return [
@@ -376,9 +396,13 @@ function widenStartLines(id: string, start: P0WidenStart): string[] {
       ]
     case 'first-attempt':
       return [
-        `The first attempt (\`${p0Stream(id)}\`) committed a fix, but its gate failed on files outside its lease. Those`,
+        rejected
+          ? `The first attempt (\`${p0Stream(id)}\`) committed a fix that the independent kernel review rejected. Those`
+          : `The first attempt (\`${p0Stream(id)}\`) committed a fix, but its gate failed on files outside its lease. Those`,
         `commits are already on your branch (tip \`${start.tip}\`), with any review they passed: read them first, keep`,
-        'them, and add only what the gate still needs in the files quoted below, as a new commit. This is the',
+        rejected
+          ? 'what holds up, and answer the rejection quoted below in a new commit. This is the'
+          : 'them, and add only what the gate still needs in the files quoted below, as a new commit. This is the',
       ]
     default: {
       const unhandled: never = start
@@ -393,18 +417,30 @@ function widenStartLines(id: string, start: P0WidenStart): string[] {
  */
 export function buildWidenedP0Brief(
   firstBrief: string,
-  { id, added, start }: { id: string; added: readonly string[]; start: P0WidenStart },
+  {
+    id,
+    added,
+    start,
+    rejections,
+  }: {
+    id: string
+    added: readonly string[]
+    start: P0WidenStart
+    rejections: readonly P0Rejection[]
+  },
 ): { template: string; text: string } {
   const template = [
     '',
     `## Lease-widened retry on stream \`${p0WidenedStream(id)}\``,
-    ...widenStartLines(id, start),
+    ...widenStartLines(id, start, rejections.length > 0),
     `single widened retry: another \`${LEASE_WIDEN_PREFIX}\` request is not honoured. If the fix is still blocked,`,
     'stop and explain exactly what is missing in your final message. The `Fixes-post-merge` trailer rule above still',
     'applies.',
+    ...rejectionTemplate(rejections),
     '',
   ].join('\n')
-  const quoted = ['added lease files:', ...added.map(p => `    ${p}`), ''].join('\n')
+  const lease = ['added lease files:', ...added.map(p => `    ${p}`)]
+  const quoted = [...lease, ...rejectionQuotes(rejections), ''].join('\n')
   // A first brief written before the generated line existed must still pass the lint on its widened lease.
   const text = withGeneratedRawFactsLine(
     `${firstBrief.trimEnd()}\n${template}\n${quoted}`,
