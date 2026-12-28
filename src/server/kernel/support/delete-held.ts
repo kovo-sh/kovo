@@ -23,14 +23,19 @@
  * `208`, a partial envelope, a cut or unread body, a denial) is handed to the caller's check; the row reappearing fails
  * it. `recall-de00face97`: only a target that is itself such a whole `2xx` read carries that polarity; a delete proven
  * by a wire `404` / `410` stays `wire_not_found_only` (a later served `200` never reads it gone).
+ *
+ * `c60-4a5f456bee`: the protocol-state step-up deletion credits through the same predicate
+ * ({@link protocolStateDeleteHeld}), so {@link deleteHeld} reads any sealed arms ({@link DeleteHeldClaim}); a fact
+ * transcript is one such claim. A deleted session is gone as a wire `401` of its own credential
+ * (`wire_unauthenticated_only`): one transient `401` proves nothing once that session is served again.
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import type { EvidenceBindingDimension } from './evidence-binding-types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { credentialHeaderEntries } from './request-credentials.ts'
 import {
   foldSealedOutcome,
-  outcomeIsNotFound,
   outcomeIsWholeOk,
   projectFactEvidence,
   type CustodyArm,
@@ -123,26 +128,35 @@ export function credentialFreeDenial(
 }
 
 /**
- * How a later owner read of the readback target may still read the object gone: only a whole wire `404` / `410`, or
- * also a whole sealed `2xx` `ok` the caller's own pure gone check (the reading its delete credit rests on) admits.
+ * How a later owner read of the readback target may still read the object gone: only a whole wire `404` / `410`; that or
+ * a whole sealed `2xx` `ok` the caller's own pure gone check (the reading its delete credit rests on) admits; or only a
+ * whole wire `401` the caller's check reads as the same deleted session.
  */
-export type LaterGonePolarity =
+export type LaterGonePolarity<X = FactExchange> =
   | { readonly kind: 'wire_not_found_only' }
-  | { readonly kind: 'whole_ok_gone'; readonly stillGone: (later: FactExchange) => boolean }
-const WIRE_NOT_FOUND_ONLY: LaterGonePolarity = Object.freeze({ kind: 'wire_not_found_only' })
+  | { readonly kind: 'whole_ok_gone'; readonly stillGone: (later: X) => boolean }
+  | { readonly kind: 'wire_unauthenticated_only'; readonly stillGone: (later: X) => boolean }
+const WIRE_NOT_FOUND_ONLY = Object.freeze({ kind: 'wire_not_found_only' } as const)
 
-/** A whole, readable wire `404` / `410` (a truncated / lossy body or an unread header plane never holds). */
-function goneOnWire(p: FactEvidenceProjection, arm: CustodyArm): boolean {
-  // The typed wire fold: only RFC 9110 `404 Not Found` / `410 Gone` read as a wire `not_found` (never a body code).
-  const o = foldSealedOutcome(p.view, arm.ref)
-  if (o.kind === 'unsealed' || !outcomeIsNotFound(o.outcome) || o.outcome.source !== 'wire')
-    return false
-  const envelope = p.view.envelope(arm.ref).kind
-  if (envelope !== 'complete' && envelope !== 'absent') return false
-  return READ_HEADERS.every(name => {
+/** Every {@link READ_HEADERS} response header of `arm` is observed, once at most. */
+const readHeadersOnce = (p: SealedWindow, arm: SealedArm): boolean =>
+  READ_HEADERS.every(name => {
     const values = p.view.wireHeaders(arm.ref, 'response', name)
     return !('kind' in values) && values.length <= 1
   })
+
+/** A readable whole wire answer of `kind` (a truncated / lossy body or an unread header plane never holds). */
+function wholeOnWire(
+  p: SealedWindow,
+  arm: SealedArm,
+  kind: 'not_found' | 'unauthenticated',
+): boolean {
+  // The typed wire fold: only RFC 9110 `404` / `410` read as a wire `not_found`, only `401` as a wire
+  // `unauthenticated` (never a body code).
+  const o = foldSealedOutcome(p.view, arm.ref)
+  if (o.kind === 'unsealed' || o.outcome.kind !== kind || o.outcome.source !== 'wire') return false
+  const envelope = p.view.envelope(arm.ref).kind
+  return (envelope === 'complete' || envelope === 'absent') && readHeadersOnce(p, arm)
 }
 
 /** A whole, readable sealed `2xx` `ok` (never a `207` / `208` or a partial envelope; a complete body; each read header
@@ -151,55 +165,111 @@ export function wholeOkRead(p: SealedWindow, arm: SealedArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
   if (o.kind !== 'ok' || o.payload === 'partial' || !outcomeIsWholeOk(o.outcome)) return false
   if (p.view.envelope(arm.ref).kind !== 'complete') return false
-  return READ_HEADERS.every(name => {
-    const values = p.view.wireHeaders(arm.ref, 'response', name)
-    return !('kind' in values) && values.length <= 1
-  })
+  return readHeadersOnce(p, arm)
 }
 
-/** A {@link wholeOkRead} whose fact `polarity` reads as still gone. */
-function goneOnWholeOk(
-  p: FactEvidenceProjection,
-  arm: CustodyArm,
-  polarity: LaterGonePolarity,
+/** `arm` is a whole read that `polarity` reads as still gone. */
+function goneUnder<A extends SealedArm>(
+  p: SealedWindow,
+  arm: A,
+  polarity: LaterGonePolarity<A>,
 ): boolean {
   switch (polarity.kind) {
     case 'wire_not_found_only':
-      return false
+      return wholeOnWire(p, arm, 'not_found')
     case 'whole_ok_gone':
-      return wholeOkRead(p, arm) && polarity.stillGone(arm.fact)
+      return wholeOnWire(p, arm, 'not_found') || (wholeOkRead(p, arm) && polarity.stillGone(arm))
+    case 'wire_unauthenticated_only':
+      return wholeOnWire(p, arm, 'unauthenticated') && polarity.stillGone(arm)
     default:
       throw new TypeError(`unhandled gone polarity: ${String(polarity satisfies never)}`)
   }
 }
 
 /**
- * The deletion `target` (the cited owner readback) witnessed holds across `window` (every sealed fact of the round):
- * each window exchange not surely before `target` that may read `target`'s object as `owner`'s principal is a whole
- * wire `404` / `410` (or, under a `whole_ok_gone` `polarity`, a whole sealed `2xx` its check reads gone). `false` on any
- * other later served, denied, redirected, unreadable or truncated such read, and on any window fact the seal refused
- * (it may be that read). A read `windowEnded` admits says nothing of this deletion ({@link transcriptDeleteHeld}).
+ * The polarity a deletion `target` itself carries (`recall-de00face97`): `whole_ok_gone` only when it is a whole `2xx`,
+ * `wire_unauthenticated_only` only when it is a whole wire `401`. Any other target (a wire `404` / `410`, an envelope
+ * not-found) admits only a later wire `404` / `410`, whatever the caller.
  */
-export function deleteHeld(
+function carriedPolarity<A extends SealedArm>(c: DeleteHeldClaim<A>): LaterGonePolarity<A> {
+  const { polarity, target } = c
+  switch (polarity.kind) {
+    case 'wire_not_found_only':
+      return polarity
+    case 'whole_ok_gone':
+      return wholeOkRead(c, target) ? polarity : WIRE_NOT_FOUND_ONLY
+    case 'wire_unauthenticated_only':
+      return wholeOnWire(c, target, 'unauthenticated') ? polarity : WIRE_NOT_FOUND_ONLY
+    default:
+      throw new TypeError(`unhandled gone polarity: ${String(polarity satisfies never)}`)
+  }
+}
+
+/** One credited deletion over any sealed arms, and the caller's readings of the window around it. */
+export interface DeleteHeldClaim<A extends SealedArm> {
+  readonly view: EvidenceView
+  /** Every sealed exchange of the round, whatever its order. */
+  readonly window: readonly A[]
+  /** The cited owner readback that is gone. */
+  readonly target: A
+  readonly owner: A
+  readonly polarity: LaterGonePolarity<A>
+  /** Host custody proves `later` is no owner read. */
+  readonly neverOwnerRead: (later: A) => boolean
+  /** An accepted re-creation provably before `later` explains whatever it serves. */
+  readonly windowEnded: (later: A) => boolean
+}
+
+type FactDeletion = readonly [
   window: FactEvidenceProjection,
   target: CustodyArm,
   owner: CustodyArm,
-  polarity: LaterGonePolarity = WIRE_NOT_FOUND_ONLY,
-  windowEnded: (later: CustodyArm) => boolean = () => false,
+  polarity?: LaterGonePolarity,
+  windowEnded?: (later: CustodyArm) => boolean,
+]
+
+/** The claim of a fact projection (`null`: a foreign target or owner, or a fact the seal refused). */
+function factClaim(...args: FactDeletion): DeleteHeldClaim<CustodyArm> | null {
+  const [p, target, owner, polarity = WIRE_NOT_FOUND_ONLY, windowEnded = () => false] = args
+  if (!p.owns(target) || !p.owns(owner)) return null
+  const window = p.facts.flatMap(fact => p.arm(fact) ?? [])
+  if (window.length !== p.facts.length) return null
+  return {
+    view: p.view,
+    window,
+    target,
+    owner,
+    polarity:
+      polarity.kind === 'wire_not_found_only'
+        ? polarity
+        : { kind: polarity.kind, stillGone: later => polarity.stillGone(later.fact) },
+    neverOwnerRead: later => credentialFreeDenial(p, owner, later),
+    windowEnded,
+  }
+}
+
+/**
+ * The deletion `target` (the cited owner readback) witnessed holds across `window` (every sealed exchange of the round):
+ * each window exchange not surely before `target` that may read `target`'s object as `owner`'s principal still reads it
+ * gone under the polarity `target` carries ({@link carriedPolarity}). `false` on any other later served, denied,
+ * redirected, unreadable or truncated such read, and on any window fact the seal refused (it may be that read). A read
+ * `windowEnded` admits says nothing of this deletion ({@link transcriptDeleteHeld}).
+ */
+export function deleteHeld<A extends SealedArm>(
+  ...args: readonly [claim: DeleteHeldClaim<A>] | FactDeletion
 ): boolean {
-  if (!window.owns(target) || !window.owns(owner)) return false
-  // recall-de00face97: a later whole `2xx` holds only the credit's own gone reading. A target that is no whole `2xx`
-  // itself (a wire `404` / `410`, an envelope not-found) admits only a later wire `404` / `410`, whatever the caller.
-  const later = wholeOkRead(window, target) ? polarity : WIRE_NOT_FOUND_ONLY
-  return window.facts.every(fact => {
-    const arm = window.arm(fact)
-    if (arm === null) return false
-    if (arm.fact.exchangeId === target.fact.exchangeId) return true
-    if (window.view.order(arm.ref, target.ref) === 'before') return true
-    if (!mayRelate(window, TARGET_AXIS, target, arm)) return true
-    if (!mayRelate(window, OWNER_AXIS, owner, arm)) return true
-    if (credentialFreeDenial(window, owner, arm) || windowEnded(arm)) return true
-    return goneOnWire(window, arm) || goneOnWholeOk(window, arm, later)
+  if (args.length !== 1) {
+    const claim = factClaim(...args)
+    return claim !== null && deleteHeld(claim)
+  }
+  const [c] = args
+  const polarity = carriedPolarity(c)
+  return c.window.every(later => {
+    if (later.ref === c.target.ref || c.view.order(later.ref, c.target.ref) === 'before')
+      return true
+    if (!mayRelate(c, TARGET_AXIS, c.target, later)) return true
+    if (!mayRelate(c, OWNER_AXIS, c.owner, later)) return true
+    return c.neverOwnerRead(later) || c.windowEnded(later) || goneUnder(c, later, polarity)
   })
 }
 
@@ -228,4 +298,71 @@ export function transcriptDeleteHeld(c: TranscriptDeleteHeldClaim): boolean {
   return deleteHeld(p, readback, readback, WIRE_NOT_FOUND_ONLY, later =>
     ends.some(w => p.view.order(w.ref, later.ref) === 'before'),
   )
+}
+
+/** The protocol-state oracles' deletion claim over one whole round. */
+export interface ProtocolStateDeleteHeldClaim<X extends ProtocolStateSealExchange> {
+  /** The cited owner readback that is gone; its reader is the owner. */
+  readonly readback: X
+  /** Every exchange of the round, the readback included, one record per id. */
+  readonly transcript: readonly X[]
+  readonly neverOwnerRead: (later: X) => boolean
+  /** `later` still shows what a whole `2xx` readback was credited on (the object reads null). */
+  readonly stillShown: (later: X) => boolean
+  /** `x` carries the readback's own session: the one a wire `401` readback credits as deleted. */
+  readonly sameSession: (x: X) => boolean
+  /** `x` is an accepted write that provably names the readback's object (credit polarity). */
+  readonly writesTarget: (x: X) => boolean
+  /** One of the `recreations` committed and ended the window before `later` was sent. */
+  readonly endedBefore: (later: X, recreations: readonly X[]) => boolean
+}
+
+const PROTOCOL_STATE_EPOCH = Object.freeze({ id: 'protocol-state-delete-held' })
+
+/**
+ * {@link deleteHeld} over protocol-state arms sealed into one view (`false` when the seal refuses it, a repeated id
+ * included, or any arm of it: fail closed). A later read must read gone as the readback itself did: a wire `404` / `410`,
+ * a wire `401` of the same session, or a whole `2xx` reading null. Only an accepted `PUT` / `POST` re-creates the object
+ * (a partial update shows it lived), and never one the deleted session itself sent: its acceptance shows the session
+ * alive.
+ */
+export function protocolStateDeleteHeld<X extends ProtocolStateSealExchange>(
+  c: ProtocolStateDeleteHeldClaim<X>,
+): boolean {
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'protocol_state_arms',
+      epoch: PROTOCOL_STATE_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges: c.transcript,
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return false
+    throw err
+  }
+  const window = c.transcript.flatMap(exchange => {
+    const ref = view.ref(exchange.exchangeId)
+    return 'kind' in ref ? [] : [{ ref, exchange }]
+  })
+  const target = window.find(arm => arm.exchange.exchangeId === c.readback.exchangeId)
+  if (target === undefined || window.length !== c.transcript.length) return false
+  const sessionGone = wholeOnWire({ view }, target, 'unauthenticated')
+  const recreations = c.transcript.filter(
+    x =>
+      (x.method === 'PUT' || x.method === 'POST') &&
+      !(sessionGone && c.sameSession(x)) &&
+      c.writesTarget(x),
+  )
+  return deleteHeld({
+    view,
+    window,
+    target,
+    owner: target,
+    polarity: sessionGone
+      ? { kind: 'wire_unauthenticated_only', stillGone: later => c.sameSession(later.exchange) }
+      : { kind: 'whole_ok_gone', stillGone: later => c.stillShown(later.exchange) },
+    neverOwnerRead: later => c.neverOwnerRead(later.exchange),
+    windowEnded: later => c.endedBefore(later.exchange, recreations),
+  })
 }

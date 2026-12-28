@@ -58,6 +58,7 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from './protocol-state-reauth.ts'
+import { protocolStateDeleteHeld } from '../support/delete-held.ts'
 import { protocolStateWriteHeld } from '../support/write-held.ts'
 import { canaryEffect, creditedWriteClaim } from '../support/protocol-state-prerequisite.ts'
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
@@ -177,11 +178,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   })
   if (H.isReject(arms)) return fail(arms)
   const [valid, unauth] = [input.validCsrfControl!, input.unauthControl!]
-  const [probe, before, after] = [
-    input.crossOriginProbe!,
-    input.beforeReadback!,
-    input.afterReadback!,
-  ]
+  const [before, after] = [input.beforeReadback!, input.afterReadback!]
+  const probe = input.crossOriginProbe!
   const t = arms.crossOriginProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
   // c60-8c7ee98750: the unauth control re-sends the probe's body, differing only in the probe's canary slots (it writes
@@ -333,12 +331,7 @@ const MASS_REJECTS = {
 } as const
 type MassCode = keyof typeof MASS_REJECTS
 
-interface MassPaths {
-  readonly wp: H.JsonPath
-  readonly rp: H.JsonPath
-  readonly bp: H.JsonPath
-  readonly brp: H.JsonPath
-}
+type MassPaths = Readonly<Record<'wp' | 'rp' | 'bp' | 'brp', H.JsonPath>>
 
 const pathKey = (p: H.JsonPath): string => p.join('\u0001')
 const hasProto = (p: H.JsonPath): boolean => p.some(H.isPrototypeSegment)
@@ -489,13 +482,12 @@ function stepUpPersisted(
   input: StepUpFactorBypassInput,
   sp: H.JsonPath,
   arms: readonly [StepUpArm, StepUpArm, StepUpArm],
-  data: readonly [unknown, unknown],
+  views: readonly ReadView[],
   prior: readonly StepUpArm[],
   av: ArmsView,
 ) {
   const [before, probe, after] = arms
-  const b = H.readPath(data[0], sp),
-    a = H.readPath(data[1], sp)
+  const [b, a] = [H.readPath(views[0]!.payload, sp), H.readPath(views[1]!.payload, sp)]
   if (!sealedAccepted(before, av)) return 'before_not_active'
   const rot = input.effect === 'secret_rotation'
   if (rot || input.effect === 'identity_rebind') {
@@ -516,7 +508,7 @@ function stepUpPersisted(
     if (sends(after, true)) return 'state_not_persisted'
     const [bRes, pRes] = [av.response(before), av.response(probe)]
     if (!rot) {
-      const fresh = bRes.kind === 'observed' && !H.carries(v, data[0], bRes.value.text)
+      const fresh = bRes.kind === 'observed' && !H.carries(v, views[0]!.payload, bRes.value.text)
       return typeof v === 'string' && sends(probe, false) && fresh ? null : 'state_not_persisted'
     }
     const minted =
@@ -642,12 +634,9 @@ export function evaluateStepUpFactorBypass(
     afterStateReadback: input.afterStateReadback,
   })
   if (H.isReject(arms)) return fail(arms)
-  const [before, wrong, unauth] = [
-    input.beforeStateReadback!,
-    input.wrongFactorControl!,
-    input.unauthControl!,
-  ]
-  const [probe, after] = [input.factorlessProbe!, input.afterStateReadback!]
+  const [before, after] = [input.beforeStateReadback!, input.afterStateReadback!]
+  const [wrong, unauth] = [input.wrongFactorControl!, input.unauthControl!]
+  const probe = input.factorlessProbe!
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
   const login = input.effect === 'session_elevation' ? input : null
@@ -683,12 +672,8 @@ export function evaluateStepUpFactorBypass(
   const start = login ? login.enrollmentWitness! : before
   const mid = H.windowMutation(input.transcript, all, start, after, all.some(H.isSpanned))
   if (mid) return H.midFail(fail, mid)
-  const ev = {
-    probe: probe.exchangeId,
-    before: before.exchangeId,
-    after: after.exchangeId,
-    effect: input.effect,
-  }
+  const ids = { probe: probe.exchangeId, before: before.exchangeId, after: after.exchangeId }
+  const ev = { ...ids, effect: input.effect }
   if (sealedControlAccepted(unauth, av)) return fail('unauth_route', ev)
   // R3-05: in `session_elevation`, both `unauth` and `probe` are sessionless, so non-401/403 parity against `probe`
   // would credit an identical un-stripped transient failure; only explicit 401/403 denies login-stage unauth.
@@ -726,15 +711,29 @@ export function evaluateStepUpFactorBypass(
     return own && (!t || H.isMutating(t)) && accepted
   })
   if (opener) return fail('grace_window_open', { ...ev, opener: opener.exchangeId })
-  const state = stepUpPersisted(
-    input,
-    sp,
-    [before, probe, after],
-    [views[0]!.payload, views[1]!.payload],
-    prior,
-    av,
-  )
+  const state = stepUpPersisted(input, sp, [before, probe, after], views, prior, av)
   if (state) return fail(state, ev)
+  // c60-ab03efb01b / c60-4a5f456bee: the credited effect must hold on every later read of its object.
+  const value = H.readPath(views[1]!.payload, sp).value as H.Scalar
+  const sent = input.effect === 'identity_rebind' ? av.requestPayload(probe) : null
+  const effect = creditedWriteClaim({
+    arms: [before, probe, after],
+    inert: [wrong, unauth],
+    round: [...all, ...input.transcript],
+    shownAt: [sp],
+    sentAt: H.leafSegmentPathsEqual(sent, value),
+    deps: WINDOW_DEPS,
+    stillShown: later => readEquals(readbackPayloadOf(later), sp, value),
+  })
+  // `writeHeld` alone judges a window end: over just the re-creations, a read showing nothing passes only past one.
+  const endedBefore = (later: StepUpArm, ends: readonly StepUpArm[]) =>
+    protocolStateWriteHeld({ ...effect, transcript: [...ends, later], stillShown: () => false })
+  const sameSession = (x: StepUpArm) => H.fingerprint(x) === H.fingerprint(after)
+  const held =
+    input.effect === 'resource_deletion'
+      ? protocolStateDeleteHeld({ ...effect, sameSession, endedBefore })
+      : protocolStateWriteHeld(effect)
+  if (!held) return fail('state_not_persisted', ev)
   return H.confirmVerdict(
     'step_up_bypass',
     'Factor-less call persisted a step-up-protected effect; wrong-factor and unauth controls prove enforcement.',
