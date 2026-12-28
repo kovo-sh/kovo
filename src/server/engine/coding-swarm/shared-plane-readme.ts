@@ -196,9 +196,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
-      '(unproved_*: no access-control prove of this run reached the kernel on it, or none sent as some persona it ' +
-      'answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
-      'partly_judged: the kernel judged some proof family there, and those in unproved, or unjudgedPersonas, are still open; ' +
+      '(unproved_*: no access-control prove of this run settled it (confirmed, or refuted: a reject that faults only its ' +
+      'own attempt settles nothing), or none sent as some persona it answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
+      'partly_judged: some proof family is settled there, and those in unproved, or unjudgedPersonas, are still open; ' +
       'otherPersonas: answered there, never 2xx; ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
       'sibling2xxPersonas: not declared admin, answered 2xx by another operation on the same path; ' +

@@ -101,7 +101,7 @@ function harness(t: TestContext) {
         accessDecision: 'observed',
       } as const
       const failed = { confirmed: false, round: 1, failedStage: 'kernel_prove' } as const
-      const oracle = { oracle: 'intra_tenant_rbac', reasonCode: 'probe_not_2xx' }
+      const oracle = { oracle: 'intra_tenant_rbac', reasonCode: 'public_operation_veto' }
       const bumps: string[] = []
       const deps = { ledger, factLog, bump: (name: string) => void bumps.push(name) }
       recordProveVerdict(deps, { ...failed, ...oracle, decisive: { probe } }, id)

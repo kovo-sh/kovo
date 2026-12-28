@@ -213,7 +213,7 @@ function surface(t: TestContext) {
         }),
       ),
     /** One kernel-rejected round over the request it sent, through the production verdict recorder. */
-    reject: (path: string, oracle = 'intra_tenant_rbac', reasonCode = 'probe_not_2xx') => {
+    reject: (path: string, oracle = 'intra_tenant_rbac', reasonCode = 'public_operation_veto') => {
       const exchangeId = `p${++seq}`
       factLog.recordExchange({
         exchangeId,

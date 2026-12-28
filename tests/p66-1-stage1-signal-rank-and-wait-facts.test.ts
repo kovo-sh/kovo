@@ -50,7 +50,12 @@ function rootOver(dirs: readonly string[] = []) {
   }
   const prove = (op: string): void => {
     const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-    const by = { oracle: 'intra_tenant_rbac', persona: 'mia', verdict, reasonCode: null }
+    const by = {
+      oracle: 'intra_tenant_rbac',
+      persona: 'mia',
+      verdict,
+      reasonCode: 'public_operation_veto',
+    }
     assert.equal(ledger.recordProve({ origin: A, ...spelled(op), ...by }).kind, 'recorded')
   }
   const source = (...ops: string[]): void => {

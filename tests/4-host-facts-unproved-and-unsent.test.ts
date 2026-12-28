@@ -50,10 +50,10 @@ function rootOver(dirs: readonly string[] = []) {
       'recorded',
     )
   }
-  const prove = (op: string, persona = 'mia'): void => {
+  const prove = (op: string, persona = 'mia', reasonCode = 'public_operation_veto'): void => {
     const [method, path] = op.split(' ') as [string, string]
     const verdict = { kind: 'kernel_judged', outcome: 'open' } as const
-    const by = { oracle: 'intra_tenant_rbac', persona, verdict, reasonCode: null }
+    const by = { oracle: 'intra_tenant_rbac', persona, verdict, reasonCode }
     assert.equal(ledger.recordProve({ origin: A, method, path, ...by }).kind, 'recorded')
   }
   const declare = (...ops: string[]): void =>
@@ -150,6 +150,12 @@ describe('unproved_single_persona_2xx', () => {
       root.hostFacts(),
       / unproved_single_persona_2xx=2 /,
       'ada was served and never judged',
+    )
+    prove('PATCH /orders/7', 'ada', 'baseline_already_authorized')
+    assert.match(
+      root.hostFacts(),
+      / unproved_single_persona_2xx=2 /,
+      'a defect of the attempt settles nothing',
     )
     prove('PATCH /orders/7', 'ada')
     prove('GET /reports')
