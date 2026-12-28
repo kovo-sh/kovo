@@ -39,7 +39,6 @@ import {
   openLeadsToReview,
   planTier2JudgedPass,
   skipJudged,
-  startLiveUnifiedReviewPass,
   type ReviewedRun,
   type Tier2JudgedPlan,
   type Tier2JudgedSession,
@@ -204,7 +203,7 @@ function closeStepGuard(
   return { guard, failed }
 }
 
-/** The one review pass over the pinned intake, under the pass's one wall (`startLivePostLoopReview` binds the live one). */
+/** The one review pass over the pinned intake, under the pass's one wall (`streaming-tier2-coordinator.ts` runs the live one). */
 export type PostLoopReviewPass = (
   session: Tier2JudgedSession,
   plan: Tier2JudgedPlan,
@@ -219,7 +218,7 @@ export type PostLoopReviewPass = (
  * Neither the pin nor the teardown spends the wall; only `parent` bounds them. A `parent` that aborts before the wall
  * opens starts no pass (the skip is recorded). `parent` is the mandate's signal
  * (`postLoopReviewMandateOf`): never an already-aborted Phase-1 signal on a deadline stop. `null`: nothing to review
- * (the skip is already recorded).
+ * (the skip is already recorded). `pinIntake` hands over the pin a streaming run took at its start.
  */
 export function startPostLoopReview(
   session: Tier2JudgedSession,
@@ -227,14 +226,14 @@ export function startPostLoopReview(
   pass: PostLoopReviewPass,
   parent: Phase2AbortSignal,
   targetsReleased: Promise<void>,
+  pinIntake: (repoDir: string) => Promise<RepoIntakePin> = repoDir =>
+    pinRepoIntake(repoDir, session.intakeSnapshotParent, parent),
 ): Promise<void> | null {
   const open = openLeadsToReview(session, reviewed)
   const { repoDir } = session
   if (repoDir === null || open === null) return null
   return (async () => {
-    const intake = await reviewed.timeline.pinning(() =>
-      pinRepoIntake(repoDir, session.intakeSnapshotParent, parent),
-    )
+    const intake = await reviewed.timeline.pinning(() => pinIntake(repoDir))
     try {
       await releasedOrAborted(targetsReleased, parent)
       // An unpinned intake still goes to the pass, which records why nothing was pinned.
@@ -269,15 +268,6 @@ const releasedOrAborted = (released: Promise<void>, signal: AbortSignal): Promis
     signal.addEventListener('abort', done, { once: true })
     void released.then(done, done)
   })
-
-/** Phase 2 as the run session starts it: the live offline pass. */
-export const startLivePostLoopReview = (
-  session: Tier2JudgedSession,
-  reviewed: ReviewedRun,
-  parent: Phase2AbortSignal,
-  targetsReleased: Promise<void>,
-): Promise<void> | null =>
-  startPostLoopReview(session, reviewed, startLiveUnifiedReviewPass, parent, targetsReleased)
 
 /**
  * How the session stands to the run row it closes (`null`: it lost the run to an operator or a successor). The ONE
@@ -397,6 +387,21 @@ export function holdDrainForDeadlineUnwind(
   }
 }
 
+/** The timeline of a session's one close. The reviews that start during the scan are recorded under it too. */
+export interface CloseTimeline {
+  readonly attempt: PostLoopStepAttempt
+  readonly review: PostLoopReviewRecorder
+}
+
+export function openCloseTimeline(
+  { storage, runtime }: Pick<RunSession['graph'], 'storage' | 'runtime'>,
+  runId: string,
+  secrets: RunSession['secrets'],
+): CloseTimeline {
+  const attempt = new PostLoopStepAttempt(storage, runId, runtime, text => redact(text, secrets))
+  return { attempt, review: attempt.review(reviewFailureOf) }
+}
+
 /**
  * ONE close for both turn sources, in four phases:
  *   1. settle             sealed run facts (origin coverage, breaker counters, frontier, threat model, sweep, seeded
@@ -411,7 +416,7 @@ export function holdDrainForDeadlineUnwind(
  *   4. finalizeRun        worker row, live claim, run status + report (Tier 2 / 3 rows included), `seam.session.closed`.
  * Returns `null` when nothing was reviewable and the close finished synchronously (the forks' teardown still settles in
  * the session's `dispose`), else the promise `dispose` awaits before it drains the run scope. `startReview` is the
- * session's Phase 2 starter (`startLivePostLoopReview` in production).
+ * session's Phase 2 starter (the streaming coordinator's `drainAndFinalize` in production).
  */
 export function closeRunSession(
   session: RunSession,
@@ -427,10 +432,7 @@ export function closeRunSession(
 ): Promise<void> | null {
   const { graph, run, assignment, secrets } = session
   const { storage } = graph
-  const timeline = new PostLoopStepAttempt(storage, run.id, graph.runtime, text =>
-    redact(text, secrets),
-  )
-  const reviewTimeline = timeline.review(reviewFailureOf)
+  const { attempt: timeline, review: reviewTimeline } = session.closeTimeline
   const results = timeline.results()
   const { guard, failed } = closeStepGuard(storage, run.id, assignment.id, reviewTimeline)
   guard('record_origin_coverage', () =>

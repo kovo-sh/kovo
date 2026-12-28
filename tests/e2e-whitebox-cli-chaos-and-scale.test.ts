@@ -544,6 +544,14 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
       const clock = steppableWallClock(join(lab.dir, 'wall-clock'))
       // Once it has read the lead round the Root only waits: nothing but the deadline ends Phase 1.
       const turns = rootOf([LEAD_ROUND], bashReply('wait', 'sleep 0.2'))
+      // The review starts while the scan runs, and reads on until Phase 1 has unwound: only then does `review` answer.
+      let unwound = false
+      let readOn = 0
+      const heldReview: Brain = v => {
+        if (unwound) return review({ ...v, results: v.results.slice(readOn) })
+        readOn = v.results.length + 1
+        return bashReply(`read-on-${readOn}`, 'sleep 0.2')
+      }
       const leadRead = Promise.withResolvers<boolean>()
       t.after(() => leadRead.resolve(false))
       const root: Brain = v => {
@@ -556,9 +564,10 @@ describe('real `kovo scan` over a white-box app', { concurrency: 3 }, () => {
           if (!read) return
           await reachDeadline(t, out, clock)
           await delay(unwindMs)
+          unwound = true
         }),
       )
-      const s = await scan(t, { lab, out, root, review, nodeArgs: clock.nodeArgs })
+      const s = await scan(t, { lab, out, root, review: heldReview, nodeArgs: clock.nodeArgs })
 
       assert.equal(s.exitCode, 1, s.report)
       assert.equal(s.detailOf('v9.option7.completed')['stopReason'], 'deadline', s.report)

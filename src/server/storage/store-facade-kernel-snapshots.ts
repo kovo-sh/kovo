@@ -30,6 +30,38 @@ export interface KisExchangeReader {
   readonly dispose: () => void
 }
 
+/** Told of each persisted capsule of one run. The sealing transaction may still be open: read the store later. */
+export type KernelSnapshotListener = (row: Pick<KernelInputSnapshotRow, 'outcome' | 'opId'>) => void
+
+/** Who watches which run's capsules. A listener that throws is reported and never fails the proof that sealed one. */
+export class KernelSnapshotFeed {
+  private readonly listeners = new Map<string, Set<KernelSnapshotListener>>()
+
+  /** Returns the unsubscribe (idempotent). */
+  observe(runId: string, listener: KernelSnapshotListener): () => void {
+    const watching = this.listeners.get(runId) ?? new Set()
+    this.listeners.set(runId, watching.add(listener))
+    return () => {
+      watching.delete(listener)
+      if (watching.size === 0 && this.listeners.get(runId) === watching)
+        this.listeners.delete(runId)
+    }
+  }
+
+  published(row: KernelInputSnapshotRow): KernelInputSnapshotRow {
+    for (const listener of this.listeners.get(row.runId) ?? [])
+      try {
+        listener(row)
+      } catch (err) {
+        process.emitWarning(
+          `KIS observer failed (${err instanceof Error ? err.name : typeof err})`,
+          { code: 'KOVO_KIS_PERSIST' },
+        )
+      }
+    return row
+  }
+}
+
 /** The part of `Store` these statements run on: its flushing client and its transaction scope. */
 type KernelSnapshotHost = { readonly client: DatabaseSync } & Pick<DbSession, 'transaction'>
 

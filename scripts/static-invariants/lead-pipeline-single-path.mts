@@ -40,7 +40,11 @@ const READS: Readonly<Record<string, PinnedRead>> = {
   streamRunWireSummaries: inSrc(EVIDENCE),
   hydrateWireFact: inSrc(EVIDENCE, `${LEADS}/run-wire-rows.ts#priorRunGrantsOf`),
   authorityFlipReader: inSrc(EVIDENCE),
-  readRunEvidence: inSrc(`${ORCHESTRATION}/run-session-close.ts#closeRunSession`),
+  readRunEvidence: inSrc(
+    `${ORCHESTRATION}/run-session-close.ts#closeRunSession`,
+    // The evidence so far, while the scan runs: nothing read there is recorded, and the close reads its own.
+    `${ORCHESTRATION}/streaming-tier2-coordinator.ts#createStreamingTier2Coordinator`,
+  ),
   settleWitnessEffect: inSrc(
     `${REVIEW}/thin-wire-effect.ts#thinWireEffectOf`,
     `${REVIEW}/unified-intake.ts#chooseWitness`,
