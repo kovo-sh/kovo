@@ -547,6 +547,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
 
     const nowSec = Math.floor(Date.now() / 1000)
     let uiTokenHits = 0
+    const issuedTokens = new Set<string>()
 
     // Local IdP server on 127.0.0.1 (different port => cross-origin IdP!)
     const idpServer = createServer((req, res) => {
@@ -577,6 +578,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       if (reqUrl.pathname === '/token' && req.method === 'POST') {
         uiTokenHits += 1
         const jwt = makeFakeJwt({ sub: 'ui_user_a', iat: nowSec, exp: nowSec + 180 }, 'ui_jwt')
+        issuedTokens.add(jwt)
         res.writeHead(200, {
           'content-type': 'application/json',
           'access-control-allow-origin': reqOrigin,
@@ -626,7 +628,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       }
       if (reqUrl.pathname === '/dashboard') {
         const cookie = req.headers.cookie ?? ''
-        const authed = cookie.includes('academy_ui_sid=academy_ui_cookie_secret_98765') || Boolean(req.headers.authorization)
+        const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''
+        const authed = cookie.includes('academy_ui_sid=academy_ui_cookie_secret_98765') || issuedTokens.has(bearer)
         res.writeHead(authed ? 200 : 401, { 'content-type': 'text/html; charset=utf-8' })
         res.end(`<!doctype html><html><body style="font-family:system-ui;padding:32px;background:#f8fafc;color:#0f172a">
 <h1>Academy Dashboard</h1>
