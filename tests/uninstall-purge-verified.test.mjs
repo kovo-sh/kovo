@@ -484,6 +484,69 @@ test("another Kovo's server in this computer's Docker keeps its data", async t =
   assert.ok(engine.names('containers').includes('kovo-kovo-1'))
 })
 
+/** What a purge must leave exactly as it was, running state included. */
+const things = ({ state: { containers, volumes, networks, images } }) =>
+  structuredClone({ containers, volumes, networks, images })
+/** The calls that stop or remove something. */
+const destructive = engine =>
+  engine.state.calls.filter(args =>
+    args.some(arg => ['stop', 'down', 'rm', 'disconnect'].includes(arg)),
+  )
+
+test('a started Kovo leaves everything of another Kovo with the same names in that Docker alone', async t => {
+  // A container of the stack that does not say which folder it is from may be the other Kovo's too.
+  for (const [folder, named] of [
+    ['/src/kovo', '/src/kovo'],
+    [undefined, 'kovo-kovo-1'],
+  ]) {
+    const kovo = installed(t)
+    const engine = reusedDocker(folder)
+    const before = things(engine)
+    const answer = await kovo.kovo(engine)
+    assert.equal(answer.status, 'ok', JSON.stringify(answer))
+    assert.ok(
+      answer.data.message.includes(`Another Kovo, from ${named}, uses the Docker on this computer`),
+      answer.data.message,
+    )
+    assert.deepEqual(things(engine), before)
+    assert.deepEqual(destructive(engine), [])
+    assert.ok(!existsSync(kovo.home))
+  }
+})
+
+test('a started Kovo removes nothing while Docker cannot say whose the containers are', async t => {
+  const kovo = installed(t)
+  const engine = reusedDocker('/src/kovo')
+  const before = things(engine)
+  const unreadable = {
+    docker: args =>
+      args[0] === 'container' && args[1] === 'inspect'
+        ? { code: 1, stdout: '', stderr: 'Error response from daemon: permission denied' }
+        : engine.docker(args),
+  }
+  const answer = await kovo.kovo(unreadable)
+  assert.equal(answer.status, 'error', JSON.stringify(answer))
+  assert.match(answer.data.message, /could not describe its containers: .*permission denied/)
+  assert.deepEqual(things(engine), before)
+  assert.deepEqual(destructive(engine), [])
+  assert.ok(existsSync(kovo.cli), 'the retry needs the CLI')
+})
+
+test('the only Kovo in that Docker is fully removed, whether its stack files are there or not', async t => {
+  for (const stack of [true, false]) {
+    const kovo = installed(t, { stack })
+    const engine = reusedDocker(kovo.home)
+    const answer = await kovo.kovo(engine)
+    assert.equal(answer.status, 'ok', JSON.stringify(answer))
+    assertOnlyTheUsers(engine)
+    const downs = engine.state.calls.filter(args => args[0] === 'compose' && args.includes('down'))
+    assert.deepEqual(
+      downs.map(args => args.slice(-3)),
+      stack ? [['down', '--remove-orphans', '--volumes']] : [],
+    )
+  }
+})
+
 /** A purge of a Kovo with its own rootless engine; `own` answers for that engine and `system` for the user's Docker. */
 async function purgeOwnEngine(t, system) {
   const kovo = installed(t)
