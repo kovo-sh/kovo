@@ -25,7 +25,12 @@ import {
   SAFE_SERVICE_NAME,
 } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { bindFaultText, jitteredBackoffMs, loopbackBindFaultOf } from './loopback-bind-fault.ts'
+import {
+  bindFaultText,
+  jitteredBackoffMs,
+  loopbackBindFaultOf,
+  readHostTcpSocketStates,
+} from './loopback-bind-fault.ts'
 
 // ===========================================================================
 // Loopback -> proxy-container relay handshake (socket, target file, host forwarder)
@@ -212,8 +217,8 @@ interface BoundForwarder {
 
 /**
  * Bind one forwarder on a free port of `bind`. A bind refused as `EADDRINUSE` is tried again after a jittered backoff;
- * the last refusal rejects with its raw fields. `signal` ends the bind and its waits, never a forwarder already handed
- * over. Whatever rejects leaves no listener behind.
+ * the last refusal rejects with its raw fields and the host's TCP sockets by state. `signal` ends the bind and its
+ * waits, never a forwarder already handed over. Whatever rejects leaves no listener behind.
  */
 async function bindLoopbackForwarder(
   socketPath: string,
@@ -230,7 +235,7 @@ async function bindLoopbackForwarder(
       const held = forwarderCensus()
       const text =
         `lab loopback forwarder: bind ${binds} refused (${bindFaultText(fault)} ` +
-        `tracked_listeners=${held.listeners} tracked_sockets=${held.sockets})`
+        `tracked_listeners=${held.listeners} tracked_sockets=${held.sockets} ${readHostTcpSocketStates()})`
       const backoffMs = LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS[binds - 1]
       if (backoffMs === undefined) throw new Error(text, { cause: error })
       console.warn(`[lab] ${text}; binding again`)

@@ -5,12 +5,12 @@
  * listener holds. The real `exposeFork`, forwarder, fork lifetime and `checkoutFork` run; only the engine CLI is scripted.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, Server } from 'node:net'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it, type Mock, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { hostRuntimeOver, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { HostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -22,7 +22,11 @@ import { listenDisposableStream } from '../src/server/runtime/disposable-handles
 import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import { createForkLoopbackForwarder } from '../src/server/runtime/lab/lab-proxy-relay.ts'
-import { loopbackBindFaultOf } from '../src/server/runtime/lab/loopback-bind-fault.ts'
+import {
+  loopbackBindFaultOf,
+  parseProcNetTcpStates,
+  readHostTcpSocketStates,
+} from '../src/server/runtime/lab/loopback-bind-fault.ts'
 import { forwarderCensus } from '../src/server/runtime/sandbox/container-supervisor-forwarders.ts'
 import { checkoutFork } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
@@ -35,6 +39,11 @@ import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 const FORK = 'kovo_fork_a'
 const NONE = { listeners: 0, sockets: 0 }
 const RELAY_BINDS = LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS.length + 1
+/** The live reading: this process's own held listener is in it wherever `/proc/net/tcp` exists. */
+const TCP_STATES =
+  process.platform === 'linux'
+    ? /tcp_states=(?:\w+:\d+,)*LISTEN:[1-9]\d*[,)]/
+    : /tcp_states=unavailable\)/
 const CHECKOUTS = FORK_CHECKOUT_BIND_RETRY_BACKOFF_MS.length + 1
 
 async function until(what: string, done: () => boolean): Promise<void> {
@@ -163,10 +172,14 @@ describe('a port-0 bind refused as EADDRINUSE', () => {
       const { code, port, syscall } = loopbackBindFaultOf(error) ?? assert.fail('a bind fault')
       assert.deepEqual([code, port, syscall], ['EADDRINUSE', held, 'listen'])
       assert.match(error.message, /code=EADDRINUSE errno=-?\d+ syscall=listen address=127\.0\.0\.1/)
-      assert.match(error.message, /tracked_listeners=0 tracked_sockets=0/)
+      assert.match(error.message, /tracked_listeners=0 tracked_sockets=0 tcp_states=/)
+      assert.match(error.message, TCP_STATES)
       return true
     })
     assert.equal(servers.length, RELAY_BINDS)
+    const warned = (console.warn as unknown as Mock<typeof console.warn>).mock.calls
+    assert.equal(warned.length, RELAY_BINDS - 1)
+    for (const { arguments: words } of warned) assert.match(String(words[0]), TCP_STATES)
     assert.deepEqual(forwarderCensus(), NONE)
   })
 
@@ -187,6 +200,41 @@ describe('a port-0 bind refused as EADDRINUSE', () => {
     const cyclic = new Error('a')
     cyclic.cause = new Error('listen EADDRINUSE in text only', { cause: cyclic })
     assert.equal(loopbackBindFaultOf(cyclic), null)
+  })
+})
+
+const TCP_HEADER =
+  '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode'
+const tcpTable = (...codes: readonly string[]): string =>
+  [
+    TCP_HEADER,
+    ...codes.map(
+      (st, sl) =>
+        `${String(sl).padStart(4)}: 0100007F:0277 0100007F:A64F ${st} 00000000:00000000 00:00000000 00000000 0 0 1 1`,
+    ),
+    '',
+  ].join('\n')
+
+describe('the host TCP sockets by state', () => {
+  it('are counted from the kernel table, with states it has none of left out', () => {
+    const all = '01 02 03 04 05 06 07 08 09 0A 0B 0C'.split(' ')
+    assert.deepEqual(parseProcNetTcpStates(tcpTable(...all, '01', '0a', '0D')), {
+      ...{ ESTABLISHED: 2, SYN_SENT: 1, SYN_RECV: 1, FIN_WAIT1: 1, FIN_WAIT2: 1, TIME_WAIT: 1 },
+      ...{ CLOSE: 1, CLOSE_WAIT: 1, LAST_ACK: 1, LISTEN: 2, CLOSING: 1, NEW_SYN_RECV: 1 },
+      UNKNOWN_0D: 1,
+    })
+    for (const none of ['', TCP_HEADER, 'not a socket table', '   0: 0100007F:0277'])
+      assert.deepEqual(parseProcNetTcpStates(none), {})
+  })
+
+  it('add up IPv4 and IPv6, most first, and read unavailable without a table', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kfea-net-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    assert.equal(readHostTcpSocketStates(dir), 'tcp_states=unavailable')
+    writeFileSync(join(dir, 'tcp'), tcpTable('0A', '06', '06'))
+    assert.equal(readHostTcpSocketStates(dir), 'tcp_states=TIME_WAIT:2,LISTEN:1')
+    writeFileSync(join(dir, 'tcp6'), tcpTable('0A', '0A', '01'))
+    assert.equal(readHostTcpSocketStates(dir), 'tcp_states=LISTEN:3,TIME_WAIT:2,ESTABLISHED:1')
   })
 })
 
@@ -267,6 +315,7 @@ describe('a fork checkout that found no loopback port', () => {
     const out = await run.checkout
     assert.ok(out.kind === 'failed' && out.failure.kind === 'launch_failed', JSON.stringify(out))
     assert.match(out.failure.detail, /code=EADDRINUSE errno=-?\d+ syscall=listen/)
+    assert.match(out.failure.detail, TCP_STATES)
     assert.match(out.failure.detail, new RegExp(`checkout_attempts=${CHECKOUTS}\\)$`))
     assert.equal(servers.length, CHECKOUTS * RELAY_BINDS)
     assert.deepEqual([waits.length, run.count('checkout_retried')], [CHECKOUTS - 1, CHECKOUTS - 1])
