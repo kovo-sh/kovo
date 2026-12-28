@@ -21,7 +21,6 @@ import { redactText } from './fix-prompt.mjs'
 import {
   labAlias,
   LAB_BOOT_WAIT_MS,
-  LAB_UP_ARGS,
   labProjectName,
   readLabRecord,
   readyServices,
@@ -37,10 +36,11 @@ import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { readLabSignIn, signInReports } from './lab-idp.mjs'
+import { awaitLabelledOneShots, labelledOneShots, runsOneShots } from './lab-oneshot.mjs'
 import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
-import { diagnoseFailedUp, serviceStates } from './lab-up-failure.mjs'
+import { bringLabUp, diagnoseFailedUp, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 
@@ -188,11 +188,14 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   } catch (error) {
     return fail('validate', 'compose_file', [], `Kovo could not read the lab file ${spec.composeFile}: ${String(error)}. ${REBOOT}.`)
   }
-  const normalized = await lab(['config', '--format', 'json'])
+  const readModel = async (args, options) => {
+    const normalized = await lab([...args, 'config', '--format', 'json'], options)
+    if (normalized.code !== 0) throw new Error(lastLine(normalized))
+    return JSON.parse(normalized.stdout)
+  }
   let model
   try {
-    if (normalized.code !== 0) throw new Error(lastLine(normalized))
-    model = JSON.parse(normalized.stdout)
+    model = await readModel([])
   } catch (error) {
     return fail('validate', 'compose_file', [], `docker compose could not read the recorded lab: ${String(error)}. ${REBOOT}.`)
   }
@@ -203,10 +206,18 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (ext.kind === 'failed') return fail('start', 'kovo', [], ext.reason)
   const override = withCurrentExtImage(spec.override, ext.place.image)
   const stdin = { input: Buffer.from(override) }
+  // A restart around finished one-shots names every other service, so it needs the ones the override adds too.
+  let full = model
+  try {
+    if (runsOneShots(model, override)) full = await readModel(['-f', '-'], stdin)
+  } catch (error) {
+    return fail('validate', 'compose_file', [], `docker compose could not read how this lab was started: ${String(error)}. ${REBOOT}.`)
+  }
   const boot = { project, before: await containerStops(engine, project) }
-  // `LAB_UP_ARGS` carries `--no-build`: a `build:` service added since the boot fails here (reboot builds it in the gate).
-  const up = await lab(['-f', '-', ...LAB_UP_ARGS], stdin)
-  if (up.code !== 0) {
+  // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
+  const started = await bringLabUp(ctx, { attempt: 'restart', lab, override, deadline, model: full })
+  if (started.kind === 'failed') {
+    const { up } = started
     const why = await diagnoseFailedUp(engine, {
       attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, boot,
       secrets, signIn, supabase,
@@ -242,6 +253,12 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     })
     const logTail = boundedLogTail(output(logs))
     return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
+  }
+  // Nobody waits on a labelled seed: one the restart had to run again may still fail after the app answers.
+  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), labelledOneShots(model), deadline)
+  if (seeds.kind === 'failed') {
+    const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', seeds.service])
+    return fail('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: boundedLogTail(output(logs)) }], seeds.hint)
   }
   /** @type {import('./lab-emulate.mjs').CredentialCheck[]} */
   let credentialChecks = []
