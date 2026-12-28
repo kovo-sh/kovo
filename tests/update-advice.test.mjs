@@ -110,16 +110,20 @@ test('an install of one commit or one release has no update, on any system, and 
   )
 })
 
-test('the installer line uses the downloader this computer has', { skip: process.platform === 'win32' }, t => {
-  const bin = temp(t)
-  writeFileSync(join(bin, 'wget'), '')
-  chmodSync(join(bin, 'wget'), 0o755)
-  for (const source of [RELEASE, git('main')])
-    for (const platform of ['linux', 'darwin']) {
-      const { command } = updateCommand(install(source, platform, { env: { PATH: bin } }))
-      assert.match(command, /^wget -qO- https:/)
-    }
-})
+test(
+  'the installer line uses the downloader this computer has',
+  { skip: process.platform === 'win32' },
+  t => {
+    const bin = temp(t)
+    writeFileSync(join(bin, 'wget'), '')
+    chmodSync(join(bin, 'wget'), 0o755)
+    for (const source of [RELEASE, git('main')])
+      for (const platform of ['linux', 'darwin']) {
+        const { command } = updateCommand(install(source, platform, { env: { PATH: bin } }))
+        assert.match(command, /^wget -qO- https:/)
+      }
+  },
+)
 
 test('kovo upgrade of an install of one commit asks nobody, changes nothing and says how to move on', async t => {
   let stdout = ''
@@ -194,7 +198,9 @@ test('a broken helper says to boot again first, then gives the update command of
       for (const platform of SYSTEMS) {
         const ctx = install(git('main'), platform)
         const hint = await helperHint(t, ctx, attempt, broken)
-        const first = hint.indexOf('Run `kovo lab boot --json` again first. If it fails the same way')
+        const first = hint.indexOf(
+          'Run `kovo lab boot --json` again first. If it fails the same way',
+        )
         const update = hint.indexOf(`update Kovo with \`${updateCommand(ctx).command}\``)
         assert.ok(first > 0 && first < update, `${name}: ${hint}`)
         const pinned = await helperHint(t, install(git(COMMIT), platform), attempt, broken)
@@ -205,7 +211,12 @@ test('a broken helper says to boot again first, then gives the update command of
 test("a crashed Supabase service gives this install's update command, after another boot", async () => {
   const ctx = install(git('main'), 'win32')
   const db = { service: 'supabase-db', state: 'exited', health: '', exitCode: 1 }
-  const { hint } = await diagnoseSupabaseStart(ctx, [db], async () => ['FATAL: x'], () => [])
+  const { hint } = await diagnoseSupabaseStart(
+    ctx,
+    [db],
+    async () => ['FATAL: x'],
+    () => [],
+  )
   const first = hint.indexOf('Run `kovo lab boot --json`')
   assert.ok(first > 0 && first < hint.indexOf(updateCommand(ctx).command), hint)
 })
