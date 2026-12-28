@@ -9,9 +9,9 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
 import { createServer as createHttpServer } from 'node:http'
 import { createConnection, createServer as createNetServer } from 'node:net'
-import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
+import { probeKvm } from './linux-kvm.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
 
 /**
@@ -36,6 +36,7 @@ import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
  *   fs: VmFs,
  *   net: VmNet,
  *   homedir: string,
+ *   env: Record<string, string | undefined>,
  *   sleep(ms: number): Promise<void>,
  *   log(line: string): void,
  * }} VmCtx
@@ -60,7 +61,6 @@ export const RESUME_COMMAND = 'kovo setup --json'
 /** slirp's fixed host address as seen from inside the guest. */
 export const SLIRP_HOST_ADDR = '10.0.2.2'
 export const GUEST_NET_ID = 'net0'
-const KVM_DEVICE = '/dev/kvm'
 const SSH_HOST_ALIAS = 'kovo-vm'
 const GUEST_DOCKER_SOCKET = '/var/run/docker.sock'
 /** Guest login: the guest is Kovo's own single-purpose VM, and Docker access is root-equivalent anyway. */
@@ -118,67 +118,6 @@ export function vmPaths(home) {
 /** Run-directory files a booted VM creates; `stopVm` / `removeVm` delete exactly these. */
 function runFiles(p) {
   return [p.qmpSocket, p.pidfile, p.runState, p.sshControl, p.dockerSocket]
-}
-
-/**
- * Can this user open /dev/kvm read-write, exactly what QEMU will do?
- * @param {{ open(path: string, flags: string): Promise<{ close(): Promise<void> }> }} fs
- * @returns {Promise<{ kind: 'usable' } | { kind: 'absent' } | { kind: 'denied' } | { kind: 'error', detail: string }>}
- */
-export async function kvmAccess(fs) {
-  try {
-    const handle = await fs.open(KVM_DEVICE, 'r+')
-    await handle.close()
-    return { kind: 'usable' }
-  } catch (error) {
-    const code = /** @type {any} */ (error)?.code
-    if (code === 'ENOENT') return { kind: 'absent' }
-    if (code === 'EACCES' || code === 'EPERM') return { kind: 'denied' }
-    return { kind: 'error', detail: String(code ?? /** @type {any} */ (error)?.message ?? error) }
-  }
-}
-
-/**
- * The admin step that lets `user` use the Kovo VM: the kvm group, then a NEW login shell (group membership is read at
- * login). Literal user name: in an admin's root shell (`su`), `$USER` is root.
- * @param {string} user
- */
-export function kvmGroupSteps(user) {
-  const name = /^[\w.-]+$/.test(user) ? user : `'${user.replaceAll("'", `'"'"'`)}'`
-  return `have an admin run \`sudo usermod -aG kvm ${name}\` once, then start a new login shell (\`su - ${name}\`)`
-}
-
-/**
- * Can this user run hardware-accelerated VMs? Opens /dev/kvm read-write, exactly what QEMU will do.
- * @param {VmCtx} ctx
- * @returns {Promise<{ kind: 'kvm' } | { kind: 'no_kvm', reason: string }>}
- */
-export async function probeKvm(ctx) {
-  const access = await kvmAccess(ctx.fs)
-  switch (access.kind) {
-    case 'usable':
-      return { kind: 'kvm' }
-    case 'absent':
-      return {
-        kind: 'no_kvm',
-        reason:
-          'This machine has no /dev/kvm: hardware virtualization is off in the firmware (BIOS/UEFI) settings or ' +
-          'not offered to this machine.',
-      }
-    case 'denied': {
-      const user = userInfo().username
-      return {
-        kind: 'no_kvm',
-        reason:
-          `Your user (${user}) cannot open /dev/kvm. To use the Kovo VM, ${kvmGroupSteps(user)}; ` +
-          `logging into this machine's desktop session as ${user} also grants access.`,
-      }
-    }
-    case 'error':
-      return { kind: 'no_kvm', reason: `Kovo could not open /dev/kvm: ${access.detail}` }
-    default:
-      throw new Error(`unhandled /dev/kvm access: ${JSON.stringify(/** @type {never} */ (access))}`)
-  }
 }
 
 /**

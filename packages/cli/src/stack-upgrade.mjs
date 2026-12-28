@@ -154,7 +154,7 @@ async function upgradeStack(ctx, flags) {
 
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
-  if (up.code !== 0) throw await composeUpFailure(up)
+  if (up.code !== 0) throw await composeUpFailure(ctx, up)
   const server = await recordServerPin(ctx, config, flags)
 
   let healthy = null

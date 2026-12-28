@@ -120,6 +120,7 @@ test('startVm launches QEMU with the machine and firmware of the artifacts it wa
     const launches: string[][] = []
     const ctx = {
       homedir,
+      env: {},
       exec: (cmd: string, args: string[]) => {
         if (cmd !== qemu) return Promise.resolve({ code: 0, stdout: '', stderr: '' })
         launches.push(args)

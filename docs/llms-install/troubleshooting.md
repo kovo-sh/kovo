@@ -197,3 +197,7 @@ repo.
 `kovo uninstall --purge --json` also removes Kovo data and its managed sandbox (on Linux, the Kovo VM and its disk; on
 macOS, the `kovo` Colima VM and its data disk in `~/.colima`). An existing Docker installation is kept. Without
 `--purge`, the next install reuses the old sandbox and its data.
+
+If the one-time sandbox script installed system packages, `--purge` keeps them and `message` names the command that
+removes each one. That is optional and not a leftover problem: relay it, and never run it yourself. `needs_human` comes
+back only when the script also changed system settings; relay its command.

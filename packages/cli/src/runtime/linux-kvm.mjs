@@ -1,0 +1,128 @@
+// Can this Linux user run Kovo's hardware-accelerated VM, and if not, why and what an admin can do about it. Kovo works on
+// Docker without it, so every step named here is optional. Effects go through the injected `ctx`.
+import { userInfo } from 'node:os'
+import { distroIds, readOrNull, rootRunner, run, shQuote } from './linux-host.mjs'
+
+/**
+ * @typedef {Pick<import('./linux.mjs').RuntimeCtx, 'exec' | 'env'> & { fs: {
+ *   readFile(path: string, enc: 'utf8'): Promise<string>,
+ *   open(path: string, flags: string): Promise<{ close(): Promise<void> }>,
+ * } }} KvmCtx
+ * @typedef {{ kind: 'in_kernel' } | { kind: 'not_loaded' } | { kind: 'not_installed' } | { kind: 'files_gone' }} KvmModule
+ *   `in_kernel`: loaded or built in; `files_gone`: the running kernel has no module list on disk (a system update can
+ *   remove it), so nothing can be loaded or told about its package
+ */
+
+const KVM_DEVICE = '/dev/kvm'
+/** The KVM module behind each processor flag of /proc/cpuinfo (Intel, AMD). */
+const KVM_MODULES = Object.freeze({ vmx: 'kvm_intel', svm: 'kvm_amd' })
+/** SUSE's docs: minimal images ship `kernel-default-base`, and `kernel-default` has the full set of modules. */
+const SUSE_IDS = Object.freeze(['opensuse', 'suse', 'sles'])
+const SUSE_FULL_KERNEL = 'kernel-default'
+const USE_VM = 'then run `kovo setup --runtime vm --json`'
+
+/**
+ * Can this user open /dev/kvm read-write, exactly what QEMU will do?
+ * @param {{ open(path: string, flags: string): Promise<{ close(): Promise<void> }> }} fs
+ * @returns {Promise<{ kind: 'usable' } | { kind: 'absent' } | { kind: 'denied' } | { kind: 'error', detail: string }>}
+ */
+export async function kvmAccess(fs) {
+  try {
+    const handle = await fs.open(KVM_DEVICE, 'r+')
+    await handle.close()
+    return { kind: 'usable' }
+  } catch (error) {
+    const code = /** @type {any} */ (error)?.code
+    if (code === 'ENOENT') return { kind: 'absent' }
+    if (code === 'EACCES' || code === 'EPERM') return { kind: 'denied' }
+    return { kind: 'error', detail: String(code ?? /** @type {any} */ (error)?.message ?? error) }
+  }
+}
+
+/**
+ * The admin step that lets `user` use the Kovo VM: the kvm group, then a NEW login shell (group membership is read at
+ * login). Literal user name: in an admin's root shell (`su`), `$USER` is root.
+ * @param {KvmCtx} ctx @param {string} user
+ */
+export async function kvmGroupSteps(ctx, user) {
+  const name = shQuote(user)
+  const root = await rootRunner(ctx)
+  return `have an admin run \`${root.command(`usermod -aG kvm ${name}`)}\` once, then start a new login shell (\`su - ${name}\`)`
+}
+
+/**
+ * Can this user run hardware-accelerated VMs? Opens /dev/kvm read-write, exactly what QEMU will do.
+ * @param {KvmCtx} ctx
+ * @returns {Promise<{ kind: 'kvm' } | { kind: 'no_kvm', reason: string }>}
+ */
+export async function probeKvm(ctx) {
+  const access = await kvmAccess(ctx.fs)
+  switch (access.kind) {
+    case 'usable':
+      return { kind: 'kvm' }
+    case 'absent':
+      return { kind: 'no_kvm', reason: await absentReason(ctx) }
+    case 'denied': {
+      const user = userInfo().username
+      return {
+        kind: 'no_kvm',
+        reason:
+          `Your user (${user}) cannot open /dev/kvm. To use the Kovo VM, ${await kvmGroupSteps(ctx, user)}; ` +
+          `logging into this machine's desktop session as ${user} also grants access.`,
+      }
+    }
+    case 'error':
+      return { kind: 'no_kvm', reason: `Kovo could not open /dev/kvm: ${access.detail}` }
+    default:
+      throw new Error(`unhandled /dev/kvm access: ${JSON.stringify(/** @type {never} */ (access))}`)
+  }
+}
+
+/** Why there is no /dev/kvm: the firmware only when the processor does not offer virtualization. @param {KvmCtx} ctx */
+async function absentReason(ctx) {
+  const flag = /^flags\s*:.*\b(vmx|svm)\b/m.exec((await readOrNull(ctx, '/proc/cpuinfo')) ?? '')?.[1]
+  if (flag === undefined) {
+    return 'This machine has no /dev/kvm: hardware virtualization is off in the firmware (BIOS/UEFI) settings or ' +
+      'not offered to this machine.'
+  }
+  const name = KVM_MODULES[/** @type {'vmx' | 'svm'} */ (flag)]
+  const release = (await run(ctx, 'uname', ['-r'])).stdout.trim()
+  const module = await kvmModule(ctx, name, release)
+  const lead = 'This machine has no /dev/kvm. Its processor supports virtualization, but'
+  switch (module.kind) {
+    case 'in_kernel':
+      return `${lead} the device is missing although the running kernel has KVM: this system hides it (containers do), or ` +
+        'hardware virtualization is off in the firmware (BIOS/UEFI) settings.'
+    case 'not_loaded': {
+      const command = (await rootRunner(ctx)).command(`modprobe ${name}`)
+      return `${lead} the running kernel's KVM module (${name}) is not loaded. Optional, to use the Kovo VM: have an admin run ` +
+        `\`${command}\`, ${USE_VM}. If the module refuses to load, hardware virtualization is off in the firmware ` +
+        '(BIOS/UEFI) settings.'
+    }
+    case 'not_installed': {
+      const suse = (await distroIds(ctx)).some(id => SUSE_IDS.includes(id))
+      const full = suse ? `the full kernel package (${SUSE_FULL_KERNEL})` : "the distro's full kernel package"
+      return `${lead} the running kernel has no KVM module loaded, and the installed kernel package (${release}) does not ` +
+        `include one. Optional, to use the Kovo VM: have an admin install ${full}, restart the computer, ${USE_VM}.`
+    }
+    case 'files_gone':
+      return `${lead} the running kernel has no KVM module loaded, and its module files are not on this computer (a system ` +
+        `update can remove them). Optional, to use the Kovo VM: restart the computer, ${USE_VM}.`
+    default:
+      throw new Error(`unhandled KVM module state: ${JSON.stringify(/** @type {never} */ (module))}`)
+  }
+}
+
+/** @param {KvmCtx} ctx @param {string} name @param {string} release @returns {Promise<KvmModule>} */
+async function kvmModule(ctx, name, release) {
+  const loaded = (await readOrNull(ctx, '/proc/modules')) ?? ''
+  if (loaded.split('\n').some(line => line.split(' ')[0] === name)) return { kind: 'in_kernel' }
+  // depmod's lists name the files: `kernel/arch/x86/kvm/kvm-intel.ko.zst: <dependencies>`.
+  const file = `/${name.replace('_', '-')}.ko`
+  const listed = async list => (await readOrNull(ctx, `/lib/modules/${release}/${list}`))?.split('\n')
+    .some(line => line.split(':')[0].includes(file))
+  if (await listed('modules.builtin')) return { kind: 'in_kernel' }
+  const installed = await listed('modules.dep')
+  if (installed === undefined) return { kind: 'files_gone' }
+  return { kind: installed ? 'not_loaded' : 'not_installed' }
+}
