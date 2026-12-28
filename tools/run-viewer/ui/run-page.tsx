@@ -14,6 +14,7 @@ import {
   parseOpen,
   serializeOpen,
 } from './run-timeline/model.ts'
+import { MissingRecords } from './run-timeline/missing-records.tsx'
 import {
   LiveContent,
   Notice,
@@ -23,7 +24,6 @@ import { isKeyboardInTable, SidePanel } from './run-timeline/side-panel.tsx'
 import { StepDetailView } from './run-timeline/step-detail.tsx'
 import { TimelineTable } from './run-timeline/timeline-table.tsx'
 import { useLiveJson, useTicker } from './run-timeline/use-live-json.ts'
-import { plural } from '../../../src/components/run/format.ts'
 import { Icon } from '../../../src/components/run/icons.tsx'
 import { runBtn, runIconBtn } from '../../../src/components/run/tw.ts'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
@@ -161,28 +161,6 @@ function TimelineView(props: RunPageProps) {
       <LiveContent state={state} missing="Timeline not found">
         {timeline => <LoadedTimeline {...props} timeline={timeline} />}
       </LiveContent>
-    </>
-  )
-}
-
-/** Why rows may be missing: records Kovo could not save, and records this viewer cannot read. */
-export function MissingRecords({
-  lostWrites,
-  unreadableRecords,
-}: Pick<RunTimeline, 'lostWrites' | 'unreadableRecords'>) {
-  return (
-    <>
-      {lostWrites > 0 && (
-        <Notice>
-          {plural(lostWrites, 'timeline record')} could not be saved, so rows may be missing.
-        </Notice>
-      )}
-      {unreadableRecords > 0 && (
-        <Notice>
-          {plural(unreadableRecords, 'timeline record')} could not be read, so rows may be missing.
-          This viewer may be older than the run.
-        </Notice>
-      )}
     </>
   )
 }

@@ -180,11 +180,9 @@ export function buildReviewPage(
         file === undefined || system === undefined
           ? NOT_RECORDED
           : { system, caseFile: file.caseFile },
-      turns: turns.map(
-        ({ startedAt, durationMs, transcript, hostMessages, outcome }) => ({
-          ...{ startedAt, durationMs, transcript, hostMessages, outcome },
-        }),
-      ),
+      turns: turns.map(({ startedAt, durationMs, transcript, hostMessages, outcome }) => ({
+        ...{ startedAt, durationMs, transcript, hostMessages, outcome },
+      })),
       second: reopened
         ? {
             ...{ startedAt: reopened.at, caseFile: reopened.caseFile, decidedBy },

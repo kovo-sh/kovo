@@ -62,7 +62,7 @@ registerHooks({
 const { StepDetailView } = await import('../tools/run-viewer/ui/run-timeline/step-detail.tsx')
 const { ReviewClosing, SecondReviewOpening } =
   await import('../tools/run-viewer/ui/run-timeline/review-chat.tsx')
-const { MissingRecords } = await import('../tools/run-viewer/ui/run-page.tsx')
+const { MissingRecords } = await import('../tools/run-viewer/ui/run-timeline/missing-records.tsx')
 const { ViewerCommit } = await import('../tools/run-viewer/ui/runs-page.tsx')
 
 const textOf = (html: string): string => html.replace(/<[^>]*>/g, '').replaceAll('&#x27;', "'")
@@ -336,7 +336,13 @@ test('a goal that names the permission level is titled by its app and target', (
   const goal = 'Tier 3 defensive security assessment'
   const url = 'https://app-a.example.test'
   const expected = { title: `app-a · ${url}`, permissionLevel: 3 }
-  for (const rest of ['', ' .', '.', ' with mounted repos: app-a.', ' . PR-diff mode (main...HEAD)'])
+  for (const rest of [
+    '',
+    ' .',
+    '.',
+    ' with mounted repos: app-a.',
+    ' . PR-diff mode (main...HEAD)',
+  ])
     assert.deepEqual(titleOf(`Perform a ${goal} of ${url}${rest}`), expected, rest)
   assert.deepEqual(titleOf(`${goal} of ${url}`), expected)
   assert.deepEqual(titleOf(`Perform a ${goal} of ${url}, https://b.example.test .`), {
@@ -345,9 +351,12 @@ test('a goal that names the permission level is titled by its app and target', (
   assert.deepEqual(titleOf(`Perform a Tier 1 defensive security assessment of ${url} .`, null), {
     ...{ title: url, permissionLevel: 1 },
   })
-  assert.deepEqual(titleOf(`Perform a ${goal} over mounted source repositories with mounted repos: x.`), {
-    ...{ title: 'app-a · mounted source repositories', permissionLevel: 3 },
-  })
+  assert.deepEqual(
+    titleOf(`Perform a ${goal} over mounted source repositories with mounted repos: x.`),
+    {
+      ...{ title: 'app-a · mounted source repositories', permissionLevel: 3 },
+    },
+  )
   assert.deepEqual(titleOf('Check the Tier 3 plan of app-a'), {
     ...{ title: 'Check the Tier 3 plan of app-a', permissionLevel: null },
   })
