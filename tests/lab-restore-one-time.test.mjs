@@ -30,7 +30,12 @@ const WAITED_ON = {
 /** Nobody waits for the seed: it carries Kovo's label. */
 const LABELLED = {
   db: DB,
-  seed: { image: 'app-a', ...NET, ...needs('web', 'service_started'), labels: { [ONE_SHOT_LABEL]: 'true' } },
+  seed: {
+    image: 'app-a',
+    ...NET,
+    ...needs('web', 'service_started'),
+    labels: { [ONE_SHOT_LABEL]: 'true' },
+  },
   web: { ...WEB, ...needs('db', 'service_healthy') },
 }
 
@@ -43,7 +48,15 @@ async function bootedLab(t, services) {
   writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services:\n  web:\n    image: app-a\n')
   const project = labProjectName(repo)
   const model = { name: project, services, networks: { default: { name: `${project}_default` } } }
-  const state = { rows: new Map(), runs: [], ups: [], seedExits: 0, slowSeed: false, psFails: false, refuses: null }
+  const state = {
+    rows: new Map(),
+    runs: [],
+    ups: [],
+    seedExits: 0,
+    slowSeed: false,
+    psFails: false,
+    refuses: null,
+  }
   const seedEnds = () => state.rows.set('seed', { State: 'exited', ExitCode: state.seedExits })
 
   const up = args => {
@@ -71,7 +84,9 @@ async function bootedLab(t, services) {
       if (args.includes('logs')) return ok(`${args.at(-1)}: its own log\n`)
       if (!args.includes('ps')) return ok()
       if (state.psFails) return fail('ps broke')
-      const rows = [...state.rows].map(([Service, row]) => JSON.stringify({ Service, Health: '', ...row }))
+      const rows = [...state.rows].map(([Service, row]) =>
+        JSON.stringify({ Service, Health: '', ...row }),
+      )
       // A slow seed ends after somebody looked at it once.
       if (state.slowSeed && state.rows.get('seed')?.State === 'running') seedEnds()
       return ok(rows.join('\n'))
@@ -88,7 +103,13 @@ async function bootedLab(t, services) {
   })
   const clock = { now: () => 0, sleep: async () => {} }
   const home = join(root, 'home')
-  const shared = { repo, labSource: async () => ({ kind: 'host', path: repo }), engine, home, onProgress: () => {} }
+  const shared = {
+    repo,
+    labSource: async () => ({ kind: 'host', path: repo }),
+    engine,
+    home,
+    onProgress: () => {},
+  }
   const ready = await labBoot(
     { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
     {
@@ -111,7 +132,8 @@ async function bootedLab(t, services) {
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
   /** The computer restarts: what still ran was killed. */
   const reboot = () => {
-    for (const [name, row] of state.rows) if (row.State === 'running') state.rows.set(name, { State: 'exited', ExitCode: 137 })
+    for (const [name, row] of state.rows)
+      if (row.State === 'running') state.rows.set(name, { State: 'exited', ExitCode: 137 })
     Object.assign(state, { runs: [], ups: [] })
   }
   return { state, model, reboot, restore: () => labRestore(clock, shared) }
@@ -167,11 +189,16 @@ test('a labelled seed that fails only after the app answers still fails the rest
   const result = await restore()
   assert.equal(result.kind, 'failed', JSON.stringify(result))
   assert.match(result.hint, /^seed exited \(4\)/)
-  assert.deepEqual(result.services, [{ name: 'seed', healthy: false, logTail: ['seed: its own log'] }])
+  assert.deepEqual(result.services, [
+    { name: 'seed', healthy: false, logTail: ['seed: its own log'] },
+  ])
 })
 
 test('a lab without one-time containers restarts with the same single `compose up` as before', async t => {
-  const { state, reboot, restore } = await bootedLab(t, { db: DB, web: { ...WEB, ...needs('db', 'service_healthy') } })
+  const { state, reboot, restore } = await bootedLab(t, {
+    db: DB,
+    web: { ...WEB, ...needs('db', 'service_healthy') },
+  })
   reboot()
   assert.equal((await restore()).kind, 'ready')
   assert.deepEqual(state.ups, [[...LAB_UP_ARGS]])
