@@ -223,7 +223,10 @@ test('a lab.json Kovo can no longer change at the write is left as it is, no key
     ]) {
       const { chosen, text, env } = await chooseTest(t, name, typed, edit => edit(left))
       assert.equal(chosen.kind, 'refused', left)
-      assert.match(chosen.reason, /^Kovo did not record "test" for .*the key you typed was not saved/)
+      assert.match(
+        chosen.reason,
+        /^Kovo did not record "test" for .*the key you typed was not saved/,
+      )
       assert.match(chosen.reason, why)
       assert.equal(text, left)
       assert.equal(env, '')
