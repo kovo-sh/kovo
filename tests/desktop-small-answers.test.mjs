@@ -83,8 +83,7 @@ function runBusy(t, script, busy) {
 
 const APT_INSTALL = 'apt-get install -y -o DPkg::Lock::Timeout=-1 uidmap'
 const PACMAN_INSTALL = 'pacman -S --noconfirm shadow'
-const OSTREE_INSTALL =
-  'rpm-ostree install --idempotent --allow-inactive --apply-live shadow-utils'
+const OSTREE_INSTALL = 'rpm-ostree install --idempotent --allow-inactive --apply-live shadow-utils'
 const OSTREE = { '/proc/self/mountinfo': READ_ONLY_USR, '/run/ostree-booted': '' }
 
 describe('the root script while this computer installs its own updates', () => {

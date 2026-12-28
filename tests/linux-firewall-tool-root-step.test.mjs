@@ -94,7 +94,10 @@ const ident = { user: 'ana', uid: '1000' }
 
 for (const [manager, install] of [
   ['dnf', ['dnf install -y nftables']],
-  ['apt-get', ['apt-get update', 'apt-get install -y -o DPkg::Lock::Timeout=-1 nftables', 'trap - EXIT']],
+  [
+    'apt-get',
+    ['apt-get update', 'apt-get install -y -o DPkg::Lock::Timeout=-1 nftables', 'trap - EXIT'],
+  ],
 ]) {
   test(`no iptables and no nft on a ${manager} host: the root script installs nftables and uninstall names it`, async t => {
     const { ctx, p, contents } = fakeHost(t, { bin: [...UIDMAP, manager] })

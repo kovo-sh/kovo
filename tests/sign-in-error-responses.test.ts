@@ -94,7 +94,10 @@ test('OAuth, nested error object and flat envelopes each yield the code and mess
     exchange(`${APP}/api/other`, 500, typed, '<html>oops</html>'),
   ])
   assert.deepEqual(
-    answers.map(a => [a.status, a.codes, a.message]),
+    answers.map(a => {
+      assert.ok(a.responder !== 'kovo_proxy')
+      return [a.status, a.codes, a.message]
+    }),
     [
       [400, ['invalid_grant'], 'Bad credentials'],
       [429, ['rate_limited'], 'Slow down'],
@@ -123,6 +126,7 @@ test("a vault secret echoed in the provider's words is redacted", () => {
       message: `Password ${PASSWORD} is wrong`,
     }),
   ])
-  assert.deepEqual(answer?.codes, ['bad_[redacted]'])
-  assert.equal(answer?.message, 'Password [redacted] is wrong')
+  assert.ok(answer && answer.responder !== 'kovo_proxy')
+  assert.deepEqual(answer.codes, ['bad_[redacted]'])
+  assert.equal(answer.message, 'Password [redacted] is wrong')
 })
