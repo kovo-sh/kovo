@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
-import { runtimeFor, systemDocker } from './runtime/index.mjs'
+import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { setupStatePath } from './setup-state.mjs'
@@ -402,7 +402,7 @@ export function dockerFailure(what, res) {
 }
 
 /** `compose up` failures; a missing user session ({@link noUserSessionError}) or user bus gets a plain message. */
-export async function composeUpFailure(res) {
+export async function composeUpFailure(ctx, res) {
   const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
   if (isUserBusFailure(text)) {
     const remediation = [{ code: 'no_user_bus', message: USER_BUS_HINT, command: 'kovo setup --json' }]
@@ -410,7 +410,7 @@ export async function composeUpFailure(res) {
   }
   if (!/\/sys\/fs\/cgroup\/user\.slice\/user-\d+\.slice/.test(text)) return dockerFailure('`docker compose up -d`', res)
   const user = userInfo().username
-  return noUserSessionError(user, await kvmGroupRoute({ fs: fsp }, user))
+  return noUserSessionError(user, await kvmGroupRoute({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp }, user))
 }
 
 /**
@@ -588,7 +588,7 @@ export async function startStack(ctx, flags) {
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
-  if (up.code !== 0) throw await composeUpFailure(up)
+  if (up.code !== 0) throw await composeUpFailure(ctx, up)
   const server = await recordServerPin(ctx, config, flags)
   const warning = nearestImageWarning(config.pin)
   if (warning) log(`[kovo] ${warning}`)

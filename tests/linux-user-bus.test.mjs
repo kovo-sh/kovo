@@ -223,24 +223,29 @@ test('an engine an older Kovo left running without the bus is repaired, unless i
 })
 
 test('the cgroup error of a container start names the cause and the fix, not a bare retry', async () => {
-  const error = await composeUpFailure({ code: 1, stdout: '', stderr: CGROUP_ERROR })
+  const error = await composeUpFailure({}, { code: 1, stdout: '', stderr: CGROUP_ERROR })
   assert.match(error.message, /cannot start any container.*memory and CPU.*D-Bus session bus/)
   assert.doesNotMatch(error.message, /docker-0123abcd/)
   assert.match(error.hint, /administrator.*dbus-user-session/)
   assert.equal(error.remediation[0].message, error.hint)
-  const other = await composeUpFailure({
-    code: 1,
-    stdout: '',
-    stderr: 'unable to start unit "docker-1.scope": No space left',
-  })
+  const other = await composeUpFailure(
+    {},
+    {
+      code: 1,
+      stdout: '',
+      stderr: 'unable to start unit "docker-1.scope": No space left',
+    },
+  )
   assert.match(other.message, /No space left/)
 })
 
 /** Enable, undo and uninstall texts of a host with these commands. */
 async function rootTexts(options) {
-  const { ctx } = fakeHost(options)
+  const { ctx, files } = fakeHost(options)
   const fixes = await hostFixes(ctx, IDENT)
   const asked = await needsHuman(ctx, fixes.reasons, fixes.steps)
+  // Packages alone need no uninstall script; a system setting does.
+  files.set('/etc/sysctl.d/99-kovo-user-max_user_namespaces.conf', '')
   const { rootFollowUp } = await linux.cleanup(ctx, { purge: true })
   return {
     action: asked.action,

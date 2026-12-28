@@ -110,7 +110,10 @@ for (const [manager, install] of [
 
     assert.deepEqual(JSON.parse(contents.get(p.rootLedger)), { packages: [`${manager}:nftables`] })
     const undo = await rootFixes.writeRootUninstall(ctx)
-    assert.match(undo.leftovers.join('\n'), /package nftables/)
+    assert.deepEqual(
+      undo.packages.map(({ name }) => name),
+      ['nftables'],
+    )
   })
 }
 

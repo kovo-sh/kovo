@@ -109,8 +109,18 @@ for (const { manager, osRelease, uidmap, install, remove, hint } of MANAGERS) {
       assert.equal(failed.status, 127, failed.stderr)
       if (hint !== null) assert.match(failed.stderr, hint)
 
+      const offer = {
+        name: pkg,
+        remove: `run \`sudo ${remove(pkg)}\` if nothing else needs it`,
+      }
+      assert.deepEqual(await writeRootUninstall(ctx), { kind: 'none', packages: [offer] })
+      assert.ok(!files.has(p.uninstallRootScript), 'packages alone need no script')
+
+      // Next to real work the script names the package too, commented out.
+      files.set('/etc/modules-load.d/kovo-nf_tables.conf', '')
       const undo = await writeRootUninstall(ctx)
-      assert.match(undo.leftovers.join('\n'), new RegExp(`package ${pkg} `))
+      assert.equal(undo.kind, 'needs_root')
+      assert.deepEqual(undo.packages, [offer])
       assert.ok(files.get(p.uninstallRootScript).includes(`\n# ${remove(pkg)}  # uncomment`))
     })
   }

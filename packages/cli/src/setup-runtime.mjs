@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { sessionPath } from './rpc.mjs'
 import { linuxPaths, SERVICE_NAME } from './runtime/linux.mjs'
-import { probeKvm } from './runtime/linux-vm.mjs'
+import { probeKvm } from './runtime/linux-kvm.mjs'
 import { linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
 import { stepJobStatus } from './setup-jobs.mjs'
 import { isPassed, linuxEngine, saveSetupState, selectedLinuxEngine, selectRuntime } from './setup-state.mjs'
@@ -22,7 +22,7 @@ import { CliError } from './util.mjs'
 
 /** Production ports (`setup-deps.mjs` spreads them into its deps; tests override them). @type {RuntimeChoiceDeps} */
 export const runtimeChoiceDeps = {
-  probeKvm: () => probeKvm(/** @type {any} */ ({ fs: fsp })),
+  probeKvm: ctx => probeKvm(/** @type {any} */ ({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp })),
   stopSandbox,
   vmState: async (ctx, home) =>
     ctx.platform === 'linux' && selectedLinuxEngine(home) === 'vm' ? (await linuxVmStatus(ctx)).kind : null,

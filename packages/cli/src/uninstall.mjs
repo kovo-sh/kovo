@@ -303,7 +303,10 @@ export function purgeTarget(target, userHome, platform) {
   return { kind: 'dedicated', real: real.path }
 }
 
-/** Wire the uninstaller to the selected local runtime and stack lifecycle. */
+/**
+ * Wire the uninstaller to the selected local runtime and stack lifecycle. `keptPackages`: system packages Kovo's root
+ * script installed on Linux, which the user may remove.
+ */
 export async function uninstallLocal(ctx, home, purge) {
   if (purge) {
     const target = purgeTarget(home, ctx.homedir, ctx.platform)
@@ -316,6 +319,8 @@ export async function uninstallLocal(ctx, home, purge) {
   const config = resolveStackConfig(ctx, home)
   const runtimeDir = join(ctx.homedir, '.kovo', 'runtime')
   const preserveRuntime = !purge && hasOwnedRuntime(ctx)
+  /** @type {import('./runtime/linux.mjs').KeptPackage[]} */
+  let keptPackages = []
   const result = await uninstall(
     {
       kovoHome: home,
@@ -381,6 +386,7 @@ export async function uninstallLocal(ctx, home, purge) {
             const result = await runtimeFor(ctx, false).cleanup({ purge })
             if (result.kind === 'blocked') return { kind: 'failed', detail: redactText(result.reason) }
             const detail = result.removed.join(', ') || 'No Kovo runtime files to remove.'
+            if ('rootFollowUp' in result) keptPackages = result.rootFollowUp.packages
             if ('rootFollowUp' in result && result.rootFollowUp.kind === 'needs_root') {
               const { leftovers, command, how } = result.rootFollowUp
               return {
@@ -399,5 +405,5 @@ export async function uninstallLocal(ctx, home, purge) {
     },
     { purge },
   )
-  return { result, preserveRuntime }
+  return { result, preserveRuntime, keptPackages }
 }

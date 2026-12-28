@@ -5,7 +5,7 @@
 // the bus's user units in a package of its own, `dbus-user-session`. Effects go through the injected `ctx`.
 import { join } from 'node:path'
 import { exists, run } from './linux-host.mjs'
-import { kvmAccess, kvmGroupSteps } from './linux-vm.mjs'
+import { kvmAccess, kvmGroupSteps } from './linux-kvm.mjs'
 
 /** The user manager appears within seconds of `loginctl enable-linger`. */
 const USER_MANAGER_POLLS = 10
@@ -134,15 +134,14 @@ export async function stopDockerd(ctx, pid, alive) {
 /**
  * The kvm-group route to the Kovo VM, when /dev/kvm exists but this user cannot open it. It needs no linger, no
  * packages and no AppArmor profiles, so callers offer it first.
- * @param {{ fs: { open(path: string, flags: string): Promise<{ close(): Promise<void> }> } }} ctx
- * @param {string} user
+ * @param {import('./linux-kvm.mjs').KvmCtx} ctx @param {string} user
  * @returns {Promise<{ kind: 'kvm_group', title: string, command: string } | { kind: 'none' }>}
  */
 export async function kvmGroupRoute(ctx, user) {
   if ((await kvmAccess(ctx.fs)).kind !== 'denied') return { kind: 'none' }
   return {
     kind: 'kvm_group',
-    title: `Use the Kovo VM instead (no other system change): ${kvmGroupSteps(user)}, then run this there`,
+    title: `Use the Kovo VM instead (no other system change): ${await kvmGroupSteps(ctx, user)}, then run this there`,
     command: 'kovo setup --runtime vm --json',
   }
 }

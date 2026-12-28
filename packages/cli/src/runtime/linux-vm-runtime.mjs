@@ -60,6 +60,7 @@ export function createVmRuntime(ports) {
     fs: /** @type {any} */ (host.fs),
     net: ports.net(),
     homedir: host.homedir,
+    env: host.env,
     sleep: host.sleep,
     log: host.log,
   })

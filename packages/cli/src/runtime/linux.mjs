@@ -60,8 +60,10 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   | { kind: 'restart_required', reason: string, action: string, resumeCommand: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} InstallResult `restart_required`: an update removed
  *   the running kernel's modules; only the user can restart, and setup then goes on from `resumeCommand`
- * @typedef {{ kind: 'none' }
- *   | { kind: 'needs_root', script: string, command: string, how: string, leftovers: string[] }} RootFollowUp
+ * @typedef {{ name: string, remove: string }} KeptPackage a system package Kovo's root script installed; uninstall keeps it.
+ *   `remove` is the optional step, in plain words with the exact command
+ * @typedef {{ kind: 'none', packages: KeptPackage[] } | { kind: 'needs_root', script: string, command: string, how: string,
+ *   leftovers: string[], packages: KeptPackage[] }} RootFollowUp
  *   Root-owned leftovers Kovo cannot remove itself: `script` lives OUTSIDE `~/.kovo` so a purge keeps it. `how` says where
  *   to run `command` and which password it asks for.
  * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp }} CleanupResult
@@ -741,8 +743,8 @@ async function isOurPid(ctx, pid) {
 
 /**
  * Stop Kovo's dockerd and remove only what Kovo installed. Lingering is turned off again when Kovo turned it on.
- * With `purge`, root-owned leftovers (AppArmor profiles, sysctl drop-ins, packages Kovo's script installed) are
- * listed in `~/.kovo-uninstall-root.sh` for the human; Kovo never runs sudo itself.
+ * With `purge`, root-owned leftovers (AppArmor profiles, sysctl drop-ins) go into `~/.kovo-uninstall-root.sh` for the
+ * human, and packages Kovo's script installed are named as optional; Kovo never runs sudo itself.
  * @param {RuntimeCtx} ctx
  * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
@@ -779,7 +781,7 @@ export async function cleanup(ctx, { purge }) {
     else ctx.log(`linux runtime: loginctl disable-linger failed: ${off.stderr.trim()}`)
     await ctx.fs.rm(p.lingerMarker, { recursive: true, force: true })
   }
-  const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none' }
+  const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none', packages: [] }
   for (const path of [p.enableScript, p.rootLedger]) {
     if (!(await exists(ctx, path))) continue
     await ctx.fs.rm(path, { recursive: true, force: true })

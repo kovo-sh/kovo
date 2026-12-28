@@ -360,11 +360,14 @@ async function packageStep(ctx, tool, change) {
   const root = await rootRunner(ctx)
   return {
     change: change(pkg, manager.name),
-    undo: `run \`${root.command(manager.remove(pkg))}\` if nothing else needs it`,
+    undo: removeStep(root, manager, pkg),
     lines: manager.install(pkg),
     ledger: `${manager.name}:${pkg}`,
   }
 }
+
+/** @param {Awaited<ReturnType<typeof rootRunner>>} root @param {PackageManager} manager @param {string} pkg */
+const removeStep = (root, manager, pkg) => `run \`${root.command(manager.remove(pkg))}\` if nothing else needs it`
 
 /** "(1) a; (2) b" @param {string[]} items */
 const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; ')
@@ -427,8 +430,8 @@ async function recordedPackages(ctx) {
 }
 
 /**
- * Root-owned leftovers from Kovo's enable-sandbox.sh, as one script outside `~/.kovo`. Packages are listed but left
- * commented out: other software may depend on them.
+ * Root-owned leftovers from Kovo's enable-sandbox.sh, as one script outside `~/.kovo`. Packages are only named, and left
+ * commented out in the script: other software may depend on them, so alone they need no script and no admin.
  * @returns {Promise<RootFollowUp>}
  */
 export async function writeRootUninstall(ctx) {
@@ -452,21 +455,21 @@ export async function writeRootUninstall(ctx) {
     leftovers.push(file)
     lines.push(`rm -f ${file}`)
   }
+  const root = await rootRunner(ctx)
+  const packages = []
   for (const entry of await recordedPackages(ctx)) {
     const [name, pkg] = entry.split(':')
     const manager = PACKAGE_MANAGERS.find(known => known.name === name)
-    leftovers.push(`package ${pkg} (installed by Kovo's enable-sandbox.sh; kept)`)
-    lines.push(manager === undefined
-      ? `# remove package ${pkg} with ${name} if nothing else needs it`
-      : `# ${manager.remove(pkg)}  # uncomment if nothing else needs it`)
+    const unknown = `remove package ${pkg} with ${name} if nothing else needs it`
+    packages.push({ name: pkg, remove: manager === undefined ? unknown : removeStep(root, manager, pkg) })
+    lines.push(manager === undefined ? `# ${unknown}` : `# ${manager.remove(pkg)}  # uncomment if nothing else needs it`)
   }
   if (leftovers.length === 0) {
     await ctx.fs.rm(p.uninstallRootScript, { recursive: true, force: true })
-    return { kind: 'none' }
+    return { kind: 'none', packages }
   }
   const script = ['#!/bin/sh', '# Remove the system changes Kovo\'s one-time root setup made.', 'set -eu', ...lines, ''].join('\n')
   await ctx.fs.writeFile(p.uninstallRootScript, script, { mode: 0o700 })
-  const root = await rootRunner(ctx)
   const command = root.command(`sh ${shQuote(p.uninstallRootScript)}`)
-  return { kind: 'needs_root', script: p.uninstallRootScript, command, how: root.how, leftovers }
+  return { kind: 'needs_root', script: p.uninstallRootScript, command, how: root.how, leftovers, packages }
 }
