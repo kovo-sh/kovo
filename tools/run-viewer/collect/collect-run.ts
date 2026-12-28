@@ -23,7 +23,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { renameDurable } from '../../../scripts/lib/atomic-write.mts'
+import { renameDurable, writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
 import { loadRunPersonaKeyring } from '../../../src/server/boundary/custody/vault.ts'
 import { kovoCredentialsDir } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
@@ -62,6 +62,7 @@ import {
   snapshotSqlite,
   writeCleanedMarker,
 } from './redact-copy.ts'
+import { findReportNaming, REPORT_FILE } from './run-report.ts'
 
 export interface CollectRequest {
   readonly source: string
@@ -98,7 +99,7 @@ const RUN_DB = 'kovo.sqlite'
 const RESULT_FILES: ReadonlySet<string> = new Set([
   'summary.json',
   'leads.json',
-  'report.json',
+  REPORT_FILE,
   'result.json',
   'confirmed-findings.jsonl',
   'kovo.sarif.json',
@@ -302,7 +303,7 @@ function* transcriptFiles(dataDir: string, run: RunFacts): Generator<SourceFile>
   yield* workingFiles(join(dir, run.runId), join('agent-sessions', run.runId))
 }
 
-function* resultFiles(source: string, run: RunFacts): Generator<SourceFile> {
+function* resultFiles(source: string, workRoot: string, run: RunFacts): Generator<SourceFile> {
   // A report file is named after the first part of its run's ID.
   const others = run.otherRunIds.map(id => `${REPORT_PREFIX}${id.split('-')[0]}-`)
   for (const entry of readdirSync(source, { withFileTypes: true })) {
@@ -313,6 +314,9 @@ function* resultFiles(source: string, run: RunFacts): Generator<SourceFile> {
     if (others.some(prefix => name.startsWith(prefix))) continue
     yield { from: join(source, name), to: name, need: 'required' }
   }
+  if (existsSync(join(source, REPORT_FILE))) return
+  const above = findReportNaming(source, run.runId, workRoot)
+  if (above !== null) yield { from: above, to: REPORT_FILE, need: 'required' }
 }
 
 function writeOwnerOnly(path: string, bytes: Uint8Array | string): void {
@@ -379,11 +383,17 @@ export function verifyCopy(dir: string, runId: string): void {
   }
 }
 
+interface Places {
+  readonly source: string
+  readonly dataDir: string
+  readonly workRoot: string
+}
+
 /** Build the cleaned copy in `staging`; returns the working files left behind. */
 function stageRun(
   staging: string,
   work: string,
-  places: { readonly source: string; readonly dataDir: string },
+  places: Places,
   run: RunFacts,
   cleaner: Cleaner,
 ): string[] {
@@ -392,7 +402,7 @@ function stageRun(
     ...transcriptFiles(places.dataDir, run),
     ...workingFiles(join(places.dataDir, 'scratch', run.runId), join('scratch', run.runId)),
     ...workingFiles(join(places.dataDir, 'artifacts', run.runId), join('artifacts', run.runId)),
-    ...resultFiles(places.source, run),
+    ...resultFiles(places.source, places.workRoot, run),
   ]
   for (const file of files) {
     if (stageFile(file, staging, work, cleaner)) continue
@@ -446,29 +456,36 @@ function recordNotCopied(
   return { status: 'not_copied', runId, reason, detail: redact(failure.message) }
 }
 
+const cleanerFor = ({ runId, sessionIds }: RunFacts, secrets: readonly NamedSecret[]): Cleaner => ({
+  secrets,
+  // Kovo names an agent by its transcript, or as `<run ID>:<agent>`.
+  isOwnId: value => value === runId || value.startsWith(`${runId}:`) || sessionIds.has(value),
+})
+
 /** Call with the collection lock held, so whatever is in staging was left by a collection that died. */
 function deliver(
   dest: string,
   request: CollectRequest,
   work: string,
-  places: { readonly source: string; readonly dataDir: string },
+  places: Places,
   run: RunFacts,
   secrets: readonly NamedSecret[],
 ): CollectResult {
   const { runId } = run
   const path = join(dest, 'runs', runId)
-  const cleaner: Cleaner = {
-    secrets,
-    // Kovo names an agent by its transcript, or as `<run ID>:<agent>`.
-    isOwnId: value => value === runId || value.startsWith(`${runId}:`) || run.sessionIds.has(value),
-  }
-  const entry = (collectedAt: string, omittedFiles: string[]): ManifestEntry => ({
+  const cleaner = cleanerFor(run, secrets)
+  const entry = (
+    collectedAt: string,
+    omittedFiles: string[],
+    hasReport: boolean,
+  ): ManifestEntry => ({
     status: 'collected',
     runId,
     from: request.from,
     ...labelsOf(request, run, text => cleanText(text, cleaner)),
     collectedAt,
     omittedFiles,
+    ...(hasReport && { hasReport }),
   })
   const stagingRoot = join(dest, '.staging')
   rmSync(stagingRoot, { recursive: true, force: true })
@@ -482,7 +499,7 @@ function deliver(
     verifyCopy(staging, runId)
     ownerOnlyDir(join(dest, 'runs'))
     renameDurable(staging, path)
-    recordRun(dest, entry(at, omitted))
+    recordRun(dest, entry(at, omitted, existsSync(join(path, REPORT_FILE))))
     return { status: 'collected', runId, path, omittedFiles: omitted }
   } finally {
     rmSync(stagingRoot, { recursive: true, force: true })
@@ -509,7 +526,7 @@ function alreadyCollected(dest: string, request: CollectRequest, run: RunFacts):
 
 function collectInto(dest: string, source: string, request: CollectRequest, work: string) {
   const dataDir = dataDirOf(source)
-  const places = { source, dataDir }
+  const places = { source, dataDir, workRoot: realTarget(request.workRoot) }
   const workDb = join(work, RUN_DB)
   try {
     const run = attemptOr('run database could not be read', () => {
@@ -570,6 +587,51 @@ export function collectRun(request: CollectRequest): CollectResult {
     // Removes the link to the logins folder, never what it points at.
     rmSync(work, { recursive: true, force: true })
   }
+}
+
+/** Where a report found late waits when the copy itself has already gone to the shared machine. */
+export const lateReportPath = (runId: string): string => join('reports', `${runId}.json`)
+
+/**
+ * Add the report of a run that was collected without one, cleaned like the rest: to its copy, or when that is no longer
+ * here, at {@link lateReportPath}. The copy is not made again. Returns whether there was a report to add.
+ */
+export function addLateReport({
+  source,
+  dest,
+  runId,
+  workRoot,
+}: Pick<CollectRequest, 'source' | 'dest' | 'workRoot'> & { readonly runId: string }): boolean {
+  const from = findReportNaming(realpathSync(source), runId, realTarget(workRoot))
+  if (from === null) return false
+  mkdirSync(workRoot, { recursive: true, mode: 0o700 })
+  const work = mkdtempSync(join(workRoot, 'kovo-report-'))
+  try {
+    const dataDir = dataDirOf(source)
+    snapshotSqlite(join(dataDir, RUN_DB), join(work, RUN_DB))
+    const run = readRunFacts(join(work, RUN_DB), runId, source)
+    const cleaner = cleanerFor(run, loadLogins(work, dataDir, run))
+    const text = decodeText(readRegularFile(from))
+    if (text === null) throw new Error('the report is not readable text')
+    const cleaned = cleanFileText(text, cleaner)
+    withCollectionLock(dest, () => {
+      const copy = join('runs', runId)
+      const to = existsSync(join(dest, copy)) ? join(copy, REPORT_FILE) : lateReportPath(runId)
+      placeReport(dest, runId, to, cleaned)
+    })
+    return true
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+/** Call with the collection lock held. `text` is clean already. */
+export function placeReport(dest: string, runId: string, to: string, text: string): void {
+  mkdirsUnder(dest, dirname(to))
+  writeFileAtomic(join(dest, to), text, 0o600)
+  updateRuns(dest, entry =>
+    entry.runId === runId && entry.status === 'collected' ? { ...entry, hasReport: true } : entry,
+  )
 }
 
 export interface ReindexReport {

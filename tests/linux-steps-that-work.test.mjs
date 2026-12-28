@@ -94,7 +94,10 @@ test('read-only /usr that rpm-ostree runs: the script layers the package with rp
   const result = await linux.install(ctx)
   assert.equal(result.kind, 'needs_human', JSON.stringify(result))
   const script = contents.get(p.enableScript)
-  assert.match(script, /^rpm-ostree install --idempotent --allow-inactive --apply-live nftables$/m)
+  assert.match(
+    script,
+    /^rpm-ostree install --idempotent --allow-inactive --assumeyes --apply-live nftables$/m,
+  )
   assert.doesNotMatch(script, /dnf/)
   assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses')
   const undo = 'run `sudo rpm-ostree uninstall nftables` if nothing else needs it, then restart'

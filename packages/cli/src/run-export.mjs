@@ -10,6 +10,7 @@
 // credential, cookie or auth header reaches the repo. Each file is written through tmp + fsync + rename.
 import { existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { appFolders, knownFolder } from './app-folder.mjs'
 import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactText } from './fix-prompt.mjs'
@@ -65,7 +66,7 @@ async function resolveRepo(input, projectId) {
   const candidates = []
   if (state.app !== null && state.app.kind !== 'url') candidates.push(state.app.path)
   const gitRepo = await gitTopLevel({ cwd: input.cwd })
-  if (gitRepo !== null) candidates.push(gitRepo)
+  if (gitRepo !== null) candidates.push(knownFolder(input.home, appFolders(state), gitRepo))
   for (const repo of candidates) {
     const booted = labProjectId(state, repo) === projectId || readLabRecord(input.home, labProjectName(repo))?.projectId === projectId
     if (booted && isDir(repo)) return { kind: 'repo', repo }

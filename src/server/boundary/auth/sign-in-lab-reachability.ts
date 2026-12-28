@@ -4,26 +4,32 @@
  * A page asks for it over https, where the lab answers only http (`httpsAskedOfLab`).
  *
  * The sign-in page never opened because its lab app is down. The decision rests only on what the sign-in browser's own
- * gates observed of the page's navigation: its host resolved to no address, or Kovo's egress proxy got no answer from it.
- * A page that did load, and any origin that is not one of the persona's lab origins, is never this.
+ * gates observed of the page's navigation: its host resolved to no address, or refused the connection. An app that took the
+ * connection and gave no answer runs, so it is never this (`unansweredPage`), and neither is a page that did load or
+ * any origin that is not one of the persona's lab origins.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { ownAnswerReason, type OwnAnswerReason } from '../egress/gateway-headers.ts'
+import { unansweredSignInMessage, type SignInResponder } from './login-observation.ts'
+import { sanitizedOriginPath } from './session-liveness-refusal.ts'
+import type { SignInPageLoad } from './sign-in-observation.ts'
 import type { SignInResponse } from './sign-in-page-activity.ts'
 import { isLabCredentialOrigin, type AuthOriginPolicy } from './auth-origin-policy.ts'
 
 /** The page's own navigation that reached no app, and what was observed of it. */
 export interface UnansweredNavigation {
   readonly url: URL
-  readonly observed: 'host_unresolved' | 'no_answer'
+  readonly observed: 'host_unresolved' | OwnAnswerReason
 }
 
 /** Why the sign-in page never opened; `reason` is what an agent branches on. */
 export interface LabAppNotRunning {
   readonly reason: 'lab_app_not_running'
   readonly origin: string
-  readonly observed: UnansweredNavigation['observed']
+  /** `no_answer`: it refused the connection. The CLI of an installed Kovo reads this value. */
+  readonly observed: 'host_unresolved' | 'no_answer'
 }
 
 /** CSP `upgrade-insecure-requests` (W3C): the browser asks for every http address of the page over https instead. */
@@ -63,14 +69,12 @@ export function unansweredNavigation(response: unknown): UnansweredNavigation | 
   if (typeof url !== 'function' || typeof headers !== 'function') return null
   const at = URL.parse(url.call(response))
   if (at === null) return null
-  switch (headerCI(headers.call(response), 'x-kovo-egress-denied')) {
-    case 'dns_empty':
-      return { url: at, observed: 'host_unresolved' }
-    case 'upstream_error':
-      return { url: at, observed: 'no_answer' }
-    default:
-      return null
-  }
+  const said = headers.call(response)
+  const own = ownAnswerReason(at.href, said)
+  if (own !== null) return { url: at, observed: own }
+  return headerCI(said, 'x-kovo-egress-denied') === 'dns_empty'
+    ? { url: at, observed: 'host_unresolved' }
+    : null
 }
 
 /** The lab app that is down when `navigation` went to one of the persona's own lab origins, or null. */
@@ -81,7 +85,43 @@ export function labAppNotRunning(
   if (navigation === null) return null
   const { origin } = navigation.url
   if (!whenCanonicalOrigin(lab => isLabCredentialOrigin(policy, lab))(origin)) return null
-  return { reason: 'lab_app_not_running', origin, observed: navigation.observed }
+  switch (navigation.observed) {
+    case 'host_unresolved':
+      return { reason: 'lab_app_not_running', origin, observed: 'host_unresolved' }
+    case 'connection_refused':
+      return { reason: 'lab_app_not_running', origin, observed: 'no_answer' }
+    case 'time_limit':
+    case 'connection_reset':
+    case 'unreadable_answer':
+    case 'failed':
+      return null
+    default:
+      return assertNever(navigation.observed)
+  }
+}
+
+/** The sign-in page's address gave no answer although nothing shows that its app is down, and what to say of it. */
+interface UnansweredPage {
+  readonly message: string
+  readonly pageLoad: Exclude<SignInPageLoad, 'finished'>
+}
+
+/** What to say of a `navigation` whose app is not known to be down, or null when Kovo's proxy did not answer in its place. */
+export function unansweredPage(
+  navigation: UnansweredNavigation | null,
+  policy: AuthOriginPolicy,
+  responderOf: (origin: string) => SignInResponder | null,
+): UnansweredPage | null {
+  if (navigation === null || navigation.observed === 'host_unresolved') return null
+  const { url, observed: why } = navigation
+  const askedOf = responderOf(url.origin) ?? 'app'
+  const page = sanitizedOriginPath(url.href)
+  const said = unansweredSignInMessage({ askedOf, method: 'GET', url: page, why })
+  const inLab = whenCanonicalOrigin(lab => isLabCredentialOrigin(policy, lab))(url.origin)
+  return {
+    message: inLab ? `${said} The app's own log may say why: \`kovo lab logs\`.` : said,
+    pageLoad: why === 'time_limit' ? 'timed_out' : 'failed',
+  }
 }
 
 function observedText(observed: LabAppNotRunning['observed']): string {

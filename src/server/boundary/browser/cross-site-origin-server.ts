@@ -24,6 +24,7 @@ import {
   crossSiteFrameWitness,
   viewportPoint,
 } from './cross-site-cdp-witness.ts'
+import { liveResponseAsSent } from './cross-site-sent-policy.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type { CrossSiteCdpWitness, CrossSiteWitnessExecution } from './cross-site-cdp-witness.ts'
 import {
@@ -345,8 +346,10 @@ export function wrapCrossSiteLivePage(deps: {
     requestCustody: { kind: 'uncustodied', reason: 'cross_site_mode2_page' },
     latch,
   }
-  const respond = (r: Awaited<ReturnType<Page['goto']>>) =>
-    r === null ? null : liveResponse(r, guards)
+  /** A script reads the headers the target sent, like the wire record; only the page itself got the shortened policy. */
+  const sentResponse = (r: Parameters<typeof liveResponse>[0]) =>
+    liveResponseAsSent(liveResponse(r, guards))
+  const respond = (r: Awaited<ReturnType<Page['goto']>>) => (r === null ? null : sentResponse(r))
   const scoped: ScopedLivePage = {
     ...livePageLocators(page, guards, click),
     ...livePageStandard(page, {
@@ -373,9 +376,9 @@ export function wrapCrossSiteLivePage(deps: {
     waitForResponse: async (matcher, options) => {
       const native =
         typeof matcher === 'function'
-          ? (r: Parameters<typeof liveResponse>[0]) => matcher(liveResponse(r, guards))
+          ? (r: Parameters<typeof liveResponse>[0]) => matcher(sentResponse(r))
           : matcher
-      return liveResponse(await latch.run(() => page.waitForResponse(native, options)), guards)
+      return sentResponse(await latch.run(() => page.waitForResponse(native, options)))
     },
     waitForRequest: (matcher, options) => liveWaitForRequest(page, matcher, options, guards),
     waitForEvent: async (event, options) => {

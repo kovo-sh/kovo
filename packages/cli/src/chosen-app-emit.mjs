@@ -55,7 +55,7 @@ export function chosenAppEmit(emit, ctx, deps, home) {
     let say = emit
     if (fixes.some(fix => fix.command === FIRST_SCAN)) say = await firstScanEmit(say, ctx, home, loadSetupState(home, ctx.now()))
     if (JSON.stringify([message, data, fixes, warnings]).includes('kovo lab ')) {
-      const lab = await chosenLabRepo(ctx, deps, loadSetupState(home, ctx.now()))
+      const lab = await chosenLabRepo(ctx, home, deps, loadSetupState(home, ctx.now()))
       if (lab?.otherHere) say = labScopedEmit(say, lab)
     }
     return say(status, message, data, fixes, warnings)

@@ -94,6 +94,7 @@ import { readLabRecord, writeLabRecord } from './lab-record.mjs'
 import { registerLabProject } from './lab-register.mjs'
 import {
   checkLabSourcesCommittable,
+  LAB_ENV_FILES,
   labModelSources,
   scrubLabSecrets,
   withoutOverriddenVendorKeys,
@@ -139,8 +140,6 @@ export { readLabRecord, recordLabHostPorts } from './lab-record.mjs'
 /** Server data volume layout read by white-box runs: `<KOVO_DATA_DIR>/repos/<projectId>/<owner>/<repo>`. */
 const SERVER_REPOS_DIR = '/data/repos'
 const REPO_OWNER_DIR = 'local'
-/** Repo env files lab-file variables come from (repo-relative segments), lowest precedence first. */
-const LAB_ENV_FILES = [['.env.example'], ['.env'], ['.kovo', '.env']]
 /**
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -323,7 +322,7 @@ async function bootLab(ctx, input, secrets, egress) {
   clearCopyDue(input.home, files.project)
   const labRoot = source.path
   const { repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked } = files
-  const envFiles = LAB_ENV_FILES.filter(segments => {
+  const envFiles = LAB_ENV_FILES.map(file => file.split('/')).filter(segments => {
     const file = join(repoDir, ...segments)
     return existsSync(file) && statSync(file).isFile()
   })
@@ -368,7 +367,7 @@ async function bootLab(ctx, input, secrets, egress) {
     return { kind: 'needs_human', reason, candidates, buildHosts: { kind: 'not_built' } }
   }
   if (chosen && entry.kind === 'entry') saveLabEntry(input.home, project, entry)
-  const baseImages = planBaseImages(model, { root: labRoot, hostRoot: repoDir, secrets: [...secrets.lab, ...secrets.clerk] })
+  const baseImages = planBaseImages(model, { root: labRoot, hostRoot: repoDir, secrets: [...prepared.secrets, ...secrets.clerk] })
   if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
 
   const builds = Object.keys(model.services)

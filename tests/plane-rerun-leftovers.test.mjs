@@ -131,21 +131,26 @@ test('a verify path a test passed on is saved; one that did not pass, or of anot
     ...{ requestId: randomUUID(), name: 'Verify path', seeds: [origin, second] },
     environment: 'local-lab',
   })
-  const add = (handle, kind) =>
-    createProjectPersona(storage, {
+  const issued = []
+  const add = (handle, kind) => {
+    const secret = `sid=session_${handle}_77`
+    issued.push(secret)
+    return createProjectPersona(storage, {
       ...{ requestId: randomUUID(), projectId, handle, roleLabel: 'Member', canaryMarkers: [] },
       originAllowlist: [origin, second],
-      secret: `sid=session_${handle}_77`,
+      secret,
       ...(kind === 'login'
         ? { authKind: 'login', loginConfig: { adapter: 'imported' } }
         : { authKind: 'cookie' }),
     }).id
+  }
   // Every page is the same shell signed in or out; only the API tells them apart.
   const broker = new RequestBroker({
     transport: async (url, _addr, _sig, opts) => {
       if (!new URL(url).pathname.startsWith('/api/'))
         return { status: 200, headers: { 'content-type': 'text/html' }, body: '<div id="root">' }
-      const signedIn = JSON.stringify(opts?.headers ?? {}).includes('_77')
+      const sent = JSON.stringify(opts?.headers ?? {})
+      const signedIn = issued.some(cookie => sent.includes(`"${cookie}"`))
       return {
         status: signedIn ? 200 : 401,
         headers: { 'content-type': 'application/json' },

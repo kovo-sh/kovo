@@ -17,7 +17,8 @@
  *   ledger has overflowed: later requests are dropped and counted, and no hop seals.
  *
  * Custody: cookie values are HMAC'd at receipt (`Cookie` / `Set-Cookie` lines keep names and attributes). The proxy
- * hop's own `Proxy-*` lines never reach the target and are not recorded.
+ * hop's own `Proxy-*` lines never reach the target and are not recorded. A lab page's policy, which the proxy shortened for
+ * Chromium, is recorded as the target sent it (`cross-site-sent-policy.ts`).
  *
  * Malformed ExtraInfo: a header record or cookie list CDP did not report whole seals its own plane `truncated`, never as
  * a shorter lossless one.
@@ -30,6 +31,7 @@ import type {
   CrossSiteRecordedHeaders,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
+import { responseHeadersAsSent } from './cross-site-sent-policy.ts'
 import { WitnessRetention } from './witness-retention.ts'
 
 // kovo-cap: physical:CROSS_SITE_WIRE_RESPONSE_BODY — per-exchange response entity retained (over-ceiling = truncated).
@@ -359,7 +361,7 @@ export class CdpWireLedger {
     else if (method === 'Network.responseReceivedExtraInfo' && id !== null) {
       this.keepInfo(this.chainOf(session, id)?.responseInfos, {
         status: cdpNum(p.statusCode),
-        headers: decodeCdpHeaderLines(p.headers, this.hmac),
+        headers: responseHeadersAsSent(decodeCdpHeaderLines(p.headers, this.hmac)),
       })
     } else if (method === 'Network.responseReceived' && id !== null) {
       const hop = this.chains.get(id)?.hops.at(-1)

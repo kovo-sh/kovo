@@ -33,7 +33,7 @@ const REACHABLE_BINDS = new Set(['', '0.0.0.0', '::'])
 /** The guest loopback bind the lab policy requires; relayed to the guest NIC. */
 const GUEST_LOOPBACK = '127.0.0.1'
 /**
- * The guest's address on QEMU's user network: `linux-vm.mjs` starts `-netdev user` without `net=` / `dhcpstart=`, so
+ * The guest's address on QEMU's user network: `linux-vm-qemu.mjs` starts `-netdev user` without `net=` / `dhcpstart=`, so
  * QEMU's DHCP hands the guest its documented default, the address `hostfwd` targets when no guest address is given.
  */
 const GUEST_NIC = '10.0.2.15'

@@ -16,7 +16,7 @@
 #   2. installs the Kovo CLI to .kovo\cli. Default: `@kovo-sh/cli` from https://registry.npmjs.org at the exact version
 #      of its `latest` dist-tag, with that Node's own npm (--ignore-scripts, npm's sha512 integrity check, then
 #      `npm audit signatures`). With KOVO_INSTALL_REF (testers): packages\cli from a GitHub source zip instead, at the
-#      commit whose server images (ghcr.io sha-<7 hex>) are published, so CLI and server come from one commit (main and
+#      commit whose server images (ghcr.io sha-<commit>) are published, so CLI and server come from one commit (main and
 #      tags: the newest published first-parent commit; any other branch: its tip, with the nearest published
 #      ancestor's server when the tip has none), recorded in .kovo\cli\install.json. Each case has one path: a failed
 #      install stops, it never falls back to the other;
@@ -376,18 +376,47 @@ async function pullToken(image) {
   }
   return tokens.get(image)
 }
+const registryHeaders = async image => ({ accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}` })
 async function hasImage(image, tag) {
   const url = `${ghcrBase}/v2/${image}/manifests/${tag}`
-  const headers = { accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}` }
+  const headers = await registryHeaders(image)
   const what = `cannot tell whether ghcr.io/${image}:${tag} is published`
   const { status } = await ask('ghcr.io', what, url, { method: 'HEAD', headers })
   if (status === 200) return true
   if (status === 404) return false
   return fail(`${what} (HTTP ${status}).`)
 }
-const published = async sha => {
-  const found = await Promise.all(images.map(image => hasImage(image, `sha-${short(sha)}`)))
-  return found.every(Boolean)
+// A manifest or an image's config, as JSON; null when ghcr.io has none of that name.
+async function registryJson(image, path) {
+  const what = `cannot read ${path} of ghcr.io/${image}`
+  // ghcr.io redirects a config to its storage; fetch does not send the token there.
+  const init = { redirect: 'follow', headers: await registryHeaders(image) }
+  const answer = await ask('ghcr.io', what, `${ghcrBase}/v2/${image}/${path}`, init)
+  if (answer.status === 404) return null
+  if (!isOk(answer)) fail(`${what} (HTTP ${answer.status}).`)
+  return parsed(answer) ?? fail(`${what} (it is not JSON).`)
+}
+// Whether the image under this tag says, on every platform, that it was built from exactly this commit.
+async function isBuiltFrom(image, tag, sha) {
+  const top = await registryJson(image, `manifests/${tag}`)
+  if (top === null) return false
+  // An index also lists what the build says about itself, under no real platform.
+  const builds = Array.isArray(top.manifests)
+    ? await Promise.all(
+        top.manifests.filter(m => m?.platform?.os === 'linux').map(m => registryJson(image, `manifests/${m.digest}`)),
+      )
+    : [top]
+  const configs = await Promise.all(builds.map(build => build && registryJson(image, `blobs/${build.config?.digest}`)))
+  return configs.length > 0 && configs.every(c => c?.config?.Labels?.['org.opencontainers.image.revision'] === sha)
+}
+// The tag under which both images of a commit are published, or null. The full commit names it. Commits published before that
+// name existed have only the first 7 characters, which another commit can share: there the images themselves must name the commit.
+async function publishedTag(sha) {
+  const all = async test => (await Promise.all(images.map(test))).every(Boolean)
+  const full = `sha-${sha}`
+  if (await all(image => hasImage(image, full))) return full
+  const old = `sha-${short(sha)}`
+  return (await all(image => isBuiltFrom(image, old, sha))) ? old : null
 }
 
 async function isTag(name) {
@@ -403,11 +432,13 @@ const cliFollowsImage = ref === 'main' || (await isTag(ref))
 const tip = await loadHistory(ref)
 let sha = tip
 let picked = null
+let imageTag = null
 let walked = 0
 while (walked < Number(walkLimit)) {
   if (!commits.has(sha)) await loadHistory(sha)
   walked += 1
-  if (await published(sha)) {
+  imageTag = await publishedTag(sha)
+  if (imageTag !== null) {
     picked = sha
     break
   }
@@ -423,7 +454,6 @@ if (picked === null) {
   )
 }
 
-const imageTag = `sha-${short(picked)}`
 const skipped = walked - 1
 if (picked === tip) {
   process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'exact', imageTag })}\n`)

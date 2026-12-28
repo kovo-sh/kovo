@@ -35,7 +35,7 @@ import {
   askVendors, choiceMeanings, lacking, recommendation, recommendedUse, settleVendor, usesText, useTest, vendorOptions,
 } from './lab-vendor-advice.mjs'
 import { labVendorCatalog, parseLabVendors, USES } from './lab-vendor-catalog.mjs'
-import { classifyVendorKey, mintFakeKeys, mintWebhookSecret, saveLabSecret } from './lab-vendor-keys.mjs'
+import { classifyVendorKey, mintFakeKeys, mintWebhookSecret, saveLabSecrets } from './lab-vendor-keys.mjs'
 import { readHiddenLine } from './openrouter-auth.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -291,12 +291,17 @@ export async function chooseVendor(repo, name, use, promptKey) {
   const { label, testKey } = vendor.spec
   /** @param {LabSecret[]} keys the keys typed for this choice @returns {{ kind: 'recorded' } | { kind: 'refused', reason: string }} */
   const record = keys => {
-    const written = writeDecisions(repo, [{ vendor, use, by: 'user' }])
+    // The keys are saved once the choice is known to fit and before it is written, so a key that cannot be saved records nothing.
+    const written = writeLabManifest(repo, current => {
+      const next = withDecisions(current, [{ vendor, use, by: 'user' }])
+      if (next.kind === 'invalid') return next
+      const saved = saveLabSecrets(repo, keys)
+      return saved.kind === 'refused' ? { kind: 'invalid', reason: saved.reason } : next
+    })
     if (written.kind === 'invalid') {
       const unsaved = keys.length === 0 ? '' : ', and the key you typed was not saved'
       return { kind: 'refused', reason: `Kovo did not record "${use}" for ${label}${unsaved}: ${written.reason}` }
     }
-    for (const key of keys) saveLabSecret(repo, key.name, key.value)
     return { kind: 'recorded' }
   }
   if (use === 'test' && vendor.spec.accountless) {
@@ -390,7 +395,7 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
       throw new CliError('Usage: kovo lab vendor <name> --use fake|test|off', { exitCode: 8 })
     const deps = { gitTopLevel, ...overrides }
     const home = resolveHome(ctx)
-    const lab = await resolveLabRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
+    const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
     const emit = labScopedEmit(plainEmit, lab)
     const promptKey = deps.promptVendorKey ?? terminalKeyPrompt
     const chosen = await chooseVendor(lab.repo, name, /** @type {VendorUse} */ (flags.use), promptKey)

@@ -14,7 +14,7 @@ import { assertNever } from './util.mjs'
  * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
  * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
  *   codes: string[], message: string | null }} SignInResponderError
- * @typedef {'time_limit' | 'connection_refused' | 'connection_reset' | 'failed'} NoAnswerReason
+ * @typedef {'time_limit' | 'connection_refused' | 'connection_reset' | 'unreadable_answer' | 'failed'} NoAnswerReason
  * @typedef {{ responder: 'kovo_proxy', askedOf: 'app' | 'identity_provider', method: string, url: string | null,
  *   status: number, why: NoAnswerReason }} SignInUnansweredRequest the app or its provider gave no answer, so Kovo's own
  *   proxy made one; `status` is that page's, never the app's
@@ -37,7 +37,7 @@ import { assertNever } from './util.mjs'
 
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
-const NO_ANSWER_REASONS = /** @type {const} */ (['time_limit', 'connection_refused', 'connection_reset', 'failed'])
+const NO_ANSWER_REASONS = /** @type {const} */ (['time_limit', 'connection_refused', 'connection_reset', 'unreadable_answer', 'failed'])
 const REFUSERS = /** @type {const} */ (['kovo', 'write_gate', 'redirect_address', 'origin_limit'])
 const INPUT_NAMES = /** @type {const} */ ([
   ['identifier', 'email/username'],
@@ -169,6 +169,8 @@ function describeNoAnswer(r) {
       return `${who} did not answer ${requestText(r)}: it refused the connection`
     case 'connection_reset':
       return `${who} did not answer ${requestText(r)}: it closed the connection first`
+    case 'unreadable_answer':
+      return `${who} answered ${requestText(r)} with something that is not readable as HTTP`
     case 'failed':
       return `${who} did not answer ${requestText(r)}`
     default:
@@ -342,7 +344,9 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
     const [next, command] = updateFirst(update)
     return [{
       text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '
-        + `${next} add the account with --storage-state <file> or --kind cookie`,
+        + "If its reason says that the lab's address answers only http, the app leads to https: make the app use its http address in "
+        + 'the lab, boot it and test again. If it says that an address does not resolve, correct that address in the app or start '
+        + `its service in the lab, and test again. For any other reason: ${next} add the account with --storage-state <file> or --kind cookie`,
       command,
     }]
   }

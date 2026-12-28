@@ -4774,6 +4774,7 @@
         "assessCapabilityDominance"
       ],
       "reachableFrom": [
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
@@ -5355,7 +5356,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
+        "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -7128,6 +7131,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]

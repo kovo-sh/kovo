@@ -540,6 +540,7 @@ export async function uninstallLocal(ctx, home, purge) {
             if (preserveRuntime) {
               const stopped = await retireSandbox(ctx)
               if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(stopped.reason) }
+              if ('packages' in stopped) keptPackages = stopped.packages
               keptSandboxes = ownSandboxes(ctx)
               const kept = keptSandboxes.map(({ name, data }) => `${name} (data: ${data})`).join(', ')
               return { kind: 'done', detail: `Stopped and turned off, and kept with its data: ${kept || "Kovo's sandbox"}.` }

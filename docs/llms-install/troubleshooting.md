@@ -29,7 +29,7 @@ config hides a release this new, and Kovo does not override it.
 ## Which server image runs
 
 An npm install runs the server image released with its CLI version (`ghcr.io/kovo-sh/kovo:v<version>`). A
-`KOVO_INSTALL_REF` install runs the image built from the same commit as its CLI (`ghcr.io/kovo-sh/kovo:sha-<7 hex>`);
+`KOVO_INSTALL_REF` install runs the image built from the same commit as its CLI (`ghcr.io/kovo-sh/kovo:sha-<commit>`);
 on a branch whose commit has no image yet, it runs the nearest published one and warns. The CLI checks the running
 server after every start and stops with an `error` envelope naming both versions if they differ; run its
 `remediation[].command` (`kovo up --pull --json`). After a reinstall, the next `kovo setup` or `kovo lab boot` moves
@@ -108,11 +108,14 @@ there is none, and uses binary packages only when a binary package host is alrea
 can take several minutes.
 
 On a system whose `/usr` is read-only and that `rpm-ostree` runs (Fedora Silverblue, Kinoite and similar), the script adds
-the package with `rpm-ostree install --apply-live` instead of `dnf`, and needs no restart. The undo,
-`rpm-ostree uninstall`, needs one. On any other read-only system Kovo does not offer an install that cannot work: an
-administrator has to install the programs, as below.
+the package with `rpm-ostree install --apply-live` instead of `dnf`. Most of the time that needs no restart. When an update
+of the system waits for a restart, the package comes with that restart too: the script's last line then says "Restart the
+computer, then run setup again", and so does setup. Relay that, and do not run the script again: only the restart helps. The
+undo, `rpm-ostree uninstall`, always needs a restart. On any other read-only system Kovo does not offer an install that cannot work: an
+administrator has to install the programs, as below, and usually restart the computer after that.
 
-When the script worked, its last line is "Kovo: done. Go back to your coding agent." Without that line it did not finish.
+When the script worked, its last line is "Kovo: done. Go back to your coding agent." Without that line, or
+the one about a restart above, it did not finish.
 
 With any other package manager, setup returns `env_missing` and names every missing program at once, with the usual
 package names. The first `remediation[]` entry has no `command`: relay it, because an admin has to install those programs.
@@ -130,7 +133,7 @@ kernel, setup says so instead: relay that message, because an administrator has 
 
 One of the changes can be the package `nftables`, on a computer that has neither `iptables` nor `nft` (common on minimal
 AlmaLinux, Rocky and RHEL). Docker needs one of them to keep the lab networks isolated. Never hand the user your own
-install command for it: relay the script line, which installs it and lets `kovo uninstall --purge` list it later. If
+install command for it: relay the script line, which installs it and lets `kovo uninstall` list it later. If
 setup says a firewall error remains although a firewall tool is installed, relay that message; do not guess a package.
 
 Another change can be the package with the D-Bus user session bus (`dbus-user-session` on Debian and Ubuntu; minimal

@@ -366,6 +366,20 @@ export async function endJob(home, name, port) {
 export const forgetEnded = (home, name, ended, now) => void removeEnded(home, name, ended, now)
 
 /**
+ * End job `name` and forget how it ended: Kovo no longer wants its work, so that is no failure and its result counts for nothing.
+ * @param {string} home @param {string} name @param {Parameters<typeof endJob>[2]} port
+ * @returns {Promise<'idle' | 'ended' | 'outlived'>} `idle`: it was not running; an end nobody had read is forgotten too
+ */
+export async function discardJob(home, name, port) {
+  const { kind } = await endJob(home, name, port)
+  if (kind === 'outlived') return kind
+  // Read again: it may have ended by itself meanwhile.
+  const view = viewJob(home, name, port.now())
+  if (view.kind === 'finished' || view.kind === 'crashed') removeEnded(home, name, view.record, port.now())
+  return kind
+}
+
+/**
  * Stop every live Kovo background job (`kovo uninstall`): signal its process group, then remove its files.
  * @param {string} home @param {{ kill: (pid: number) => void, isAlive: (pid: number) => boolean }} port
  * @returns {string[]} names of the jobs that were stopped

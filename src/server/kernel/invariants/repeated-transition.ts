@@ -20,13 +20,16 @@
  * Imports only k2 leaves (`primitives`, `support`, the IR types): the impact-step readings and the seal arrive through the one
  * required `RepeatedTransitionReadings` port, so the module never joins the `oracle-invariants` file SCC.
  */
+import type { FactExchange } from '../fact-graph/types.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { all, evaluateObligationTree, need, type ObligationView } from '../primitives/index.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import {
   answeredWhole,
+  cleanedUpRows,
   type ConfirmedReadbackEffect,
   confirmReadbackEffect,
+  exchangesBetween,
   recordedFact,
   statesMove,
   writesCreditedTarget,
@@ -337,13 +340,13 @@ type DoubleEffect =
 function heldDoubleEffect(
   rd: RepeatedTransitionReadings,
   round: Steps,
-  arms: { readonly first: ImpactStep; readonly mid: ImpactStep; readonly after: ImpactStep },
+  arms: Readonly<Record<RepeatArm, ImpactStep>>,
   effect: DoubleEffect,
   precedes: (a: ImpactStep, b: ImpactStep) => boolean,
   whole: (read: ImpactStep) => boolean,
   viewOf: (read: ImpactStep) => unknown,
 ): ConfirmedReadbackEffect<ImpactStep> | null {
-  const { first, mid, after } = arms
+  const { baseline, first, mid, second, after } = arms
   const isValue = (s: ImpactStep): boolean => rd.isSuccess(s.status) && !rd.isNoContent(s.status)
   const numberAt = (s: ImpactStep, path: string): number | null =>
     rd.parseFiniteNumber(rd.flattenJson(viewOf(s)).get(path))
@@ -374,11 +377,43 @@ function heldDoubleEffect(
   const cited = probe &&
     before &&
     readback && { probe, before, readback, targetId: id, leakedRowId: null }
+  const [start, repeat] = [baseline, second].map(factOf)
+  const attempts =
+    cited && start && repeat
+      ? [
+          { before: start, probe: cited.probe, readback: cited.before },
+          { before: cited.before, probe: repeat, readback: cited.readback },
+        ]
+      : []
+  /** The rows deleted between the two reads account for all that `later` lost: each attempt added one row's worth. */
+  const lostWithRows = (
+    { numbers, arrays }: Extract<DoubleEffect, { readonly kind: 'moved' }>,
+    between: readonly FactExchange[],
+    later: ImpactStep,
+  ): boolean => {
+    const fact = factOf(later)
+    const rows = fact === null ? 0 : cleanedUpRows(attempts, between, fact)
+    const flat = rd.flattenJson(viewOf(later))
+    return (
+      rows > 0 &&
+      arrays.every(
+        a =>
+          a.afterCount - rd.arrayLengthForParent(flat, a.parentPath) <=
+          rows * (a.afterCount - a.midCount),
+      ) &&
+      numbers.every(n =>
+        lostMoves(later, [n]).every(
+          lost => Math.abs(lost) <= rows * Math.abs(n.delta2) * (1 + 1e-9),
+        ),
+      )
+    )
+  }
+  const others = round.filter(s => s.id !== after.id)
   return confirmReadbackEffect({
     read: after,
     shows,
     window: {
-      round: round.filter(s => s.id !== after.id),
+      round: others,
       precedes,
       mayReread: s =>
         rd.sameReadTarget(s, after) && rd.stepReadsState(s) && rd.samePrincipal(s, after),
@@ -388,8 +423,13 @@ function heldDoubleEffect(
         const fact = factOf(w)
         if (!cited || fact === null) return false
         if (writesCreditedTarget(fact, cited)) return true
-        if (effect.kind !== 'moved' || !keepsArrays(later, effect.arrays)) return false
-        return lostMoves(later, effect.numbers).every(move => statesMove(fact, cited, move))
+        if (effect.kind !== 'moved') return false
+        const between = exchangesBetween({ round: others, precedes }, after, later).flatMap(
+          s => factOf(s) ?? [],
+        )
+        if (lostWithRows(effect, between, later)) return true
+        if (!keepsArrays(later, effect.arrays)) return false
+        return lostMoves(later, effect.numbers).every(m => statesMove(fact, between, cited, m))
       },
     },
   })
@@ -556,15 +596,7 @@ export function findVerifiedRepeatedTransition(
           }
 
           const held = (effect: DoubleEffect) =>
-            heldDoubleEffect(
-              rd,
-              round,
-              { first, mid: midRead, after: afterSecond },
-              effect,
-              precedes,
-              whole,
-              view,
-            )
+            heldDoubleEffect(rd, round, arms, effect, precedes, whole, view)
           const afterView = view(afterSecond)
           const d2 = stateDelta(midView, afterView, afterSecond.status, deltaOpts)
 

@@ -141,8 +141,40 @@ export function knownRepeat(personas, persona) {
 /** How long the server may take: a sign-in check signs in twice when one sign-in cannot tell the session headers. */
 const SIGN_IN_CHECK_RPC_TIMEOUT_MS = 180_000
 
+/** What a persona's made-up credential is called: the value the user gave, or a sign-in's session. @param {PersonaView} persona */
+const madeUpName = ({ authKind }) =>
+  (authKind === 'cookie' ? 'session cookie' : authKind === 'login' ? 'session' : 'token')
+
 /**
- * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` looked like anonymous;
+ * The words for an account the app does not tell from a made-up one (`same`), or no longer answered alike after it (`varies`).
+ * Null when the check did not end there. @param {unknown} madeUp the server's comparison @param {PersonaView} persona
+ * @param {string} where @param {(handles: string[], pageText: string) => import('./persona-verify-request.mjs').Fix[]} nameOther
+ * @returns {((handles: string[]) => SignInWords) | null}
+ */
+function wordsForMadeUp(madeUp, persona, where, nameOther) {
+  if (madeUp !== 'same' && madeUp !== 'varies') return null
+  const name = madeUpName(persona)
+  const what = madeUp === 'same'
+    ? `but the app gave a made-up ${name} the same answer, so this proves no account and Kovo does not count it. Either the page is `
+      + `open to everyone with any ${name}, or a stand-in in the lab does not check ${name}s. What helps is a path that shows who is `
+      + 'signed in, best one that returns the user\'s own id.'
+    : `but after a made-up ${name} the page answered this account differently than before, so Kovo could not tell whether the app checks `
+      + `the ${name}. What helps is a path that answers one account the same each time, best one that returns the user's own id.`
+  return handles => ({
+    message: `${subject(handles)} reached ${where}, ${what}`,
+    fixes: [
+      ...nameOther(handles, 'Retry with a path that shows who is signed in'),
+      ...(madeUp === 'same'
+        ? [{ text: `If every path answers a made-up ${name}, make the lab check ${name}s (its real sign-in service or an emulator that `
+          + 'refuses unknown ones), boot the lab again, then test again', command: null }]
+        : []),
+    ],
+    facts: null,
+  })
+}
+
+/**
+ * Sign in as one persona on the server and say its verdict (`ok` signed in; `inconclusive` proved no account;
  * `rate_limited` the app is throttling sign-ins; anything else failed).
  * @param {import('./persona-verify-request.mjs').VerifyTarget} target what to ask the app with
  * @param {PersonaView} persona @param {'quote' | 'refer'} words how a provider's own message is said
@@ -192,6 +224,8 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     }) }
   }
   if (check.outcome === 'inconclusive') {
+    const unproven = wordsForMadeUp(result?.madeUp, persona, where, nameOther)
+    if (unproven !== null) return { status: 'inconclusive', check, say: unproven }
     // The token-account page helps only before the agent has named a request: a named one that answers alike is public.
     const token = persona.authKind === 'login' && target.kind === 'saved'
     const it = check.method === 'POST' ? 'it' : 'the page'

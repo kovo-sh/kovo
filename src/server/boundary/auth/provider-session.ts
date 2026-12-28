@@ -24,7 +24,7 @@ export async function onceAborted(signal: AbortSignal): Promise<null> {
 }
 
 /**
- * Open the app at `appUrl` again, from a page that still asks for a code or shows its sign-in form. True once the app's
+ * Open the app at `appUrl` again, from a page that still asks for a code or shows its sign-in form. Returns once the app's
  * cookies hold a session of the provider's; it throws what Kovo saw when they do not.
  */
 export async function openSignedInAtProvider(
@@ -35,7 +35,7 @@ export async function openSignedInAtProvider(
     readonly assertLive: () => void
     readonly appCookies: () => Promise<readonly { readonly value: string }[]>
   },
-): Promise<true> {
+): Promise<void> {
   const { appUrl, timeoutMs, assertLive, appCookies } = options
   const open = async (): Promise<void> => {
     assertLive()
@@ -55,5 +55,4 @@ export async function openSignedInAtProvider(
     )
   // The app answered that page before the browser had the session: only now does it answer the account.
   await open()
-  return true
 }

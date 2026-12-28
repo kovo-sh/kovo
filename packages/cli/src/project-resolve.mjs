@@ -1,6 +1,7 @@
 // The Kovo project a command without `--project` acts on: the lab booted for the current folder, else the app
 // `kovo setup` chose, by the same repo rule as `kovo lab boot`.
 import { dirname, resolve } from 'node:path'
+import { knownFolder } from './app-folder.mjs'
 import { gitTopLevel } from './app-pick.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { findLabRepo } from './lab-repo.mjs'
@@ -12,8 +13,9 @@ import { labProjectId, loadSetupState } from './setup-state.mjs'
  *   | { kind: 'none' }} ResolvedProject
  */
 
-/** The lab booted from exactly this folder. @param {string} home @param {string} repo */
-function labAt(home, repo) {
+/** The lab booted from exactly this folder, by the path Kovo knows it by. @param {string} home @param {string} path */
+function labAt(home, path) {
+  const repo = knownFolder(home, [], path)
   const name = labProjectName(repo)
   const record = readLabRecord(home, name)
   return record === null ? null : { record, lab: { repo, name } }
@@ -50,7 +52,7 @@ export async function resolveProject(ctx, home) {
     const projectId = rec.status === 'done' ? rec.details.projectId : undefined
     return typeof projectId === 'string' ? { kind: 'running_url', projectId } : { kind: 'none' }
   }
-  const found = await findLabRepo(ctx, {}, { gitTopLevel }, state)
+  const found = await findLabRepo(ctx, home, {}, { gitTopLevel }, state)
   if (found === null) return { kind: 'none' }
   const projectId = labAt(home, found.repo)?.record.projectId ?? labProjectId(state, found.repo)
   return projectId === null

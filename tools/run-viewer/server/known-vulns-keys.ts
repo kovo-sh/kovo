@@ -1,8 +1,9 @@
 /**
- * The answer keys: which flaws an app is known to have, one JSON file per app (or per version of its key), read once at
- * start from the folder `--keys-dir` names. Never from a run folder or the checkout: `known-vulns-guard.ts` refuses those.
+ * The answer keys: which flaws an app is known to have, one JSON file per app (or per version of its key), read from the
+ * folder `--keys-dir` names, and again once a file in it changes. Never from a run folder or the checkout:
+ * `known-vulns-guard.ts` refuses those.
  */
-import { readdirSync } from 'node:fs'
+import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { readRegularFile } from '../collect/redact-copy.ts'
@@ -24,14 +25,17 @@ const keySchema = z
       .array(
         z.object({
           ...{ caseId: text, title: text, description: z.string(), severity: text },
-          ...{ vulnClass: text, expectedCheck: z.string(), ...endpoint },
+          ...{ vulnClass: text, expectedCheck: z.string().nullable(), ...endpoint },
           matchEndpoints: z.array(z.object(endpoint)).default([]),
-          solutionRef: z.string().optional(),
-          solutionText: z.string().optional(),
+          solutionRef: z.string().nullish(),
+          solutionText: z.string().nullish(),
           /** Where the flaw is attacked, as the solution says; empty when it names none. */
           parameter: z.string().nullish(),
-          /** How the solution was linked to this flaw. By number only, or not said: it may be another flaw's. */
-          solutionMatch: z.enum(['exact_id', 'unique_route', 'number_only']).default('number_only'),
+          /** How the solution was linked to this flaw. By number only, not at all, or not said: it may be another flaw's. */
+          solutionMatch: z
+            .enum(['exact_id', 'unique_route', 'number_only', 'none'])
+            .nullish()
+            .transform(match => match ?? 'number_only'),
         }),
       )
       .min(1),
@@ -44,13 +48,13 @@ export type KnownCase = AnswerKey['cases'][number]
 
 /** Whether what the solution says is this flaw's. What is not confirmed never leaves the server. */
 export const isSolutionConfirmed = ({ solutionMatch }: KnownCase): boolean =>
-  solutionMatch !== 'number_only'
+  solutionMatch === 'exact_id' || solutionMatch === 'unique_route'
 
 /** Every version of each app's key, the newest first. */
 export type AnswerKeys = ReadonlyMap<string, readonly AnswerKey[]>
 
 /** A file that cannot be read as a key is left out whole and named in `problems`, for the person running the viewer only. */
-export function loadAnswerKeys(dir: string): {
+function loadAnswerKeys(dir: string): {
   readonly keys: AnswerKeys
   readonly problems: readonly string[]
 } {
@@ -68,6 +72,54 @@ export function loadAnswerKeys(dir: string): {
     }
   found.sort((a, b) => Date.parse(b.keyDate) - Date.parse(a.keyDate))
   return { keys: Map.groupBy(found, ({ app }) => app), problems }
+}
+
+/** Changes whenever a key is added, taken away or written anew, also under its old time or as a link to another folder. */
+function stampOf(dir: string): string {
+  const names = readdirSync(dir).filter(name => name.endsWith('.json'))
+  const files = names
+    .sort()
+    .map(name => [name, lstatSync(join(dir, name), { bigint: true })] as const)
+  return [['', statSync(dir, { bigint: true })] as const, ...files]
+    .map(([name, { ino, size, mtimeNs, ctimeNs }]) => [name, ino, size, mtimeNs, ctimeNs].join(':'))
+    .join('\n')
+}
+
+export interface AnswerKeyStore {
+  /** As the folder is now. None when it cannot be read, or may no longer be: older keys are never kept instead. */
+  readonly current: () => AnswerKeys
+}
+
+/** `whyRefused` is asked before each reading of the files, as the folder may have become a link to another one. */
+export function createAnswerKeyStore(dir: string, whyRefused: () => string | null): AnswerKeyStore {
+  let read: { readonly stamp: string; readonly keys: AnswerKeys } | null = null
+  const load = (): AnswerKeys => {
+    const refused = whyRefused()
+    if (refused !== null) throw new Error(refused)
+    const { keys, problems } = loadAnswerKeys(dir)
+    for (const problem of problems) console.error(problem)
+    return keys
+  }
+  return {
+    current() {
+      let stamp: string
+      try {
+        // Before the files are read, so that one written meanwhile is read again next time.
+        stamp = stampOf(dir)
+      } catch (error) {
+        stamp = `unreadable: ${String(error)}`
+      }
+      if (read?.stamp === stamp) return read.keys
+      let keys: AnswerKeys = new Map()
+      try {
+        keys = load()
+      } catch (error) {
+        console.error('run viewer: the answer keys cannot be read:', error)
+      }
+      read = { stamp, keys }
+      return keys
+    },
+  }
 }
 
 /** Null: a clean twin, or an app without a key. */

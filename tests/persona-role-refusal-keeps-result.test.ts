@@ -42,8 +42,10 @@ async function app(t: TestContext, authKind: 'login' | 'bearer') {
       signIns += 1
       return void answer(200, '{}')
     }
+    // Only a session this app issued: the scripted browser holds one more than the sign-ins counted before it.
+    const session = Number(/sid=s(\d+)$/.exec(req.headers.cookie ?? '')?.[1] ?? 0)
     const known =
-      /sid=s\d+/.test(req.headers.cookie ?? '') || req.headers.authorization === `Bearer ${TOKEN}`
+      (session > 0 && session <= signIns) || req.headers.authorization === `Bearer ${TOKEN}`
     if (now.refuseAll) return void answer(403, '{}')
     if (req.url === '/me')
       return void answer(known ? now.meStatus : 401, known ? '{"id":7,"name":"Ada"}' : '{}')

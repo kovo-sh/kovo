@@ -16,7 +16,7 @@ import { redactText } from './fix-prompt.mjs'
 import { labEngine } from './lab-boot.mjs'
 import { runningEmulate } from './lab-emulate.mjs'
 import { lastLine } from './lab-network.mjs'
-import { readLabSecrets } from './lab-repo-config.mjs'
+import { labSecretsToHide } from './lab-repo-config.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { labVendorDecision } from './lab-vendors.mjs'
 import { connect, personaLab, personaProject, personaRef, pickPersona, textEmit, usage } from './persona-context.mjs'
@@ -160,7 +160,7 @@ async function fakeStripe(engine, lab) {
     ...(Array.isArray(seed.webhooks) ? seed.webhooks : [])
       .filter(h => typeof h?.secret === 'string' && h.secret !== '')
       .map(h => ({ name: 'webhook secret', value: h.secret })),
-    ...readLabSecrets(lab.repo),
+    ...labSecretsToHide(lab.repo),
   ].map(secret => ({ ...secret, from: 'the lab' }))
   const hide = labSecretScrub(secrets, ({ name }) => `[${name}]`)
   const scrub = text => redactText(hide(String(text)))

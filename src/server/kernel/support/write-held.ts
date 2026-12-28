@@ -35,6 +35,7 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
 import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
 import { foldOutcome, writeAccepted } from '../../protocol/wire-outcome.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -42,7 +43,13 @@ import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/t
 import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
-import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import {
+  boundedCanonicalJson,
+  collectJsonLeavesBounded,
+  type JsonLeaf,
+  leafVisitor,
+  walkJsonBounded,
+} from './bounded-json-walk.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
 import {
   credentialFreeDenial,
@@ -53,7 +60,8 @@ import {
 } from './delete-held.ts'
 import { foldIdentityText } from './entity-handle.ts'
 import { bindEvidence, operationBindingSuffix, operationRequirement } from './evidence-binding.ts'
-import { sealedResponseJsonReadings } from './principal-planes.ts'
+import { htmlElementSpans, type HtmlElementSpan } from './html-element-spans.ts'
+import { principalPlanesOf, sealedResponseJsonReadings } from './principal-planes.ts'
 import {
   credentialHeaderEntries,
   nonCredHeadersMatch,
@@ -238,6 +246,13 @@ export interface EffectWindow<X> {
   readonly explains: (w: X, later: X) => boolean
 }
 
+/** The exchanges the host order proves to lie between two reads of the round. */
+export const exchangesBetween = <X>(
+  { round, precedes }: Pick<EffectWindow<X>, 'round' | 'precedes'>,
+  read: X,
+  later: X,
+): readonly X[] => round.filter(x => x !== read && precedes(read, x) && precedes(x, later))
+
 /** An effect one cited readback shows. It is no proof yet: only {@link confirmReadbackEffect} makes it one. */
 export interface PersistedEffect<X> {
   readonly read: X
@@ -265,10 +280,7 @@ export function confirmReadbackEffect<X>(
   const { read, shows, window: w } = effect
   const held = heldToWindowEnd(read, {
     ...w,
-    endedBefore: later =>
-      w.round.some(
-        x => x !== read && w.precedes(read, x) && w.precedes(x, later) && w.explains(x, later),
-      ),
+    endedBefore: later => exchangesBetween(w, read, later).some(x => w.explains(x, later)),
     holds: later => !w.readable(later) || shows(later),
   })
   return held && shows(read) ? (Object.freeze({ read }) as ConfirmedReadbackEffect<X>) : null
@@ -332,6 +344,9 @@ export const selectorPlane = (plane: HeaderPlane): HeaderPlane => ({
 const sameSelectorHeaders = (a: FactExchange, b: FactExchange): boolean =>
   nonCredHeadersMatch(selectorPlane(a), selectorPlane(b))
 
+// ---- Which record a write, a readback or a page names. Every reading is credit polarity: `null` whenever the wire does
+// not name one record for sure, so a clean-up of a record that is not provably the credited one explains nothing.
+
 const segmentsOf = (f: FactExchange): readonly string[] =>
   (f.pathAndQuery.split('?', 1)[0] ?? '').split('/').filter(Boolean)
 
@@ -352,25 +367,6 @@ function leafSpellings(root: unknown, id: string): ReadonlySet<string> | null {
   return walked.kind === 'complete' ? found : null
 }
 
-/**
- * The target's id as the wire spells it: the sole spelling of `hint` among the probe's path segments and decoded
- * arguments, else among the readback request's. `null` (no later write provably names it) when neither carries it, when
- * one carries several, or when its arguments are unreadable.
- */
-function wireTargetId(
-  hint: string | null,
-  probe: FactExchange,
-  readback: FactExchange,
-): string | null {
-  if (hint === null) return null
-  for (const f of [probe, readback]) {
-    const spellings = leafSpellings([segmentsOf(f), f.args], hint)
-    if (spellings === null || spellings.size > 1) return null
-    for (const only of spellings) return only
-  }
-  return null
-}
-
 /** Every sealed JSON reading of `f`'s response (both of a repeated key); `null` when cut, or when `f` served no JSON. */
 function jsonReadingsOf(f: FactExchange): readonly unknown[] | null {
   const sealed = sealedResponseJsonReadings(f)
@@ -384,11 +380,59 @@ const ownIdsOf = (record: Record<string, unknown>): readonly string[] =>
     isRecordIdKey(k) && (typeof v === 'string' || typeof v === 'number') ? [String(v)] : [],
   )
 
+/** The HTML elements that hold one row of a listing. */
+// @syntactic-regex: wire-grammar WHATWG HTML §4.4.8 `li` and §4.9.8 `tr` — closed set
+const ROW_ELEMENTS: ReadonlySet<string> = new Set(['li', 'tr'])
+
+/**
+ * The ids of the rows that show `canary` on a server-rendered `page` (`recall-e53bf073c9`), as its own links spell them: an
+ * item link points directly or further below the page's own path (`/app/contacts/41` on `/app/contacts`). Each occurrence
+ * of `canary` must sit in the text or attributes of an item link, or else in the innermost row element, which must nest no
+ * other row and whose item links must all name one id. `null` for unbalanced markup, a page that sets its own link base, or any
+ * occurrence that no row names (a flash message beside the list).
+ */
+function linkedRowIdsOf(page: FactExchange, canary: string): readonly string[] | null {
+  const { response } = principalPlanesOf(page)
+  if (response.kind !== 'whole' || canary === '') return null
+  const { text } = response
+  const spans = htmlElementSpans(text)
+  if (spans === null || spans.some(s => s.name === 'base')) return null
+  const base = segmentsOf(page)
+  const itemOf = (s: HtmlElementSpan): string | null => {
+    const href = s.name === 'a' ? s.attributes.find(a => a.name === 'href')?.value : undefined
+    if (href === undefined) return null
+    let url: URL
+    try {
+      url = new URL(decodeHtmlWireCharRefs(href), new URL(page.pathAndQuery, page.origin))
+    } catch {
+      return null // an unparseable link names no item
+    }
+    const at = url.pathname.split('/').filter(Boolean)
+    if (url.origin !== page.origin || !isPrefix(base, at)) return null
+    return at[base.length] ?? null
+  }
+  const within = (outer: HtmlElementSpan): readonly HtmlElementSpan[] =>
+    spans.filter(s => s !== outer && s.start >= outer.start && s.end <= outer.end)
+  const ids = new Set<string>()
+  for (let at = text.indexOf(canary); at >= 0; at = text.indexOf(canary, at + 1)) {
+    const around = spans.filter(s => s.start <= at && at + canary.length <= s.end)
+    const holder = around.findLast(s => ROW_ELEMENTS.has(s.name) || itemOf(s) !== null)
+    if (holder === undefined) return null
+    const inside = within(holder)
+    if (inside.some(s => ROW_ELEMENTS.has(s.name))) return null
+    const named = new Set([holder, ...inside].flatMap(s => itemOf(s) ?? []))
+    if (named.size !== 1) return null
+    for (const id of named) ids.add(id)
+  }
+  return ids.size > 0 ? [...ids] : null
+}
+
 /**
  * The own ids of every record that shows `canary` at `key` (`null`: at any key) in `readback`: the innermost object around
  * each such leaf.
  * `null` unless every JSON reading was walked whole, names the same non-empty id set, and gives each of those records
- * exactly one own id (a leaf outside any record, or a record with no id or several, names no row for sure).
+ * exactly one own id (a leaf outside any record, or a record with no id or several, names no row for sure). A
+ * server-rendered page names its rows by their links ({@link linkedRowIdsOf}).
  */
 export function canaryRowIdsOf(
   readback: FactExchange,
@@ -421,10 +465,19 @@ export function canaryRowIdsOf(
     )
     return walked.kind === 'complete' && !ambiguous && ids.size > 0 ? ids : null
   }
-  const [first, ...rest] = jsonReadingsOf(readback)?.map(idsIn) ?? []
+  const json = jsonReadingsOf(readback)
+  // A page has no keys, so only a claim over any key reads one.
+  if (json === null) return key === null ? linkedRowIdsOf(readback, canary) : null
+  const [first, ...rest] = json.map(idsIn)
   if (!first) return null
   const agrees = rest.every(ids => ids?.size === first.size && [...ids].every(id => first.has(id)))
   return agrees ? [...first] : null
+}
+
+/** The one row of `readback` that shows `canary`, by own id ({@link canaryRowIdsOf}; `null` for none or several). */
+export const soleRowShowing = (readback: FactExchange, canary: string): string | null => {
+  const rows = canaryRowIdsOf(readback, canary, null)
+  return rows?.length === 1 ? rows[0]! : null
 }
 
 /**
@@ -487,6 +540,25 @@ function outermostRecords(
 function singletonIds(root: unknown): readonly string[] | null {
   const outer = outermostRecords(root)
   return outer !== null && !outer.listed && outer.records.length === 1 ? outer.records[0]! : null
+}
+
+/**
+ * The target's id as the wire spells it: the sole spelling of `hint` among the probe's path segments and decoded
+ * arguments, else among the readback request's. `null` (no later write provably names it) when neither carries it, when
+ * one carries several, or when its arguments are unreadable.
+ */
+function wireTargetId(
+  hint: string | null,
+  probe: FactExchange,
+  readback: FactExchange,
+): string | null {
+  if (hint === null) return null
+  for (const f of [probe, readback]) {
+    const spellings = leafSpellings([segmentsOf(f), f.args], hint)
+    if (spellings === null || spellings.size > 1) return null
+    for (const only of spellings) return only
+  }
+  return null
 }
 
 /**
@@ -680,6 +752,40 @@ const deletesLeakedRow = (
   [readback, probe].some(c => sameQueryReading(w.pathAndQuery, c.pathAndQuery)) &&
   segmentsOf(readback).at(-1) !== id &&
   itemIdBelow(w, readback, probe) === id
+
+/** Every scalar leaf of `f`'s decoded arguments (none when they were not read whole). */
+const argLeavesOf = (f: FactExchange): readonly JsonLeaf[] => {
+  const leaves = f.decodeSucceeded ? collectJsonLeavesBounded(f.args) : null
+  return leaves?.kind === 'ok' ? leaves.value : []
+}
+
+/**
+ * `w` is an accepted write to the very record the probe wrote and the readback shows as `row`, whatever path reads it back
+ * (`recall-3cb592a9af`: `PATCH /users/7` beside `GET /me`): both went to one resource whose path ends in `row`, or whose
+ * same operation takes `row` in the same own-id argument.
+ */
+const rewritesShownRow = (
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  row: string,
+): boolean => {
+  if (!acceptedBesideReadback(w, readback, probe) || !sameResource(w, probe)) return false
+  if (segmentsOf(probe).at(-1) === row) return true
+  if (!bindEvidence([operationRequirement(probe, w)]).bound) return false
+  const named = (f: FactExchange): readonly string[] =>
+    argLeavesOf(f).flatMap(l => (isRecordIdKey(l.key) && String(l.value) === row ? [l.path] : []))
+  const own = named(probe)
+  return named(w).some(path => own.includes(path))
+}
+
+/** `w` cleans up the row `row` the readback shows: it deletes it, or writes it again where the probe did. */
+const changesShownRow = (
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  row: string,
+): boolean => deletesLeakedRow(w, readback, probe, row) || rewritesShownRow(w, readback, probe, row)
 
 /**
  * The path prefix, strictly below the readback's own path, that names the item `target`: where the probe's path carries
@@ -893,7 +999,9 @@ export function sealedEffect(
   const { leakedRowId: row } = c
   const ends = committedAfter(
     claim,
-    x => claim.writesTarget(x) || (row !== null && claim.deletesRow(x, row)),
+    x =>
+      claim.writesTarget(x) ||
+      (row !== null && changesShownRow(x.fact, c.read.fact, c.probe.fact, row)),
   )
   return {
     read: claim.readback,
@@ -1044,7 +1152,7 @@ export const writesCreditedTarget = (w: FactExchange, r: RecordedRound): boolean
   commitsWrite(w) &&
   (((r.before !== null || w.method !== 'POST') &&
     writesReadbackTarget(w, r.readback, r.probe, r.before ?? r.readback, r.targetId)) ||
-    (r.leakedRowId !== null && deletesLeakedRow(w, r.readback, r.probe, r.leakedRowId)))
+    (r.leakedRowId !== null && changesShownRow(w, r.readback, r.probe, r.leakedRowId)))
 
 /** `f` is an action directly below the readback's own path (`/wallets/7/credit` of `/wallets/7`). */
 const actsOn = (f: FactExchange, readback: FactExchange): boolean => {
@@ -1052,20 +1160,83 @@ const actsOn = (f: FactExchange, readback: FactExchange): boolean => {
   return at.length === base.length + 1 && isPrefix(base, at)
 }
 
+/** The amount a leaf states: a JSON number, or its plain decimal spelling (a form field, a quoted amount). */
+const amountOf = ({ value }: JsonLeaf): number | null => {
+  if (typeof value === 'number') return value
+  // @syntactic-regex: rfc RFC 8259 §6 number without an exponent.
+  return typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : null
+}
+
+/** `a` and `b` are one amount, up to the rounding of a decimal balance. */
+const sameAmount = (a: number, b: number): boolean =>
+  Math.abs(Math.abs(a) - Math.abs(b)) <= 1e-9 * Math.max(1, Math.abs(b))
+
+/** `w` is another accepted action on the readback's object, beside the probe's own. */
+const actsBesideProbe = (w: FactExchange, r: RecordedRound): boolean =>
+  !replays(w, r.probe) &&
+  commitsWrite(w) &&
+  [w, r.probe].every(f => f.transport === 'rest' && actsOn(f, r.readback)) &&
+  acceptedBesideReadback(w, r.readback, r.probe)
+
 /**
- * `w` is another accepted action on the readback's object, beside the probe's own, whose request states the very amount
- * the value moved by. An action that states no such amount (a note, a tag) explains no move.
+ * `w`, one of the writes `between` the credited read and a later one, compensates the very amount the value moved by
+ * (`recall-b30c5e1e01`, `recall-a3862d6f15`). Its request states that amount as a JSON number; or, in the field where the
+ * probe states its own amount and in any encoding, all accepted actions `between` on `w`'s path add up to it. An action that states no
+ * such amount (a note, a tag), or an unread one among them, explains no move.
  */
-export function statesMove(w: FactExchange, r: RecordedRound, move: number): boolean {
-  if (replays(w, r.probe) || !commitsWrite(w) || !w.decodeSucceeded) return false
-  if (![w, r.probe].every(f => f.transport === 'rest' && actsOn(f, r.readback))) return false
-  if (!acceptedBesideReadback(w, r.readback, r.probe)) return false
-  let stated = false
-  const walked = walkJsonBounded(
-    w.args,
-    leafVisitor(v => {
-      if (typeof v === 'number' && Math.abs(v) === Math.abs(move)) stated = true
-    }),
-  )
-  return walked.kind === 'complete' && stated
+export function statesMove(
+  w: FactExchange,
+  between: readonly FactExchange[],
+  r: RecordedRound,
+  move: number,
+): boolean {
+  if (!Number.isFinite(move) || move === 0 || !w.decodeSucceeded || !actsBesideProbe(w, r))
+    return false
+  const amountAt = (f: FactExchange, path: string): number | null => {
+    const leaf = argLeavesOf(f).find(l => l.path === path)
+    return leaf === undefined ? null : amountOf(leaf)
+  }
+  /** `amount` at `path` moves the value back: on the probe's own endpoint the probe's sign moves it further on. */
+  const compensates = (path: string, amount: number): boolean =>
+    sameAmount(amount, move) &&
+    !(sameResource(w, r.probe) && amount * (amountAt(r.probe, path) ?? 0) > 0)
+  if (argLeavesOf(w).some(l => typeof l.value === 'number' && compensates(l.path, l.value)))
+    return true
+  const actions = between.filter(x => sameResource(x, w) && actsBesideProbe(x, r))
+  return argLeavesOf(r.probe).some(({ path }) => {
+    if (amountAt(r.probe, path) === null) return false
+    // An unread amount makes the sum `NaN`, which equals no move.
+    const sum = actions.reduce((total, x) => total + (amountAt(x, path) ?? Number.NaN), 0)
+    return compensates(path, sum)
+  })
+}
+
+/** One accepted attempt of a repeated write, between the reads around it. */
+export interface RecordedAttempt {
+  readonly before: FactExchange
+  readonly probe: FactExchange
+  readonly readback: FactExchange
+}
+
+/**
+ * How many of the rows the `attempts` created ({@link createdRowId}) `later` lacks because a write `between` deleted exactly
+ * that row (`recall-259727434d`). Zero when any of them is gone with no such delete: the app dropped that one itself.
+ */
+export function cleanedUpRows(
+  attempts: readonly RecordedAttempt[],
+  between: readonly FactExchange[],
+  later: FactExchange,
+): number {
+  const shown = jsonReadingsOf(later)
+  if (shown === null) return 0
+  const gone = attempts.flatMap(({ probe, before, readback }) => {
+    const id = createdRowId(probe, before, readback)
+    const isGone = id !== null && shown.every(r => leafSpellings(r, id)?.size === 0)
+    return isGone ? [{ id, probe, readback }] : []
+  })
+  const isDeleted = ({ id, probe, readback }: (typeof gone)[number]): boolean =>
+    between.some(
+      w => !replays(w, probe) && commitsWrite(w) && deletesLeakedRow(w, readback, probe, id),
+    )
+  return gone.every(isDeleted) ? gone.length : 0
 }

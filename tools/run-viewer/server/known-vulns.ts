@@ -14,6 +14,7 @@ import {
   splitOperationSuffix,
 } from '../../../src/server/protocol/operation-key.ts'
 import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir.ts'
+import { isUnauthenticatedPersonaId } from '../../../src/server/core/auth/unauthenticated-persona.ts'
 import { kernelRoute } from '../../../src/server/core/url/route-shape.ts'
 import { safeJsonParse } from '../../../src/server/core/ports/store-primitives.ts'
 import { readSurfaceCheckpoint } from '../../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
@@ -43,7 +44,14 @@ import type {
 } from '../shared.ts'
 import { type AnswerKey, isSolutionConfirmed, type KnownCase, pickKey } from './known-vulns-keys.ts'
 import { CaseMatcher, type DeclaredRoute, endpointsOf } from './known-vulns-match.ts'
-import { rejectReason, say, skipReason } from '../ui/known-vulns-wording.ts'
+import {
+  codeLabel,
+  rejectReason,
+  say,
+  sayCount,
+  sayRequests,
+  skipReason,
+} from '../ui/known-vulns-wording.ts'
 import { columnsOf } from './run-index.ts'
 import type { RunRecords } from './run-records.ts'
 
@@ -156,11 +164,51 @@ function declaredRoutes(db: DatabaseSync, runId: string): DeclaredRoute[] {
     .map(({ identity: { operation } }) => operation)
 }
 
+/** Whose login a request carried. */
+type Sender =
+  | { readonly kind: 'user'; readonly name: string }
+  | { readonly kind: 'no_login' }
+  | { readonly kind: 'not_recorded' }
+
+/** What the broker records of a request that carried no login of any kind, in place of the login's fingerprint. */
+const NO_LOGIN_SENT = 'anon'
+
+/** A missing name alone says little: the request may have carried a login Kovo had no name for. */
+function senderOf(name: string | null, fingerprint: string | null): Sender {
+  if (name === null)
+    return fingerprint === NO_LOGIN_SENT ? { kind: 'no_login' } : { kind: 'not_recorded' }
+  return isUnauthenticatedPersonaId(name) ? { kind: 'no_login' } : { kind: 'user', name }
+}
+
+function senderText(sender: Sender): string {
+  switch (sender.kind) {
+    case 'user':
+      return sender.name
+    case 'no_login':
+      return say('noLogin')
+    case 'not_recorded':
+      return say('userNotRecorded')
+  }
+}
+
+const isSuccess = (status: number): boolean => status >= 200 && status < 300
+
+const summaryOf = (requests: readonly Exchange[]): string => {
+  const senders = requests.map(({ sender }) => sender)
+  return sayRequests({
+    requests: requests.length,
+    users: new Set(senders.flatMap(own => (own.kind === 'user' ? [own.name] : []))).size,
+    hasNoLogin: senders.some(({ kind }) => kind === 'no_login'),
+    hasUnknownUser: senders.some(({ kind }) => kind === 'not_recorded'),
+    successful: requests.filter(({ status }) => isSuccess(status)).length,
+  })
+}
+
 interface Exchange {
   readonly id: string
   readonly method: string
   readonly target: string
-  readonly persona: string | null
+  readonly sender: Sender
   readonly status: number
   readonly at: number
   readonly worker: string | null
@@ -221,7 +269,7 @@ class RunFacts {
   /** Oldest first. Null: this run's Kovo saved no requests. `only`: just this one. */
   exchanges(only: string | null = null): Exchange[] | null {
     const needed = ['id', 'run_id', 'method', 'path_and_query', 'status', 'created_at']
-    const more = ['persona_handle', 'worker_id', 'assignment_id']
+    const more = ['persona_handle', 'credential_fingerprint', 'worker_id', 'assignment_id']
     const columns = columnsFor(this.db, 'broker_exchanges', needed, more)
     if (columns === null) return null
     const sql = `SELECT ${columns} FROM broker_exchanges WHERE run_id = ? AND id = coalesce(?, id)
@@ -233,7 +281,7 @@ class RunFacts {
         id: String(row.id),
         method: String(row.method).toUpperCase(),
         target: String(row.path_and_query),
-        persona: textOrNull(row.persona_handle),
+        sender: senderOf(textOrNull(row.persona_handle), textOrNull(row.credential_fingerprint)),
         status: Number(row.status),
         at: Number(row.created_at),
         worker: textOrNull(row.worker_id),
@@ -338,6 +386,8 @@ type Step = (typeof STEPS)[number]
 interface LeadFact {
   readonly cases: ReadonlySet<string>
   readonly fact: KnownVulnFact
+  /** What the review did with it. */
+  readonly review: KnownVulnFact
   readonly step: Step
 }
 
@@ -367,6 +417,16 @@ function reasonOfResult(result: LeadReviewRow['result']): ReasonText | null {
   return result.kind === 'skipped' ? skipReason(result.reason) : reasonOf(result.reason)
 }
 
+/** `rejectCode`: why its proof was rejected. */
+const leadFact = (
+  { vulnClass }: { readonly vulnClass: string },
+  rejectCode: string | null,
+): KnownVulnFact => ({
+  ...FACT,
+  text: say('leadOf', { vulnClass }),
+  reason: rejectCode === null ? null : reasonOf(rejectCode),
+})
+
 /** Every lead of the plan, and every stored one no plan names. `planRecorded`: false for a run from before plans were kept. */
 function readLeads(facts: RunFacts, isRunning: boolean) {
   const { matcher } = facts
@@ -384,12 +444,14 @@ function readLeads(facts: RunFacts, isRunning: boolean) {
       const reviewId =
         row.reviewId ?? (result.kind === 'merged' ? byId.get(result.into)?.reviewId : null)
       const key = lead?.operation ?? operation
+      const name = { vulnClass: lead?.vulnClass ?? vulnClass ?? '' }
       return {
         cases: key === null ? NO_CASES : matcher.matchKey(key),
         step: wasReviewed(result.kind) ? 'Review' : 'Lead',
-        fact: {
+        fact: leadFact(name, lead?.rejectCode ?? null),
+        review: {
           ...FACT,
-          text: `${say('leadOf', { vulnClass: lead?.vulnClass ?? vulnClass ?? '' })}: ${say(result.kind)}`,
+          text: say('reviewOf', { ...name, outcome: say(result.kind) }),
           reason: reasonOfResult(result),
           note: packetSha256 !== null && again.has(packetSha256) ? say('reviewedTwice') : null,
           reviewId: reviewId ?? null,
@@ -403,10 +465,13 @@ function readLeads(facts: RunFacts, isRunning: boolean) {
     return {
       cases: matcher.matchKey(lead.operation),
       step: result === undefined ? 'Lead' : 'Review',
-      fact: {
+      fact: leadFact(lead, lead.rejectCode),
+      review: {
         ...FACT,
-        text: `${say('leadOf', { vulnClass: lead.vulnClass })}: ${say(result ?? 'leadNotPlanned')}`,
-        reason: lead.rejectCode === null ? null : reasonOf(lead.rejectCode),
+        text: say('reviewOf', {
+          vulnClass: lead.vulnClass,
+          outcome: say(result ?? 'leadNotPlanned'),
+        }),
       },
     }
   })
@@ -458,7 +523,7 @@ export function knownVulnsOf(
       text: say(detail.verified === true ? 'proofConfirmed' : 'proofRejected', { check }),
       reason: detail.verified === true || code === null ? null : reasonOf(code),
     }
-    return { cases, fact }
+    return { cases, fact, isRejected: detail.verified !== true }
   })
 
   const kernels = facts
@@ -501,10 +566,10 @@ export function knownVulnsOf(
     const has = ({ cases: own }: { readonly cases: ReadonlySet<string> }) => own.has(caseId)
     const factsOf = (
       own: readonly { readonly fact: KnownVulnFact }[],
-      some: 'proofCount' | 'kernelCount' | 'leadCount',
+      some: string,
       none: 'noProofRecord' | 'noKernelRecord' | 'noLeadRecord',
     ): KnownVulnFacts => ({
-      text: own.length > 0 ? say(some, { count: own.length }) : say(none),
+      text: own.length > 0 ? some : say(none),
       items: own.map(({ fact }) => fact),
     })
     const requests = exchanges.filter(({ id }) => casesByExchange.get(id)!.has(caseId))
@@ -523,16 +588,22 @@ export function knownVulnsOf(
       ...ownLeads.map(({ step }) => step),
     ])
     const furthest = STEPS.findLast(step => reached.has(step))
-    const groups = Map.groupBy(requests, ({ persona, method, target, status }) =>
-      JSON.stringify([persona, shownRoute(method, target), status]),
+    const groups = Map.groupBy(requests, ({ sender, method, target, status }) =>
+      JSON.stringify([sender, shownRoute(method, target), status]),
     )
     const isUnmatchable = matcher.isUnmatchable(caseId)
     const shared = matcher.sharingWith(caseId).map(id => titles.get(id)!)
-    const foundLeads = factsOf(ownLeads, 'leadCount', 'noLeadRecord')
+    const reviews = [...ownLeads.map(({ review }) => review), ...pass]
+    const rejected = ownProofs.filter(({ isRejected }) => isRejected).length
+    const counts = [
+      requests.length > 0 ? sayCount('Request', requests.length) : nothingSent,
+      ...(ownProofs.length > 0 ? [sayCount('Proof', ownProofs.length)] : []),
+      ...(rejected > 0 ? [sayCount('Rejected', rejected)] : []),
+    ]
     return {
       ...{ id: caseId, title: known.title, description: known.description },
-      ...{ severity: known.severity, vulnClass: known.vulnClass },
-      expectedCheck: known.expectedCheck,
+      ...{ severity: known.severity, vulnClass: codeLabel(known.vulnClass) },
+      expectedCheck: known.expectedCheck ? codeLabel(known.expectedCheck) : null,
       parameter: isSolutionConfirmed(known) ? textOrNull(known.parameter) : null,
       routes: endpointsOf(known).map(({ method, pathTemplate }) => `${method} ${pathTemplate}`),
       score: scoreOf(score, caseId),
@@ -541,6 +612,7 @@ export function knownVulnsOf(
         : furthest === undefined
           ? nothingSent
           : say(`furthest${furthest}`),
+      counts: isUnmatchable || furthest === undefined ? null : counts.join(' · '),
       notices: [
         ...(shared.length > 0 ? [say('sharedRoute', { others: shared.join(', ') })] : []),
         ...(matcher.hasUnnamed(caseId) && !isUnmatchable ? [say('matchingUnavailable')] : []),
@@ -548,10 +620,9 @@ export function knownVulnsOf(
       records: isUnmatchable
         ? null
         : {
-            requests:
-              requests.length > 0 ? say('requestCount', { count: requests.length }) : nothingSent,
+            requests: requests.length > 0 ? summaryOf(requests) : nothingSent,
             groups: [...groups.values()].map(own => ({
-              persona: own[0]!.persona ?? say('personaNotRecorded'),
+              persona: senderText(own[0]!.sender),
               route: shownRoute(own[0]!.method, own[0]!.target),
               status: own[0]!.status,
               requests: own.map(exchange => ({
@@ -559,9 +630,17 @@ export function knownVulnsOf(
                 kernel: [...(badges.get(exchange.id) ?? [])],
               })),
             })),
-            proofs: factsOf(ownProofs, 'proofCount', 'noProofRecord'),
-            kernel: factsOf(ownKernels, 'kernelCount', 'noKernelRecord'),
-            leads: { ...foundLeads, items: [...foundLeads.items, ...pass] },
+            proofs: factsOf(
+              ownProofs,
+              say('proofCount', { count: ownProofs.length }),
+              'noProofRecord',
+            ),
+            kernel: factsOf(ownKernels, sayCount('Kernel', ownKernels.length), 'noKernelRecord'),
+            leads: factsOf(ownLeads, say('leadCount', { count: ownLeads.length }), 'noLeadRecord'),
+            review: {
+              text: say('review'),
+              items: reviews.length > 0 ? reviews : [{ ...FACT, text: say('leadNotPlanned') }],
+            },
           },
       similarRoutes: isUnmatchable
         ? []

@@ -2,7 +2,7 @@
  * Persona sign-in probe (`testPersonaAuth`): replays one persona's custody against an allowlisted origin through the
  * request broker, follows at most one same-origin non-login redirect, and compares the answer with repeated signed-out
  * ones (`signed-out-differential.ts`), so a public shell, or a page whose every answer differs, is `inconclusive` instead
- * of a false-green sign-in. When nobody named a check page, a `GET` the signed-in page sent itself that passes the same
+ * of a false-green sign-in; so is an app that answers a made-up credential like the account's. When nobody named a check page, a `GET` the signed-in page sent itself that passes the same
  * comparison replaces it. A check a fresh sign-in left `inconclusive` never signs in again for the same answer. Every
  * verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
  * The one exception is a page named for one check that refuses the persona's role (`403`) while the page of its last good
@@ -19,13 +19,19 @@ import {
 } from '../transport/broker-response-custody.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../transport/persona-auth-custody.ts'
 import {
+  recordedLoginUrl,
   recordPersonaSignInCheck,
   saveCheckRequest,
   storedCheckRequestOf,
   undecidedCheckKey,
 } from '../custody/persona-sign-in-check.ts'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
-import { accountKeysOf, checkWire, namedCheckRequest } from './persona-check-request.ts'
+import {
+  accountKeysOf,
+  checkWire,
+  namedCheckRequest,
+  resolveSameOriginRedirectPath,
+} from './persona-check-request.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import {
   describeHeldSession,
@@ -40,44 +46,25 @@ import { calibrationForRequest, detectSessionExpiry } from './session-liveness.t
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
-import { checkAnswer, compareSignedOut, describeDifferential } from './signed-out-differential.ts'
-import type { CheckAnswer, SignedOutDifferential } from './signed-out-differential.ts'
+import { madeUpAccountOf } from './made-up-account.ts'
+import {
+  checkAnswer,
+  compareMadeUp,
+  compareSignedOut,
+  describeDifferential,
+  describeMadeUp,
+} from './signed-out-differential.ts'
+import type {
+  CheckAnswer,
+  MadeUpDifferential,
+  SignedOutDifferential,
+} from './signed-out-differential.ts'
 import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { redact } from '../../redact.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-
-function resolveSameOriginRedirectPath(origin: string, location: string): string | null {
-  try {
-    const resolved = new URL(location, origin)
-    if (resolved.origin !== origin) return null
-    return `${resolved.pathname}${resolved.search}`
-  } catch {
-    return null
-  }
-}
-
-/**
- * The sign-in page this persona's dead session redirects to: its own recorded `loginUrl`, else the one login URL the
- * project's personas record on `origin` (a cookie, token or JSON-login persona records no page of its own). Several distinct
- * recorded URLs on that origin leave it unknown (never a guess).
- */
-function recordedLoginUrl(
-  storage: Store,
-  projectId: string,
-  own: string | undefined,
-  origin: string,
-): string | undefined {
-  if (own) return own
-  const recorded = new Set<string>()
-  for (const sibling of storage.session.listProjectPersonas(projectId)) {
-    const url = loginTargetsOf(sibling.loginConfig).loginUrl
-    if (url && URL.canParse(url) && new URL(url).origin === origin) recorded.add(url)
-  }
-  return recorded.size === 1 ? [...recorded][0] : undefined
-}
 
 interface PersonaAuthTestInput {
   projectId: string
@@ -110,6 +97,8 @@ interface PersonaAuthTestResult {
   session: Exclude<CheckedSession['kind'], 'stored'> | null
   /** How the signed-out answers compare; null when they were not asked for or could not be read. */
   signedOut: Exclude<SignedOutDifferential['kind'], 'unreadable'> | null
+  /** How the answer to a made-up credential compares; null when it was not asked for or could not be read. */
+  madeUp: Exclude<MadeUpDifferential['kind'], 'unreadable'> | null
   /** The page of the last good check, when it still answers a session the named page refused for its role; else null. */
   stillGoodAt: string | null
 }
@@ -157,7 +146,9 @@ type FreshSignIn =
   | { readonly kind: 'verdict'; readonly result: PersonaAuthTestResult }
 
 /** What a check that never opened its page says of a session and the signed-out answers. */
-const NOTHING_CHECKED = { session: null, signedOut: null, stillGoodAt: null } as const
+const NOTHING_CHECKED = {
+  ...{ session: null, signedOut: null, madeUp: null, stillGoodAt: null },
+} as const
 
 /**
  * How every request of a check is sent: as a session liveness probe whose rejection is the answer the check asked for.
@@ -316,7 +307,7 @@ async function probePersonaAuth(
     if (signIn.kind === 'verdict') return signIn.result
     const result = await checkSession(scope, signIn)
     return result.outcome === 'inconclusive' && scope.checkPage === 'default'
-      ? ((await checkOnPageGet(scope, signIn, result.signedOut)) ?? result)
+      ? ((await checkOnPageGet(scope, signIn, result)) ?? result)
       : await judged(result, signIn)
   } finally {
     ksBound.release()
@@ -481,14 +472,14 @@ function checkGrant({ project, resolved, persona, origin }: CheckScope) {
 }
 
 /**
- * The verdict of an unnamed check whose default page cannot tell signed in from signed out (`signedOut`: why), from the
+ * The verdict of an unnamed check whose default page proves no session (`signedOut`, `madeUp`: why), from the
  * signed-in page's own `GET`s: the first one that passes the comparison a named page must pass (`compareSignedOut`) is the
  * check page. Null when none does, the app throttles, or the check ran out of time.
  */
 async function checkOnPageGet(
   scope: CheckScope,
   signIn: Extract<FreshSignIn, { kind: 'signed_in' }>,
-  signedOut: PersonaAuthTestResult['signedOut'],
+  { signedOut, madeUp }: PersonaAuthTestResult,
 ): Promise<PersonaAuthTestResult | null> {
   const { broker, project, persona, origin, signal, check } = scope
   const initialPath = scope.request.path
@@ -509,7 +500,9 @@ async function checkOnPageGet(
       check.request = request
       check.save = request
       const looks =
-        signedOut === 'varies' ? 'answers every request differently' : 'looks the same signed out'
+        signedOut === 'varies' || madeUp === 'varies'
+          ? 'answers every request differently'
+          : `looks the same ${madeUp === 'same' ? 'with a made-up session' : 'signed out'}`
       const why = `GET ${initialPath} ${looks}, so Kovo checked GET ${path}, which the signed-in page sent`
       return { ...result, authHint: `${why} · ${result.authHint}` }
     } catch (err) {
@@ -531,19 +524,20 @@ async function checkOnPageGet(
 }
 
 /**
- * Ask for the check page once more, with the session (`persona`) or signed out, following a redirect only where the first
+ * Ask for the check page once more, as an account of `grant` (`persona`) or signed out, following a redirect only where the first
  * answer's led (`followed`).
  */
 async function askAgain(
   scope: CheckScope,
   as: { readonly persona?: string },
   followed: string | null,
+  grant: ReturnType<typeof checkGrant> = checkGrant(scope),
 ): Promise<CheckAnswer> {
   const { broker, origin, request, signal } = scope
   const send = (sent: PersonaCheckRequest) =>
     broker.executeHttp(
       { origin, ...checkWire(sent, new URL(origin), companions(scope)), ...as, ...CHECK_REQUEST },
-      checkGrant(scope),
+      grant,
       signal,
     )
   let res = await send(request)
@@ -555,6 +549,18 @@ async function askAgain(
   if (redirectPath !== null && redirectPath === followed)
     res = await send({ method: 'GET', path: redirectPath })
   return checkAnswer(res, redirectPath)
+}
+
+/** Ask for the check page with a made-up credential of the persona's own form, on the persona's own origin. */
+function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
+  const made = madeUpAccountOf(scope.persona, scope.origin)
+  if (made === null) throw new Error('the account sends no credential Kovo could make up')
+  const { persona, secrets } = made
+  const grant = checkGrant(scope)
+  return askAgain(scope, { persona: persona.handle }, followed, {
+    ...grant,
+    ...{ personas: new Map([[persona.handle, persona]]), secrets: [...grant.secrets, ...secrets] },
+  })
 }
 
 /** Open the check page with the persona's current session and compare it with signed-out requests. */
@@ -699,17 +705,22 @@ async function checkSession(
   // inconclusive instead of returning a false-green sign-in verification. A target-supplied
   // `signed-in` status header is untrusted and never skips the differential.
   let signedOut: PersonaAuthTestResult['signedOut'] = null
+  let madeUp: PersonaAuthTestResult['madeUp'] = null
   if (ok) {
-    try {
-      const compared = await compareSignedOut(checkAnswer(res, authRedirectPath), {
-        signedIn: () => askAgain(scope, { persona: persona.handle }, authRedirectPath),
-        signedOut: () => askAgain(scope, {}, authRedirectPath),
-      })
+    const settle = (compared: SignedOutDifferential | MadeUpDifferential) => {
       ok = compared.kind === 'differs'
       // The page was answered with the session, but the app throttled the comparison: a wait settles it, not a new request.
       if (compared.kind === 'unreadable' && compared.why === 'throttled') limited = compared.limit
       inconclusive = !ok && limited === null
-      signedOut = compared.kind === 'unreadable' ? null : compared.kind
+      return compared.kind === 'unreadable' ? null : compared.kind
+    }
+    try {
+      const answered = checkAnswer(res, authRedirectPath)
+      const signedIn = () => askAgain(scope, { persona: persona.handle }, authRedirectPath)
+      const compared = await compareSignedOut(answered, {
+        ...{ signedIn, signedOut: () => askAgain(scope, {}, authRedirectPath) },
+      })
+      signedOut = settle(compared)
       hints.push(
         describeDifferential(compared, {
           ...{ method, app: new URL(origin), initialPath, effectivePath, status: res.status },
@@ -718,6 +729,14 @@ async function checkSession(
           scrub: text => redact(text, secrets),
         }),
       )
+      if (compared.kind === 'differs') {
+        const nobody = await compareMadeUp(answered, compared.signedOut, {
+          ...{ signedIn, madeUp: () => askMadeUp(scope, authRedirectPath) },
+        })
+        madeUp = settle(nobody)
+        const page = `${origin}${effectivePath}`
+        hints.push(...[describeMadeUp(nobody, method, page)].filter(hint => hint !== null))
+      }
     } catch (err) {
       if (err instanceof KillSwitchTrippedError || ks.isActive(tenantId)) {
         ks.assertAllowed(tenantId)
@@ -727,7 +746,8 @@ async function checkSession(
       ok = false
       inconclusive = true
       const reason = err instanceof Error ? err.message : String(err)
-      hints.push(`Inconclusive: anonymous comparison request failed (${redact(reason, secrets)})`)
+      const which = signedOut === null ? 'anonymous' : 'made-up credential'
+      hints.push(`Inconclusive: ${which} comparison request failed (${redact(reason, secrets)})`)
     }
   }
 
@@ -773,6 +793,7 @@ async function checkSession(
     retryAfterSec: outcome === 'rate_limited' ? (limited?.retryAfterSec ?? null) : null,
     session: session.kind === 'stored' ? null : session.kind,
     signedOut,
+    madeUp,
     stillGoodAt: null,
   }
 }

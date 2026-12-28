@@ -801,7 +801,7 @@ describe('no second start path', () => {
     assert.deepEqual(naming(/'mock-smtp'/), [
       'packages/cli/assets/emulate-compat/services/resend.mjs',
       'packages/cli/src/lab-ext.mjs',
-      'packages/cli/src/lab-supabase.mjs',
+      'packages/cli/src/lab-supabase-settings.mjs',
       'scripts/emulate-compat/run.mts',
       'src/server/runtime/lab/lab-ext-resolver.ts',
     ])

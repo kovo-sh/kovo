@@ -147,6 +147,13 @@ const UNANSWERED: ReadonlyArray<{
     server: /closed the connection before it answered POST/,
     said: /the app did not answer POST \/api\/auth\/login: it closed the connection first/,
   },
+  {
+    name: 'an answer that is no HTTP',
+    app: req => void req.socket.end('nonsense, not a status line\r\n\r\n'),
+    why: 'unreadable_answer',
+    server: /answer to POST .* was not readable as HTTP/,
+    said: /the app answered POST \/api\/auth\/login with something that is not readable as HTTP/,
+  },
 ]
 
 describe('an answer the proxy made itself', () => {
