@@ -186,6 +186,16 @@ describe('2. a conversation that still ends there earns one fresh one', () => {
     assert.match(JSON.stringify(faulted.detail['hostFaults']), /provider refused/)
   })
 
+  test('CLEAN: a conviction with an unestablished claim withdrawn is asked and retried once, and abstains', async t => {
+    const r = await reviewed(t, [
+      ...[submits(WRONG), UNESTABLISHED, submits(hedge()), submits(NAMED)],
+      ...[submits(hedge()), submits(NAMED), submits(CONVICTS), CONSISTENT],
+    ])
+    assert.deepEqual([r.outcomes, r.persisted], [INSUFFICIENT, 0])
+    assert.deepEqual([r.bodies.length, r.clarified, r.retried], [6, 2, 1])
+    assert.equal(typeof r.abstained?.['acquittalKey'] === 'string', false)
+  })
+
   test('no retry opens once the run is aborted', async t => {
     const s = await closeScan(t)
     s.seal(stripped())
@@ -217,11 +227,6 @@ describe('3. no other end is asked or retried', () => {
     ],
     ['an unusable check', [RIGHT, UNREADABLE, UNREADABLE, UNREADABLE], 'span_claim_decode_failed'],
     ['a conviction refuted twice', [WRONG, REFUTED, RIGHT, REFUTED], 'span_claim_mismatch'],
-    [
-      'a conviction with an unestablished claim withdrawn',
-      [WRONG, UNESTABLISHED, hedge()],
-      'label_insufficient_evidence',
-    ],
   ] as const
   for (const [name, script, reason] of cases)
     test(`CLEAN: ${name}`, async t => {

@@ -89,7 +89,7 @@ async function assess(
   }
 }
 
-/** How one conversation ended; `challenged`: the span-claim check refuted a conviction in it, or sent one back. */
+/** How one conversation ended; `challenged`: the span-claim check withheld a conviction in it for good, or contradicted one. */
 interface ConversationEnd {
   readonly end: Adjudication
   readonly challenged: boolean
@@ -100,8 +100,8 @@ interface ConversationEnd {
  * the check contradicted or found not established goes back once with the exact finding, and the call that follows is
  * assessed whole, from scratch. A second such finding settles the conversation whatever follows. A reviewer that
  * repeats an assessed call, or ends without another, keeps what that call settled: the same claims are never checked
- * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing,
- * unless a conviction was sent back before it.
+ * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing, also
+ * after a claim found not established; one that withdraws a contradicted conviction is final.
  */
 async function converse(
   pass: ConversationPass,
@@ -112,7 +112,8 @@ async function converse(
   const assessed: { readonly args: string; readonly end: Adjudication }[] = []
   /** The conviction the check withheld for good: nothing submitted later replaces it. */
   let refuted: Adjudication | null = null
-  let sentBack = false
+  /** The finding that sent a conviction back. */
+  let sentBack: 'contradicted' | 'not_established' | null = null
   let clarified = false
   const endOf = (args: unknown): Adjudication | undefined => {
     const text = JSON.stringify(args)
@@ -127,11 +128,11 @@ async function converse(
     switch (spanClaim.kind) {
       case 'contradicted':
       case 'not_established':
-        if (sentBack) {
+        if (sentBack !== null) {
           refuted = end
           return null
         }
-        sentBack = true
+        sentBack = spanClaim.kind
         tally.sentBack()
         return spanClaim.kind === 'contradicted'
           ? contradictedCorrectionOf(spanClaim.detail)
@@ -142,7 +143,8 @@ async function converse(
       default:
         return assertNever(spanClaim, 'SpanClaimFinding')
     }
-    if (sentBack || clarified || !isWellCitedInsufficient(end.reply, end.checks)) return null
+    if (sentBack === 'contradicted' || clarified) return null
+    if (!isWellCitedInsufficient(end.reply, end.checks)) return null
     clarified = true
     tally.clarified()
     return MISSING_FACT_QUESTION
@@ -172,7 +174,7 @@ async function converse(
     }
   }
   const end = await settled()
-  return { end, challenged: refuted !== null || sentBack }
+  return { end, challenged: refuted !== null || sentBack === 'contradicted' }
 }
 
 /** The second review of a reopened acquittal (`sibling-policy-reopen.ts`): one conversation, and no retry of it. */
