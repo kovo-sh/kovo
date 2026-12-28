@@ -77,7 +77,8 @@ function computer({
     if (line.includes('.DockerRootDir')) return ok(`${dataRoot}\n`)
     if (line.includes('.CgroupDriver')) return ok('{}\n')
     if (args[0] === 'info') return ok(`${version}\n`)
-    if (line.startsWith('system df')) return totals.length > 0 ? ok(totals.shift()) : no('timed out')
+    if (line.startsWith('system df'))
+      return totals.length > 0 ? ok(totals.shift()) : no('timed out')
     if (line.startsWith('image ls')) return ok(world.images.map(i => `${i.Id}\n`).join(''))
     if (line.startsWith('image inspect'))
       return ok(
@@ -118,7 +119,12 @@ function runtimeHost(world, homedir, files = {}) {
     notice: () => {},
     sleep: async () => {},
     fetch: async url => assert.fail(`no download expected: ${url}`),
-    fs: { ...fsp, readFile, access: async path => void (await readFile(path)), readdir: async () => [] },
+    fs: {
+      ...fsp,
+      readFile,
+      access: async path => void (await readFile(path)),
+      readdir: async () => [],
+    },
     exec: world.runner,
   }
 }
@@ -141,10 +147,10 @@ async function setUp(t, world) {
       request: async () => ({ status: 503, headers: {}, text: '' }),
       ...extra,
     })
-  // Not through the harness: it refuses an envelope that says a fact twice, and doctor's remediation repeats its rows' hints.
-  const doctor = async () => {
+  // Not through the harness: it refuses an envelope that says a fact twice, which doctor's and uninstall's do in their steps.
+  const plain = async args => {
     let stdout = ''
-    await runCli(['doctor', '--json'], {
+    await runCli(args, {
       env: {},
       cwd: homedir,
       homedir,
@@ -154,14 +160,14 @@ async function setUp(t, world) {
       stdout: text => (stdout += text),
       stderr: () => {},
     })
-    return { stdout, data: JSON.parse(stdout).data }
+    return { stdout, ...JSON.parse(stdout) }
   }
   const first = await run([
     ...['setup', '--json', '--runtime', 'native', '--skip-model-key'],
     ...['--app-url', 'http://127.0.0.1:3000'],
   ])
   assert.equal(first.data.complete, true, first.stdout)
-  return { ...h, homedir, run, doctor, first }
+  return { ...h, homedir, run, plain, first }
 }
 
 const dockerRow = out => out.data.checks.find(check => check.id === 'docker')
@@ -174,7 +180,7 @@ for (const [version, note] of [
   test(`the user's own Docker ${version}: setup and doctor say the same about it`, async t => {
     const kovo = await setUp(t, computer({ version }))
     assert.equal(kovo.first.data.runtimeNotice, note)
-    const row = dockerRow(await kovo.doctor())
+    const row = dockerRow(await kovo.plain(['doctor', '--json']))
     assert.equal(row.detail, `server ${version}. ${note}`)
   })
 }
@@ -188,10 +194,12 @@ test("Kovo's own Docker is not called the user's, also when the system's docker 
   assert.equal((await linux.install(runtimeHost(world, homedir))).reuse.kind, 'reused')
 
   // A computer without a set up Kovo: whose Docker Kovo would use is not decided.
-  const row = dockerRow(await h.cli(['doctor', '--json'], {
-    runner: world.runner,
-    request: async () => ({ status: 503, headers: {}, text: '' }),
-  }))
+  const row = dockerRow(
+    await h.cli(['doctor', '--json'], {
+      runner: world.runner,
+      request: async () => ({ status: 503, headers: {}, text: '' }),
+    }),
+  )
   assert.equal(row.detail, 'server 27.5.1')
 })
 
@@ -208,13 +216,13 @@ test('a stopped Docker has one cause in setup, doctor and the purge', async t =>
     setup.data.message,
   )
 
-  const doctor = await kovo.doctor()
+  const doctor = await kovo.plain(['doctor', '--json'])
   assert.equal(dockerRow(doctor).status, 'FAIL')
   assert.equal(dockerRow(doctor).detail, `${CAUSE}.`)
   assert.match(dockerRow(doctor).hint, /^Start Docker, then run setup again\./)
 
-  const purge = await kovo.run(PURGE)
-  assert.equal(purge.envelope.status, 'error')
+  const purge = await kovo.plain(PURGE)
+  assert.equal(purge.status, 'error')
   assert.ok(purge.data.message.includes(`${CAUSE}. Kovo's data may still be`), purge.data.message)
   assert.match(purge.data.message, /Start that Docker, then run `kovo uninstall --purge --json`/)
   assert.ok(existsSync(kovo.stateFile))
@@ -231,7 +239,11 @@ async function runUndo(t, { rmFails }) {
   assert.deepEqual(undo.leftovers, [sysctl])
   const bin = join(homedir, 'bin')
   const system = rmFails ? 'echo "rm: read-only" >&2; exit 1' : 'exit 0'
-  program(bin, 'rm', `#!/bin/sh\ncase "$2" in "${homedir}"/*) exec /bin/rm "$@" ;; esac\n${system}\n`)
+  program(
+    bin,
+    'rm',
+    `#!/bin/sh\ncase "$2" in "${homedir}"/*) exec /bin/rm "$@" ;; esac\n${system}\n`,
+  )
   const ran = spawnSync('/bin/sh', [undo.script], { env: { PATH: bin }, encoding: 'utf8' })
   return { ran, script: undo.script }
 }
@@ -276,7 +288,11 @@ async function purge(t, world) {
 for (const [what, totals, size] of [
   ['what Docker says', ['Images=10.83GB\n', 'Images=3.13GB\n'], '7.7 GB'],
   ['no size when Docker does not say', [], null],
-  ['no size when the difference is lost in the rounding', ['Images=108.3GB\n', 'Images=108.2GB\n'], null],
+  [
+    'no size when the difference is lost in the rounding',
+    ['Images=108.3GB\n', 'Images=108.2GB\n'],
+    null,
+  ],
 ]) {
   test(`the freed size of images that share layers is ${what}`, async t => {
     const images = [KOVO_IMAGE, WORKER_IMAGE].map(tag => image(tag, 5.4e9, '2026-06-01T00:00:00Z'))
@@ -289,7 +305,7 @@ for (const [what, totals, size] of [
   })
 }
 
-test('the proxy image an earlier Kovo left is named as maybe Kovo\'s, with the command, and stays', async t => {
+test("the proxy image an earlier Kovo left is named as maybe Kovo's, with the command, and stays", async t => {
   // Older than anything of the new Kovo's, like another image of the user's.
   const world = computer({
     images: [
@@ -302,7 +318,10 @@ test('the proxy image an earlier Kovo left is named as maybe Kovo\'s, with the c
   assert.match(data.message, /docker-socket-proxy:0\.3, 25 MB\. This image may be Kovo's/)
   assert.ok(data.message.includes(`\`docker image rm ${PROXY}\``), data.message)
   assert.doesNotMatch(data.message, /debian|labs used/)
-  assert.deepEqual(world.images.map(i => i.RepoTags[0]), [PROXY, 'debian:13'])
+  assert.deepEqual(
+    world.images.map(i => i.RepoTags[0]),
+    [PROXY, 'debian:13'],
+  )
   // The name Kovo looks for is the one its stack runs.
   const compose = readFileSync(join(ROOT, 'packages/cli/assets/docker-compose.yml'), 'utf8')
   assert.ok(compose.includes(`image: ${PROXY}\n`))
