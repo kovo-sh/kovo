@@ -52,6 +52,7 @@ const factsOf = (adapter: RunSurfaceAdapter): RootFooterFacts => ({
   secondsLeft: null,
   activeChildren: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+  servedLeads: [],
   maxChildren: 0,
   idleSlots: 0,
   uncollectedReports: 0,

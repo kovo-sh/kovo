@@ -15,6 +15,8 @@ import {
   type RootFooterFacts,
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
+import type { BoardLeadRow } from './board-lead-lifecycle.ts'
+import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
@@ -71,6 +73,8 @@ export interface RootSurfaceHost {
   liveSourceDirs(): LiveSourceDirs
   /** Raw operation, send, spec and route-file counts of the run's surface ledger. */
   surfaceTally(): RouteLedgerTally
+  /** The `open` leads that name a verified source line and an operation answered `2xx` (`servedLeadRowsOf`). */
+  servedLeads(open: readonly BoardLeadRow[]): readonly ServedLeadRow[]
   /** Every raw operation row, mount sighting, anchored directory and spec / sibling-file fact (`route-coverage.json`). */
   routeCoverage(): RouteCoverageFacts
   spendUsd(): number
@@ -98,12 +102,14 @@ export function rootFooterFactsOf(
 ): RootFooterFacts {
   const { host, board } = s
   const activeChildren = host.activeChildren()
+  const open = board.leads.openRows()
   return {
     budgetUsd: s.budgetUsd,
     spendUsd: host.spendUsd(),
     secondsLeft: s.secondsLeft,
     activeChildren,
-    openLeads: openLeadSplitOf(board.leads.openRows().map(r => r.lead.oracle)),
+    openLeads: openLeadSplitOf(open.map(r => r.lead.oracle)),
+    servedLeads: host.servedLeads(open),
     maxChildren: s.maxChildren,
     idleSlots: Math.max(0, s.maxChildren - activeChildren),
     uncollectedReports: host.uncollectedReports(),

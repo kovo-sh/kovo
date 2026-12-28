@@ -135,6 +135,7 @@ const fullFacts: RootFooterFacts = {
   secondsLeft: 300,
   activeChildren: 2,
   openLeads: { authz: 1, nonAuthz: 0, untagged: 0 },
+  servedLeads: [],
   maxChildren: 4,
   idleSlots: 2,
   uncollectedReports: 1,

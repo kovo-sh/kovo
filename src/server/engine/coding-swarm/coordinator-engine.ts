@@ -77,6 +77,7 @@ import {
   runStopReason,
   terminalDisposition,
 } from './run-stop-gate.ts'
+import { servedLeadRowsOf } from './served-lead-rows.ts'
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import {
   countWireIndexFrames,
@@ -328,6 +329,12 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         anchoredDirs: () => sourceRoutes.anchoredDirs(),
         liveSourceDirs: () => liveSourceDirs,
         surfaceTally: () => routeLedger.tally(),
+        servedLeads: open =>
+          servedLeadRowsOf(
+            open,
+            seq => sourceRoutes.isAnchoredLead(seq),
+            () => srt.surfaceLedger.snapshot().operations,
+          ),
         routeCoverage: () => rounds.routeCoverage(),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),

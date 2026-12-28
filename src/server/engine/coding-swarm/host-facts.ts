@@ -47,15 +47,19 @@ export type RootFooterKey =
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   left: '$<usd> (<pct>%) / <sec>s budget and seconds left',
   active_children: 'running sub-workers',
-  open_leads: 'unclaimed, unsettled leads (untagged: names no oracle)',
+  open_leads:
+    'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: the ones with a verified --at whose route ' +
+    'answered 2xx',
   unproved_source_routes: 'kovo-board route operations with no kernel prove yet',
   unproved_cross_persona_2xx:
-    'operations with no kernel prove yet that answered two or more personas 2xx',
+    'operations with no kernel prove yet that answered two or more personas 2xx in one state',
   unproved_single_persona_2xx:
-    'the same with one persona; untried_by_others: no other persona was answered there (listed first)',
+    "the same, to no two personas in one state (listed first: 2xx across forks, or beside another account's 403); " +
+    'untried_by_others: no other persona was answered there',
   unproved_redirect_only: 'the same answered by a redirect and never 2xx (writes listed first)',
   unproved_delete_beside_collection_403:
-    'open assigned formal proves: unproved item DELETEs whose collection answered some persona 403',
+    'unowned: unproved item DELETEs whose collection answered some persona 403; no worker is assigned to any ' +
+    'unproved_* row until you spawn one',
   unsent_mutating_ops:
     'discovered state-changing operations no request has reached; sibling_2xx: the path answered a persona not ' +
     'declared admin 2xx (listed first)',
