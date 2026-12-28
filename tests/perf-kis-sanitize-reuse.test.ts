@@ -15,6 +15,10 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { spelledCandidatesOf } from '../src/server/verify/replay/kis-credential-index.ts'
 import {
+  credentialSlotSeal,
+  sealTravellingCredentials,
+} from '../src/server/verify/replay/kis-credential-slot-seal.ts'
+import {
   DIRECT_TEXT_WORK,
   kisTextMemo,
   type KisTextWork,
@@ -178,6 +182,12 @@ test('a memo answers a text it holds and works one it has no room for', () => {
   assert.deepEqual(full.keptRuns(text), holds.keptRuns(text))
 })
 
+/** The longest list searched credential by credential, and one long enough to be searched in one pass over the text. */
+const SHORT_LIST = 300
+const LONG_LIST = 305
+/** Never spelled by a text here; they only make a list long. */
+const FILLER = Array.from({ length: LONG_LIST }, (_, i) => `shr_unspelled_${i}_`)
+
 test('the credential index never misses a spelled credential, and keeps list order', () => {
   // A small alphabet makes shared heads, overlaps and repeats common.
   let state = 7
@@ -200,6 +210,112 @@ test('the credential index never misses a spelled credential, and keeps list ord
       found,
       credentials.filter(c => found.includes(c)),
     )
+    assert.deepEqual(spelledCandidatesOf([...credentials, ...FILLER])(text), spelled, 'one pass')
   }
   assert.deepEqual(spelledCandidatesOf([])('any'), [])
+})
+
+/** `n` distinct token-shaped credentials no text here spells unless it is given one. */
+const tokensOf = (n: number): string[] => Array.from({ length: n }, (_, i) => shareTokenOf(i))
+/** `value` with every character percent-encoded, `depth` times over. */
+const encodedOf = (value: string, depth: number): string =>
+  depth === 0
+    ? value
+    : encodedOf(
+        [...value].map(c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`).join(''),
+        depth - 1,
+      )
+/** Dense escapes: ASCII, a double-encoded one, a non-ASCII byte pair, malformed ones. */
+const ESCAPES = 'row%20a%2Fb%25done%2520x%C3%A9%ZZ%+1%2'.repeat(500)
+
+describe('a text full of percent signs', () => {
+  for (const n of [1, SHORT_LIST, LONG_LIST]) {
+    const credentials = tokensOf(n)
+    const seal = credentialSlotSeal([], credentials)
+    const sealed = (text: string): string =>
+      sealTravellingCredentials(text, credentials, spelledCandidatesOf(credentials), [], seal)
+
+    test(`is returned as it is when it spells none of ${n} credentials`, () => {
+      for (const text of [ESCAPES, `${ESCAPES}%`, '%', '%%%', '%2', '%ZZ', '100% of it'])
+        assert.equal(sealed(text), text)
+    })
+
+    test(`has only the spelled one of ${n} credentials sealed, at every encoding depth`, () => {
+      const token = credentials.at(-1)!
+      for (const depth of [0, 1, 2, 3]) {
+        const spelled = encodedOf(token, depth)
+        assert.equal(
+          sealed(`${ESCAPES}%20${spelled}%2F${ESCAPES}${spelled}%`),
+          `${ESCAPES}%20${seal(token)}%2F${ESCAPES}${seal(token)}%`,
+          `depth ${depth}`,
+        )
+      }
+      const mixed = `${token.slice(0, 3)}%5F${token.slice(4)}`
+      assert.equal(
+        sealed(`%ZZ${mixed}%25${token}%2`),
+        `%ZZ${seal(token)}%25${seal(token)}%2`,
+        'two depths in one text',
+      )
+    })
+  }
+})
+
+test('no credential: a text is never searched or decoded', () => {
+  const seal = credentialSlotSeal([], [])
+  const searched = (): never => assert.fail('searched for no credential')
+  for (const text of ['', 'plain', ESCAPES, `${ESCAPES}%`])
+    assert.equal(sealTravellingCredentials(text, [], searched, [], seal), text)
+  const base = proofCapsuleOf(0, 1, 1)
+  const fact = { ...base.facts[0]!, requestHeaders: {}, requestBody: null, responseBody: ESCAPES }
+  const bare = { ...base, facts: [fact] }
+  assert.equal(sanitizeKernelInputSnapshot(bare).facts[0]!.responseBody, ESCAPES)
+})
+
+describe('a short and a long credential list', () => {
+  for (const n of [0, 1, 8, 40, 200, SHORT_LIST, LONG_LIST])
+    test(`find the same ${n} credentials in the same order`, () => {
+      // Shared heads, one credential inside another, and a repeated entry.
+      const listed = tokensOf(n).map((t, i) => (i % 4 === 1 ? shareTokenOf(i - 1).slice(0, 20) : t))
+      if (n > 4) listed[4] = listed[0]!
+      const spelled = listed.filter((_, i) => i % 3 !== 2)
+      const text = `${ESCAPES}${[...spelled].reverse().join('')}${listed.map(c => c.slice(0, 12)).join('%20')}`
+      const expected = listed.filter(c => text.includes(c))
+      assert.ok(expected.length >= spelled.length)
+      assert.deepEqual(spelledCandidatesOf(listed)(text), expected)
+      assert.deepEqual(spelledCandidatesOf([...listed, ...FILLER])(text), expected)
+      assert.deepEqual(spelledCandidatesOf([...FILLER, ...listed])(text), expected)
+    })
+
+  for (const n of [0, 1, 8, 40, 200, SHORT_LIST, LONG_LIST])
+    test(`save the same bytes for a body that spells ${n} credentials`, () => {
+      const base = proofCapsuleOf(0, 1, 1)
+      const exchange = (id: string, responseBody: string): KisFact => ({
+        ...{ exchangeId: id, seq: 1, origin: 'https://app-a.example.test', status: 200 },
+        ...{ method: 'GET', path: '/notes', actorPersona: 'user_0', actorTenant: 't-0' },
+        responseBody,
+      })
+      const issuing = (tokens: readonly string[], id: string): KisFact[] =>
+        tokens.map((share_token, i) => exchange(`${id}${i}`, JSON.stringify({ share_token })))
+      const tokens = tokensOf(n)
+      const bodyWith = (spell: (token: string, i: number) => string): string =>
+        `${ESCAPES}${tokens.map((t, i) => `%20${spell(t, i)}%2F`).join('')}`
+      const read = exchange(
+        'x0',
+        bodyWith((t, i) => encodedOf(t, i % 3)),
+      )
+      const saved = (extra: readonly KisFact[]): readonly KisFact[] =>
+        sanitizeKernelInputSnapshot({
+          ...base,
+          facts: [read, ...issuing(tokens, 'i'), ...extra],
+          claims: { ...base.claims, probe: 'x0' },
+        }).facts.slice(0, n + 1)
+      const seal = credentialSlotSeal([], tokens)
+      const facts = saved([])
+      assert.equal(
+        facts[0]!.responseBody,
+        bodyWith(t => seal(t)),
+      )
+      const others = Array.from({ length: LONG_LIST }, (_, i) => shareTokenOf(1000 + i))
+      assert.equal(JSON.stringify(saved(issuing(others, 'o'))), JSON.stringify(facts))
+    })
 })

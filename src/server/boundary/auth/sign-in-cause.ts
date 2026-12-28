@@ -1,0 +1,178 @@
+/**
+ * Why a browser sign-in failed: one kind for each cause, chosen here and nowhere else from what the sign-in saw. The server's
+ * message (`sign-in-failure.ts`) and the advice of `kovo persona test` (`packages/cli/src/persona-sign-in-observed.mjs`) are
+ * both written for the kind; neither decides again, and a kind that one of them has no words for does not compile.
+ *
+ * Diagnosis only: nothing here decides whether a request may leave or whether a sign-in counts.
+ */
+import type { PersonaAuthErrorCode } from './persona-auth-types.ts'
+import type { ProviderAnswer } from './sign-in-blocked-requests.ts'
+import {
+  findsControl,
+  mayHideControls,
+  pageLoadOf,
+  type PageOpening,
+} from './sign-in-observation.ts'
+import type {
+  LabAppNotRunning,
+  MissedScripts,
+  SignInBlockedRequest,
+  SignInCause,
+  SignInErrorResponse,
+  SignInInputs,
+  SignInStep,
+  TypedSecretAnswer,
+} from './sign-in-seen.ts'
+import type { SignInRateLimit } from './sign-in-rate-limit.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+
+/** How the sign-in stopped, as whoever stopped it says. */
+export type SignInStop =
+  | { readonly kind: 'told'; readonly code: PersonaAuthErrorCode; readonly message: string }
+  | { readonly kind: 'headers_unproven'; readonly message: string }
+  | {
+      readonly kind: 'rate_limited'
+      readonly limit: Pick<SignInRateLimit, 'message' | 'retryAfterSec'>
+    }
+  | { readonly kind: 'browser_error'; readonly message: string }
+
+/** What a failed sign-in saw, from its record and its page. */
+export interface SignInFacts {
+  readonly step: SignInStep
+  readonly stop: SignInStop
+  readonly notRunning: LabAppNotRunning | null
+  /** The last opening of the sign-in page. */
+  readonly opening: PageOpening
+  readonly inputs: SignInInputs | null
+  readonly showedNone: boolean
+  readonly errorResponses: readonly SignInErrorResponse[]
+  readonly blockedRequests: readonly SignInBlockedRequest[]
+  readonly limited: SignInRateLimit | null
+  readonly secret: TypedSecretAnswer
+  readonly codeTyped: boolean
+  /** The account's mail came. */
+  readonly mailed: boolean
+  readonly provider: ProviderAnswer
+  /** The origin of the lab's sign-in provider that another control leads to; null also when nobody looked. */
+  readonly otherWayIn: string | null
+}
+
+const listable = ({ resourceType, refusedBy, url }: SignInBlockedRequest): string[] => {
+  const at = resourceType === 'script' && refusedBy === 'origin_limit' ? URL.parse(url ?? '') : null
+  return at?.protocol === 'https:' ? [at.host] : []
+}
+
+const missedScripts = (blocked: readonly SignInBlockedRequest[]): MissedScripts => ({
+  scriptHosts: [...new Set(blocked.flatMap(listable))],
+})
+
+/** What Kovo refused of a sign-in that got no error answer: such an answer shows that it got further than that. */
+function refusedByKovo({
+  blockedRequests,
+  errorResponses,
+  showedNone,
+}: SignInFacts): SignInCause | null {
+  if (errorResponses.length > 0) return null
+  const stopping = blockedRequests.filter(({ needed }) => needed)
+  const hiding = showedNone ? blockedRequests.filter(mayHideControls) : []
+  const [lost, some] =
+    stopping.length > 0 ? (['sign_in', stopping] as const) : (['page_control', hiding] as const)
+  const [refused] = some
+  if (refused === undefined) return null
+  const seen = { refused, requests: some.length, lost }
+  switch (refused.refusedBy) {
+    case 'origin_limit':
+      return { kind: 'origin_not_allowed', ...seen }
+    case 'redirect_address':
+      return { kind: 'redirect_not_allowed', ...seen }
+    case 'write_gate':
+      return { kind: 'write_refused', ...seen }
+    case 'kovo':
+      return { kind: 'refused_by_kovo', ...seen }
+    default:
+      return assertNever(refused.refusedBy)
+  }
+}
+
+/** A sign-in that nothing else explains: what its step was still waiting for. */
+function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts): SignInCause {
+  const scripts = missedScripts(blockedRequests)
+  switch (step) {
+    case 'open_sign_in':
+      return { kind: 'no_form', ...scripts }
+    case 'provider_control':
+      return { kind: 'no_provider_control', ...scripts }
+    case 'identifier':
+      // On the provider's own page nobody waits for a password field.
+      return provider === 'asked' ? { kind: 'unexplained' } : { kind: 'no_secret_step', ...scripts }
+    case 'mail':
+      return { kind: 'mail_not_used' }
+    case 'one_time_code':
+      return mailed ? { kind: 'mail_not_used' } : { kind: 'code_step' }
+    case 'password':
+    case 'completion':
+      return { kind: 'unexplained' }
+    default:
+      return assertNever(step)
+  }
+}
+
+/**
+ * The one cause of a failed sign-in, by this order. What comes first makes everything after it a consequence, or leaves it
+ * unknown:
+ *
+ *  1. No page: the lab app is down, or it took the connection and gave no answer.
+ *  2. A stop that is its own verdict: rate limiting, and Kovo's policy on where credentials may go.
+ *  3. A request Kovo itself refused, unless the app answered an error: that never reads as a refusal of the credentials.
+ *  4. A code step Kovo has no code for, whatever the app answered on the way there.
+ *  5. A rate limit that any request ran into, except at a code step.
+ *  6. A completed sign-in whose headers proved nothing.
+ *  7. What became of the typed values and the provider: no answer, accepted, refused, an error answer. The last answer counts.
+ *  8. A page load that failed, or a page that cannot be read.
+ *  9. A form that stayed: whether the app had the secret to judge says if that is a refusal.
+ * 10. What the step was still waiting for.
+ */
+export function signInCause(facts: SignInFacts): SignInCause {
+  const { step, stop, opening, secret, provider, limited } = facts
+  const code = stop.kind === 'told' ? stop.code : null
+
+  if (facts.notRunning !== null) return { kind: 'app_not_running', app: facts.notRunning }
+  const { pageLoad } = pageLoadOf(opening)
+  if (opening.kind === 'unanswered' && pageLoad !== 'finished')
+    return { kind: 'page_unanswered', pageLoad }
+
+  if (stop.kind === 'rate_limited')
+    return { kind: 'rate_limited', retryAfterSec: stop.limit.retryAfterSec }
+  if (code === 'ORIGIN_REFUSED') return { kind: 'address_refused' }
+
+  const refused = refusedByKovo(facts)
+  if (refused !== null) return refused
+
+  if (code === 'MFA_REQUIRED' && !facts.codeTyped) return { kind: 'code_step' }
+  if (limited !== null && code !== 'MFA_REQUIRED')
+    return { kind: 'rate_limited', retryAfterSec: limited.retryAfterSec }
+  if (stop.kind === 'headers_unproven') return { kind: 'headers_unproven' }
+
+  const answer = facts.errorResponses.at(-1)
+  if (answer?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: answer }
+  if (provider === 'accepted' && step === 'completion' && code !== null)
+    return { kind: 'no_session_after_provider' }
+  if (provider === 'asked' && code === 'INVALID_CREDENTIALS')
+    return { kind: 'no_account_at_provider' }
+  if (facts.otherWayIn !== null) return { kind: 'other_way_in', provider: facts.otherWayIn }
+  if (answer !== undefined)
+    // Clerk refuses the clerk-js of an app that is older than a new Clerk app allows.
+    return answer.codes.includes('clerk_js_outdated')
+      ? { kind: 'sdk_outdated', answer }
+      : { kind: 'error_answer', answer }
+
+  if (pageLoad === 'timed_out') return { kind: 'page_unanswered', pageLoad }
+  if (findsControl(step) && facts.inputs === null) return { kind: 'page_unreadable' }
+  if (pageLoad === 'failed') return { kind: 'page_unanswered', pageLoad }
+
+  if (code === 'INVALID_CREDENTIALS')
+    return secret.kind === 'secret_answered'
+      ? { kind: 'credentials_refused' }
+      : { kind: 'secret_not_judged', answer: secret }
+  return missingAtStep(facts)
+}

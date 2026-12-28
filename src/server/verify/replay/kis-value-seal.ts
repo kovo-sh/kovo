@@ -142,7 +142,8 @@ export function capsuleValueSealOf(capsule: {
   const { slotValues, headerLines } = collected
   const sealable = sealableCredentials(slotValues, canaries, capsule.verbatim)
   const sealableIn = spelledCandidatesOf(sealable)
-  const travellingIn = spelledCandidatesOf(travellingCredentials(sealable))
+  const travelling = travellingCredentials(sealable)
+  const travellingIn = spelledCandidatesOf(travelling)
   const routeWords = new Set(routeLiteralsOf(opId))
   const handles = new Set(sealable.filter(v => pathSegments.has(v) && !routeWords.has(v)))
   const sealSlot = credentialSlotSeal(canaries, slotValues)
@@ -156,7 +157,7 @@ export function capsuleValueSealOf(capsule: {
       if (!v.includes('%') && sealableIn(v).length === 0) return sealedCredentialText(v)
       const handled = sealHandles(v, handles, sealSlot)
       return sealedCredentialText(
-        sealTravellingCredentials(handled, travellingIn, canaries, sealSlot),
+        sealTravellingCredentials(handled, travelling, travellingIn, canaries, sealSlot),
       )
     },
     redact: (v, keep = []) => redactKeepingCanaries(v, [...keep, ...canaries], [], texts),

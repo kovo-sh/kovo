@@ -6,10 +6,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
-import {
-  signInErrorResponses,
-  type SignInResponder,
-} from '../src/server/boundary/auth/login-observation.ts'
+import { signInErrorResponses } from '../src/server/boundary/auth/login-observation.ts'
+import type { SignInResponder } from '../src/server/boundary/auth/sign-in-seen.ts'
 
 const APP = 'http://app-a-web:3000'
 const IDP = 'https://app-a.idp.example'

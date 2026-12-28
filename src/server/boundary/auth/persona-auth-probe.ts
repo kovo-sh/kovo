@@ -41,10 +41,11 @@ import {
 } from './persona-auth.ts'
 import { PersonaRateLimitedError } from './persona-auth-types.ts'
 import { stillGoodAt } from './persona-role-refusal.ts'
+import { NOTHING_TYPED } from './login-observation.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import { calibrationForRequest, detectSessionExpiry } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
-import type { SignInObservation } from './sign-in-observation.ts'
+import type { SignInObservation } from './sign-in-seen.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
 import { madeUpAccountOf } from './made-up-account.ts'
 import {
@@ -676,7 +677,10 @@ async function checkSession(
   const hints: string[] = []
   if (limited !== null)
     hints.push(
-      describeRateLimit('The app', `${method} ${origin}${effectivePath}`, limited, res.body),
+      describeRateLimit(
+        ...(['The app', `${method} ${origin}${effectivePath}`, limited, res.body] as const),
+        NOTHING_TYPED,
+      ),
     )
   if (authRedirectPath) {
     hints.push(`redirect -> ${redact(authRedirectPath, secrets).slice(0, 80)}`)

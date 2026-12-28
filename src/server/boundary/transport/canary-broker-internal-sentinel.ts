@@ -7,10 +7,10 @@
  * plus the in-process ephemeral TLS credentials of the HTTPS listeners and the internal TCP sentinel's banner.
  */
 import { createHash, generateKeyPairSync, randomBytes, sign, X509Certificate } from 'node:crypto'
-import { once } from 'node:events'
 import { createServer, type Server, type Socket } from 'node:net'
 import { CANARY_CALLBACK_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { tokenPattern } from './canary-broker-callback.ts'
+import { listenCanaryServer } from './canary-broker-listener-bind.ts'
 import type { CanaryHit, ReadbackReplyBody } from './canary-broker-types.ts'
 
 /** Per-token response plan: the secret body served only on a real fetch of that token. */
@@ -221,18 +221,20 @@ export class TcpSentinelPorts {
   private async arm(): Promise<void> {
     const address = this.bindAddress
     if (address === null || this.spare) return
-    const sockets = new Set<Socket>()
-    const server = createServer({ allowHalfOpen: true }, socket =>
-      this.serve(port, sockets, socket),
-    )
-    const port: TcpSentinelPort = Object.assign(server, {
-      owner: null,
-      closeAllConnections: () => sockets.forEach(socket => socket.destroy()),
-    })
-    server.listen(0, address)
-    await once(server, 'listening')
-    this.hooks.attachErrors(server)
-    server.unref()
+    const create = (): TcpSentinelPort => {
+      const sockets = new Set<Socket>()
+      const server = createServer({ allowHalfOpen: true }, socket =>
+        this.serve(sentinel, sockets, socket),
+      )
+      const sentinel: TcpSentinelPort = Object.assign(server, {
+        owner: null,
+        closeAllConnections: () => sockets.forEach(socket => socket.destroy()),
+      })
+      return sentinel
+    }
+    const port = await listenCanaryServer('tcp_sentinel', create, 0, address)
+    this.hooks.attachErrors(port)
+    port.unref()
     if (this.bindAddress !== address || this.spare) closePort(port)
     else this.spare = port
   }

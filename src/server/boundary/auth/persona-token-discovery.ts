@@ -236,9 +236,10 @@ async function replaySandwich(
   const baseline = await probe(null, withCookieSession, 'token_baseline')
   if (!baseline) return { kind: 'unstable', reason: `${label} replay baseline unavailable` }
   for (const candidate of replayable) {
-    const before = await probe(madeUpLike(candidate.value), withCookieSession, 'forged_token')
-    // RFC 6585 §5: the target refuses any bearer of this length, so this value cannot be its bearer.
-    if (before?.status === 431) continue
+    const decoy = madeUpLike(candidate.value)
+    const before = await probe(decoy, withCookieSession, 'forged_token')
+    // RFC 6585 §5: the target refuses any bearer of the decoy's length, so a value at least as long cannot be its bearer.
+    if (before?.status === 431 && decoy.length <= candidate.value.length) continue
     const control = replayControl(before, baseline)
     const unstable = (reason: string): SandwichOutcome => ({
       kind: 'unstable',

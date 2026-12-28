@@ -36,8 +36,9 @@ const { resolveAuthOriginPolicy } =
   await import('../src/server/boundary/auth/auth-origin-policy.ts')
 const { installFormLoginRouteGuard } =
   await import('../src/server/boundary/auth/persona-auth-browser.ts')
-const { blockedSignInReason, createSignInBlockRecorder } =
+const { createSignInBlockRecorder } =
   await import('../src/server/boundary/auth/sign-in-blocked-requests.ts')
+const { blockedSignInReason, withCause } = await import('./helpers/sign-in-cause.ts')
 const { SignInCustodyGate } = await import('../src/server/boundary/auth/form-login-write-guard.ts')
 const { readSignInRequest } = await import('../src/server/boundary/auth/sign-in-write-surface.ts')
 const { LabVendorSession } = await import('../src/server/boundary/egress/lab-vendor-route.ts')
@@ -257,7 +258,7 @@ describe("a request the account's origins do not cover", () => {
         ['https://stats.example.test/a.js', 'scope_denied', false, 'origin_limit'],
       ],
     )
-    const said = blockedSignInReason(blocked, []) ?? ''
+    const said = blockedSignInReason(blocked) ?? ''
     assert.ok(said.includes(`${GATEWAY}/auth/v1/token`), said)
     assert.match(
       said,
@@ -274,7 +275,7 @@ describe("a request the account's origins do not cover", () => {
       blocked.map(b => b.needed),
       [false],
     )
-    assert.equal(blockedSignInReason(blocked, []), null, 'so a wrong password still reads as one')
+    assert.equal(blockedSignInReason(blocked), null, 'so a wrong password still reads as one')
   })
 })
 
@@ -289,7 +290,7 @@ test('a refused request keeps the words of its path; values stay redacted', () =
     ...{ url, origin: GATEWAY, code: 'scope_denied' },
     reason: 'it was signed with a credential header ("authorization") of h-secret-1',
   })
-  const said = blockedSignInReason(blocks.blockedRequests(['h-secret-1']), []) ?? ''
+  const said = blockedSignInReason(blocks.blockedRequests(['h-secret-1'])) ?? ''
   assert.equal(redact(said, []), said)
   assert.match(said, /needs, \/auth\/v1\/token \(it was signed .* of \[redacted\]\)/)
   assert.doesNotMatch(said, /secret-1/)
@@ -365,11 +366,11 @@ describe('an account of a lab with a gateway', () => {
   test('with the app alone, the test names the origin to add and leaves the secret alone', async t => {
     const { blocked } = await routed([APP], [SIGN_IN])
     const inputs = { identifier: true, password: true, oneTimeCode: false, ssoLink: false }
-    const signIn = {
+    const signIn = withCause({
       ...{ step: 'completion', url: `${APP}/login`, httpStatus: 200, inputs },
       ...{ errorResponses: [], blockedRequests: blocked, providerControl: null },
-    }
-    const authHint = blockedSignInReason(blocked, [])
+    })
+    const authHint = blockedSignInReason(blocked)
     const answer = { outcome: 'failed', origin: APP, path: '/', status: null, authHint, signIn }
     const loginConfig = { adapter: 'browser_session', email: EMAIL }
     const row = { id: 'id-ada', handle: 'ada', authKind: 'login', loginConfig }

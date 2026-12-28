@@ -4,11 +4,11 @@
  * value flow as `observed-sign-in-operation.ts`) and whose response was an HTTP error from the app's own origins or a
  * registered identity provider. Each is reported with the responder, `origin + pathname`, the status and the
  * provider's own error code(s) and message: the fields of the published JSON error forms by name (`providerWords`), and in
- * any other JSON answer its own short texts, whatever their names (`answerWords`). Never a header, cookie, query or typed
- * value: every vault secret and typed value is redacted out of the provider's words before they leave this module.
+ * any other JSON answer its own short texts, whatever their names (`appWords`). Never a header, cookie or query, and no
+ * secret or typed value: `hideValues` takes them out of every text that comes from the app.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { ownAnswerReason, type OwnAnswerReason } from '../egress/gateway-headers.ts'
+import { ownAnswerReason } from '../egress/gateway-headers.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { bearerCredentialValue, cookieCredentialValue, isTokenLike } from './credential-values.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
@@ -16,47 +16,14 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { SettledExchanges } from './observed-custody-manifest.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
+import type {
+  SignInErrorResponse,
+  SignInResponder,
+  SignInUnansweredRequest,
+  TypedSecretAnswer,
+} from './sign-in-seen.ts'
 import { carriesTypedSecret, readSignInRequest } from './sign-in-write-surface.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
-
-/** Who answered: one of the persona's own app origins, or a registered lab sign-in identity provider. */
-export type SignInResponder = 'app' | 'identity_provider'
-
-/** An error answer of the app or its identity provider, or one Kovo's own proxy made because neither gave any. */
-export type SignInErrorResponse = SignInResponderError | SignInUnansweredRequest
-
-interface SignInResponderError {
-  readonly responder: SignInResponder
-  readonly method: string
-  /** `origin + pathname` of the request; null when it was not an http(s) URL. */
-  readonly url: string | null
-  readonly status: number
-  /** The provider's error identifiers (envelope `code` / `kind` / `error` / `reason`), in body order, distinct. */
-  readonly codes: readonly string[]
-  /** The provider's human-readable error message; null when the body carries none (or is not JSON). */
-  readonly message: string | null
-}
-
-/** Kovo's egress proxy got no answer to the request and wrote its own error page: nothing was refused. */
-export interface SignInUnansweredRequest {
-  readonly responder: 'kovo_proxy'
-  /** Whose answer it waited for. */
-  readonly askedOf: SignInResponder
-  readonly method: string
-  /** `origin + pathname` of the request; null when it was not an http(s) URL. */
-  readonly url: string | null
-  /** The status of the proxy's own page. */
-  readonly status: number
-  readonly why: OwnAnswerReason
-}
-
-/** The request the sign-in stopped on when it got no answer at all: its last error answer is Kovo's own proxy's. */
-export function unansweredSignInRequest(
-  answers: readonly SignInErrorResponse[],
-): SignInUnansweredRequest | null {
-  const last = answers.at(-1)
-  return last?.responder === 'kovo_proxy' ? last : null
-}
 
 /** Why a sign-in failed whose request got no answer: never a refusal of the credentials. */
 export function unansweredSignInMessage(
@@ -79,28 +46,6 @@ export function unansweredSignInMessage(
       return assertNever(request.why)
   }
 }
-
-/**
- * What became of the password or code Kovo typed, as far as the wire shows it. Only `secret_answered` can be a refusal of the
- * account that Kovo knows of, and only after `nothing_sent` is it known that nobody refused it.
- */
-export type TypedSecretAnswer =
-  /** The app or its identity provider answered a request that carried the secret as Kovo typed it. */
-  | { readonly kind: 'secret_answered' }
-  /**
-   * One of them answered a request sent since then that may have carried it: a page may send only a digest of the password, or
-   * prove that it knows it (SRP), and not every body can be read. `request`: null when Kovo could not read which one.
-   */
-  | {
-      readonly kind: 'unseen'
-      readonly request: {
-        readonly responder: SignInResponder
-        readonly method: string
-        readonly url: string | null
-        readonly status: number
-      } | null
-    }
-  | { readonly kind: 'nothing_sent' }
 
 /** Whether an answered request sent something Kovo cannot rule out to be made of the secret. */
 function mayCarrySecret(exchange: CapturedExchange): boolean {
@@ -153,17 +98,69 @@ export async function typedSecretAnswer(input: {
       return { kind: 'secret_answered' }
   }
   if (secrets.length === 0) return { kind: 'nothing_sent' }
+  const { everywhere } = hiddenValues(secrets, [account])
   const unseen = sinceTyped.exchanges
     .filter(exchange => answered(exchange) && mayCarrySecret(exchange))
     .flatMap(({ method, url, status = 0 }) => {
       const responder = responderOf(new URL(url).origin)
       return responder === null
         ? []
-        : [{ responder, method, url: sanitizedOriginPath(url), status }]
+        : [{ responder, method, url: shownAddress(url, everywhere), status }]
     })
   const request = unseen.findLast(({ status }) => status >= 400) ?? unseen.at(-1)
   if (request !== undefined) return { kind: 'unseen', request }
   return sinceTyped.whole ? { kind: 'nothing_sent' } : { kind: 'unseen', request: null }
+}
+
+/** What no text of a sign-in may show. */
+export interface HiddenValues {
+  /** Secrets, and typed values such as an address or a mailed code: hidden wherever they stand. */
+  readonly everywhere: readonly string[]
+  /** A typed name such as `user` also stands in other words (`user_not_found`) by chance: hidden as a word of its own. */
+  readonly asWords: readonly string[]
+}
+
+// @syntactic-regex: lexer `isName` — letters, underscores and hyphens alone
+const isName = (value: string): boolean => /^[\p{L}_-]+$/u.test(value)
+
+/** What to hide of a sign-in that held `secrets` and typed `typed`. */
+export function hiddenValues(secrets: readonly string[], typed: readonly string[]): HiddenValues {
+  const plain = typed.filter(value => value !== '' && !secrets.includes(value))
+  const everywhere = [...secrets, ...plain.filter(value => !isName(value))]
+    .filter(value => value !== '')
+    // An app may repeat an address in lower case, or in a path.
+    .flatMap(value => [value, encodeURIComponent(value.toWellFormed())])
+    .concat(plain.filter(value => !isName(value)).map(value => value.toLowerCase()))
+  // The longest first: a value inside another one must not leave the rest of it behind.
+  const longest = [...new Set(everywhere)].sort((a, b) => b.length - a.length)
+  return { everywhere: longest, asWords: plain.filter(isName) }
+}
+
+/** Of an answer to a request that carried nothing of a sign-in; whoever shows it redacts the session's own secrets. */
+export const NOTHING_TYPED: HiddenValues = { everywhere: [], asWords: [] }
+
+/** `text` without the hidden values: the one place that decides what of an app's text is shown. */
+export function hideValues(
+  text: string,
+  everywhere: HiddenValues['everywhere'],
+  asWords: HiddenValues['asWords'],
+): string {
+  const hidden = '[redacted]'
+  const out = everywhere
+    .filter(value => value !== '')
+    .reduce((said, value) => said.replaceAll(value, hidden), text)
+  if (asWords.length === 0) return out
+  const names = new Set(asWords.map(name => name.toLowerCase()))
+  // @syntactic-regex: lexer `hideValues` — a run of letters, digits, underscores and hyphens is one word
+  return out.replace(/[\p{L}\p{N}_-]+/gu, word => (names.has(word.toLowerCase()) ? hidden : word))
+}
+
+/** `origin + pathname` of `raw` without the hidden values; null when it is no http(s) URL. */
+export function shownAddress(raw: string, everywhere: HiddenValues['everywhere']): string | null {
+  const address = sanitizedOriginPath(raw)
+  if (address === null) return null
+  const { origin } = new URL(raw)
+  return origin + hideValues(address.slice(origin.length), everywhere, [])
 }
 
 /** The error identifier: `code` of JSON-RPC 2.0 §5.1 and JSON:API, `error` of RFC 6749 §5.2. */
@@ -186,7 +183,7 @@ function errorObject(body: unknown): Record<string, unknown> | null {
   return isRecord(body.error) ? body.error : body
 }
 
-export function parseJson(text: string | undefined): unknown {
+function parseJson(text: string | undefined): unknown {
   const trimmed = text?.trimStart() ?? ''
   if (trimmed[0] !== '{' && trimmed[0] !== '[') return undefined
   try {
@@ -208,7 +205,7 @@ function identifiersOf(record: Record<string, unknown>): string[] {
 }
 
 /** The codes and message of a JSON error body, from the named fields alone. */
-export function providerWords(body: unknown): { codes: string[]; message: string | null } {
+function providerWords(body: unknown): { codes: string[]; message: string | null } {
   const error = errorObject(body)
   if (error === null) return { codes: [], message: null }
   const nested = Object.values(error).filter(isRecord)
@@ -241,15 +238,29 @@ function isSentence(text: string): boolean {
   })
 }
 
+/** What an error answer says to a reader, on one line each and without hidden values. */
+export interface AppWords {
+  readonly codes: string[]
+  readonly message: string | null
+}
+
 /**
- * The words of an error answer for a reader, not yet redacted. Beside the named fields, an answer gives its own short
- * texts, whatever their names: the word codes, and for want of a named message its sentences (of its direct child objects
- * when it has none itself).
+ * The words of an error answer. Beside the named fields, a JSON answer gives its own short texts, whatever their names: the
+ * word codes, and for want of a named message its sentences (of its direct child objects when it has none itself).
  */
-function answerWords(body: unknown): { codes: string[]; messages: string[] } {
+export function appWords(text: string | undefined, hidden: HiddenValues): AppWords {
+  // A text that is nothing but a hidden value says nothing.
+  const shown = (texts: readonly string[]): string[] =>
+    texts
+      .map(said => hideValues(said, hidden.everywhere, hidden.asWords))
+      // It reaches a terminal: no control character of the app's does.
+      // @syntactic-regex: wire-grammar Unicode General_Category Cc and White_Space — folded to one space
+      .map(said => said.replace(/[\s\p{Cc}]+/gu, ' ').trim())
+      .filter(said => said !== '' && said !== '[redacted]')
+  const body = parseJson(text)
   const { codes, message } = providerWords(body)
   const error = errorObject(body)
-  if (error === null) return { codes, messages: [] }
+  if (error === null) return { codes: [], message: null }
   const own = unnamedTexts(error, [...CODE_KEYS, ...MESSAGE_KEYS])
   const inner = Object.values(error)
     .filter(isRecord)
@@ -258,16 +269,9 @@ function answerWords(body: unknown): { codes: string[]; messages: string[] } {
     .map(texts => texts.filter(isSentence))
     .find(some => some.length > 0)
   return {
-    codes: [...new Set([...codes, ...[...own, ...inner].filter(isWordCode)])],
-    messages: message === null ? (sentences ?? []) : [message],
+    codes: shown([...new Set([...codes, ...[...own, ...inner].filter(isWordCode)])]),
+    message: shown(message === null ? (sentences ?? []) : [message]).join('; ') || null,
   }
-}
-
-/** The app's or provider's words with every one of `secrets` redacted. */
-export function withoutSecrets(text: string, secrets: readonly string[]): string {
-  return secrets
-    .filter(secret => secret.length > 0)
-    .reduce((out, secret) => out.replaceAll(secret, '[redacted]'), text)
 }
 
 /**
@@ -281,12 +285,7 @@ export function signInErrorResponses(input: {
   readonly secrets: readonly string[]
 }): SignInErrorResponse[] {
   const typed = new Set(input.typed.filter(value => value.length > 0))
-  // A text that is nothing but a hidden value says nothing.
-  const redact = (texts: readonly string[], hidden: readonly string[]): string[] =>
-    texts
-      .filter(text => !typed.has(text))
-      .map(text => withoutSecrets(text, hidden))
-      .filter(text => text !== '[redacted]')
+  const hidden = hiddenValues(input.secrets, input.typed)
   const out: SignInErrorResponse[] = []
   for (const exchange of input.exchanges) {
     if (exchange.status === undefined || exchange.status < 400) continue
@@ -295,16 +294,13 @@ export function signInErrorResponses(input: {
     if (responder === null) continue
     if (!requestBodySlots(exchange).some(([, value]) => typed.has(value))) continue
     const { method, status } = exchange
-    const asked = { method, url: sanitizedOriginPath(exchange.url), status }
+    const asked = { method, url: shownAddress(exchange.url, hidden.everywhere), status }
     const why = ownAnswerReason(exchange.url, exchange.responseHeaders)
-    if (why !== null) {
-      out.push({ responder: 'kovo_proxy', askedOf: responder, ...asked, why })
-      continue
-    }
-    const { codes, messages } = answerWords(parseJson(exchange.responseBody))
-    const message = redact(messages, [...input.secrets, ...typed]).join('; ') || null
-    // Only a whole code can be a typed value: the username `user` stands in `user_not_found` by chance.
-    out.push({ responder, ...asked, codes: redact(codes, input.secrets), message })
+    out.push(
+      why === null
+        ? { responder, ...asked, ...appWords(exchange.responseBody, hidden) }
+        : { responder: 'kovo_proxy', askedOf: responder, ...asked, why },
+    )
   }
   return out
 }

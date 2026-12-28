@@ -132,6 +132,9 @@ test('no script of the page can send data to a listed host', async t => {
       add('link', { rel: 'preload', as: 'script', href: '${out('preload.js')} })
       add('style', { textContent: "@import '" + '${out('import.css')} + "';" })
       add('style', { textContent: "@font-face{font-family:G;src:url(" + '${out('font.woff2')} + ")} button{font-family:G}" })
+      const spelt = '${CDN}/' + [...data].join('/')
+      add('style', { textContent: "@font-face{font-family:H;src:url(" + spelt + ")} #app{font-family:H}" })
+      document.getElementById('app').textContent = 'shown in that font'
       add('img', { src: '${out('pixel.gif')} })
       add('iframe', { src: '${out('frame.html')} })
       add('iframe', { srcdoc: '<script src="' + '${out('srcdoc.js')} + '"></' + 'script>' })
@@ -148,10 +151,22 @@ test('no script of the page can send data to a listed host', async t => {
   signedInAs(ended)
   assert.ok(cdn.asked.includes('GET /v8/sdk.js'))
   assert.deepEqual(
-    cdn.asked.filter(line => line.includes('data-1')),
+    cdn.asked.filter(line => line.includes('data-1') || line.includes('/d/a/t/a')),
     [],
   )
   assert.ok(seen.includes('get=refused') && seen.includes('post=refused'), String(seen))
+})
+
+test('a listed host that is also the sign-in provider of the lab keeps the rule of a provider', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  // As a vendor's widget does: its script asks the provider, and the form comes only with the answer.
+  const widget = `const at = '${CDN}/v8/client'
+    fetch(at).then(() => fetch(at, { method: 'POST', body: 'start=1' })).then(() => {
+      document.getElementById('app').innerHTML = ${JSON.stringify(FORM)}
+    })`
+  const { ended, cdn } = await signIn(t, page('', widget), { ...LISTED, idpOrigins: [CDN] })
+  signedInAs(ended)
+  assert.deepEqual(cdn.asked, ['GET /v8/client', 'POST /v8/client'])
 })
 
 test('a script that asks a listed host for a script fails with that host and the reason', async t => {

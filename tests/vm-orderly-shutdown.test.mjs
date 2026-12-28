@@ -69,6 +69,9 @@ exec '${bin}/docker.cjs' "$@"
     { mode: 0o755 },
   )
   writeFileSync(join(bin, 'sync'), `#!/bin/sh\necho "$*" >>'${guest}/synced'\n`, { mode: 0o755 })
+  // Programs, not shell functions: dash, the /bin/sh of Debian and Ubuntu, refuses a function name with a hyphen.
+  for (const openrc of ['rc-update', 'rc-service'])
+    writeFileSync(join(bin, openrc), '#!/bin/sh\n', { mode: 0o755 })
   /** `stopping`: how often the guest still says that it stops its labs, before QEMU ends. */
   const world = { takesUnit, takesOrder: true, launches: 0, calls: [], stopping: 0 }
   /** @type {{ pid: number, cgroup: string, ended: Promise<void>, kill: () => void } | null} */
@@ -107,9 +110,8 @@ exec '${bin}/docker.cjs' "$@"
     const text = encoded === undefined ? '' : Buffer.from(encoded, 'base64').toString()
     if (!text.includes('/etc/init.d/kovo-labs')) return ok('kovo-chromium-userns: unrestricted\n')
     services.add('kovo-labs')
-    const openrc = 'rc-update() { :; }\nrc-service() { :; }\n'
     const mkdir = 'mkdir() { :; }\n'
-    return execute('/bin/sh', ['-c', openrc + mkdir + inGuest(text)], env)
+    return execute('/bin/sh', ['-c', mkdir + inGuest(text)], env)
   }
   /**
    * The guest's `poweroff`: OpenRC stops its services in the reverse of `after`, Docker stops what still runs, and QEMU ends.

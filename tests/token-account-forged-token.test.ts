@@ -3,7 +3,9 @@
  *   - an app that answers a made-up credential like the account's proves nobody, whether the credential is in a header or in
  *     a cookie, was given to Kovo or issued by a sign-in;
  *   - an app that refuses the made-up one, or takes it for nobody, passes as before;
- *   - the made-up one keeps the outer form, names nobody, is sent once, as the same read, and only to the account's app;
+ *   - an app that answers 200 to all is told by its steady answers to nobody, never by a page that changes by itself;
+ *   - the made-up one keeps the outer form, names nobody, is the same read, sent only to the account's app, and once when
+ *     its first answer settles it;
  *   - a refusal by an app that limits attempts proves nothing;
  *   - two accounts the app takes for one user are still one account.
  */
@@ -246,6 +248,67 @@ test('a page with a clock never makes a made-up token look refused', async t => 
   const app = await lab(t, (req, n) =>
     bearerOf(req) ? { body: { ...ADMIN, now: `12:00:${n}` } } : unauthorized,
   )
+  const { outcome, madeUp } = await app.check(app.add('ada', 'bearer', WORDS))
+  assert.deepEqual([outcome, madeUp], ['inconclusive', 'varies'])
+})
+
+const TOKEN = 'tok_9fK2mQ7xLp4RzW8s'
+const signIn: Answer = { body: { error: 'please sign in' } }
+
+/** The check of an app that answers 200 to everybody: `account` to its one token, `unknown` to any other. */
+async function always200(
+  t: TestContext,
+  { account, unknown }: Record<'account' | 'unknown', (n: number) => object>,
+) {
+  const app = await lab(t, (req, n) => {
+    const sent = bearerOf(req)
+    return sent === undefined ? signIn : { body: sent === TOKEN ? account(n) : unknown(n) }
+  })
+  const { outcome, madeUp, authHint } = await app.check(app.add('ada', 'bearer', TOKEN))
+  return { verdict: [outcome, madeUp], authHint, madeUps: app.madeUp(`Bearer ${TOKEN}`) }
+}
+
+test('an app that checks tokens and answers 200 to all counts, also when the signed-in page always changes', async t => {
+  const unknown = () => ({ error: 'unknown token' })
+  const changing = await always200(t, { account: n => ({ id: 'ada', at: n }), unknown })
+  assert.deepEqual(changing.verdict, ['ok', 'differs'], changing.authHint)
+  assert.equal(new Set(changing.madeUps).size, 2, 'two different made-up tokens, one answer')
+
+  const steady = await always200(t, { account: () => ({ id: 'ada' }), unknown })
+  assert.deepEqual(steady.verdict, ['ok', 'differs'], steady.authHint)
+  assert.equal(steady.madeUps.length, 1)
+})
+
+test('an error that changes each time tells a steady account, and leaves a changing one undecided', async t => {
+  const unknown = (n: number) => ({ error: 'unknown token', request: n })
+  const steady = await always200(t, { account: () => ({ id: 'ada' }), unknown })
+  assert.deepEqual(steady.verdict, ['ok', 'differs'], steady.authHint)
+
+  const changing = await always200(t, { account: n => ({ id: 'ada', at: n }), unknown })
+  assert.deepEqual(changing.verdict, ['inconclusive', 'varies'])
+  assert.match(changing.authHint, /a path that shows who is signed in/)
+})
+
+test('an app that takes any token never counts, however its page changes and whatever it says signed out', async t => {
+  const pages: Record<string, (n: number) => object> = {
+    'at each request': n => ({ ...ADMIN, at: n }),
+    'at every other request': n => ({ ...ADMIN, at: Math.floor(n / 2) }),
+    'between two servers': n => ({ ...ADMIN, server: n % 2 }),
+    'between three servers': n => ({ ...ADMIN, server: n % 3 }),
+  }
+  for (const [changes, page] of Object.entries(pages))
+    for (const signedOut of [signIn, unauthorized]) {
+      const app = await lab(t, (req, n) => (bearerOf(req) ? { body: page(n) } : signedOut))
+      const { ok, outcome, authHint } = await app.check(app.add('ada', 'bearer', WORDS))
+      assert.deepEqual([ok, outcome], [false, 'inconclusive'], `${changes}: ${authHint}`)
+    }
+})
+
+test('a limit that answers everybody 200 from the made-up token on proves no account', async t => {
+  const app = await lab(t, (req, n) => {
+    if (n > 4) return { body: { error: 'slow down' } }
+    return bearerOf(req) ? { body: { ...ADMIN, at: n } } : signIn
+  })
   const { outcome, madeUp } = await app.check(app.add('ada', 'bearer', WORDS))
   assert.deepEqual([outcome, madeUp], ['inconclusive', 'varies'])
 })

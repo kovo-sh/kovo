@@ -5,7 +5,7 @@ import { connect as connectTcp, createServer as createTcpServer } from 'node:net
 import type { Server as TcpServer, Socket } from 'node:net'
 import { basename, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS } from '../../run-safety-budgets.ts'
+import { bindWithLoopbackRetry } from '../../boundary/transport/loopback-bind-fault.ts'
 import type { WorkerPortabilityPlan } from '../sandbox/container-runtime-profile.ts'
 import {
   forwarderCensus,
@@ -25,12 +25,6 @@ import {
   SAFE_SERVICE_NAME,
 } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import {
-  bindFaultText,
-  jitteredBackoffMs,
-  loopbackBindFaultOf,
-  readHostTcpSocketStates,
-} from './loopback-bind-fault.ts'
 
 // ===========================================================================
 // Loopback -> proxy-container relay handshake (socket, target file, host forwarder)
@@ -226,22 +220,16 @@ async function bindLoopbackForwarder(
   bind: LoopbackBind,
   signal: AbortSignal,
 ): Promise<BoundForwarder> {
-  for (let binds = 1; ; binds += 1) {
-    try {
-      return await listenForwarder(socketPath, route, bind, signal)
-    } catch (error) {
-      const fault = loopbackBindFaultOf(error)
-      if (signal.aborted || fault === null) throw error
-      const held = forwarderCensus()
-      const text =
-        `lab loopback forwarder: bind ${binds} refused (${bindFaultText(fault)} ` +
-        `tracked_listeners=${held.listeners} tracked_sockets=${held.sockets} ${readHostTcpSocketStates()})`
-      const backoffMs = LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS[binds - 1]
-      if (backoffMs === undefined) throw new Error(text, { cause: error })
-      console.warn(`[lab] ${text}; binding again`)
-      await delay(jitteredBackoffMs(backoffMs), undefined, { signal })
-    }
-  }
+  return bindWithLoopbackRetry(() => listenForwarder(socketPath, route, bind, signal), {
+    tag: 'lab',
+    subject: 'lab loopback forwarder',
+    transient: ['EADDRINUSE'],
+    signal,
+    held: () => {
+      const { listeners, sockets } = forwarderCensus()
+      return [`tracked_listeners=${listeners}`, `tracked_sockets=${sockets}`]
+    },
+  })
 }
 
 async function listenForwarder(

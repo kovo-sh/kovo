@@ -22,6 +22,7 @@ import {
 import { maybePrintUpdateHint } from '../packages/cli/src/stack-release.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const COMMIT = 'a1'.repeat(20)
@@ -227,7 +228,7 @@ test("a crashed Supabase service gives this install's update command, after anot
 })
 
 test('a sign-in Kovo itself refused gives the update command, and none for an install of one commit', async () => {
-  const observation = {
+  const observation = withCause({
     step: 'open_sign_in',
     url: 'http://web:3000/login',
     httpStatus: 200,
@@ -235,7 +236,7 @@ test('a sign-in Kovo itself refused gives the update command, and none for an in
     errorResponses: [],
     blockedRequests: [{ resourceType: 'script', url: null, code: 'c', reason: 'r', needed: true }],
     providerControl: null,
-  }
+  })
   const fix = async source => {
     const base = install(source, 'linux', { env: { KOVO_OFFLINE: '1' } })
     const update = await installUpdate({ ...base, request: async url => assert.fail(url) })
@@ -252,26 +253,28 @@ test('a sign-in Kovo itself refused gives the update command, and none for an in
 })
 
 test('a write the sign-in gate refused gives another way to add the account first, and an update only when there is one', () => {
-  const observation = parseSignInObservation({
-    ...{
-      step: 'completion',
-      url: 'http://web:3000/',
-      httpStatus: 200,
-      inputs: null,
-      errorResponses: [],
-    },
-    blockedRequests: [
-      {
-        ...{
-          resourceType: 'fetch',
-          url: 'http://web:3000/login',
-          code: 'scope_denied',
-          reason: 'r',
-        },
-        ...{ needed: true, refusedBy: 'write_gate' },
+  const observation = parseSignInObservation(
+    withCause({
+      ...{
+        step: 'completion',
+        url: 'http://web:3000/',
+        httpStatus: 200,
+        inputs: null,
+        errorResponses: [],
       },
-    ],
-  })
+      blockedRequests: [
+        {
+          ...{
+            resourceType: 'fetch',
+            url: 'http://web:3000/login',
+            code: 'scope_denied',
+            reason: 'r',
+          },
+          ...{ needed: true, refusedBy: 'write_gate' },
+        },
+      ],
+    }),
+  )
   const fixes = update => signInObservationFix(observation, ['ada', 'bob'], 'project-1', update)
   const newer = { kind: 'available', what: 'Kovo v9.9.9', command: 'kovo upgrade' }
   const [first, second] = fixes(newer)
