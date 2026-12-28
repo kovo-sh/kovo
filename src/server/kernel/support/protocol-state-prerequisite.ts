@@ -34,6 +34,7 @@ import {
   timed,
 } from './protocol-state-fresh-state.ts'
 import { nonCredHeadersMatch } from './request-credentials.ts'
+import { queryValues } from './resource-identity.ts'
 import { hasOwnId } from './tenancy-record-id-keys.ts'
 import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import { foldStatus } from './typed-outcome.ts'
@@ -637,28 +638,46 @@ const keysIn = (value: string): string[] =>
   value.split(',').map(k => k.replaceAll('"', '').trim().toLowerCase())
 
 /**
- * Every idempotency key the request of `x` carries, in a header or in a body member at any depth (an API may take the key
- * as `idempotency_key`). `null`: an unrecorded header plane, or a body with no single whole reading, may hide one.
+ * Every scalar a decoded body holds at or below a member that speaks of idempotency, at any depth (`idempotency_key: k`,
+ * `idempotency: { key: k }`). `null`: the walk was cut, so an unseen member may hold one.
+ */
+function idempotencyScalars(body: unknown): string[] | null {
+  const found: string[] = []
+  let whole = true
+  const collect = leafVisitor(value => void found.push(String(value)))
+  const members = leafVisitor(() => undefined, {
+    onEntry: (name, value) => {
+      if (!namesIdempotency(name)) return 'descend'
+      if (walkJsonBounded(value, collect).kind !== 'complete') whole = false
+      return 'skip'
+    },
+  })
+  return walkJsonBounded(body, members).kind === 'complete' && whole ? found : null
+}
+
+/**
+ * Every idempotency key the request of `x` carries: in a header, a query parameter or a body member (an API may take the
+ * key as `idempotency_key`). `null`: an unrecorded header plane, or a query or body with no single whole reading, may
+ * hide one.
  */
 function requestKeysOf<X extends ProtocolStateSealExchange>(
   x: X,
   av: ArmsView<X>,
 ): ReadonlySet<string> | null {
-  const body = av.requestPayload(x)
-  if (!x.requestHeaders || body === UNOBSERVED) return null
-  const keys = new Set(idempotencyHeaders(x.requestHeaders).flatMap(keysIn))
-  const members = leafVisitor((value, name) => {
-    if (namesIdempotency(name)) for (const k of keysIn(String(value))) keys.add(k)
-  })
-  return walkJsonBounded(body, members).kind === 'complete' ? keys : null
+  const [body, query] = [av.requestPayload(x), queryValues(x.pathAndQuery)]
+  if (!x.requestHeaders || body === UNOBSERVED || query === null) return null
+  const sent = idempotencyScalars(body)
+  if (sent === null) return null
+  const asked = [...query].flatMap(([name, values]) => (namesIdempotency(name) ? values : []))
+  return new Set([...idempotencyHeaders(x.requestHeaders), ...asked, ...sent].flatMap(keysIn))
 }
 
 /**
  * No idempotency replay may have answered `x`, so its acceptance is its own execution (credit polarity). A server answers
  * a used key from its store and runs nothing. So a keyed `x` counts only when no request of the round that may have come
  * first carried one of its keys (an unread request may have: {@link requestKeysOf}), whoever sent it and whatever it got;
- * and no `x` counts whose own request is unread, or whose response carries an idempotency header other than an echo of
- * its key or a plain `false`.
+ * and no `x` counts whose own request or response body is unread, or whose response speaks of idempotency (a header or a
+ * body member) other than by an echo of its key or a plain `false`.
  */
 function ranAfresh<X extends ProtocolStateSealExchange>(
   x: X,
@@ -666,9 +685,13 @@ function ranAfresh<X extends ProtocolStateSealExchange>(
   av: ArmsView<X>,
 ): boolean {
   const own = requestKeysOf(x, av)
-  if (own === null) return false
+  const res = av.response(x)
+  if (own === null || res.kind === 'absent') return false
+  const answered = idempotencyScalars(res.value.json)
+  if (answered === null) return false
   const fresh = (k: string): boolean => k === 'false' || own.has(k)
-  if (!idempotencyHeaders(x.responseHeaders).flatMap(keysIn).every(fresh)) return false
+  if (![...idempotencyHeaders(x.responseHeaders), ...answered].flatMap(keysIn).every(fresh))
+    return false
   if (own.size === 0) return true
   return round.every(e => {
     if (e.exchangeId === x.exchangeId || av.precedes(x, e)) return true
