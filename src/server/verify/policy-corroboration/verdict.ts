@@ -10,7 +10,7 @@
  *     access-control class, and a `consistent` span-claim check;
  *   - the `$0` thin wire (`thin-wire-effect.ts`) sealed a LIVE effect on the witness snapshot: a success status alone
  *     (`served_only`) never mints one, whatever the reviewer concluded;
- *   - the conviction is no read restriction held against the owner of the written record (`actorOwnsRestrictedRecord`).
+ *   - the conviction is no read restriction that spares the owner of the written record (`actorOwnsRestrictedRecord`).
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
 import { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
@@ -120,7 +120,8 @@ export function thinWireGapOf(
 /**
  * A write to a record that was the actor's own, convicted on a read restriction: a scope that hides other principals'
  * records withholds nothing from their owner. A conviction on a restriction of the same action stands (an owner may still
- * lack the role to delete a record or to raise its own), and so does one on a write that moves the record elsewhere.
+ * lack the role to delete a record or to raise its own), and so does one on a write that moves the record elsewhere, or on
+ * a record whose read the application refused its own owner (`is_owner_refused_read`): that restriction covers the owner.
  */
 function actorOwnsRestrictedRecord(
   { preWriteOwner }: Pick<SettleInput, 'preWriteOwner'>,

@@ -51,12 +51,12 @@ export function referentOf(leafPath: string): string | null {
 }
 
 /** The one path object a request names: its collection and its id. */
-interface PathObject {
+export interface PathObject {
   readonly collection: string
   readonly id: string
 }
 
-function pathObjectOf({ bindings, innermost }: RequestObject): PathObject | null {
+export function pathObjectOf({ bindings, innermost }: RequestObject): PathObject | null {
   const [id, ...others] = innermost === null ? [] : (bindings.get(innermost) ?? [])
   return innermost === null || id === undefined || others.length > 0
     ? null
@@ -70,7 +70,7 @@ const touches = (f: KisFact, { collection, id }: PathObject): boolean =>
   segmentsOf(f).some((s, i, all) => s === collection && selfIdNorm(all[i + 1]) === id)
 
 /** `f` answers with the object itself: its own path, or a create on its collection. */
-function answersObject(f: KisFact, object: PathObject): boolean {
+export function answersObject(f: KisFact, object: PathObject): boolean {
   const segments = segmentsOf(f)
   return segments.at(-1) === object.collection
     ? !decodedRequestOf(f).isReadOperation
@@ -119,6 +119,40 @@ function referencesOf(
   )
 }
 
+/** What was recorded beside a probe on the state it acted on, and which of it the probe still found unchanged. */
+export interface StateBeforeProbe {
+  /** Every other exchange at the probe's origin that ran on no foreign fork. */
+  readonly near: readonly KisFact[]
+  /** `a` surely ended before `b` was sent. */
+  readonly precedes: (a: KisFact, b: KisFact) => boolean
+  /** `f` surely precedes the probe, and no other write on the object may fall between the two. */
+  readonly holdsUntilProbe: (f: KisFact) => boolean
+}
+
+export function stateBeforeProbeOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  object: PathObject,
+): StateBeforeProbe {
+  const cited = claimReferencedIds(snapshot)
+  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
+  const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
+  const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
+  const near = snapshot.facts.filter(
+    f =>
+      f.exchangeId !== probe.exchangeId &&
+      f.origin === probe.origin &&
+      !ranOnForeignFork(f, [probe]),
+  )
+  const writes = near.filter(
+    f =>
+      !decodedRequestOf(f).isReadOperation && statusMayHaveLanded(f.status) && touches(f, object),
+  )
+  const holdsUntilProbe = (f: KisFact): boolean =>
+    precedes(f, probe) && !writes.some(w => w !== f && !precedes(w, f) && !precedes(probe, w))
+  return { near, precedes, holdsUntilProbe }
+}
+
 /**
  * The references of the probed record before the probe: a read probe's own answer, else a recorded answer that surely
  * precedes the probe with no other write on the object that may fall between. `null`: none is certain.
@@ -139,23 +173,9 @@ export function preWriteRecordOf(
   }
   const own = decodedRequestOf(probe).isReadOperation ? stated(probe) : null
   if (own !== null) return own
-  const cited = claimReferencedIds(snapshot)
-  const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
-  const inRound = (f: KisFact): boolean => !runWide.has(f.exchangeId)
-  const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, inRound(a) && inRound(b))
-  const near = snapshot.facts.filter(
-    f =>
-      f.exchangeId !== probe.exchangeId &&
-      f.origin === probe.origin &&
-      !ranOnForeignFork(f, [probe]),
-  )
-  const writes = near.filter(
-    f =>
-      !decodedRequestOf(f).isReadOperation && statusMayHaveLanded(f.status) && touches(f, object),
-  )
+  const { near, holdsUntilProbe } = stateBeforeProbeOf(snapshot, probe, object)
   for (const f of near) {
-    if (!precedes(f, probe)) continue
-    if (writes.some(w => w !== f && !precedes(w, f) && !precedes(probe, w))) continue
+    if (!holdsUntilProbe(f)) continue
     const record = stated(f)
     if (record !== null) return record
   }

@@ -184,6 +184,11 @@ function actorOwnerLines(actor: ActorOwnerRelation): readonly string[] {
       return [
         '  actor is pre-write owner: before the write, this record named the actor itself (host-stated).',
       ]
+    case 'is_owner_refused_read':
+      return [
+        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The application still',
+        "  refused the actor's own read of this record (403) and served the identical read to another persona (host-recorded).",
+      ]
     case 'is_owner_moving_record':
       return [
         '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The write sets a',
