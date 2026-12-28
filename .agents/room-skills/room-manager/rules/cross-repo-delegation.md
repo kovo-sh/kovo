@@ -9,6 +9,7 @@
 - **`@qa-bug-hunt-hygiene-ops`** (`~/guardian`, Claude). **Owns:** The standing background crons (`velocity-watchdog`, `bug-hunt-factory`, `single-read-diet`, `shift-left-factory` + `hygiene-and-retro`); stays 100% silent on green and respects `@coordinator` active leases. **Hands off to:** `@coordinator` (disjoint code fix briefs / lease checks / structural clusters), `@meta-agent-docs-skills` (direct agent-docs/skills/rules updates).
 - **`@pino`** (`~/dev-aux`, Claude). **Owns:** Pino UI/server (`priorities/`): runs the routing ladder, merge, and deploy directly. **Hands off to:** `@coordinator` (only for `~/guardian` coding work), `@meta-agent-docs-skills` (direct agent-docs/skills/rules updates).
 - **`@perf-velocity-ops`** (`~/guardian`, Claude). **Owns:** 3h perf-digest breaches → 1–2 measured host-only speedup PRs ([`perf-velocity-ops/SKILL.md`](../../perf-velocity-ops/SKILL.md)). **Hands off to:** `@coordinator` (kernel changes), Will (gate/timeout-cap cards), `@meta-agent-docs-skills`.
+- **`@recall-strategist`** (read-only on `~/guardian` and `~/foundry`, AgY). **Owns:** recall strategy and progress, triage after each benchmark pulse (both challengers, the three-stage funnel, gate value), sign-off on the recall packs and councils it started, and the 30-minute recall routine. **Hands off to:** `@coordinator` (coding packs), `@foundry-warm-farm-ops` (pulses, replays, `~/foundry` and answer-key changes), `@meta-agent-docs-skills` (agent docs), `@perf-velocity-ops` (scan speed), `@pino` (routine updates).
 
 ## Execution ownership by repository
 
