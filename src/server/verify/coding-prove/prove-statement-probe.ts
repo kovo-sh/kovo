@@ -21,8 +21,11 @@
  *     the stand-in of a cloned Postgres journal that reads `unattested` (a superuser app role may silence its log).
  *   - `host_sensor`: the SQLite statements the host `kovo-sensor-bpf` uprobe saw the target prepare
  *     (`lab-sqlite-statement-log.ts`; SQLite has no server log and no wire). One cut statement reads `truncated`.
- * Fail closed: an engine with no readable journal, a `truncated` read, or an `unattested` read with no wire-tap
- * stand-in makes the round's journal `truncated` (the kernel rejects `sensor_envelope_truncated`).
+ * Fail closed, per engine: no readable journal, a `truncated` read, or an `unattested` read with no wire-tap stand-in
+ * leaves that engine unread, and none of its statements count. An unread engine never erases what another engine's journal
+ * attests whole: it is sealed as one `truncated` entry after every whole statement, so a breakout read whole still
+ * confirms and a round without one rejects `sensor_record_unread`, never as a clean read. With every engine unread the
+ * round's journal is `truncated` (the kernel rejects `sensor_envelope_truncated`).
  *
  * Host order: every stamp rides the round's ONE host order counter (`prove-host-order.ts`). The bracket opens on a
  * tick strictly after the mint and before the probe is sent; the host stamps each statement it reads back, in journal
@@ -95,11 +98,11 @@ const engineOf = (j: ProveStatementJournal): SqlEngine => {
   }
 }
 
-/** One statement the host read back inside the bracket, stamped on the round counter at read time. */
+/** One statement read back inside the bracket (`truncated`: an unread engine), stamped on the round counter at read time. */
 interface ReadStatement {
   readonly engine: SqlEngine
   readonly hostOrder: number
-  readonly sql: string
+  readonly text: SqlStatementEntry['text']
 }
 
 /** What the host holds of one sent probe; the builder seals it onto the round's epoch (`containmentJournalOf`). */
@@ -199,38 +202,53 @@ type JournalRead = {
   readonly kind: ProveStatementJournal['kind']
   readonly read: ForkStatementRead
 }
-type StandingReads =
-  | {
-      readonly kind: 'complete'
-      readonly reads: readonly {
-        readonly engine: SqlEngine
-        readonly statements: readonly ForkStatement[]
-      }[]
-    }
-  | { readonly kind: 'truncated'; readonly cause: string }
+type StandingRead = { readonly engine: SqlEngine } & (
+  | { readonly kind: 'complete'; readonly statements: readonly ForkStatement[] }
+  | { readonly kind: 'unread'; readonly cause: string }
+)
 
 /**
- * Per engine, the journal read that stands: the cloned server's own log, else (its read `unattested`: a superuser
- * session) the same engine's wire tap; a `truncated` read of either, or no attested read, fails the round closed.
+ * The journal read of one engine that stands: the cloned server's own log, else (its read `unattested`: a superuser
+ * session) the same engine's wire tap; a `truncated` read of either, or no attested read, leaves the engine unread.
  */
-function standingReads(reads: readonly JournalRead[]): StandingReads {
-  const standing: { engine: SqlEngine; statements: readonly ForkStatement[] }[] = []
-  for (const engine of new Set(reads.map(r => r.engine))) {
-    const ofEngine = reads.filter(r => r.engine === engine)
-    for (const r of ofEngine)
-      if (r.read.kind === 'truncated')
-        return { kind: 'truncated', cause: `${engine}_${r.kind}:${r.read.cause}` }
-    const complete = (k: ProveStatementJournal['kind']) =>
-      ofEngine.find(r => r.kind === k && r.read.kind === 'complete')?.read
-    const read = complete('cloned_server') ?? complete('wire_tap') ?? complete('host_sensor')
-    if (read === undefined || read.kind !== 'complete') {
-      const why = ofEngine.find(r => r.read.kind === 'unattested')?.read
-      const reason = why?.kind === 'unattested' ? why.reason : 'no_journal'
-      return { kind: 'truncated', cause: `${engine}_unattested:${reason}` }
-    }
-    standing.push({ engine, statements: read.statements })
-  }
-  return { kind: 'complete', reads: standing }
+function standingRead(engine: SqlEngine, ofEngine: readonly JournalRead[]): StandingRead {
+  for (const r of ofEngine)
+    if (r.read.kind === 'truncated')
+      return { engine, kind: 'unread', cause: `${engine}_${r.kind}:${r.read.cause}` }
+  const complete = (k: ProveStatementJournal['kind']) =>
+    ofEngine.find(r => r.kind === k && r.read.kind === 'complete')?.read
+  const read = complete('cloned_server') ?? complete('wire_tap') ?? complete('host_sensor')
+  if (read?.kind === 'complete') return { engine, kind: 'complete', statements: read.statements }
+  const why = ofEngine.find(r => r.read.kind === 'unattested')?.read
+  const reason = why?.kind === 'unattested' ? why.reason : 'no_journal'
+  return { engine, kind: 'unread', cause: `${engine}_unattested:${reason}` }
+}
+
+/**
+ * The reads of one bracket as the round's journal: every whole statement in journal order, then one `truncated` entry
+ * per unread engine. The kernel credits a whole breakout before it reaches an unread entry, and rejects on one otherwise.
+ */
+function journalOf(
+  state: RoundState,
+  reads: readonly JournalRead[],
+): StatementProbeRecord['journal'] {
+  const standing = [...new Set(reads.map(r => r.engine))].map(engine =>
+    standingRead(
+      engine,
+      reads.filter(r => r.engine === engine),
+    ),
+  )
+  const unread = standing.filter(r => r.kind === 'unread')
+  if (unread.length === standing.length)
+    return { kind: 'truncated', cause: unread.map(r => r.cause).join(',') }
+  const statements: ReadStatement[] = []
+  const stamp = (engine: SqlEngine, text: ReadStatement['text']) =>
+    statements.push({ engine, hostOrder: nextHostTick(state), text })
+  for (const r of standing)
+    if (r.kind === 'complete')
+      for (const { sql } of r.statements) stamp(r.engine, { kind: 'whole', sql })
+  for (const r of unread) stamp(r.engine, { kind: 'truncated' })
+  return { kind: 'complete', statements }
 }
 
 /**
@@ -370,22 +388,9 @@ export async function sendStatementProbe(
       read: await o.close(signal),
     })),
   )
-  const standing = standingReads(reads)
-  if (standing.kind === 'truncated') {
-    const closeOrder = nextHostTick(state)
-    const journal = { kind: 'truncated', cause: standing.cause } as const
-    return { probe, canary, bracket: { openOrder, closeOrder }, journal }
-  }
-  const statements: ReadStatement[] = []
-  for (const { engine, statements: read } of standing.reads)
-    for (const s of read) statements.push({ engine, hostOrder: nextHostTick(state), sql: s.sql })
+  const journal = journalOf(state, reads)
   const closeOrder = nextHostTick(state)
-  return {
-    probe,
-    canary,
-    bracket: { openOrder, closeOrder },
-    journal: { kind: 'complete', statements },
-  }
+  return { probe, canary, bracket: { openOrder, closeOrder }, journal }
 }
 
 function clientStatementOf(engine: SqlEngine): SqlStatementSource {
@@ -418,7 +423,7 @@ export function containmentJournalOf(
     orderEpochId,
     hostOrder: s.hostOrder,
     source: clientStatementOf(s.engine),
-    text: { kind: 'whole', sql: s.sql },
+    text: s.text,
   }))
   return { kind: 'complete', orderEpochId, entries }
 }
