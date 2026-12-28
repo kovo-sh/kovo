@@ -4,6 +4,8 @@
  * - an observed cumulative refund total (`finTotal`) bounds the sum on its own;
  * - without one, every counted response names a refund id the server minted for it alone. One repeated id, or one
  *   response without an id, leaves the number of refunds unknown, so nothing is summed (fail closed).
+ * c60-808531afcc: a response's own cumulative total (`refunded`, `refunded_amount`) is never an amount to sum; it only
+ * caps the sum, as the final read's total does.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -12,6 +14,8 @@ import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 /** One 2xx refund response; `amount` is `undefined` when it binds no refund to the readback order. */
 export interface RefundResponse {
   readonly amount: number | undefined
+  /** The cumulative refund total the response itself reports. */
+  readonly runningTotal: number | undefined
   readonly response: unknown
   /** Every normalized token its request sent (path segments included); `null` = no complete reading. */
   readonly sent: ReadonlySet<string> | null
@@ -37,6 +41,17 @@ const idToken = (v: unknown): string | undefined =>
       ? String(v)
       : undefined
 
+/** A key that holds an id: `id`, `refund_id`, or any `*_id` / `*Id` / `*ID` (`paid` and `PAID` are none). */
+const isIdKey = (k: string, keys: RefundKeys): boolean => {
+  const low = k.toLowerCase()
+  return (
+    keys.refundId.includes(low) ||
+    low.endsWith('_id') ||
+    k.endsWith('Id') ||
+    (k.endsWith('ID') && k !== k.toUpperCase())
+  )
+}
+
 /** Every string, and every numeric id, the baseline read already showed; `null` for a partial or non-object read. */
 function baselineTokens(baseline: unknown, keys: RefundKeys): ReadonlySet<string> | null {
   if (baseline === null || typeof baseline !== 'object') return null
@@ -44,47 +59,99 @@ function baselineTokens(baseline: unknown, keys: RefundKeys): ReadonlySet<string
   const walk = walkJsonBounded(
     baseline,
     leafVisitor((v, k) => {
-      const t =
-        typeof v === 'string' || keys.refundId.includes(k.toLowerCase()) ? idToken(v) : undefined
+      const t = typeof v === 'string' || isIdKey(k, keys) ? idToken(v) : undefined
       if (t !== undefined) out.add(t)
     }),
   )
   return walk.kind === 'complete' ? out : null
 }
 
+/** The ids one refund response minted: values that neither its request sent nor the baseline showed. */
+interface Minted {
+  /** One explicit `refund_id` / `refund: { id, <amount> }` names the refund, so other objects' ids are unrelated. */
+  readonly explicit: boolean
+  /** The refund's own ids, and the bare `id` of the object holding the counted amount. */
+  readonly own: ReadonlySet<string>
+  /** `own` plus every other id in the response (a payment, a credit, an envelope). */
+  readonly all: ReadonlySet<string>
+}
+
 /**
- * The ids one refund response minted: `id` / `refund_id` values that neither its request sent nor the baseline showed
- * (the order's own id, an earlier refund). `null` unless one of them names the refund itself: a `refund_id`, or the `id`
+ * `null` (fail closed) unless a minted id names the refund itself: a `refund_id`, a `refund` record's `id`, or the `id`
  * of the object holding the counted amount (an envelope or request id elsewhere names no refund).
+ *
+ * pmr-c270760cacf0: an explicit refund id (`refund_id`, `refund: 're_1'`, `refund: { id }`) that was sent or already
+ * known is an earlier refund, so it refuses the response whatever fresh envelope `id` surrounds it.
  */
-function mintedIds(
-  r: RefundResponse,
-  known: ReadonlySet<string>,
-  keys: RefundKeys,
-): ReadonlySet<string> | null {
+function mintedIds(r: RefundResponse, known: ReadonlySet<string>, keys: RefundKeys): Minted | null {
   const sent = r.sent
   if (sent === null) return null
-  const out = new Set<string>()
-  let named = false
+  const explicit = new Set<string>(),
+    own = new Set<string>(),
+    all = new Set<string>()
+  let named = false,
+    explicitlyNamed = false,
+    refused = false
+  const holdsAmount = (o: object): boolean =>
+    Object.entries(o).some(([k, v]) => keys.actRefund.includes(k.toLowerCase()) && v === r.amount)
+  /** The minted token of an id value; an explicit id that is not fresh, or any inexact number, refuses. */
+  const mint = (v: unknown, isExplicit: boolean): string | undefined => {
+    const t = idToken(v)
+    if (t === undefined) {
+      if (typeof v === 'number') refused = true
+      return undefined
+    }
+    if (sent.has(t) || known.has(t)) {
+      if (isExplicit) refused = true
+      return undefined
+    }
+    all.add(t)
+    if (isExplicit) explicit.add(t)
+    return t
+  }
   const walk = walkJsonBounded(
     r.response,
     leafVisitor(() => undefined, {
       onObjectEnd: o => {
-        const fields = Object.entries(o).map(([k, v]) => [k.toLowerCase(), v] as const),
-          holdsAmount = fields.some(([k, v]) => keys.actRefund.includes(k) && v === r.amount)
-        for (const [k, v] of fields) {
-          const t = keys.refundId.includes(k) ? idToken(v) : undefined
-          if (t === undefined || sent.has(t) || known.has(t)) continue
-          out.add(t)
-          if (holdsAmount || k !== 'id') named = true
+        for (const [key, v] of Object.entries(o)) {
+          const k = key.toLowerCase()
+          if (k === 'refund') {
+            for (const x of Array.isArray(v) ? v : [v]) {
+              if (x === null || typeof x !== 'object') {
+                mint(x, true)
+                continue
+              }
+              for (const [xk, id] of Object.entries(x))
+                if (xk.toLowerCase() === 'id' && mint(id, true) !== undefined && holdsAmount(x))
+                  explicitlyNamed = true
+            }
+          } else if (isIdKey(key, keys)) {
+            const isRefundId = k !== 'id' && keys.refundId.includes(k),
+              t = mint(v, isRefundId)
+            if (t === undefined) continue
+            if (isRefundId) explicitlyNamed = true
+            else if (k === 'id' && holdsAmount(o)) {
+              own.add(t)
+              named = true
+            }
+          }
         }
       },
     }),
   )
-  return named && walk.kind === 'complete' ? out : null
+  if (refused || !(named || explicitlyNamed) || walk.kind !== 'complete') return null
+  for (const t of explicit) own.add(t)
+  return { explicit: explicitlyNamed && explicit.size === 1, own, all }
 }
 
-/** Every response minted its own refund id, and no minted id appears in two of them. */
+/**
+ * Every response minted its own refund id, and no minted id appears in two of them. recall-e628bbc3e7: when every
+ * response names its refund explicitly, an id of another object (the shared `payment: { id: 'pay_9' }`) is not compared.
+ *
+ * Stated limit (fail closed): a bare `{ id: 're_1', amount: 60, payment: { id: 'pay_9' } }` whose `pay_9` the baseline
+ * never showed is refused, since on the wire it is the same as one replayed credit in fresh envelopes
+ * (`{ id: 'evt_1', amount: 60, credit: { id: 'cr_1' } }`); only the meaning of the English key tells them apart.
+ */
 function distinctlyMinted(
   counted: readonly RefundResponse[],
   baseline: unknown,
@@ -92,13 +159,22 @@ function distinctlyMinted(
 ): boolean {
   const known = baselineTokens(baseline, keys)
   if (known === null) return false
-  const seen = new Set<string>()
-  return counted.every(r => {
-    const ids = mintedIds(r, known, keys)
-    if (ids === null || [...ids].some(t => seen.has(t))) return false
-    for (const t of ids) seen.add(t)
-    return true
-  })
+  const minted = counted.flatMap(r => mintedIds(r, known, keys) ?? [])
+  if (minted.length !== counted.length) return false
+  const allExplicit = minted.every(m => m.explicit),
+    tokens = minted.flatMap(m => [...(allExplicit ? m.own : m.all)])
+  return new Set(tokens).size === tokens.length
+}
+
+/**
+ * The largest cumulative total the counted responses report (else any response of the window); `Infinity` when none
+ * does. The total only grows, so its largest reading bounds every refund the window made.
+ */
+function runningCap(counted: readonly RefundResponse[], responses: readonly RefundResponse[]) {
+  const totals = [counted, responses]
+    .map(rs => rs.flatMap(r => r.runningTotal ?? []))
+    .find(ts => ts.length > 0)
+  return totals === undefined ? Infinity : Math.max(...totals)
 }
 
 /** The refunded amounts of the window; `undefined` = unknown (the oracle rejects). */
@@ -111,7 +187,8 @@ export function windowRefunds(
   const counted = responses.filter(r => r.amount !== undefined && r.amount >= 0),
     amounts = counted.flatMap(r => r.amount ?? [])
   if (amounts.length === 0) return finTotal !== undefined && finTotal >= 0 ? [finTotal] : undefined
-  if (hostFinRef !== undefined && hostFinRef < amounts.reduce((a, b) => a + b, 0))
+  const cap = Math.min(hostFinRef ?? Infinity, runningCap(counted, responses))
+  if (cap < amounts.reduce((a, b) => a + b, 0))
     return finTotal === undefined ? undefined : [Math.max(0, finTotal)]
   if (amounts.length > 1 && finTotal === undefined && !distinctlyMinted(counted, baseline, keys))
     return undefined

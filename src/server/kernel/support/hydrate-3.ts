@@ -336,7 +336,7 @@ function resolveParserCacheMode(raw: StrRec): {
 export const ECON_KEYS = {
   paid: keyVars('paid_amount amount_paid total_paid paid paid_cents'), // settled charge only, never gross order_amount
   refTotal: keyVars('refunded_total baseline_refunded refunded_amount refunded total_refunded'),
-  actRefund: keyVars('refunded refund_amount refunded_amount refundedcents credited amount'),
+  actRefund: keyVars('refund_amount refundedcents credited amount'), // c60-808531afcc: never a running `refTotal`
   // c60-6d2c7e45e1: the refund's own id; a `request_id` or `event_id` is fresh on every replay, so it never names one.
   refundId: keyVars('id refund_id'),
   // BH46: bare `paid` / `charged` are status flags as often as amounts, so they never read as the charge (fail closed).

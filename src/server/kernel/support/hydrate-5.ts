@@ -393,6 +393,7 @@ function hydrateEconomicOperands(
       const response = parseRecJson(a)
       return {
         amount: refundOn(c, a, findNumericField(response, K.actRefund)),
+        runningTotal: findNumericField(response, K.refTotal),
         response,
         sent: sentTokensOf(c.idx.entriesById.get(a.id)),
       }
