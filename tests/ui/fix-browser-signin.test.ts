@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -25,7 +25,7 @@ import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.
 import { listProjectPersonas, resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
 import { projects } from '../../src/server/storage/schema.ts'
 import { Store } from '../../src/server/store.ts'
-import { allocatePort, spawnKovoServer } from '../helpers/kovo-server.ts'
+import { spawnKovoServer } from '../helpers/kovo-server.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 
@@ -502,8 +502,18 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
   })
 
   test('Interactive capture surfaces navigation errors cleanly instead of swallowing into a blank page', async t => {
-    const closedPort = await allocatePort()
-    const closedOrigin = `http://127.0.0.1:${closedPort}`
+    // The local end of an open connection: nothing listens there, and no other test's server or proxy can take the port.
+    const holder = createServer()
+    holder.listen(0, '127.0.0.1')
+    await once(holder, 'listening')
+    const held = connect((holder.address() as AddressInfo).port, '127.0.0.1')
+    t.after(() => {
+      held.destroy()
+      holder.closeAllConnections()
+      holder.close()
+    })
+    await once(held, 'connect')
+    const closedOrigin = `http://127.0.0.1:${held.localPort}`
 
     const capture = await startInteractiveLoginCapture({
       projectId: randomUUID(),
@@ -547,6 +557,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
 
     const nowSec = Math.floor(Date.now() / 1000)
     let uiTokenHits = 0
+    // The app checks its credentials: only a token this IdP issued signs anybody in.
+    const issuedTokens = new Set<string>()
 
     // Local IdP server on 127.0.0.1 (different port => cross-origin IdP!)
     const idpServer = createServer((req, res) => {
@@ -577,6 +589,7 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       if (reqUrl.pathname === '/token' && req.method === 'POST') {
         uiTokenHits += 1
         const jwt = makeFakeJwt({ sub: 'ui_user_a', iat: nowSec, exp: nowSec + 180 }, 'ui_jwt')
+        issuedTokens.add(jwt)
         res.writeHead(200, {
           'content-type': 'application/json',
           'access-control-allow-origin': reqOrigin,
@@ -626,7 +639,8 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       }
       if (reqUrl.pathname === '/dashboard') {
         const cookie = req.headers.cookie ?? ''
-        const authed = cookie.includes('academy_ui_sid=academy_ui_cookie_secret_98765') || Boolean(req.headers.authorization)
+        const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '')
+        const authed = cookie.includes('academy_ui_sid=academy_ui_cookie_secret_98765') || issuedTokens.has(bearer)
         res.writeHead(authed ? 200 : 401, { 'content-type': 'text/html; charset=utf-8' })
         res.end(`<!doctype html><html><body style="font-family:system-ui;padding:32px;background:#f8fafc;color:#0f172a">
 <h1>Academy Dashboard</h1>
