@@ -68,7 +68,9 @@ export function isReadOnlyGraphqlPost(
  * c60-dcb4c49ebf: the state effect of one `POST` over the whole wire request. A verified read-only GraphQL request
  * (`isReadOnlyGraphqlPost`) reads; a read-only GraphQL body the whole request does not keep a read (a conflicting URL
  * carrier, a codec truncation) is `unknown`; a GraphQL decode writes only through an untruncated mutation / subscription
- * slot (persisted-only, truncated, overflowed or conflicting slots are `unknown`); any other `POST` writes.
+ * slot (persisted-only, truncated, overflowed or conflicting slots are `unknown`). c60-59a598eac0: a body the codec left
+ * unread (`oversized_body`) or that repeats a key (`json_duplicate_key`) may carry a GraphQL read whatever transport it
+ * decoded as, so it is `unknown`; any other `POST` writes.
  */
 export function graphqlPostStateEffect(
   req: Omit<ProtocolRequestInput, 'method' | 'body'> & { readonly body: string },
@@ -76,7 +78,14 @@ export function graphqlPostStateEffect(
   if (isReadOnlyGraphqlPost(req)) return 'read'
   if (isReadOnlyGraphqlPayload(req.body)) return 'unknown'
   const wire = { ...req, method: 'POST' }
-  if (decodeProtocolRequest(wire).transport !== 'graphql') return 'write'
+  const decoded = decodeProtocolRequest(wire)
+  if (
+    decoded.fidelity.kind === 'opaque' &&
+    (decoded.fidelity.reason === 'oversized_body' ||
+      decoded.fidelity.reason === 'json_duplicate_key')
+  )
+    return 'unknown'
+  if (decoded.transport !== 'graphql') return 'write'
   const writes = (inspectGraphqlRequestSlots(wire) ?? []).some(
     slot => !slot.truncated && (slot.type === 'mutation' || slot.type === 'subscription'),
   )
