@@ -96,10 +96,16 @@ async function answer(req) {
   if (url.pathname === '/health') return [200, { ok: true }]
 
   if (url.pathname === '/oauth/authorize') {
-    if (query.get('client_id') !== CLIENT_ID || query.get('redirect_uri') !== REDIRECT_URI) return [400, { error: 'invalid_request' }]
+    if (query.get('client_id') !== CLIENT_ID || query.get('redirect_uri') !== REDIRECT_URI)
+      return [400, { error: 'invalid_request' }]
     if (req.method !== 'POST') {
-      const buttons = Object.keys(CONTACTS).map(id => `<button name="account" value="${id}">Allow as ${id}</button>`)
-      return [200, `<form method="post">${buttons.join('')}<button name="account" value="">Deny</button></form>`]
+      const buttons = Object.keys(CONTACTS).map(
+        id => `<button name="account" value="${id}">Allow as ${id}</button>`,
+      )
+      return [
+        200,
+        `<form method="post">${buttons.join('')}<button name="account" value="">Deny</button></form>`,
+      ]
     }
     const account = form.get('account')
     const back = new URL(REDIRECT_URI)
@@ -110,13 +116,18 @@ async function answer(req) {
   }
 
   if (url.pathname === '/oauth/token' && req.method === 'POST') {
-    if (form.get('client_id') !== CLIENT_ID || form.get('client_secret') !== CLIENT_SECRET) return [401, { error: 'invalid_client' }]
-    const kinds = { authorization_code: ['code', form.get('code')], refresh_token: ['refresh', form.get('refresh_token')] }
+    if (form.get('client_id') !== CLIENT_ID || form.get('client_secret') !== CLIENT_SECRET)
+      return [401, { error: 'invalid_client' }]
+    const kinds = {
+      authorization_code: ['code', form.get('code')],
+      refresh_token: ['refresh', form.get('refresh_token')],
+    }
     const type = form.get('grant_type')
     if (!Object.hasOwn(kinds, type)) return [400, { error: 'unsupported_grant_type' }]
     const [kind, value] = kinds[type]
     const grant = find(kind, value)
-    if (!grant || (kind === 'code' && form.get('redirect_uri') !== REDIRECT_URI)) return [400, { error: 'invalid_grant' }]
+    if (!grant || (kind === 'code' && form.get('redirect_uri') !== REDIRECT_URI))
+      return [400, { error: 'invalid_grant' }]
     delete grants[value] // Each works once.
     const access_token = give('access', grant.account, 3600)
     const refresh_token = give('refresh', grant.account, 90 * 86400)
@@ -166,7 +177,13 @@ services:
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     healthcheck:
-      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
       interval: 2s
       retries: 30
   web:
