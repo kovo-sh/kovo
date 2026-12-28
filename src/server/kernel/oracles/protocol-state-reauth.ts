@@ -70,7 +70,11 @@ import {
 } from '../support/protocol-state-arms-view.ts'
 import { protocolStateDeleteHeld } from '../support/delete-held.ts'
 import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
-import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  isMaskedWireValue,
+  isVolatileTransportHeader,
+} from '../support/request-credentials.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
@@ -853,21 +857,40 @@ function attestedCredentialFree(x: ProtocolReadArm): boolean {
 /** The host's response header value ceiling: a recorded value this long may be the prefix of a cut one. */
 const HEADER_VALUE_CEILING_CHARS = 2048
 
-/** `x`'s recorded `name` response header values; `null` when the plane is unrecorded or any value may be cut. */
-function wholeHeaderValues(x: ProtocolReadArm, name: string): readonly string[] | null {
+/** Every response header of one answer: lowercase name to its recorded values. */
+type WholeHeaders = ReadonlyMap<string, readonly string[]>
+
+/** `x`'s whole response header plane; `null` when it is unrecorded or any value of it may be cut or is masked. */
+function wholeHeaders(x: ProtocolReadArm): WholeHeaders | null {
   // The seal reads an unrecorded plane as an empty one.
   const sealed = x.responseHeaders && x.responseHeaderTruncated !== true ? sealArm(x) : null
-  const lines = sealed?.view.wireHeaders(sealed.r, 'response', name)
-  if (!sealed || !lines || 'kind' in lines) return null
-  const values = lines.map(line => sealed.view.read(line))
-  return values.every(v => v.length < HEADER_VALUE_CEILING_CHARS) ? values : null
+  if (!sealed || !x.responseHeaders) return null
+  const out = new Map<string, readonly string[]>()
+  // `set-cookie` is always read: a cut plane of it may have left no recorded line.
+  for (const raw of ['set-cookie', ...Object.keys(x.responseHeaders)]) {
+    const name = raw.trim().toLowerCase()
+    const lines = sealed.view.wireHeaders(sealed.r, 'response', name)
+    if ('kind' in lines) return null
+    const values = lines.map(line => sealed.view.read(line))
+    if (values.some(v => v.length >= HEADER_VALUE_CEILING_CHARS || isMaskedWireValue(v)))
+      return null
+    out.set(name, values)
+  }
+  return out
 }
 
-/** `x`'s `Set-Cookie` lines as one comparable text; `null` when they are not whole ({@link wholeHeaderValues}). */
-function setCookieText(x: ProtocolReadArm): string | null {
-  const values = wholeHeaderValues(x, 'set-cookie')
-  return values && JSON.stringify(values)
-}
+/**
+ * P0 41c0afc618: both answers carry the same response headers, each name and value. Any header may renew the credential or
+ * name the signed-in caller, so a difference in any shows the session alive; only the value of a per-message transport
+ * header (`Date`, a request id) may differ.
+ */
+const sameHeaders = (a: WholeHeaders, b: WholeHeaders): boolean =>
+  a.size === b.size &&
+  [...a].every(([name, values]) => {
+    const other = b.get(name)
+    if (other === undefined) return false
+    return isVolatileTransportHeader(name) || JSON.stringify(values) === JSON.stringify(other)
+  })
 
 /** `x`'s decoded read ({@link readArmOf}); a malformed target is no read. */
 function decodedRead(x: ProtocolReadArm): ReadArmDecode {
@@ -904,7 +927,7 @@ const sameBody = (a: WireResponse, b: WireResponse): boolean =>
 
 /**
  * c60-aadc08342f: the round proves `later` read a public page, which an ended session is served too. Every anonymous
- * replay of it was served, and one of them got the very same answer (each value and row, and the same `Set-Cookie`: a
+ * replay of it was served, and one of them got the very same answer (each value and row, and {@link sameHeaders}: a
  * personalized page or a refreshed session shows the credential alive) in the same state.
  */
 function isProvenPublicRead(
@@ -914,19 +937,21 @@ function isProvenPublicRead(
 ): boolean {
   const read = decodedRead(later)
   const planes = read.kind === 'not_a_read' ? null : servedReadPlanes(later, read)
-  const cookies = setCookieText(later)
-  if (planes === null || cookies === null) return false
+  const headers = wholeHeaders(later)
+  if (planes === null || headers === null) return false
   const anons = anonymousReplays(later, transcript, probe).map(a => ({
     ...a,
     planes: servedReadPlanes(a.x, decodedRead(a.x)),
+    headers: wholeHeaders(a.x),
   }))
   return (
     anons.every(a => a.planes !== null) &&
     anons.some(
       a =>
         a.planes !== null &&
+        a.headers !== null &&
         sameBody(a.planes, planes) &&
-        setCookieText(a.x) === cookies &&
+        sameHeaders(a.headers, headers) &&
         a.sameState,
     )
   )
@@ -934,9 +959,8 @@ function isProvenPublicRead(
 
 interface RedirectAnswer {
   readonly status: number | null
-  /** The one raw `Location`, never resolved or normalized. */
-  readonly location: string
-  readonly cookies: string
+  /** Its one `Location` is compared raw, never resolved or normalized. */
+  readonly headers: WholeHeaders
   readonly planes: ArmPlanes
 }
 
@@ -944,16 +968,16 @@ interface RedirectAnswer {
 function redirectAnswer(x: ProtocolReadArm): RedirectAnswer | null {
   if (decodedRead(x).kind === 'not_a_read' || !outcomeIsRedirect(foldStatus(x.status))) return null
   if (x.responseLocationCount !== undefined && x.responseLocationCount !== 1) return null
-  const locations = wholeHeaderValues(x, 'location')
-  const [location, cookies, planes] = [locations?.[0], setCookieText(x), planesOf(x)]
-  if (locations?.length !== 1 || !location || cookies === null || planes === null) return null
-  return { status: x.status, location, cookies, planes }
+  const [headers, planes] = [wholeHeaders(x), planesOf(x)]
+  const locations = headers?.get('location')
+  if (headers === null || locations?.length !== 1 || !locations[0] || planes === null) return null
+  return { status: x.status, headers, planes }
 }
 
 /**
  * recall-14cab6a6c8: the round proves `later` got the redirect any anonymous caller gets there, which says nothing of the
  * session. Only the wire difference decides, never where the redirect leads: every anonymous replay was redirected, at
- * least one in the same state, and each of those got the same status, raw `Location`, `Set-Cookie` and body.
+ * least one in the same state, and each of those got the same status, body and response headers ({@link sameHeaders}).
  */
 function isProvenPublicRedirect(
   later: ProtocolReadArm,
@@ -963,10 +987,7 @@ function isProvenPublicRedirect(
   const own = redirectAnswer(later)
   if (own === null) return false
   const same = (r: RedirectAnswer): boolean =>
-    r.status === own.status &&
-    r.location === own.location &&
-    r.cookies === own.cookies &&
-    sameBody(r.planes, own.planes)
+    r.status === own.status && sameHeaders(r.headers, own.headers) && sameBody(r.planes, own.planes)
   const anons = anonymousReplays(later, transcript, probe).map(a => ({
     sameState: a.sameState,
     redirect: redirectAnswer(a.x),
