@@ -613,7 +613,7 @@ export function exchangesBetween(
 
 /** The bracket's sealed ledger, or the host producer miss that leaves it unarmed. */
 export type SealedRoundLedger =
-  | { readonly kind: 'unarmed'; readonly reason: string }
+  | { readonly kind: 'unarmed'; readonly reason: 'run_ledger_round_unstamped' }
   | ({
       readonly kind: 'sealed'
       readonly ledger: CrossTenantDeltaRequest['ledger']

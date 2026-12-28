@@ -7,6 +7,8 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
+import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
+import type { ObligationCause } from '../../kernel/primitives/obligation-types.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import type { TypedOutcomeKind } from '../../protocol/wire-outcome.ts'
 import type {
@@ -18,7 +20,9 @@ import type {
   SettlementPass,
 } from './choreography/spine.ts'
 import type { LiveEffectWitness } from '../policy-corroboration/thin-wire-effect.ts'
+import type { CausalTenancyUnarmedReason } from './prove-causal-authz-settlement.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
+import type { DbRowDiffUnarmedReason } from './prove-db-row-bracket.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 
 /** Where a settlement slot (role / persona) was filled: a script role tag, `kovo.bind`, a host arm, or navigation. */
@@ -232,13 +236,44 @@ export interface FieldScopeClaimGapFacts {
   readonly probePersona: string
 }
 
+/** Why the host armed no mint-free claim on a canary-less write: one closed token per producer miss, on either lane. */
+export type MintFreeUnarmedReason =
+  | CausalTenancyUnarmedReason
+  | DbRowDiffUnarmedReason
+  | 'control_first_anon_missing'
+  | 'db_bracket_incomplete'
+  | 'entity_tenant_unbound'
+  | 'owner_readback_missing'
+  | 'planted_row_reread_missing'
+  | 'seed_create_ambiguous'
+  | 'seeded_owner_ambiguous'
+  | 'victim_setup_ambiguous'
+  | 'victim_setup_unauthenticated'
+
+/**
+ * How a mint-free lane missed:
+ *  - `unarmed`: a host producer miss, so the kernel judged nothing;
+ *  - `kernel_primitive` / `kernel_obligation`: the kernel refused the armed claim. `reason` / `code` is the kernel's own
+ *    reject token, relayed verbatim (a `db_row_diff_*` code on the DB lane), under its closed primitive / cause;
+ *  - `unjudged`: the round ended before the lane was judged (an owner arm the host could not send).
+ */
+export type MintFreeMissSubreason =
+  | { readonly kind: 'unarmed'; readonly reason: MintFreeUnarmedReason }
+  | ({ readonly kind: 'kernel_primitive' } & Pick<CausalPrimitiveMiss, 'primitive' | 'reason'>)
+  | {
+      readonly kind: 'kernel_obligation'
+      readonly cause: ObligationCause['kind']
+      readonly code: string
+    }
+  | { readonly kind: 'unjudged' }
+
 /**
  * A canary-less write whose causal transition the host could not arm: the named producer miss (a host token such as
  * `owner_readback_missing`, never target text), the probe step, and the owner's tagged before / after read steps.
  */
 interface CausalTransitionGapFacts {
   readonly kind: 'causal_transition_gap'
-  readonly reason: string
+  readonly reason: MintFreeUnarmedReason
   /** 1-based step of the round's `role: 'probe'` write. */
   readonly probeStep: number
   /** 1-based steps of the `beforeRead` / `afterRead` reads another persona than the prober sent. */
@@ -257,6 +292,8 @@ export interface MintFreeWriteMissFacts {
   readonly lane: 'db_row_diff' | 'causal_transition'
   readonly reason: string
   readonly detail: string
+  /** The exact miss, typed (`reason` alone names only the kernel's stage when the kernel refused). */
+  readonly mintFreeMiss: MintFreeMissSubreason
   /** 1-based step of the round's `role: 'probe'` write. */
   readonly probeStep: number
 }
@@ -531,6 +568,23 @@ function subGapLeaves(
   }
 }
 
+function mintFreeMissLeaves(
+  miss: MintFreeMissSubreason,
+  leaf: (s: string) => string,
+): MintFreeMissSubreason {
+  switch (miss.kind) {
+    case 'kernel_primitive':
+      return { ...miss, reason: leaf(miss.reason) }
+    case 'kernel_obligation':
+      return { ...miss, code: leaf(miss.code) }
+    case 'unarmed':
+    case 'unjudged':
+      return miss
+    default:
+      return assertNever(miss, 'mint-free miss sub-reason')
+  }
+}
+
 const fingerprintLeaves = (
   f: TwinRequestFingerprint,
   leaf: (s: string) => string,
@@ -603,7 +657,12 @@ export function rejectFactsWithLeaves(
     case 'conservation_gap':
       return { ...facts, detail: leaf(facts.detail) }
     case 'mint_free_write_miss':
-      return { ...facts, reason: leaf(facts.reason), detail: leaf(facts.detail) }
+      return {
+        ...facts,
+        reason: leaf(facts.reason),
+        detail: leaf(facts.detail),
+        mintFreeMiss: mintFreeMissLeaves(facts.mintFreeMiss, leaf),
+      }
     case 'owner_object_mismatch':
       return {
         ...facts,

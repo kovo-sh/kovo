@@ -124,11 +124,11 @@ describe('the miss only words the rejection', () => {
 
   it('opens no host goal, even for the reason a causal_transition_gap would re-bracket on', () => {
     const plan = {} as Parameters<typeof goalStateOf>[1]
-    const reason = 'control_first_anon_missing'
+    const reason = 'control_first_anon_missing' as const
     const stands = { confirmed: false, reasonCode: 'missing_mutation_canary' }
     const facts: MintFreeWriteMissFacts = {
       ...{ kind: 'mint_free_write_miss', lane: 'causal_transition' },
-      ...{ reason, detail: reason, probeStep: 3 },
+      ...{ reason, detail: reason, probeStep: 3, mintFreeMiss: { kind: 'unarmed', reason } },
     }
     assert.deepEqual(goalStateOf({ ...stands, facts }, plan), goalStateOf(stands, plan))
   })

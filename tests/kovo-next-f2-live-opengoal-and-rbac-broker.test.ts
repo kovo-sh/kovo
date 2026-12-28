@@ -33,6 +33,7 @@ import type {
 import { runPreProbeSpine } from '../src/server/verify/coding-prove/choreography/pre-probe-spine.ts'
 import { settleCanarylessCausalWrite } from './helpers/judged-settlement.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { MintFreeUnarmedReason } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -142,7 +143,7 @@ describe('(2) OpenGoal goals of typed reject facts', () => {
       mode: undefined,
       anonControl: { kind: 'armed', modes: ['write'] },
     }) as AutoArmerPlan
-  const transitionGap = (reason: string): RoundExecutionResult => ({
+  const transitionGap = (reason: MintFreeUnarmedReason): RoundExecutionResult => ({
     confirmed: false,
     reasonCode: 'causal_write_unarmed',
     facts: { kind: 'causal_transition_gap', reason, probeStep: 3, ownerReadSteps: [1] },

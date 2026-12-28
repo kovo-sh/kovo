@@ -97,6 +97,7 @@ import {
   ownerObjectMismatchOf,
   standingTenancyCode,
   standingTenancyResult,
+  MINT_FREE_MISS_COUNTER,
   TENANCY_STANDING_COUNTER,
   type TenancyStandingRound,
 } from '../../prove-tenancy-standing.ts'
@@ -440,6 +441,11 @@ async function settleBoundTenancy(
   if (mode === 'read' && isProtocolReadOverWriteMethod(probe))
     core.onCounter?.('coding_prove.tenancy.protocol_read_round')
   core.onCounter?.(`${TENANCY_STANDING_COUNTER}.${code}`)
+  // Counted even when a typed witness of the standing's own supersedes the miss below.
+  if (mintFreeMiss !== null)
+    core.onCounter?.(
+      `${MINT_FREE_MISS_COUNTER}.${mintFreeMiss.lane}.${mintFreeMiss.mintFreeMiss.kind}`,
+    )
   // A standing with a typed witness of its own (a same-tenant pair, a public object) is not about the mint-free miss.
   const facts =
     standingRejectFactsOf(state.exchanges, probe, code, victimCanary) ??

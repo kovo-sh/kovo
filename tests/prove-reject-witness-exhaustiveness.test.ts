@@ -116,7 +116,10 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
     case 'causal_transition_gap':
       return { kind, reason: 'owner_readback_missing', probeStep: 3, ownerReadSteps: [2] }
     case 'mint_free_write_miss':
-      return { kind, lane: 'db_row_diff', reason: 'T-reason', detail: 'T-detail', probeStep: 3 }
+      return {
+        ...{ kind, lane: 'db_row_diff', reason: 'T-reason', detail: 'T-detail', probeStep: 3 },
+        mintFreeMiss: { kind: 'kernel_primitive', primitive: 'typed_state_delta', reason: 'T-code' },
+      }
     case 'policy_effect_sealed':
       return { kind, effect: 'disclosure' }
     case 'owner_object_mismatch':

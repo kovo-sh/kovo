@@ -30,6 +30,8 @@ import { machineCode, rejectedSettlement, withObligationUnsat } from './prove-te
 
 /** Counter prefix: one per standing settlement, by its code. */
 export const TENANCY_STANDING_COUNTER = 'coding_prove.tenancy.standing'
+/** Counter prefix: one per standing settlement a mint-free lane missed first, by its lane and typed sub-reason kind. */
+export const MINT_FREE_MISS_COUNTER = 'coding_prove.tenancy.mint_free_miss'
 
 /** Why an authenticated round stands where it does (closed). */
 export type TenancyStandingCode =
