@@ -10,7 +10,7 @@
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: an id-grade value the probe adds to its query / body, already sent on another exchange, is the
  *     prober's own, and so is a code it adds anywhere that a write body or a header sent before. Beside an earlier answer
- *     cut on the wire, such a code may be one it issued; an upload the host only hashed may have set either.
+ *     cut on the wire, or an upload the host only hashed, either may be one that answer showed or that upload set.
  *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
  *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one; a
  *     write the host attests on another state universe than both arms' one never reached the policy they met.
@@ -459,15 +459,15 @@ function ownCredentialMiss(
   ]
   const source = sources.find(e => resendsValue(e, added))
   if (source !== undefined) return resent(source, 'on another operation')
-  // The kept part of a cut answer never shows that the part past the cut issued nothing.
-  const cut = issuable ? earlier.find(mayHideIssuedValue) : undefined
+  // The kept part of a cut answer never shows that the part past the cut issued nothing. An id-grade value counts here and
+  // below though `issuable` exempts it: an owner may set, and an answer list, a code grouped like an IP address.
+  const cut = earlier.find(mayHideIssuedValue)
   if (cut !== undefined)
     return no(
       'auth_bypass_ledger_unsealed',
       `the served body of "${cut.exchangeId}" has no whole reading and may have issued the value the probe adds`,
     )
   // The recorded text of an unread request shows its text fields alone: a part the host only hashed may hold the value.
-  // An id-grade value counts though no answer issues it as a key: an owner may set a code grouped like an IP address.
   const hashed =
     unread.find(u => u.entry.sentText === null)?.entry ??
     prior.find(
