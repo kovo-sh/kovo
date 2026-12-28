@@ -28,10 +28,27 @@ export function runMjsSuite(
   return spawnAsync(t, process.execPath, args, { cwd: root, env, signal: t.signal })
 }
 
+/**
+ * Each failed case of a TAP report with the first line of its error. The gate's summary shows only the head of a failure,
+ * and a TAP report opens with the cases that passed.
+ */
+export function failedMjsCases(tap: string): string[] {
+  const lines = tap.split('\n').map(l => l.trim())
+  return lines.flatMap((line, i) => {
+    if (!line.startsWith('not ok ')) return []
+    const block = lines.slice(i + 1, lines.indexOf('...', i + 1))
+    const at = block.findIndex(l => l.startsWith('error:'))
+    const inline = (block[at] ?? '').slice('error:'.length).trim()
+    return [`${line}: ${inline.startsWith('|') ? (block[at + 1] ?? '') : inline}`]
+  })
+}
+
 /** The file passed and really ran cases: an empty or skipped file is a failure, never a pass. */
 export function assertMjsSuitePassed(file: string, r: SpawnAsyncResult): void {
   const output = `${r.stdout}\n${r.stderr}`
-  assert.equal(r.status, 0, `${file} failed (status ${r.status}, signal ${r.signal}):\n${output}`)
+  const failed = failedMjsCases(r.stdout).join('\n')
+  const how = `${file} failed (status ${r.status}, signal ${r.signal}):\n${failed}`
+  assert.equal(r.status, 0, `${how}\n${output}`)
   const passed = Number(/^# pass (\d+)$/m.exec(r.stdout)?.[1] ?? 0)
   assert.ok(passed > 0, `${file} ran no case:\n${output}`)
 }
