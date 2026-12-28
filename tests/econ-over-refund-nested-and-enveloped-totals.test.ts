@@ -102,7 +102,12 @@ yes(
   [[140, { refund_id: 're_1' }]],
   order(140),
 )
-yes('$140 back, order in dollars, answer in cents at its root', order(0), [[140, CENTS]], order(140))
+yes(
+  '$140 back, order in dollars, answer in cents at its root',
+  order(0),
+  [[140, CENTS]],
+  order(140),
+)
 yes(
   '$140 back, order in dollars, answer in cents inside data',
   order(0),
@@ -210,12 +215,10 @@ no('400 echoed beside an anonymous customer total of 504', paid, [echoed(400)], 
   ...paid,
   customer: { refunded: 504 },
 })
-no(
-  '120 echoed beside an anonymous customer total of 500',
-  paid,
-  [echoed(60), echoed(60, 're_2')],
-  { ...paid, customer: { refunded: 500 } },
-)
+no('120 echoed beside an anonymous customer total of 500', paid, [echoed(60), echoed(60, 're_2')], {
+  ...paid,
+  customer: { refunded: 500 },
+})
 no('two nested totals', paid, [echoed(140)], {
   ...paid,
   refund: { refunded: 140 },
@@ -234,7 +237,12 @@ no('an unlabelled nested total beside a paid amount in both units', dual, [echoe
   ...dual,
   refund: { refunded: 140 },
 })
-no('a nested total on the baseline read only', { ...paid, refund: { refunded: 140 } }, [echoed(140)], paid)
+no(
+  'a nested total on the baseline read only',
+  { ...paid, refund: { refunded: 140 } },
+  [echoed(140)],
+  paid,
+)
 
 test('the corpus pins hold', () => {
   const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
