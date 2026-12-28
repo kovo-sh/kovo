@@ -1,10 +1,12 @@
 // Shared helpers: structured CLI errors, injectable process I/O, and the default command runner.
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { accessSync, constants, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { windowsExe } from './windows-exe.mjs'
+
+const WIN = process.platform === 'win32'
 
 /** An expected, user-facing failure with an explicit exit code and an optional 1-line fix hint. */
 export class CliError extends Error {
@@ -119,6 +121,29 @@ export function defaultRunner(command, args, options = {}) {
       resolve({ code: code ?? 1, stdout, stderr })
     })
   })
+}
+
+/**
+ * POSIX `command -v <name>` over `env.PATH` (Windows: `Path` + PATHEXT), without spawning anything.
+ * @param {string} name @param {Record<string, string | undefined>} env @returns {boolean}
+ */
+export function commandOnPath(name, env) {
+  const key = WIN ? Object.keys(env).find(k => k.toUpperCase() === 'PATH') : 'PATH'
+  const dirs = ((key && env[key]) || '').split(delimiter).filter(Boolean)
+  const exts = WIN ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : ['']
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = join(dir, `${name}${ext.toLowerCase()}`)
+      try {
+        if (!statSync(candidate).isFile()) continue
+        if (!WIN) accessSync(candidate, constants.X_OK)
+        return true
+      } catch (error) {
+        if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(/** @type {any} */ (error)?.code)) throw error
+      }
+    }
+  }
+  return false
 }
 
 /**

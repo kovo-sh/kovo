@@ -50,6 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.s
   | KOVO_INSTALL_REF=main sh -s -- --no-setup
 ```
 
+No `curl`? Use `wget -qO-` in place of `curl -fsSL`.
+
 Windows (PowerShell):
 
 ```powershell

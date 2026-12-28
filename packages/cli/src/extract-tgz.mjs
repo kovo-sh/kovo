@@ -4,11 +4,12 @@
 // and symlinks strictly inside `dest`: it refuses absolute paths, `..`, links that leave `dest`, entries reached
 // through a symlink, devices, FIFOs and any entry type it does not know. Exec bits are kept (group/other write and
 // setuid/setgid/sticky are dropped).
-import { accessSync, constants, createReadStream, statSync } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
+import { commandOnPath } from './util.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} TarExecResult
@@ -31,7 +32,7 @@ const WIN = process.platform === 'win32'
  * @returns {Promise<ExtractResult>}
  */
 export async function extractTarGz(host, file, dest, { stripComponents = 0, only = [], timeoutMs } = {}) {
-  if (tarOnPath(host.env)) {
+  if (commandOnPath('tar', host.env)) {
     const args = ['-xzf', file, '-C', dest]
     if (stripComponents > 0) args.push(`--strip-components=${stripComponents}`)
     args.push(...only)
@@ -55,26 +56,6 @@ export async function extractTarGz(host, file, dest, { stripComponents = 0, only
  */
 export async function extractPlainTar(file, dest) {
   await extractBuiltin(file, dest, 0, [], false)
-}
-
-/** POSIX `command -v tar` over `env.PATH` (Windows: `Path` + PATHEXT), without spawning anything. */
-function tarOnPath(env) {
-  const key = WIN ? Object.keys(env).find(k => k.toUpperCase() === 'PATH') : 'PATH'
-  const dirs = ((key && env[key]) || '').split(delimiter).filter(Boolean)
-  const exts = WIN ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : ['']
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      const candidate = join(dir, `tar${ext.toLowerCase()}`)
-      try {
-        if (!statSync(candidate).isFile()) continue
-        if (!WIN) accessSync(candidate, constants.X_OK)
-        return true
-      } catch (error) {
-        if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(/** @type {any} */ (error)?.code)) throw error
-      }
-    }
-  }
-  return false
 }
 
 /** @param {string} file @param {string} dest @param {number} strip @param {string[]} only @param {boolean} [gzip] */
