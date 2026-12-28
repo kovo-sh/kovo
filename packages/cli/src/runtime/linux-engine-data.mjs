@@ -1,7 +1,7 @@
 // The data of Kovo's rootless Docker when the engine does not start: is it the data's fault? A failed start alone never says so.
 // The proof is that the same engine ends again on the data, and answers on an empty folder. Only then is the data kept under
 // another name; the user is told, and the next setup makes a new, empty sandbox.
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { engineEnded, tryEngineOn } from './linux-engine.mjs'
 import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
 import { exists, linuxPaths, listDir, rootRunner, shQuote } from './linux-host.mjs'
@@ -9,17 +9,24 @@ import { exists, linuxPaths, listDir, rootRunner, shQuote } from './linux-host.m
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 
 /** The names of what is set aside: {@link setDataAside}, {@link keepOldTrial}. */
-export const KEPT_DATA = /^data\.kept-/
+const KEPT_DATA = /^data\.kept-/
 const TRIAL_SUFFIX = '-trial'
+/** `trialData` of `linuxPaths`: a trial that was cut off or used leaves it, and only the next trial gives it another name. */
+const TRIAL_DATA = 'trial-data'
+
+/** Is this name in the engine's folder one of data that Kovo keeps but does not use? @param {string} name */
+export const isKeptData = name => name === TRIAL_DATA || KEPT_DATA.test(name)
 
 /** What a folder of {@link keptDataFolders} holds, in words for the user. @param {string} path */
 export const keptDataWords = path =>
-  path.endsWith(TRIAL_SUFFIX) ? "a folder of Kovo's Docker from a check that was cut off" : "data that Kovo's Docker could not start with"
+  basename(path) === TRIAL_DATA || path.endsWith(TRIAL_SUFFIX)
+    ? "a folder of Kovo's Docker from a check that was cut off"
+    : "data that Kovo's Docker could not start with"
 
-/** The folders of data that were set aside. @param {RuntimeCtx} ctx @returns {Promise<string[]>} */
+/** The folders of data that were set aside, and what a trial left. @param {RuntimeCtx} ctx @returns {Promise<string[]>} */
 export async function keptDataFolders(ctx) {
   const { root } = linuxPaths(ctx.homedir)
-  return (await listDir(ctx, root)).filter(name => KEPT_DATA.test(name)).map(name => join(root, name))
+  return (await listDir(ctx, root)).filter(isKeptData).sort().map(name => join(root, name))
 }
 
 /**
