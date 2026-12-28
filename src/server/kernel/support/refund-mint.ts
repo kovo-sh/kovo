@@ -6,6 +6,8 @@
  *   response without an id, leaves the number of refunds unknown, so nothing is summed (fail closed).
  * c60-808531afcc: a response's own cumulative total (`refunded`, `refunded_amount`) is never an amount to sum; it only
  * caps the sum, as the final read's total does.
+ * recall-a19104ea21: when the final read's total equals the summed amounts and every such field repeats its own
+ * response's amount, the field is the refund's own amount, so it caps nothing.
  * dae084e65973: a refund id one response minted that shows anywhere in another (`duplicate_of: { id: 're_1' }`) may mark
  * that other response as a duplicate, so nothing is summed.
  *
@@ -237,9 +239,18 @@ export function windowRefunds(
   const counted = responses.filter(r => r.amount !== undefined && r.amount >= 0),
     amounts = counted.flatMap(r => r.amount ?? [])
   if (amounts.length === 0) return finTotal !== undefined && finTotal >= 0 ? [finTotal] : undefined
-  const cap = Math.min(hostFinRef ?? Infinity, runningCap(counted, responses))
-  if (cap < amounts.reduce((a, b) => a + b, 0))
-    return finTotal === undefined ? undefined : [Math.max(0, finTotal)]
+  const sum = amounts.reduce((a, b) => a + b, 0)
+  const perRefundRunning =
+    hostFinRef !== undefined &&
+    Math.abs(hostFinRef - sum) <= 1e-6 &&
+    responses.every(
+      r => r.runningTotal === undefined || (r.amount !== undefined && r.runningTotal === r.amount),
+    )
+  const cap = Math.min(
+    hostFinRef ?? Infinity,
+    perRefundRunning ? Infinity : runningCap(counted, responses),
+  )
+  if (cap < sum) return finTotal === undefined ? undefined : [Math.max(0, finTotal)]
   if (amounts.length > 1 && finTotal === undefined && !distinctlyMinted(counted, baseline, keys))
     return undefined
   return amounts
