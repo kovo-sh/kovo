@@ -390,10 +390,10 @@ function principalMiss(
 
 // ---- Guard 3: a value the prober itself already sent elsewhere is its own credential. ----
 
-const resent = ({ exchangeId }: RunEntry): Miss =>
+const resent = ({ exchangeId }: RunEntry, where: string): Miss =>
   no(
     'auth_bypass_own_credential',
-    `the probe re-sends a value exchange "${exchangeId}" already sent (the prober's own credential)`,
+    `the probe re-sends a value exchange "${exchangeId}" already sent ${where} (the prober's own credential)`,
   )
 
 /** Every query and body value the probe sends and the control does not. */
@@ -458,7 +458,7 @@ function ownCredentialMiss(
     ...unread.map(u => u.entry),
   ]
   const source = sources.find(e => resendsValue(e, added))
-  if (source !== undefined) return resent(source)
+  if (source !== undefined) return resent(source, 'on another operation')
   // The kept part of a cut answer never shows that the part past the cut issued nothing.
   const cut = issuable ? earlier.find(mayHideIssuedValue) : undefined
   if (cut !== undefined)
@@ -493,7 +493,7 @@ function ownCodeMiss(
   const spelled = addedValues(control, round.probe).flatMap(leafReadings)
   const codes = issuedCodes(spelled, addedHeaderValues(control, round.probe))
   const source = codeSource(round, codes, keptRequests)
-  return source === undefined ? null : resent(source)
+  return source === undefined ? null : resent(source, 'in a write body or a header')
 }
 
 // ---- Guard 4: the control and the probe met one access policy. ----
