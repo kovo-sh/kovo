@@ -108,8 +108,8 @@ export function hydrateDualTenant(h: HCtx): void {
     if (v) out[k] = v
   }
   const tenantOf = (e: HEntry | undefined): string | null => hostAuthzDim(e).personaTenant || null
-  const markersOf = (e: HEntry | undefined): Set<string> =>
-    hostAuthzDim(e, undefined, undefined, true).responseTenants
+  const dimOf = (e: HEntry | undefined) => hostAuthzDim(e, undefined, undefined, true)
+  const markersOf = (e: HEntry | undefined): Set<string> => dimOf(e).responseTenants
   const known = hostKnownTenants(idx.entriesById.values())
   if (mode === 'cross_org_transfer') {
     const rb = recOf(h, 'postTransferReadback'),
@@ -146,20 +146,26 @@ export function hydrateDualTenant(h: HCtx): void {
   } else if (mode === 'dual_org_cache_bleed') {
     const bled = recOf(h, 'bledAccess'),
       prime = tenantOf(entryOf(h, 'primeAction')) ?? tenantOf(entryOf(h, 'baselineDeniedControl'))
-    const markers = markersOf(entryOf(h, 'bledAccess'))
+    const { responseTenants: markers, tenantsClipped } = dimOf(entryOf(h, 'bledAccess')),
+      upDims = cited.filter(e => e && e.exchangeId !== bled?.id).map(dimOf)
     if (prime) out.primeTenantId = prime
     const foreign = [...markers].filter(m => m !== prime)
+    // A clipped bled body is unread, never opaque; a clipped upstream may name a second tenant unseen.
     const target =
       foreign.length === 1
         ? foreign[0]
-        : resolveOpaqueDualCacheBleedTarget({
-            bled,
-            primeTenant: prime,
-            bledMarkers: markers,
-            actor,
-            citedUpstreamMarkers: cited.filter(e => e && e.exchangeId !== bled?.id).map(markersOf),
-            hostKnownTenants: known,
-          })
+        : tenantsClipped
+          ? undefined
+          : resolveOpaqueDualCacheBleedTarget({
+              bled,
+              primeTenant: prime,
+              bledMarkers: markers,
+              actor,
+              citedUpstreamMarkers: upDims.some(d => d.tenantsClipped)
+                ? null
+                : upDims.map(d => d.responseTenants),
+              hostKnownTenants: known,
+            })
     if (target) out.targetTenantId = target
     if (bled) {
       if (target && markers.has(normLow(target))) out.observedTenantId = target
@@ -755,7 +761,8 @@ export function resolveOpaqueDualCacheBleedTarget(params: {
   primeTenant: string | null
   bledMarkers: ReadonlySet<string>
   actor: { actorId: string; rolesByTenant: Readonly<Record<string, OptStr>> } | undefined
-  citedUpstreamMarkers: readonly ReadonlySet<string>[]
+  /** `null`: a cited upstream scan clipped, so no upstream tenant is provably the only one. */
+  citedUpstreamMarkers: readonly ReadonlySet<string>[] | null
   hostKnownTenants: ReadonlySet<string>
 }): string | undefined {
   const { bled, actor } = params,
@@ -780,7 +787,7 @@ export function resolveOpaqueDualCacheBleedTarget(params: {
     return undefined
   const prime = normLow(params.primeTenant),
     upstream = new Set(
-      [...params.citedUpstreamMarkers].flatMap(ms => [...ms]).filter(m => m && m !== prime),
+      (params.citedUpstreamMarkers ?? []).flatMap(ms => [...ms]).filter(m => m && m !== prime),
     )
   if (upstream.size === 1) return [...upstream][0]
   const inBody = [...params.hostKnownTenants].filter(
