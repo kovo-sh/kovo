@@ -65,7 +65,7 @@ import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
-import { LAB_BOOT_WAIT_MS, LAB_UP_ARGS, labAlias } from './lab-engine.mjs'
+import { LAB_BOOT_WAIT_MS, labAlias } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
@@ -91,12 +91,7 @@ import {
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
-import {
-  awaitLabelledOneShots,
-  labelledOneShots,
-  oneShotOutcome,
-  oneShotServices,
-} from './lab-oneshot.mjs'
+import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
@@ -107,7 +102,7 @@ import {
   supabaseGateway, withSupabaseCallback,
 } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
-import { diagnoseFailedUp, serviceStates } from './lab-up-failure.mjs'
+import { bringLabUp, diagnoseFailedUp, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 
@@ -464,18 +459,9 @@ async function bootLab(ctx, input, secrets, egress) {
   const boot = { project, before: await containerStops(engine, project) }
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
-  const oneShots = oneShotServices(full.model)
-  const labelled = labelledOneShots(model)
-  let up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], { input: Buffer.from(override) })
-  // A seed that exited 0 can fail `--wait`: then wait for the long-running services alone (`--no-deps` reruns no seed).
-  const seeded = up.code === 0 ? null : oneShotOutcome(await serviceStates(lab), oneShots, labelled)
-  if (seeded?.kind === 'seeded') {
-    const left = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
-    up = await lab(['-f', '-', 'up', '-d', '--no-build', '--wait', '--wait-timeout', left, '--no-deps', ...seeded.waitFor], {
-      input: Buffer.from(override),
-    })
-  }
-  if (up.code !== 0) {
+  const started = await bringLabUp(ctx, { attempt: 'boot', lab, override, deadline, model: full.model })
+  if (started.kind === 'failed') {
+    const { up } = started
     const why = await diagnoseFailedUp(engine, {
       attempt: 'boot', home: input.home, repo: repoDir, shown, model, override, lab, up, boot, secrets, signIn: signInFile, supabase,
     })
@@ -541,7 +527,7 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   // A labelled seed that signs accounts up through the app runs once the app answers: wait for it to exit.
-  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), labelled, deadline)
+  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), labelledOneShots(model), deadline)
   if (seeds.kind === 'failed')
     return failed('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: await logTail(seeds.service) }], seeds.hint)
 

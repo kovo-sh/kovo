@@ -14,6 +14,8 @@ import { LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 
 /** Compose label (value `"true"`) marking a one-shot service no other service waits on. */
 export const ONE_SHOT_LABEL = 'sh.kovo.one-shot'
+/** The `depends_on` condition that makes the service waited on a one-shot. */
+const COMPLETED = 'service_completed_successfully'
 
 /**
  * @typedef {ReturnType<typeof import('./stack.mjs').parseComposePs>[number]} ServiceState
@@ -42,9 +44,16 @@ export function oneShotServices(model) {
   const names = new Set([TRUST_SERVICE, ...labelledOneShots(model)])
   for (const service of Object.values(model?.services ?? {}))
     for (const [dependency, spec] of Object.entries(service?.depends_on ?? {}))
-      if (spec?.condition === 'service_completed_successfully') names.add(dependency)
+      if (spec?.condition === COMPLETED) names.add(dependency)
   return names
 }
+
+/**
+ * Whether a recorded lab runs any one-shot: the lab file's own, or one Kovo's override adds (every one of those is waited
+ * on, and Kovo writes the override as JSON). @param {OneShotModel} model the lab file's @param {string} override
+ */
+export const runsOneShots = (model, override) =>
+  [...oneShotServices(model)].some(name => Object.hasOwn(model.services ?? {}, name)) || override.includes(`"${COMPLETED}"`)
 
 /** A one-shot that ran to completion. @param {ServiceState} state @param {Set<string>} oneShots */
 export const completedOneShot = (state, oneShots) =>

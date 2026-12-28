@@ -1,6 +1,7 @@
-// Why a lab's `docker compose up` failed, for a first boot (`lab-boot.mjs`) and a restart (`lab-restore.mjs`) alike: the
-// container Docker refused, Kovo's own services, memory, the lab's Supabase, the network, else the lab file. The whole output
-// goes to Kovo's log without the lab's secrets; the result carries only its tail.
+// Bringing a lab's containers up and deciding whether that worked, for a first boot (`lab-boot.mjs`) and a restart
+// (`lab-restore.mjs`) alike (`bringLabUp`), and why it failed (`diagnoseFailedUp`): the container Docker refused, Kovo's
+// own services, memory, the lab's Supabase, the network, else the lab file. The whole output goes to Kovo's log without the
+// lab's secrets; the result carries only its tail.
 import { redactText } from './fix-prompt.mjs'
 import {
   diagnoseOutOfMemory,
@@ -9,9 +10,10 @@ import {
   sandboxHost,
   stoppedBeforeBoot,
 } from './lab-boot-diagnostics.mjs'
+import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { boundedLogTail, lastLine, LAB_BOOT_LOG_TAIL_LINES, output } from './lab-network.mjs'
-import { completedOneShot, oneShotServices } from './lab-oneshot.mjs'
+import { completedOneShot, labelledOneShots, oneShotOutcome, oneShotServices } from './lab-oneshot.mjs'
 import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
@@ -31,6 +33,46 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  *   services: import('./lab-boot.mjs').FailedLabService[], hint: string, fixes: import('./lab-network.mjs').KovoFix[],
  *   known: boolean }} UpDiagnosis `known`: false when only the services' own logs can say more
  */
+
+/**
+ * Start the lab's containers and wait for them. `compose up --wait` can report a one-shot that exited 0 as a failure: then
+ * only the other services are waited for. A boot runs every one-shot; a restart leaves the finished ones alone (a plain
+ * `up` would run a seed again on the data it already seeded). `--no-deps` drops only the waits on services left out.
+ * @param {{ now: () => number }} ctx
+ * @param {{ attempt: UpAttempt, lab: import('./lab-egress.mjs').LabCompose, override: string, deadline: number,
+ *   model: import('./lab-oneshot.mjs').OneShotModel }} start `model`: with the services Kovo's `override` adds, when any
+ *   service is a one-shot
+ * @returns {Promise<{ kind: 'up' } | { kind: 'failed', up: RunResult }>} `up`: the compose call that failed
+ */
+export async function bringLabUp(ctx, { attempt, lab, override, deadline, model }) {
+  const oneShots = oneShotServices(model)
+  const labelled = labelledOneShots(model)
+  const stdin = { input: Buffer.from(override) }
+  const compose = args => lab(['-f', '-', ...args], stdin)
+  const declared = Object.keys(model.services ?? {})
+  let first = attempt === 'boot' ? [...LAB_UP_ARGS, '--remove-orphans'] : [...LAB_UP_ARGS]
+  if (attempt === 'restart' && declared.some(name => oneShots.has(name))) {
+    const ps = await lab(PS_ARGS)
+    // Without the states Kovo cannot tell a finished seed: never run one again on a guess.
+    if (ps.code !== 0) return { kind: 'failed', up: ps }
+    const before = parseComposePs(ps.stdout)
+    const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
+    const finished = new Set(before.map(s => s.service).filter(name => !unfinished.has(name)))
+    const left = declared.filter(name => !finished.has(name)).sort()
+    if (finished.size > 0) first = [...LAB_UP_ARGS, '--no-deps', ...left]
+  }
+  const up = await compose(first)
+  if (up.code === 0) return { kind: 'up' }
+  const states = await serviceStates(lab)
+  const outcome = oneShotOutcome(states, oneShots, labelled)
+  if (outcome.kind === 'failed') return { kind: 'failed', up }
+  // A declared service without a container is why `up` failed: name it too, so the second call fails on it as well.
+  const missing = declared.filter(name => !labelled.has(name) && !states.some(s => s.service === name))
+  const waitFor = [...new Set([...outcome.waitFor, ...missing])].sort()
+  const seconds = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
+  const again = await compose(['up', '-d', '--no-build', '--wait', '--wait-timeout', seconds, '--no-deps', ...waitFor])
+  return again.code === 0 ? { kind: 'up' } : { kind: 'failed', up: again }
+}
 
 /** @type {Record<UpAttempt, { again: string, retry: string }>} */
 const WORDS = {
@@ -101,9 +143,11 @@ function logFailedUp({ attempt, home, up, secrets }) {
   appendSetupLog(home, `lab ${attempt}: \`docker compose up\` failed (exit ${up.code}):\n${text}`)
 }
 
+const PS_ARGS = Object.freeze(['ps', '--all', '--format', 'json'])
+
 /** @param {import('./lab-egress.mjs').LabCompose} lab @returns {Promise<ReturnType<typeof parseComposePs>>} */
 export async function serviceStates(lab) {
-  const ps = await lab(['ps', '--all', '--format', 'json'])
+  const ps = await lab(PS_ARGS)
   if (ps.code !== 0) return []
   return parseComposePs(ps.stdout).sort((a, b) => String(a.service).localeCompare(String(b.service)))
 }
