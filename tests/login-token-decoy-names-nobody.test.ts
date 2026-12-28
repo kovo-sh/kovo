@@ -27,7 +27,9 @@ type Claims = Record<string, unknown>
 async function login(t: TestContext, token: string, known: (claims: Claims) => boolean) {
   const server = createServer((req, res) => {
     const payload = req.headers.authorization?.replace('Bearer ', '').split('.')[1]
-    const claims = payload ? (JSON.parse(Buffer.from(payload, 'base64url').toString()) as Claims) : null
+    const claims = payload
+      ? (JSON.parse(Buffer.from(payload, 'base64url').toString()) as Claims)
+      : null
     const ok = claims !== null && known(claims)
     res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' })
     res.end(JSON.stringify(ok ? { user: claims.sub ?? claims.id } : { error: 'unauthorized' }))
@@ -41,21 +43,27 @@ async function login(t: TestContext, token: string, known: (claims: Claims) => b
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   /** The accounts that were answered as signed in, other than the persona's own. */
   const others: string[] = []
-  const outcome = await assembleJsonLoginSession(new Response(null, { status: 200 }), { access_token: token }, {
-    loginUrl: new URL('/login', origin),
-    csrfCookies: [],
-    tokenJsonPath: undefined,
-    tokenCarrier: undefined,
-    refreshToken: null,
-    submittedSecrets: [],
-    probe: async credential => {
-      const headers: Record<string, string> = credential ? { authorization: credential.value } : {}
-      const res = await fetch(`${origin}/me`, { headers: { ...headers, connection: 'close' } })
-      const body = await res.text()
-      if (res.status === 200 && credential?.value !== `Bearer ${token}`) others.push(body)
-      return { status: res.status, body, wwwAuthenticate: null, redirectTo: null }
+  const outcome = await assembleJsonLoginSession(
+    new Response(null, { status: 200 }),
+    { access_token: token },
+    {
+      loginUrl: new URL('/login', origin),
+      csrfCookies: [],
+      tokenJsonPath: undefined,
+      tokenCarrier: undefined,
+      refreshToken: null,
+      submittedSecrets: [],
+      probe: async credential => {
+        const headers: Record<string, string> = credential
+          ? { authorization: credential.value }
+          : {}
+        const res = await fetch(`${origin}/me`, { headers: { ...headers, connection: 'close' } })
+        const body = await res.text()
+        if (res.status === 200 && credential?.value !== `Bearer ${token}`) others.push(body)
+        return { status: res.status, body, wwwAuthenticate: null, redirectTo: null }
+      },
     },
-  }).then(
+  ).then(
     ({ session }) => ({ bearer: session.value, error: null }),
     (error: unknown) => ({ bearer: null, error: String(error) }),
   )
@@ -69,7 +77,11 @@ const PEOPLE: readonly (readonly [string, Claims, (claims: Claims) => boolean])[
   ['a numeric id of one digit', { id: 3, role: 'user' }, ({ id }) => seeded(id)],
   ['a numeric id of two digits', { id: 42 }, ({ id }) => seeded(id)],
   ['a text id of two digits', { sub: '42' }, ({ sub }) => seeded(sub)],
-  ['a nested id', { data: { id: 7, email: 'ana@shop.test' } }, ({ data }) => seeded((data as Claims).id)],
+  [
+    'a nested id',
+    { data: { id: 7, email: 'ana@shop.test' } },
+    ({ data }) => seeded((data as Claims).id),
+  ],
 ]
 
 for (const [name, claims, known] of PEOPLE)
