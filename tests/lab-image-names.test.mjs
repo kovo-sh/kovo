@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 import { savedDigest, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const CLI = resolve(import.meta.dirname, '..', 'packages', 'cli')
@@ -315,6 +316,13 @@ test(
       `kovo-test-${id}:extra`,
       `kovo-lab-test-${id}`,
     ]
+    // Before `temp`: hooks run in this order, and one that throws skips the rest.
+    t.after(() =>
+      removeEngineLeftovers('docker', {
+        labels: [composeProjectLabel(project)],
+        images: [mine, extra, `${project}-web:latest`],
+      }),
+    )
     const dir = temp(t)
     writeFileSync(join(dir, 'hello'), 'hello\n')
     writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\nCOPY hello /hello\n')
@@ -337,10 +345,6 @@ test(
       return res.stdout
     }
     const idOf = ref => realDocker(['image', 'inspect', '--format', '{{.Id}}', ref]).stdout.trim()
-    t.after(() => {
-      realDocker(['compose', '-p', project, '-f', file, 'down'])
-      realDocker(['image', 'rm', '-f', mine, extra, `${project}-web`])
-    })
     for (const ref of [mine, extra])
       assert.equal(realDocker(['import', join(dir, 'rootfs.tar'), ref]).code, 0)
     const before = [idOf(mine), idOf(extra)]
@@ -354,7 +358,7 @@ test(
       'ps',
       '-a',
       '--filter',
-      `label=com.docker.compose.project=${project}`,
+      `label=${composeProjectLabel(project)}`,
       '--format',
       '{{.Image}}',
     ])

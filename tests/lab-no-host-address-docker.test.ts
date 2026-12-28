@@ -18,10 +18,11 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -80,20 +81,17 @@ async function served(
   return assert.fail(`${id} never listened`)
 }
 
-/** `docker run -d` of a throwaway container of this test. */
-async function start(
-  t: TestContext,
-  project: string,
-  args: string[],
-  serve: string[] = [],
-): Promise<string> {
-  const label = `sh.kovo.test=${project}`
-  const id = await docker(
+/** The label of the containers `start` runs, which are not the lab's own. */
+const testLabel = (project: string) => `sh.kovo.test=${project}`
+
+/** `docker run -d` of a throwaway container of this test; the test's own clean-up removes it, by its label. */
+async function start(project: string, args: string[], serve: string[] = []): Promise<string> {
+  return docker(
     'run',
     '-d',
     '--rm',
     '--label',
-    label,
+    testLabel(project),
     ...args,
     '--entrypoint',
     'node',
@@ -102,13 +100,11 @@ async function start(
     SERVE,
     ...serve,
   )
-  t.after(() => run(['rm', '-f', id]))
-  return id
 }
 
 /** The addresses of the engine's machine, on every device or on `device` alone, as a container on its host network has them. */
-async function machine(t: TestContext, project: string, device?: string) {
-  const id = await start(t, project, ['--network', 'host'], ['0'])
+async function machine(project: string, device?: string) {
+  const id = await start(project, ['--network', 'host'], ['0'])
   const { port, nics } = await served(id)
   const on = device === undefined ? Object.values(nics).flat() : (nics[device] ?? [])
   return { port, addresses: on.filter(a => !a.internal).map(a => a.address) }
@@ -126,7 +122,6 @@ test(
     t.diagnostic(`Docker Engine ${version}`)
     await docker('pull', '-q', GATE_IMAGE)
     const root = mkdtempSync(join(tmpdir(), 'kovo-no-host-address-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
     const project = `kovo-lab-nohost-${randomBytes(4).toString('hex')}`
     const home = join(root, 'home')
     mkdirSync(join(root, '.kovo'))
@@ -148,18 +143,26 @@ test(
     const lab = (args: string[], options?: { input?: Buffer }) =>
       engine.compose(['-p', project, '-f', file, ...args], options)
     t.after(async () => {
-      const down = await labDown(engine, home, project, 'remove')
-      assert.equal(down.kind, 'down', JSON.stringify(down))
-      for (const list of [
-        ['ps', '-aq'],
-        ['network', 'ls', '-q'],
-        ['volume', 'ls', '-q'],
-      ])
-        assert.equal(
-          await docker(...list, '--filter', `name=${project}`),
-          '',
-          `left behind: ${list[0]}`,
-        )
+      // This test's own containers first: one of them may still be on a network of the lab.
+      const clean = (...labels: string[]) => removeEngineLeftovers('docker', { labels, images: [] })
+      try {
+        clean(testLabel(project))
+        const down = await labDown(engine, home, project, 'remove')
+        assert.equal(down.kind, 'down', JSON.stringify(down))
+        for (const list of [
+          ['ps', '-aq'],
+          ['network', 'ls', '-q'],
+          ['volume', 'ls', '-q'],
+        ])
+          assert.equal(
+            await docker(...list, '--filter', `name=${project}`),
+            '',
+            `left behind: ${list[0]}`,
+          )
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+        clean(composeProjectLabel(project))
+      }
     })
     const model = JSON.parse((await lab(['config', '--format', 'json'])).stdout)
     const hostRoutes = () => ({ kind: 'read', routes: [] })
@@ -181,7 +184,7 @@ test(
 
     // The user's own things: a published port on every address (IPv6 too) and the container behind it.
     const theirPort = freePort()
-    const theirs = await start(t, project, ['-p', `${theirPort}:3000`])
+    const theirs = await start(project, ['-p', `${theirPort}:3000`])
     await served(theirs)
     const theirAddress = await docker(
       'inspect',
@@ -192,7 +195,7 @@ test(
     const front = `${project}_front`
     /** Every address of the machine, with the listener on all of them and the user's published port; and the user's container. */
     const everything = async () => {
-      const { port, addresses } = await machine(t, project)
+      const { port, addresses } = await machine(project)
       const targets = addresses.flatMap(host => [
         { host, port },
         { host, port: theirPort },
@@ -207,7 +210,7 @@ test(
     // Control: a lab an older Kovo booted.
     const up = await lab(['-f', '-', ...LAB_UP_ARGS], { input: Buffer.from(old) })
     assert.equal(up.code, 0, up.stderr)
-    const oldBridge = (await machine(t, project, await bridgeOf(front))).addresses
+    const oldBridge = (await machine(project, await bridgeOf(front))).addresses
     const { gateway } = plan.subnets.lab.front
     assert.ok(oldBridge.includes(gateway), 'the old network gives the computer an address')
     const before = await everything()
@@ -250,7 +253,7 @@ test(
     })
     assert.equal(started.kind, 'up', JSON.stringify(started))
     for (const name of [front, `${project}_back`]) {
-      const { addresses } = await machine(t, project, await bridgeOf(name))
+      const { addresses } = await machine(project, await bridgeOf(name))
       assert.deepEqual(
         addresses.filter(a => !a.startsWith('fe80:')),
         [],
@@ -283,7 +286,7 @@ test(
 
     // What must keep working: lab names, the published port from the computer, the Kovo server's way in, a restart.
     assert.equal((await answering(app, [{ host: 'db', port: 3000 }])).length, 1, 'lab names')
-    const onMachine = await start(t, project, ['--network', 'host'], ['0'])
+    const onMachine = await start(project, ['--network', 'host'], ['0'])
     assert.deepEqual(await answering(onMachine, [{ host: '127.0.0.1', port: labPort }]), [
       { host: '127.0.0.1', port: labPort },
     ])
@@ -292,7 +295,7 @@ test(
       await docker('exec', onMachine, 'node', '-e', page, `http://127.0.0.1:${labPort}`),
       'hello',
     )
-    const server = await start(t, project, [])
+    const server = await start(project, [])
     await docker('network', 'connect', front, server)
     assert.equal(await docker('exec', server, 'node', '-e', page, 'http://web:3000'), 'hello')
     await docker('network', 'disconnect', front, server)
@@ -316,7 +319,7 @@ test(
     const build = await startLabBuild({ ...ctx, platform: process.platform }, engine, where)
     assert.equal(build.kind, 'started', JSON.stringify(build))
     try {
-      const { addresses } = await machine(t, project, await bridgeOf(build.network))
+      const { addresses } = await machine(project, await bridgeOf(build.network))
       const isolates = Number.parseInt(version, 10) >= 28
       assert.deepEqual(
         isolates ? addresses : addresses.filter(a => !a.startsWith('fe80:')),
