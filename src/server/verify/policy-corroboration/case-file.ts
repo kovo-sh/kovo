@@ -189,12 +189,6 @@ same_entity_same_operation_restricted, and every requirementBasis other than exe
 Form values filled in from a scoped record of another user or department are that record's data, never
 public_lookup_or_form_defaults. If your steelmanDefense concedes the executed branch is a deliberate open or read-only
 override of the restriction, the label MUST be INTENTIONALLY_OPEN_OR_UNSPECIFIED.
-CITED RESTRICTIONS. Before you cite a restriction, check that it runs where you say it does:
-- One declared in a base class, mixin or decorator binds the executed handler only when that handler's concrete class or
-  function inherits or invokes it, and binds a sibling under (b) or (c) only when that sibling does. Never cite an uninherited
-  base class, and never cite a sibling class's restriction as the executed handler's own.
-- A role-gated list or filter option is no access restriction when the same list or filter offers this actor class an
-  unfiltered "All" or default option over a query that is itself unscoped: read every option and the default first.
 DATA SCOPE. A restriction inside one database schema (production code limits records to the actor's own organization,
 office, branch, department or team) is an explicit authorization boundary, on equal footing with database-schema tenancy.
 - Serving this actor records outside a scope that (a) or (b) shows restricting its class is the violation, unless an
