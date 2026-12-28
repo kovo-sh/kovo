@@ -6,10 +6,14 @@
 import type { RoleAffinity } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeEnv } from '../../core/fx/runtime-env.ts'
-import { FAILURE_POLICY, failureKindPolicy } from './failure-policy.ts'
+import { FAILURE_POLICY, failureKindPolicy, isPeakLoadRejection } from './failure-policy.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
 import type { ProviderFailureCode } from './retry-backoff.ts'
-import { computeProviderRetryBackoffMs, shouldRetryProviderTransport } from './retry-backoff.ts'
+import {
+  computePeakLoadRetryMs,
+  computeProviderRetryBackoffMs,
+  shouldRetryProviderTransport,
+} from './retry-backoff.ts'
 
 /** E2-A: per-session (per `providerPool` instance) sticky affinity: one round-robin tick + last-successful (warm) profile. */
 export type PoolAffinityState = { readonly tick: number; readonly pinnedId: string | null }
@@ -19,12 +23,11 @@ interface PoolFailure {
   readonly kind: ProviderFailureCode
   readonly hard: boolean
   readonly retryable: boolean
+  readonly status?: number
   readonly retryAfterMs?: number
 }
 
 interface PoolRetryContext {
-  /** The candidate is the session's warm (last-served) profile. */
-  readonly isPinned: boolean
   readonly isLastCandidate: boolean
   /** Same-candidate attempt index (0 = first try on this candidate). */
   readonly attempt: number
@@ -113,26 +116,49 @@ export function canFailover(
 }
 
 /**
- * Same-profile retry backoff in ms, or `null` to fail over / give up: the last candidate keeps the bounded transport
- * retry; the session's warm (pinned) candidate gets ONE short wait on a transient 429 with
- * `Retry-After <= maxWarmRetryAfterMs`, instead of a cold failover that would bust its KV-cache prefix.
+ * The one same-profile retry of a peak-load rejection (429 / 529) in ms, or `null` when it is not one, asks for a longer
+ * wait than `maxWarmRetryAfterMs`, or the retry is spent. Such a rejection usually clears within seconds, while a failover
+ * re-prefills the prompt on a cold sibling and holds the profile demoted. Shared by `providerPool` and the v9 turn driver;
+ * callers ask only while the provider has accepted no stream, and record no health failure when a wait is returned.
  */
-export function planSameProfileRetry(failure: PoolFailure, ctx: PoolRetryContext): number | null {
-  const { maxWarmRetryAfterMs, maxBackoffMs, maxRetryAfterSleepMs } = FAILURE_POLICY.transport
-  const warmRetry =
-    ctx.isPinned &&
-    ctx.attempt === 0 &&
-    failure.kind === 'rate_limited' &&
-    (failure.retryAfterMs ?? 0) <= maxWarmRetryAfterMs
+export function planPeakLoadRetry(
+  failure: PoolFailure,
+  ctx: Pick<PoolRetryContext, 'attempt' | 'transientAttempts' | 'maxTransportRetries' | 'random'>,
+): number | null {
+  const { retryable, hard, retryAfterMs } = failure
+  const { transientAttempts, maxTransportRetries, random } = ctx
+  if (ctx.attempt !== 0 || !isPeakLoadRejection(failure)) return null
+  if ((retryAfterMs ?? 0) > FAILURE_POLICY.transport.maxWarmRetryAfterMs) return null
+  const retries = shouldRetryProviderTransport({
+    ...{ retryable, hard, transientAttempts, maxTransportRetries },
+    isLastCandidate: true,
+  })
+  return retries ? computePeakLoadRetryMs({ retryAfterMs, random }) : null
+}
+
+export type SameProfileRetry =
+  /** The first peak-load rejection: not yet evidence against the profile, so its health failure is not recorded. */
+  | { readonly kind: 'peak_load'; readonly waitMs: number }
+  /** The last candidate's bounded transport retry; its failure is recorded. */
+  | { readonly kind: 'transport'; readonly waitMs: number }
+
+/** The same-profile retry of a failed attempt, or `null` to fail over / give up. */
+export function planSameProfileRetry(
+  failure: PoolFailure,
+  ctx: PoolRetryContext,
+): SameProfileRetry | null {
+  const peakLoadMs = planPeakLoadRetry(failure, ctx)
+  if (peakLoadMs !== null) return { kind: 'peak_load', waitMs: peakLoadMs }
+  const { maxBackoffMs, maxRetryAfterSleepMs } = FAILURE_POLICY.transport
   const retries = shouldRetryProviderTransport({
     retryable: failure.retryable,
     hard: failure.hard,
-    isLastCandidate: ctx.isLastCandidate || warmRetry,
+    isLastCandidate: ctx.isLastCandidate,
     transientAttempts: ctx.transientAttempts,
     maxTransportRetries: ctx.maxTransportRetries,
   })
   if (!retries) return null
-  return computeProviderRetryBackoffMs({
+  const waitMs = computeProviderRetryBackoffMs({
     retryAfterMs: failure.retryAfterMs,
     attempt: ctx.attempt + 1,
     baseMs: ctx.baseMs,
@@ -140,4 +166,5 @@ export function planSameProfileRetry(failure: PoolFailure, ctx: PoolRetryContext
     maxRetryAfterMs: maxRetryAfterSleepMs,
     random: ctx.random,
   })
+  return { kind: 'transport', waitMs }
 }

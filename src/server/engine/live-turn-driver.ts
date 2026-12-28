@@ -48,6 +48,7 @@ import {
   preemptSilentSiblings,
 } from './live-turn-sibling-preempt.ts'
 import { awaitCoolingSibling } from './live-turn-cooldown-wait.ts'
+import { awaitPeakLoadRetry } from './live-turn-peak-load-retry.ts'
 import { earliestPoolRecovery, exhaustedTurnError, TurnExhaustion } from './live-turn-exhaustion.ts'
 import {
   emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead, noteFailbackPinReleased,
@@ -106,7 +107,10 @@ export interface V9TurnDriverDeps {
   readonly tools?: readonly Tool[]
   /** What the turns are for, when the tool surface does not say it (a one-shot judge offering its report tool). */
   readonly purpose?: ProviderCallPurpose
-  /** Re-sends of one turn to a lone profile after a transient failure; absent: until the run horizon ends. */
+  /**
+   * Re-sends of one turn to the same profile: a lone profile's transient failures (absent: until the run horizon ends), or
+   * a multi-profile pool's peak-load rejections (absent: one).
+   */
   readonly maxTransportRetries?: number
   /** Provider state shared with the sibling drivers of one pass; absent: this driver's own. */
   readonly substrate?: TurnDriverSubstrate
@@ -212,6 +216,8 @@ interface CandidateAttemptOutcome {
   readonly preempted?: boolean
   /** The attempt's typed provider failure (status/kind), carried into the pool-exhausted throw. */
   readonly providerFailure?: ProviderFailureError | null
+  /** `providerFailure` when the provider refused the request before accepting a stream: safe to re-send as it was. */
+  readonly rejection?: ProviderFailureError | null
   readonly elapsedMs: number
 }
 
@@ -282,6 +288,7 @@ async function runCandidateAttempt(
       retryable: typed ? (typed.retryable || typed.kind === 'stall' || typed.kind === 'stream_drop') : true,
       status: typed?.status ?? null, retryAfterMs: typed?.retryAfterMs ?? null, hard: typed?.hard ?? false,
       providerFailure: typed, elapsedMs,
+      rejection: opened && !opened.attempt.streamAccepted && !opened.attempt.outputStarted ? typed : null,
     }
   }
   const options = providerOptionsFor(deps.run.id, 'tactical', deps.purpose ?? 'worker', {
@@ -486,6 +493,25 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     }
     return out.messages === req.messages ? req : { ...req, messages: out.messages }
   }
+  /** Credit a discarded attempt's wall clock back onto the run deadline (bounded by the ledger's ceiling). */
+  const creditDiscarded = (
+    req: Option7TurnRequest, tally: LlmTurnTally, candidate: ResolvedModelProfile, attempt: InFlightAttempt, outcome: CandidateAttemptOutcome,
+  ): void => {
+    const kind = outcome.failureKind ?? 'other'
+    const credit = deps.horizon.creditStall({
+      failureKind: kind, status: outcome.status ?? null,
+      startedAtMs: attempt.startedAtMs, endedAtMs: attempt.startedAtMs + outcome.elapsedMs,
+    })
+    if (credit && credit.creditedMs > 0) {
+      tally.bump(PROVIDER_STALL_CREDIT_COUNTER, credit.creditedMs)
+      try {
+        const message = `Option 7 v9 credited ${credit.creditedMs}ms of discarded ${candidate.name} (${kind}) wait to the deadline.`
+        deps.storage.event(deps.run.id, 'v9.option7.provider_stall_credit', message, {
+          assetId: req.asset.assetId, turn: req.turn, profileId: candidate.id, failureKind: kind, ...credit,
+        })
+      } catch { /* telemetry is additive; the ledger's effective deadline stays authoritative */ }
+    }
+  }
   const serveTurn = async (req: Option7TurnRequest, tally: LlmTurnTally): Promise<readonly InvestigatorAction[]> => {
     if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
     const oneShotPlanner = isOneShotPlannerRequest(req)
@@ -514,6 +540,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     const holdsPrompt = (p: ResolvedModelProfile): boolean =>
       outsizesOverflow(resolveProviderRuntimePolicy(p), Math.max(0, ...overflowWindows))
     const exhaustion = new TurnExhaustion<CandidateAttemptOutcome>()
+    let peakLoadRetries = 0
 
     for (let i = 0; i < plan.length; i += 1) {
       if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
@@ -539,29 +566,44 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       }
       const candidate = plan[i]!
       tried.add(candidate.id)
-      const attempt: InFlightAttempt = {
-        controller: new AbortController(), startedAtMs: deps.runtime.monotonicNow(), preemptible: !oneShotPlanner,
-        failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false, permitAtMs: null,
-      }
-      const siblings = inFlight.get(candidate.id) ?? new Set<InFlightAttempt>()
-      inFlight.set(candidate.id, siblings.add(attempt))
+      let attempt: InFlightAttempt
       let outcome: CandidateAttemptOutcome
-      try {
-        // Only a hop that can serve now is a backup: a cooling sibling never justifies cutting this attempt short.
-        const hasBackup = !single && plan.slice(i + 1).some(c => isRoutable(c.id))
-        const cachedPromptTokens = Math.min(promptTokens, servedPromptTokens.get(servedPrefixKey(sessionKey, candidate.id)) ?? 0)
-        const prefill: CandidatePrefill = {
-          cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens,
-          rollingLatencyP99Ms: circuitRouter.rollingLatencyP99Ms(candidate.id),
+      // Sent once, or twice after a peak-load rejection: the first one is no health evidence and starts no failback hold.
+      for (let sends = 0; ; sends += 1) {
+        attempt = {
+          controller: new AbortController(), startedAtMs: deps.runtime.monotonicNow(), preemptible: !oneShotPlanner,
+          failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false, permitAtMs: null,
         }
-        outcome = await runCandidateAttempt(
-          deps, candidate, sendReq, sessionKey, remainingMs, attempt, hasBackup, prefill, tally, spend, callOrigins,
-        )
-      } finally {
-        siblings.delete(attempt)
-        if (siblings.size === 0 && inFlight.get(candidate.id) === siblings) inFlight.delete(candidate.id)
+        const siblings = inFlight.get(candidate.id) ?? new Set<InFlightAttempt>()
+        inFlight.set(candidate.id, siblings.add(attempt))
+        try {
+          // Only a hop that can serve now is a backup: a cooling sibling never justifies cutting this attempt short.
+          const hasBackup = !single && plan.slice(i + 1).some(c => isRoutable(c.id))
+          const cachedPromptTokens = Math.min(promptTokens, servedPromptTokens.get(servedPrefixKey(sessionKey, candidate.id)) ?? 0)
+          const prefill: CandidatePrefill = {
+            cachedPromptTokens, uncachedPromptTokens: promptTokens - cachedPromptTokens,
+            rollingLatencyP99Ms: circuitRouter.rollingLatencyP99Ms(candidate.id),
+          }
+          outcome = await runCandidateAttempt(
+            deps, candidate, sendReq, sessionKey, deps.horizon.remainingMs(), attempt, hasBackup, prefill, tally, spend, callOrigins,
+          )
+        } finally {
+          siblings.delete(attempt)
+          if (siblings.size === 0 && inFlight.get(candidate.id) === siblings) inFlight.delete(candidate.id)
+        }
+        if (outcome.terminated) return terminated()
+        // A lone profile keeps its own horizon-bounded re-sends below.
+        const waitedMs = single ? null : await awaitPeakLoadRetry({
+          ...deps, req, profileId: candidate.id, rejection: outcome.rejection ?? null, attempt: sends, spentRetries: peakLoadRetries,
+        })
+        if (waitedMs === null) break
+        peakLoadRetries += 1
+        tally.bump(LLM_COUNTERS.retries)
+        tally.bump(LLM_COUNTERS.retryWaitMs, waitedMs)
+        creditDiscarded(req, tally, candidate, attempt, outcome)
+        if (deps.checkRunLimit() !== null || req.signal?.aborted || deps.signal.aborted) return terminated()
+        if (deps.horizon.remainingMs() <= 0) { deps.metrics.terminationReason = 'timed_out'; return terminated() }
       }
-      if (outcome.terminated) return terminated()
       if (outcome.ok && outcome.actions) {
         hardFailed.clear(candidate.id)
         emitFailbackEvents(failback, req, circuitRouter.recordSuccess(candidate.id, oneShotPlanner ? undefined : sessionKey, {
@@ -639,19 +681,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         bumpTraceCounter(deps, PROVIDER_FAILOVER_SIBLING_PREEMPTED_COUNTER, detail)
       }
       // Every discarded attempt (the last hop's too: the caller re-sends the turn) is credited under the ceiling.
-      const credit = deps.horizon.creditStall({
-        failureKind: kind, status: outcome.status ?? null,
-        startedAtMs: attempt.startedAtMs, endedAtMs: attempt.startedAtMs + outcome.elapsedMs,
-      })
-      if (credit && credit.creditedMs > 0) {
-        tally.bump(PROVIDER_STALL_CREDIT_COUNTER, credit.creditedMs)
-        try {
-          const message = `Option 7 v9 credited ${credit.creditedMs}ms of discarded ${candidate.name} (${kind}) wait to the deadline.`
-          deps.storage.event(deps.run.id, 'v9.option7.provider_stall_credit', message, {
-            assetId: req.asset.assetId, turn: req.turn, profileId: candidate.id, failureKind: kind, ...credit,
-          })
-        } catch { /* telemetry is additive; the ledger's effective deadline stays authoritative */ }
-      }
+      creditDiscarded(req, tally, candidate, attempt, outcome)
       if (single) {
         if (!nextCandidate) break // retry budget spent: nothing left to back off for
         const waitedMs = await waitSingleProfileRetry(deps, req, candidate.id, kind, outcome.retryAfterMs ?? null, i + 1)
