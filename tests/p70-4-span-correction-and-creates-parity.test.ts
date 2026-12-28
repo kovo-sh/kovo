@@ -11,16 +11,24 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { SPAN_CLAIM_REQUEST_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import {
+  defenseAttorneySystemPromptOf,
+  defenseCaseDocOf,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
   SPAN_CLAIM_TOOL_NAME,
+  spanClaimProbeOf,
   spanClaimSystemPromptOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { fitProbe } from '../src/server/verify/policy-corroboration/span-claim-probe-fit.ts'
 import {
   contradictedCorrectionOf,
   unestablishedCorrectionOf,
 } from '../src/server/verify/policy-corroboration/span-claim-review.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
+import { ROTATE } from './helpers/review-lead-premise-fixture.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
@@ -210,4 +218,29 @@ describe('3. a create is restricted only by a create rule', () => {
     })
     assert.ok(bodies[1]!.includes('restrictionBasis: same_entity_same_operation_restricted'))
   })
+})
+
+test('the notice states the length shown, wherever the other text of the prompt puts the cut', () => {
+  const snapshot = stripped()
+  const probe = spanClaimProbeOf(
+    defenseCaseDocOf({
+      lead: { method: 'POST', pathTemplate: ROTATE },
+      ...{ snapshot, secrets: [], observedDenials: [] },
+      draw: hostDrawOf({ kind: 'seeded', seed: 5 }),
+    }),
+  )
+  assert.ok(probe !== null)
+  // Two UTF-16 units and four bytes a character: over four sizes the bound falls both between and inside characters.
+  const text = '🔑'.repeat(SPAN_CLAIM_REQUEST_MAX_BYTES / 4)
+  const paged = { ...probe, response: { kind: 'full', text } } as const
+  for (const otherBytes of [0, 1, 2, 3]) {
+    const fitted = fitProbe(paged, otherBytes)
+    assert.ok(fitted.kind === 'bodies_cut')
+    const shown = JSON.parse(fitted.json) as { response: { text: string } }
+    const { length } = shown.response.text
+    assert.ok(
+      length > 0 && fitted.notice[0]!.includes(`first ${length} characters`),
+      `${otherBytes}`,
+    )
+  }
 })
