@@ -86,6 +86,11 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
    at the `runtime` step. If it asks for the script again, something is still missing or the script failed: relay the
    new text and ask what the script printed.
 
+The script installs missing packages with the distro's own package manager: `apt-get` (Debian, Ubuntu), `dnf` (Fedora,
+RHEL family), `pacman` (Arch) or `zypper` (openSUSE). With any other one, setup stops and names what is missing. On Arch
+the script never updates the system. If its package list is out of date, the install fails and the script says so: the
+user decides when to run the full update (`sudo pacman -Syu`), then runs the script again.
+
 One of the changes can be the package `nftables`, on a computer that has neither `iptables` nor `nft` (common on minimal
 AlmaLinux, Rocky and RHEL). Docker needs one of them to keep the lab networks isolated. Never hand the user your own
 install command for it: relay the script line, which installs it and lets `kovo uninstall --purge` list it later. If

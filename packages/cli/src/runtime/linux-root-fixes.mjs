@@ -5,15 +5,71 @@ import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
 } from './chromium-userns.mjs'
 import {
-  APPARMOR_PROFILE_NAME, exists, hasCommand, identity, linuxPaths, readOrNull, RESUME_COMMAND, run, shQuote, systemPath,
+  APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, readOrNull, RESUME_COMMAND, run, shQuote,
+  systemPath,
 } from './linux-host.mjs'
 import { kvmGroupRoute } from './linux-session.mjs'
 
 /**
  * @typedef {import('./linux.mjs').RootFollowUp} RootFollowUp
- * @typedef {{ change: string, undo: string, lines: string[] }} RootStep one change of the root script: its shell `lines`
- *   with the plain words the user reads before running them, and how to undo it (each a short phrase)
+ * @typedef {{ change: string, undo: string, lines: string[], ledger?: string }} RootStep one change of the root script:
+ *   its shell `lines` with the plain words the user reads before running them, and how to undo it (each a short phrase);
+ *   a step that installs a package also has its `<manager>:<package>` ledger entry
+ * @typedef {'newuidmap' | 'nft'} RootTool a missing program the root script can install
+ * @typedef {{ name: string, distros: string[], packages: Record<RootTool, string>, install: (pkg: string) => string[],
+ *   remove: (pkg: string) => string }} PackageManager `name` is its command, `distros` the os-release ids whose own
+ *   manager it is, `packages` the package providing each tool, `remove` the undo command (it asks before removing)
  */
+
+/**
+ * Every package manager Kovo's root script can use; a new one is one entry here. The order only decides on a host whose
+ * os-release names none of them: Arch and openSUSE offer apt or dnf as ordinary extra packages, so a pacman or zypper
+ * found next to those is more likely the distro's own.
+ * @type {readonly PackageManager[]}
+ */
+const PACKAGE_MANAGERS = Object.freeze([
+  {
+    name: 'pacman',
+    distros: ['arch'],
+    packages: { newuidmap: 'shadow', nft: 'nftables' },
+    // Never `-Sy <pkg>`: Arch does not support partial upgrades, and a full `-Syu` is the user's decision.
+    install: pkg => hinted(`pacman -S --noconfirm ${pkg}`,
+      `Kovo: could not install package ${pkg}. If the package list is out of date, update the whole system ` +
+        '(sudo pacman -Syu), then re-run this script.'),
+    remove: pkg => `pacman -R ${pkg}`,
+  },
+  {
+    name: 'zypper',
+    distros: ['opensuse', 'suse', 'sles'],
+    // Tumbleweed splits newuidmap out of `shadow`, but `shadow` requires a package that has it.
+    packages: { newuidmap: 'shadow', nft: 'nftables' },
+    // zypper also exits non-zero when it installed the package but skipped a broken repository: a new script then goes on.
+    install: pkg => hinted(`zypper --non-interactive install ${pkg}`,
+      `Kovo: zypper reported a problem installing package ${pkg}. Check the repositories (sudo zypper refresh), ` +
+        `then run ${RESUME_COMMAND} again as your normal user.`),
+    remove: pkg => `zypper remove ${pkg}`,
+  },
+  {
+    name: 'apt-get',
+    distros: ['debian', 'ubuntu'],
+    packages: { newuidmap: 'uidmap', nft: 'nftables' },
+    install: pkg => hinted(`apt-get update\napt-get install -y ${pkg}`,
+      `Kovo: could not install package ${pkg}. Check the apt sources (/etc/apt/sources.list*), then re-run this script.`),
+    remove: pkg => `apt-get remove ${pkg}`,
+  },
+  {
+    name: 'dnf',
+    distros: ['fedora', 'rhel', 'centos'],
+    packages: { newuidmap: 'shadow-utils', nft: 'nftables' },
+    install: pkg => [`dnf install -y ${pkg}`],
+    remove: pkg => `dnf remove ${pkg}`,
+  },
+])
+
+/** `commands` with an EXIT trap armed around them that prints a plain hint (no quotes in it) when `set -e` aborts. */
+function hinted(commands, hint) {
+  return [`trap 'rc=$?; [ "$rc" -eq 0 ] || echo "${hint}" >&2' EXIT`, ...commands.split('\n'), 'trap - EXIT']
+}
 
 const SYSCTL_FIXES = Object.freeze([
   ['/proc/sys/kernel/unprivileged_userns_clone', 'kernel.unprivileged_userns_clone', '1',
@@ -69,7 +125,7 @@ export function apparmorProfile(rootlesskitPath) {
 
 /**
  * Host prerequisites rootless Docker needs and only root can fix. Returns the root-fix script steps (empty when
- * none) plus human reasons, or a blocked result when no fix is known (no apt-get/dnf to install newuidmap or nft).
+ * none) plus human reasons, or a blocked result when no fix is known (no known package manager to install newuidmap or nft).
  */
 export async function hostFixes(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
@@ -78,7 +134,7 @@ export async function hostFixes(ctx, ident) {
   const steps = []
   if (!(await hasCommand(ctx, 'newuidmap')) || !(await hasCommand(ctx, 'newgidmap'))) {
     reasons.push('newuidmap/newgidmap are missing')
-    const step = await packageStep(ctx, { 'apt-get': 'uidmap', dnf: 'shadow-utils' },
+    const step = await packageStep(ctx, 'newuidmap',
       (pkg, manager) => `installs the system package ${pkg} (newuidmap, newgidmap) with ${manager}`)
     if (step !== null) steps.push(step)
     else {
@@ -86,7 +142,7 @@ export async function hostFixes(ctx, ident) {
         kind: 'blocked',
         reason: 'newuidmap/newgidmap are missing and Kovo does not know this distro\'s package manager.',
         remediation: [
-          { title: 'Install the package providing newuidmap (uidmap or shadow-utils), then re-run setup', command: RESUME_COMMAND },
+          { title: 'Install the package providing newuidmap (uidmap, shadow-utils or shadow), then re-run setup', command: RESUME_COMMAND },
         ],
       }
     }
@@ -142,7 +198,7 @@ export async function firewallTool(ctx) {
 async function firewallToolFix(ctx) {
   if ((await firewallTool(ctx)) !== null) return { kind: 'fixes', reasons: [], steps: [] }
   const missing = "no firewall tool (iptables or nft) is installed, and Docker needs one to keep Kovo's lab networks isolated"
-  const step = await packageStep(ctx, { 'apt-get': 'nftables', dnf: 'nftables' },
+  const step = await packageStep(ctx, 'nft',
     (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox keep lab networks isolated`)
   if (step !== null) return { kind: 'fixes', reasons: [missing], steps: [step] }
   return {
@@ -226,31 +282,36 @@ function profileStep(name, who, lines) {
 }
 
 /**
- * Install one package with this host's package manager; null when Kovo does not know it.
- * @param {import('./linux.mjs').RuntimeCtx} ctx @param {{ 'apt-get': string, dnf: string }} packages
- * @param {(pkg: string, manager: string) => string} change the plain words the user reads (at most 80 characters)
- * @returns {Promise<RootStep | null>}
+ * The distro's own package manager; null when Kovo knows none of the installed ones. os-release decides first, because
+ * any distro can carry another's manager as an extra package. Its `ID` comes before the `ID_LIKE` families.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @returns {Promise<PackageManager | null>}
  */
-async function packageStep(ctx, packages, change) {
-  const manager = (await hasCommand(ctx, 'apt-get')) ? 'apt-get' : (await hasCommand(ctx, 'dnf')) ? 'dnf' : null
-  if (manager === null) return null
-  const pkg = packages[manager]
-  return {
-    change: change(pkg, manager),
-    undo: `run \`sudo ${manager} remove ${pkg}\` if nothing else needs it`,
-    lines: manager === 'apt-get' ? guardedAptInstall(pkg) : [`dnf install -y ${pkg}`],
+async function packageManager(ctx) {
+  const installed = []
+  for (const manager of PACKAGE_MANAGERS) if (await hasCommand(ctx, manager.name)) installed.push(manager)
+  for (const id of await distroIds(ctx)) {
+    const own = installed.find(manager => manager.distros.includes(id))
+    if (own !== undefined) return own
   }
+  return installed[0] ?? null
 }
 
 /**
- * The install line stays verbatim (`apt-get install -y <pkg>`) so recordRootPackages still ledgers it; `apt-get update`
- * refreshes stale lists first, and an EXIT trap armed around both prints a plain hint naming the package
- * when `set -e` aborts.
+ * Install the package providing `tool` with this host's package manager; null when Kovo does not know it.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {RootTool} tool
+ * @param {(pkg: string, manager: string) => string} change the plain words the user reads (at most 80 characters)
+ * @returns {Promise<RootStep | null>}
  */
-function guardedAptInstall(pkg) {
-  const hint = `Kovo: could not install package ${pkg}. Check the apt sources (/etc/apt/sources.list*), then re-run this script.`
-  const trap = `trap 'rc=$?; [ "$rc" -eq 0 ] || echo "${hint}" >&2' EXIT`
-  return [trap, 'apt-get update', `apt-get install -y ${pkg}`, 'trap - EXIT']
+async function packageStep(ctx, tool, change) {
+  const manager = await packageManager(ctx)
+  if (manager === null) return null
+  const pkg = manager.packages[tool]
+  return {
+    change: change(pkg, manager.name),
+    undo: `run \`sudo ${manager.remove(pkg)}\` if nothing else needs it`,
+    lines: manager.install(pkg),
+    ledger: `${manager.name}:${pkg}`,
+  }
 }
 
 /** "(1) a; (2) b" @param {string[]} items */
@@ -268,7 +329,7 @@ export async function needsHuman(ctx, reasons, steps) {
     ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]), ''].join('\n')
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.writeFile(p.enableScript, script, { mode: 0o700 })
-  await recordRootPackages(ctx, steps.flatMap(step => step.lines))
+  await recordRootPackages(ctx, steps)
   ctx.log(`linux runtime: wrote ${p.enableScript} (${reasons.join('; ')})`)
   const desktop = Boolean(ctx.env.DISPLAY?.trim() || ctx.env.WAYLAND_DISPLAY?.trim())
   const viaPkexec = desktop && (await hasCommand(ctx, 'pkexec'))
@@ -292,13 +353,10 @@ export async function needsHuman(ctx, reasons, steps) {
 }
 
 /** Remember which packages Kovo's script installs, so uninstall can name them (never removes them silently). */
-async function recordRootPackages(ctx, lines) {
+async function recordRootPackages(ctx, steps) {
   const p = linuxPaths(ctx.homedir)
   const packages = new Set(await recordedPackages(ctx))
-  for (const line of lines) {
-    const install = /^(apt-get|dnf) install -y (\S+)$/.exec(line)
-    if (install) packages.add(`${install[1]}:${install[2]}`)
-  }
+  for (const { ledger } of steps) if (ledger !== undefined) packages.add(ledger)
   await ctx.fs.writeFile(p.rootLedger, `${JSON.stringify({ packages: [...packages] })}\n`)
 }
 
@@ -337,9 +395,12 @@ export async function writeRootUninstall(ctx) {
     lines.push(`rm -f ${file}`)
   }
   for (const entry of await recordedPackages(ctx)) {
-    const [manager, pkg] = entry.split(':')
+    const [name, pkg] = entry.split(':')
+    const manager = PACKAGE_MANAGERS.find(known => known.name === name)
     leftovers.push(`package ${pkg} (installed by Kovo's enable-sandbox.sh; kept)`)
-    lines.push(`# ${manager === 'apt-get' ? 'apt-get remove -y' : 'dnf remove -y'} ${pkg}  # uncomment if nothing else needs it`)
+    lines.push(manager === undefined
+      ? `# remove package ${pkg} with ${name} if nothing else needs it`
+      : `# ${manager.remove(pkg)}  # uncomment if nothing else needs it`)
   }
   if (leftovers.length === 0) {
     await ctx.fs.rm(p.uninstallRootScript, { recursive: true, force: true })
