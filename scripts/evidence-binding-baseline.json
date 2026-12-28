@@ -4,6 +4,7 @@
   "exempt": {
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::slotRequestsConsistent": "Veto polarity (QA-F25EF5CEB, R3-05 review): a declared race slot operationKey not 1:1 with its sealed fact operation fails race_unbound; nothing is cited. (2 raw selections exempt)",
     "src/server/kernel/causal/adapters/webhook-causal-adapter.ts::sameRequest": "Lifts the prior-delivery veto (P0 643a73dc8c) only for an exact repeat of the control (actor, origin, method, target, headers, body); nothing is cited. (2 raw selections exempt)",
+    "src/server/kernel/invariants/created-object-provenance.ts::mayMintAgain": "Veto polarity (pmr-bcb9d638a6cf): a prober creation on a collection of the target's name only keeps the own-creation veto; nothing is cited. (1 raw selection exempt)",
     "src/server/kernel/invariants/repeated-transition.ts::findVerifiedRepeatedTransition": "Veto polarity (QA-D4B5D17C7 n7): the stale-404 branch credits a deletion only when the read targets the probe object; nothing is cited. (1 raw selection exempt)",
     "src/server/kernel/invariants/state-witness.ts::isRefusedMutationReadbackUnattributed": "Refused-mutation scan only demands a baseline delta (veto polarity); the terminal exemption binds the decoded operation (BH86). (1 raw selection exempt)",
     "src/server/kernel/invariants/state-witness.ts::repeatsOpaqueBaseline": "Zero-delta veto over unproven-effect baselines (veto polarity): a match only refuses the readback, never credits one; cites nothing. (1 raw selection exempt)",

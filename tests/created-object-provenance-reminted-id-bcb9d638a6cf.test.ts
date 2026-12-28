@@ -40,6 +40,10 @@ const PEER_CREATE: Hop = ['member_b', 'POST', COLLECTION, 201, { id: 2002 }, { n
 const OWN_CREATE: Hop = ['member_a', 'POST', COLLECTION, 201, { id: 2002 }, { name: 'mine' }]
 const SEARCH: Hop = ['member_a', 'POST', '/api/search', 200, [{ id: 2002 }], { text: 'atlas' }]
 const ELSEWHERE: Hop = ['member_a', 'POST', '/api/import', 201, { id: 2002 }, { name: 'mine' }]
+const CHOSEN = { id: 2002, name: 'mine' }
+const PEER_CHOSEN: Hop = ['member_b', 'POST', COLLECTION, 201, { id: 2002 }, CHOSEN]
+const OWN_CHOSEN: Hop = ['member_a', 'POST', COLLECTION, 201, { id: 2002 }, CHOSEN]
+const OWN_PUT: Hop = ['member_a', 'PUT', ITEM, 201, { id: 2002 }, { name: 'mine' }]
 const DELETED: Hop = ['member_b', 'DELETE', ITEM, 200, { ok: true }]
 
 describe('pmr-bcb9d638a6cf: the prober re-minted an id a peer had created', () => {
@@ -75,6 +79,23 @@ describe('pmr-bcb9d638a6cf: the prober re-minted an id a peer had created', () =
         SEARCH,
       ],
     ],
+    [
+      'parent delete, then a creation on another route',
+      [PEER_CREATE, ['member_b', 'DELETE', '/api/workspaces/5', 200, { ok: true }], ELSEWHERE],
+    ],
+    [
+      'no request names the removed id, then a creation on a nested collection',
+      [
+        PEER_CREATE,
+        ['member_a', 'POST', '/api/workspaces/6/projects', 201, { id: 2002 }, { name: 'mine' }],
+      ],
+    ],
+    ['delete, then a POST that sends the id', [PEER_CHOSEN, DELETED, OWN_CHOSEN]],
+    ['delete, then a PUT to the id', [PEER_CHOSEN, DELETED, OWN_PUT]],
+    [
+      'delete a peer checked, then a POST that sends the id',
+      [PEER_CHOSEN, DELETED, ['member_b', 'GET', ITEM, 404, { error: 'not_found' }], OWN_CHOSEN],
+    ],
     // No wire fact tells a comment from a delete action, so the round is ambiguous and the veto stays.
     [
       'any other write that names the id, then a search',
@@ -89,6 +110,12 @@ describe('pmr-bcb9d638a6cf: the prober re-minted an id a peer had created', () =
 
   test('the pinned case rejects', () =>
     assert.equal(replayCase(byId('r305-reminted-peer-id-bcb9d638a6cf-fp')).confirmed, false))
+
+  test('the pinned client-chosen case rejects', () =>
+    assert.equal(
+      replayCase(byId('r305-client-chosen-id-after-peer-delete-bcb9d638a6cf-fp')).confirmed,
+      false,
+    ))
 })
 
 describe('pmr-bcb9d638a6cf: the peer still owns the object it created', () => {
@@ -103,6 +130,13 @@ describe('pmr-bcb9d638a6cf: the peer still owns the object it created', () => {
       [PEER_CREATE, ['member_a', 'DELETE', ITEM, 403, { error: 'forbidden' }], SEARCH],
     ],
     ['the id was deleted before the peer created it', [DELETED, PEER_CREATE, SEARCH]],
+    [
+      'the prober created a record of another kind under the same number',
+      [PEER_CREATE, ['member_a', 'POST', '/api/comments', 201, { id: 2002 }, { text: 'hi' }]],
+    ],
+    ['the prober posted over the id a peer holds', [PEER_CHOSEN, OWN_CHOSEN]],
+    ['the prober put over the id a peer holds', [PEER_CHOSEN, OWN_PUT]],
+    ['the peer took the freed id again', [PEER_CHOSEN, DELETED, PEER_CHOSEN, OWN_CHOSEN]],
     [
       'the prober created another object that embeds it',
       [

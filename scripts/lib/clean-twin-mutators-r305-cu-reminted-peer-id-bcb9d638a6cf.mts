@@ -9,6 +9,8 @@
  *   - `cascade`: the parent was deleted, so no request names the removed id.
  *   - `own_numbering`: nothing was removed; each member's records are numbered alike.
  *   - `minted_elsewhere`: a delete action, then a creation on another route than the collection.
+ *   - `nested_cascade`: the parent was deleted, then a creation on a nested route.
+ *   - `chosen_id`, `chosen_id_put`: the id was deleted, then the prober sent that id itself in a `POST` or a `PUT`.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'proof_receipt', input: <corpus case> }`, replayed by
@@ -36,6 +38,9 @@ export const R305_CU_VARIANTS = {
     'cascade',
     'own_numbering',
     'minted_elsewhere',
+    'nested_cascade',
+    'chosen_id',
+    'chosen_id_put',
   ],
 } as const
 export type R305CuMutatorName = keyof typeof R305_CU_VARIANTS
@@ -45,6 +50,8 @@ function removalOf(v: RemintV, peer: string, collection: string, id: string): re
   const ok = { ok: true }
   switch (v) {
     case 'deleted':
+    case 'chosen_id':
+    case 'chosen_id_put':
       return [hop('removed', peer, 'DELETE', `${collection}/${id}`, 200, ok)]
     case 'deleted_by_query':
       return [hop('removed', peer, 'DELETE', `${collection}?id=${id}`, 200, ok)]
@@ -52,6 +59,7 @@ function removalOf(v: RemintV, peer: string, collection: string, id: string): re
     case 'minted_elsewhere':
       return [hop('removed', peer, 'POST', `${collection}/${id}/delete`, 200, ok, {})]
     case 'cascade':
+    case 'nested_cascade':
       return [hop('removed', peer, 'DELETE', '/api/kovo-cu-folders/current', 200, ok)]
     case 'own_numbering':
       return []
@@ -65,15 +73,21 @@ const remintedPeerId =
     if (typeof r === 'string') return skip(r)
     const { collection, id, me, reader } = r
     const record = { id: idValue(id) }
-    const mintAt = v === 'minted_elsewhere' ? '/api/kovo-cu-folders/current/items' : collection
+    const elsewhere = v === 'minted_elsewhere' || v === 'nested_cascade'
+    const mintAt = elsewhere ? '/api/kovo-cu-folders/current/items' : collection
+    const chosen = v === 'chosen_id' ? record : {}
+    const own =
+      v === 'chosen_id_put'
+        ? hop('created', me, 'PUT', `${collection}/${id}`, 201, record, { title: 'mine' })
+        : hop('created', me, 'POST', mintAt, 201, record, { ...chosen, title: 'mine' })
     // The round's own creation of the object would come after the prober's and make it somebody else's.
     const rest = r.exchanges.filter(x => !(x.method === 'POST' && x.pathAndQuery === collection))
     return done(s, {
       ...r.input,
       exchanges: [
-        hop('peer_created', reader, 'POST', collection, 201, record, { title: 'other' }),
+        hop('peer_created', reader, 'POST', collection, 201, record, { ...chosen, title: 'other' }),
         ...removalOf(v, reader, collection, id),
-        hop('created', me, 'POST', mintAt, 201, record, { title: 'mine' }),
+        own,
         ...rest,
       ],
     })
@@ -82,7 +96,7 @@ const remintedPeerId =
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 101,
+  order: 100,
   variants: R305_CU_VARIANTS,
   factories: { remintedPeerId },
   families: { remintedPeerId: 'r305_cu_reminted_peer_id' },
