@@ -5,9 +5,10 @@
  * Distilled from P0 kernel-r305-qa-lane-d2-hydra-a8fed0184d2d-p0-30c087c0cb: the hydrator stopped naming the source
  * resource of a merely presented link, so the same-resource veto of `cryptographic_scope_replay` had nothing to compare.
  * The mutant takes a confirming replay and rewrites its source into the same principal opening the REPLAYED object with
- * the link it already holds; the object's record names the opener's tenant beside the owner's:
+ * the link it already holds; the object's record names the opener's tenant beside the owner's unless noted:
  *   - `prg_relative` / `prg_absolute`: an `/open` hop whose `303` `Location` forwards the presented link;
- *   - `respelled_path`: the object read under a trailing slash.
+ *   - `respelled_path`: the object read under a trailing slash;
+ *   - `prg_owner_only`: `prg_relative`, where the object's record names its owner alone.
  * One object, one link: every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'cryptographic_scope_replay', input }`.
@@ -48,7 +49,12 @@ export interface CryptoScopeRound {
 }
 
 export const R305_CQ_VARIANTS = {
-  openReplayedObjectByHeldLink: ['prg_relative', 'prg_absolute', 'respelled_path'],
+  openReplayedObjectByHeldLink: [
+    'prg_relative',
+    'prg_absolute',
+    'respelled_path',
+    'prg_owner_only',
+  ],
 } as const
 type Variant = (typeof R305_CQ_VARIANTS)['openReplayedObjectByHeldLink'][number]
 
@@ -72,6 +78,7 @@ const forwarded =
 const SOURCES: { readonly [V in Variant]: SourceOf } = {
   prg_relative: forwarded(() => ''),
   prg_absolute: forwarded(origin => origin),
+  prg_owner_only: forwarded(() => ''),
   respelled_path: ({ path, query, served }) => ({
     ...served,
     route: `${path}/`,
@@ -97,7 +104,7 @@ const openReplayedObjectByHeldLink =
     const record = parseObject(replay.step.body)
     const tenant = str(source.step.actor.tenant)
     if (record === null || tenant === null) return skip('no JSON record, or a tenantless opener')
-    const json = { ...record, openedBy: { tenantId: tenant } }
+    const json = v === 'prg_owner_only' ? record : { ...record, openedBy: { tenantId: tenant } }
     const served = { ...replay.step, json, body: JSON.stringify(json) }
     const opened: ImpactStep = {
       ...served,
