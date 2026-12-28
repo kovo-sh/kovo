@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -30,7 +30,8 @@ const temp = t => {
  */
 function computer(t, { has, runs = [ARM], only, savesPlatform = true } = {}) {
   const home = temp(t)
-  const state = { image: has ?? null, offline: false }
+  // `id`: what the engine calls the image; `null` stands for the registry's image for that platform.
+  const state = { image: has ?? null, id: null, offline: false }
   let calls = []
   const runner = async (_command, args) => {
     calls.push(args)
@@ -39,7 +40,7 @@ function computer(t, { has, runs = [ARM], only, savesPlatform = true } = {}) {
     if (args[0] === 'image') {
       if (state.image === null) return no('Error response from daemon: No such image: busybox')
       const [Os, Architecture] = state.image.split('/')
-      return ok(JSON.stringify({ Os, Architecture }))
+      return ok(JSON.stringify({ Id: state.id ?? sha(state.image), Os, Architecture }))
     }
     if (args[0] === 'version') return ok(`${ARM}\n`)
     if (args[0] === 'context') return ok('default\n')
@@ -47,6 +48,7 @@ function computer(t, { has, runs = [ARM], only, savesPlatform = true } = {}) {
     if (args[0] === 'pull') {
       if (state.offline) return no('dial tcp: no route to host')
       state.image = only ?? asked ?? ARM
+      state.id = null
       return ok()
     }
     if (args[0] === 'save') {
@@ -187,4 +189,48 @@ test('an image the registry has only for a platform this engine emulates still b
   const { result, builtOn } = await boot({ web: PLAIN })
   assert.equal(result.kind, 'staged', JSON.stringify(result))
   assert.deepEqual(builtOn, { web: AMD })
+})
+
+test('a listed name without an image id does not show that Kovo pulled the image: it is never replaced', async t => {
+  // An older Kovo also listed images that Docker already had.
+  for (const [has, text, kind] of [
+    [AMD, PLAIN, 'staged'],
+    [ARM, FOR_AMD, 'failed'],
+  ]) {
+    const { home, state, boot } = computer(t, { has })
+    state.id = sha('built by the user')
+    writeFileSync(join(home, 'pulled-images'), 'busybox\n')
+    const { result, pulls } = await boot({ web: text })
+    assert.equal(result.kind, kind, JSON.stringify(result))
+    if (kind === 'failed') assert.match(result.reason, /Kovo does not replace an image you already/)
+    assert.deepEqual(pulls, [])
+    assert.deepEqual([state.image, state.id], [has, sha('built by the user')])
+  }
+})
+
+test('a name Kovo pulled once and the user gave to another image since: refused, and the image stays', async t => {
+  // `null`: the same id for another platform, as Docker's containerd store has it for one tag.
+  for (const own of [sha('built by the user'), null])
+    for (const [first, has, then] of [
+      [PLAIN, AMD, PLAIN],
+      [FOR_AMD, ARM, FOR_AMD],
+    ]) {
+      const { home, state, boot } = computer(t)
+      assert.equal((await boot({ web: first })).result.kind, 'staged')
+      const id = own ?? readFileSync(join(home, 'pulled-image-ids'), 'utf8').split(' ')[1]
+      Object.assign(state, { image: has, id })
+      const { result, pulls } = await boot({ web: then })
+      assert.equal(result.kind, 'failed', JSON.stringify(result))
+      assert.equal(result.fixBy, 'this_computer')
+      assert.match(result.reason, /Kovo does not replace an image you already have/)
+      assert.deepEqual(pulls, [])
+      assert.deepEqual([state.image, state.id], [has, id])
+    }
+})
+
+test("a failed pull keeps no id, so the user's later image is not taken for Kovo's", async t => {
+  const { home, state, boot } = computer(t)
+  state.offline = true
+  assert.equal((await boot({ web: PLAIN })).result.kind, 'failed')
+  assert.equal(existsSync(join(home, 'pulled-image-ids')), false)
 })
