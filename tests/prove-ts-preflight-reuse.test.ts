@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 
 type Preflight = typeof import('../src/server/verify/coding-prove/prove-ts-check.ts')
@@ -30,7 +31,7 @@ async function freshVerdict(name: Name): Promise<ReturnType<Preflight['checkProo
   url.searchParams.set('fresh', name)
   const mod = (await import(url.href)) as Preflight
   assert.notEqual(mod.checkProofTypeScript, checkProofTypeScript)
-  return mod.checkProofTypeScript(SCRIPTS[name], 'body', UNBOUND_PERSONAS)
+  return mod.checkProofTypeScript(SCRIPTS[name], 'body', UNBOUND_PERSONAS, proveTypeSurface())
 }
 
 test('a reused preflight gives every script its fresh verdict, also after it changes and changes back', async () => {
@@ -46,7 +47,7 @@ test('a reused preflight gives every script its fresh verdict, also after it cha
   const pairs = names.flatMap(a => names.flatMap(b => [a, b]))
   for (const [i, n] of [...changedAndBack, ...pairs].entries())
     assert.deepEqual(
-      checkProofTypeScript(SCRIPTS[n], 'body', UNBOUND_PERSONAS),
+      checkProofTypeScript(SCRIPTS[n], 'body', UNBOUND_PERSONAS, proveTypeSurface()),
       fresh.get(n),
       `call ${i}: ${n}`,
     )

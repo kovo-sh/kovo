@@ -7,6 +7,7 @@
 import { TS_PREFLIGHT_CACHE_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { UntrustedComputePool } from '../../runtime/sandbox/untrusted-compute-pool.ts'
 import type { ScriptForm, TsPreflightResult, TsPreflightTask } from './prove-ts-check.ts'
+import { proveTypeSurface } from './prove-type-surface.ts'
 import type { KovoPersonaBinding } from './sdk-persona-ids.ts'
 
 /** The run's counter sink (`undefined`: the caller records none). */
@@ -56,6 +57,7 @@ let pool: UntrustedComputePool | undefined
 const preflightPool = (): UntrustedComputePool =>
   (pool ??= new UntrustedComputePool({
     workerEntry: new URL('./prove-ts-preflight-worker.ts', import.meta.url),
+    workerData: proveTypeSurface(),
     maxConcurrency: 1,
     maxQueueSize: POOL_HARD_MAX,
     defaultTimeoutMs: POOL_HARD_MAX,

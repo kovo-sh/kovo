@@ -29,7 +29,6 @@
 import { dirname, join } from 'node:path'
 import type ts from 'typescript-v6'
 import { compiler } from './ts-compiler.ts'
-import { renderKovoSdkBaseDts } from './kovo-sdk-dts.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
 import { deniedPageMethodMessage, pagePolicyKeyOf } from './prove-page-policy.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
@@ -69,6 +68,13 @@ const REALM_FILE = '/kovo-realm.d.ts'
 /** The run's `KovoPersonaId`, apart from `SDK_FILE` so the cached SDK and realm files are shared by every run. */
 const PERSONA_FILE = '/kovo-personas.d.ts'
 const SCRIPT_FILE = '/script.ts'
+/** The declarations every script of the process is checked against, as plain data (`proveTypeSurface`). */
+export interface ProveTypeSurface {
+  /** The generated `kovo.d.ts`, without a run's persona ids. */
+  readonly sdkDts: string
+  /** Every global name of a proof realm. */
+  readonly realmGlobals: readonly string[]
+}
 /** One script to check, as the preflight posts it to its worker thread. */
 export interface TsPreflightTask {
   readonly source: string
@@ -126,10 +132,10 @@ function bundledLib(name: string): ts.SourceFile {
 }
 
 /** The SDK and realm declarations (both fixed for the process) and the lib files, each parsed once. */
-function openPreflightHost(): PreflightHost {
+function openPreflightHost(surface: ProveTypeSurface): PreflightHost {
   const ts = compiler()
-  const sdk = ts.createSourceFile(SDK_FILE, renderKovoSdkBaseDts(), ts.ScriptTarget.ES2022)
-  const realmText = renderProveRealmDts(ES_LIB, sdk, bundledLib)
+  const sdk = ts.createSourceFile(SDK_FILE, surface.sdkDts, ts.ScriptTarget.ES2022)
+  const realmText = renderProveRealmDts(ES_LIB, sdk, bundledLib, new Set(surface.realmGlobals))
   const files = new Map<string, ts.SourceFile | undefined>([
     [SDK_FILE, sdk],
     [REALM_FILE, ts.createSourceFile(REALM_FILE, realmText, ts.ScriptTarget.ES2022)],
@@ -151,9 +157,9 @@ function openPreflightHost(): PreflightHost {
   return { host, load }
 }
 
-function programOf(personaDts: string, round: string): ts.Program {
+function programOf(personaDts: string, round: string, surface: ProveTypeSurface): ts.Program {
   const ts = compiler()
-  const { host, load } = (shared ??= openPreflightHost())
+  const { host, load } = (shared ??= openPreflightHost(surface))
   load(personaDts, round)
   const roots = [REALM_FILE, SDK_FILE, PERSONA_FILE, SCRIPT_FILE]
   previous = ts.createProgram(roots, optionsOf(), host, previous)
@@ -661,17 +667,19 @@ export const tsPreflightLineOf = (f: TsPreflightFinding): string =>
  * `tsc --strict` of `source` against `kovo.d.ts`, the `personas` of its run and the realm's globals: `ok: false` only on
  * SDK misuse (an unknown member or key, a refused string literal, a missing required argument) or an unguarded
  * call of a name the realm does not define; every
- * other diagnostic is an advisory warning. Deterministic in its input (the thread keeps only parse caches). Synchronous
+ * other diagnostic is an advisory warning. Deterministic in its input (the thread keeps only parse caches;
+ * `surface` is the same for the whole process, so its first value is parsed once). Synchronous
  * and CPU-bound: the scan calls it through `preflightProofTypeScript`, never on its own event loop.
  */
 export function checkProofTypeScript(
   source: string,
   form: ScriptForm,
   personas: KovoPersonaBinding,
+  surface: ProveTypeSurface,
 ): TsPreflightResult {
   const personaDts = `export {}\ndeclare global {\n${personaIdDeclaration(personas)}\n}\n`
   const round = asRound(source, form)
-  const program = programOf(personaDts, round)
+  const program = programOf(personaDts, round, surface)
   const sf = program.getSourceFile(SCRIPT_FILE)!
   const sdk = program.getSourceFile(SDK_FILE)!
   const checker = program.getTypeChecker()

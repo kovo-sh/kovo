@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import { TS_PREFLIGHT_CACHE_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -39,7 +40,10 @@ it('valid and invalid scripts get the checker verdict from the worker, while the
   clearInterval(ticker)
   assert.equal(valid.ok, true)
   assert.equal(invalid.ok, false)
-  assert.deepEqual(invalid, checkProofTypeScript('await kovo.mint()', 'body', UNBOUND_PERSONAS))
+  assert.deepEqual(
+    invalid,
+    checkProofTypeScript('await kovo.mint()', 'body', UNBOUND_PERSONAS, proveTypeSurface()),
+  )
   assert.equal(c.of(SERVED), 2)
   // A check on this thread would let no timer fire until it returned.
   assert.ok(turns > 2, `${turns} timer turns during the checks`)
@@ -122,4 +126,23 @@ it('a process that ran a preflight exits by itself: the idle worker holds no han
     { cwd: fileURLToPath(new URL('..', import.meta.url)), timeout: 60_000 },
   )
   assert.deepEqual(stdout.trim().split('\n'), [SERVED, 'ok=true'])
+})
+
+it('the worker entry never loads the SDK or sandbox modules, whose graph would double a cold first check', async () => {
+  const dir = new URL('../src/server/verify/coding-prove/', import.meta.url).href
+  const program = `
+    import { registerHooks } from 'node:module'
+    const loaded = []
+    registerHooks({ load: (url, ctx, next) => { loaded.push(url); return next(url, ctx) } })
+    await import(${JSON.stringify(`${dir}prove-ts-preflight-worker.ts`)})
+    console.log(JSON.stringify(loaded))`
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    '--input-type=module',
+    '--eval',
+    program,
+  ])
+  const loaded = JSON.parse(stdout) as string[]
+  assert.ok(loaded.includes(`${dir}prove-ts-check.ts`), 'the hook saw the graph')
+  for (const heavy of ['prove-type-surface.ts', 'kovo-sdk-dts.ts', 'prove-sandbox-api.ts'])
+    assert.ok(!loaded.includes(`${dir}${heavy}`), `the worker loads ${heavy}`)
 })

@@ -11,6 +11,7 @@ import { test } from 'node:test'
 
 import { GENERATED_ROUTE_SPECS } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 
 /** `Property 'x' does not exist on type 'T'` and its `Did you mean 'y'?` variant. */
 const MISSING_MEMBER = new Set([2339, 2551])
@@ -22,7 +23,12 @@ test('every route doc mode example calls only kovo.d.ts-declared members', () =>
     for (const mode of spec.modes) {
       if (typeof mode.ex !== 'string') continue
       examples += 1
-      const { hardErrors, warnings } = checkProofTypeScript(mode.ex, 'body', UNBOUND_PERSONAS)
+      const { hardErrors, warnings } = checkProofTypeScript(
+        mode.ex,
+        'body',
+        UNBOUND_PERSONAS,
+        proveTypeSurface(),
+      )
       for (const d of [...hardErrors, ...warnings])
         if (MISSING_MEMBER.has(d.code)) misses.push(`${oracle} ${mode.spec}: ${d.message}`)
     }
@@ -36,6 +42,7 @@ test('the preflight flags an undeclared cross-site page member (the guard is not
     'const xs = await kovo.crossSite()\nconst page = await xs.newPage()\nawait page.waitForTimeout(500)',
     'body',
     UNBOUND_PERSONAS,
+    proveTypeSurface(),
   )
   assert.ok([...hardErrors, ...warnings].some(d => MISSING_MEMBER.has(d.code)))
 })

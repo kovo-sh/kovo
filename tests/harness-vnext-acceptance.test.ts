@@ -26,6 +26,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -120,6 +121,7 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
       `const r = await kovo.contrl(() => kovo.user('alice').fetch('/x'))\nvoid r`,
       'body',
       UNBOUND_PERSONAS,
+      proveTypeSurface(),
     )
     assert.equal(top.ok, false)
     assert.deepEqual(codesOf(top.hardErrors), [2551])
@@ -128,6 +130,7 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
       `const r = await kovo.user('alice').fetch('/x')\nconsole.log(r.data)`,
       'body',
       UNBOUND_PERSONAS,
+      proveTypeSurface(),
     )
     assert.equal(nested.ok, false)
     assert.deepEqual(codesOf(nested.hardErrors), [2339])
@@ -146,12 +149,20 @@ describe('SDK-surface preflight: hard-refuse ONLY kovo.d.ts misuse', () => {
 
   it('refuses an SDK call missing a required argument; excess arguments stay advisory', async () => {
     assert.deepEqual(
-      codesOf(checkProofTypeScript(`kovo.mint()`, 'body', UNBOUND_PERSONAS).hardErrors),
+      codesOf(
+        checkProofTypeScript(`kovo.mint()`, 'body', UNBOUND_PERSONAS, proveTypeSurface())
+          .hardErrors,
+      ),
       [2555],
     )
     assert.equal((await lint(`kovo.mint()`))?.diagnostic.code, 'sandbox_api_misuse')
     // A checking callee refuses excess arguments at run time with its own usage line (`kovo.probe`, `kovo.ws`).
-    const excess = checkProofTypeScript(`kovo.user('alice', 'bob')`, 'body', UNBOUND_PERSONAS)
+    const excess = checkProofTypeScript(
+      `kovo.user('alice', 'bob')`,
+      'body',
+      UNBOUND_PERSONAS,
+      proveTypeSurface(),
+    )
     assert.equal(excess.ok, true)
     assert.deepEqual(codesOf(excess.warnings), [2554])
   })
@@ -163,7 +174,7 @@ const etag = res.headers.get('etag')
 console.log(memoOf(await res.json()), etag.length)
 try { await res.text() } catch (e) { console.log(e.message) }
 new URL('http://x').toString(1)`
-    const checked = checkProofTypeScript(noisy, 'body', UNBOUND_PERSONAS)
+    const checked = checkProofTypeScript(noisy, 'body', UNBOUND_PERSONAS, proveTypeSurface())
     assert.equal(checked.ok, true)
     assert.deepEqual(codesOf(checked.hardErrors), [])
     for (const code of [7006, 18047, 18046, 2554])
@@ -177,7 +188,11 @@ new URL('http://x').toString(1)`
       `if (kovo.future?.()) return\nconst v = kovo.experimental?.value`,
       `const kovo = { fetch: async () => 1 }\nawait kovo.fetch(1)\nkovo.nope`,
     ]) {
-      assert.equal(checkProofTypeScript(script, 'body', UNBOUND_PERSONAS).ok, true, script)
+      assert.equal(
+        checkProofTypeScript(script, 'body', UNBOUND_PERSONAS, proveTypeSurface()).ok,
+        true,
+        script,
+      )
       assert.equal(await lint(script), null, script)
     }
   })

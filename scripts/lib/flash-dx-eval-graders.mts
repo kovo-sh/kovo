@@ -15,6 +15,7 @@ import {
   type ProvePreflightOracles,
 } from '../../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { checkProofTypeScript } from '../../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../../src/server/verify/coding-prove/prove-type-surface.ts'
 import {
   type CheckSpec,
   type CustomGrader,
@@ -302,7 +303,12 @@ export function sdkDeclarationDiagnostics(text: string): readonly string[] {
  * and every global diagnostic (`sdkDeclarationDiagnostics`; the preflight's `skipLibCheck` never sees those).
  */
 export function strictTypeDiagnostics(script: string): string[] {
-  const { hardErrors, warnings } = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+  const { hardErrors, warnings } = checkProofTypeScript(
+    script,
+    'body',
+    UNBOUND_PERSONAS,
+    proveTypeSurface(),
+  )
   return [
     ...sdkDeclarationDiagnostics(renderKovoSdkDts()),
     ...[...hardErrors, ...warnings]

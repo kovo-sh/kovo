@@ -24,6 +24,7 @@ import {
   renderKovoPagePolicyDts,
 } from '../src/server/verify/coding-prove/prove-page-policy.ts'
 import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -350,7 +351,7 @@ describe('(b) refusals say what to run instead', () => {
   })
 
   const refusal = (script: string): string => {
-    const out = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+    const out = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS, proveTypeSurface())
     assert.equal(out.ok, false, script)
     return out.hardErrors.map(e => e.message).join('\n')
   }
@@ -390,6 +391,7 @@ const req = await page.waitForRequest('**/x'); console.log(req.postDataJSON()?.i
 await kovo.users.anon.newPage({ viewport: { width: 1, height: 1 }, locale: 'de' })`,
       'body',
       UNBOUND_PERSONAS,
+      proveTypeSurface(),
     )
     assert.deepEqual(out.hardErrors, [])
   })
