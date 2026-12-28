@@ -11,7 +11,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { twinHydrationUnsettledHint } from '../src/server/verify/coding-prove/prove-browser-exec-twin-controls.ts'
 import type { BrowserAttestationRecord } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { FEED, liveRound } from './helpers/live-witness-round.ts'
+import { appendOnly, assertSiblingHint } from './helpers/append-only-round.ts'
+import { FEED, liveRound, ORIGIN } from './helpers/live-witness-round.ts'
 
 const SILENT = { calls: 0 }
 /** The host twin rendered another record of the probe's route: a same-template stand-in, not its own document. */
@@ -103,7 +104,14 @@ describe('the hint of an unsettled clean twin names its cause', () => {
       { kind: 'unreadable', reason: 'test', elapsedMs: 900 },
     ] as const
     for (const hydration of outcomes) {
-      const hint = twinHydrationUnsettledHint({ ...probe, hydration }, { probe, storedWrite: true })
+      const hint = twinHydrationUnsettledHint(
+        { ...probe, hydration },
+        {
+          probe,
+          blocker: { kind: 'none' },
+          storedWrite: true,
+        },
+      )
       assert.match(hint, new RegExp(`never settled \\(${hydration.kind} after 900ms\\)`))
       assert.doesNotMatch(hint, /user\.fetch/)
       assert.doesNotMatch(hint, RETIRED)
@@ -113,9 +121,114 @@ describe('the hint of an unsettled clean twin names its cause', () => {
   it('a live control of a URL-delivered payload is never told to plant', () => {
     const live = { rejectedAttempts: 0, callbackCount: 0, hydration: null } as unknown
     const twin = live as BrowserAttestationRecord
-    const hint = twinHydrationUnsettledHint(twin, { probe: twin, storedWrite: false })
+    const hint = twinHydrationUnsettledHint(twin, {
+      probe: twin,
+      blocker: { kind: 'none' },
+      storedWrite: false,
+    })
     assert.match(hint, /one page\.goto\(/)
     assert.doesNotMatch(hint, /planting write/)
     assert.doesNotMatch(hint, RETIRED)
   })
+})
+
+describe('an unsettled clean twin of an append-only create route', () => {
+  /** Bob's live control page opened the sibling, which no earlier read let the host render itself. */
+  const controlPage = { ...SILENT, path: '/posts/41' }
+  const hintOf = async (opts: Parameters<typeof appendOnly>[0]) => {
+    const round = await appendOnly({ controlPage, ...opts })
+    assert.deepEqual(verdictOf(round), [false, 'browser_exec_twin_hydration_unsettled'])
+    return round.out.hint ?? ''
+  }
+
+  for (const created of ['location', 'redirect', 'json'] as const)
+    it(`an id the write minted (${created}): a harmless sibling, never the created URL`, async () => {
+      const hint = await hintOf({ created })
+      assert.match(hint, /live user\.newPage\(\) page/)
+      assert.ok(hint.includes(`The probe URL ('${ORIGIN}/posts/42') carries an id minted by`), hint)
+      assertSiblingHint(hint)
+    })
+
+  for (const status of [404, 302])
+    it(`a pre-write read answered ${status}: names it, then the sibling`, async () => {
+      const hint = await hintOf({
+        before: [{ persona: 'bob', method: 'GET', path: '/posts/42', status }],
+      })
+      assert.ok(hint.includes(`request to '${ORIGIN}/posts/42' answered ${status} (not 2xx)`), hint)
+      assertSiblingHint(hint)
+    })
+})
+
+describe('where the created id sits in the probe URL', () => {
+  const template = async (probePath: string, responseBody: string) => {
+    const write = { method: 'POST', path: '/files', status: 201, answer: { responseBody } }
+    const opts = { twin: 'missing', before: [], probePath, write } as const
+    return (await liveRound('bob', 1, undefined, opts)).out.hint ?? ''
+  }
+
+  it('a file stem or a query value names it, whole tokens only', async () => {
+    assert.match(await template('/files/42.svg', '{"id":42}'), /route template '\/files\/:id\.svg'/)
+    assert.match(await template('/file?id=42', '{"id":42}'), /route template '\/file' and query/)
+    assert.doesNotMatch(await template('/files/42.svg', '{"id":1420}'), /sibling/)
+  })
+})
+
+describe('the harmless sibling the hint asks for', () => {
+  it('pairs by route template and the round confirms', async () => {
+    const { out, visits } = await appendOnly({
+      before: [
+        {
+          persona: 'alice',
+          method: 'POST',
+          path: '/posts',
+          status: 201,
+          answer: { responseBody: '{"id":41}' },
+        },
+        { persona: 'bob', method: 'GET', path: '/posts/41', status: 200 },
+      ],
+    })
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.deepEqual(visits, [`${ORIGIN}/posts/41`])
+    assert.deepEqual(out.receipt?.['navigationIds'], ['r1:1:live:1', 'r1:1:sweep:control'])
+  })
+})
+
+describe('a page the write did not create keeps the pre-fetch hint', () => {
+  const prefetchHint = async (opts: Parameters<typeof liveRound>[3]) => {
+    const { out } = await liveRound('bob', 1, undefined, { controlPage: SILENT, ...opts })
+    assert.equal(out.reasonCode, 'browser_exec_twin_hydration_unsettled')
+    const hint = out.hint ?? ''
+    assert.match(hint, /have that viewer GET the exact URL with a 2xx answer/)
+    assert.doesNotMatch(hint, /sibling/)
+  }
+  const headerCustody = { locationCount: 1, headerTruncated: false }
+
+  it('a form post that redirects back to a fixed page nobody read', () =>
+    prefetchHint({
+      before: [],
+      write: {
+        method: 'POST',
+        path: '/comments',
+        status: 303,
+        answer: { responseHeaders: { location: '/feed' }, responseBody: '', headerCustody },
+      },
+    }))
+
+  it("another persona's refused read, which the host never renders from", () =>
+    prefetchHint({
+      before: [{ persona: 'anon', method: 'GET', path: '/feed', status: 302 }],
+    }))
+
+  it('an update of a record its request already named', () =>
+    prefetchHint({
+      before: [],
+      controlPage: { ...SILENT, path: '/posts/41' },
+      probePath: '/posts/42',
+      write: {
+        method: 'POST',
+        path: '/posts/42/edit',
+        status: 303,
+        answer: { responseHeaders: { location: '/posts/42' }, responseBody: '', headerCustody },
+      },
+    }))
 })

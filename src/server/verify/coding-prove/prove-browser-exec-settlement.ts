@@ -54,6 +54,7 @@ import {
   plantingWriteOf,
   XSS_STORED,
 } from './prove-browser-exec-judged-class.ts'
+import { storedPrewriteTwinBlockerOf } from './prove-browser-exec-twin-blocker.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { hostBrowserExecCausalPort } from './prove-causal-browser-exec-producer.ts'
@@ -419,9 +420,12 @@ function sealBrowserExecNavigations(
     const result = rejectedSettlement(fallbackPath, 'browser_exec_twin_parity_drift', hint)
     return { kind: 'settled', result: withRejectFacts(result, drift) }
   }
+  // Read only to word a reject's hint: a confirming round never computes it.
+  const blockerOf = () => storedPrewriteTwinBlockerOf(state, { probe, twin }, write)
   // After the drift reject, which names the script's own mistake: both fail closed.
   if (twin !== null && silenceUnobserved(twin)) {
-    const hint = twinHydrationUnsettledHint(twin, { probe, storedWrite: vulnClass === XSS_STORED })
+    const storedWrite = vulnClass === XSS_STORED
+    const hint = twinHydrationUnsettledHint(twin, { probe, blocker: blockerOf(), storedWrite })
     return reject('browser_exec_twin_hydration_unsettled', fallbackPath, hint)
   }
   const settled = browserExecVulnClassOf(vulnClass)
@@ -446,7 +450,7 @@ function sealBrowserExecNavigations(
   const arming = buildBrowserExecCausalRequest(round)
   const path = probePage.pathTemplate
   if (arming.kind === 'unarmed') {
-    const hint = unarmedBrowserExecHint(arming.reason, settled)
+    const hint = unarmedBrowserExecHint(arming.reason, settled, { probe, blocker: blockerOf() })
     return reject(`browser_exec_${arming.reason}`, path, hint)
   }
   const receipt = {

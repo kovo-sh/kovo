@@ -31,11 +31,13 @@ import type { RenderSweepBrowserPort } from '../src/server/verify/coding-prove/p
 import type { BrowserExecCausalUnarmedReason } from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
 import { causalSlotRefusalMessage } from '../src/server/verify/coding-prove/prove-causal-slot-resolver.ts'
 import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import type { BrowserAttestationRecord } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import {
   browserExecTestHost,
   settleBrowserExecRoundWithRenderSweep,
 } from './helpers/browser-exec-causal-host.ts'
+import { appendOnly, assertSiblingHint } from './helpers/append-only-round.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   attestorHelper,
@@ -44,6 +46,7 @@ import {
   leasePage,
   liveRound,
   newState,
+  ORIGIN,
   silentSweep,
 } from './helpers/live-witness-round.ts'
 import { multipartWireOf } from './helpers/multipart-wire.ts'
@@ -315,6 +318,27 @@ describe('browser_exec without a clean browser render', () => {
     assert.doesNotMatch(hint, /plain benign value/)
   })
 
+  for (const created of ['location', 'redirect', 'json'] as const)
+    it(`a stored round on a record its own write created (${created}) is told to stand in a sibling`, async () => {
+      const { out } = await appendOnly({ created })
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing', JSON.stringify(out))
+      const hint = out.hint ?? ''
+      assert.ok(hint.includes(`The probe URL ('${ORIGIN}/posts/42') carries an id minted by`), hint)
+      assertSiblingHint(hint)
+    })
+
+  for (const status of [404, 302])
+    it(`a stored round whose pre-write read answered ${status} is told so, then to stand in a sibling`, async () => {
+      const { out } = await appendOnly({
+        before: [{ persona: 'bob', method: 'GET', path: '/posts/42', status }],
+      })
+      assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing', JSON.stringify(out))
+      const hint = out.hint ?? ''
+      assert.ok(hint.includes(`request to '${ORIGIN}/posts/42' answered ${status} (not 2xx)`), hint)
+      assertSiblingHint(hint)
+    })
+
   it('every unarmed reason carries a next step', () => {
     const reasons: Record<BrowserExecCausalUnarmedReason, RegExp> = {
       clean_twin_missing: /page\.goto\(/,
@@ -323,10 +347,12 @@ describe('browser_exec without a clean browser render', () => {
       stored_write_missing: /browserExecNonce/,
       stored_write_unrecorded: /planting write/,
     }
+    const probe = {} as unknown as BrowserAttestationRecord
+    const round = { probe, blocker: { kind: 'none' } } as const
     for (const [reason, step] of Object.entries(reasons))
       for (const vulnClass of ['xss_reflected', 'xss_dom', 'xss_stored'] as const)
         assert.match(
-          unarmedBrowserExecHint(reason as BrowserExecCausalUnarmedReason, vulnClass),
+          unarmedBrowserExecHint(reason as BrowserExecCausalUnarmedReason, vulnClass, round),
           step,
           `${reason} ${vulnClass}`,
         )
