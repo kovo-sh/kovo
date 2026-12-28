@@ -26,12 +26,15 @@ import {
 const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
 const pin = corpus.find(c => c.id === 'r305-prg-related-link-890f2c56afbd-fp')!
 
-/** `c` whose held row links a new record of its own, which the owner deletes instead. */
+/** `c` whose held row links a new record of its own by the submitted value, which the owner deletes instead. */
 const owningItsLink = (c: CorpusCase, deleteId: string): CorpusCase => ({
   ...c,
   exchanges: c.exchanges.map(x => ({
     ...x,
-    body: String(x.body).replace(/(related to <a href="[^"]*\/)\d+"/, '$19041"'),
+    body: String(x.body).replace(
+      /<li>([^<]+) pending, related to (<a href="[^"]*\/)\d+">Lin/,
+      (_, shown: string, open: string) => `<li>${open}9041">${shown}`,
+    ),
     ...(x.id === deleteId ? { pathAndQuery: x.pathAndQuery.replace(/\d+$/, '9041') } : {}),
   })),
 })
@@ -39,7 +42,7 @@ const owningItsLink = (c: CorpusCase, deleteId: string): CorpusCase => ({
 test('FP pin: deleting a related record explains no dropped row that links it', () => {
   assert.equal(replayCase(pin).confirmed, false)
 })
-test('TP twin: deleting the record that only the canary’s row links explains the dropped row', () => {
+test('TP twin: deleting the record whose link shows the canary explains the dropped row', () => {
   const v = replayCase(owningItsLink(pin, 'delete_related'))
   assert.equal(v.confirmed, true, v.reason)
 })
@@ -96,4 +99,24 @@ test('TP: a record listed before the probe is the credited one when the probe na
     })
   assert.equal(explains(`${LIST}/41/edit`), true)
   assert.equal(explains(`${LIST}/new`), false, 'the probe never named record 41')
+})
+
+test('a second create beside a listing explains no dropped row; one on a single record explains its change', () => {
+  const explains = (readbackPath: string, body: object | string): boolean => {
+    const read = () =>
+      typeof body === 'string'
+        ? fact('GET', readbackPath, { body })
+        : fact('GET', readbackPath, {
+            ...{ json: body, body: JSON.stringify(body) },
+            responseHeaders: { 'content-type': 'application/json' },
+          })
+    const send = (note: string) => fact('POST', `${readbackPath}/new`, { requestJson: { note } })
+    return writesCreditedTarget(send('other'), {
+      ...{ probe: send('c4n4ry'), before: read(), readback: read() },
+      ...{ targetId: null, leakedRowId: null },
+    })
+  }
+  assert.equal(explains(LIST, '<ul><li>c4n4ry</li></ul>'), false, 'FP: a server-rendered list')
+  assert.equal(explains(LIST, { items: [{ id: 41, note: 'c4n4ry' }] }), false, 'FP: a JSON list')
+  assert.equal(explains('/app/profile', { note: 'c4n4ry' }), true, 'TP: a single record')
 })

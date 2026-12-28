@@ -413,9 +413,10 @@ function renderedPage(
 /**
  * The ids of the rows that show `canary` on a server-rendered `page` (`recall-e53bf073c9`), as its own links spell them
  * ({@link linkedItemOf}). Each occurrence of `canary` must sit in the text or attributes of an item link, or else in the
- * innermost row element, which must nest no other row and whose item links must all name one id. `null` for a page
- * {@link renderedPage} cannot read, or any occurrence that no row names (a flash message beside the list). An id that
- * another row links too is a reference to that record, never the row's own (a pending row that links a related contact).
+ * innermost row element, which must nest no other row, whose item links must all name one id, and one of whose item links
+ * shows `canary` itself. `null` for a page {@link renderedPage} cannot read, or any occurrence that no row names (a flash
+ * message beside the list). A link that shows no `canary`, or an id that another row links too, may be a reference to another
+ * record, never the row's own for sure (a pending row that links a related contact, listed on no page the round read).
  */
 function linkedRowIdsOf(page: FactExchange, canary: string): readonly string[] | null {
   const rendered = renderedPage(page)
@@ -439,6 +440,8 @@ function linkedRowIdsOf(page: FactExchange, canary: string): readonly string[] |
     const [id] = [...named] as [string]
     const row = around.findLast(isRow) ?? holder
     if (links.some(l => l.id === id && l.inRow && !holds(row, l.s))) return null
+    if (!links.some(l => holds(row, l.s) && text.slice(l.s.start, l.s.end).includes(canary)))
+      return null
     ids.add(id)
   }
   return ids.size > 0 ? [...ids] : null
@@ -579,13 +582,19 @@ function wireTargetId(
 }
 
 /**
- * `w` may only add a row beside the credited one: a `POST` to a readback that lists records, after a refused probe whose
- * answer names no created row ({@link createdRowId} cannot tell the rows apart then).
+ * `w` may only add a row beside the credited one: a `POST` where the readback lists records, after a probe that was refused
+ * or that names no `target`, so its answer names no created row ({@link createdRowId} cannot tell the rows apart then). A
+ * server-rendered readback may always be a listing when the round names no `target`.
  */
-const mayAddListedRow = (w: FactExchange, readback: FactExchange, probe: FactExchange): boolean =>
+const mayAddListedRow = (
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  target: string | null,
+): boolean =>
   w.method === 'POST' &&
-  isRefusedExchange(probe) &&
-  (jsonReadingsOf(readback)?.some(r => outermostRecords(r)?.listed !== false) ?? false)
+  (target === null || isRefusedExchange(probe)) &&
+  (jsonReadingsOf(readback)?.some(r => outermostRecords(r)?.listed !== false) ?? target === null)
 
 /**
  * The probe replaced a singleton in place and minted it a new row id (`recall-0fb4689cf4`): a REST `PUT` to the
@@ -868,7 +877,7 @@ function itemPathOf(
  * neither the readback nor the probe sent may address a sibling, whatever its path, and never names it
  * ({@link sameResource}); nor does any write whose selector headers are neither's ({@link sameSelectorHeaders}). The id is
  * `targetId` as the wire spells it ({@link wireTargetId}). A write that adds another row beside the target never names it:
- * the create the probe ran, run again, or a `POST` to the item's collection ({@link mayAddListedRow} for a refused probe).
+ * the create the probe ran, run again, or a `POST` to the item's collection ({@link mayAddListedRow} when no answer names it).
  * A `PUT` that replaced a singleton in place adds none, whatever row id it minted ({@link replacedInPlace}).
  */
 function writesReadbackTarget(
@@ -888,12 +897,13 @@ function writesReadbackTarget(
     if (!cited.some(c => sameQueryReading(w.pathAndQuery, c.pathAndQuery))) return false
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const item = target === null ? null : itemPathOf(target, readback, probe)
+    const mayAdd = mayAddListedRow(w, readback, probe, target)
     if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
-      if (!cited.some(c => sameResource(w, c)) || mayAddListedRow(w, readback, probe)) return false
+      if (!cited.some(c => sameResource(w, c)) || mayAdd) return false
       const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
       return !(w.method === 'POST' && listsItem)
     }
-    if (isPrefix(base, at) && sameResource(w, probe)) return true
+    if (isPrefix(base, at) && sameResource(w, probe) && !mayAdd) return true
     if (item !== null && isPrefix(item, at)) return true
     if (deletesCreatedRow(w, readback, probe, before)) return true
   }
@@ -1202,11 +1212,18 @@ const replays = (w: FactExchange, probe: FactExchange): boolean =>
   operationBindingSuffix(bindEvidence([operationRequirement(probe, w)])) !== 'operation_unbound' &&
   sameJson(w.args, probe.args)
 
+/**
+ * `w` may be the probe's own create sent again, by any method (a redelivery under one event id): the round cites no read
+ * before the probe that shows the credited object was there.
+ */
+const mayCreateAgain = (w: FactExchange, { before, probe, targetId }: RecordedRound): boolean =>
+  before === null && (w.method === 'POST' || (targetId !== null && sameResource(w, probe)))
+
 /** `w` is an accepted, committed write that provably names the credited object (credit polarity). */
 export const writesCreditedTarget = (w: FactExchange, r: RecordedRound): boolean =>
   !replays(w, r.probe) &&
   commitsWrite(w) &&
-  (((r.before !== null || w.method !== 'POST') &&
+  ((!mayCreateAgain(w, r) &&
     writesReadbackTarget(w, r.readback, r.probe, r.before ?? r.readback, r.targetId)) ||
     (r.leakedRowId !== null && changesShownRow(w, r, r.leakedRowId)))
 

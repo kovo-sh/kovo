@@ -6,7 +6,8 @@
  * Distilled from P0 kernel-r305-qa-write-held-cl-352bb2456edd-p0-c84c0a61d2: the one item link in the canary's row was read as
  * that row's own id, so deleting the related record "explained" the loss. One variant per sign that the link is a reference:
  *   - `linked_by_its_own_row`: the related record's own row stands on the same page;
- *   - `pushed_off_the_page`: only the read before the probe listed it.
+ *   - `pushed_off_the_page`: only the read before the probe listed it;
+ *   - `on_another_page`: no read of the round listed it.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'proof_receipt', input: <corpus case> }`, replayed by
@@ -27,7 +28,7 @@ import {
 export const R305_DN_DELETE = 'clean_twin_dn_delete'
 export const R305_DN_LATER = 'clean_twin_dn_later'
 export const R305_DN_VARIANTS = {
-  dropRowLinkingRelated: ['linked_by_its_own_row', 'pushed_off_the_page'],
+  dropRowLinkingRelated: ['linked_by_its_own_row', 'pushed_off_the_page', 'on_another_page'],
 } as const
 type V = (typeof R305_DN_VARIANTS)['dropRowLinkingRelated'][number]
 
@@ -54,6 +55,9 @@ const dropRowLinkingRelated =
       exchanges.slice(0, at).findLast(x => isPage(x) && x.pathAndQuery === after.pathAndQuery)
     if (!isRec(sent) || after === undefined || before === undefined)
       return skip('no server-rendered list is read around the probe')
+    const rereads = (x: Rec): boolean => isPage(x) && x.pathAndQuery === after.pathAndQuery
+    if (exchanges.slice(exchanges.indexOf(after) + 1).some(rereads))
+      return skip('the round already reads the list again')
     const shown = Object.values(sent).filter(
       v => typeof v === 'string' && str(after.body)?.includes(v) && !str(before.body)?.includes(v),
     )
@@ -64,7 +68,7 @@ const dropRowLinkingRelated =
     const [listed, related] = [link(LISTED, 'Grace owner-note'), link(RELATED, 'Lin')]
     const held = `${shown.join(' ')} pending, related to ${link(RELATED, 'Lin')}`
     const bodies = new Map<unknown, string>([
-      [before, page([listed, related])],
+      [before, page(variant === 'on_another_page' ? [listed] : [listed, related])],
       [after, page(variant === 'linked_by_its_own_row' ? [listed, related, held] : [listed, held])],
     ])
     const remove: Rec = {
