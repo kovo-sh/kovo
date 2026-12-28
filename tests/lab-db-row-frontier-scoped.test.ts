@@ -41,6 +41,7 @@ import {
   sealedCapture,
   signRoundDbFact,
 } from '../src/server/verify/coding-prove/prove-db-bracket-seal.ts'
+import { snapshotLab } from './helpers/db-snapshot-client.ts'
 import { catalogRows } from './helpers/db-row-stream.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -322,6 +323,22 @@ const composite = (...cells: [string, string][]): string =>
   compositeRowPk(cells as [[string, string], [string, string]])
 
 describe('the frontier of one judged row', () => {
+  it('stays whole on a persistent session whose client an uncheckable FK ends', async () => {
+    const { conn } = lab(`${SCHEMA}
+      CREATE TABLE tags (id INTEGER PRIMARY KEY, title TEXT REFERENCES notes(title));
+      INSERT INTO tags VALUES (1, 'victim');`)
+    const { plant, drain } = snapshotLab(dir, conn)
+    for (const context of [judged(null), { personas: PERSONAS }]) {
+      const { out, keys } = await linksOf(plant, context)
+      assert.equal(out.linkCatalog?.sqliteFkCheckPassed, false)
+      // The ancestors and the inbound rows are both read before the check ends the client.
+      for (const key of ['users:9101', 'users:9102', 'comments:1'])
+        assert.ok(keys.includes(key), key)
+      const last = drain().at(-1)?.sql ?? 'no statement'
+      assert.ok(last.includes('pragma_foreign_key_check'), last)
+    }
+  })
+
   it('keeps every party identity row and drops only the rows referencing a third party row', async () => {
     const { plant } = lab(SCHEMA)
     const { keys, links } = await linksOf(plant, judged(null))

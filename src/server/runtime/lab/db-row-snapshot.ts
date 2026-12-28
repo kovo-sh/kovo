@@ -387,10 +387,10 @@ export async function captureDbRowSnapshot(
       if (read.kind === 'failed') return outcome(catalogDigest, read.capture, digest)
       const located = read.rows
       const focus = 'judged' in ownershipContext ? ownershipContext.judged : EVERY_ROW
-      const [c, integrity] = await Promise.all([
-        classifyLocated(view, located, resolution, signal, focus),
-        linkIntegrityOf(view, graph, signal),
-      ])
+      const c = await classifyLocated(view, located, resolution, signal, focus)
+      // The transaction's last statement: a mismatched FK fails SQLite's check, which ends the client and the
+      // transaction with it, so no row read may be queued beside or behind it.
+      const integrity = await linkIntegrityOf(view, graph, signal)
       const rows = observationsOf(graph, located, c.custody)
       const catalog = projectLinkCatalog(graph, [...rows, ...c.links], integrity)
       const complete = {
