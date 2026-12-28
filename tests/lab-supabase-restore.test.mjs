@@ -4,8 +4,11 @@
  * for another stack than the recorded one is refused. Fake engine and temp dirs only (no Docker, no network).
  */
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { PUBLIC_CLI_DEFAULTS } from '../packages/cli/src/lab-supabase-checks.mjs'
 import { booted, MANIFEST } from './helpers/lab-supabase-booted.mjs'
 
@@ -91,6 +94,88 @@ test('a lab file that asks for another stack than the recorded one is refused be
   assert.match((await restore()).hint, /set 15 or 17/)
   write(MANIFEST)
   assert.equal((await restore()).kind, 'ready')
+})
+
+const SQL = {
+  'supabase/baseline.sql': '',
+  'supabase/other.sql': '',
+  ...Object.fromEntries(
+    ['001', '002', '003', '004'].map(v => [`supabase/migrations/${v}_x.sql`, '']),
+  ),
+}
+const fromSql = more => ({
+  supabase: {
+    ...MANIFEST.supabase,
+    ...{ schemaFiles: ['baseline.sql'], migrationsAfter: '001', skipMigrations: ['003'] },
+    ...more,
+  },
+})
+/** Settings the services get as arguments, folders or an image, which no variable of theirs shows. */
+const OTHER_SQL = {
+  schemaFiles: fromSql({ schemaFiles: ['other.sql'] }),
+  migrationsAfter: fromSql({ migrationsAfter: '002' }),
+  skipMigrations: fromSql({ skipMigrations: ['004'] }),
+  'skipMigrations, taken out': fromSql({ skipMigrations: [] }),
+  seed: fromSql({ seed: ['other.sql'] }),
+  postgres: fromSql({ postgres: 15 }),
+}
+/** The record as a Kovo wrote it that had no label for the whole block. */
+function makeOlder({ home, repo }) {
+  const project = labProjectName(repo)
+  const record = readLabRecord(home, project)
+  const override = record.restore.override.replace(
+    /,"sh\.kovo\.lab-supabase-block":"[0-9a-f]{64}"/,
+    '',
+  )
+  writeLabRecord(home, project, { ...record, restore: { ...record.restore, override } })
+  return record.restore.override !== override
+}
+
+for (const older of [false, true]) {
+  const by = older ? 'an older Kovo' : 'this Kovo'
+
+  test(`a restart of a lab ${by} booted refuses each changed setting of its SQL, and runs an unchanged one`, async t => {
+    const pc = await booted(t, fromSql(), undefined, undefined, SQL)
+    assert.ok(!older || makeOlder(pc))
+    for (const [name, manifest] of Object.entries(OTHER_SQL)) {
+      pc.write(manifest)
+      const refused = await pc.restore()
+      assert.deepEqual([refused.kind, refused.stage], ['failed', 'validate'], name)
+      assert.match(
+        refused.hint,
+        /`supabase` in \.kovo\/lab\.json changed since .* `kovo lab boot --json`/,
+        name,
+      )
+      assert.deepEqual(pc.state.verbs, [], name)
+    }
+    pc.write(fromSql())
+    const again = await pc.restore()
+    assert.equal(again.kind, 'ready', JSON.stringify(again))
+    assert.deepEqual(again.vendors, pc.ready.vendors)
+  })
+}
+
+test('a restart does not mind the order of the keys, nor a migration added since, which only a boot applies', async t => {
+  const { write, restore, repo } = await booted(t, fromSql(), undefined, undefined, SQL)
+  write({ supabase: Object.fromEntries(Object.entries(fromSql().supabase).reverse()) })
+  assert.equal((await restore()).kind, 'ready')
+  writeFileSync(join(repo, 'supabase/migrations/005_x.sql'), '')
+  assert.equal((await restore()).kind, 'ready')
+})
+
+test('for a lab of an older Kovo a changed list of migrations may be a changed setting, and the answer says so', async t => {
+  const pc = await booted(t, fromSql(), undefined, undefined, SQL)
+  assert.ok(makeOlder(pc))
+  const added = join(pc.repo, 'supabase/migrations/005_x.sql')
+  writeFileSync(added, '')
+  const refused = await pc.restore()
+  assert.equal(refused.kind, 'failed')
+  assert.match(
+    refused.hint,
+    /or the list of its migration and seed files did \(an older Kovo booted it/,
+  )
+  rmSync(added)
+  assert.equal((await pc.restore()).kind, 'ready')
 })
 
 test('a lab without Supabase restarts as before, and one turned on since is refused', async t => {

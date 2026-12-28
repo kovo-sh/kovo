@@ -69,8 +69,79 @@ test('migrations newer than the schema file run after it, without the ones skipp
     supabase.settings.find(s => s.name === 'migrationsAfter'),
     { name: 'migrationsAfter', value: '002', from: 'app' },
   )
+  const [report] = supabaseReports(supabase)
+  assert.match(
+    report.note,
+    /Left out 3 of 5 migrations, up to 002_c\.sql: supabase\.migrationsAfter says the schema files hold them\. /,
+  )
   const all = lab(t, block({ schemaFiles: ['baseline.sql'], migrationsAfter: '000' }), FILES)
   assert.match(all.read().reason, /two migrations have the version 001/)
+})
+
+const after = (t, migrationsAfter, versions) =>
+  lab(t, block({ schemaFiles: ['baseline.sql'], migrationsAfter }), {
+    'supabase/baseline.sql': '',
+    ...Object.fromEntries(versions.map(v => [`supabase/migrations/${v}_x.sql`, ''])),
+  })
+
+test('a migrationsAfter that no migration has is refused with the nearest versions, instead of leaving migrations out', t => {
+  const days = ['20261101000000', '20261201000000', '20261215000000']
+  for (const [value, versions, says] of [
+    // Unpadded: as text, `2` comes after every one of them.
+    ['2', ['001', '002', '003'], /\(nearest: 002\): it would leave out 3 of 3 migrations/],
+    ['0002', ['001', '002', '003'], /\(nearest: 002\): it would leave out 0 of 3 migrations/],
+    // A digit missing, a digit too many, and a day that has none.
+    [
+      '2026120100000',
+      days,
+      /\(nearest: 20261101000000, 20261201000000\): it would leave out 1 of 3/,
+    ],
+    [
+      '202612010000000',
+      days,
+      /\(nearest: 20261215000000, 20261201000000\): it would leave out 2 of 3/,
+    ],
+    [
+      '20261202000000',
+      days,
+      /\(nearest: 20261201000000, 20261215000000\): it would leave out 2 of 3/,
+    ],
+    ['20270101000000', days, /\(nearest: 20261215000000\): it would leave out 3 of 3/],
+  ]) {
+    const read = after(t, value, versions).read()
+    assert.equal(read.kind, 'invalid', value)
+    assert.match(
+      read.reason,
+      new RegExp(`\\.migrationsAfter is ${value}, and no migration has that version`),
+    )
+    assert.match(read.reason, says)
+    assert.match(read.reason, /or "0" when they hold none of those there/)
+  }
+  const skip = lab(t, block({ skipMigrations: ['3'] }), { 'supabase/migrations/003_d.sql': '' })
+  assert.match(
+    skip.read().reason,
+    /skipMigrations has 3, and no migration has that version \(nearest: 003\)/,
+  )
+})
+
+test('the answer counts the migrations left out: all, some, or none when their files are gone', t => {
+  const days = ['20261101000000', '20261201000000']
+  for (const [value, ran, says] of [
+    ['20261201000000', 0, /Left out 2 of 2 migrations, up to 20261201000000_x\.sql: /],
+    ['20261101000000', 1, /Left out 1 of 2 migrations, up to 20261101000000_x\.sql: /],
+    // The file's last version, whose migration the app has deleted with all older ones; and the same without knowing it.
+    [
+      '20261031000000',
+      2,
+      /No migration was left out: none of the 2 in the folder is as old as .* \(20261031000000\)/,
+    ],
+    ['0', 2, /No migration was left out: none of the 2 in the folder is as old as .* \(0\)/],
+  ]) {
+    const supabase = after(t, value, days).read()
+    assert.equal(supabase.kind, 'on', supabase.reason)
+    assert.equal(supabase.migrations.length, ran, value)
+    assert.match(supabaseReports(supabase)[0].note, says)
+  }
 })
 
 test('several files run in the order given, also from other folders and without a supabase folder', t => {

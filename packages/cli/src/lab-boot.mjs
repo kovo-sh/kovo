@@ -224,7 +224,7 @@ function ownBuildFailed(ctx, name, services) {
 }
 
 /** Join repo-relative segments onto the engine's view of the repo (POSIX unless a Windows drive path). */
-function engineJoin(root, segments) {
+export function engineJoin(root, segments) {
   return (/^[A-Za-z]:[\\/]/.test(root) ? win32 : posix).join(root, ...segments)
 }
 

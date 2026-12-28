@@ -18,8 +18,9 @@
 // Nothing else may start a `supabase-*` container (`tests/lab-fakes-one-path.test.ts`).
 import { createHash, randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
-import { composeLiteral as literal, GATE_IMAGE } from './lab-egress.mjs'
+import { composeLiteral as literal, GATE_IMAGE, readOverride } from './lab-egress.mjs'
 import { downloadLabel, missingImages, ociArch } from './image-prefetch.mjs'
 import { updateKovo } from './install-behind.mjs'
 import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
@@ -108,12 +109,32 @@ const DB_VOLUME = 'kovo-supabase-db'
 const DB_CONFIG_VOLUME = 'kovo-supabase-db-config'
 /** The uploaded files; Postgres holds their rows. */
 const STORAGE_VOLUME = 'kovo-supabase-storage'
-/** On the gateway: a hash of every setting the stack runs with (variables by name, so of no minted value). */
+/** On the gateway: a hash of every variable the stack runs with (by name, so of no minted value). */
 const SETTINGS_LABEL = 'sh.kovo.lab-supabase-settings'
-const settingsLabel = services => {
-  const settings = Object.entries(services).map(([name, { environment }]) => [name, environment])
-  return { [SETTINGS_LABEL]: createHash('sha256').update(JSON.stringify(settings)).digest('hex') }
+/** On the gateway: a hash of the whole `supabase` block, so of every setting it has or will have. Older Kovos did not write it. */
+const BLOCK_LABEL = 'sh.kovo.lab-supabase-block'
+const sha256 = text => createHash('sha256').update(text).digest('hex')
+/** For `JSON.stringify`: the same text whatever the order of an object's keys. */
+const inKeyOrder = (_, v) => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return v
+  return Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
 }
+/** @param {SupabaseOn} supabase @param {Record<string, any>} services {@link supabaseServices} */
+const settingsLabels = ({ block }, services) => ({
+  [SETTINGS_LABEL]: sha256(JSON.stringify(Object.entries(services).map(([name, { environment }]) => [name, environment]))),
+  [BLOCK_LABEL]: sha256(JSON.stringify(block, inKeyOrder)),
+})
+/**
+ * What the block decides besides variables, for a lab without {@link BLOCK_LABEL}: the Postgres version, and the SQL files.
+ * The scripts are left out, as a newer Kovo may have others. @param {Record<string, any>} services
+ */
+const sqlInputs = services => [
+  /:\d+/.exec(services[SUPABASE_DB].image)?.[0],
+  ...[MIGRATE, SEED].map(name => {
+    const { entrypoint, volumes = [] } = services[name]
+    return { args: entrypoint.slice(4), files: volumes.filter(v => v.type === 'bind') }
+  }),
+]
 /** Where the app's `supabase` folder is mounted in the migrate and seed services. */
 const APP_DIR = '/supabase'
 /** Where the migrate service has each of `supabase.schemaFiles`, at its repo path: psql names a failing file by it. */
@@ -725,7 +746,7 @@ export function withLabSupabase(aliases, model, supabase, { origin, inRepo }) {
     waiting[name] = { ...service, depends_on: { ...service?.depends_on, ...ready } }
   }
   const added = supabaseServices(supabase, { origin, inRepo, networks: Object.keys(model.networks ?? {}).sort() })
-  added[KONG].labels = settingsLabel(added)
+  added[KONG].labels = settingsLabels(supabase, added)
   Object.assign(services, added)
   parsed.volumes = { ...parsed.volumes, [DB_VOLUME]: {}, [DB_CONFIG_VOLUME]: {}, [STORAGE_VOLUME]: {} }
   return { aliases: JSON.stringify(parsed), model: { ...model, services: { ...waiting, ...added } } }
@@ -733,13 +754,27 @@ export function withLabSupabase(aliases, model, supabase, { origin, inRepo }) {
 
 /**
  * Whether a recorded `compose up` override runs the Supabase that `.kovo/lab.json` asks for now. A restart runs the
- * recorded one, so a report of other settings would be false. The app's SQL is not compared: only a boot applies it.
- * @param {string} override the lab record's @param {LabSupabase} supabase @param {string} origin the app's
+ * recorded one, so a report of other settings would be false. What the app's SQL files say is not compared, nor a migration
+ * added since: only a boot applies them. An older Kovo did not record the block, so there a changed list of files counts too:
+ * it cannot be told from a changed setting.
+ * @param {string} override the lab record's @param {LabSupabase} supabase
+ * @param {{ origin: string, inRepo: (path: string) => string }} lab see {@link supabaseServices}
+ * @returns {{ kind: 'same' } | { kind: 'changed', what: string }} `what`: a sentence
  */
-export function recordsSupabase(override, supabase, origin) {
-  if (supabase.kind !== 'on') return !override.includes(`"${SETTINGS_LABEL}":`)
-  const services = supabaseServices(supabase, { origin, inRepo: path => path, networks: [] })
-  return override.includes(JSON.stringify(settingsLabel(services)).slice(1, -1))
+export function recordsSupabase(override, supabase, { origin, inRepo }) {
+  const recorded = readOverride(override).services
+  const labels = recorded[KONG]?.labels ?? {}
+  const same = { kind: /** @type {const} */ ('same') }
+  const changed = (more = '') =>
+    ({ kind: /** @type {const} */ ('changed'), what: `\`supabase\` in .kovo/lab.json changed since this lab was booted${more}.` })
+  if (supabase.kind !== 'on') return labels[SETTINGS_LABEL] === undefined ? same : changed()
+  const services = supabaseServices(supabase, { origin, inRepo, networks: [] })
+  const wanted = settingsLabels(supabase, services)
+  if (labels[SETTINGS_LABEL] !== wanted[SETTINGS_LABEL]) return changed()
+  if (labels[BLOCK_LABEL] !== undefined) return labels[BLOCK_LABEL] === wanted[BLOCK_LABEL] ? same : changed()
+  return isDeepStrictEqual(sqlInputs(recorded), sqlInputs(services))
+    ? same
+    : changed(', or the list of its migration and seed files did (an older Kovo booted it and did not record which)')
 }
 
 /**
@@ -833,8 +868,8 @@ export async function diagnoseSupabaseStart(ctx, states, logTail, skipped) {
  */
 export function supabaseReports(supabase) {
   if (supabase.kind !== 'on') return []
-  const { url, postgres, untested, settings } = supabase
+  const { url, postgres, untested, notes, settings } = supabase
   const note = `Supabase: Kovo runs Postgres ${postgres}, Auth, Storage and PostgREST at ${url}; its keys are ` +
-    `KOVO_SUPABASE_* in .kovo/.env. Not in the lab, so untested: ${untested.join(', ')}`
+    `KOVO_SUPABASE_* in .kovo/.env. ${notes.map(n => `${n}. `).join('')}Not in the lab, so untested: ${untested.join(', ')}`
   return [{ vendor: SUPABASE_NAME, use: 'fake', decidedBy: 'kovo', untested, note, routes: [], url, settings }]
 }

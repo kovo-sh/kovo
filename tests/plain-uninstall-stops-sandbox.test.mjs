@@ -32,6 +32,8 @@ function put(file, text = '') {
 
 /** An installed Kovo whose sandbox runs. `commands(world)` answers this system's programs. */
 function computer(t, platform, { files, commands, state = {} }) {
+  // The runtimes download with the global `fetch`. A plain uninstall keeps every program, so a reinstall asks for nothing.
+  t.mock.method(globalThis, 'fetch', async url => assert.fail(`no download expected: ${url}`))
   const homedir = mkdtempSync(join(tmpdir(), 'kovo-plain-uninstall-'))
   t.after(() => rmSync(homedir, { recursive: true, force: true }))
   const home = join(homedir, '.kovo')
@@ -192,7 +194,7 @@ function insideWsl(t) {
     files: (homedir, world) => {
       const p = linuxPaths(homedir, {})
       put(p.manifest, '{}\n')
-      put(p.docker)
+      for (const file of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) put(file)
       put(p.unit, `"--data-root" "${p.dataRoot}"\n`)
       put(p.wslKeeper)
       put(join(p.dataRoot, 'volumes', 'scans'), DATA)

@@ -30,6 +30,7 @@ const SUPABASE = supabaseReports({
   url: GATEWAY,
   postgres: '17',
   untested: ['realtime'],
+  notes: [],
   settings: [],
 })
 const signIn = (...kinds) =>

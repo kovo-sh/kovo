@@ -470,16 +470,21 @@ function overrideYaml(doc) {
 /** A JSON string, or one of the two tags outside any string. */
 const OVERRIDE_TOKENS = /"(?:[^"\\]|\\.)*"|!reset \[\]|!override (\[[^\]]*\])/g
 
+/** What an override as an earlier boot recorded it holds ({@link egressOverride}). @param {string} recorded @returns {any} */
+export const readOverride = recorded =>
+  JSON.parse(
+    recorded.replace(OVERRIDE_TOKENS, (token, servers) =>
+      token.startsWith('"') ? token : JSON.stringify(servers === undefined ? RESET : dnsOverride(servers)),
+    ),
+  )
+
 /**
  * An override as an earlier boot recorded it ({@link egressOverride}), with what closes a lab to the computer today.
  * @param {string} recorded @param {(services: Record<string, any>) => void} revise changes its services in place first
  * @returns {string}
  */
 export function currentOverride(recorded, revise = () => {}) {
-  const json = recorded.replace(OVERRIDE_TOKENS, (token, servers) =>
-    token.startsWith('"') ? token : JSON.stringify(servers === undefined ? RESET : dnsOverride(servers)),
-  )
-  const doc = JSON.parse(json)
+  const doc = readOverride(recorded)
   revise(doc.services)
   closeToHost(doc)
   return overrideYaml(doc)
