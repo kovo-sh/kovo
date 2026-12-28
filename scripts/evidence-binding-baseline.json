@@ -23,6 +23,8 @@
     "src/server/oracle-invariants.ts::assessInjectionImpact": "Delegates boolean rounds to proof-kernel boolean-differential; timing and OOB values are host-shaped scalars. (5 raw selections exempt)",
     "src/server/oracle-invariants.ts::assessMarkupImpact": "Binding is host-minted nonce identity; the same-route control only vetoes. Cycle file, C-BIND-2A-LAYERING. (1 raw selection exempt)",
     "src/server/oracle-invariants.ts::assessReadDisclosure": "Controls bound to the claimed object via controlTargetsClaimObject; anon bodies only veto. Cycle file, C-BIND-2A-LAYERING. (1 raw selection exempt)",
+    "src/server/proof-kernel/owner-binding.ts::isOwnerReference": "Veto polarity (P0 3758d49cd7): mirrors the assessPublicness reference; an unread match only empties the written values, nothing is cited. (2 raw selections exempt)",
+    "src/server/proof-kernel/owner-binding.ts::victimWrittenValues": "Veto polarity (P0 3758d49cd7): calls isOwnerReference only to empty the written values on an unread reference; nothing is cited. (1 raw selection exempt)",
     "src/server/proof-kernel/publicness.ts::assessPublicness": "A selected public reference only vetoes; binding it would narrow a rejection (permissive polarity). (3 raw selections exempt)",
     "src/server/proof-receipt.ts::receiptTargetGap": "QA-7D9F4030B receipt-target binding: holds each cited arm to the receipt target origin/method/route (fail closed), not a citation selection. (2 raw selections exempt)",
     "src/server/terminal-oracle-registry.ts::evaluateModernSaasPointerRef": "Rebuilds every caller-named xff arm from its digest-verified HostFactLog fact, then relays evaluateXffRateLimitBypass; selects nothing.",
