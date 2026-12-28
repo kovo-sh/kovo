@@ -56,7 +56,14 @@ interface Hit {
   readonly universe?: StateUniverse
 }
 const factOf = (h: Hit, exchangeId: string, seq: number | null): KisFact => ({
-  ...{ exchangeId, seq, origin: ORIGIN, method: h.method ?? 'GET', path: h.path, status: h.status ?? 200 },
+  ...{
+    exchangeId,
+    seq,
+    origin: ORIGIN,
+    method: h.method ?? 'GET',
+    path: h.path,
+    status: h.status ?? 200,
+  },
   ...{ actorPersona: h.who, actorTenant: 'tenant-a', responseHeaders: {} },
   ...(h.sent === undefined
     ? {}
@@ -217,21 +224,33 @@ describe('1. whether the written record was the actor own', () => {
     const handover: Hit = { ...patch({ userId: UUID }), who: OWNER, body: { id: 5, userId: UUID } }
     const inOther = '/teams/9/records/5'
     const rounds: readonly (readonly [string, readonly Hit[], id?: unknown])[] = [
-      ['the owner was served it too', [OWN, REFUSED, PEER_READ, { ...PEER_READ, who: ACTOR }, DELETE]],
+      [
+        'the owner was served it too',
+        [OWN, REFUSED, PEER_READ, { ...PEER_READ, who: ACTOR }, DELETE],
+      ],
       [
         'the owner was served it under a query',
         [OWN, REFUSED, PEER_READ, { ...at(PEER_READ, '/records/5?view=own'), who: ACTOR }, DELETE],
       ],
-      ['a refused view of it', [OWN, at(REFUSED, '/records/5?audit=1'), at(PEER_READ, '/records/5?audit=1'), DELETE]],
+      [
+        'a refused view of it',
+        [OWN, at(REFUSED, '/records/5?audit=1'), at(PEER_READ, '/records/5?audit=1'), DELETE],
+      ],
       ['nobody else was served it', [OWN, REFUSED, DELETE]],
       ['a missing record', [OWN, { ...REFUSED, status: 404 }, PEER_READ, DELETE]],
       ['a lapsed session', [OWN, { ...REFUSED, status: 401 }, PEER_READ, DELETE]],
       ['another record', [OWN, at(REFUSED, '/records/6'), at(PEER_READ, '/records/6'), DELETE]],
       ['another container', [OWN, at(REFUSED, inOther), at(PEER_READ, inOther), DELETE]],
-      ['a sub-resource', [OWN, at(REFUSED, '/records/5/log'), at(PEER_READ, '/records/5/log'), DELETE]],
+      [
+        'a sub-resource',
+        [OWN, at(REFUSED, '/records/5/log'), at(PEER_READ, '/records/5/log'), DELETE],
+      ],
       ['refused before it was the owner', [REFUSED, PEER_READ, handover, DELETE], UUID],
       ['refused before it created it', [REFUSED, OWN, PEER_READ, DELETE]],
-      ['refused on another fork', [OWN, { ...REFUSED, universe: { kind: 'fork', forkId: 'f1' } }, PEER_READ, DELETE]],
+      [
+        'refused on another fork',
+        [OWN, { ...REFUSED, universe: { kind: 'fork', forkId: 'f1' } }, PEER_READ, DELETE],
+      ],
       ['refused a write alone', [OWN, { ...REFUSED, method: 'PUT' }, PEER_READ, DELETE]],
     ]
     for (const [name, round, id] of rounds)

@@ -126,7 +126,9 @@ export function actorOwnerRelationOf(
   if (named.has(probe.actorPersona)) {
     if (!isCertainOwner(probe.actorPersona)) return 'may_be_owner'
     if (movesRecord(probe, references, objectIds)) return 'is_owner_moving_record'
-    return isOwnerRefusedRead(snapshot, probe, probed, stated) ? 'is_owner_refused_read' : 'is_owner'
+    return isOwnerRefusedRead(snapshot, probe, probed, stated)
+      ? 'is_owner_refused_read'
+      : 'is_owner'
   }
   return [...named].some(isCertainOwner) ? 'is_not_owner' : 'unstated'
 }

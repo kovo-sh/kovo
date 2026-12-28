@@ -51,7 +51,11 @@ export function isOwnerRefusedRead(
     decodedRequestOf(stated).isReadOperation || precedes(stated, f)
   const plain = reads.filter(
     f =>
-      kisQueryPairsOf(f).length === 0 && !f.path.includes('?') && isOnProbePath(f, probe) && ownedAt(f) && holdsUntilProbe(f),
+      kisQueryPairsOf(f).length === 0 &&
+      !f.path.includes('?') &&
+      isOnProbePath(f, probe) &&
+      ownedAt(f) &&
+      holdsUntilProbe(f),
   )
   return plain.some(
     refused =>
