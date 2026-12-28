@@ -8,7 +8,9 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
-import { JOB_WAIT_MS, labLiveness, setupJobStatus, setupRunStatus, stepJobStatus } from './setup-jobs.mjs'
+import {
+  JOB_WAIT_MS, labLiveness, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
+} from './setup-jobs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
@@ -66,6 +68,8 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         remediation('Continue setup', STEP_COMMAND_RESUME),
       ])
     }
+    /** What a finished restore of the lab has to tell; the next `kovo setup` still tells it. */
+    let labSays = []
     if (isPassed(state.steps.start) && !state.restartPending) {
       // What is down now may be down because the job that was restoring it crashed: then say so.
       const downBecause = (step, message) => {
@@ -102,6 +106,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           [remediation('Start Kovo again and continue setup', command)],
         )
       }
+      labSays = unreadRestoreWarnings(home, state) ?? []
     }
     // Setup's last check, as setup remembers it: only setup starts a scan worker.
     const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null
@@ -113,6 +118,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           'setup to check it.',
         { ...data, complete: false, next },
         [remediation('Check that scans can run', STEP_COMMAND_RESUME)],
+        labSays,
       )
     }
     const message = data.complete
@@ -130,6 +136,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         : data.next.kind === 'failed'
           ? data.next.remediation
           : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
-    return emit('ok', message, data, fixes, worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : [])
+    const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
+    return emit('ok', message, data, fixes, [...labSays, ...workerSays])
   })
 }

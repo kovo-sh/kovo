@@ -4,7 +4,15 @@
 // Hermetic: the real CLI, the real runtime checks and the real look at what is left run over temp dirs and fake processes;
 // only the install itself is a stub.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
@@ -156,8 +164,9 @@ async function finished(t, kind, { flags = ['--skip-model-key'], lab = false } =
       return READY_LAB
     }
   }
+  // Like the real installs, this never writes over a file that is there (`vm-disk-never-overwritten.test.mjs`).
   const put = () => {
-    for (const file of spec.files) {
+    for (const file of spec.files.filter(name => !existsSync(join(h.home, name)))) {
       mkdirSync(dirname(join(h.home, file)), { recursive: true })
       writeFileSync(join(h.home, file), 'sandbox')
     }
@@ -340,6 +349,36 @@ for (const [kind, folder] of [
   })
 }
 
+for (const [what, files] of Object.entries({
+  'its record': ['vm/provisioned.json'],
+  'its instance file': ['vm/instance.json'],
+  'both small files': ['vm/provisioned.json', 'vm/instance.json'],
+})) {
+  test(`the Kovo VM lost its programs and ${what}: the programs are installed again beside the same disk`, async t => {
+    const h = await finished(t, 'the Kovo VM')
+    h.world.engine = 'silent'
+    const disk = join(h.home, 'vm/disk.qcow2')
+    writeFileSync(disk, 'the database')
+    const { ino, mtimeMs } = statSync(disk)
+    const same = () => {
+      assert.equal(readFileSync(disk, 'utf8'), 'the database')
+      assert.deepEqual([statSync(disk).ino, statSync(disk).mtimeMs], [ino, mtimeMs])
+    }
+    rmSync(join(h.home, 'runtime'), { recursive: true })
+    for (const file of files) rmSync(join(h.home, file))
+    h.world.during = same
+    const before = h.state()
+    const out = await h.run()
+    assert.equal(out.data.complete, true, out.stdout)
+    assert.equal(h.world.installs, 1)
+    assert.match(out.data.message, /its data is still there/)
+    assert.doesNotMatch(out.data.message, /earlier runs/)
+    assert.deepEqual(h.state().steps.runtime, before.steps.runtime)
+    for (const file of VM_CLIENTS) assert.ok(existsSync(join(h.home, file)), file)
+    same()
+  })
+}
+
 test('an install of the programs that outlives the call is reported as running, by setup and by status', async t => {
   const h = await finished(t, 'the Kovo VM')
   h.world.engine = 'silent'
@@ -416,13 +455,14 @@ const KEPT = {
     change: h => rmSync(join(h.home, 'runtime/docker/install.json')),
     says: /its data is still in .*runtime\/docker\/data/,
   },
-  'a VM disk without its record': {
+  'a VM disk whose record cannot be looked at': {
     kind: 'the Kovo VM',
     change: h => {
       rmSync(join(h.home, 'runtime'), { recursive: true })
       rmSync(join(h.home, 'vm/provisioned.json'))
+      symlinkSync(join(h.home, 'not-connected'), join(h.home, 'vm/provisioned.json'))
     },
-    says: /The disk of Kovo's sandbox is still in/,
+    says: /drive that is not connected/,
   },
   'a VM on a drive that is not connected': {
     kind: 'the Kovo VM',
