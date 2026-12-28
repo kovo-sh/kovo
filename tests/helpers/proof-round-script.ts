@@ -12,9 +12,12 @@ import {
   buildProveHostCore,
   type CodingProveHostOptions,
 } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import { releaseRoundFork } from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { releaseRoundQuiesce } from '../../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import {
   hostReasonCodeOf,
+  type RoundState,
   scrubMintedSecretsFromBody,
 } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 
@@ -22,7 +25,8 @@ export function proofRoundScriptRunner(options: CodingProveHostOptions) {
   const core = buildProveHostCore(options)
   return async (script: string): Promise<ExploreScriptOutcome> => {
     const timeoutMs = 4_000
-    return await runExploreRound(
+    let opened: RoundState | undefined
+    const round = runExploreRound(
       { script, timeoutMs },
       () => {
         const notes: Parameters<typeof openRoundSandbox>[5] = new Map()
@@ -33,6 +37,7 @@ export function proofRoundScriptRunner(options: CodingProveHostOptions) {
           PROOF_ROUND_IO,
           null,
         )
+        opened = state
         return {
           ...sandbox,
           clock: state.clock,
@@ -53,5 +58,15 @@ export function proofRoundScriptRunner(options: CodingProveHostOptions) {
         errorClassOf: () => 'script_error',
       },
     )
+    try {
+      return await round
+    } finally {
+      // As the proof-round runner ends a round: a kept origin hold would stall this core's next round until it expires.
+      if (opened !== undefined) {
+        await releaseRoundFork(opened, core)
+        releaseRoundQuiesce(core, opened.session)
+        core.wire.endSession(opened.session)
+      }
+    }
   }
 }
