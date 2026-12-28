@@ -225,6 +225,7 @@ export function makeFetch(
         `Local provider request integrity check failed: protected protocol field "${integrityViolation}" was corrupted before egress.`,
       )
     }
+    const locallyMutated = scrubbedPayload !== payload
     const routed = withProviderRouting(settings, endpointOrigin, scrubbedPayload)
     let wire = prepareOutboundPayload(settings, { raw, payload }, routed)
     if (wire.groupedReplay === 'interleaved') noteGroupedToolReplayInterleaved()
@@ -403,7 +404,7 @@ export function makeFetch(
           })
           const localMutationDiagnostic =
             effectiveStatus === 400 && !typedFailure
-              ? diagnoseLocalMutation400(errText, scrubbedPayload !== payload, settings.key, currentSecrets)
+              ? diagnoseLocalMutation400(errText, locallyMutated, settings.key, currentSecrets)
               : null
           const message = localMutationDiagnostic ?? statusMessage
           attempt.failure = typedFailure ?? undefined
@@ -449,9 +450,8 @@ export function makeFetch(
         attempt.streamAccepted = true
 
         // Move O4: True pass-through TransformStream over sanitizeProviderStream.
-        // Enforces per-chunk idleTimeoutMs + firstEventTimeoutMs while streaming chunks directly
-        // to the consumer before EOF, and flushes usage + transcript idempotently in finalize()
-        // on normal EOF, timeout, error, or mid-stream consumer cancel/abort.
+        // Enforces per-chunk idleTimeoutMs + firstEventTimeoutMs while streaming chunks directly to the consumer before
+        // EOF; finalize() flushes usage + transcript once, on normal EOF, timeout, error, or consumer cancel/abort.
         const usageAccumulator = new SseUsageAccumulator()
         const responseSignals = new SseResponseSignalTracker() // finish / refusal / empty classification
         const recordedParts: string[] = []

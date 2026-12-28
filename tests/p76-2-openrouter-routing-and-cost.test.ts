@@ -67,10 +67,10 @@ function profile(extra: Partial<ResolvedModelProfile> = {}): ResolvedModelProfil
 }
 
 const sse = (frames: readonly unknown[]): Response =>
-  new Response(
-    frames.map(f => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n',
-    { status: 200, headers: { 'content-type': 'text/event-stream' } },
-  )
+  new Response(frames.map(f => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n', {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  })
 
 function responsesTurn(response: Record<string, unknown>): Response {
   const item = {
@@ -269,7 +269,10 @@ describe('upstream provider and actual cost', () => {
 
   test('the accumulator reads a whole JSON response body, and ignores an echoed routing object', () => {
     const body = new SseUsageAccumulator()
-    body.feedData({ provider: 'DeepInfra', usage: { input_tokens: 5, output_tokens: 1, cost: 0.5 } })
+    body.feedData({
+      provider: 'DeepInfra',
+      usage: { input_tokens: 5, output_tokens: 1, cost: 0.5 },
+    })
     assert.equal(body.upstreamProviderSnapshot(), 'DeepInfra')
     assert.equal(body.reportedCostSnapshot(), 0.5)
     const echo = new SseUsageAccumulator()
