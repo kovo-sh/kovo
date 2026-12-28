@@ -262,7 +262,8 @@ function readFileOrNull(file) {
   try {
     return readFileSync(file, 'utf8')
   } catch (error) {
-    if (error?.code === 'ENOENT') return null
+    // ESRCH: the process ended between the open and the read of its /proc file.
+    if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return null
     throw error
   }
 }
