@@ -87,7 +87,12 @@ const explains = (method: string, path: string, before: unknown): boolean =>
   writesCreditedTarget(send(method, path, { id: 7, note: 'old' }), {
     probe: send(method, path, { id: 7, note: 'new' }),
     before: before === null ? null : read(before),
-    readback: read({ items: [{ id: 3, note: 'x' }, { id: 7, note: 'new' }] }),
+    readback: read({
+      items: [
+        { id: 3, note: 'x' },
+        { id: 7, note: 'new' },
+      ],
+    }),
     ...{ targetId: null, leakedRowId: '7' },
   })
 
