@@ -120,9 +120,14 @@ async function reach(ctx, engine, kovoId, { model, project, entry }, { origin, s
 /** The project's own origins. @param {any} detail `projectData()` @returns {string[]} */
 const ownOrigins = detail => (detail?.assets ?? []).filter(a => !a?.thirdParty).map(a => String(a?.origin))
 
-/** @param {LabRpc} rpc @param {string} projectId @param {string} origin @param {string} source @returns {Promise<'added' | 'already'>} */
+/**
+ * Add an address the project does not have. One it has stays as it is, third-party too: `addProjectAsset` would overwrite
+ * what the user chose for it and approve it for scans.
+ * @param {LabRpc} rpc @param {string} projectId @param {string} origin @param {string} source @returns {Promise<'added' | 'already'>}
+ */
 async function addToProject(rpc, projectId, origin, source) {
-  if (ownOrigins(await rpc('projectData', { projectId })).includes(origin)) return 'already'
+  const detail = await rpc('projectData', { projectId })
+  if ((detail?.assets ?? []).some(a => a?.origin === origin)) return 'already'
   await rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin, source, thirdParty: false })
   return 'added'
 }
@@ -246,9 +251,18 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
       }
     }
     const conn = resolveConnection(ctx, { home })
+    const rpc = (name, data) => rpcCall(ctx, conn, name, data)
+    const detail = await rpc('projectData', { projectId })
+    const thirdParty = addresses.map(a => a.origin).filter(o => (detail?.assets ?? []).some(a => a?.origin === o && a.thirdParty))
+    if (thirdParty.length > 0) {
+      const message = `The project has ${thirdParty.join(', ')} as a third-party service, and Kovo does not change that by itself. ` +
+        'Nothing was added. If it is a part of the app, the user can turn off "Third-party service" for it (Edit host) ' +
+        "and approve it in the project's inventory."
+      return emit('usage', message)
+    }
     const done = origins.includes(record.origin) ? [{ origin: record.origin, service: restore.service, state: 'already' }] : []
     for (const address of addresses) {
-      const state = await addToProject((name, data) => rpcCall(ctx, conn, name, data), projectId, address.origin, 'kovo lab address')
+      const state = await addToProject(rpc, projectId, address.origin, 'kovo lab address')
       done.push({ ...address, state })
     }
     const said = done.map(({ origin, service, state }) =>

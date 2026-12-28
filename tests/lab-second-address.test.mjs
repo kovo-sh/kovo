@@ -114,6 +114,8 @@ async function appLab(t) {
         return { project: { seeds: [app], defaultScope: [app] }, assets, personas }
       case 'addProjectAsset':
         added.push(data)
+        // An upsert, as on the server: adding an origin again overwrites how it is classified.
+        assets.splice(0, assets.length, ...assets.filter(a => a.origin !== data.origin))
         assets.push({ origin: data.origin, thirdParty: data.thirdParty })
         return { id: data.origin, approvedInDefaultScope: true }
       case 'registerLabVendorRoutes':
@@ -192,6 +194,23 @@ test('a boot adds the second address that the lab file names and the app itself 
   assert.equal(again.kind, 'ready')
   assert.deepEqual(lab.origins(), [API])
   assert.ok(!codes(again).includes('lab_address_added'))
+})
+
+test('an address the user marked third-party stays so, at a boot and at lab address', async t => {
+  const lab = await appLab(t)
+  assert.equal((await lab.boot()).kind, 'ready')
+  const api = lab.assets.find(a => a.origin === API)
+  api.thirdParty = true
+
+  const again = await lab.boot()
+  assert.equal(again.kind, 'ready')
+  assert.ok(!codes(again).includes('lab_address_added'))
+
+  const asked = await lab.cli(['lab', 'address', SEARCH, API])
+  assert.equal(asked.status, 'usage', asked.message)
+  assert.match(asked.message, /http:\/\/api:3001 as a third-party service/)
+  assert.deepEqual(lab.origins(), [API], 'only the first boot added anything')
+  assert.equal(lab.assets.find(a => a.origin === API).thirdParty, true)
 })
 
 test('a second address that does not answer yet fails no boot, and the answer names the command', async t => {
