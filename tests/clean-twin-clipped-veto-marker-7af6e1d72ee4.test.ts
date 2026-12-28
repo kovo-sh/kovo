@@ -12,6 +12,7 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_CX_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-cx-clipped-veto-marker-7af6e1d72ee4.mts'
+import { compositeEntries } from '../scripts/lib/corpus-entry-builder.mts'
 import {
   loadCorpus,
   replayCase,
@@ -19,7 +20,10 @@ import {
   type CorpusCase,
 } from '../scripts/lib/tp-invariance-replay.mts'
 import { intermediateLifecycleState } from '../src/server/kernel/oracles/family-2.ts'
+import { parsePersonaPrivilegeProfile } from '../src/server/kernel/receipts/composite-terminal-1.ts'
+import { evaluateExchangeTenantPrivilege } from '../src/server/kernel/receipts/composite-terminal-2.ts'
 import { KERNEL_JSON_WALK_MAX_NODES } from '../src/server/kernel/support/bounded-json-walk.ts'
+import { buildCapOriginIndex } from '../src/server/v8-oracle-hydrate.ts'
 
 const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
 const caseOf = (id: string): CorpusCase => {
@@ -78,6 +82,29 @@ test('FP: an export of the prober own tenant rejects, its owner read or past the
 
 test('TP twin: a readable export of one foreign tenant confirms for the dual member', () => {
   assert.deepEqual(replayCase(exported(['k'], 'org_c')), CONFIRMED)
+})
+
+/** The acting tenant the export's terminal exchange resolves to for the dual member. */
+const actingTenant = (c: CorpusCase) => {
+  const terminal = compositeEntries(c, false, null, 'clipped-veto-marker-test-key').at(-1)!
+  const { handle, role, roleLabel } = c.personas[0]!
+  const profile = parsePersonaPrivilegeProfile(handle, role, roleLabel)
+  return evaluateExchangeTenantPrivilege(terminal, profile, buildCapOriginIndex([], /^anon$/), {
+    ...{ isTermHop: true, isDualTenantAbac: false, allowDualAbacPrimeHop: false },
+  })
+}
+
+test('TP twin: a readable response resolves the one foreign tenant it names', () => {
+  assert.deepEqual(actingTenant(exported(['k'], 'org_c')), {
+    forbidden: false,
+    resolvedTenant: 'org_c',
+  })
+})
+
+test('FP: a response past the ceiling resolves no tenant', () => {
+  const { forbidden, resolvedTenant, reason } = actingTenant(exported(LONG, 'org_a'))
+  assert.deepEqual([forbidden, resolvedTenant], [true, null])
+  assert.match(reason ?? '', /past the read ceiling/)
 })
 
 test('the lifecycle reading is `unread` only when the walk clipped before any state', () => {
