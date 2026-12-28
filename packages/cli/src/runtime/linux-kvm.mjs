@@ -3,11 +3,13 @@
 import { userInfo } from 'node:os'
 import { idNamespace } from './linux-container.mjs'
 import { distroIds, linuxPaths, readOrNull, rootRunner, run, shQuote } from './linux-host.mjs'
+import { startedSinceChange } from './linux-restart.mjs'
 
 /**
  * @typedef {Pick<import('./linux.mjs').RuntimeCtx, 'exec' | 'env'> & { fs: {
  *   readFile(path: string, enc: 'utf8'): Promise<string>,
  *   open(path: string, flags: string): Promise<{ close(): Promise<void> }>,
+ *   stat(path: string): Promise<{ ctimeMs: number }>,
  * } }} KvmCtx
  * @typedef {{ kind: 'in_kernel' } | { kind: 'not_loaded' } | { kind: 'not_installed' } | { kind: 'files_gone' }} KvmModule
  *   `in_kernel`: loaded or built in; `files_gone`: the running kernel has no module list on disk (a system update can
@@ -153,9 +155,11 @@ async function absentReason(ctx) {
       return `${lead} the running kernel has no KVM module loaded, and the installed kernel package (${release}) does not ` +
         `include one. Optional, to use the Kovo VM: have an admin install ${full}, restart the computer, ${USE_VM}.`
     }
-    case 'files_gone':
-      return `${lead} the running kernel has no KVM module loaded, and its module files are not on this computer (a system ` +
-        `update can remove them). Optional, to use the Kovo VM: restart the computer, ${USE_VM}.`
+    case 'files_gone': {
+      const gone = `${lead} the running kernel has no KVM module loaded, and its module files are not on this computer`
+      if (await startedSinceChange(ctx, '/lib/modules')) return `${gone}, also after a restart.`
+      return `${gone} (a system update can remove them). Optional, to use the Kovo VM: restart the computer, ${USE_VM}.`
+    }
     default:
       throw new Error(`unhandled KVM module state: ${JSON.stringify(/** @type {never} */ (module))}`)
   }

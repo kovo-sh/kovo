@@ -7,6 +7,7 @@
 // Every process / file / network effect goes through the injected `ctx`, so tests can fake them.
 import { dirname, join } from 'node:path'
 import { cannotScan } from '../container-limits.mjs'
+import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
 import {
   BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, installBuildx, managedDocker, PINS,
 } from './linux-clients.mjs'
@@ -17,6 +18,7 @@ import {
   exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
 } from './linux-host.mjs'
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
+import { forgetRestart, mayAskRestart } from './linux-restart.mjs'
 import {
   blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, limitsGap, needsHuman, rootlesskitStep,
   userBusFix, userThenSetup, writeRootUninstall,
@@ -28,7 +30,7 @@ import {
 export {
   BUILDX_VERSION, clientsInstalled, COMPOSE_VERSION, DOCKER_VERSION, installClients, kovoClientsReady, PINS,
 } from './linux-clients.mjs'
-export { engineProcess, engineStop, systemdUnit } from './linux-engine.mjs'
+export { engineProcess, systemdUnit } from './linux-engine.mjs'
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
 export { apparmorProfile } from './linux-root-fixes.mjs'
 
@@ -45,6 +47,7 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   access(path: string): Promise<void>,
  *   chmod(path: string, mode: number): Promise<void>,
  *   open(path: string, flags: string): Promise<{ close(): Promise<void> }>,
+ *   stat(path: string): Promise<{ ctimeMs: number }>,
  * }} RuntimeFs
  * @typedef {{
  *   exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>,
@@ -56,6 +59,12 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   log(line: string): void,
  *   interactive: boolean,
  * }} RuntimeCtx
+ * @typedef {{ kind: 'none' } | { kind: 'unfinished', ids: string[] } | { kind: 'unknown', reason: string }} ScanUse
+ * @typedef {{ project: string, scans: ScanUse }} SandboxUse `project`: the compose project of the Kovo server; `scans`: the
+ *   server's own answer about scans that have not finished
+ * @typedef {RuntimeCtx & { sandboxUse(): Promise<SandboxUse>,
+ *   notice(event: { kind: 'engine_restarting', names: string }): void }} InstallCtx `notice`: the engine stops now, with Kovo and
+ *   its lab in it, and starts again so that it can limit containers (`names`)
  * @typedef {{ title: string, command: string | null }} Remediation `command: null`: the user has to do what `title` says
  * @typedef {{ kind: 'ready', engine: 'docker' | 'kovo-rootless-docker', dockerHost: string | null,
  *   composeArgv(args: string[]): string[], dockerArgv(args: string[]): string[] }} Ready
@@ -89,6 +98,8 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
 const ENGINE_STOP_TIMEOUT_MS = 60_000
 /** How often a long removal says that it is still at work. */
 const REMOVAL_NOTICE_MS = 15_000
+/** `dev.kovo.run`: the label the server puts on every container of a scan (`LAB_LABELS.run`, `runNamespace`). */
+const CONTAINER_OWNER = `{{.ID}}|{{.Label "${PROJECT_LABEL}"}}|{{.Label "dev.kovo.run"}}`
 const USERNS_DENIED = 'fork/exec /proc/self/exe: permission denied'
 
 /** Which docker CLI to drive: the system one unless it is a podman shim, else ours when installed. */
@@ -307,15 +318,85 @@ async function engineLimitsGap(ctx, engine) {
 async function stopIdleEngine(ctx, engine) {
   const own = await engineProcess(ctx)
   if (own.kind !== 'user_service' && own.kind !== 'background') return false
-  const [cmd, ...args] = engine.dockerArgv(['ps', '-q'])
-  const containers = await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost))
-  if (containers.code !== 0 || containers.stdout.trim() !== '') return false
+  const containers = await runningContainers(ctx, engine)
+  return containers !== null && containers.length === 0 && stopOwnEngine(ctx, own)
+}
+
+/** @param {RuntimeCtx} ctx @param {Extract<Awaited<ReturnType<typeof engineProcess>>, { kind: 'user_service' | 'background' }>} own */
+async function stopOwnEngine(ctx, own) {
   if (own.kind === 'background') {
     await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
     return true
   }
   const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS })
   return stop.code === 0
+}
+
+/**
+ * The containers that run in the engine, with the compose project and the scan each belongs to; null when it does not say.
+ * @param {RuntimeCtx} ctx @param {Ready} engine @returns {Promise<{ project: string, scan: string }[] | null>}
+ */
+async function runningContainers(ctx, engine) {
+  const [cmd, ...args] = engine.dockerArgv(['ps', '--format', CONTAINER_OWNER])
+  const listed = await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost))
+  if (listed.code !== 0) return null
+  return listed.stdout.split('\n').filter(line => line.trim() !== '').map(line => {
+    const [, project = '', scan = ''] = line.trim().split('|')
+    return { project, scan }
+  })
+}
+
+/**
+ * Stop the engine for a new start with limits, also under Kovo's own containers when no scan needs them: setup brings Kovo
+ * and its lab back afterwards. Anything else in it stays the user's decision.
+ * @param {InstallCtx} ctx @param {Ready} engine @param {string} names the limits it lacks
+ * @returns {Promise<{ kind: 'stopped' } | { kind: 'not_ours' | 'other_containers' | 'did_not_stop' }
+ *   | { kind: 'scans', scans: Exclude<ScanUse, { kind: 'none' }> }>}
+ */
+async function stopForLimits(ctx, engine, names) {
+  const own = await engineProcess(ctx)
+  if (own.kind !== 'user_service' && own.kind !== 'background') return { kind: 'not_ours' }
+  const containers = await runningContainers(ctx, engine)
+  if (containers === null) return { kind: 'did_not_stop' }
+  if (containers.length > 0) {
+    if (containers.some(({ project, scan }) => project === '' && scan === '')) return { kind: 'other_containers' }
+    const { project: server, scans } = await ctx.sandboxUse()
+    if (containers.some(({ project, scan }) => scan === '' && project !== server && !project.startsWith(LAB_PROJECT_PREFIX)))
+      return { kind: 'other_containers' }
+    if (scans.kind !== 'none') return { kind: 'scans', scans }
+    ctx.notice({ kind: 'engine_restarting', names })
+  }
+  return { kind: (await stopOwnEngine(ctx, own)) ? 'stopped' : 'did_not_stop' }
+}
+
+/**
+ * Why the engine that has to start again was not stopped, and what the user decides.
+ * @param {InstallCtx} ctx @param {Exclude<Awaited<ReturnType<typeof stopForLimits>>, { kind: 'stopped' }>} left @param {string} names
+ */
+async function askEngineRestart(ctx, left, names) {
+  const reason = `Docker started before this computer allowed it to limit containers (${names}), and it reads that only when it ` +
+    'starts. Scans cannot run until it starts again.'
+  const byHand = `When no scan is running, ${await engineStop(ctx)}`
+  const byHandOwn = `${byHand}. This stops everything that runs in Kovo's sandbox; setup starts it again`
+  switch (left.kind) {
+    case 'not_ours':
+      return blocked(`${reason} Kovo did not install it, so Kovo does not stop it.`, 'When no scan is running, restart Docker')
+    case 'other_containers':
+      return blocked(`${reason} Containers are running in it that are not Kovo's, so Kovo did not stop it.`, byHandOwn)
+    case 'did_not_stop':
+      return blocked(`${reason} Kovo could not stop it.`, byHandOwn)
+    case 'scans': {
+      const { scans } = left
+      if (scans.kind === 'unknown')
+        return blocked(`${reason} Kovo could not check whether a scan is running (${scans.reason}), so Kovo did not stop it.`, byHandOwn)
+      return blocked(
+        `${reason} A scan has not finished (${scans.ids.join(', ')}), so Kovo did not stop it.`,
+        'Ask the user: wait until the scan has finished, or stop it (`kovo runs stop <run-id>`). Setup then starts Docker again by itself',
+      )
+    }
+    default:
+      throw new Error(`unhandled engine stop: ${JSON.stringify(left)}`)
+  }
 }
 
 /** The background dockerd's recorded runtime dir. @returns {Promise<string | null>} */
@@ -335,21 +416,24 @@ function blocked(reason, title) {
 
 /**
  * Make a Docker engine usable: reuse a working one, else install + start Kovo's rootless Docker.
- * @param {RuntimeCtx} ctx
+ * @param {InstallCtx} ctx
  * @param {PinTable} pinTable
  * @returns {Promise<InstallResult>}
  */
 async function installWith(ctx, pinTable) {
   const prepared = await prepareEngine(ctx, pinTable)
   const result = prepared.kind === 'ready' ? await withLimits(ctx, prepared, pinTable) : prepared
-  if (result.kind === 'ready') await dropOfferedScript(ctx)
+  if (result.kind === 'ready') {
+    await dropOfferedScript(ctx)
+    await forgetRestart(ctx, 'limits')
+  }
   return result
 }
 
 /**
  * An engine is usable only when it can limit containers: every scan worker runs with limits. One that started before this
- * computer allowed limits starts again, when it is Kovo's own and runs no container.
- * @param {RuntimeCtx} ctx @param {Ready} engine @param {PinTable} pinTable @returns {Promise<InstallResult>}
+ * computer allowed limits starts again, when it is Kovo's own and no scan and nothing of the user's runs in it.
+ * @param {InstallCtx} ctx @param {Ready} engine @param {PinTable} pinTable @returns {Promise<InstallResult>}
  */
 async function withLimits(ctx, engine, pinTable) {
   const gap = await engineLimitsGap(ctx, engine)
@@ -361,22 +445,17 @@ async function withLimits(ctx, engine, pinTable) {
     case 'blocked':
       return { kind: 'blocked', reason: gap.reason, remediation: gap.remediation }
     case 'restart': {
-      if (!(await stopIdleEngine(ctx, engine))) {
-        const own = (await engineProcess(ctx)).kind !== 'not_installed'
-        const how = own
-          ? `${await engineStop(ctx)}. This stops everything that runs in Kovo's sandbox; setup starts it again`
-          : 'restart Docker'
-        const why = own ? 'Containers are running in it, so Kovo did not stop it.' : 'Kovo did not install it, so Kovo does not stop it.'
-        const reason = `Docker started before this computer allowed it to limit containers (${gap.names}), and it reads that only ` +
-          `when it starts. Scans cannot run until it starts again. ${why}`
-        return blocked(reason, `When no scan is running, ${how}`)
-      }
+      const stop = await stopForLimits(ctx, engine, gap.names)
+      if (stop.kind !== 'stopped') return askEngineRestart(ctx, stop, gap.names)
       ctx.log(`linux runtime: starting the engine again so that it can limit containers (${gap.names})`)
       const again = await prepareEngine(ctx, pinTable)
       if (again.kind !== 'ready' || (await engineLimitsGap(ctx, again)).kind === 'none') return again
+      const still = `Docker still cannot limit containers (${gap.names}) after a new start. Every scan worker needs these limits`
+      if (await mayAskRestart(ctx, 'limits')) return blocked(cannotScan(still), 'Restart this computer')
       return blocked(
-        cannotScan(`Docker still cannot limit containers (${gap.names}) after a new start. Every scan worker needs these limits`),
-        'Restart this computer',
+        cannotScan(`${still}, and a restart of this computer did not help`),
+        `Have an administrator of this computer look at why: \`docker info\` lists what is missing as warnings, and \`systemctl --user ` +
+          `status ${SERVICE_NAME}\` shows the engine`,
       )
     }
     default:
@@ -599,8 +678,8 @@ export async function cleanup(ctx, { purge }) {
  * @param {PinTable} pinTable
  */
 export function createLinuxRuntime(pinTable) {
-  return { detect, ensureRunning, install: (/** @type {RuntimeCtx} */ ctx) => installWith(ctx, pinTable), cleanup }
+  return { detect, ensureRunning, install: (/** @type {InstallCtx} */ ctx) => installWith(ctx, pinTable), cleanup }
 }
 
-/** @param {RuntimeCtx} ctx */
+/** @param {InstallCtx} ctx */
 export const install = ctx => installWith(ctx, PINS)

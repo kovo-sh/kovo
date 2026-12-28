@@ -14,6 +14,8 @@ export const LAB_PROBE_ATTEMPT_TIMEOUT_MS = 2_500
 export const LAB_PROBE_PAUSE_MS = 250
 /** Kovo stack service whose container tests the lab (`packages/cli/assets/docker-compose.yml`). */
 const KOVO_SERVICE = 'kovo'
+/** Compose project name prefix of every CLI-booted lab (`kovo lab down` and `kovo uninstall` only touch these). */
+export const LAB_PROJECT_PREFIX = 'kovo-lab-'
 export const PROJECT_LABEL = 'com.docker.compose.project'
 export const SERVICE_LABEL = 'com.docker.compose.service'
 /** The server's documented local-lab consent flag as it appears in the container env. */

@@ -47,6 +47,8 @@ function hostFor(ctx, interactive) {
     // `kovo setup` passes `onRuntimeNotice` to surface a waiting UAC dialog or VM progress; other callers have no
     // one to tell.
     notice: event => ctx.onRuntimeNotice?.(event),
+    // Setup's sandbox job asks the Kovo server; without it, whether a scan runs is not known.
+    sandboxUse: ctx.sandboxUse ?? (async () => ({ project: '', scans: { kind: 'unknown', reason: 'nothing asked the Kovo server' } })),
   }
 }
 

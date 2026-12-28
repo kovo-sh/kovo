@@ -119,7 +119,8 @@ restart the computer. Then they run the script again.
 
 If setup says the system was updated and the files of the running kernel are gone, no script can help: the update removed
 the kernel modules the sandbox needs. Ask the user to restart the computer, then run `kovo setup --json`; setup carries
-on by itself. The same message again means the computer has not restarted yet.
+on by itself. The same message again means the computer has not restarted yet. If it did restart and still starts the old
+kernel, setup says so instead: relay that message, because an administrator has to repair the start of the computer.
 
 One of the changes can be the package `nftables`, on a computer that has neither `iptables` nor `nft` (common on minimal
 AlmaLinux, Rocky and RHEL). Docker needs one of them to keep the lab networks isolated. Never hand the user your own
@@ -134,8 +135,12 @@ not start, setup says that scans cannot run, and the `container-limits` row of `
 Another change can be a systemd setting that lets user sessions limit their containers
 (`/etc/systemd/system/user@.service.d/kovo-delegate.conf`). Some distros (Rocky, AlmaLinux and RHEL 9 among them) do not
 let a normal user limit CPU, and Docker then refuses every scan worker. After the script, the next `kovo setup --json`
-starts Kovo's Docker engine again to use it. It never does that while containers run in the engine: then `message` says
-so and `remediation[]` has the command. Run it only when no scan is running, then run `kovo setup --json`.
+starts Kovo's Docker engine again to use it, and brings Kovo and the lab back by itself. It never does that while a scan
+has not finished, or while containers that are not Kovo's run in the engine: then `message` says so and `remediation[]` says
+what to do. If it has a command that stops the engine: Run it only when no scan is running, then run `kovo setup --json`.
+
+If another systemd setting overrides this one, setup asks for one restart. After that it does not ask again: it says that
+scans cannot run and names the file that wins. Relay that; an administrator has to change the file.
 
 Another change can load the kernel module `tun` now and at every start, on a computer that has no `/dev/net/tun`. The
 sandbox gets its network through that device.
@@ -173,6 +178,8 @@ Run `kovo setup --json` only when the user says that one of them is done, from a
 
 `kovo doctor` has both checks: `container-limits` is what the Docker engine reports, and `scan-worker` starts a real worker.
 A `scan_worker_unchecked` warning means that the running server is older than the CLI and has no such check.
+`kovo status --json` starts no worker: when the engine, the server or the worker image changed since setup's check, it says
+that setup is not complete and `next.command` is `kovo setup --json`.
 
 ## Kovo's Docker engine runs in the background
 

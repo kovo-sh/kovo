@@ -2,6 +2,7 @@
 // host alias of a lab, the minimal environment lab compose runs with, and the RPC binding to the local Kovo server.
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
+import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
 
@@ -9,6 +10,8 @@ import { resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
  */
+
+export { LAB_PROJECT_PREFIX }
 
 /** Default agent-written compose file, relative to the repo. */
 export const LAB_COMPOSE_FILE = join('.kovo', 'lab.compose.yml')
@@ -18,8 +21,6 @@ export const LAB_COMPOSE_FILE = join('.kovo', 'lab.compose.yml')
  * health). The log tail and probe mirrors live in `lab-network.mjs`.
  */
 export const LAB_BOOT_WAIT_MS = 300_000
-/** Compose project name prefix of every CLI-booted lab (`kovo lab down` and `kovo uninstall` only touch these). */
-export const LAB_PROJECT_PREFIX = 'kovo-lab-'
 /** Label marking a lab project's port relay containers on the Kovo VM (`lab-vm.mjs`); `labDown` removes them too. */
 export const RELAY_LABEL = 'sh.kovo.lab-relay'
 /** Host variables the engine CLI and the runtime adapter need (matched case-insensitively for Windows). */

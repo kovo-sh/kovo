@@ -1,7 +1,8 @@
 // Bringing a lab's containers up and deciding whether that worked, for a first boot (`lab-boot.mjs`) and a restart
-// (`lab-restore.mjs`) alike (`bringLabUp`), and why it failed (`diagnoseFailedUp`): the container Docker refused, Kovo's
-// own services, memory, the lab's Supabase, the network, else the lab file. The whole output goes to Kovo's log without the
+// (`lab-restore.mjs`) alike (`bringLabUp`), and why it failed (`diagnoseFailedUp`): an engine that cannot apply the CPU limits
+// the lab file asks for, the container Docker refused, Kovo's own services, memory, the lab's Supabase, the network, else the lab file. The whole output goes to Kovo's log without the
 // lab's secrets; the result carries only its tail.
+import { askEngineLimits, limitNames } from './container-limits.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   diagnoseOutOfMemory,
@@ -100,6 +101,15 @@ export async function diagnoseFailedUp(engine, failure) {
   logFailedUp(failure)
   /** @returns {UpDiagnosis} */
   const known = (stage, fixBy, services, hint, fixes = []) => ({ stage, fixBy, services, hint, fixes, known: true })
+  const limited = await cpuLimitsRefused(engine, model)
+  if (limited.length > 0) {
+    const down = limited.map(name => ({ name, healthy: false, logTail: boundedLogTail(up.stderr) }))
+    const sets = limited.length === 1 ? 'sets' : 'set'
+    const hint = `The lab did not start${again}: ${limited.join(', ')} ${sets} a CPU limit in ${shown}, and the Docker engine ` +
+      `reports that it cannot limit: ${limitNames(['cpu'])}. This is not a mistake in the lab file: change nothing there. Run ` +
+      `\`kovo setup --json\`, which fixes this or says what this computer is missing, ${retry}.`
+    return known('start', 'kovo', down, hint, [{ text: 'Let Docker limit containers', command: 'kovo setup --json' }])
+  }
   const outOfMemory = (texts, stops) => diagnoseOutOfMemory(engine, { what: 'The lab', texts, boot: stops, host: sandboxHost(home) })
 
   // Docker refused one container: compose stopped there, so every other container's state says nothing about why.
@@ -144,6 +154,21 @@ export async function diagnoseFailedUp(engine, failure) {
     `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}. ` +
     `Fix ${shown} using the log tails, ${retry}.`
   return { stage, fixBy: 'compose_file', services, hint, fixes: [], known: false }
+}
+
+/**
+ * The lab file's services with a CPU limit, when the engine itself reports that it has none: Docker refuses to create such a
+ * container. It only drops a memory or process limit it cannot apply.
+ * @param {import('./lab-network.mjs').LabEngine} engine @param {FailedUp['model']} model @returns {Promise<string[]>}
+ */
+async function cpuLimitsRefused(engine, model) {
+  const asking = Object.keys(model.services).filter(name => {
+    const { cpus, deploy } = model.services[name]
+    return Number(cpus ?? 0) > 0 || Number(deploy?.resources?.limits?.cpus ?? 0) > 0
+  })
+  if (asking.length === 0) return []
+  const limits = await askEngineLimits(engine.docker)
+  return limits.kind === 'off' && limits.off.includes('cpu') ? asking.sort() : []
 }
 
 /** Keep the whole output in Kovo's log, without the lab's secrets. @param {FailedUp} failure */

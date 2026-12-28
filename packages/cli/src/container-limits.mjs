@@ -24,6 +24,22 @@ export function readLimits(reported) {
   return off.length === 0 ? { kind: 'on' } : { kind: 'off', off }
 }
 
+/**
+ * What the engine reports now. `unreported` also when it does not answer.
+ * @param {(args: string[]) => Promise<{ code: number, stdout: string }>} docker runs one docker command on that engine
+ * @returns {Promise<EngineLimits>}
+ */
+export async function askEngineLimits(docker) {
+  const info = await docker(['info', '--format', LIMITS_TEMPLATE])
+  if (info.code !== 0) return { kind: 'unreported' }
+  try {
+    return readLimits(JSON.parse(info.stdout))
+  } catch (error) {
+    if (error instanceof SyntaxError) return { kind: 'unreported' }
+    throw error
+  }
+}
+
 /** "CPU, memory" @param {readonly LimitController[]} controllers */
 export const limitNames = controllers => controllers.map(name => LIMIT_NAMES[name]).join(', ')
 

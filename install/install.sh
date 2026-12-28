@@ -25,16 +25,24 @@ set -eu
 # The CLI's own minimum (packages/cli/package.json `engines.node`; tests/cli-installer.test.ts pins them equal).
 NODE_MIN_VERSION='20.11.0'
 NODE_VERSION='24.24.0'
-# Pinned SHA-256 per platform for node-v24.24.0 (from https://nodejs.org/dist/v24.24.0/SHASUMS256.txt).
+# Pinned SHA-256 per platform for node-v24.24.0 (from https://nodejs.org/dist/v24.24.0/SHASUMS256.txt), and the size of each
+# download in MB (its Content-Length), to tell the user.
 NODE_SHA256_DARWIN_ARM64='a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14'
+NODE_MB_DARWIN_ARM64='53'
 NODE_SHA256_DARWIN_X64='584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272'
+NODE_MB_DARWIN_X64='55'
 NODE_SHA256_LINUX_ARM64='b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8'
+NODE_MB_LINUX_ARM64='58'
 NODE_SHA256_LINUX_X64='dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937'
+NODE_MB_LINUX_X64='59'
 NODE_SHA256_LINUX_X64_MUSL='d1925d6e631a2182b4982b0fd694e4e8a5aedee3dae26c82d5f47b13acc616b6'
+NODE_MB_LINUX_X64_MUSL='61'
 
 GITHUB_REPO='kovo-sh/kovo'
 NODE_BASE_URL='https://nodejs.org/dist'
 CLI_BASE_URL='https://codeload.github.com'
+# GitHub builds the source download on request and does not say how large it is.
+CLI_SOURCE_MB='40'
 GITHUB_API_URL='https://api.github.com'
 GHCR_URL='https://ghcr.io'
 # How many first-parent commits of KOVO_INSTALL_REF to check for published server images before giving up.
@@ -242,12 +250,12 @@ fi
 NODE_PLATFORM="${NODE_OS}-${NODE_ARCH}${NODE_LIBC}"
 
 case "$NODE_PLATFORM" in
-  darwin-arm64) NODE_SHA256="$NODE_SHA256_DARWIN_ARM64" ;;
-  darwin-x64) NODE_SHA256="$NODE_SHA256_DARWIN_X64" ;;
-  linux-arm64) NODE_SHA256="$NODE_SHA256_LINUX_ARM64" ;;
-  linux-x64) NODE_SHA256="$NODE_SHA256_LINUX_X64" ;;
-  linux-x64-musl) NODE_SHA256="$NODE_SHA256_LINUX_X64_MUSL" ;;
-  *) NODE_SHA256='' ;; # nodejs.org publishes no build; only an installed Node.js works here
+  darwin-arm64) NODE_SHA256="$NODE_SHA256_DARWIN_ARM64" NODE_MB="$NODE_MB_DARWIN_ARM64" ;;
+  darwin-x64) NODE_SHA256="$NODE_SHA256_DARWIN_X64" NODE_MB="$NODE_MB_DARWIN_X64" ;;
+  linux-arm64) NODE_SHA256="$NODE_SHA256_LINUX_ARM64" NODE_MB="$NODE_MB_LINUX_ARM64" ;;
+  linux-x64) NODE_SHA256="$NODE_SHA256_LINUX_X64" NODE_MB="$NODE_MB_LINUX_X64" ;;
+  linux-x64-musl) NODE_SHA256="$NODE_SHA256_LINUX_X64_MUSL" NODE_MB="$NODE_MB_LINUX_X64_MUSL" ;;
+  *) NODE_SHA256='' NODE_MB='' ;; # nodejs.org publishes no build; only an installed Node.js works here
 esac
 if [ -n "$NODE_SHA256" ] && [ -n "${KOVO_INSTALL_TEST_NODE_SHA256:-}" ]; then NODE_SHA256="$KOVO_INSTALL_TEST_NODE_SHA256"; fi
 
@@ -329,7 +337,7 @@ if [ -n "$SYSTEM_NODE" ]; then
   say "using your Node.js v${SYSTEM_NODE_VERSION} at ${SYSTEM_NODE} (no download needed)"
 else
 [ -n "$NODE_SHA256" ] || die_node_cannot_run "kovo-install: nodejs.org has no Node.js v${NODE_VERSION} build for ${NODE_PLATFORM}"
-say "downloading Node.js v${NODE_VERSION} (${NODE_PLATFORM})"
+say "downloading Node.js v${NODE_VERSION} (${NODE_PLATFORM}, ${NODE_MB} MB; this can take several minutes on a slow connection)"
 fetch "${NODE_BASE_URL}/v${NODE_VERSION}/${NODE_TARBALL}" "$STAGE/$NODE_TARBALL" \
   || die "could not download ${NODE_BASE_URL}/v${NODE_VERSION}/${NODE_TARBALL}"
 fetch "${NODE_BASE_URL}/v${NODE_VERSION}/SHASUMS256.txt" "$STAGE/SHASUMS256.txt" \
@@ -566,7 +574,7 @@ PICK_JS
   BEHIND_JSON="$(printf '%s\n' "$PICK" | sed -n 3p)"
   printf '%s\n' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || die "could not pick a commit of ${REF} (got '${COMMIT}')."
   INSTALL_LABEL="${REF} @ $(printf '%s' "$COMMIT" | cut -c 1-12)"
-  say "downloading Kovo CLI at ${INSTALL_LABEL}"
+  say "downloading Kovo CLI at ${INSTALL_LABEL} (about ${CLI_SOURCE_MB} MB; this can take several minutes on a slow connection)"
   fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}" "$STAGE/kovo-src.tar.gz" \
     || die "could not download ${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}"
   mkdir -p "$STAGE/src-extract"

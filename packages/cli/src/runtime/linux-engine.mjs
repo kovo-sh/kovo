@@ -118,8 +118,18 @@ export async function engineProcess(ctx) {
  * @param {Parameters<typeof engineProcess>[0]} ctx @returns {Promise<string>}
  */
 export async function engineStop(ctx) {
-  const { kind } = await engineProcess(ctx)
-  return kind === 'user_service' ? `run \`systemctl --user stop ${SERVICE_NAME}\`` : 'restart this computer'
+  const own = await engineProcess(ctx)
+  switch (own.kind) {
+    case 'user_service':
+      return `run \`systemctl --user stop ${SERVICE_NAME}\``
+    case 'background':
+      return `run \`kill ${own.pid}\``
+    case 'not_installed':
+    case 'not_running':
+      return 'restart Docker'
+    default:
+      throw new Error(`unhandled engine process: ${JSON.stringify(own)}`)
+  }
 }
 
 /**
