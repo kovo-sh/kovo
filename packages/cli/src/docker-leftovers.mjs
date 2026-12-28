@@ -1,10 +1,12 @@
 // What Kovo has in a Docker engine that is not its own, read from the engine itself, and whose each thing is. A purge
 // removes only what is certainly this Kovo's (`ours`). A thing that carries Kovo's label but may belong to another Kovo on
 // the same engine is `unsure`: it is named, never removed. Everything else is `foreign` and is not mentioned.
+import { readFileSync } from 'node:fs'
 import { BUILD_LABEL, GATE_IMAGE } from './lab-egress.mjs'
 import { BUILDKIT_IMAGE } from './lab-build.mjs'
 import { RELAY_LABEL } from './lab-engine.mjs'
 import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from './lab-network.mjs'
+import { BUNDLED_COMPOSE } from './stack-files.mjs'
 import {
   inspected, isKovoLabelled, isKovoRef, isOtherKovos, isStackContainer, otherKovo, repositoryOf, stackNetworkOwner, stackVolumeOwner,
 } from './stack-owner.mjs'
@@ -25,10 +27,22 @@ export { otherKovo }
  *   project of the Kovo stack
  */
 
-/** The other image of the stack, as `assets/docker-compose.yml` names it: not published by Kovo, so anyone may have it. */
-const PROXY_IMAGE = 'tecnativa/docker-socket-proxy:0.3'
+/** @type {string[] | undefined} */
+let proxyRefs
+/**
+ * The other image of the stack, not published by Kovo, so anyone may have it. Read from the compose file Kovo runs, which
+ * pins `<image>:<tag>@<digest>`: Docker keeps an image pulled that way under the digest alone, and an older Kovo pulled the tag.
+ * @returns {string[]}
+ */
+function proxyImageRefs() {
+  if (proxyRefs !== undefined) return proxyRefs
+  const pinned = /^ {2}docker-proxy:\r?\n {4}image: (([^\s@]+)@sha256:[0-9a-f]{64})\r?$/m.exec(readFileSync(BUNDLED_COMPOSE, 'utf8'))
+  if (pinned === null) throw new Error(`${BUNDLED_COMPOSE} names no docker-proxy image with a digest.`)
+  proxyRefs = [pinned[1], pinned[2]]
+  return proxyRefs
+}
 /** @param {Image} image */
-export const isProxyImage = image => hasRef(image, PROXY_IMAGE)
+export const isProxyImage = image => proxyImageRefs().some(ref => hasRef(image, ref))
 
 /** The builder of a lab's images: its container and its cache volume carry no label, only this name. */
 const LAB_BUILDER = new RegExp(`^buildx_buildkit_${LAB_PROJECT_PREFIX}.+-build\\d+(?:_state)?$`)
@@ -106,7 +120,7 @@ const isBaseOf = (base, built) =>
  * @param {Image[]} all every image, with the lab images themselves @returns {Image[]}
  */
 export function imagesKovoUsed(images, { ran, refs }, all) {
-  const known = [GATE_IMAGE, BUILDKIT_IMAGE, PROXY_IMAGE, ...refs]
+  const known = [GATE_IMAGE, BUILDKIT_IMAGE, ...proxyImageRefs(), ...refs]
   const built = all.filter(isLabImage)
   return images.filter(image => !isKovoImage(image) &&
     (ran.has(image.id) || isKovoLabelled(image.labels) || known.some(ref => hasRef(image, ref)) || built.some(b => isBaseOf(image, b))))
