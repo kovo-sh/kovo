@@ -160,7 +160,9 @@ test('object scope retains pre-existing object witnesses in the vulnerable-twin 
     .filter(f => f.expected.confirmed || ('tenancyPin' in f && RECORDED_TWIN.test(f.id)))
     .flatMap(preExistingObjectScopes)
     .sort()
-  assert.deepEqual(scopes, [
+  // Retention, not equality: a new R3-05 corpus TP pin is discovered from the corpus without editing
+  // this list, while every witness pinned here must stay object scoped.
+  const PINNED_PREEXISTING_OBJECT_WITNESSES = [
     'aks-w1e-anon-refusal-shares-record-words-tp/entitled/prb',
     'bh80-authz-delete-unseen-reader-404-then-owner-404-tp/before/prb',
     'c10-tp-tenancy-classic-missing-guard-delete/before/prb',
@@ -239,7 +241,18 @@ test('object scope retains pre-existing object witnesses in the vulnerable-twin 
     'wave2c-location-sibling-create-tp/read1/prb',
     'wave2c-location-sibling-create-tp/read2/prb',
     'wave5-l2-prg-query-small-int-third-tenant-denied-tp/owner_target/prb',
-  ])
+  ]
+  const actual = new Set(scopes)
+  assert.deepEqual(
+    PINNED_PREEXISTING_OBJECT_WITNESSES.filter(scope => !actual.has(scope)),
+    [],
+    'pinned object witnesses missing from the corpus',
+  )
+  assert.deepEqual(
+    scopes.filter((scope, index) => scopes.indexOf(scope) !== index),
+    [],
+    'duplicate object witnesses',
+  )
 
   const collection = parityCase('v10-tenancy-canary-sanitized-subset-collection-read-tp', false)
   assert.equal(
