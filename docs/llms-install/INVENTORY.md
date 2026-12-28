@@ -55,7 +55,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 
 ## Remote machine (SSH) key
 
-- RM-01 [cli:openrouter-auth.mjs] Remote: create a key, run one line in their own terminal, tell the agent. «then run this in your own terminal (not through the agent): » «It asks for the key without showing it and saves it to Kovo. » «Tell the agent when it is done.»
+- RM-01 [cli:openrouter-auth.mjs] Remote: create a key, run one line in their own terminal, tell the agent. «then run this in your own terminal (not through the agent):» «It asks for the key without showing it and saves it to Kovo. » «Tell the agent when it is done.»
 - RM-02 [ref:troubleshooting] General fallback key-prompt lines per OS. «`~/.kovo/bin/kovo setup --key-prompt`» «`& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`»
 - RM-03 [core] Never run `--key-prompt`, never take the key in chat, never pipe a pasted key. «Never run `--key-prompt` yourself» «never pipe a key the user pasted»
 - RM-04 [cli:openrouter-auth.mjs] Fallback: the key in the shell profile, restart the agent. «add export OPENROUTER_API_KEY=<key> to your shell profile»

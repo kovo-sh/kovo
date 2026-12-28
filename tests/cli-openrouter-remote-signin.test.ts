@@ -54,7 +54,7 @@ test('a remote session starts no listener and leads with the key route in a remo
   assert.match(result.reason, /https:\/\/openrouter\.ai\/settings\/keys/)
   assert.ok(
     result.reason.includes(
-      'then run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt',
+      'then run this in your own terminal (not through the agent):\n  ~/.kovo/bin/kovo setup --key-prompt\nIt asks',
     ),
   )
   assert.match(result.reason, /Tell the agent when it is done/)

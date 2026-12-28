@@ -20,6 +20,7 @@ import {
   dropReadyOfDownLab,
   JOB_WAIT_MS,
   LAB_BOOT,
+  labBootEntry,
   labBootTask,
   labData,
   labOutcome,
@@ -78,8 +79,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       saveLabEntry(home, labProjectName(repo), plan)
       const message = `Kovo will open the lab at ${plan.origin}. Nothing was started; later boots test this service and port. ` +
         "Set the app's own public URL variables to it in the lab file, then boot."
-      const command = `${LAB_BOOT} --service ${plan.service} --port ${plan.port}`
-      return emit('ok', message, plan, [remediation('Boot the lab once the lab file is written', command)])
+      return emit('ok', message, plan, [remediation('Boot the lab once the lab file is written', labBootEntry(plan, ctx))])
     }
 
     const deadline = ctx.now() + JOB_WAIT_MS
@@ -108,7 +108,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const result =
       finished.kind === 'vendor_choice' ? { ...finished, questions: scopeVendorQuestions(lab, finished.questions) } : finished
     const data = { ...labData(result), source }
-    const outcome = labOutcome(result, data)
+    const outcome = labOutcome(result, data, ctx)
     if (selectedRepo === repo) recordLabBoot(home, outcome, ctx.now)
     if (result.kind === 'needs_human' || result.kind === 'vendor_choice')
       return emit('needs_human', result.reason, data, outcome.fixes)

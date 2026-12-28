@@ -31,6 +31,7 @@ import {
 import { blamingDeadEngine } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { checkLabNetworksSealed, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
@@ -41,6 +42,7 @@ import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPAB
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
+import { normalizeRemediation } from './setup-recovery.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -51,8 +53,9 @@ import { settleLabVendors } from './lab-vendors.mjs'
  *   must never read it as live (setup boots it again, status reports it down)
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} Clock
  * @typedef {(port: number) => Promise<boolean>} HostPortOpen true when host 127.0.0.1:`port` accepts a connection
- * @typedef {{ repo: string, engine: LabEngine, home: string, onProgress: (progress: LabProgress) => void }}
- *   LabRestoreInput
+ * @typedef {{ repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, engine: LabEngine, home: string,
+ *   onProgress: (progress: LabProgress) => void }} LabRestoreInput `labSource` puts the repo where the engine reads it, as for
+ *   a boot: called only when the engine's copy is older than a write to `.kovo/` (`lab-files.mjs`)
  */
 
 /** What a restart reports about images: it builds none (`--no-build`), so nothing was blocked, pulled or learned. */
@@ -128,8 +131,11 @@ export async function labRestore(ctx, input) {
   const supabase = readLabSupabase(input.repo, signIn, labAlias(labProjectName(input.repo), SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused(supabase.reason)
   // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
+  const copyIsDue = trackLabWrites(input.home, labProjectName(input.repo), input.repo)
   mintLabSupabase(input.repo, supabase, ctx.now())
   const vendors = await settleLabVendors(input.repo)
+  // The last write to `.kovo/` is behind us: a new writer belongs above this line.
+  const copyDue = copyIsDue()
   if (vendors.kind === 'invalid')
     return refused(vendors.reason)
   if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
@@ -138,7 +144,7 @@ export async function labRestore(ctx, input) {
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const reports = [...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase)]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
-  const { result } = await blamingDeadEngine(input.engine, engine => restoreLab(ctx, { ...input, engine }, clerked, supabase))
+  const { result } = await blamingDeadEngine(input.engine, engine => restoreLab(ctx, { ...input, engine }, clerked, supabase, copyDue))
   return scrubLabSecrets(scrubLabSecrets(result, readLabSecrets(input.repo), LAB_ENV_FILE), clerked.secrets, clerked.from)
 }
 
@@ -146,9 +152,10 @@ export async function labRestore(ctx, input) {
  * @param {Clock} ctx @param {LabRestoreInput} input
  * @param {ReturnType<typeof labClerkWiring>} clerked the lab's external services and vendors, with the compose env
  * @param {Exclude<import('./lab-supabase-config.mjs').LabSupabase, { kind: 'invalid' }>} supabase
+ * @param {boolean} copyDue the engine's copy of the repo is older than `.kovo/`
  * @returns {Promise<LabBootResult>}
  */
-async function restoreLab(ctx, input, { externalServices, vendors, env }, supabase) {
+async function restoreLab(ctx, input, { externalServices, vendors, env }, supabase, copyDue) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
@@ -158,6 +165,12 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, supaba
   const spec = record.restore
   if (!recordsSupabase(spec.override, supabase, record.origin))
     return fail('validate', 'compose_file', [], `\`supabase\` in .kovo/lab.json changed since this lab was booted. ${REBOOT}.`)
+  if (copyDue) {
+    const source = await input.labSource()
+    if (source.kind === 'blocked')
+      return { ...fail('start', 'kovo', [], redactText(source.reason)), fixes: normalizeRemediation(source.remediation) }
+    clearCopyDue(input.home, project)
+  }
   const lab = (args, options) => engine.compose([...spec.args, ...args], { ...options, env })
   const total = supabase.kind === 'on' ? 4 : 3
   input.onProgress({ label: 'restarting the lab', step: 1, total })

@@ -3,8 +3,12 @@
 // first and only then asks for the copy the engine reads (`input.labSource`), whose answer is the only path of the repo the
 // boot hands the engine. A new writer belongs in here: there is no engine path yet, so it cannot run after the copy.
 // (The one later write is the build hosts a build just learned, `lab-build-hosts.mjs`: only Kovo reads them, on the host.)
-import { existsSync, statSync } from 'node:fs'
+//
+// The keys written are only as good as the copy: when a boot or restore ends between the two, `<home>/labs/<project>.copy-due`
+// stays behind and the next restore makes the copy, although it finds every key in place.
+import { existsSync, lstatSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
 import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
@@ -27,6 +31,42 @@ import { settleLabVendors } from './lab-vendors.mjs'
  * @typedef {WrittenLabFiles | { kind: 'refused', fixBy: 'compose_file' | 'kovo', hint: string }
  *   | Extract<import('./lab-boot.mjs').LabBootResult, { kind: 'lab_file_missing' | 'vendor_choice' }>} LabFiles
  */
+
+/** @param {string} home @param {string} project */
+const copyDueFile = (home, project) => join(home, 'labs', `${project}.copy-due`)
+
+/** Say, before the first write to `.kovo/`, that the engine's copy is about to be older. @param {string} home @param {string} project */
+const markCopyDue = (home, project) => writeFileDurable(copyDueFile(home, project), '', 0o600)
+
+/** The engine reads what `.kovo/` holds now. @param {string} home @param {string} project */
+export const clearCopyDue = (home, project) => rmSync(copyDueFile(home, project), { force: true })
+
+/** Every file under the repo's `.kovo/` with what changes when it is written or replaced. @param {string} repo */
+function labFileStamps(repo) {
+  const root = join(repo, '.kovo')
+  if (!existsSync(root)) return ''
+  const names = readdirSync(root, { recursive: true, encoding: 'utf8' }).sort()
+  return JSON.stringify(names.map(name => {
+    const st = lstatSync(join(root, name), { bigint: true, throwIfNoEntry: false })
+    return st === undefined || st.isDirectory() ? [name] : [name, ...[st.ino, st.size, st.mtimeNs, st.ctimeNs].map(String)]
+  }))
+}
+
+/**
+ * Call before a restore writes to `.kovo/`; call the answer after its last write to learn whether the engine's copy is now
+ * older than the repo (by this restore, or by an earlier boot or restore that never got to its copy).
+ * @param {string} home @param {string} project @param {string} repo @returns {() => boolean}
+ */
+export function trackLabWrites(home, project, repo) {
+  const wasDue = existsSync(copyDueFile(home, project))
+  const before = labFileStamps(repo)
+  markCopyDue(home, project)
+  return () => {
+    const due = wasDue || labFileStamps(repo) !== before
+    if (!due) clearCopyDue(home, project)
+    return due
+  }
+}
 
 /** @param {'compose_file' | 'kovo'} fixBy @param {string} hint @returns {Extract<LabFiles, { kind: 'refused' }>} */
 const refused = (fixBy, hint) => ({ kind: 'refused', fixBy, hint })
@@ -53,8 +93,9 @@ export async function writeLabFiles(ctx, input, secrets) {
   // Before the lab file and `.kovo/.env` are read: the app's sign-in client id and secret must be in there.
   const signInFile = readLabSignIn(repoDir)
   if (signInFile.kind === 'invalid') return refused('compose_file', signInFile.reason)
-  mintSignInClients(repoDir, signInFile)
   const project = labProjectName(repoDir)
+  markCopyDue(input.home, project)
+  mintSignInClients(repoDir, signInFile)
   const supabase = readLabSupabase(repoDir, signInFile, labAlias(project, SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused('compose_file', supabase.reason)
   mintLabSupabase(repoDir, supabase, ctx.now())

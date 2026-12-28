@@ -16,8 +16,8 @@ import { repeatedFacts } from './helpers/envelope-repeats.ts'
 const KEY_LINE = '~/.kovo/bin/kovo setup --key-prompt'
 // The remote key route's sentence, as long as the one a real SSH run printed four times.
 const REMOTE_STEPS =
-  'Create a key at https://openrouter.ai/settings/keys, then run this in your own terminal (not through the agent): ' +
-  `${KEY_LINE} It asks for the key without showing it and saves it to Kovo. Tell the agent when it is done. ` +
+  'Create a key at https://openrouter.ai/settings/keys, then run this in your own terminal (not through the agent):\n' +
+  `  ${KEY_LINE}\nIt asks for the key without showing it and saves it to Kovo. Tell the agent when it is done. ` +
   'Fallback: add export OPENROUTER_API_KEY=<key> to your shell profile, restart the agent from a new shell, and run ' +
   'setup again.'
 const SSH = { SSH_CONNECTION: '192.168.1.9 51000 10.0.0.5 22' }
@@ -55,7 +55,11 @@ test('an SSH setup stopped at the key says each fact once; --full keeps every st
   assert.equal(slim.envelope?.status, 'needs_human')
   assert.equal(slim.code, 3)
   assert.equal(slim.data.message, REMOTE_STEPS)
-  assert.equal(slim.stdout.split(REMOTE_STEPS).length - 1, 1, 'the sentence appears once')
+  assert.equal(
+    slim.stdout.split(JSON.stringify(REMOTE_STEPS).slice(1, -1)).length - 1,
+    1,
+    'the sentence appears once',
+  )
   assert.deepEqual(slim.data.next, {
     kind: 'needs_human',
     step: 'model_key',

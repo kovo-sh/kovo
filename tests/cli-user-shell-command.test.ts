@@ -139,7 +139,7 @@ test('the remote key-prompt line and steps carry the shell-fitted command', t =>
   assert.ok(
     auth
       .remoteKeySteps(ctx)
-      .includes('(not through the agent): source ~/.zshrc && kovo setup --key-prompt'),
+      .includes('(not through the agent):\n  source ~/.zshrc && kovo setup --key-prompt\nIt asks'),
   )
 })
 

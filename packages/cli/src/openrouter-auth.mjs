@@ -89,10 +89,10 @@ export const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').t
  */
 export const keyPromptCommand = ctx => userKovoCommand(ctx, ['setup', '--key-prompt']).command
 
-/** Remote key route: the keys page, the hidden-prompt line, then the OPENROUTER_API_KEY fallback. */
+/** Remote key route: the keys page, the hidden-prompt command on a line of its own, then the OPENROUTER_API_KEY fallback. */
 export const remoteKeySteps = ctx =>
-  `Create a key at ${OPENROUTER_KEYS_URL}, then run this in your own terminal (not through the agent): `
-  + `${keyPromptCommand(ctx)} It asks for the key without showing it and saves it to Kovo. `
+  `Create a key at ${OPENROUTER_KEYS_URL}, then run this in your own terminal (not through the agent):\n`
+  + `  ${keyPromptCommand(ctx)}\nIt asks for the key without showing it and saves it to Kovo. `
   + 'Tell the agent when it is done. Fallback: '
   + (ctx.platform === 'win32'
     ? 'set an OPENROUTER_API_KEY user environment variable'

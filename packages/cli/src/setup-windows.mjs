@@ -14,6 +14,8 @@ import { recordSignInFailure } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { CliError } from './util.mjs'
 
+const SAVE_WORK = 'Save your work in other apps first'
+
 export const restartChoices = [
   { text: 'Restart now', command: 'kovo setup --restart-now' },
   { text: 'Restart later', command: 'kovo setup --restart-later' },
@@ -97,29 +99,31 @@ export function toastText(message) {
  * The ready toast after a restart. With an agent driving, setup ends in the chat, so it sends the user back there (no
  * dashboard opens); with no agent it says what to run next in a terminal.
  */
+const BACK_TO_AGENT = 'Go back to your coding agent to continue.'
 const READY_TITLE = 'Kovo is ready'
 const READY_BODY = Object.freeze({
-  person_with_agent: 'Go back to your coding agent to continue.',
+  person_with_agent: BACK_TO_AGENT,
   person: PERSON_NEXT,
 })
 
 /**
  * The resume window's final word: once setup is complete, a toast with the next step (back to the coding agent when
- * one drives setup, see `readyReader`); whenever setup stopped without finishing (needs_human, error, env_missing,
- * lab_boot_failed, ...), a toast (attributed to "Kovo") whose click opens the sign-in page when one is waiting. The
- * window prints the same message.
+ * one drives setup, see `readyReader`); when the agent moves next (an unfinished `ok`, a lab file to write), a toast that
+ * sends the user there, like the window's own last line (`resume.ps1`); on any other stop (needs_human, error, env_missing,
+ * lab_boot_failed, ...), a toast (attributed to "Kovo") with the message the window prints, whose click opens the sign-in
+ * page when one is waiting.
  * @param {{ status: string, message: string, data: Record<string, any> }} stop
  * @param {string} home the Kovo home (its setup state says who drives setup)
  */
 export async function notifyStopped(ctx, deps, stop, home) {
+  if (stop.status === 'lab_file_needed' || (stop.status === 'ok' && stop.data?.complete !== true))
+    return deps.notify(ctx, 'Kovo is running', BACK_TO_AGENT)
   if (stop.status === 'ok') {
-    if (stop.data?.complete !== true) return { kind: 'none' }
     const reader = readyReader('resume_window', loadSetupState(home, ctx.now()))
     if (reader === 'agent') throw new CliError('The resume window is never read by an agent.')
     return deps.notify(ctx, READY_TITLE, READY_BODY[reader])
   }
-  const titles = { needs_human: 'Kovo setup needs you', lab_file_needed: 'Kovo needs a lab file' }
-  const title = titles[stop.status] ?? 'Kovo setup stopped'
+  const title = stop.status === 'needs_human' ? 'Kovo setup needs you' : 'Kovo setup stopped'
   const url = typeof stop.data?.signInUrl === 'string' ? stop.data.signInUrl : undefined
   return deps.notify(ctx, title, toastText(stop.message), url)
 }
@@ -135,9 +139,9 @@ export async function notifyStopped(ctx, deps, stop, home) {
  * mirrored at the same path in the guest; everywhere else the host path is used as is. Kovo's Emulate build context is
  * written into the host repo first (`prepareEmulateBuild`), so every copy carries the current one.
  *
- * Only a lab boot calls this, once, after its other writes to `.kovo/` (`lab-boot.mjs` `labSource`): the boot has no other
- * way to a path for the engine, so no boot builds from a copy older than those writes. A running lab bind-mounts the copy,
- * so a poll never calls it.
+ * A lab boot calls this once, after its other writes to `.kovo/` (`lab-boot.mjs` `labSource`): the boot has no other way to
+ * a path for the engine, so no boot builds from a copy older than those writes. A restore calls it only when the copy is
+ * older than a write (`lab-files.mjs` `trackLabWrites`). A running lab bind-mounts the copy, so a poll never calls it.
  * @param {(where: string) => void} onCopy called when a copy starts
  * @returns {Promise<LabSource>}
  */
@@ -240,7 +244,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   }
   let choice = flags['restart-now'] ? 'now' : flags['restart-later'] ? 'later' : state.restart.choice
   if (interactive && choice === 'pending') {
-    const answer = await deps.ask('Windows needs to restart to finish Kovo. [1] Restart now  [2] Later\n> ')
+    const answer = await deps.ask(`Windows needs to restart to finish Kovo. ${SAVE_WORK}. [1] Restart now  [2] Later\n> `)
     if (answer === '1') choice = 'now'
     if (answer === '2') choice = 'later'
   }
@@ -265,7 +269,8 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   const restart =
     choice === 'later'
       ? 'Restart Windows when you are ready. Kovo setup opens again when you sign in and shows a notification when Kovo is ready.'
-      : 'Windows needs to restart to finish Kovo. Choose Restart now or Later.'
+      : `Windows needs to restart to finish Kovo. ${SAVE_WORK}: Restart now restarts Windows at once. ` +
+        'Choose Restart now or Later.'
   return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state), ...data }, restartChoices, warnings)
 }
 

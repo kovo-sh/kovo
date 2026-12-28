@@ -67,7 +67,7 @@ import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
 import { LAB_BOOT_WAIT_MS, LAB_UP_ARGS, labAlias } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
-import { writeLabFiles } from './lab-files.mjs'
+import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
 import {
   boundedLogTail,
@@ -302,6 +302,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const source = await input.labSource()
   if (source.kind === 'blocked')
     return failed('start', 'kovo', [], redactText(source.reason), normalizeRemediation(source.remediation))
+  clearCopyDue(input.home, files.project)
   const labRoot = source.path
   const { repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked } = files
   const envFiles = LAB_ENV_FILES.filter(segments => {

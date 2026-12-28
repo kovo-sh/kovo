@@ -358,7 +358,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         const poll = await pollLabTask(local, home, setupLabBoot(state, repo), deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
-        outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) })
+        outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
         if (result.kind === 'ready') learned = buildHostsNote(result.buildHosts)
         break
       }

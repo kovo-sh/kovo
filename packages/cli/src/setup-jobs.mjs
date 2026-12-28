@@ -28,11 +28,18 @@ import {
 } from './stack.mjs'
 import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
 import { errorFixes, serverOutdated } from './server-pin.mjs'
+import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
 import { createContext } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
 
 export const LAB_BOOT = 'kovo lab boot --json'
+/**
+ * {@link LAB_BOOT} for one entry service, whose name comes from the tested app's lab file.
+ * @param {{ service: string, port: number }} entry @param {{ platform: string }} ctx
+ */
+export const labBootEntry = ({ service, port }, ctx) =>
+  kovoCommand(['lab', 'boot', '--json', '--service', service, '--port', String(port)], ctx)
 
 /**
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
@@ -154,6 +161,12 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   publishJob(home, name, { ...record, kind: 'finished', result })
 }
 
+/** `labSource` for a lab job, with the copy as its progress. */
+function copyForEngine(ctx, deps, repo, onProgress) {
+  const onCopy = where => onProgress({ label: `copying the app into ${where}`, step: 0, total: null })
+  return labSource(ctx, deps, deps.runtime(ctx, false), repo, onCopy)
+}
+
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
 async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   switch (task.kind) {
@@ -166,8 +179,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       return withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
         labSource: async () => {
-          const onCopy = where => onProgress({ label: `copying the app into ${where}`, step: 0, total: null })
-          const source = await labSource(ctx, deps, deps.runtime(ctx, false), task.repo, onCopy)
+          const source = await copyForEngine(ctx, deps, task.repo, onProgress)
           if (source.kind !== 'blocked') onSource(source)
           return source
         },
@@ -185,7 +197,13 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       }))
     }
     case 'lab_restore': {
-      const restored = await deps.labRestore(ctx, { repo: task.repo, engine: deps.labEngine(ctx, home), home, onProgress })
+      const restored = await deps.labRestore(ctx, {
+        repo: task.repo,
+        labSource: () => copyForEngine(ctx, deps, task.repo, onProgress),
+        engine: deps.labEngine(ctx, home),
+        home,
+        onProgress,
+      })
       return withHostPorts(ctx, home, task.repo, deps, restored)
     }
     case 'runtime': {
@@ -663,11 +681,9 @@ const LAB_FILE_GUIDE = 'https://raw.githubusercontent.com/kovo-sh/kovo/main/docs
 export const kovoFixes = result => result.fixes ?? []
 
 /** The commands that resolve a lab boot failure, then retry advice that matches who can fix it (`LabBootResult.fixBy`). */
-export const labBootFixes = result =>
+export const labBootFixes = (result, ctx = THIS_COMPUTER) =>
   result.kind === 'needs_human'
-    ? result.candidates.map(c =>
-        remediation(`Test ${c.service} on port ${c.port}`, `${LAB_BOOT} --service ${c.service} --port ${c.port}`),
-      )
+    ? result.candidates.map(c => remediation(`Test ${c.service} on port ${c.port}`, labBootEntry(c, ctx)))
     : result.kind === 'vendor_choice'
       ? // Each option's own command waits in data.vendorQuestions: the fix after the user's choice is a new boot.
         [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
@@ -685,24 +701,24 @@ const VENDOR_OR_ENTRY = {
 /**
  * A finished lab job result as a setup step outcome. A `pending` one (the agent moves next, nothing failed) names the
  * envelope `status` it is reported with.
- * @param {LabJobResult} result
+ * @param {LabJobResult} result @param {object} data @param {{ platform: string }} ctx
  */
-export const labOutcome = (result, data) =>
+export const labOutcome = (result, data, ctx) =>
   result.kind === 'ready'
     ? completed(data)
     : result.kind === 'needs_human' || result.kind === 'vendor_choice'
-      ? { ...needsHuman(result.reason, VENDOR_OR_ENTRY[result.kind]), data, fixes: labBootFixes(result) }
+      ? { ...needsHuman(result.reason, VENDOR_OR_ENTRY[result.kind]), data, fixes: labBootFixes(result, ctx) }
       : result.kind === 'lab_file_missing'
         ? {
             kind: 'pending',
             status: 'lab_file_needed',
             reason: `The app is chosen. Next, write its lab file: ${result.path} does not exist yet.`,
-            fixes: labBootFixes(result),
+            fixes: labBootFixes(result, ctx),
             data,
           }
         : result.kind === 'cancelled'
-          ? { kind: 'pending', status: 'ok', reason: result.reason, fixes: labBootFixes(result), data }
-        : { ...failed(result.kind === 'failed' ? result.hint : result.reason, labBootFixes(result)), data }
+          ? { kind: 'pending', status: 'ok', reason: result.reason, fixes: labBootFixes(result, ctx), data }
+        : { ...failed(result.kind === 'failed' ? result.hint : result.reason, labBootFixes(result, ctx)), data }
 
 /** Envelope data (health, logs) of a finished lab job. @param {LabJobResult} result */
 export function labData(result) {
