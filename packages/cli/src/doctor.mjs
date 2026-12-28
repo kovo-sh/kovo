@@ -1,16 +1,14 @@
 // `kovo doctor`: structured PASS/WARN/FAIL diagnostics for the local Kovo stack; independent probes run in
 // parallel and every check carries informational `durationMs` plus a remediation `hint` when not PASS.
 import { existsSync, readFileSync } from 'node:fs'
-import * as fsp from 'node:fs/promises'
 import { request } from 'node:http'
 import { release } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { activeDockerEndpoint } from './docker-socket.mjs'
+import { check, containerLimitsChecks, engineHost, FAIL, isProbeFailure, PASS, scanWorkerCheck, WARN } from './doctor-scan-checks.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
-import { runtimeCommandContext } from './runtime/index.mjs'
-import { identity, runtimeDir } from './runtime/linux-host.mjs'
-import { CGROUP_INFO_ARGS, engineCgroups, NO_USER_BUS, USER_BUS_HINT, USER_BUS_PACKAGE } from './runtime/linux-session.mjs'
+import { identity } from './runtime/linux-host.mjs'
 import { describeBlocked, hostFixes } from './runtime/linux-root-fixes.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
 import { setupLogFile } from './setup-log.mjs'
@@ -24,9 +22,6 @@ import { printedCommand } from './user-command.mjs'
 import { CliError, table } from './util.mjs'
 import { MIN_NODE_VERSION, compareVersions, nodeRuntimeLabel } from './version.mjs'
 
-const PASS = 'PASS'
-const WARN = 'WARN'
-const FAIL = 'FAIL'
 const ENGINE_PROFILE_TIMEOUT_MS = 3_000
 /** Container-side path where docker-proxy mounts the host engine socket (bundled docker-compose.yml). */
 const PROXY_SOCK_TARGET = '/var/run/docker.sock'
@@ -34,13 +29,6 @@ const PROXY_SOCK_TARGET = '/var/run/docker.sock'
 const WSL_SOCKET_SOURCE = 'kovo WSL distro'
 
 const isDockerSock = path => /(^|\/)docker\.sock$/.test(String(path ?? ''))
-
-function check(id, title, required, status, detail, hint) {
-  return { id, title, required, status, detail, ...(status === PASS ? {} : hint ? { hint } : {}) }
-}
-
-/** A probe that could not run: Kovo's own `CliError` or a child process that failed to spawn (injected runners). */
-const isProbeFailure = error => error instanceof CliError || String(error?.syscall ?? '').startsWith('spawn')
 
 function firstLine(text) {
   return String(text ?? '').trim().split('\n').filter(Boolean).at(-1)?.slice(0, 200) ?? ''
@@ -345,9 +333,6 @@ async function engineProcessChecks(ctx) {
   }
 }
 
-/** The {@link engineProcess} host context. */
-const engineHost = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: ctx.homedir, env: ctx.env })
-
 /**
  * What Kovo's own Linux engine still needs from this computer, from the same check as `kovo setup`. Only for a set up Kovo
  * that runs it: another Docker or the Kovo VM needs none of it.
@@ -401,51 +386,6 @@ const behindDocker = (row, needs) =>
   (needs.kind === 'missing' && row.status === FAIL
     ? { ...row, detail: "not checked: Kovo's Docker engine does not run", hint: 'Fix the "Docker CLI & daemon" check first.' }
     : row)
-
-/**
- * Can a rootless engine on this computer apply its cgroup driver? Its own `docker info` plus whether the user bus answers: with the
- * systemd driver and no bus, the daemon answers but no container can start. No row for a rootful or remote engine.
- */
-async function containerLimitsChecks(ctx, probes) {
-  if (ctx.platform !== 'linux') return []
-  const row = (required, status, detail, hint) =>
-    [check('container-limits', 'Container memory and CPU limits', required, status, detail, hint)]
-  try {
-    const socket = /^unix:\/\/(\/.+)$/.exec((await activeDockerEndpoint(probes.dockerCtx)) ?? '')?.[1]
-    const info = socket === undefined ? null : await probes.docker([...CGROUP_INFO_ARGS])
-    // An engine that does not answer already fails the `docker` row.
-    if (info === null || info.code !== 0) return []
-    const host = engineHost(ctx)
-    const cgroups = await engineCgroups(host, info, [dirname(socket), await runtimeDir(host, (await identity(host)).uid)])
-    switch (cgroups.kind) {
-      case 'rootful':
-        return []
-      case 'limited':
-        return row(true, PASS, 'the engine applies them through the systemd user session')
-      case 'no_user_bus':
-        return row(true, FAIL, NO_USER_BUS, USER_BUS_HINT)
-      case 'no_limits':
-        return row(false, WARN, 'container limits do not apply: the engine runs without the systemd user session',
-          'Containers work, but one can use all memory and CPU. To turn limits on (cgroup v2 is needed), '
-            + `${cgroups.bus ? '' : `make sure ${USER_BUS_PACKAGE} is installed, then `}${await engineStop(host)} `
-            + 'and run `kovo setup --json`.')
-      case 'unknown':
-        return row(false, WARN, 'could not tell: `docker info` did not report its cgroup driver')
-      default:
-        throw new Error(`unhandled engine cgroups: ${JSON.stringify(cgroups)}`)
-    }
-  } catch (error) {
-    if (!isProbeFailure(error)) throw error
-    return row(false, WARN, `could not tell: ${error.message}`, error.hint)
-  }
-}
-
-/** How to stop the running engine so its next start picks up the user bus (Kovo's service keeps its arguments otherwise). */
-async function engineStop(host) {
-  return (await engineProcess(host)).kind === 'user_service'
-    ? `run \`systemctl --user stop ${SERVICE_NAME}\``
-    : 'restart this computer'
-}
 
 /**
  * The pinned vs running server pair: a running server must be the pinned image (required); no running server is a
@@ -633,6 +573,7 @@ export async function runDoctor(ctx, flags) {
   const kovoInspectedP = idsP.then(({ kovoId }) => inspectContainer(probes, kovoId))
   const conn = flags.url ? { url: flags.url, origin: flags.url } : { url: config.url, origin: config.origin }
 
+  const healthP = checkHealth(ctx, conn)
   const runtimeProfileP = timed(ctx, () => doctorRuntimeProfile(ctx, config, probes))
   const checks = await Promise.all([
     // 1. Node.js runtime
@@ -695,7 +636,7 @@ export async function runDoctor(ctx, flags) {
 
     // 5. Kovo /health (required once the stack runs or an explicit --url is given)
     timed(ctx, async () => {
-      const [health, { kovoId }] = await Promise.all([checkHealth(ctx, conn), idsP])
+      const [health, { kovoId }] = await Promise.all([healthP, idsP])
       const running = Boolean(kovoId)
       // A server that answers `degraded` is up but cannot reach Docker: always a required failure.
       const required = running || Boolean(flags.url) || health.degraded
@@ -752,6 +693,9 @@ export async function runDoctor(ctx, flags) {
 
     // 9. The running server is the image this CLI pins (the CLI and its server move together)
     timed(ctx, async () => serverImageCheck(config, await idsP, await kovoInspectedP, flags.dir)),
+
+    // 10. One real scan worker, with the limits a scan gives it
+    timed(ctx, async () => scanWorkerCheck(ctx, home, flags, config.pin, await healthP)),
   ])
 
   // After the Docker probes: resolving the runtime may just have started the engine.

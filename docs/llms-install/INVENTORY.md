@@ -110,7 +110,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-43 [core] The one-time sandbox script on Linux: relay it verbatim, never run it, then continue setup. «One-time sandbox script (Linux without KVM access).» «Never run that line yourself»
 - S2-44 [ref:troubleshooting] Who runs the sandbox script, and what to do after. «they pass the line on to someone who is» «run `kovo setup --json` as the same account as before (never with `sudo`)»
 - S2-48 [core] The root line can be the `sudo`, `pkexec` or `su` form; relay the form given. «or `su - -c 'sh …'` on a computer without `sudo`» «never swap one form for another»
-- S2-49 [ref:troubleshooting] The user bus package, and what runs without it. «No new login or restart is needed after the script» «`container-limits` row»
+- S2-49 [ref:troubleshooting] The user bus package, and what runs without it. «No new login or restart is needed after the script» «the `container-limits` row of `kovo doctor` fails»
+- S2-50 [ref:troubleshooting] The systemd setting for container limits, and the engine's new start. «starts Kovo's Docker engine again to use it» «Run it only when no scan is running»
+- S2-51 [ref:troubleshooting] Scans cannot run on this computer: relay the reason. «Kovo never drops these limits.» «relay the reason and the first `remediation[]` entry»
 - S2-38 [ref:troubleshooting] What each setup step does. «`preflight`: checks the OS, disk space and virtualization support.» «boots a Colima VM (profile `kovo`)»
 - S2-39 [ref:troubleshooting] Linux without KVM falls back to Docker; switch runtimes on purpose. «`kovo setup --runtime native --json`» «`kovo setup --runtime vm --json`»
 - S2-40 [ref:troubleshooting] The default model. «`deepseek/deepseek-v4.1-flash-1017`»

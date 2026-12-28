@@ -85,6 +85,16 @@ export async function engineProcess(ctx) {
 }
 
 /**
+ * How the user makes the running engine start again with this computer's current settings, in words that continue a
+ * sentence. The next `kovo setup` starts it and Kovo.
+ * @param {Parameters<typeof engineProcess>[0]} ctx @returns {Promise<string>}
+ */
+export async function engineStop(ctx) {
+  const { kind } = await engineProcess(ctx)
+  return kind === 'user_service' ? `run \`systemctl --user stop ${SERVICE_NAME}\`` : 'restart this computer'
+}
+
+/**
  * Lingering first, whether or not this session reaches a user manager: it gives a `su` / `sudo -u` / cron session the
  * user slice + `/run/user/<uid>` that rootless dockerd's systemd cgroup driver needs, and keeps dockerd past logout.
  * @returns {Promise<boolean>} lingering

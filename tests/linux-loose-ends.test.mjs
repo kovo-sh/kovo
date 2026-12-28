@@ -1,6 +1,6 @@
 // What Kovo says about a Linux host stays true after the host changes: a user bus that stopped but left its socket file
 // is missing, a Docker error is shown instead of the usage hint after it, uninstall names only what Kovo's script or its
-// kvm group request really changed, and setup says when the engine runs without container limits.
+// kvm group request really changed.
 // Commands are stubs over a temp home, except the root script, which runs in a real shell with a fake package manager.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -10,11 +10,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { harness } from './helpers/cli-setup-harness.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const load = file => import(pathToFileURL(join(SRC, file)).href)
-const { linuxPaths, systemdUnit } = await load('runtime/linux.mjs')
+const { linuxPaths } = await load('runtime/linux.mjs')
 const { hostFixes, needsHuman } = await load('runtime/linux-root-fixes.mjs')
 const { recordKvmGroupAsk } = await load('runtime/linux-kvm.mjs')
 const { cgroupDriverArgs, userBus } = await load('runtime/linux-session.mjs')
@@ -54,7 +53,13 @@ async function doctorRow(t, dir, busctl) {
     runner: async (cmd, args, options) => {
       if (cmd === 'busctl') return busctl(cmd, args, options)
       if (args.some(arg => arg.includes('.CgroupDriver')))
-        return ok(JSON.stringify({ driver: 'systemd', security: ['name=rootless'] }))
+        return ok(
+          JSON.stringify({
+            driver: 'systemd',
+            security: ['name=rootless'],
+            limits: { cpu: true, memory: true, pids: true },
+          }),
+        )
       return cmd === 'id' ? ok('1000\n') : ok('29.0.0\n')
     },
     request: async () => ({ status: 200, headers: {}, text: 'ok' }),
@@ -265,27 +270,4 @@ test('uninstall --purge names the kvm group undo only when Kovo asked for the ch
   already.groups.push('kvm')
   await recordKvmGroupAsk(already.ctx, 'ana')
   assert.doesNotMatch((await already.uninstall()).message, /kvm/)
-})
-
-test('setup carries one warning line while the selected engine runs without container limits', async t => {
-  const h = harness(t)
-  const user = resolve(h.home, '..')
-  const p = linuxPaths(user, {})
-  mkdirSync(resolve(p.unit, '..'), { recursive: true })
-  const warned = async args =>
-    (await h.cli(['setup', ...args, '--json'])).envelope.warnings.filter(
-      w => w.code === 'container_limits_off',
-    )
-
-  writeFileSync(p.unit, systemdUnit(p, CGROUPFS, {}))
-  const [warning, ...more] = await warned(['--runtime', 'native'])
-  assert.match(warning.message, /limits do not apply.*kovo doctor --json/)
-  assert.deepEqual(more, [])
-
-  writeFileSync(p.unit, systemdUnit(p, [], {}))
-  assert.deepEqual(await warned([]), [])
-
-  // The Kovo VM has its own engine: the native unit left on disk says nothing about it.
-  writeFileSync(p.unit, systemdUnit(p, CGROUPFS, {}))
-  assert.deepEqual(await warned(['--runtime', 'vm']), [])
 })

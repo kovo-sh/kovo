@@ -2,12 +2,13 @@
  * A worker sandbox that cannot start at all: a host-attested, deterministic refusal (the engine has no safe worker
  * identity mapping, the Podman engine has no `podman` CLI, the daemon cannot mount the scratch mode,
  * the requested source root is missing) or a failed
- * create the host re-probed structurally (`image inspect` / `version` exit status, never engine prose). Unlike one
+ * create the host re-probed structurally (`image inspect` / `version` exit status, `info` fields, never engine prose). Unlike one
  * transient sandbox failure, every later shell call would fail identically, so the swarm settles the run `failed`
  * as `sandbox_unavailable` instead of burning its wall-clock budget on a dead shell.
  */
 import type { DockerRunner } from './worker-backend-types.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { parseProbeDoc } from './container-runtime-profile.ts'
 
 /** Every startup refusal code (also the `workerSandboxUnavailable` class of `scripts/lib/infra-error-counters.mts`). */
 export const WORKER_SANDBOX_STARTUP_CODES = [
@@ -17,6 +18,7 @@ export const WORKER_SANDBOX_STARTUP_CODES = [
   'REPOS_MOUNT_MISSING',
   'WORKER_IMAGE_MISSING',
   'CONTAINER_ENGINE_UNAVAILABLE',
+  'CONTAINER_LIMITS_UNSUPPORTED',
 ] as const
 export type WorkerSandboxStartupCode = (typeof WORKER_SANDBOX_STARTUP_CODES)[number]
 
@@ -59,16 +61,53 @@ export function workerSandboxStartupFailureOf(err: unknown): WorkerSandboxStartu
   )
 }
 
-/** The `image inspect` / `version` re-probe deadline of {@link classifyWorkerCreateFailure} on the live create path. */
+/** The deadline of one re-probe (`image inspect`, `version`, `info`) of {@link classifyWorkerCreateFailure} on the live create path. */
 export const WORKER_CREATE_PROBE_TIMEOUT_MS = 5_000
+
+/** The limits every scan worker is created with (`workerContainerCreateArgs`), by the `docker info` field that reports each. */
+const WORKER_LIMIT_FIELDS = [
+  ['CpuCfsQuota', 'CPU (--cpus)'],
+  ['MemoryLimit', 'memory (--memory)'],
+  ['PidsLimit', 'number of processes (--pids-limit)'],
+] as const
+
+/**
+ * The startup refusal of an engine that itself reports (`docker info`) that it cannot apply a limit scan workers run
+ * with, else null. Docker refuses `--cpus` on such an engine, but only discards `--memory` and `--pids-limit`, and a
+ * rootless engine without cgroups discards all three: a container that starts proves nothing about its limits. An engine
+ * that does not answer, or does not report the field, refuses nothing.
+ */
+export async function workerLimitsRefusal(
+  docker: DockerRunner,
+  signal: AbortSignal,
+  probeTimeoutMs: number,
+  options?: ErrorOptions,
+): Promise<WorkerSandboxStartupError | null> {
+  const probeSignal = AbortSignal.any([signal, AbortSignal.timeout(probeTimeoutMs)])
+  const info = await docker(['info', '--format', '{{json .}}'], probeSignal).then(
+    parseProbeDoc,
+    // no answer is no refusal: the create itself reports what is wrong with the engine
+    () => null,
+  )
+  if (info?.kind !== 'answered') return null
+  const { doc } = info
+  const off = WORKER_LIMIT_FIELDS.filter(([field]) => doc[field] === false).map(([, name]) => name)
+  if (off.length === 0) return null
+  return new WorkerSandboxStartupError(
+    'CONTAINER_LIMITS_UNSUPPORTED',
+    `the container engine reports that it cannot limit: ${off.join(', ')}. Every scan worker needs these limits`,
+    options,
+  )
+}
 
 /** One structural re-probe: the engine answered with an exit status, or it never answered (deadline / caller abort). */
 type CreateProbeOutcome = 'exit_ok' | 'exit_failed' | 'unanswered'
 
 /**
  * Re-probe a failed cold worker create by exit status: when the worker image does not `image inspect`, the engine is
- * unreachable (`version` fails) or the image is missing (create runs `--pull never`). Anything else (the image is
- * present, the caller aborted, an already-typed refusal) returns `error` unchanged as a per-command failure. A probe
+ * unreachable (`version` fails) or the image is missing (create runs `--pull never`). With the image present, the engine is
+ * asked whether it supports the worker's limits ({@link workerLimitsRefusal}). Anything else (the engine supports them,
+ * the caller aborted, an already-typed refusal) returns `error` unchanged as a per-command failure. A probe
  * the engine never answers (its `probeTimeoutMs` deadline or the caller's abort fired) proves nothing: a slow daemon
  * after a timed-out create is transient, so `error` stays an untyped per-command failure, never a startup refusal.
  */
@@ -88,7 +127,14 @@ export async function classifyWorkerCreateFailure(
       (): CreateProbeOutcome => (probeSignal.aborted ? 'unanswered' : 'exit_failed'),
     )
   }
-  if ((await probe(['image', 'inspect', image])) !== 'exit_failed') return error
+  switch (await probe(['image', 'inspect', image])) {
+    case 'unanswered':
+      return error
+    case 'exit_ok':
+      return (await workerLimitsRefusal(docker, signal, probeTimeoutMs, { cause: error })) ?? error
+    case 'exit_failed':
+      break
+  }
   const create = error instanceof Error ? error.message : String(error)
   switch (await probe(['version'])) {
     case 'unanswered':

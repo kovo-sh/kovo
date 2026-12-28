@@ -294,6 +294,9 @@ test('with sudo the text also covers a user who may not use it; a desktop keeps 
 
 /** The doctor envelope for an engine that reports `driver` and `security` on a socket beside the (maybe present) bus. */
 async function doctorReport(t, { driver, security = ROOTLESS, bus }) {
+  // Docker reports every limit as off with the driver `none`.
+  const on = driver !== 'none'
+  const limits = { cpu: on, memory: on, pids: on }
   const home = mkdtempSync(join(tmpdir(), 'kovo-user-bus-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const dir = join(home, 'runtime-dir')
@@ -307,7 +310,7 @@ async function doctorReport(t, { driver, security = ROOTLESS, bus }) {
     platform: 'linux',
     runner: async (cmd, args) => {
       if (args.some(arg => arg.includes('.CgroupDriver')))
-        return ok(JSON.stringify({ driver, security }))
+        return ok(JSON.stringify({ driver, security, limits }))
       return cmd === 'id' ? ok('1000\n') : ok('29.0.0\n')
     },
     request: async () => ({ status: 200, headers: {}, text: 'ok' }),
@@ -328,17 +331,18 @@ test('doctor fails when the engine needs the user bus and it is missing', async 
   assert.ok(envelope.remediation.some(r => /dbus-user-session/.test(r.message)))
 })
 
-test('doctor says when container limits do not apply, passes with the bus, and is silent for a rootful engine', async t => {
+test('doctor fails when container limits do not apply, and passes with the bus or for a rootful engine', async t => {
   const unlimited = (await doctorReport(t, { driver: 'none', bus: false })).row
-  assert.equal(unlimited.status, 'WARN')
-  assert.equal(unlimited.required, false)
-  assert.match(unlimited.detail, /container limits do not apply/)
+  assert.equal(unlimited.status, 'FAIL')
+  assert.equal(unlimited.required, true)
+  assert.match(unlimited.detail, /Scans cannot run.*cannot limit: CPU, memory, number of processes/)
   assert.match(unlimited.hint, /dbus-user-session/)
   assert.doesNotMatch((await doctorReport(t, { driver: 'none', bus: true })).row.hint, /install/)
 
   assert.equal((await doctorReport(t, { driver: 'systemd', bus: true })).row.status, 'PASS')
   assert.equal(
-    (await doctorReport(t, { driver: 'systemd', security: ['name=seccomp'], bus: false })).row,
-    undefined,
+    (await doctorReport(t, { driver: 'systemd', security: ['name=seccomp'], bus: false })).row
+      .status,
+    'PASS',
   )
 })

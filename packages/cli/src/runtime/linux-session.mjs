@@ -3,9 +3,9 @@
 // user bus, so without them every container start fails. Lingering gives the user a manager without a login; a
 // dockerd that still has neither uses the cgroupfs driver. A minimal image can have the manager but no bus: Debian ships
 // the bus's user units in a package of its own, `dbus-user-session`. Effects go through the injected `ctx`.
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { exists, linuxPaths, run } from './linux-host.mjs'
+import { LIMIT_CONTROLLERS, LIMITS_TEMPLATE, readLimits } from '../container-limits.mjs'
+import { exists, readOrNull, run } from './linux-host.mjs'
 import { kvmAccess, kvmGroupSteps } from './linux-kvm.mjs'
 
 /** The user manager appears within seconds of `loginctl enable-linger`. */
@@ -74,6 +74,10 @@ export async function userBus(ctx, xdg) {
   return { kind: 'not_started' }
 }
 
+/** Can an engine that starts now use this user's systemd session: its slice, and the user bus under its runtime dir? */
+export const sessionRuns = async (ctx, uid, xdg) =>
+  (await userBus(ctx, xdg)).kind === 'running' && (await exists(ctx, userSlice(uid)))
+
 /**
  * Extra dockerd args, for the systemd user service and the background dockerd alike: cgroupfs unless the user slice AND
  * the user bus under the engine's runtime dir are there (the systemd driver creates container scopes through that bus, inside
@@ -83,32 +87,41 @@ export async function userBus(ctx, xdg) {
  * @returns {Promise<readonly string[]>}
  */
 export async function cgroupDriverArgs(ctx, uid, xdg) {
-  if ((await userBus(ctx, xdg)).kind === 'running' && (await exists(ctx, userSlice(uid)))) return []
+  if (await sessionRuns(ctx, uid, xdg)) return []
   ctx.log(`linux runtime: no systemd user session (no ${userSlice(uid)}, or no bus on ${join(xdg, 'bus')}); dockerd uses cgroupfs`)
   return CGROUPFS_ARGS
 }
 
 /**
- * Was Kovo's own engine last started without container limits ({@link cgroupDriverArgs})? Its systemd unit, or the command
- * line of its live background dockerd, holds the arguments it was started with.
- * @param {string} homedir @returns {boolean}
+ * May this user's session limit containers? A rootless engine can only use the cgroup controllers systemd gives the user
+ * manager, and many distros give it `memory` and `pids` but not `cpu`. Read from the cgroup files alone.
+ * @param {Pick<import('./linux.mjs').RuntimeCtx, 'fs'>} ctx @param {string} uid
+ * @returns {Promise<{ kind: 'delegated' } | { kind: 'not_delegated', missing: import('../container-limits.mjs').LimitController[] }
+ *   | { kind: 'absent', missing: import('../container-limits.mjs').LimitController[] } | { kind: 'no_cgroup_v2' }
+ *   | { kind: 'no_user_manager' }>} `absent`: this computer itself does not have them, so no setting can give them
  */
-export function startedWithoutLimits(homedir) {
-  const p = linuxPaths(homedir)
-  const read = file => (existsSync(file) ? readFileSync(file, 'utf8') : '')
-  if (read(p.unit).includes(CGROUPFS_ARGS[1])) return true
-  const pid = read(p.pidfile).trim()
-  const cmdline = /^\d+$/.test(pid) ? read(`/proc/${pid}/cmdline`) : ''
-  return cmdline.includes(p.root) && cmdline.includes(CGROUPFS_ARGS[1])
+export async function limitDelegation(ctx, uid) {
+  const missingFrom = text => LIMIT_CONTROLLERS.filter(name => !text.split(/\s+/).includes(name))
+  const computer = await readOrNull(ctx, '/sys/fs/cgroup/cgroup.controllers')
+  if (computer === null) return { kind: 'no_cgroup_v2' }
+  const absent = missingFrom(computer)
+  if (absent.length > 0) return { kind: 'absent', missing: absent }
+  const session = await readOrNull(ctx, `${userSlice(uid)}/user@${uid}.service/cgroup.controllers`)
+  if (session === null) return { kind: 'no_user_manager' }
+  const missing = missingFrom(session)
+  return missing.length === 0 ? { kind: 'delegated' } : { kind: 'not_delegated', missing }
 }
 
-/** `docker` args that make the engine report its cgroup driver and whether it is rootless ({@link engineCgroups}). */
+/** `docker` args that make the engine report its cgroup driver, whether it is rootless, and its limits ({@link engineCgroups}). */
 export const CGROUP_INFO_ARGS = Object.freeze(
-  ['info', '--format', '{"driver":{{json .CgroupDriver}},"security":{{json .SecurityOptions}}}'])
+  ['info', '--format', `{"driver":{{json .CgroupDriver}},"security":{{json .SecurityOptions}},"limits":${LIMITS_TEMPLATE}}`])
+
+/** Which container limits the engine can apply. @param {{ code: number, stdout: string }} info the {@link CGROUP_INFO_ARGS} result */
+export const engineLimits = info => readLimits(info.code === 0 ? cgroupFacts(info.stdout)?.limits : undefined)
 
 /**
  * Can this engine apply its cgroup driver? Only a rootless engine depends on the user bus. Rootless dockerd reports the
- * driver `none` when it runs with cgroupfs: containers start, without memory and CPU limits.
+ * driver `none` when it runs with cgroupfs: containers start, and Docker silently discards their limits.
  * @param {Parameters<typeof userBusAnswers>[0]} ctx
  * @param {{ code: number, stdout: string }} info the {@link CGROUP_INFO_ARGS} result
  * @param {readonly string[]} dirs runtime dirs whose `bus` the engine can use
@@ -125,7 +138,7 @@ export async function engineCgroups(ctx, info, dirs) {
   return { kind: bus ? 'limited' : 'no_user_bus' }
 }
 
-/** @param {string} text @returns {{ driver: string, security: unknown[] } | null} null when it is no such report */
+/** @param {string} text @returns {{ driver: string, security: unknown[], limits?: unknown } | null} null when it is no such report */
 function cgroupFacts(text) {
   let facts
   try {

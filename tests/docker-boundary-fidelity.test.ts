@@ -7,6 +7,7 @@
  *   - host vs container spill-namespace collisions in `/kovo-scratch/outputs/` (`turn-<n>.txt` vs `call-<n>.txt`);
  *   - missing worker toolchain binaries (exit 127) and prompt/runtime drift on absent ones (`curl`, `wget`);
  *   - orphan worker containers after an aborted session;
+ *   - a setup that says "ready" on an engine where no scan worker starts;
  *   - a reviewer container whose wipe fails, so every command pays for a fresh one;
  *   - Chromium seccomp profile drift (the host headless Chromium boot leg lives in the UI tier:
  *     `tests/ui/host-chromium-loopback-boot.test.ts`).
@@ -46,7 +47,9 @@ import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.t
 import { createAttorneySandbox } from '../src/server/orchestration/judged-attorney-sandbox.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import { spillOversizedOutput } from '../src/server/engine/coding-swarm/spill-output.ts'
+import { startOneScanWorker } from '../src/server/app/rpc/scan-worker.ts'
 import {
+  dockerCliRunner,
   LinuxWorkerBackend,
   type WorkerSession,
   workerContainerCreateArgs,
@@ -434,6 +437,23 @@ describe(
         await box.close()
       }
       assert.deepEqual(closeFailures, [])
+    })
+
+    test("check 5: the scan worker check of setup starts one real worker, with a scan's limits, and removes it", async () => {
+      const run = `fidelity-ready-${randomUUID()}`
+      const created: string[][] = []
+      const dockerRunner: typeof dockerCliRunner = (args, signal, input) => {
+        if (args[1] === 'create') created.push(args)
+        return dockerCliRunner(args, signal, input)
+      }
+      const ready = new LinuxWorkerBackend({ image: IMAGE, runId: run, dockerRunner })
+      const result = await startOneScanWorker(ready, dockerCliRunner, ac.signal)
+      assert.deepEqual(result, { kind: 'started' })
+      assert.equal(created.length, 1)
+      for (const flag of ['--cpus', '--memory', '--pids-limit'])
+        assert.ok(created[0]?.includes(flag), flag)
+      const left = docker(['ps', '-aq', '--filter', `label=${runNamespace}=${run}`])
+      assert.equal(left.stdout.trim(), '')
     })
   },
 )

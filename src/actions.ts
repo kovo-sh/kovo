@@ -43,6 +43,7 @@ import { projectsRpc } from './server/app/rpc/projects.ts'
 import { reportsRpc } from './server/app/rpc/reports.ts'
 import { runProjectionRpc } from './server/app/rpc/run-projection.ts'
 import { runsRpc } from './server/app/rpc/runs.ts'
+import { scanWorkerRpc } from './server/app/rpc/scan-worker.ts'
 import { peekKovoUpdateStatus } from './server/app/update-check.ts'
 
 // `updateStatus` is a non-blocking peek at the cached GitHub release check (null while the cache is
@@ -56,6 +57,10 @@ export const listModels = createServerFn({ method: 'GET' }).handler(() => models
 
 export const testModel = createServerFn({ method: 'POST' }).validator(modelSaveInput)
   .handler(({ data }) => modelsRpc.testModel(actionContext(), data))
+
+/** Starts one real scan worker, runs a trivial command in it and removes it (`kovo setup`, `kovo doctor`). */
+export const checkScanWorker = createServerFn({ method: 'POST' })
+  .handler(() => scanWorkerRpc.checkScanWorker(actionContext()))
 
 export const saveModel = createServerFn({ method: 'POST' }).validator(modelSaveInput)
   .handler(({ data }) => modelsRpc.saveModel(actionContext(), data))

@@ -31,7 +31,7 @@ import { assertSameApp } from './setup-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
-import { chooseLinuxRuntime, runtimeFlag, withNote } from './setup-runtime.mjs'
+import { chooseLinuxRuntime, runtimeFlag, scanWorkerOutcome, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
@@ -224,6 +224,8 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   let emit = withNote(recordEmit, chosen.note)
   /** What a lab boot this call finished learned about its build hosts, for the final message. */
   let learned = ''
+  /** What the check of a scan worker has to say although setup is ready. */
+  let workerWarnings = []
   const requestedApp = explicitApp(flags)
   if (requestedApp !== undefined && isPassed(state.steps.app) && state.app !== null)
     await assertSameApp(ctx, requestedApp, state.app, deps.gitTopLevel)
@@ -363,6 +365,13 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         break
       }
       case 'ready': {
+        const worker = await scanWorkerOutcome(local, home, deps, null, deadline, reader)
+        if (worker.kind === 'running') return emitRunning(emit, state, 'runtime', worker.poll)
+        if (worker.kind !== 'done') {
+          outcome = worker
+          break
+        }
+        workerWarnings = worker.warnings
         // Setup ends in the chat: no browser opens and no sign-in link is spent (`kovo login` mints one on request).
         // Setup is finished: the logon task that resumes it after a restart has done its job.
         if (ctx.platform === 'win32') await deps.unregisterResumeTask(ctx)
@@ -382,22 +391,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       continue
     }
     if (step === 'model_key' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
-    const status =
-      outcome.kind === 'needs_human'
-        ? 'needs_human'
-        : outcome.kind === 'pending'
-          ? outcome.status
-          : step === 'lab_boot'
-            ? 'lab_boot_failed'
-            : step === 'runtime' || step === 'preflight'
-              ? 'env_missing'
-              : 'error'
-    return emit(
-      status,
-      outcome.reason,
-      { ...statusData(state), ...outcome.data },
-      outcome.fixes ?? outcome.remediation ?? [remediation(outcome.action)],
-    )
+    return emitStopped(emit, state, step, outcome)
   }
   // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
   // before the lab answers again.
@@ -405,8 +399,17 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     const after = await reviveOrRebootLab(ctx, local, home, state, deps, deadline, announce, reader)
     if (after.kind !== 'live') return emitLabRevival(emit, state, after)
   }
-  // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
-  if (revivedOnly) state = advance(home, 'ready', completed(state.steps.ready.details), ctx.now())
+  if (revivedOnly) {
+    // The engine may have changed since setup finished: a scan worker must still start.
+    const proven = live.lab === 'proven' ? deps.liveProof.server(home) : null
+    const worker = await scanWorkerOutcome(local, home, deps, proven, deadline, reader)
+    if (worker.kind === 'running') return emitRunning(emit, state, 'runtime', worker.poll)
+    // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
+    const outcome = worker.kind === 'done' ? completed(state.steps.ready.details) : worker
+    state = advance(home, 'ready', outcome, ctx.now())
+    if (worker.kind !== 'done') return emitStopped(emit, state, 'ready', worker)
+    workerWarnings = worker.warnings
+  }
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.
   const { dashboardUrl } = state.steps.ready.details
   const readyFor = readyReader(surface, state)
@@ -417,7 +420,27 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   return emit('ok', `${report.message}${learned}${commit}`, { ...statusData(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
-  ])
+  ], workerWarnings)
+}
+
+/** A step that did not finish: its reason and what to do next. `ready` fails only when this computer cannot scan. */
+function emitStopped(emit, state, step, outcome) {
+  const status =
+    outcome.kind === 'needs_human'
+      ? 'needs_human'
+      : outcome.kind === 'pending'
+        ? outcome.status
+        : step === 'lab_boot'
+          ? 'lab_boot_failed'
+          : step === 'runtime' || step === 'preflight' || step === 'ready'
+            ? 'env_missing'
+            : 'error'
+  return emit(
+    status,
+    outcome.reason,
+    { ...statusData(state), ...outcome.data },
+    outcome.fixes ?? outcome.remediation ?? [remediation(outcome.action)],
+  )
 }
 
 /** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>

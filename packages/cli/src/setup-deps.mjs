@@ -19,6 +19,7 @@ import { hostPreflightContext, preflight } from './preflight.mjs'
 import { runtimeCommandContext } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { askApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
+import { scanWorkerReady } from './scan-worker.mjs'
 import { runtimeChoiceDeps } from './setup-runtime.mjs'
 import { ask, bootId, openBrowser } from './setup-host.mjs'
 import { remediation } from './setup-recovery.mjs'
@@ -127,6 +128,7 @@ export const setupDeps = {
   stopSignInListener,
   recordListenerFailure,
   promptKey: () => promptOpenRouterKey({ input: process.stdin, output: process.stderr }),
+  scanWorkerReady,
   pickApp,
   probeRunningApp,
   registerRunningApp,

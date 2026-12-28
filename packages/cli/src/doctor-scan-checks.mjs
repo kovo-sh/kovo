@@ -1,0 +1,110 @@
+// The rows of `kovo doctor` about scan workers: the container limits the engine reports, and one real worker started through
+// the server. Also what every doctor row is built from.
+import * as fsp from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { cannotScan, limitNames } from './container-limits.mjs'
+import { activeDockerEndpoint } from './docker-socket.mjs'
+import { resolveConnection } from './rpc.mjs'
+import { runtimeCommandContext } from './runtime/index.mjs'
+import { identity, runtimeDir } from './runtime/linux-host.mjs'
+import {
+  CGROUP_INFO_ARGS, engineCgroups, engineLimits, NO_USER_BUS, USER_BUS_HINT, USER_BUS_PACKAGE,
+} from './runtime/linux-session.mjs'
+import { engineStop } from './runtime/linux.mjs'
+import { checkScanWorker } from './scan-worker.mjs'
+import { CliError } from './util.mjs'
+
+export const PASS = 'PASS'
+export const WARN = 'WARN'
+export const FAIL = 'FAIL'
+
+export function check(id, title, required, status, detail, hint) {
+  return { id, title, required, status, detail, ...(status === PASS ? {} : hint ? { hint } : {}) }
+}
+
+/** A probe that could not run: Kovo's own `CliError` or a child process that failed to spawn (injected runners). */
+export const isProbeFailure = error => error instanceof CliError || String(error?.syscall ?? '').startsWith('spawn')
+
+/** The {@link engineProcess} host context. */
+export const engineHost = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: ctx.homedir, env: ctx.env })
+
+/**
+ * The CPU, memory and pids limits every scan worker runs with, as the engine itself reports them (`docker info`). On Linux
+ * the same answer also says whether a rootless engine needs the user bus: with the systemd driver and no bus, the daemon
+ * answers but no container can start.
+ */
+export async function containerLimitsChecks(ctx, probes) {
+  const row = (required, status, detail, hint) =>
+    [check('container-limits', 'Container CPU, memory and pids limits', required, status, detail, hint)]
+  try {
+    const info = await probes.docker([...CGROUP_INFO_ARGS])
+    // An engine that does not answer already fails the `docker` row.
+    if (info.code !== 0) return []
+    const cgroups = await localCgroups(ctx, probes, info)
+    if (cgroups.kind === 'no_user_bus') return row(true, FAIL, NO_USER_BUS, USER_BUS_HINT)
+    const limits = engineLimits(info)
+    switch (limits.kind) {
+      case 'on':
+        return row(true, PASS, 'the engine applies all three')
+      case 'unreported':
+        return row(false, WARN, 'could not tell: `docker info` did not report the container limits')
+      case 'off': {
+        const why = `the engine reports that it cannot limit: ${limitNames(limits.off)}. Every scan worker needs these limits`
+        return row(true, FAIL, cannotScan(why), await limitsHint(ctx, cgroups))
+      }
+      default:
+        throw new Error(`unhandled engine limits: ${JSON.stringify(limits)}`)
+    }
+  } catch (error) {
+    if (!isProbeFailure(error)) throw error
+    return row(false, WARN, `could not tell: ${error.message}`, error.hint)
+  }
+}
+
+/** {@link engineCgroups} of an engine on this Linux computer; `unknown` for one in a VM or on another computer. */
+async function localCgroups(ctx, probes, info) {
+  if (ctx.platform !== 'linux') return { kind: 'unknown' }
+  const socket = /^unix:\/\/(\/.+)$/.exec((await activeDockerEndpoint(probes.dockerCtx)) ?? '')?.[1]
+  if (socket === undefined) return { kind: 'unknown' }
+  const host = engineHost(ctx)
+  return engineCgroups(host, info, [dirname(socket), await runtimeDir(host, (await identity(host)).uid)])
+}
+
+/** What turns the limits on. @param {object} ctx @param {Awaited<ReturnType<typeof engineCgroups>>} cgroups */
+async function limitsHint(ctx, cgroups) {
+  const setup = 'run `kovo setup --json`: it fixes this or says what this computer is missing.'
+  if (cgroups.kind !== 'no_limits') return `R${setup.slice(1)}`
+  const bus = cgroups.bus ? '' : `make sure ${USER_BUS_PACKAGE} is installed, then `
+  return `The engine runs without the systemd user session. To turn limits on (cgroup v2 is needed), ${bus}`
+    + `${await engineStop(engineHost(ctx))} and ${setup}`
+}
+
+/**
+ * Start one real scan worker through the running server, the way a scan does (`scan-worker.mjs`). Never remembered: doctor
+ * reports what happens now.
+ */
+export async function scanWorkerCheck(ctx, home, flags, pin, health) {
+  const row = (required, status, detail, hint) => check('scan-worker', 'A scan worker starts', required, status, detail, hint)
+  if (!health.ok) return row(false, WARN, 'skipped (the Kovo server does not answer)', 'Run `kovo up`, then re-run `kovo doctor`.')
+  try {
+    const conn = resolveConnection(ctx, { url: flags.url, home })
+    if (!conn.token) return row(false, WARN, 'skipped (not signed in to the Kovo server)', 'Run `kovo login`, then re-run `kovo doctor`.')
+    const worker = await checkScanWorker(ctx, conn, pin)
+    switch (worker.kind) {
+      case 'started':
+        return row(true, PASS, 'started one, ran a command in it and removed it')
+      case 'unchecked':
+        return row(false, WARN, `not checked: ${worker.reason}`)
+      case 'limits_off':
+      case 'refused':
+        return row(true, FAIL, worker.reason, 'Run `kovo setup --json`: it fixes this or says why scans cannot run on this computer.')
+      case 'failed':
+        return row(true, FAIL, worker.reason, 'The Docker engine may be slow or busy: re-run `kovo doctor`.')
+      default:
+        throw new Error(`unhandled scan worker check: ${JSON.stringify(worker)}`)
+    }
+  } catch (error) {
+    if (!isProbeFailure(error)) throw error
+    return row(false, WARN, `could not check: ${error.message}`, error.hint)
+  }
+}
