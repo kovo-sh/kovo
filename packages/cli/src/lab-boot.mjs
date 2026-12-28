@@ -70,6 +70,7 @@ import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
 import { LAB_BOOT_WAIT_MS, labAlias } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
+import { kovoEmulateBuild } from './lab-emulate-layer.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
@@ -105,7 +106,7 @@ import {
   supabaseGateway, withSupabaseCallback,
 } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
-import { bringLabUp, diagnoseFailedUp, serviceStates } from './lab-up-failure.mjs'
+import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 
@@ -202,6 +203,17 @@ function failed(stage, fixBy, services, hint, fixes = []) {
     kind: 'failed', stage, fixBy, services, hint, fixes, blockedHosts: [], baseImageRegistries: [], credentialChecks: [],
     buildHosts: { kind: 'not_built' },
   }
+}
+
+/** The failure of a build of Kovo's own fake-vendor image. @param {string} name @param {FailedLabService[]} services */
+function ownBuildFailed(name, services) {
+  const hint =
+    `Building ${name} failed. It is Kovo's own image for the fake vendors, not a mistake in the lab file: change nothing ` +
+    'there. The log tail shows the error. The build downloads packages from the npm registry, so first check this ' +
+    "computer's network (proxy, VPN, firewall) and run `kovo lab boot --json` again. If it fails the same way, update Kovo " +
+    'with `kovo upgrade`, then boot the lab again.'
+  const update = { text: 'Update Kovo, if the network works and the build still fails', command: 'kovo upgrade --json' }
+  return failed('build', 'kovo', services, hint, [update])
 }
 
 /** Join repo-relative segments onto the engine's view of the repo (POSIX unless a Windows drive path). */
@@ -429,13 +441,17 @@ async function bootLab(ctx, input, secrets, egress) {
         // A download the gate blocked is not the lab file's fault: read what it blocked first.
         const end = await endBuild(false)
         const buildHosts = end?.hosts.kind === 'learned' ? end.hosts.hosts : reach.hosts
+        const own = kovoEmulateBuild(model.services[name])
+        // The gate's report covers every build of this boot: Kovo's own image counts only the hosts its own log names.
+        const attempts = (end?.report.attempts ?? []).filter(a => !own || output(built).includes(a.host))
         const blocks = end === null
           ? null
-          : diagnoseBuildBlocks(end.report, { service: name, log: output(built), faked: fakedHosts, buildHosts })
+          : diagnoseBuildBlocks({ ...end.report, attempts }, { service: name, log: output(built), faked: fakedHosts, buildHosts })
         if (blocks !== null && blocks.kind !== 'none')
           return failed('build', blocks.kind === 'build_hosts_blocked' ? 'build_hosts' : 'compose_file', services, blocks.hint)
         const fault = diagnoseRegistryFault(`Building ${name}`, buildkitErrors(output(built)))
         if (fault.kind === 'network') return failed('build', 'network', services, fault.hint)
+        if (own) return ownBuildFailed(name, services)
         const hint = `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.`
         return failed('build', 'compose_file', services, hint)
       }
@@ -498,6 +514,12 @@ async function bootLab(ctx, input, secrets, egress) {
     if (joined.kind === 'failed') return failed('register', 'kovo', [], joined.reason)
   }
 
+  /** Why a step after `up` failed when one of Kovo's fakes stopped, else null. @returns {Promise<LabBootResult | null>} */
+  const stoppedFake = async () => {
+    const fake = await diagnoseStoppedFake(engine, { attempt: 'boot', home: input.home, shown, model, lab, boot })
+    return fake.kind === 'none' ? null : failed('health', fake.fixBy, fake.services, fake.hint)
+  }
+
   stage('waiting for the app to answer')
   const logTail = async service =>
     boundedLogTail(output(await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', service])))
@@ -505,6 +527,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (settled?.kind === 'ambiguous')
     return { kind: 'needs_human', reason: settled.reason, candidates: settled.candidates, buildHosts: { kind: 'not_built' } }
   if (settled?.kind === 'silent') {
+    const fake = await stoppedFake()
+    if (fake !== null) return fake
     const services = [...new Set(settled.candidates.map(c => c.service))]
     const tails = new Map()
     for (const service of services) tails.set(service, await logTail(service))
@@ -521,6 +545,8 @@ async function bootLab(ctx, input, secrets, egress) {
       ? await probeOrigin(ctx, engine, kovo.id, origin, deadline, { kind: 'service', project, service })
       : null
   if (probe?.kind === 'failed') {
+    const fake = await stoppedFake()
+    if (fake !== null) return fake
     const reach = await diagnoseReach(engine, { kovoId: kovo.id, project, service, network: network.name, alias })
     const unreachable = unreachableHint(reach, {
       origin,
@@ -539,14 +565,18 @@ async function bootLab(ctx, input, secrets, egress) {
 
   // A labelled seed that signs accounts up through the app runs once the app answers: wait for it to exit.
   const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), labelledOneShots(model), deadline)
-  if (seeds.kind === 'failed')
-    return failed('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: await logTail(seeds.service) }], seeds.hint)
+  if (seeds.kind === 'failed') {
+    const services = [{ name: seeds.service, healthy: false, logTail: await logTail(seeds.service) }]
+    return (await stoppedFake()) ?? failed('start', 'compose_file', services, seeds.hint)
+  }
 
   if (emulate.probes.length > 0) {
     stage('checking that Emulate refuses bogus credentials')
     const proof = await probeEmulateCredentials(ctx, engine, { kovoId: kovo.id, project, probes: emulate.probes, deadline })
     egress.credentialChecks.push(...proof.checks)
-    if (proof.kind === 'failed') {
+    if (proof.kind !== 'refuses_bogus') {
+      const fake = proof.kind === 'unanswered' ? await stoppedFake() : null
+      if (fake !== null) return fake
       const name = proof.composeService
       return failed('health', proof.fixBy, [{ name, healthy: false, logTail: await logTail(name) }], proof.hint)
     }

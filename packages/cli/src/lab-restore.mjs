@@ -42,7 +42,7 @@ import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots
 import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
-import { bringLabUp, diagnoseFailedUp, serviceStates } from './lab-up-failure.mjs'
+import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 
@@ -275,10 +275,14 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     const joined = await joinNetwork(engine, kovo.id, network, spec.alias)
     if (joined.kind === 'failed') return fail('register', 'kovo', [], joined.reason)
   }
+  const stoppedFake = () =>
+    diagnoseStoppedFake(engine, { attempt: 'restart', home: input.home, shown: spec.composeFile, model, lab, boot })
   input.onProgress({ label: 'waiting for the app to answer', step: 3, total })
   const watch = { kind: 'service', project, service: spec.service }
   const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, deadline, watch)
   if (probe.kind === 'failed') {
+    const fake = await stoppedFake()
+    if (fake.kind === 'stopped') return fail('health', fake.fixBy, fake.services, fake.hint)
     const where = { kovoId: kovo.id, project, service: spec.service, network: spec.network, alias: spec.alias }
     const reach = await diagnoseReach(engine, where)
     const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', spec.service])
@@ -294,6 +298,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   // Nobody waits on a labelled seed: one the restart had to run again may still fail after the app answers.
   const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), labelledOneShots(model), deadline)
+  // The app answers without its fake vendors, but a boot refuses such a lab: left running, it would pass for a live one.
+  const fake = await stoppedFake()
+  if (fake.kind === 'stopped') return fail('health', fake.fixBy, fake.services, fake.hint + (await stop()))
   if (seeds.kind === 'failed') {
     const logs = await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', seeds.service])
     return fail('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: boundedLogTail(output(logs)) }], seeds.hint)
