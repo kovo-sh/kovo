@@ -477,7 +477,9 @@ async function bootLab(ctx, input, secrets, egress) {
   const started = closed.kind === 'gate_failed'
     ? { kind: /** @type {const} */ ('failed'), up: closed.up }
     : await recordingPulls(engine, input.home, model, () =>
-        bringLabUp(ctx, { attempt: 'boot', lab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved' }))
+        bringLabUp(ctx, {
+          attempt: 'boot', engine, boot, lab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved',
+        }))
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(engine, {

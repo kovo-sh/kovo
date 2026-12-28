@@ -676,12 +676,15 @@ export function recordsSupabase(override, supabase, origin) {
  */
 export async function diagnoseSupabaseStart(states, logTail, skipped) {
   const of = name => states.find(s => s.service === name)
-  const broke = SERVICES.find(({ name, oneShot }) => {
+  // Docker's own code for a container it could not start: its log, if any, is from an earlier run.
+  const neverRan = name => of(name)?.state === 'exited' && of(name)?.exitCode === 128
+  const broken = SERVICES.filter(({ name, oneShot }) => {
     const s = of(name)
     if (s === undefined) return false
     const stopped = s.state === 'exited' || s.state === 'dead'
     return s.health === 'unhealthy' || (stopped && !(oneShot && s.exitCode === 0))
   })
+  const broke = broken.find(({ name }) => !neverRan(name)) ?? broken[0]
   const slow = SERVICES.find(({ name, oneShot }) => {
     const s = of(name)
     return s?.state === 'running' && (oneShot || s.health !== 'healthy')
@@ -689,15 +692,15 @@ export async function diagnoseSupabaseStart(states, logTail, skipped) {
   const service = (broke ?? slow)?.name
   if (service === undefined) return { kind: 'none' }
   const tail = await logTail(service)
-  const said = tail.findLast(line => line.includes(ERROR_MARK))
+  const said = neverRan(service) ? undefined : tail.findLast(line => line.includes(ERROR_MARK))
   const state = `${service} ${broke === undefined ? 'was not ready in time' : 'failed'}`
   const what = said === undefined ? state : said.slice(said.indexOf(ERROR_MARK) + ERROR_MARK.length)
   const report = (fixBy, hint, fixes = []) => ({ kind: /** @type {const} */ ('failed'), service, fixBy, hint, fixes, logTail: tail })
   const kovoFault = () =>
     report(
       'kovo',
-      `The lab's Supabase did not start: ${what}. This is a Kovo problem, not your lab file: update Kovo with ` +
-        '`kovo setup --json`, then retry.',
+      `The lab's Supabase did not start: ${what}. This is not a mistake in your lab file. Run \`kovo lab boot --json\`, which ` +
+        'starts all of it again. If that fails the same way, update Kovo with `kovo upgrade`, then boot again.',
     )
   const recreate = why =>
     report('kovo', `${why} Run \`kovo lab down --json\` (it deletes the lab's data), then boot again.`, [
@@ -708,6 +711,9 @@ export async function diagnoseSupabaseStart(states, logTail, skipped) {
   // What Postgres itself prints when the data directory was made by another major version.
   if (service === SUPABASE_DB && tail.some(line => line.includes('database files are incompatible with server')))
     return recreate("The lab's Supabase database was created with another Postgres version than `supabase.postgres` asks for now.")
+  // Each of these prints its own error about what .kovo/lab.json gave it. One that failed without a word did not get there.
+  if ([BOOTSTRAP, BUCKETS].includes(service) && said === undefined) return kovoFault()
+  if ([MIGRATE, SEED].includes(service) && broke !== undefined && said === undefined) return kovoFault()
   switch (service) {
     case MIGRATE:
       if (what === NO_STORAGE_TABLES) return kovoFault()
@@ -718,7 +724,7 @@ export async function diagnoseSupabaseStart(states, logTail, skipped) {
     case SEED:
       return report(
         'compose_file',
-        `The lab's Supabase could not run the seed files: ${what}. Fix \`supabase.seed\` in .kovo/lab.json using the log tail, ` +
+        `The lab's Supabase could not run the app's seed files: ${what}. The log tail names the file and the SQL error: fix it, ` +
           'then retry.',
       )
     case BOOTSTRAP:
@@ -736,8 +742,9 @@ export async function diagnoseSupabaseStart(states, logTail, skipped) {
     case REST:
       return report(
         'compose_file',
-        `The lab's Supabase could not serve the app's tables: ${what}. Every schema in \`supabase.api.schemas\` of ` +
-          '.kovo/lab.json must exist once the migrations ran: check it against the log tail, then retry.',
+        `The lab's Supabase could not serve the app's tables: ${what}. Every schema it serves (\`public\` and ` +
+          '`graphql_public`, unless .kovo/lab.json sets `supabase.api.schemas`) must exist once the migrations ran: check them ' +
+          'against the log tail, then retry.',
       )
     default:
       return kovoFault()

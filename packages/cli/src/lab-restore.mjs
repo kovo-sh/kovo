@@ -258,7 +258,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const started = closed.kind === 'gate_failed'
     ? { kind: /** @type {const} */ ('failed'), up: closed.up }
     : await recordingPulls(engine, input.home, model, () =>
-        bringLabUp(ctx, { attempt: 'restart', engine, project, lab, override, deadline, model: full, recreate: moved !== null }))
+        bringLabUp(ctx, { attempt: 'restart', engine, boot, lab, override, deadline, model: full, recreate: moved !== null }))
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(engine, {

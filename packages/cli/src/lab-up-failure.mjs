@@ -15,7 +15,9 @@ import { TRUST_SERVICE } from './lab-egress.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { boundedLogTail, lastLine, LAB_BOOT_LOG_TAIL_LINES, output } from './lab-network.mjs'
-import { completedOneShot, labelledOneShots, oneShotOutcome, oneShotServices, oneShotsToRefill } from './lab-oneshot.mjs'
+import {
+  completedOneShot, labelledOneShots, oneShotOutcome, oneShotServices, oneShotsToRefill, statesOfStart, withHandedOnWaits,
+} from './lab-oneshot.mjs'
 import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
@@ -37,58 +39,69 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  */
 
 /**
- * Start the lab's containers and wait for them. `compose up --wait` can report a one-shot that exited 0 as a failure: then
- * only the other services are waited for. A boot runs every one-shot; a restart leaves the finished ones alone (a plain
- * `up` would run a seed again on the data it already seeded), unless data kept in memory was emptied since
- * ({@link oneShotsToRefill}). `--no-deps` drops only the waits on services left out.
+ * Start the lab's containers and wait for them, always in the lab file's order. A boot runs every one-shot; a restart leaves
+ * the finished ones alone (a plain `up` would run a seed again on the data it already seeded), unless data kept in memory was
+ * emptied since ({@link oneShotsToRefill}).
+ *
+ * `compose up --wait` can report a one-shot that exited 0 as a failure, and then gives up on containers it was starting. So
+ * what is left is started again without the one-shots that are done, as long as another one got done since the last call.
  * @param {{ now: () => number }} ctx
- * @param {({ attempt: 'boot' } | { attempt: 'restart', engine: import('./lab-network.mjs').LabEngine, project: string }) & {
- *   lab: import('./lab-egress.mjs').LabCompose, override: string, deadline: number,
- *   model: import('./lab-oneshot.mjs').OneShotModel, recreate: boolean }} start `model`: with the services Kovo's `override`
- *   adds, when any service is a one-shot; `recreate`: the lab's networks were made anew, so every container is too (its
- *   volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone
+ * @param {{ attempt: UpAttempt, engine: import('./lab-network.mjs').LabEngine,
+ *   boot: import('./lab-boot-diagnostics.mjs').BootStops, lab: import('./lab-egress.mjs').LabCompose, override: string,
+ *   deadline: number, model: import('./lab-oneshot.mjs').OneShotModel, recreate: boolean }} start `model`: with the services
+ *   Kovo's `override` adds, when any service is a one-shot; `recreate`: the lab's networks were made anew, so every container
+ *   is too (its volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone
  * @returns {Promise<{ kind: 'up', refilled: boolean } | { kind: 'failed', up: RunResult }>} `up`: the compose call that
  *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied
  */
 export async function bringLabUp(ctx, start) {
-  const { attempt, lab, override, deadline, model, recreate } = start
+  const { attempt, engine, boot, lab, override, deadline, model, recreate } = start
   const oneShots = oneShotServices(model)
   const labelled = labelledOneShots(model)
-  const stdin = { input: Buffer.from(override) }
-  const compose = args => lab(['-f', '-', ...args], stdin)
   const declared = Object.keys(model.services ?? {})
-  let first = attempt === 'boot' ? [...LAB_UP_ARGS, '--remove-orphans'] : [...LAB_UP_ARGS]
+  const compose = (args, input) => lab(['-f', '-', ...args], { input: Buffer.from(input) })
+  /** `up` of these services alone, in order: `--no-deps` keeps compose from starting the others. */
+  const upOnly = (args, names) => compose([...args, '--no-deps', ...names], withHandedOnWaits(override, model, names))
+  const all = attempt === 'boot' ? [...LAB_UP_ARGS, '--remove-orphans'] : [...LAB_UP_ARGS]
+  let first = () => compose(all, override)
   let refilled = false
+  /** @type {Set<string>} */
+  let finished = new Set()
   if (recreate) {
-    first.push('--force-recreate')
+    first = () => compose([...all, '--force-recreate'], override)
     refilled = attempt === 'restart' && declared.some(name => name !== TRUST_SERVICE && oneShots.has(name))
-  } else if (start.attempt === 'restart' && declared.some(name => oneShots.has(name))) {
+  } else if (attempt === 'restart' && declared.some(name => oneShots.has(name))) {
     const ps = await lab(PS_ARGS)
     // Without the states Kovo cannot tell a finished seed: never run one again on a guess.
     if (ps.code !== 0) return { kind: 'failed', up: ps }
     const before = parseComposePs(ps.stdout)
     // Should this restart fail before the seed runs, its old end is still before the emptied service's start, so the next
     // one runs it.
-    const refill = await oneShotsToRefill(start.engine, start.project, model)
+    const refill = await oneShotsToRefill(engine, boot.project, model)
     if (refill.kind === 'unknown') return { kind: 'failed', up: refill.said }
     refilled = refill.services.length > 0
     const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
     for (const name of refill.services) unfinished.add(name)
-    const finished = new Set(before.map(s => s.service).filter(name => !unfinished.has(name)))
+    finished = new Set(before.map(s => s.service).filter(name => !unfinished.has(name)))
     const left = declared.filter(name => !finished.has(name)).sort()
-    if (finished.size > 0) first = [...LAB_UP_ARGS, '--no-deps', ...left]
+    if (finished.size > 0) first = () => upOnly(LAB_UP_ARGS, left)
   }
-  const up = await compose(first)
-  if (up.code === 0) return { kind: 'up', refilled }
-  const states = await serviceStates(lab)
-  const outcome = oneShotOutcome(states, oneShots, labelled)
-  if (outcome.kind === 'failed') return { kind: 'failed', up }
-  // A declared service without a container is why `up` failed: name it too, so the second call fails on it as well.
-  const missing = declared.filter(name => !labelled.has(name) && !states.some(s => s.service === name))
-  const waitFor = [...new Set([...outcome.waitFor, ...missing])].sort()
-  const seconds = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
-  const again = await compose(['up', '-d', '--no-build', '--wait', '--wait-timeout', seconds, '--no-deps', ...waitFor])
-  return again.code === 0 ? { kind: 'up', refilled } : { kind: 'failed', up: again }
+  const unawaited = new Set([...labelled].filter(name => !declared.some(s => Object.hasOwn(model.services?.[s]?.depends_on ?? {}, name))))
+  let up = await first()
+  for (let done = 0; up.code !== 0; ) {
+    const read = await serviceStates(lab)
+    const states = read.some(s => oneShots.has(s.service)) ? await statesOfStart(engine, boot, read, finished) : read
+    const outcome = oneShotOutcome(states, oneShots, unawaited)
+    const doneNow = states.filter(s => completedOneShot(s, oneShots)).length
+    if (outcome.kind === 'failed' || doneNow <= done) return { kind: 'failed', up }
+    done = doneNow
+    // A declared service without a container is why `up` failed: name it too, so the next call fails on it as well.
+    const missing = declared.filter(name => !labelled.has(name) && !states.some(s => s.service === name))
+    const waitFor = [...new Set([...outcome.waitFor, ...missing])].sort()
+    const seconds = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
+    up = await upOnly(['up', '-d', '--no-build', '--wait', '--wait-timeout', seconds], waitFor)
+  }
+  return { kind: 'up', refilled }
 }
 
 /** @type {Record<UpAttempt, { again: string, retry: string }>} */
