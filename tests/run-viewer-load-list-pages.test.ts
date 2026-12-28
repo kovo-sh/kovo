@@ -37,7 +37,9 @@ function tempDir(t: TestContext): string {
   return dir
 }
 
-const entryOf = (i: number, change: Partial<ManifestEntry> = {}): ManifestEntry => ({
+type CopiedEntry = Extract<ManifestEntry, { status: 'collected' }>
+
+const entryOf = (i: number, change: Partial<CopiedEntry> = {}): ManifestEntry => ({
   ...{ status: 'collected', runId: randomUUID(), from: 'worker-1', kovoVersion: 'f226b2e' },
   // Only the oldest run is of app-old, in bench-old, and failed.
   ...{ app: i === 0 ? 'app-old' : `app-${i % 2}`, benchmark: i === 0 ? 'bench-old' : 'nightly' },
