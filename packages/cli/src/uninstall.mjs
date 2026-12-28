@@ -68,7 +68,8 @@ const POSIX_RC_FILES = Object.freeze([
  *   `kovoHome` is `~/.kovo` (resolve it with `resolveHome`), `userHome` is `os.homedir()` (rc files live there).
  *   `stopBackground` stops every Kovo background process through its `<kovoHome>/run` pid record (the OpenRouter
  *   sign-in listener, start / lab boot jobs) first, so none restarts a lab or outlives the uninstall.
- *   `stopLabs` removes every lab `kovo lab boot` started (`labDownAll`), right after the stack stops.
+ *   `stopLabs` removes every lab `kovo lab boot` started (`labDownAll`), right after the stack stops;
+ *   none when the stack step found that only another Kovo uses this Docker.
  *   `stopStack` removes the stack's containers and keeps its volumes; for a `purge` it only stops them, because a lab may
  *   still use the volumes. `removeDockerData` then removes what Kovo has left in the user's Docker, volumes included, and
  *   checks that it is gone; `removeImages` does the same for images (both purge only). `removeWindowsUserPath` drops `binDir`
@@ -450,6 +451,8 @@ export async function uninstallLocal(ctx, home, purge) {
   let wsl = 'none'
   /** @type {KeptSandbox[]} */
   let keptSandboxes = []
+  /** @type {{ kind: 'skipped', reason: string } | null} why the stack step left this Docker to another Kovo */
+  let leftToOther = null
   const docker = dockerPurge(ctx, { home, config, ownedRuntime })
   // Read before the records that name the apps go.
   const apps = labApps(ctx, home)
@@ -461,6 +464,8 @@ export async function uninstallLocal(ctx, home, purge) {
       stopBackground: async () => stopBackgroundProcesses(home),
       stopLabs: async () => {
         if (purge) return docker.labs()
+        // `labDownAll` goes by the lab names alone, so it would remove the other Kovo's labs.
+        if (leftToOther !== null) return leftToOther
         if (!existsSync(stackPaths(home).compose))
           return { kind: 'skipped', reason: 'No stack files found.' }
         const results = await labDownAll(labEngine(ctx, home), home)
@@ -480,7 +485,10 @@ export async function uninstallLocal(ctx, home, purge) {
           return { kind: 'done', detail: 'Stopped the Kovo stack.' }
         } catch (error) {
           // This Kovo has nothing running there, so there is nothing to stop.
-          if (error instanceof OtherKovoError) return { kind: 'skipped', reason: `Another Kovo (${error.other}) uses this Docker.` }
+          if (error instanceof OtherKovoError) {
+            leftToOther = { kind: 'skipped', reason: `Another Kovo (${error.other}) uses this Docker.` }
+            return leftToOther
+          }
           return { kind: 'failed', detail: redactText(error?.message ?? error) }
         }
       },
