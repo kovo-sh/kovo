@@ -39,7 +39,7 @@ import {
   splitCleanSegs,
   isDyn,
   type StrSet,
-  extractEntryTenantMarkers,
+  scanEntryTenantMarkers,
   lookupEx,
   isReadEx,
   isCtrlArm,
@@ -225,7 +225,7 @@ function hasHostVerifiedMixedDualReadback(
       extractHostTargetMarkers(
         e,
         known,
-        x => extractEntryTenantMarkers(x, known),
+        x => scanEntryTenantMarkers(x, known),
         ctx.mintedIds,
         ctx.tenantAliases,
       ),

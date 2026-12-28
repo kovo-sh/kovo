@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 
 import {
   evaluateExchangeTenantPrivilege,
-  extractEntryTenantMarkers,
+  scanEntryTenantMarkers,
   parsePersonaPrivilegeProfile,
 } from '../src/server/composite-terminal.ts'
 import { analyzeCrossTenantTerminalEvidence } from '../src/server/kernel/invariants/baseline-disclosure.ts'
@@ -89,12 +89,15 @@ describe('host-known text-export tenant markers', () => {
   })
 
   it('composite terminal: entry markers gate text exports on the caller-supplied host-known tenants', () => {
-    assert.equal(extractEntryTenantMarkers(textExport('t1', 'id,tenant\n1,org_zz'), KNOWN).size, 0)
+    assert.equal(
+      scanEntryTenantMarkers(textExport('t1', 'id,tenant\n1,org_zz'), KNOWN).markers.size,
+      0,
+    )
     assert.deepEqual(
-      [...extractEntryTenantMarkers(textExport('t2', 'id\ttenant\n1\torg_b'), KNOWN)],
+      [...scanEntryTenantMarkers(textExport('t2', 'id\ttenant\n1\torg_b'), KNOWN).markers],
       ['org_b'],
     )
-    assert.equal(extractEntryTenantMarkers(textExport('t3', 'id,tenant\n1,org_b')).size, 0)
+    assert.equal(scanEntryTenantMarkers(textExport('t3', 'id,tenant\n1,org_b')).markers.size, 0)
   })
 
   it('kernel: a plain-text body echoing a non-host-known request tenant token keeps the reflected-only veto', () => {

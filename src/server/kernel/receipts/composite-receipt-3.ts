@@ -2,7 +2,7 @@ import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import {
   canonicalTenantOf,
-  extractEntryTenantMarkers,
+  scanEntryTenantMarkers,
   normalizeCompositeTerminalEndpoint as normRouteFam,
   serializeBodyText,
 } from '../../composite-terminal.ts'
@@ -321,8 +321,8 @@ export function buildReceiptCtx(
       probeTenantsOf(e, capIdx, alias.tenantAliases),
     )
   const markersOf = (e: Ex, kt: StrSet, mi?: StrSet): HostTargetMarkers =>
-    extractHostTargetMarkers(e, kt, x => extractEntryTenantMarkers(x, kt), mi, alias.tenantAliases)
-  // QA-B5CBADA71: an unreadable request stays `null` (Unreadable), never an empty marker set, so it can never drop out of
+    extractHostTargetMarkers(e, kt, x => scanEntryTenantMarkers(x, kt), mi, alias.tenantAliases)
+  // QA-B5CBADA71: an unreadable request or clipped response stays `null`, never an empty marker set, so it can never drop out of
   // a multi-arm union (`resolveReadableTarget`) and leave another arm's tenant as the target.
   const readableMarkersOf = (e: Ex, kt: StrSet, mi?: StrSet): StrSet | null =>
     readableHostMarkers(markersOf(e, kt, mi))

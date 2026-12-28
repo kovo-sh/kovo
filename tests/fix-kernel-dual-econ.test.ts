@@ -183,7 +183,10 @@ test('@kernel 1b: an admin-tenant or multi-tenant terminal-hop exchange still fa
 // ---------------------------------------------------------------------------------------------
 
 const KNOWN = new Set(['org_a', 'org_b'])
-const markerList = (m: HostTargetMarkers): string[] => (m.kind === 'markers' ? [...m.markers] : ['<unreadable>', ...m.pathMarkers])
+const markerList = (m: HostTargetMarkers): string[] =>
+  m.kind === 'markers'
+    ? [...m.markers]
+    : [`<${m.kind}>`, ...(m.kind === 'clipped' ? m.seenMarkers : m.pathMarkers)]
 const markers = (path: string, minted?: ReadonlySet<string>) =>
   markerList(extractHostTargetMarkers(entry(`m-${path}`, 'probe', 'GET', 200, path, DUAL, { ok: true }), KNOWN, undefined, minted)).sort()
 

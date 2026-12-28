@@ -998,7 +998,8 @@ function linkUsedOnOwnResource(
   ]
   return (
     named.some(l => l.digest === replayed && l.resource === r.requestSignedResource) &&
-    [...s.responseTenants].every(t => r.responseTenants.has(t)) &&
+    // A clipped replay may serve the source's tenant unseen: the veto holds.
+    (r.tenantsClipped || [...s.responseTenants].every(t => r.responseTenants.has(t))) &&
     (!s.responseScope || !r.responseScope || s.responseScope === r.responseScope)
   )
 }
@@ -1066,7 +1067,8 @@ export function hydrateCryptoScope(h: HCtx): void {
   const rAtt = linked ?? attDigest(rE),
     rArt = rAtt ?? (planes[2].kind === 'carried' ? planes[2].artifact : undefined)
   const labels = idx.personaRoleLabels ?? h.econCtx?.personaRoleLabels
-  const artSrcT = sDim.tenant,
+  // A clipped source may serve the replay's tenant unseen: its tenant is unread, never the opener's own persona tenant.
+  const artSrcT = sDim.tenantsClipped ? '' : sDim.tenant,
     artRSelT = selectHostBoundCryptoTargetTenant(rDim.responseTenants, artSrcT, hostKnown),
     artDstT =
       artRSelT ||
@@ -1107,7 +1109,7 @@ export function hydrateCryptoScope(h: HCtx): void {
     sVeto =
       sSigned ||
       ([sDim.issuedSignedResource, prg?.resource, sPresented].includes(rSigned) ? rSigned : '')
-  const srcT = bind.bearer ? sDim.personaTenant : artSrcT,
+  const srcT = bind.bearer ? sDim.personaTenant : sDim.tenantsClipped ? artDstT : artSrcT,
     rSelT = bind.bearer
       ? selectHostBoundCryptoTargetTenant(rDim.responseTenants, srcT, hostKnown)
       : artRSelT
