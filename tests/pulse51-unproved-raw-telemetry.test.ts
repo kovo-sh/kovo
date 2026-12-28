@@ -114,9 +114,7 @@ describe('unproved_* footer segments', () => {
       answer('GET', '/orders', persona, 200)
       answer('GET', '/orders', persona, 200, B)
     }
-    assert.deepEqual(unproved(), [
-      'unproved_cross_persona_2xx=2 (reads=2 writes=0)',
-    ])
+    assert.deepEqual(unproved(), ['unproved_cross_persona_2xx=2 (reads=2 writes=0)'])
     assert.deepEqual(
       adapter.coverage().unproved_cross_persona_2xx.map(r => [r.origin, r.op, r.personas]),
       [A, B].map(origin => [origin, 'GET /orders', ['alice', 'bob']]),
