@@ -4,10 +4,21 @@
  */
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
+import { innermostCanaryObjectId } from '../../kernel/support/canary-object-custody.ts'
+import { requestPathSegments } from '../../kernel/support/object-address.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
-import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import { isAnonymousKisFact, namesProbedObject } from '../policy-corroboration/wire-facts.ts'
+import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
 import { kernelJudgmentOf } from '../replay/kis-host-gap-capsule.ts'
-import { integrityReadingOf, refutedReadingOf } from './reject-lattice.ts'
+import { integrityReadingOf, refutedReadingOf, type ProbeSelection } from './reject-lattice.ts'
 import type { StageEReading } from './stage-e-reading.ts'
 
 export const isAccessControlCapsule = (s: KernelInputSnapshotV1): boolean =>
@@ -40,6 +51,37 @@ export interface RowRefutation {
 
 const REFUTES_NOTHING: RowRefutation = { reach: 'none', alone: false }
 
+/** `probe` asks by path for the object whose id `shown` (the answer to `f`) gives the canary, in the collection `f` names. */
+function addressesShownObject(f: KisFact, shown: string, canary: string, probe: KisFact): boolean {
+  const json = parseJsonSafe(shown)
+  const id = json.ok ? innermostCanaryObjectId(json.value, canary) : null
+  const [asked, sent] = [requestPathSegments(probe.path), requestPathSegments(f.path)]
+  if (id === null || asked === null || sent === null || asked.at(-1) !== id) return false
+  const collection = sent.at(-1) === id ? sent.at(-2) : sent.at(-1)
+  return collection !== undefined && asked.at(-2) === collection
+}
+
+/**
+ * Whether the sealed wire shows that the probe selected the object holding the victim canary: before the probe, another
+ * authenticated persona was served the canary by the request the probe repeats, or under the id the probe asks for.
+ */
+function probeSelectionOf(s: KernelInputSnapshotV1): ProbeSelection {
+  const canary = s.claims.victimCanary
+  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+  if (!canary || probe === undefined || probe.seq === null) return 'unattested'
+  const { seq: probedAt, origin, actorPersona } = probe
+  const isSelected = s.facts.some(f => {
+    if (f.seq === null || f.seq >= probedAt || f.origin !== origin) return false
+    if (isActorlessKisFact(f) || isAnonymousKisFact(s, f) || f.actorPersona === actorPersona)
+      return false
+    const shown =
+      typeof f.responseBody === 'string' ? f.responseBody : JSON.stringify(f.responseJson ?? null)
+    if (!outcomeIsOk(foldStatus(f.status)) || !carriesCanaryBytes(shown, canary)) return false
+    return namesProbedObject(s, f, probe) || addressesShownObject(f, shown, canary, probe)
+  })
+  return isSelected ? 'owner_object' : 'unattested'
+}
+
 /** The reading of the reject code itself, for a rejection a kernel oracle judged. */
 function codeRefutationOf(
   s: KernelInputSnapshotV1,
@@ -47,7 +89,7 @@ function codeRefutationOf(
   code: string,
 ): RowRefutation {
   if (cls === 'refuted') {
-    const reading = refutedReadingOf(code)
+    const reading = refutedReadingOf(code, probeSelectionOf(s))
     switch (reading) {
       case 'target_safe':
         return { reach: 'own_oracle', alone: true }

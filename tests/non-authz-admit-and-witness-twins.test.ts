@@ -31,7 +31,7 @@ import {
   createSeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { startJsonFixture } from './helpers/universal-prove-loopback.ts'
-import { ORIGIN } from './helpers/wire-veto-intake.ts'
+import { CANARY_ABSENT, ORIGIN, ownerSighted } from './helpers/wire-veto-intake.ts'
 
 const ITEM = '/api/items/7'
 
@@ -47,7 +47,7 @@ interface AttemptShape {
 /** SYNTHETIC: one kernel-rejected attempt on `GET /api/items/7`. */
 function attempt({ oracle, code, status = 200, persona = 'member_a', causal }: AttemptShape) {
   const rejected = { confirmed: false, reasonCode: code, rejectedBy: code, reason: 'rejected' }
-  return {
+  const sealed = {
     ...{ schemaVersion: causal === undefined ? 1 : 3, opId: null, outcome: 'rejected' },
     ...{ oracle: causal === undefined ? oracle : 'causal_authz', reasonCode: code },
     failedStage: causal?.leaf ?? null,
@@ -63,6 +63,7 @@ function attempt({ oracle, code, status = 200, persona = 'member_a', causal }: A
     ...{ canaries: [], policyPremise: null, verdict: rejected },
     ...(causal === undefined ? {} : { causal: { family: causal.family } }),
   } as unknown as KernelInputSnapshotV1
+  return code === CANARY_ABSENT ? ownerSighted(sealed) : sealed
 }
 
 const select = (

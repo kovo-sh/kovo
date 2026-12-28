@@ -72,6 +72,7 @@ type WireState =
   | 'cross_persona_unproved'
   | 'unsent_write_beside_2xx'
   | 'single_persona_write_unproved'
+  | 'redirected_write_unproved'
   | 'single_persona_read_unproved'
   | 'unsent_write'
   | 'unsent_read'
@@ -79,14 +80,13 @@ type WireState =
 
 function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
   const isWrite = isStateChangingMethod(row.method)
-  if (row.proveAttempts > 0) return 'other'
   switch (row.personaCoverage) {
     case 'cross_persona_2xx':
       return 'cross_persona_unproved'
     case 'single_persona_2xx':
       return isWrite ? 'single_persona_write_unproved' : 'single_persona_read_unproved'
     case 'redirect_only':
-      return 'other'
+      return isWrite ? 'redirected_write_unproved' : 'other'
     case 'unserved':
       if (Object.keys(row.answeringPersonas).length > 0) return 'other'
       if (!isWrite) return 'unsent_read'
@@ -98,9 +98,10 @@ function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
 
 /**
  * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph), by wire
- * state: operations served `2xx` across personas and never proved; unsent writes on a path another method served; ones
- * served to a single persona and never proved, writes first; every other unsent operation, the methods an `Allow` header
- * declared included; every other open one; directories. Unsent writes keep the order of `unsentMutating`, the rest theirs.
+ * state: operations served `2xx` across personas; unsent writes on a path another method served; writes served to a single
+ * persona, then ones answered only by a redirect, then reads served to a single persona; every other unsent operation, the
+ * methods an `Allow` header declared included; every other open one; directories. A prove attempt that left a family open
+ * moves no row. Unsent writes keep the order of `unsentMutating`, the rest theirs.
  */
 export function frontierItemsOf(f: {
   readonly open: readonly OpenOperationRow[]
@@ -140,7 +141,8 @@ export function frontierItemsOf(f: {
   const dirs = (f.dirs ?? []).map((row): FrontierItem => ({ kind: 'source_dir', ...row }))
   return [
     ...operationsIn('cross_persona_unproved', 'unsent_write_beside_2xx'),
-    ...operationsIn('single_persona_write_unproved', 'single_persona_read_unproved'),
+    ...operationsIn('single_persona_write_unproved', 'redirected_write_unproved'),
+    ...operationsIn('single_persona_read_unproved'),
     ...operationsIn('unsent_write', 'unsent_read'),
     ...siblings,
     ...operationsIn('other'),
@@ -211,13 +213,14 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
   const name = claimNameOf(claimOf(item))
   switch (item.kind) {
     case 'operation': {
-      const { answeringPersonas, personaCoverage, proveAttempts, outstandingProofFamilies } =
-        item.row
+      const { answeringPersonas, personaCoverage, redirectLocations } = item.row
+      const { proveAttempts, outstandingProofFamilies } = item.row
       const facts = [
         `answered=${answeredOf(answeringPersonas)}`,
         `coverage=${personaCoverage}`,
         `proveAttempts=${proveAttempts}`,
         `outstanding=${outstandingProofFamilies.join(',')}`,
+        ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
         // Who already got a `2xx` on this path: a persona to send the write as.
         ...(item.sibling2xxPersonas.length > 0
           ? [`sibling2xxPersonas=${item.sibling2xxPersonas.join(',')}`]

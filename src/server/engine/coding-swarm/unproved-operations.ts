@@ -79,6 +79,8 @@ export interface OpenOperationRow {
   readonly answeringPersonas: Readonly<Record<string, readonly number[]>>
   /** Read off the same answers, universes kept apart (`answeringPersonas` alone does not tell them apart). */
   readonly personaCoverage: PersonaCoverage
+  /** The distinct routes its redirects pointed at, whoever drew them (`[]`: none, or no `Location`). */
+  readonly redirectLocations: readonly string[]
   /** Settled prove rounds of this run on it, whatever each verdict. */
   readonly proveAttempts: number
   /** Asked families not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
@@ -187,7 +189,8 @@ function proofFamilyOf(route: ProveOracleDescriptor): ProofFamily {
 /**
  * Whether a verdict of this run settles its own claim: the kernel confirmed it, or its reject code is a refutation in the
  * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). A defect of
- * the attempt or its script, an open policy, an unarmed host and a missing or unregistered code leave the claim owed.
+ * the attempt or its script, an open policy, an unarmed host and a missing or unregistered code leave the claim owed, and
+ * so does a canary absence: the ledger holds no fact that the probe selected the owner's object.
  */
 function isSettling({ phase, verdict, reasonCode }: SurfaceProof): boolean {
   if (phase === 'prior_run') return false
@@ -296,12 +299,10 @@ function refusedPersonasOf(operations: readonly SurfaceOperationRecord[]): Reado
 export const isTriedByOthers = (r: SinglePersonaRow): boolean =>
   r.personas.length + r.otherPersonas.length > 1
 
-/** The distinct routes this session's redirects pointed at, first-seen order. */
+/** The distinct routes the redirects among `answers` pointed at, first-seen order. */
 const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ...new Set(
-    answers
-      .filter(a => a.phase === 'live' && isRedirect(a.status))
-      .flatMap(a => a.locationTemplate ?? []),
+    answers.filter(a => isRedirect(a.status)).flatMap(a => a.locationTemplate ?? []),
   ),
 ]
 
@@ -331,6 +332,7 @@ function openRowOf(
     origin,
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
     personaCoverage: personaCoverageOf(answers),
+    redirectLocations: locationsOf(answers),
     proveAttempts: (record?.proofs ?? [])
       .filter(p => p.phase !== 'prior_run')
       .reduce((sum, p) => sum + p.attempts, 0),
@@ -388,7 +390,10 @@ export function unprovedOperationsOf(
       const rows = isCrossPersonaSignal(o.answers, served) ? signalled : oneSided
       rows.push({ ...row, access, personas: served, otherPersonas, refusedElsewhere })
     } else if (redirected.length > 0 && mounted === null)
-      redirectOnly.push({ ...row, access, personas: redirected, locations: locationsOf(o.answers) })
+      redirectOnly.push({
+        ...{ ...row, access, personas: redirected },
+        locations: locationsOf(liveAnswersOf(o.answers)),
+      })
     // What the source spelling stands for, unless that one is settled.
     if (mounted?.record && !settledCoverageOf(mounted.record).outstanding.includes('authz'))
       continue

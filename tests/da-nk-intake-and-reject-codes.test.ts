@@ -20,7 +20,7 @@ import {
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { publicObject, vetoesOf } from './helpers/wire-veto-intake.ts'
+import { CANARY_ABSENT, ownerSighted, publicObject, vetoesOf } from './helpers/wire-veto-intake.ts'
 
 const SETUP_CODES = [
   'after_readback_precedes_probe',
@@ -57,12 +57,13 @@ test('a wire veto is recorded under the class it judged, on the object it was re
 /** SYNTHETIC: a member's served read whose only reject is the missing role premise (admissible). */
 function servedRead(reasonCode: string): KernelInputSnapshotV1 {
   const round = publicObject(DOC)
-  return {
+  const sealed: KernelInputSnapshotV1 = {
     ...round,
     reasonCode,
     facts: round.facts.filter(f => f.isAnonymous !== true),
     claims: { ...round.claims, transcript: ['p'] },
   }
+  return reasonCode === CANARY_ABSENT ? ownerSighted(sealed) : sealed
 }
 const leadsBeside = (reasonCode: string): readonly StoredVerificationLead['operationKey'][] =>
   selectWireLeads({

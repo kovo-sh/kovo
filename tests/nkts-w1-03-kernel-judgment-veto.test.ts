@@ -30,11 +30,11 @@ import {
 } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
-import { ORIGIN } from './helpers/wire-veto-intake.ts'
+import { CANARY_ABSENT, ORIGIN, ownerSighted } from './helpers/wire-veto-intake.ts'
 
 const ITEM = '/api/items/7'
 const ORACLE = 'tenancy_canary'
-const SAFE = 'canary_absent_from_probe_data'
+const SAFE = CANARY_ABSENT
 const GAP = 'missing_role_restriction_premise'
 
 interface Shape {
@@ -46,7 +46,7 @@ interface Shape {
   readonly probe?: string
 }
 
-/** SYNTHETIC: one rejected round on `GET /api/items/7`. */
+/** SYNTHETIC: one rejected round on `GET /api/items/7`, whose owner was served the canary a `SAFE` probe lacks. */
 function round(shape: Shape = {}): HostGapRound {
   const { code = SAFE, status = 200, persona = 'member_a', path = ITEM } = shape
   const { oracle = ORACLE, probe = 'p' } = shape
@@ -56,11 +56,12 @@ function round(shape: Shape = {}): HostGapRound {
     ...{ actorPersona: persona, actorTenant: persona === null ? null : 'team-a' },
     isAnonymous: persona === null,
   }
-  return {
+  const rejected: HostGapRound = {
     ...{ oracle, reasonCode: code, reason: 'rejected', missingFact: null, facts: [fact] },
     claims: { probe, anonControls: [], controls: [], transcript: [probe] },
     canaries: [],
   }
+  return code === SAFE ? ownerSighted(rejected) : rejected
 }
 
 /** The same round as a codec-backed kernel capsule: no custody tag. */

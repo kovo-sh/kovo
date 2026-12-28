@@ -25,6 +25,30 @@ import { setupApprovedRun } from '../v4-tier-helpers.ts'
 export const ORIGIN = 'http://app-a.test'
 const RBAC = 'intra_tenant_rbac'
 
+/** The reject code that shows the target safe only on the object the owner was seen to hold ({@link ownerSighted}). */
+export const CANARY_ABSENT = 'canary_absent_from_probe_data'
+const OWNER_CANARY = 'kovo-owner-canary-4f9a1c7e'
+
+/** SYNTHETIC: `round`, before whose probe the object's owner sent the very same request and was served their canary. */
+export function ownerSighted<
+  R extends Pick<KernelInputSnapshotV1, 'facts' | 'claims'>,
+>(round: R): R {
+  const probe = round.facts.find(f => f.exchangeId === round.claims.probe)
+  assert.ok(probe)
+  const seq = probe.seq ?? 1
+  const { responseJson: _json, isAnonymous: _anon, ...request } = probe
+  const owner: KisFact = {
+    ...{ ...request, exchangeId: `${probe.exchangeId}-owner`, seq: seq - 1, status: 200 },
+    ...{ actorPersona: 'owner_b', actorTenant: 'team-b' },
+    responseBody: JSON.stringify({ id: 7, note: OWNER_CANARY }),
+  }
+  return {
+    ...round,
+    facts: [...round.facts.map(f => (f === probe ? { ...f, seq } : f)), owner],
+    claims: { ...round.claims, victimCanary: OWNER_CANARY },
+  }
+}
+
 /** SYNTHETIC: a rejected round on `path`, whose object an anonymous caller was served too. */
 export function publicObject(path: string, over: Partial<KisFact> = {}): KernelInputSnapshotV1 {
   const body = { id: 1, title: 'Published plan' }
