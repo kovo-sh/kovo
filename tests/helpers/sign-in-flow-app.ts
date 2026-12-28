@@ -62,23 +62,18 @@ const labCa: any = await import(
 )
 const IDP_HOST = 'idp.example.test'
 
-/** An HTTPS provider with the lab provider's sign-in form; `handBack` is its answer to every sign-in. */
-export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) => FlowAnswer) {
-  const signIns: string[] = []
-  let appOrigin = ''
+/** An HTTPS origin the lab gate routes to, answering each request by `answer`; `vendor` names who fakes it. */
+export async function routedProvider(
+  t: TestContext,
+  vendor: string,
+  answer: (req: IncomingMessage, body: string) => FlowAnswer,
+) {
   const ca = labCa.createLabCa('app-a', Date.now())
   const leaf = labCa.issueLeaf(ca, [IDP_HOST], Date.now())
   const server = createServer({ cert: leaf.cert, key: leaf.key }, async (req, res) => {
-    let form = ''
-    for await (const chunk of req) form += String(chunk)
-    if (req.method === 'POST') {
-      signIns.push(new URLSearchParams(form).get(LAB_IDP_FIELDS.account) ?? form)
-      return send(res, handBack(appOrigin))
-    }
-    send(res, {
-      body: `<form method="post"><input name="${LAB_IDP_FIELDS.account}">
-        <input name="${LAB_IDP_FIELDS.proof}"><button type="submit">Sign in</button></form>`,
-    })
+    let body = ''
+    for await (const chunk of req) body += String(chunk)
+    await send(res, answer(req, body))
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -87,11 +82,28 @@ export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) 
   const proxy = await connectGate(t, new Map([[`${IDP_HOST}:443`, port]]))
   const routes: LabVendorRoutes = {
     ...{ kind: 'gate', proxy, caPem: ca.cert as string },
-    hosts: [{ host: IDP_HOST, vendor: LAB_IDP_VENDOR, label: 'IdP' }],
+    hosts: [{ host: IDP_HOST, vendor, label: 'IdP' }],
   }
+  return { routes, origin: `https://${IDP_HOST}` }
+}
+
+/** An HTTPS provider with the lab provider's sign-in form; `handBack` is its answer to every sign-in. */
+export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) => FlowAnswer) {
+  const signIns: string[] = []
+  let appOrigin = ''
+  const { routes, origin } = await routedProvider(t, LAB_IDP_VENDOR, (req, form) => {
+    if (req.method === 'POST') {
+      signIns.push(new URLSearchParams(form).get(LAB_IDP_FIELDS.account) ?? form)
+      return handBack(appOrigin)
+    }
+    return {
+      body: `<form method="post"><input name="${LAB_IDP_FIELDS.account}">
+        <input name="${LAB_IDP_FIELDS.proof}"><button type="submit">Sign in</button></form>`,
+    }
+  })
   return {
     ...{ routes, signIns },
-    signInUrl: `https://${IDP_HOST}${LAB_IDP_SIGN_IN_PATH}?request=r-1`,
-    returnTo: (origin: string) => void (appOrigin = origin),
+    signInUrl: `${origin}${LAB_IDP_SIGN_IN_PATH}?request=r-1`,
+    returnTo: (app: string) => void (appOrigin = app),
   }
 }

@@ -90,6 +90,7 @@ import {
   signInThrough,
 } from './lab-idp-sign-in.ts'
 import { reachSignInProvider } from './provider-control.ts'
+import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /**
@@ -196,6 +197,7 @@ export async function browserLoginStrategy(
   let unanswered: UnansweredNavigation | null = null
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
+  let codeTyped = false
   const fill = async (field: AuthBrowserLocator, value: string): Promise<void> => {
     assertNotContained()
     opened().writes.beforeTyping()
@@ -207,6 +209,7 @@ export async function browserLoginStrategy(
     assertNotContained()
     opened().writes.beforeTyping()
     typed.push(code)
+    codeTyped = true
     await field.fill('', { timeout: 5_000 })
     await field.pressSequentially(code, { timeout: 5_000 })
   }
@@ -245,8 +248,13 @@ export async function browserLoginStrategy(
     activity.begin(intent.kind === 'mfa' ? intent.typed : null)
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
-      const reached = await firstReached(p, next, deps.timeoutMs)
-      if (next.length === 0 || reached?.state === 'hidden')
+      // A page that stands at a write Kovo refused shows nothing next.
+      const { stopped } = submitting
+      const reached = await Promise.race([
+        firstReached(p, next, deps.timeoutMs),
+        onceAborted(stopped),
+      ])
+      if (next.length === 0 || reached?.state === 'hidden' || stopped.aborted)
         await activity.quiet(submitting.over, deps.timeoutMs)
     })
   }
@@ -529,13 +537,35 @@ export async function browserLoginStrategy(
       await submitStep(signInBrowser, intent, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
       // A refused code may show its field again only once the page has settled.
       await activity.quiet(signal ?? new AbortController().signal, 5_000)
-      if (await otpVisible(page)) {
+      if ((await otpVisible(page)) && !writes.stoppedAfterProvider()) {
         if (mailed?.kind === 'code')
           throw new PersonaAuthError('AUTH_FAILED', refusedMailMessage(email, mailed.kind))
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
     }
     step = 'completion'
+    // Every path's cookies: a `urls` argument would also path-match and drop `Path=/app` ones. Identity-provider
+    // cookies stay out, so they never pass for this app's session.
+    const appCookies = async () =>
+      personaCookieRecords(await context.cookies()).filter(cookie =>
+        persona.originAllowlist.some(entry => {
+          const origin = URL.parse(entry)
+          return origin !== null && cookieAppliesToOrigin(cookie, origin)
+        }),
+      )
+    // The provider signed the account in, and the page still asks: it stands at a write Kovo refused.
+    if (
+      writes.stoppedAfterProvider() &&
+      ((await otpVisible(page)) || (await signInFormRendered(page)))
+    ) {
+      const appUrl = `${targetOrigin}/`
+      const opening = { ...{ appUrl, timeoutMs: deps.timeoutMs }, assertLive, appCookies }
+      if (!(await openSignedInAtProvider(signInBrowser, opening)))
+        throw new PersonaAuthError(
+          'AUTH_FAILED',
+          `The identity provider accepted what Kovo typed, but the browser held no session from it when Kovo opened ${appUrl} again.`,
+        )
+    }
     // The page stays open while its session is read and proven: from here on it writes nothing.
     writes.markSignedIn()
     // A throttled sign-in request signs nobody in, whatever anonymous cookies (such as a CSRF one) the app set.
@@ -562,14 +592,7 @@ export async function browserLoginStrategy(
       )
     }
 
-    // Every path's cookies: a `urls` argument would also path-match and drop `Path=/app` ones. Identity-provider
-    // cookies stay out, so they never pass for this app's session.
-    const cookieRecords = personaCookieRecords(await context.cookies()).filter(cookie =>
-      persona.originAllowlist.some(entry => {
-        const origin = URL.parse(entry)
-        return origin !== null && cookieAppliesToOrigin(cookie, origin)
-      }),
-    )
+    const cookieRecords = await appCookies()
     const candidates = candidatesIn(seen.exchanges)
     const settled = await settleSessionHeaders({
       ...{ deps, persona: persona.handle, identifier: email, candidates, pass, signal, tenantId },
@@ -680,7 +703,18 @@ export async function browserLoginStrategy(
     if (browser === undefined || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, step, navStatus, pageLoad, unanswered, blocks, typed, responderOf, candidatesIn },
+      ...{
+        error,
+        step,
+        navStatus,
+        pageLoad,
+        unanswered,
+        blocks,
+        typed,
+        codeTyped,
+        responderOf,
+        candidatesIn,
+      },
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })

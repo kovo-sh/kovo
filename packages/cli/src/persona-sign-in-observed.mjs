@@ -20,9 +20,9 @@ import { assertNever } from './util.mjs'
  *   proxy made one; `status` is that page's, never the app's
  * @typedef {SignInResponderError | SignInUnansweredRequest} SignInErrorResponse
  * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string,
- *   needed: boolean, refusedBy: 'kovo' | 'origin_limit' }} SignInBlockedRequest a request of the sign-in browser that Kovo
+ *   needed: boolean, refusedBy: 'kovo' | 'write_gate' | 'origin_limit' }} SignInBlockedRequest a request of the sign-in browser that Kovo
  *   itself refused; the server's message leads with it when it is `needed` (its loss can stop the sign-in). `origin_limit`:
- *   it went to an origin the persona was not added with
+ *   it went to an origin the persona was not added with; `write_gate`: Kovo's rule for what a sign-in page may write
  * @typedef {{ reason: 'lab_app_not_running', origin: string, observed: 'host_unresolved' | 'no_answer' }} LabAppNotRunning
  *   the sign-in page never opened because the lab app at `origin` is down
  * @typedef {'finished' | 'timed_out' | 'failed'} SignInPageLoad how opening the sign-in page went, whichever step asked for it
@@ -37,6 +37,7 @@ import { assertNever } from './util.mjs'
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
 const NO_ANSWER_REASONS = /** @type {const} */ (['time_limit', 'connection_refused', 'connection_reset', 'failed'])
+const REFUSERS = /** @type {const} */ (['kovo', 'write_gate', 'origin_limit'])
 const INPUT_NAMES = /** @type {const} */ ([
   ['identifier', 'email/username'],
   ['password', 'password'],
@@ -77,7 +78,7 @@ function parseBlockedRequest(raw) {
     resourceType: typeof r.resourceType === 'string' ? r.resourceType : null,
     url: typeof r.url === 'string' ? r.url : null, code: r.code, reason: r.reason,
     needed: r.needed === true,
-    refusedBy: /** @type {const} */ (r.refusedBy === 'origin_limit' ? 'origin_limit' : 'kovo'),
+    refusedBy: REFUSERS.find(who => who === r.refusedBy) ?? 'kovo',
   }
 }
 
@@ -274,6 +275,20 @@ function updateFirst(update) {
 }
 
 /**
+ * What to do about a write Kovo's own rule refused: a newer Kovo need not change that rule, so the way that works now comes
+ * first, and an update is named only when there is one.
+ * @param {string[]} handles @param {string} projectId @param {import('./install-update.mjs').InstallUpdate} update
+ */
+function addAnotherWay(handles, projectId, update) {
+  const newer = update.kind === 'available' ? `. ${update.what} is out and may sign it in by itself: \`${update.command}\`` : ''
+  return removeEach(handles, projectId,
+    "Kovo's own rule for what a sign-in page may send refused what data.check.signIn.blockedRequests lists, so do not change "
+      + '--login-url or the secret. Add the account another way: ask the user to sign in to it once in their own browser and export '
+      + "Playwright's storageState.json, remove the persona, then add it again with --storage-state <file> (or --kind cookie with "
+      + `its session cookie)${newer}`)
+}
+
+/**
  * The concrete next step for a sign-in that failed at the observed step, or for the app's or identity provider's error
  * answer when there was one. `null`: the outcome's own remediation applies (the completion check is a refusal of the
  * credentials, which `rejected` already handles).
@@ -315,6 +330,7 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
   // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
   if (blockedByKovo(o)) {
     if (update === null) throw new Error('a sign-in that Kovo itself refused needs the answer of installUpdate')
+    if (stopped?.refusedBy === 'write_gate') return addAnotherWay(handles, projectId, update)
     const [next, command] = updateFirst(update)
     return [{
       text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '

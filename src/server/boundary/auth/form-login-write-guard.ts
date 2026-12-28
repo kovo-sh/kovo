@@ -28,6 +28,10 @@
  * - A header made for a credential signs a write on sight. The exceptions are exact values the host knows beforehand: the
  *   app's own (`loginConfig.headers`), the public client headers Kovo minted for the lab's gateway, on that origin alone
  *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out.
+ * - A page may stand still at a refused write although the identity provider has accepted the secret: a provider's library
+ *   that tells the app before it stores the session. That write stays refused. The gate only remembers both facts, and
+ *   which values came with that yes or after it, so that the host can open the app again, by reads alone, and see whether
+ *   the browser is signed in (`provider-session.ts`). It lets nothing more leave for it.
  *
  * What still passes:
  * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie or a token the
@@ -109,6 +113,14 @@ type IdpHandoff =
   | { readonly kind: 'open'; readonly signedIn: boolean }
   | { readonly kind: 'used' }
 
+/**
+ * What an identity provider made of the secret typed in the last step. `given`: what it first gave with its yes or after
+ * it. `stopped`: a write of the page to the app was refused since, and the page has not gone on to another document.
+ */
+type ProviderAnswer =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'accepted'; readonly given: Set<string>; readonly stopped: boolean }
+
 /** What an answer to a write that committed nothing leaves for the ones after it in the step. */
 type Latch =
   | { readonly kind: 'open' }
@@ -140,6 +152,7 @@ interface HostStep {
   readonly kind: 'submitting'
   readonly intent: SignInStepIntent
   readonly over: AbortController
+  readonly stopped: AbortController
   latch: Latch
   /** The host has pressed; the first navigation by a write after that is its own. */
   press: 'awaited' | 'pressed' | 'navigated'
@@ -170,6 +183,8 @@ type SignInPhase =
 export interface SignInStepHandle {
   /** Aborted once the step admits no more writes. */
   readonly over: AbortSignal
+  /** Aborted once a write was refused after an identity provider accepted the secret: the page may wait for it for good. */
+  readonly stopped: AbortSignal
   /** Called right before the host presses the control that submits the step. */
   press(): void
 }
@@ -204,6 +219,7 @@ export class SignInCustodyGate {
   #phase: SignInPhase = { kind: 'unattested' }
   #epoch: AuthCausalEpoch = 'anonymous'
   #handoff: IdpHandoff = { kind: 'none' }
+  #provider: ProviderAnswer = { kind: 'none' }
   /** The sign-in's page is on an origin that is not the app's. */
   #away = false
   /** Values the browser had sent before anything gave them: no answer issued those. */
@@ -231,16 +247,22 @@ export class SignInCustodyGate {
   ): Promise<T> {
     this.#assertSigningIn()
     const step: HostStep = {
-      ...{ kind: 'submitting', intent, over: new AbortController() },
+      ...{
+        kind: 'submitting',
+        intent,
+        over: new AbortController(),
+        stopped: new AbortController(),
+      },
       ...{ latch: { kind: 'open' }, press: 'awaited', wroteSincePress: false },
       ...{ wrote: false, wroteUncommitted: false, spent: false, closing: false },
     }
     this.#phase = step
+    this.#provider = { kind: 'none' }
     const press = (): void => {
       if (step.press === 'awaited') step.press = 'pressed'
     }
     try {
-      const result = await action({ over: step.over.signal, press })
+      const result = await action({ over: step.over.signal, stopped: step.stopped.signal, press })
       await this.#drain(step, drainMs)
       return result
     } finally {
@@ -315,6 +337,24 @@ export class SignInCustodyGate {
     this.#index(this.#fromIdp, fragmentValues(fragment))
   }
 
+  /** Whether the page stands at a write refused here after an identity provider accepted what the host typed last. */
+  stoppedAfterProvider(): boolean {
+    return this.#provider.kind === 'accepted' && this.#provider.stopped
+  }
+
+  /** Whether an identity provider first gave one of `values` when it accepted what the host typed last, or after that. */
+  cameWithProviderYes(values: readonly string[]): boolean {
+    const provider = this.#provider
+    if (provider.kind !== 'accepted') return false
+    return values.flatMap(carriedForms).some(value => provider.given.has(value))
+  }
+
+  #noteStopped(): void {
+    if (this.#provider.kind !== 'accepted') return
+    this.#provider = { ...this.#provider, stopped: true }
+    if (this.#phase.kind === 'submitting') this.#phase.stopped.abort()
+  }
+
   #assertSigningIn(): void {
     const { kind } = this.#phase
     if (kind === 'signed_in' || kind === 'operator_step')
@@ -366,7 +406,7 @@ export class SignInCustodyGate {
       case 'other':
         return CONTINUE
       case 'exact':
-        return read ? await this.#read(request) : await this.#write(request)
+        return read ? await this.#read(request) : await this.#writeOrStop(request)
       default:
         return assertNever(request.destination)
     }
@@ -377,6 +417,7 @@ export class SignInCustodyGate {
     const returning = this.#away
     this.#away = request.destination !== 'exact'
     if (this.#away || !read) return
+    if (this.#provider.kind === 'accepted') this.#provider = { ...this.#provider, stopped: false }
     const step = this.#phase
     // Another page is not the one that lost its sign-in; a refused form submit is, and leaves its page where it was.
     if (step.kind === 'idle') this.#phase = { kind: 'idle', lostSignIn: null }
@@ -441,6 +482,12 @@ export class SignInCustodyGate {
         ([name, value]) => name === 'authorization' && isTypedBasic(value, intent),
       )
     )
+  }
+
+  async #writeOrStop(request: SignInRequest): Promise<SignInRequestRuling> {
+    const ruling = await this.#write(request)
+    if (ruling.kind === 'refuse') this.#noteStopped()
+    return ruling
   }
 
   async #write(request: SignInRequest): Promise<SignInRequestRuling> {
@@ -608,7 +655,13 @@ export class SignInCustodyGate {
   ): void {
     switch (role.kind) {
       case 'identity_provider':
-        if (delivery.kind === 'read') this.#index(this.#fromIdp, delivery.values)
+        if (role.spends && step !== null && status < 400 && step.intent.kind !== 'identifier')
+          this.#provider = { kind: 'accepted', given: new Set(), stopped: false }
+        if (delivery.kind === 'read') {
+          const fresh = delivery.values.filter(value => !this.#fromIdp.has(value))
+          if (this.#provider.kind === 'accepted') this.#index(this.#provider.given, fresh)
+          this.#index(this.#fromIdp, delivery.values)
+        }
         if (delivery.kind === 'unreadable' && step !== null)
           step.latch = {
             ...{ kind: 'refuse_all', reason: "an identity provider's answer could not be read" },
@@ -634,6 +687,8 @@ export class SignInCustodyGate {
           return
         }
         if (redirect?.destination === 'idp') return
+        // The app answered the sign-in itself.
+        this.#provider = { kind: 'none' }
         if (step === null) return
         if (
           step.intent.kind !== 'identifier' &&
