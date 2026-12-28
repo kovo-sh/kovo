@@ -4,7 +4,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { browserSignIn, pendingKeyFile, runDir, runSignInListener } from '../packages/cli/src/openrouter-signin.mjs'
+import {
+  browserSignIn,
+  pendingKeyFile,
+  runDir,
+  runSignInListener,
+} from '../packages/cli/src/openrouter-signin.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness, parkedWindows } from './helpers/cli-setup-harness.ts'
 
@@ -39,7 +44,10 @@ function signIn(h) {
 function assertExplains(text, url) {
   assert.match(text, /Kovo needs access to an AI model to test your app\./)
   assert.match(text, /OpenRouter provides it and bills your own OpenRouter account/)
-  assert.match(text, /setting up needs no credit \(one test message, under a cent\), only a scan does/)
+  assert.match(
+    text,
+    /setting up needs no credit \(one test message, under a cent\), only a scan does/,
+  )
   assert.match(text, /sign up/)
   assert.match(text, /approve Kovo/)
   assert.match(text, /skip this now and add a key later/)
@@ -51,7 +59,11 @@ function assertExplains(text, url) {
 async function endLink(home) {
   const { sink } = listener(home)
   const config = { sink, home, conn: null, openRouterOrigin: 'http://127.0.0.1:1', timeoutMs: 1 }
-  await runSignInListener(createContext({ env: {}, stdout: () => {}, stderr: () => {} }), config, process.pid)
+  await runSignInListener(
+    createContext({ env: {}, stdout: () => {}, stderr: () => {} }),
+    config,
+    process.pid,
+  )
 }
 
 for (const platform of ['linux', 'darwin', 'win32'])
@@ -62,7 +74,10 @@ for (const platform of ['linux', 'darwin', 'win32'])
     assert.equal(first.envelope.status, 'needs_human', first.stdout)
     assert.equal(first.data.signInUrl, link(1))
     assertExplains(first.data.message, link(1))
-    assert.ok(first.data.message.indexOf('AI model') < first.data.message.indexOf(link(1)), 'why comes before the link')
+    assert.ok(
+      first.data.message.indexOf('AI model') < first.data.message.indexOf(link(1)),
+      'why comes before the link',
+    )
 
     const again = await h.cli(['setup', '--json'])
     assert.equal(again.data.signInUrl, link(1), 'the same link while Kovo waits')
@@ -88,7 +103,10 @@ test('a link that ended is replaced by a fresh one, and the message says so inst
   await endLink(h.home)
   assert.equal(listener(h.home).stage, 'link_ended')
   const status = await h.cli(['status', '--json'])
-  assert.match(status.data.message, /sign-in link ended before it was used\. The next `kovo setup --json` gives a fresh one/)
+  assert.match(
+    status.data.message,
+    /sign-in link ended before it was used\. The next `kovo setup --json` gives a fresh one/,
+  )
 
   const timedOut = await h.cli(['setup', '--json'])
   assert.equal(timedOut.data.signInUrl, link(2))
@@ -107,10 +125,17 @@ test('a link that ended is replaced by a fresh one, and the message says so inst
 test('a sign-in that failed names the failure, then explains again with a fresh link', async t => {
   const h = harness(t)
   const seen = signIn(h)
-  const failure = { stage: 'callback', at: '2026-12-28T10:00:00.000Z', reason: 'The OpenRouter sign-in was cancelled.' }
+  const failure = {
+    stage: 'callback',
+    at: '2026-12-28T10:00:00.000Z',
+    reason: 'The OpenRouter sign-in was cancelled.',
+  }
   publish(h.home, { kind: 'needs_human', sink: 'save', ...failure, action: 'x', url: null })
   const out = await h.cli(['setup', '--json'])
-  assert.match(out.data.message, /^The OpenRouter sign-in failed .*was cancelled\. Kovo needs access/)
+  assert.match(
+    out.data.message,
+    /^The OpenRouter sign-in failed .*was cancelled\. Kovo needs access/,
+  )
   assertExplains(out.data.message, link(1))
   assert.deepEqual(seen.opened, [])
 })
@@ -126,7 +151,10 @@ test('after a Windows restart the window sends the user back to the agent, which
 
   const window = await h.cli(['setup', '--resume'], WINDOW)
   assert.equal(window.code, 3, window.stderr)
-  assert.match(window.stderr.replace(/\s+/g, ' '), /The OpenRouter sign-in is next\. Go back to your coding agent/)
+  assert.match(
+    window.stderr.replace(/\s+/g, ' '),
+    /The OpenRouter sign-in is next\. Go back to your coding agent/,
+  )
   assert.doesNotMatch(window.stderr, /https:/, 'no link without its explanation')
   assert.equal(seen.links, 1, 'the time of a new link starts when the agent shows it')
   assert.equal(h.toasts.length, 1)
@@ -182,7 +210,9 @@ test('skipping the key goes on without a sign-in', async t => {
   const h = harness(t)
   const seen = signIn(h)
   const asked = await h.cli(['setup', '--json', '--app-current'])
-  assert.ok(asked.envelope.remediation.some(fix => fix.command === 'kovo setup --json --skip-model-key'))
+  assert.ok(
+    asked.envelope.remediation.some(fix => fix.command === 'kovo setup --json --skip-model-key'),
+  )
   const skipped = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
   assert.equal(skipped.envelope.status, 'ok', skipped.stdout)
   assert.deepEqual(skipped.data.skipped, ['model_key'])
