@@ -1,4 +1,5 @@
 /** SL2-04 SL2-04: the ONE GraphQL operation-kind view for the boundary and oracle planes (token parser, not regex). */
+import { parseWireJsonText } from '../core/json/wire-json.ts'
 import { parseGraphqlDocument } from './codecs/graphql.ts'
 import { decodeProtocolRequest, inspectGraphqlRequestSlots } from './operation-ir.ts'
 import { lowerHeaders } from './operation-args.ts'
@@ -31,15 +32,18 @@ function envIsRead(env: unknown): boolean {
   return docIsRead(env.query, typeof name === 'string' && name ? name : null)
 }
 
+const jsonIsRead = (value: unknown): boolean =>
+  Array.isArray(value) ? value.length > 0 && value.every(envIsRead) : envIsRead(value)
+
+/** A selection set never opens with a string or list token: such text is a (malformed) JSON document. */
+const opensAsJson = (text: string): boolean => /^\s*(?:\[|\{\s*")/.test(text)
+
 /** Read-only envelope, non-empty batch, or raw document; opaque/malformed/oversized/persisted-only fails closed. */
 function isReadOnlyGraphqlPayload(text: string): boolean {
   const readings = jsonReadingsOf(wireBodyOf(text))
-  // A selection set never opens with a string or list token: such text is a malformed JSON envelope.
-  if (readings.length === 0) return !/^\s*(?:\[|\{\s*")/.test(text) && docIsRead(text, null)
+  if (readings.length === 0) return !opensAsJson(text) && docIsRead(text, null)
   // A repeated key has two readings, and a server may run either document: no single read-only one.
-  const [value] = readings
-  if (readings.length > 1) return false
-  return Array.isArray(value) ? value.length > 0 && value.every(envIsRead) : envIsRead(value)
+  return readings.length === 1 && jsonIsRead(readings[0])
 }
 
 /**
@@ -68,9 +72,9 @@ export function isReadOnlyGraphqlPost(
  * c60-dcb4c49ebf: the state effect of one `POST` over the whole wire request. A verified read-only GraphQL request
  * (`isReadOnlyGraphqlPost`) reads; a read-only GraphQL body the whole request does not keep a read (a conflicting URL
  * carrier, a codec truncation) is `unknown`; a GraphQL decode writes only through an untruncated mutation / subscription
- * slot (persisted-only, truncated, overflowed or conflicting slots are `unknown`). c60-59a598eac0: a body the codec left
- * unread (`oversized_body`) or that repeats a key (`json_duplicate_key`) may carry a GraphQL read whatever transport it
- * decoded as, so it is `unknown`; any other `POST` writes.
+ * slot (persisted-only, truncated, overflowed or conflicting slots are `unknown`). c60-59a598eac0: a body that repeats a
+ * key (`json_duplicate_key`) may carry a GraphQL read whatever transport it decoded as, so it is `unknown`; a body past
+ * the codec's parse bound is read whole (`oversizedPostStateEffect`); any other `POST` writes.
  */
 export function graphqlPostStateEffect(
   req: Omit<ProtocolRequestInput, 'method' | 'body'> & { readonly body: string },
@@ -78,16 +82,37 @@ export function graphqlPostStateEffect(
   if (isReadOnlyGraphqlPost(req)) return 'read'
   if (isReadOnlyGraphqlPayload(req.body)) return 'unknown'
   const wire = { ...req, method: 'POST' }
-  const decoded = decodeProtocolRequest(wire)
-  if (
-    decoded.fidelity.kind === 'opaque' &&
-    (decoded.fidelity.reason === 'oversized_body' ||
-      decoded.fidelity.reason === 'json_duplicate_key')
-  )
-    return 'unknown'
-  if (decoded.transport !== 'graphql') return 'write'
+  const { fidelity } = decodeProtocolRequest(wire)
+  if (fidelity.kind === 'opaque') {
+    if (fidelity.reason === 'json_duplicate_key') return 'unknown'
+    if (fidelity.reason === 'oversized_body') return oversizedPostStateEffect(wire, req.body)
+  }
+  return decodedPostEffect(wire)
+}
+
+/** A `POST` that is no verified read: only a GraphQL decode without a proven write slot leaves its effect open. */
+function decodedPostEffect(wire: ProtocolRequestInput): RequestStateEffect {
+  if (decodeProtocolRequest(wire).transport !== 'graphql') return 'write'
   const writes = (inspectGraphqlRequestSlots(wire) ?? []).some(
     slot => !slot.truncated && (slot.type === 'mutation' || slot.type === 'subscription'),
   )
   return writes ? 'write' : 'unknown'
+}
+
+/**
+ * pmr-4b2c1d9debb5: padding never changes what a `POST` does. `unknown` is not fail-closed for every caller (a labelled
+ * `unknown` exchange may be credited as a readback), so a JSON body past the codec's parse bound is decoded from its
+ * whole wire value, as the same body without its padding is: a REST write or a GraphQL mutation still writes. A GraphQL
+ * read, or a text no reader here can type, stays `unknown`, never `read`.
+ */
+function oversizedPostStateEffect(wire: ProtocolRequestInput, text: string): RequestStateEffect {
+  const whole = parseWireJsonText(text.trim())
+  switch (whole.kind) {
+    case 'unique':
+      return jsonIsRead(whole.value) ? 'unknown' : decodedPostEffect({ ...wire, body: whole.value })
+    case 'duplicate_key':
+      return 'unknown'
+    case 'invalid_or_truncated':
+      return whole.reason !== 'budget_exceeded' && opensAsJson(text) ? 'write' : 'unknown'
+  }
 }
