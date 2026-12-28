@@ -6,7 +6,6 @@
   "description": "Rejecting clean twin of an anonymous PRG create: the owner list shows the submission once as pending, the owner then creates another contact through the same form, and the app drops the pending one by itself. A create sent again only adds a row, so it never explains why the first one is gone. Noisy TP twin: r305-prg-own-link-deleted-890f2c56afbd-tp.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/support/write-held.ts"
     ],
     "classes": [

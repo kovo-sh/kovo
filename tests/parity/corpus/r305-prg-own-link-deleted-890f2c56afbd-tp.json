@@ -6,7 +6,6 @@
   "description": "Confirming noisy twin of an anonymous PRG create on a server-rendered list: the item link of the new row shows the submitted value itself, the owner deletes exactly that item, and the later list lacks it. FP twins: r305-prg-related-link-off-page-890f2c56afbd-fp, r305-prg-second-create-890f2c56afbd-fp.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/support/write-held.ts"
     ],
     "classes": [

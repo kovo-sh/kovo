@@ -5,7 +5,6 @@
   "description": "Rejecting clean twin of an inline-key webhook round whose hook takes PUT: the receiver lists the delivery once as pending and then drops it by itself, while the sender delivers the same event id again with another amount. The method never makes a create sent again an explanation. Noisy TP twin: tests/clean-twin-webhook-redelivered-create-890f2c56afbd.test.ts deletes the listed row instead.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/support/write-held.ts",
       "src/server/kernel/causal/adapters/webhook-readback-bound.ts"
     ],

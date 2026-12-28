@@ -6,7 +6,6 @@
   "description": "Rejecting clean twin of an anonymous PRG create on a server-rendered list: the new row is held for review, has no page of its own and links only contact 12, which stands on another page of the list, so no read of the round ever listed it. The owner deletes contact 12 and the app drops the held row by itself. A link that does not show the submitted value never names the row for sure. Noisy TP twin: r305-prg-own-link-deleted-890f2c56afbd-tp.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/support/write-held.ts"
     ],
     "classes": [
