@@ -189,6 +189,20 @@ test('the unit of an older Kovo is written again while its engine runs, once', a
   assert.deepEqual(pc.calls, [])
 })
 
+test('the stop script of an older Kovo is written again under a unit that already runs it', async t => {
+  const pc = computer(t)
+  mkdirSync(dirname(pc.p.unit), { recursive: true })
+  writeFileSync(pc.p.unit, '[Service]\nExecStart="old"\n')
+  await engine.updateUnit(pc.ctx)
+  const [unit, script] = [pc.p.unit, pc.p.labsScript].map(file => readFileSync(file, 'utf8'))
+  writeFileSync(pc.p.labsScript, '#!/bin/sh\nexit 0\n')
+  pc.calls.length = 0
+  await engine.updateUnit(pc.ctx)
+  assert.equal(readFileSync(pc.p.labsScript, 'utf8'), script)
+  assert.equal(readFileSync(pc.p.unit, 'utf8'), unit)
+  assert.deepEqual(pc.calls, [])
+})
+
 test('without systemd nothing changes: no unit, no slice', async t => {
   const pc = computer(t, { systemd: false })
   assert.equal((await engine.startEngine(pc.ctx, IDENT)).mode, 'background')

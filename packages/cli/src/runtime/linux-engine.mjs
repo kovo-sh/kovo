@@ -329,8 +329,9 @@ export async function removeUnit(ctx) {
 }
 
 /**
- * systemd starts the engine with the computer, so the unit an older Kovo wrote would stay for good: write it again while the
- * engine runs. From then on a shutdown stops the labs first; their containers move to the slice at the next start of the engine.
+ * systemd starts the engine with the computer, so the unit an older Kovo wrote, and its script, would stay for good: write them
+ * again while the engine runs. From then on a shutdown stops the labs first; their containers move to the slice at the next start
+ * of the engine.
  * @param {RuntimeCtx} ctx
  */
 export async function updateUnit(ctx) {
@@ -339,6 +340,7 @@ export async function updateUnit(ctx) {
   if (unit === null) return
   try {
     if (unit.includes(p.labsScript)) {
+      // The unit runs the script by its path, so a new text needs nothing else.
       if ((await readOrNull(ctx, p.labsScript)) !== labsScript(p)) await writeLabsScript(ctx, p)
       return
     }

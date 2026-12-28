@@ -1,10 +1,11 @@
 // The engine and compose calls behind every stack command: settings, runtime, docker-proxy socket, and their failures.
 // The per-operation caches (runtime, socket, published VM port) live here only.
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { userInfo } from 'node:os'
 import { resolveDockerSocket } from './docker-socket.mjs'
+import { dotenvProblemText, readDotenv } from './dotenv-read.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
@@ -230,6 +231,16 @@ export async function runCompose(ctx, config, args, options = {}) {
   return ctx.runner(command, argv, { cwd: config.home, ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
 }
 
+/**
+ * Why compose would refuse the `.env` of the Kovo home, or null. Asked before compose runs: its own message quotes the text around
+ * the problem, which can be a part of a secret, and `kovo down` hands it the terminal. @param {string} home @returns {string | null}
+ */
+function stackEnvProblem(home) {
+  const file = stackPaths(home).env
+  const refusal = existsSync(file) ? readDotenv(readFileSync(file, 'utf8')).refusal : null
+  return refusal === null ? null : `Docker Compose cannot read Kovo's settings: ${dotenvProblemText(refusal, file)}, then retry`
+}
+
 /** The Kovo home as the engine's compose sees it (its path inside the `kovo` WSL distro). */
 export const engineHome = async (ctx, config) => (await stackRuntime(ctx, config)).composeArgv([config.home]).at(-1)
 
@@ -241,7 +252,13 @@ export const engineHome = async (ctx, config) => (await stackRuntime(ctx, config
  */
 export async function compose(ctx, config, args, options = {}) {
   const env = composeEnv(ctx, config, await stackDockerSocket(ctx, config))
-  const onFiles = (command, more) => runCompose(ctx, config, [...composeProjectArgs(config), ...command], { ...more, env })
+  const onFiles = async (command, more) => {
+    const problem = stackEnvProblem(config.home)
+    if (problem === null) return runCompose(ctx, config, [...composeProjectArgs(config), ...command], { ...more, env })
+    // With the terminal as its output, nobody reads what the call answers.
+    if (more.stdio === 'inherit') ctx.err(`[kovo] ${problem}`)
+    return { code: 1, stdout: '', stderr: problem }
+  }
   const run = () => onFiles(args, options)
   if (!['up', 'stop', 'down'].includes(args[0])) return run()
   const names = { home: await engineHome(ctx, config), project: config.project }

@@ -23,6 +23,7 @@ import {
 } from './lab-oneshot.mjs'
 import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
 import { skippedMigrations } from './lab-supabase-migrations.mjs'
 import { appendSetupLog } from './setup-log.mjs'
@@ -118,7 +119,7 @@ const WORDS = {
  * @param {InstallCtx} ctx @param {import('./lab-network.mjs').LabEngine} engine @param {FailedUp} failure @returns {Promise<UpDiagnosis>}
  */
 export async function diagnoseFailedUp(ctx, engine, failure) {
-  const { attempt, home, repo, shown, model, override, lab, up, boot, signIn, supabase } = failure
+  const { attempt, home, repo, shown, model, override, lab, up, boot, secrets, signIn, supabase } = failure
   const { again, retry } = WORDS[attempt]
   logFailedUp(failure)
   /** @returns {UpDiagnosis} */
@@ -144,7 +145,7 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     const said = dockerFailure(`Creating or starting the container of ${names}`, { code: up.code, stderr: refused.error }).message
     if (refused.services.some(name => Object.hasOwn(model.services, name)))
       return known('start', 'compose_file', down, `${said} Fix ${names} in ${shown}, ${retry}.`)
-    const port = refused.services.includes(EGRESS_SERVICE) ? refusedLabPort(model, refused.error) : null
+    const port = refused.services.includes(EGRESS_SERVICE) ? refusedLabPort(model, refused.error, secrets.lab) : null
     if (port !== null) {
       const hint = `${said} ${port.service} publishes port ${port.published} in ${shown}, and Docker could not open it on this ` +
         `computer: publish another port there, or stop what uses this one, ${retry}.`
@@ -268,14 +269,17 @@ export async function diagnoseStoppedFake(ctx, engine, { attempt, home, shown, m
 /**
  * The published lab port Docker names in its error: the gate publishes the lab's ports, so a port it cannot open is one the
  * lab file asked for. @param {FailedUp['model']} model @param {string} error
+ * @param {import('./lab-repo-config.mjs').LabSecret[]} secrets a port of `.kovo/.env` (`"${WEB_PORT}:3000"`) is hidden in `error`
  * @returns {{ service: string, published: string } | null}
  */
-function refusedLabPort(model, error) {
+function refusedLabPort(model, error, secrets) {
+  const hide = labSecretScrub(secrets.map(secret => ({ ...secret, from: LAB_ENV_FILE })))
   const named = new Set([...error.matchAll(/:(\d+)(?!\d)/g)].map(m => m[1]))
   for (const service of Object.keys(model.services).sort())
     for (const port of model.services[service].ports ?? []) {
       const published = String(port?.published ?? '')
-      if (named.has(published)) return { service, published }
+      const hidden = hide(published)
+      if (named.has(published) || (hidden !== published && error.includes(`:${hidden}`))) return { service, published }
     }
   return null
 }

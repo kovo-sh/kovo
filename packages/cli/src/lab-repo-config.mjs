@@ -22,6 +22,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { dotenvEntries, dotenvProblemText, dotenvValuesToHide, parseDotenv, readDotenv } from './dotenv-read.mjs'
 import { writeFileDurable, writeFileDurableDated } from './durable-write.mjs'
+import { valueMask } from './lab-build-progress.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
@@ -161,6 +162,85 @@ export function labEnvProblem(repo) {
     if (refusal !== null) return `Docker Compose cannot read the lab's settings: ${dotenvProblemText(refusal, rel)}, then retry.`
   }
   return null
+}
+
+/** A variable in a value, as Compose fills it in: `$NAME`, `${NAME}`, `${NAME:-default}`, `${NAME:?message}`. */
+const VARIABLE = /\$(?:\{([A-Za-z_]\w*)(?::?([-+?])([^}]*))?\}|([A-Za-z_]\w*))/g
+
+/**
+ * What else Compose can quote of a value with a `$` in it, such as the password `ab$cd-ef`: it takes `cd` for a variable, warns
+ * about it by name, and goes on with `ab-ef`. Kovo's own variables are no secret, and `readLabModel` reads their names there.
+ * @param {LabSecret} secret @param {Map<string, string>} known the variables of the lab's env files @returns {LabSecret[]}
+ */
+function partsAroundVariables({ name, value }, known) {
+  const parts = []
+  let filled = ''
+  let at = 0
+  for (const match of value.matchAll(VARIABLE)) {
+    const [whole, braced, operator, words = '', bare] = match
+    const variable = braced ?? bare
+    const before = value.slice(at, match.index)
+    parts.push(before, words, ...(known.has(variable) || variable.startsWith('KOVO_') ? [] : [variable]))
+    filled += before + (known.get(variable) ?? (operator === '-' ? words : ''))
+    at = match.index + whole.length
+  }
+  if (parts.length === 0) return []
+  const rest = value.slice(at)
+  return [...parts, rest, filled + rest].filter(part => /[\p{L}\p{N}]/u.test(part)).map(part => ({ name, value: part }))
+}
+
+/** Everything of `.kovo/.env` that Compose's own words can hold. @param {string} repo @returns {LabSecret[]} */
+function composeSecrets(repo) {
+  const files = LAB_ENV_FILES.map(rel => hostPath(repo, rel)).filter(isFile)
+  const known = new Map(files.flatMap(file => parseDotenv(readFileSync(file, 'utf8')).map(({ name, value }) => [name, value])))
+  const secrets = labSecretsToHide(repo)
+  return [...secrets, ...secrets.flatMap(secret => partsAroundVariables(secret, known))]
+}
+
+/**
+ * Compose bound to a lab and its env files: the only way Kovo runs it with them (guard: `cli-lab-compose-one-path`). Compose reads
+ * those files on every call and quotes what it does not understand, so every call checks them first, and no caller gets what
+ * Compose says about a problem before the values of `.kovo/.env` are out of it. An env file it cannot read is an answer like any
+ * other failed call, with {@link labEnvProblem} as the error.
+ *
+ * What a call that worked prints on stdout is what was asked for (the lab's model, its containers, its logs) and comes as it is:
+ * whoever shows logs hides the secrets in them ({@link scrubLabSecrets}).
+ * @param {Pick<import('./lab-network.mjs').LabEngine, 'compose'>} engine
+ * @param {{ repo: string, project: string, args: string[], env: Record<string, string> }} lab `repo`: its folder on this computer;
+ *   `args`: `-p`, `-f` and `--env-file`, as the engine sees them; `env`: the variables Kovo itself gives the lab file
+ * @returns {import('./lab-egress.mjs').LabCompose}
+ */
+export function labCompose(engine, { repo, project, args, env }) {
+  // Without its period: callers put it into a sentence of their own.
+  const unread = problem => ({ code: 1, stdout: '', stderr: problem.replace(/\.$/, '') })
+  return async (command, options = {}) => {
+    const problem = labEnvProblem(repo)
+    if (problem !== null) return unread(problem)
+    const before = composeSecrets(repo)
+    const { onLine } = options
+    // A line of a running build has the words of the build's progress (`lab-build-progress.mjs`).
+    const mask = valueMask(before.map(secret => secret.value))
+    const watched = onLine === undefined ? {} : { onLine: (/** @type {string} */ line) => onLine(mask(line)) }
+    const result = await engine.compose([...args, ...command], { ...options, ...watched, env })
+    // The user may have saved the file while Compose was at work.
+    const since = result.code === 0 ? null : labEnvProblem(repo)
+    if (since !== null) return unread(since)
+    const hide = composeWords(project, [...before, ...composeSecrets(repo)])
+    return { ...result, stdout: result.code === 0 ? result.stdout : hide(result.stdout), stderr: hide(result.stderr) }
+  }
+}
+
+/**
+ * Hides these secrets in Compose's words. The names Compose itself makes up stay whole (`<project>-db-1`, `service:db:1`): they are
+ * the app folder's and the service's name, no secret, but either can be a value too (`DB_HOST=db`), and Kovo reads there which
+ * container failed.
+ * @param {string} project @param {LabSecret[]} secrets @returns {(text: string) => string}
+ */
+function composeWords(project, secrets) {
+  const hide = labSecretScrub(secrets.map(secret => ({ ...secret, from: LAB_ENV_FILE })))
+  // The project is lowercase letters, digits and dashes (`labProjectName`). Every second part of the split is a name.
+  const names = new RegExp(`(${project}[\\w.-]*|^\\s*service:\\S+:\\d+)`, 'm')
+  return text => String(text ?? '').split(names).map((part, i) => (i % 2 === 1 ? part : hide(part))).join('')
 }
 
 /** Every `NAME=value` entry of `.kovo/.env`, empty values included, in file order. @param {string} repo @returns {LabSecret[]} */
