@@ -41,20 +41,14 @@ export type ProofFamily =
   | 'protocol_state'
 
 /** The families every operation is asked: it stays open until each has a verdict. */
-export const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
+const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
 type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
 
 /**
  * How far this run's personas got on an operation, strongest first: `2xx` to two or more in one state universe, `2xx` but
  * never to two in one universe, redirects and no `2xx`, or neither (refused, failed or never sent).
  */
-export const PERSONA_COVERAGES = [
-  'cross_persona_2xx',
-  'single_persona_2xx',
-  'redirect_only',
-  'unserved',
-] as const
-export type PersonaCoverage = (typeof PERSONA_COVERAGES)[number]
+type PersonaCoverage = 'cross_persona_2xx' | 'single_persona_2xx' | 'redirect_only' | 'unserved'
 
 /** An operation some family's verdict of this run judged while another family, or another served persona, is still open. */
 export interface PartlyJudgedRow extends UnprovedOperationRow {
