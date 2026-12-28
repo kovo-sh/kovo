@@ -242,7 +242,7 @@ function bracketReadContextOf(state: RoundState, scope: DbBracketScope): DbBrack
   for (const { fact } of state.dbRowSnapshots.snapshots)
     for (const row of fact.capture.kind === 'complete' ? fact.capture.rows : [])
       if (row.presence === 'present') seen.set(JSON.stringify([row.table, row.pk]), row)
-  return bracketReadOf(scope, state.dbRowSnapshots.snapshots[0]?.fact, [...seen.values()])
+  return bracketReadOf(scope, state.dbRowSnapshots.snapshots[0], [...seen.values()])
 }
 
 /**

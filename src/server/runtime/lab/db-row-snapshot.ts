@@ -33,7 +33,7 @@ import type { DrainScope } from './db-plant-read-session.ts'
 import { linkIntegrityOf, projectLinkCatalog, upwardFkEdgesOf } from './db-catalog-facts.ts'
 import { unreadableTablesOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
-import { classifyLocated, type Located, type ReadFocus } from './lab-db-row-frontier-batch.ts'
+import { classifyLocated, type Classified, type Located, type ReadFocus } from './lab-db-row-frontier-batch.ts'
 import { keyedRowSelect, readRowKey, type ObservedRowTarget } from './lab-db-row-frontier.ts'
 import {
   observeRow,
@@ -64,7 +64,7 @@ export interface DbSnapshotOwnershipContext {
 }
 
 /**
- * A read of one bracket: `judged` names its judged row, the probe's actor and its first read's frontier (`ReadFocus`),
+ * A read of one bracket: `judged` names its judged row, the probe's actor and what its first read found (`ReadFocus`),
  * and `lastPresent` holds each keyed row as the latest earlier read that found it present saw it (none on the first), so
  * a row gone by this read keeps its surviving grant frontier (`classifyDepartedFrontier`, read live).
  */
@@ -105,6 +105,8 @@ export interface DbSnapshotReadOutcome {
   readonly linkCatalog: DbLinkCatalogFact | null
   /** Possible undeclared links the bracket's first read did not hold, left out of `links` (`Classified.softLinksBorn`). */
   readonly softLinksBorn: number
+  /** Rows the bracket's first read left out of `links` as the app's upkeep, host-side only (`Classified.upkeep`). */
+  readonly upkeep: Classified['upkeep']
   readonly capture: DbRowRead
   readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
   /** Handles of the round personas the live plane resolved no identity row for (an actor among them never arms). */
@@ -364,6 +366,7 @@ export async function captureDbRowSnapshot(
     ownershipDigest,
     linkCatalog: null,
     softLinksBorn: 0,
+    upkeep: [],
     capture,
     ownerProofs: none,
     unresolvedParties: [],
@@ -391,6 +394,8 @@ export async function captureDbRowSnapshot(
       const located = read.rows
       const focus = 'judged' in ownershipContext ? ownershipContext.judged : EVERY_ROW
       const c = await classifyLocated(view, located, resolution, signal, focus)
+      if (c.kind !== 'classified')
+        return outcome(catalogDigest, { kind: 'refused', reason: `${c.kind}:${c.table}` }, digest)
       // The transaction's last statement: a mismatched FK fails SQLite's check, which ends the client and the
       // transaction with it, so no row read may be queued beside or behind it.
       const integrity = await linkIntegrityOf(view, graph, signal)
@@ -407,6 +412,7 @@ export async function captureDbRowSnapshot(
         ...outcome(catalogDigest, complete, digest),
         linkCatalog: catalog,
         softLinksBorn: c.softLinksBorn,
+        upkeep: c.upkeep,
         ownerProofs: c.ownerProofs,
         unresolvedParties: resolution.unresolvedParties,
       }
@@ -512,6 +518,7 @@ export async function captureDbScopeSnapshot(
     ownershipDigest: '',
     linkCatalog: catalog,
     softLinksBorn: 0,
+    upkeep: [],
     capture:
       read.kind === 'complete' && catalog !== null
         ? { ...read, omittedTables, fkEdges: upwardFkEdgesOf(catalog, tables) }

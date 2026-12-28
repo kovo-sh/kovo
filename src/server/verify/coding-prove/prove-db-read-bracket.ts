@@ -205,7 +205,7 @@ async function captureRead(
   const port = boundSnapshotPort(core, state)
   if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre')))
     return null
-  const context = bracketReadOf(b, b.reads.get('sPre')?.fact, [])
+  const context = bracketReadOf(b, b.reads.get('sPre'), [])
   const signed = await signRoundDbRead(core, state, { kind: 'phase', phase }, 'round_tick', () =>
     captureOn(port, b.plant, b.targets, context, signal),
   )

@@ -145,7 +145,10 @@ export async function signRoundDbRead(
 }
 
 /** One signed read's live plane as a bracket keeps it beside the fact (`DbSnapshotReadOutcome` members). */
-export type ReadPlane = Pick<DbSnapshotReadOutcome, 'ownerProofs' | 'unresolvedParties'>
+export type ReadPlane = Pick<
+  DbSnapshotReadOutcome,
+  'ownerProofs' | 'unresolvedParties' | 'upkeep'
+>
 
 /** The probe's actor has no live identity row (by persona id or canonical alias): its link to the row is unseen. */
 export const actorUnresolved = (

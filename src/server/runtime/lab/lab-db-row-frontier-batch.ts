@@ -18,7 +18,8 @@
  * and every request of the bracket may write one. So a bracket holds the ones standing at its first read (changed or
  * gone later, they move the frame) and one born after it is counted (`softLinksBorn`), never signed as a link. A
  * standing one that only restates the judged row and names nothing of the actor's is the app's own upkeep, which the
- * judged write itself may move: the first read leaves it out (`upkeepRowsOf`), so every later one counts it.
+ * judged write itself may move: the first read leaves it out (`upkeepRowsOf`), so every later one counts it, and one that
+ * finds it moved as no upkeep is answers `undeclared_grant_moved` (`upkeepStands`).
  * Results are merged in located order exactly as the sequential walk did (the first thrown read error
  * or ceiling breach in located order wins), so the rows, links, custody and owner proofs are identical.
  */
@@ -51,7 +52,7 @@ import type {
   LiveOwnershipResolution,
   OwnedRowTarget,
 } from './lab-db-row-ownership.ts'
-import { upkeepRowsOf } from './lab-db-judged-dependents.ts'
+import { upkeepRowsOf, upkeepStands, type UpkeepRow } from './lab-db-judged-dependents.ts'
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 
 /** One keyed target row as a capture read it whole (`values`: `null` when the key matched no row). */
@@ -59,6 +60,12 @@ export interface Located {
   readonly target: OwnedRowTarget | ObservedRowTarget
   readonly columns: readonly [string, ...string[]]
   readonly values: readonly (string | null)[] | null
+}
+
+/** What a bracket's first read found beside its judged row: the frontier it held and the upkeep it left out. */
+export interface BracketOpening {
+  readonly links: readonly DbRowObservation[]
+  readonly upkeep: readonly UpkeepRow[]
 }
 
 /**
@@ -71,8 +78,8 @@ export type ReadFocus =
       readonly kind: 'judged_row'
       readonly target: DbRowRef
       readonly actor: string
-      /** The frontier the bracket's first read held (`null`: this is the first read). */
-      readonly opening: readonly DbRowObservation[] | null
+      /** `null`: this is the bracket's first read. */
+      readonly opening: BracketOpening | null
     }
 
 /** Each present located row's live custody, the union of their grant frontiers, and each owned row's proof. */
@@ -85,6 +92,14 @@ export type Classified = {
   readonly omitted: readonly DbOmittedTable[]
   /** Rows naming the judged row with no FK declared for it that the bracket's first read did not hold (module doc). */
   readonly softLinksBorn: number
+  /** The rows this read left out as upkeep of its judged row (a bracket's first read alone; else none). */
+  readonly upkeep: readonly UpkeepRow[]
+}
+
+/** A row the bracket's first read left out as upkeep moved as a grant would: this read holds no whole frontier. */
+export interface UndeclaredGrantMoved {
+  readonly kind: 'undeclared_grant_moved'
+  readonly table: string
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
@@ -260,7 +275,7 @@ function actorRowsOf(focus: ReadFocus, resolution: LiveOwnershipResolution): DbR
   })
 }
 
-/** The keys of the undeclared links a bracket's first read leaves out: upkeep of its judged row (module doc). */
+/** The undeclared links a bracket's first read leaves out, by key: upkeep of its judged row (module doc). */
 async function upkeepAtOpening(
   plant: DbPlant,
   located: readonly Located[],
@@ -269,11 +284,11 @@ async function upkeepAtOpening(
   refs: readonly DbRowRef[],
   [soft, inbound]: readonly [readonly FrontierRow[], readonly FrontierRow[]],
   signal: AbortSignal,
-): Promise<ReadonlySet<string>> {
-  if (focus.kind === 'every_row' || focus.opening !== null) return new Set()
+): Promise<ReadonlyMap<string, UpkeepRow>> {
+  if (focus.kind === 'every_row' || focus.opening !== null) return new Map()
   const judged = located.find(l => rowKey(l.target) === rowKey(focus.target))
   const values = judged?.values ?? null
-  if (judged === undefined || values === null) return new Set()
+  if (judged === undefined || values === null) return new Map()
   const cells = new Map(judged.columns.map((c, i) => [c, values[i] ?? null] as const))
   const own = new Set(refs.map(rowKey))
   const identity = partyIdentityRows.filter(r => own.has(rowKey(r)))
@@ -288,7 +303,7 @@ export async function classifyLocated(
   resolution: LiveOwnershipResolution,
   signal: AbortSignal,
   focus: ReadFocus,
-): Promise<Classified> {
+): Promise<Classified | UndeclaredGrantMoved> {
   const reads = coalescingPlant(plant, seedsOf(resolution.graph, located))
   const custodyOf = capturedCustodyWalk()
   const thirdParty = thirdPartyRowsOf(located, focus, resolution)
@@ -344,7 +359,10 @@ export async function classifyLocated(
     signal,
   )
   const opening = focus.kind === 'judged_row' ? focus.opening : null
-  const stood = opening === null ? null : new Set(opening.map(rowKey))
+  const stood = opening === null ? null : new Set(opening.links.map(rowKey))
+  const softRows = new Map(soft.value.map(f => [f.key, f.row] as const))
+  const moved = opening?.upkeep.find(u => !upkeepStands(u, softRows.get(rowKey(u.row))))
+  if (moved !== undefined) return { kind: 'undeclared_grant_moved', table: moved.row.table }
   const bracketRows = new Set(located.map(l => rowKey(l.target)))
   let softLinksBorn = 0
   for (const { key, row } of soft.value)
@@ -362,5 +380,6 @@ export async function classifyLocated(
     ownerProofs,
     omitted: canonicalOmitted(omitted),
     softLinksBorn,
+    upkeep: [...upkeep.values()],
   }
 }
