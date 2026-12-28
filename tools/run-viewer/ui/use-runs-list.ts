@@ -2,7 +2,7 @@
  * The page of the runs list being shown, kept up to date without moving a row somebody may be reading: only the top of the
  * first page takes in new runs by itself. Anywhere else the list is asked for as it was, with the number of runs since.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { type RunsList, runsQuery, type RunsSearch } from '../shared.ts'
 import { loadJson } from './use-json.ts'
 
@@ -31,6 +31,17 @@ const isSame = (a: RunsSearch, b: RunsSearch): boolean =>
 /** Where to put the list for `search`: where it was if it is the one last seen, else at its top. */
 export const scrollTopFor = (search: RunsSearch, seen = lastSeen): number =>
   isSame(search, seen.search) ? seen.scrollTop : 0
+
+/** What was last seen once the address asks for `search`: another list is left for good, even before the new one is here. */
+export function seenOnceAsked(search: RunsSearch, seen: SeenList): SeenList {
+  if (isSame(search, seen.search)) return seen
+  return { search, scrollTop: 0, asOf: heldAsOf(search, seen) }
+}
+
+/** Notes how far `listed` is scrolled, unless the address has moved on to another list. */
+export const noteScroll = (listed: RunsSearch, scrollTop: number): void => {
+  if (isSame(listed, lastSeen.search)) noteSeen({ scrollTop })
+}
 
 /** The moment to keep showing the list as of; null: with the newest runs. */
 export function heldAsOf(search: RunsSearch, seen = lastSeen): number | null {
@@ -69,6 +80,7 @@ export type ShownRuns =
 export function useRunsList(search: RunsSearch) {
   const [state, setState] = useState<ShownRuns>({ kind: 'loading' })
   const [jumps, setJumps] = useState(0)
+  useLayoutEffect(() => noteSeen(seenOnceAsked(search, lastSeen)), [search])
   useEffect(
     () =>
       loadJson<RunsList>({

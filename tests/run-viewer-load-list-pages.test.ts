@@ -25,6 +25,7 @@ import {
   heldAsOf,
   runsPath,
   scrollTopFor,
+  seenOnceAsked,
   type SeenList,
 } from '../tools/run-viewer/ui/use-runs-list.ts'
 
@@ -291,6 +292,13 @@ test('only the top of page 1 takes in new runs; coming back finds page, filters 
   assert.equal(scrollTopFor({ app: 'app-a', page: 3 }, left), 420)
   assert.equal(scrollTopFor({ app: 'app-a', page: 2 }, left), 0)
   assert.equal(scrollTopFor({ page: 3 }, left), 0)
+
+  // The address moved on, and the reader came back before the other list was here.
+  assert.equal(seenOnceAsked({ app: 'app-a', page: 3 }, left), left)
+  assert.deepEqual(seenOnceAsked({}, left), { search: {}, scrollTop: 0, asOf: null })
+  assert.equal(scrollTopFor(left.search, seenOnceAsked({}, left)), 0)
+  const nextPage: RunsSearch = { app: 'app-a', page: 4 }
+  assert.deepEqual(seenOnceAsked(nextPage, left), seen(nextPage, 0), 'pages stay as of one moment')
 
   // Asked for at the top, answered after the reader scrolled down: new rows must not come in.
   const answer = (asOf: number) => ({ asOf }) as RunsList
