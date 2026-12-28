@@ -21,7 +21,10 @@ import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
 import { planBaseImages, stageBaseImages } from '../packages/cli/src/lab-base-images.mjs'
 import { GATE_IMAGE } from '../packages/cli/src/lab-egress.mjs'
-import { EMULATE_CONTEXT, writeEmulateBuildContext } from '../packages/cli/src/lab-emulate-layer.mjs'
+import {
+  EMULATE_CONTEXT,
+  writeEmulateBuildContext,
+} from '../packages/cli/src/lab-emulate-layer.mjs'
 import { diagnoseFailedUp } from '../packages/cli/src/lab-up-failure.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -57,7 +60,10 @@ async function stageHelper(t, pull) {
     if (args[0] === 'version') return ok('linux/amd64\n')
     if (args[0] === 'save') {
       const dir = temp(t)
-      writeFileSync(join(dir, 'index.json'), JSON.stringify({ manifests: [{ digest: images[ref] }] }))
+      writeFileSync(
+        join(dir, 'index.json'),
+        JSON.stringify({ manifests: [{ digest: images[ref] }] }),
+      )
       execFileSync('tar', ['--format=ustar', '-cf', args[2], '-C', dir, 'index.json'])
       return ok()
     }
@@ -134,14 +140,17 @@ test('the static check passes on this tree and names the file and line of every 
   ])
   const { code, said } = staticCheck(root)
   assert.equal(code, 1)
-  assert.deepEqual([...said.matchAll(/(packages\S+:\d+): the image (\S+)/g)].map(m => [m[1], m[2]]), [
-    ['packages/cli/src/a.mjs:2', 'busybox:1.36'],
-    ['packages/cli/src/a.mjs:4', 'debian:12-slim'],
-    ['packages/cli/src/a.mjs:6', 'alpine'],
-    ['packages/cli/src/a.mjs:8', 'redis'],
-    ['packages/cli/src/a.mjs:9', 'postgres:17'],
-    ['packages/cli/assets/docker-compose.yml:5', 'proxy:1'],
-  ])
+  assert.deepEqual(
+    [...said.matchAll(/(packages\S+:\d+): the image (\S+)/g)].map(m => [m[1], m[2]]),
+    [
+      ['packages/cli/src/a.mjs:2', 'busybox:1.36'],
+      ['packages/cli/src/a.mjs:4', 'debian:12-slim'],
+      ['packages/cli/src/a.mjs:6', 'alpine'],
+      ['packages/cli/src/a.mjs:8', 'redis'],
+      ['packages/cli/src/a.mjs:9', 'postgres:17'],
+      ['packages/cli/assets/docker-compose.yml:5', 'proxy:1'],
+    ],
+  )
 })
 
 // ---- Who a failed helper container blames ----
@@ -149,13 +158,18 @@ test('the static check passes on this tree and names the file and line of every 
 const LAB_FILE = '.kovo/lab.compose.yml'
 
 /** Diagnose a failed `compose up` whose containers are `states` (`docker compose ps` rows) with `logs` by service. */
-async function diagnose(t, { states, logs = {}, stderr = 'container exited (1)', signIn = 'off', emulate = {} }) {
+async function diagnose(
+  t,
+  { states, logs = {}, stderr = 'container exited (1)', signIn = 'off', emulate = {} },
+) {
   const root = temp(t)
   const context = join(root, 'shop', EMULATE_CONTEXT)
   const web = { image: 'app-a', ports: [{ target: 3000, published: '8080' }] }
   const failure = {
     ...{ attempt: 'boot', home: join(root, 'home'), repo: join(root, 'shop'), shown: LAB_FILE },
-    model: { services: { web, emulate: { build: { context, dockerfile: 'Dockerfile' }, ...emulate } } },
+    model: {
+      services: { web, emulate: { build: { context, dockerfile: 'Dockerfile' }, ...emulate } },
+    },
     override: '{}',
     lab: async args => {
       if (args.includes('ps')) return ok(states.map(s => JSON.stringify(s)).join('\n'))
@@ -171,7 +185,13 @@ async function diagnose(t, { states, logs = {}, stderr = 'container exited (1)',
   const why = await diagnoseFailedUp({ docker: async () => ok() }, failure)
   return { fixBy: why.fixBy, hint: why.hint, services: why.services.map(s => s.name) }
 }
-const up = (Service, extra = {}) => ({ Service, State: 'running', Health: 'healthy', ExitCode: 0, ...extra })
+const up = (Service, extra = {}) => ({
+  Service,
+  State: 'running',
+  Health: 'healthy',
+  ExitCode: 0,
+  ...extra,
+})
 const exited = (Service, ExitCode = 1) => ({ Service, State: 'exited', Health: '', ExitCode })
 
 function blamesKovo({ fixBy, hint, services }, name) {
@@ -192,7 +212,14 @@ function layerLog(t, script, seed, { layerSource = undefined } = {}) {
   writeFileSync(shim, `#!/bin/sh\nexec "${process.execPath}" "${join(dir, 'emulate.mjs')}" "$@"\n`)
   chmodSync(shim, 0o755)
   if (seed !== null) writeFileSync(join(dir, 'seed.json'), seed)
-  const args = [join(layer, 'layer.mjs'), 'start', '--seed', join(dir, 'seed.json'), '--service', 'github']
+  const args = [
+    join(layer, 'layer.mjs'),
+    'start',
+    '--seed',
+    join(dir, 'seed.json'),
+    '--service',
+    'github',
+  ]
   const env = { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}` }
   const res = spawnSync(process.execPath, args, { env, encoding: 'utf8' })
   assert.equal(res.status, 1, res.stderr)
@@ -235,7 +262,10 @@ test('a bad seed is the lab file’s, with what is wrong in it', async t => {
     ['{"github":{}}', /the seed gives github no pinned port/],
   ]) {
     const log = layerLog(t, READS_SEED, seed)
-    const { fixBy, hint } = await diagnose(t, { states: [exited('emulate')], logs: { emulate: log } })
+    const { fixBy, hint } = await diagnose(t, {
+      states: [exited('emulate')],
+      logs: { emulate: log },
+    })
     assert.equal(fixBy, 'compose_file', log)
     assert.match(hint, why)
     assert.match(hint, /\.kovo\/emulate\.config\.json/)
@@ -243,13 +273,17 @@ test('a bad seed is the lab file’s, with what is wrong in it', async t => {
 })
 
 test("a sidecar whose own healthcheck fails while it serves, or that is not Kovo's image, stays the lab file's", async t => {
-  const serving = 'emulate-1  | kovo-compat service=github listening=0.0.0.0:4001 emulate=127.0.0.1:9\n'
+  const serving =
+    'emulate-1  | kovo-compat service=github listening=0.0.0.0:4001 emulate=127.0.0.1:9\n'
   const unhealthy = up('emulate', { Health: 'unhealthy' })
   const checked = await diagnose(t, { states: [unhealthy], logs: { emulate: serving } })
   assert.equal(checked.fixBy, 'compose_file')
   assert.match(checked.hint, /`healthcheck`/)
   blamesKovo(await diagnose(t, { states: [unhealthy] }), 'emulate')
-  for (const emulate of [{ entrypoint: ['npx', 'emulate'] }, { build: undefined, image: 'emulate' }]) {
+  for (const emulate of [
+    { entrypoint: ['npx', 'emulate'] },
+    { build: undefined, image: 'emulate' },
+  ]) {
     const own = await diagnose(t, { states: [exited('emulate')], emulate })
     assert.equal(own.fixBy, 'compose_file')
     assert.match(own.hint, /using the log tails/)
@@ -281,11 +315,15 @@ test("healthy helpers leave a failed app with the lab file's diagnosis", async t
 })
 
 test('a published lab port Docker cannot open is the lab file’s; any other refusal of the gate is Kovo’s', async t => {
-  const refused = error => ` Container ${PROJECT}-kovo-egress-1 Starting\nError response from daemon: ${error}`
+  const refused = error =>
+    ` Container ${PROJECT}-kovo-egress-1 Starting\nError response from daemon: ${error}`
   const taken = 'Bind for 127.0.0.1:8080 failed: port is already allocated'
   const port = await diagnose(t, { states: [], stderr: refused(taken) })
   assert.equal(port.fixBy, 'compose_file')
   assert.match(port.hint, /web publishes port 8080 in \.kovo\/lab\.compose\.yml/)
-  const other = await diagnose(t, { states: [], stderr: refused('Bind for 127.0.0.1:18080 failed') })
+  const other = await diagnose(t, {
+    states: [],
+    stderr: refused('Bind for 127.0.0.1:18080 failed'),
+  })
   assert.equal(other.fixBy, 'kovo')
 })

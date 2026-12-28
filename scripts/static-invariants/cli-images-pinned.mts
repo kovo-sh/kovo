@@ -10,6 +10,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOTS = ['packages/cli/src', 'packages/cli/assets']
 const SOURCE = /\.m?[jt]s$/
@@ -21,7 +22,8 @@ const IMAGE_NAME = /(?:^image|IMAGES?)$/
 const FROM_LINE = /^\s*(?:FROM\s+(?:--\S+\s+)*|COPY\s+(?:--\S+\s+)*--from=)(\S+)/
 const YAML_IMAGE = /^\s*(?:-\s+)?(?:image|\w*_IMAGE):\s*["']?([^\s"'#]+)/
 /** `name:tag` or `name@digest`, as an argument (not `KEY=value`, a flag or a path). */
-const IMAGE_SHAPE = /^[a-z0-9][a-z0-9._/-]*(?::[0-9]+\/[a-z0-9._/-]+)?(?::\w[\w.-]*)?(?:@sha256:[0-9a-f]+)?$/
+const IMAGE_SHAPE =
+  /^[a-z0-9][a-z0-9._/-]*(?::[0-9]+\/[a-z0-9._/-]+)?(?::\w[\w.-]*)?(?:@sha256:[0-9a-f]+)?$/
 const STARTS_IMAGE = new Set(['pull', 'run', 'create'])
 
 function isPinned(ref: string): boolean {
@@ -48,7 +50,11 @@ function checkText(text: string, firstLine: number, report: Report): void {
   text.split('\n').forEach((line, i) => {
     const from = FROM_LINE.exec(line)?.[1]
     // `COPY --from=build` and `FROM scratch` name no image.
-    if (from !== undefined && from !== 'scratch' && (!line.includes('--from=') || /[:@/]/.test(from)))
+    if (
+      from !== undefined &&
+      from !== 'scratch' &&
+      (!line.includes('--from=') || /[:@/]/.test(from))
+    )
       report(firstLine + i, from)
   })
 }
@@ -57,14 +63,23 @@ function checkText(text: string, firstLine: number, report: Report): void {
 function exportedStrings(sources: readonly ts.SourceFile[]): Map<string, ts.Expression> {
   const out = new Map<string, ts.Expression>()
   for (const st of sources.flatMap(sf => [...sf.statements])) {
-    if (!ts.isVariableStatement(st) || !st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue
+    if (
+      !ts.isVariableStatement(st) ||
+      !st.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+    )
+      continue
     for (const d of st.declarationList.declarations)
-      if (ts.isIdentifier(d.name) && d.initializer && ts.isStringLiteralLike(d.initializer)) out.set(d.name.text, d.initializer)
+      if (ts.isIdentifier(d.name) && d.initializer && ts.isStringLiteralLike(d.initializer))
+        out.set(d.name.text, d.initializer)
   }
   return out
 }
 
-function checkSource(sf: ts.SourceFile, shared: ReadonlyMap<string, ts.Expression>, report: Report): void {
+function checkSource(
+  sf: ts.SourceFile,
+  shared: ReadonlyMap<string, ts.Expression>,
+  report: Report,
+): void {
   const consts = new Map(shared)
   const collect = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer)
@@ -72,7 +87,8 @@ function checkSource(sf: ts.SourceFile, shared: ReadonlyMap<string, ts.Expressio
     ts.forEachChild(node, collect)
   }
   collect(sf)
-  const lineOf = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+  const lineOf = (node: ts.Node): number =>
+    sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
   /** A literal's text, a template's with string constants filled in and `${...}` for anything else. */
   const textOf = (node: ts.Node): string | null => {
     if (ts.isStringLiteralLike(node)) return node.text
@@ -84,34 +100,39 @@ function checkSource(sf: ts.SourceFile, shared: ReadonlyMap<string, ts.Expressio
     return node.head.text + node.templateSpans.map(span).join('')
   }
   /** Every image an expression in an image position can be. */
-  const checkImage = (node: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): void => {
+  const checkImage = (wrapped: ts.Expression, seen: ReadonlySet<ts.Node> = new Set()): void => {
+    const node = unwrapExpression(wrapped)
     if (seen.has(node)) return
     const next = new Set(seen).add(node)
     const text = textOf(node)
     if (text !== null) report(lineOf(node), text)
-    else if (ts.isParenthesizedExpression(node)) checkImage(node.expression, next)
     else if (ts.isConditionalExpression(node))
       for (const branch of [node.whenTrue, node.whenFalse]) checkImage(branch, next)
-    else if (ts.isBinaryExpression(node)) for (const side of [node.left, node.right]) checkImage(side, next)
+    else if (ts.isBinaryExpression(node))
+      for (const side of [node.left, node.right]) checkImage(side, next)
     else if (ts.isIdentifier(node)) {
       const set = consts.get(node.text)
       if (set !== undefined) checkImage(set, next)
     } else if (ts.isCallExpression(node)) for (const arg of node.arguments) checkImage(arg, next)
     else if (ts.isArrayLiteralExpression(node)) for (const el of node.elements) checkImage(el, next)
     else if (ts.isObjectLiteralExpression(node))
-      for (const p of node.properties) if (ts.isPropertyAssignment(p)) checkImage(p.initializer, next)
+      for (const p of node.properties)
+        if (ts.isPropertyAssignment(p)) checkImage(p.initializer, next)
   }
   const visit = (node: ts.Node): void => {
     if ((ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node)) && node.initializer) {
-      const name = ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name) ? node.name.text : ''
+      const name =
+        ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name) ? node.name.text : ''
       // An `image` object (a VM disk image, a compose model) is no reference.
-      if (IMAGE_NAME.test(name) && !(name === 'image' && !isReference(node.initializer))) checkImage(node.initializer)
+      if (IMAGE_NAME.test(name) && !(name === 'image' && !isReference(node.initializer)))
+        checkImage(node.initializer)
     }
     const text = textOf(node)
     if (text !== null) checkText(text, lineOf(node), report)
     if (ts.isArrayLiteralExpression(node)) {
       const words = node.elements.map(textOf)
-      for (const ref of commandImages(words)) report(lineOf(node.elements[words.lastIndexOf(ref)]!), ref)
+      for (const ref of commandImages(words))
+        report(lineOf(node.elements[words.lastIndexOf(ref)]!), ref)
     }
     ts.forEachChild(node, visit)
   }
@@ -120,7 +141,9 @@ function checkSource(sf: ts.SourceFile, shared: ReadonlyMap<string, ts.Expressio
 
 /** Whether an `image` value can be a reference: not an object, an array or a call's result. */
 const isReference = (node: ts.Expression): boolean =>
-  !ts.isObjectLiteralExpression(node) && !ts.isArrayLiteralExpression(node) && !ts.isCallExpression(node)
+  !ts.isObjectLiteralExpression(node) &&
+  !ts.isArrayLiteralExpression(node) &&
+  !ts.isCallExpression(node)
 
 function check(ctx: RepoInvariantContext): readonly string[] {
   const out = new Set<string>()
@@ -128,21 +151,31 @@ function check(ctx: RepoInvariantContext): readonly string[] {
   const shared = exportedStrings(files.filter(f => SOURCE.test(f)).map(f => ctx.sourceFile(f)))
   for (const file of files) {
     const report: Report = (line, ref) => {
-      if (!isPinned(ref)) out.add(`${file}:${line}: the image ${ref} has no digest; name it as <image>:<tag>@sha256:<digest>`)
+      if (!isPinned(ref))
+        out.add(
+          `${file}:${line}: the image ${ref} has no digest; name it as <image>:<tag>@sha256:<digest>`,
+        )
     }
     if (SOURCE.test(file)) checkSource(ctx.sourceFile(file), shared, report)
     else if (/\.ya?ml$/.test(file))
-      ctx.read(file).split('\n').forEach((line, i) => {
-        const ref = YAML_IMAGE.exec(line)?.[1]
-        if (ref !== undefined) report(i + 1, ref)
-      })
+      ctx
+        .read(file)
+        .split('\n')
+        .forEach((line, i) => {
+          const ref = YAML_IMAGE.exec(line)?.[1]
+          if (ref !== undefined) report(i + 1, ref)
+        })
     else if (/(?:^|\/)Dockerfile[^/]*$/.test(file)) checkText(ctx.read(file), 1, report)
     else if (/\.(?:sh|ps1)$/.test(file))
-      ctx.read(file).split('\n').forEach((line, i) => {
-        const words = line.trim().split(/\s+/)
-        const at = words.indexOf('docker')
-        if (at !== -1 && !line.trim().startsWith('#')) for (const ref of commandImages(words.slice(at))) report(i + 1, ref)
-      })
+      ctx
+        .read(file)
+        .split('\n')
+        .forEach((line, i) => {
+          const words = line.trim().split(/\s+/)
+          const at = words.indexOf('docker')
+          if (at !== -1 && !line.trim().startsWith('#'))
+            for (const ref of commandImages(words.slice(at))) report(i + 1, ref)
+        })
   }
   return [...out]
 }
@@ -155,8 +188,7 @@ export const invariant: RepoInvariant = {
   fixtures: {
     clean: {
       'packages/cli/src/a.mjs': `export const GATE_IMAGE = 'node:22@${DIGEST}'\nexport const file = \`FROM \${GATE_IMAGE}\`\n`,
-      'packages/cli/assets/docker-compose.yml':
-        `services:\n  a:\n    image: proxy:1@${DIGEST}\n  b:\n    image: ghcr.io/kovo-sh/kovo:\${V:-latest}\n`,
+      'packages/cli/assets/docker-compose.yml': `services:\n  a:\n    image: proxy:1@${DIGEST}\n  b:\n    image: ghcr.io/kovo-sh/kovo:\${V:-latest}\n`,
     },
     violating: {
       'packages/cli/src/a.mjs': `export const file = ['# made by Kovo', 'FROM node:22-bookworm-slim'].join('\\n')\n`,
