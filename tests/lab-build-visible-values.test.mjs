@@ -38,9 +38,15 @@ test('the same words are hidden when they come from .kovo/.env', async t => {
 test('any other value is hidden, also an ordinary word and an unknown NODE_ENV', () => {
   const mask = (args, environment) =>
     valueMask(labModelValues({ services: { web: { build: { args }, environment } } }))
-  assert.equal(mask({ NODE_ENV: 'development' }, { CI: false })('development false'), 'development false')
+  assert.equal(
+    mask({ NODE_ENV: 'development' }, { CI: false })('development false'),
+    'development false',
+  )
   assert.equal(mask({}, { NODE_ENV: 'hunt3r' })('hunt3r'), '[hidden value]')
   assert.equal(mask({}, { NODE_ENV: 'test', DB_PASSWORD: 'test' })('a test'), 'a [hidden value]')
   assert.equal(mask({}, { NODE_ENV: 'production' })('production'), 'production')
-  assert.equal(mask({}, { DEBUG: 'True', PORT: 3000 })('True 3000'), '[hidden value] [hidden value]')
+  assert.equal(
+    mask({}, { DEBUG: 'True', PORT: 3000 })('True 3000'),
+    '[hidden value] [hidden value]',
+  )
 })

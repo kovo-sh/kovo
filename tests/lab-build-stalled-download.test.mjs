@@ -17,7 +17,8 @@ import { fromTest } from './helpers/disposable.ts'
 import { bootWithBuild } from './helpers/lab-build-boot.mjs'
 
 const MIN = 60_000
-const TODAY = /; no new build output for \d+ min: installs can print nothing for several minutes, so waiting is right; only as/
+const TODAY =
+  /; no new build output for \d+ min: installs can print nothing for several minutes, so waiting is right; only as/
 const WAIT = /waiting is right/
 const RESTART = /run `kovo lab down --json`, then `kovo lab boot --json` \(finished steps are kept/
 
@@ -89,7 +90,11 @@ async function build(t) {
     {
       report: progress => (label = progress.label),
       base: { label: 'building', step: 1, total: 2 },
-      ...{ emulate: false, now: () => now, mask: line => line.replaceAll('hidden.example', '[hidden value]') },
+      ...{
+        emulate: false,
+        now: () => now,
+        mask: line => line.replaceAll('hidden.example', '[hidden value]'),
+      },
       subject: { image: 'app-a', dockerfile: 'Dockerfile', services: ['web'] },
       readDownloads: labBuild.buildDownloads(engine, { gate: { id: 'gate1' } }),
       every: (_ms, tick) => {
@@ -130,7 +135,10 @@ test('bytes that still arrive say that waiting is right', async t => {
   await b.at(4.5)
   await conn.answer('half a package')
   const label = await b.at(5)
-  assert.match(label, /no new build output for 5 min, but downloaded data arrived within the last minute, so waiting is right\)$/)
+  assert.match(
+    label,
+    /no new build output for 5 min, but downloaded data arrived within the last minute, so waiting is right\)$/,
+  )
   assert.doesNotMatch(label, /kovo lab down/)
 })
 
@@ -138,10 +146,16 @@ test('open connections that receive nothing are named with their time, host and 
   const b = await build(t)
   for (let i = 0; i < 5; i++) await b.connect('registry.example')
   const early = await b.at(1)
-  assert.match(early, /5 connections to registry\.example have received nothing for 1 min.*waiting is right/)
+  assert.match(
+    early,
+    /5 connections to registry\.example have received nothing for 1 min.*waiting is right/,
+  )
   assert.doesNotMatch(early, /kovo lab down/)
   const label = await b.at(6)
-  assert.match(label, /5 connections to registry\.example are open and none has received anything for 6 min/)
+  assert.match(
+    label,
+    /5 connections to registry\.example are open and none has received anything for 6 min/,
+  )
   assert.match(label, RESTART)
   assert.doesNotMatch(label, WAIT)
   assert.doesNotMatch(label + b.lines.join(), /secret-path|token|abc/)
@@ -163,7 +177,10 @@ test('a retry does not restart the count of a download that is silent since', as
   await b.connect('registry.example')
   await b.at(5)
   await b.connect('cdn.example')
-  assert.match(await b.at(6), /2 connections to cdn\.example, registry\.example are open and none .* for 6 min/)
+  assert.match(
+    await b.at(6),
+    /2 connections to cdn\.example, registry\.example are open and none .* for 6 min/,
+  )
 })
 
 test('one silent connection next to one that receives is not stalled', async t => {
@@ -185,7 +202,10 @@ test('with no connection open the step is computing', async t => {
   await conn.answer('all of it')
   conn.client.destroy()
   await b.untilOpen(0)
-  assert.match(await b.at(7), /no new build output for 7 min and no download is open: the step is computing, so waiting is right\)$/)
+  assert.match(
+    await b.at(7),
+    /no new build output for 7 min and no download is open: the step is computing, so waiting is right\)$/,
+  )
 })
 
 test('a plain HTTP request counts while its answer is due, and not once the client left', async t => {
@@ -210,10 +230,16 @@ test('a gate that cannot be read, or that reports no more, keeps the text of tod
   assert.match(await b.at(7, { gateReports: false }), TODAY, 'the same report as before')
   const unreadable = [
     async () => ({ code: 1, stdout: b.lines.join('\n'), stderr: 'no such container' }),
-    async () => ({ code: 0, stdout: '{"kovoEgress":"traffic","phase":"build","n":9}\n', stderr: '' }),
+    async () => ({
+      code: 0,
+      stdout: '{"kovoEgress":"traffic","phase":"build","n":9}\n',
+      stderr: '',
+    }),
   ]
   for (const docker of unreadable)
-    assert.deepEqual(await labBuild.buildDownloads({ docker }, { gate: { id: 'gate1' } })(), { kind: 'unread' })
+    assert.deepEqual(await labBuild.buildDownloads({ docker }, { gate: { id: 'gate1' } })(), {
+      kind: 'unread',
+    })
 })
 
 test('a read that fails or hangs never stops the heartbeat, and none reports after the build ended', async () => {
@@ -222,7 +248,12 @@ test('a read that fails or hangs never stops the heartbeat, and none reports aft
   let tick = () => {}
   const reads = []
   const opts = {
-    ...{ report: p => labels.push(p.label), base: { label: 'building' }, emulate: false, now: () => now },
+    ...{
+      report: p => labels.push(p.label),
+      base: { label: 'building' },
+      emulate: false,
+      now: () => now,
+    },
     ...{ mask: line => line, subject: { image: 'app-a', dockerfile: null, services: ['web'] } },
     every: (_ms, fn) => {
       tick = fn
@@ -236,7 +267,11 @@ test('a read that fails or hangs never stops the heartbeat, and none reports aft
     assert.equal(labels.length, 0)
     now = 6 * MIN
     tick()
-    assert.match(labels.at(-1), /6 min so far.*installs can print nothing/, 'the first read still runs')
+    assert.match(
+      labels.at(-1),
+      /6 min so far.*installs can print nothing/,
+      'the first read still runs',
+    )
     reads[0].reject(new Error('gone'))
     await nextTurn()
     assert.equal(labels.length, 2)
@@ -253,7 +288,15 @@ test('saving the image is no download, whatever is open', () => {
   const subject = { image: 'app-a', dockerfile: null, services: ['web'] }
   const activity = { step: 'saving the image', output: null }
   const silent = { kind: 'silent', open: 1, hosts: ['registry.example'], ms: 9 * MIN }
-  const { label } = buildProgress({ label: 'building' }, 9 * MIN, false, subject, activity, 9 * MIN, silent)
+  const { label } = buildProgress(
+    { label: 'building' },
+    9 * MIN,
+    false,
+    subject,
+    activity,
+    9 * MIN,
+    silent,
+  )
   assert.match(label, /a large image takes minutes to save/)
   assert.doesNotMatch(label, /kovo lab down|registry/)
 })
@@ -291,7 +334,10 @@ test('kovo lab boot reads its build gate while the build is quiet', async t => {
       labels.push(await beatAt(7 * MIN))
     },
   })
-  assert.match(labels[0], /5 connections to registry\.example are open and none has received anything for 6 min/)
+  assert.match(
+    labels[0],
+    /5 connections to registry\.example are open and none has received anything for 6 min/,
+  )
   assert.match(labels[1], /arrived within the last minute/)
   assert.match(labels[2], TODAY)
 })

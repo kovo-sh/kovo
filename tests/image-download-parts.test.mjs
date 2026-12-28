@@ -13,7 +13,12 @@ const [A, B, C] = ['a1b2c3d4e5f6', 'b1b2c3d4e5f6', 'c1b2c3d4e5f6']
 const PULL = [
   'sha-1: Pulling from kovo-sh/kovo',
   ...[`${A}: Already exists`, `${B}: Pulling fs layer`, `${C}: Pulling fs layer`],
-  ...[`${B}: Verifying Checksum`, `${B}: Download complete`, `${B}: Pull complete`, `${C}: Download complete`],
+  ...[
+    `${B}: Verifying Checksum`,
+    `${B}: Download complete`,
+    `${B}: Pull complete`,
+    `${C}: Download complete`,
+  ],
   'Digest: sha256:0123',
 ]
 
@@ -58,7 +63,8 @@ test('each part that arrived moves the line of the download', async t => {
 })
 
 test('an engine that prints no parts leaves the line as it is', async t => {
-  assert.deepEqual(new Set(await labelsOf(t, ['Using default tag: latest', 'pulling'])), new Set([
-    "downloading Kovo's images (1 of 1, 505 MB)",
-  ]))
+  assert.deepEqual(
+    new Set(await labelsOf(t, ['Using default tag: latest', 'pulling'])),
+    new Set(["downloading Kovo's images (1 of 1, 505 MB)"]),
+  )
 })
