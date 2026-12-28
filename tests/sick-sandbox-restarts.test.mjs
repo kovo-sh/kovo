@@ -1,0 +1,334 @@
+// A Kovo VM that runs, but in which Docker or ssh is dead: Kovo shuts it down cleanly, starts it again, says so with the scans
+// that this interrupted, and Kovo and the lab come back. Killed only when it does not shut down. Linux (QEMU) and macOS (Colima).
+// Hermetic: the real start code over temp homes, with a fake QEMU, guest, Colima and Kovo server.
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { writeSession } from '../packages/cli/src/rpc.mjs'
+import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
+import { macPaths, PINNED_ASSETS } from '../packages/cli/src/runtime/macos.mjs'
+import * as sandboxUse from '../packages/cli/src/sandbox-use.mjs'
+import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import { resolveStackConfig, stackRuntime } from '../packages/cli/src/stack.mjs'
+import { createContext } from '../packages/cli/src/util.mjs'
+import { encodePayload } from '../packages/cli/src/wire.mjs'
+import { harness, sessionToken } from './helpers/cli-setup-harness.ts'
+import { computer, started } from './helpers/kovo-vm-computer.mjs'
+
+const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
+const SCAN = { kind: 'unfinished', ids: ['run-7'] }
+
+function put(file, text = '') {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, text)
+}
+
+// ---- Linux ----
+
+/** The Kovo VM runs and is provisioned. */
+async function runningVm(t) {
+  const pc = computer(t)
+  await started(pc)
+  pc.world.events.length = 0
+  return pc
+}
+
+for (const [sick, why] of [
+  ['docker', /Cannot connect to the Docker daemon/],
+  ['ssh', /Connection timed out/],
+]) {
+  test(`Linux: ${sick} is dead in a VM that runs: it shuts down cleanly, starts again, and the answer says so`, async t => {
+    const pc = await runningVm(t)
+    const disk = pc.disk()
+    Object.assign(pc.world, { sick, scans: SCAN })
+    const result = await pc.start()
+    assert.equal(result.kind, 'running', result.reason)
+    assert.deepEqual(pc.world.events, ['powerdown', 'start'])
+    assert.equal(result.restart.kind, 'restarted')
+    assert.match(result.restart.notice, /Kovo restarted its VM/)
+    assert.match(result.restart.notice, why)
+    assert.match(result.restart.notice, /run-7/)
+    assert.doesNotMatch(result.restart.notice, /may be lost/)
+    assert.ok(pc.world.progress.some(line => /^Restarting the Kovo VM/.test(line)))
+    assert.match(readFileSync(join(pc.ctx.homedir, '.kovo/logs/setup.log'), 'utf8'), /vm=restarted/)
+    assert.equal(pc.disk(), disk)
+  })
+}
+
+test('Linux: a VM that does not shut down is ended, and the answer says what that can cost', async t => {
+  const pc = await runningVm(t)
+  Object.assign(pc.world, { sick: 'docker', obeys: false })
+  const result = await pc.start()
+  assert.equal(result.kind, 'running', result.reason)
+  assert.deepEqual(pc.world.events, ['powerdown', 'kill', 'start'])
+  assert.match(result.restart.notice, /did not shut down.*may be lost/)
+})
+
+test("Linux: QEMU's own socket is dead: the guest is asked to shut down over ssh before anything is killed", async t => {
+  const pc = await runningVm(t)
+  pc.world.qmp = false
+  const result = await pc.start()
+  assert.equal(result.kind, 'running', result.reason)
+  assert.deepEqual(pc.world.events, ['poweroff', 'start'])
+  assert.equal(result.restart.kind, 'restarted')
+})
+
+test('Linux: a new start that does not help is reported with both reasons, once, and the next one can work', async t => {
+  const pc = await runningVm(t)
+  Object.assign(pc.world, { sick: 'docker', heals: false, scans: SCAN })
+  const result = await pc.start()
+  assert.equal(result.kind, 'failed')
+  assert.match(
+    result.reason,
+    /Kovo restarted its VM.*run-7.*still does not work: .*did not come up/s,
+  )
+  assert.equal(result.remediation[0].command, 'kovo setup --json')
+  // One new start, and no sick VM is left that would block the next command.
+  assert.deepEqual(pc.world.events, ['powerdown', 'start', 'powerdown'])
+  pc.world.heals = true
+  const again = await pc.start()
+  assert.equal(again.kind, 'running', again.reason)
+  assert.deepEqual(again.restart, { kind: 'none' })
+})
+
+for (const [what, spoil] of [
+  ['missing', file => rmSync(file)],
+  ['cut off', file => writeFileSync(file, '{"sshPort":')],
+]) {
+  test(`Linux: vm.json is ${what} next to a VM that runs: the VM starts again`, async t => {
+    const pc = await runningVm(t)
+    spoil(pc.p.runState)
+    const result = await pc.start()
+    assert.equal(result.kind, 'running', result.reason)
+    assert.deepEqual(pc.world.events, ['powerdown', 'start'])
+    assert.match(result.restart.notice, /vm\.json/)
+    assert.equal(JSON.parse(readFileSync(pc.p.runState, 'utf8')).sshPort, 2222)
+  })
+}
+
+test('Linux: a VM that answers, also after a few checks, is not restarted', async t => {
+  const pc = await runningVm(t)
+  for (const sickChecks of [0, 3]) {
+    Object.assign(pc.world, { sick: 'docker', sickChecks })
+    const result = await pc.start()
+    assert.equal(result.kind, 'running', result.reason)
+    assert.deepEqual(result.restart, { kind: 'none' })
+  }
+  assert.deepEqual(pc.world.events, [])
+})
+
+// ---- macOS ----
+
+/**
+ * A Mac on which Kovo's Colima VM runs. Like the real one, `colima start` leaves a VM that runs alone and exits 0.
+ * `world.docker`: does Docker in the VM answer? `heals`: it does after a new start; `stops`: a clean stop works.
+ */
+function mac(t) {
+  const homedir = mkdtempSync(join(tmpdir(), 'kovo-sick-mac-'))
+  t.after(() => rmSync(homedir, { recursive: true, force: true }))
+  const home = join(homedir, '.kovo')
+  const p = macPaths({ homedir: () => homedir, env: {} })
+  for (const file of [p.colima, p.limactl, p.docker, p.compose, p.buildx, p.kovoSocket]) put(file)
+  for (const { id, version, sha256 } of PINNED_ASSETS.arm64)
+    put(join(p.downloads, `${id}-${version}-${sha256.slice(0, 12)}.ok`))
+  put(join(p.colimaProfileDir, 'colima.yaml'))
+  saveSetupState(home, initialSetupState(0))
+  const world = {
+    running: true,
+    docker: false,
+    heals: true,
+    stops: true,
+    checks: 0,
+    from: Infinity,
+    events: [],
+  }
+  const colima = args => {
+    switch (args[0]) {
+      case 'start':
+        if (world.running) return ok()
+        world.events.push('start')
+        Object.assign(world, { running: true, docker: world.heals })
+        return ok()
+      case 'stop': {
+        const force = args.includes('--force')
+        world.events.push(force ? 'kill' : 'stop')
+        if (!force && !world.stops) return failed('level=fatal msg="VM is busy"')
+        Object.assign(world, { running: false, docker: false })
+        return ok()
+      }
+      default:
+        return ok('kovo-chromium-userns: unrestricted\n')
+    }
+  }
+  const stderr = []
+  const ctx = createContext({
+    env: {},
+    homedir,
+    platform: 'darwin',
+    sleep: async () => {},
+    stderr: text => stderr.push(text),
+    request: async url => {
+      if (url.endsWith('/health'))
+        return { status: 503, text: JSON.stringify({ status: 'degraded' }) }
+      return assert.fail(`unexpected request: ${url}`)
+    },
+    runner: async (cmd, args) => {
+      if (cmd === 'sw_vers') return ok('15.1\n')
+      if (cmd === 'sysctl') return ok('1\n')
+      if (cmd === p.colima) return colima(args)
+      if (cmd === p.limactl || cmd === p.docker) return ok('1.0\n')
+      if (cmd !== 'env') return failed('not found')
+      if (args.includes('info') && world.running && ++world.checks >= world.from)
+        world.docker = true
+      return world.docker ? ok('29.0.0\n') : failed('Cannot connect to the Docker daemon')
+    },
+  })
+  return { ctx, home, world, stderr }
+}
+
+for (const way of ['ensureRunning', 'install']) {
+  test(`macOS, ${way}: Docker is dead in a VM that runs: it stops cleanly, starts again, and the answer says so`, async t => {
+    const { ctx, world } = mac(t)
+    const result = await runtimeFor(ctx, false)[way]()
+    assert.equal(result.kind, 'ready', result.reason)
+    assert.deepEqual(world.events, ['stop', 'start'])
+    assert.equal(result.restart.kind, 'restarted')
+    assert.match(result.restart.notice, /Kovo restarted its VM/)
+    // The server answers, but nobody is signed in to it.
+    assert.match(result.restart.notice, /could not check whether a scan was running/)
+    const again = await runtimeFor(ctx, false)[way]()
+    assert.deepEqual(again.restart, { kind: 'none' })
+    assert.equal(world.events.length, 2)
+  })
+}
+
+test('macOS: two commands at once restart the sick VM once, and both can use it', async t => {
+  const { ctx, world } = mac(t)
+  const other = createContext({ ...ctx, stderr: () => {} })
+  const results = await Promise.all([ctx, other].map(one => runtimeFor(one, false).ensureRunning()))
+  for (const result of results) assert.equal(result.kind, 'ready', result.reason)
+  assert.deepEqual(world.events, ['stop', 'start'])
+  assert.deepEqual(results.map(({ restart }) => restart.kind).sort(), ['none', 'restarted'])
+})
+
+test('macOS: a VM that does not stop is forced to, and a new start that does not help is reported', async t => {
+  const { ctx, world } = mac(t)
+  Object.assign(world, { stops: false, heals: false })
+  const result = await runtimeFor(ctx, false).ensureRunning()
+  assert.equal(result.kind, 'blocked')
+  assert.deepEqual(world.events, ['stop', 'kill', 'start'])
+  assert.match(
+    result.reason,
+    /Kovo restarted its VM.*may be lost.*still does not work: .*does not answer/s,
+  )
+  assert.equal(result.remediation[0].command, 'kovo setup --json')
+})
+
+test('macOS: a Docker that answers after a few checks is left alone', async t => {
+  const { ctx, world } = mac(t)
+  world.from = 5
+  const result = await runtimeFor(ctx, false).ensureRunning()
+  assert.equal(result.kind, 'ready', result.reason)
+  assert.deepEqual(world.events, [])
+})
+
+test('any stack command that restarted the VM says so on stderr', async t => {
+  const { ctx, home, stderr } = mac(t)
+  await stackRuntime(ctx, resolveStackConfig(ctx, home))
+  assert.match(stderr.join(''), /^\[kovo\] .*Kovo restarted its VM.*kovo setup --json/m)
+})
+
+// ---- The scans, and what comes back ----
+
+/** What the Kovo server at 127.0.0.1 answers; the sandbox itself must not be asked: it is what does not work. */
+function scansOf(t, { health, workspace, signedIn = true }) {
+  const home = join(mkdtempSync(join(tmpdir(), 'kovo-sick-scans-')), '.kovo')
+  t.after(() => rmSync(dirname(home), { recursive: true, force: true }))
+  const url = 'http://127.0.0.1:8000'
+  if (signedIn) writeSession(home, { url, origin: url, token: sessionToken })
+  const ctx = createContext({
+    env: {},
+    homedir: dirname(home),
+    platform: 'linux',
+    runner: async cmd => assert.fail(`the engine was asked: ${cmd}`),
+    request: async address => (address.endsWith('/health') ? health() : workspace()),
+  })
+  return sandboxUse.interruptedScans(ctx, home)
+}
+const degraded = () => ({ status: 503, text: JSON.stringify({ status: 'degraded' }) })
+
+test('the server names its unfinished scans also when it says that Docker is down', async t => {
+  const recentRuns = [
+    { id: 'run-7', status: 'running' },
+    { id: 'run-6', status: 'complete' },
+  ]
+  const workspace = result => () => ({
+    status: 200,
+    headers: {},
+    text: JSON.stringify(encodePayload({ result: { projects: [], recentRuns: result } }).t),
+  })
+  const ask = runs => scansOf(t, { health: degraded, workspace: workspace(runs) })
+  assert.deepEqual(await ask(recentRuns), SCAN)
+  assert.deepEqual(await ask([]), { kind: 'none' })
+})
+
+test('a server that does not answer, or not to this user, is no proof that no scan runs', async t => {
+  const workspace = () => assert.fail('nobody is signed in')
+  const refused = () => Promise.reject(new Error('refused'))
+  assert.equal((await scansOf(t, { health: refused, workspace })).kind, 'unknown')
+  assert.equal((await scansOf(t, { health: degraded, workspace, signedIn: false })).kind, 'unknown')
+})
+
+for (const healthy of [true, false]) {
+  test(`setup brings Kovo and the lab back after the restart and says it once (server before it: ${healthy ? 'up' : 'down'})`, async t => {
+    const h = harness(t)
+    const args = ['setup', '--json', '--skip-model-key', '--app-current']
+    let up = true
+    let labUp = true
+    let sick = false
+    const notice = 'Kovo restarted its VM, which interrupted run-7.'
+    const runtime = h.setup.runtime()
+    h.setup.runtime = () => ({
+      ...runtime,
+      ensureRunning: async () => {
+        const restart = sick ? { kind: 'restarted', notice } : { kind: 'none' }
+        if (sick) up = labUp = sick = false
+        return { ...h.readyRuntime, restart }
+      },
+    })
+    h.setup.checkHealth = async () => ({ ok: up, status: up ? 200 : 0 })
+    const { startStack } = h.setup
+    h.setup.startStack = async (...rest) => {
+      up = true
+      return startStack(...rest)
+    }
+    h.setup.labLive = async () => (labUp ? { kind: 'live' } : { kind: 'down' })
+    let restores = 0
+    h.setup.labRestore = async () => {
+      restores++
+      labUp = true
+      return { ...(await h.setup.labBoot({}, { ...restoreInput(h) })), warnings: [] }
+    }
+    assert.equal((await h.cli(args)).data.complete, true)
+
+    sick = true
+    up = healthy
+    h.calls.length = 0
+    const { data, stdout } = await h.cli(['setup', '--json'])
+    assert.equal(data.complete, true, stdout)
+    assert.equal(data.message.split(notice).length, 2, data.message)
+    assert.ok(h.calls.includes('start'), 'the server was started again')
+    assert.deepEqual([up, labUp, restores], [true, true, 1])
+  })
+}
+
+/** What the harness's lab boot checks: the fake restore answers like a boot. */
+const restoreInput = h => ({
+  repo: h.repo,
+  home: h.home,
+  engine: { docker: async () => ok() },
+  labSource: async () => ({ path: h.repo }),
+})

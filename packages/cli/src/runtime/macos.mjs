@@ -12,11 +12,13 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
+import { takeTurn } from '../setup-lock.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
 import { mirrorRegistryLogins, userDockerConfigDir } from './docker-registry-logins.mjs'
 import { protectDataDisk } from './macos-data-disk.mjs'
+import { NOT_RESTARTED, restarted } from './sick-vm.mjs'
 
 /** Colima profile Kovo owns; never the user's `default` profile. */
 export const COLIMA_PROFILE = 'kovo'
@@ -32,6 +34,9 @@ const PROBE_TIMEOUT_MS = 15_000
 const COLIMA_START_TIMEOUT_MS = 20 * 60_000
 const COLIMA_STOP_TIMEOUT_MS = 5 * 60_000
 const COLIMA_DELETE_TIMEOUT_MS = 5 * 60_000
+/** Checks of a Docker in a VM that runs, before the VM counts as sick: a Docker that only starts again needs a moment. */
+const DOCKER_CHECKS = 15
+const DOCKER_CHECK_MS = 2_000
 /** Exit code of a SIGKILLed process: how macOS kills a binary Gatekeeper / code signing refuses to run. */
 const SIGKILL_EXIT = 137
 
@@ -41,7 +46,7 @@ const SIGKILL_EXIT = 137
  * @typedef {{ id: string, version: string, url: string, sha256: string, layout: AssetLayout, dest: (p: MacPaths) => string }} PinnedAsset
  * @typedef {{ root: string, bin: string, dockerConfig: string, plugins: string, downloads: string, colima: string,
  *   limactl: string, docker: string, compose: string, buildx: string, userDockerConfig: string,
- *   colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string, dataDisk: string,
+ *   startLock: string, colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string, dataDisk: string,
  *   colimaRecord: string }} MacPaths
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -56,10 +61,12 @@ const SIGKILL_EXIT = 137
  *   log: (line: string) => void,
  *   env: Record<string, string | undefined>,
  *   interactive: boolean,
- * }} RuntimeCtx
+ *   sleep: (ms: number) => Promise<void>,
+ *   interruptedScans: () => Promise<import('./linux.mjs').ScanUse>,
+ * }} RuntimeCtx `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine
  * @typedef {{ kind: 'fresh' } | { kind: 'reused', notice: string }} Reuse
  *   `reused`: setup kept a Kovo Colima VM (and its data disk) left by an earlier install; `notice` says so in plain words.
- * @typedef {{ kind: 'ready', engine: string, dockerHost: string, reuse: Reuse,
+ * @typedef {{ kind: 'ready', engine: string, dockerHost: string, reuse: Reuse, restart: import('./sick-vm.mjs').Restart,
  *   composeArgv: (args: string[]) => string[], dockerArgv: (args: string[]) => string[] }} Ready
  * @typedef {{ kind: 'blocked', reason: string, remediation: Remediation[] }} Blocked
  * @typedef {Ready | { kind: 'missing', plan: string } | Blocked} DetectResult
@@ -148,6 +155,7 @@ export function macPaths(ctx) {
     docker: join(bin, 'docker'),
     compose: join(plugins, 'docker-compose'),
     buildx: join(plugins, 'docker-buildx'),
+    startLock: join(home, '.kovo', 'run', 'vm-start.lock'),
     colimaProfileDir: join(home, '.colima', COLIMA_PROFILE),
     kovoSocket: join(home, '.colima', COLIMA_PROFILE, 'docker.sock'),
     logFile: join(home, '.kovo', 'logs', 'runtime.log'),
@@ -334,6 +342,7 @@ function readyFor(endpoint, cli, reuse) {
     engine: endpoint.source,
     dockerHost: endpoint.host,
     reuse,
+    restart: NOT_RESTARTED,
     dockerArgv: args => [...prefix, ...args],
     composeArgv: args => [...prefix, 'compose', ...args],
   }
@@ -405,8 +414,9 @@ async function noEngine(ctx, paths) {
 
 /**
  * Bring an already installed Kovo Colima VM back (e.g. after a reboot): a working engine is reused, a stopped `kovo`
- * profile is started, anything else reports what `detect` reports. The only download is the pinned buildx (and
- * compose) plugin for a client that lacks a working buildx, so every stack command and `kovo setup --json` repair it.
+ * profile is started, one that runs but whose Docker is dead is restarted ({@link startVm}), anything else reports what `detect`
+ * reports. The only download is the pinned buildx (and compose) plugin for a client that lacks a working buildx, so every stack
+ * command and `kovo setup --json` repair it.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult>}
  */
@@ -423,18 +433,102 @@ async function ensureEngine(ctx) {
   if (found.kind === 'needs_buildx') return repairBuildx(ctx, paths, PINNED_ASSETS, found)
   if (!(await exists(ctx, paths.colima))) return noEngine(ctx, paths)
   log(ctx, `ensureRunning: starting the Kovo Colima profile "${COLIMA_PROFILE}"`)
-  const disk = await protectDataDisk(ctx, paths)
-  if (disk.kind === 'unknown') return blocked(paths, disk.reason)
-  const env = kovoEnv(ctx, paths)
-  const start = await run(ctx, paths.colima, ['start', '--profile', COLIMA_PROFILE], { env, timeoutMs: COLIMA_START_TIMEOUT_MS })
-  if (start.code !== 0) {
-    const tail = start.stderr.trim().split('\n').slice(-3).join('\n') || `exit ${start.code}`
-    return blocked(paths, `Starting the Kovo Colima VM failed (exit ${start.code}):\n${tail}`)
+  const started = await startVm(ctx, paths, ['start', '--profile', COLIMA_PROFILE], async () => {
+    const probed = await probeEngine(ctx, paths, await availableClis(ctx, paths))
+    return probed.kind === 'none' ? { kind: 'silent', reason: '`docker info` fails' } : probed
+  })
+  switch (started.kind) {
+    case 'blocked':
+      return started
+    case 'up': {
+      const { engine, restart } = started
+      const ready = engine.kind === 'ready' ? engine : await repairBuildx(ctx, paths, PINNED_ASSETS, engine)
+      return ready.kind === 'ready' ? { ...ready, restart } : ready
+    }
+    default:
+      throw new Error(`unknown VM start ${JSON.stringify(started)}`)
   }
-  const started = await probeEngine(ctx, paths, await availableClis(ctx, paths))
-  if (started.kind === 'ready') return started
-  if (started.kind === 'needs_buildx') return repairBuildx(ctx, paths, PINNED_ASSETS, started)
-  return blocked(paths, `Colima started but Docker at ${paths.kovoSocket} does not answer.`)
+}
+
+/** A command on Kovo's Colima profile. */
+const colima = (ctx, paths, args, timeoutMs) => run(ctx, paths.colima, args, { env: kovoEnv(ctx, paths), timeoutMs })
+
+/** The end of what a failed Colima command said. @param {ExecResult} res */
+const colimaError = res => res.stderr.trim().split('\n').slice(-3).join('\n') || `exit ${res.code}`
+
+/**
+ * `colima start`, then wait until Docker answers. Colima leaves a VM that already runs as it is and says that it started, so when
+ * its Docker stays silent, the VM is shut down and started again, once; forced to stop only when it does not shut down. One command
+ * at a time: another one would take a VM that is just being restarted for a sick one.
+ * @template {{ kind: string }} E
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {readonly string[]} args of `colima start`
+ * @param {() => Promise<E | { kind: 'silent', reason: string }>} ask one check of Docker in the VM
+ * @returns {Promise<{ kind: 'up', engine: Exclude<E, { kind: 'silent' }>, restart: import('./sick-vm.mjs').Restart } | Blocked>}
+ */
+async function startVm(ctx, paths, args, ask) {
+  let waited = false
+  let endTurn
+  try {
+    endTurn = await takeTurn(paths.startLock, ctx.sleep, () => {
+      waited = true
+      log(ctx, 'waiting for another start of the Kovo VM')
+    })
+  } catch (error) {
+    return blocked(paths, `Kovo could not write ${paths.startLock}: ${errText(error)}`)
+  }
+  try {
+    const engine = waited ? await ask() : null
+    if (engine !== null && engine.kind !== 'silent') return { kind: 'up', engine: /** @type {any} */ (engine), restart: NOT_RESTARTED }
+    return await startInTurn(ctx, paths, args, ask)
+  } finally {
+    endTurn()
+  }
+}
+
+/** {@link startVm} for the holder of the start lock. @returns {ReturnType<typeof startVm>} */
+async function startInTurn(ctx, paths, args, ask) {
+  const first = await startOnce(ctx, paths, args, ask)
+  if (first.kind === 'up') return { ...first, restart: NOT_RESTARTED }
+  if (first.kind === 'not_started') return blocked(paths, first.reason)
+  const scans = await ctx.interruptedScans()
+  const stop = ['stop', '--profile', COLIMA_PROFILE]
+  log(ctx, `${first.reason}. Restarting the VM.`)
+  const killed = (await colima(ctx, paths, stop, COLIMA_STOP_TIMEOUT_MS)).code !== 0
+  if (killed) {
+    const forced = await colima(ctx, paths, [...stop, '--force'], COLIMA_STOP_TIMEOUT_MS)
+    if (forced.code !== 0) {
+      const title = 'Restart this computer, then run setup again'
+      const reason = `Kovo's VM runs but does not work (${first.reason}), and Kovo could not stop it: ${colimaError(forced)}`
+      return blocked(paths, reason, { title, command: RESUME_COMMAND })
+    }
+  }
+  const restart = restarted(ctx.homedir(), { why: first.reason, killed, scans })
+  const again = await startOnce(ctx, paths, args, ask)
+  if (again.kind === 'up') return { ...again, restart }
+  return blocked(paths, `${restart.notice} The VM still does not work: ${again.reason}`)
+}
+
+/**
+ * One start of {@link startVm}. `silent`: the VM runs, and its Docker does not answer.
+ * @returns {Promise<{ kind: 'up', engine: any } | { kind: 'not_started' | 'silent', reason: string }>}
+ */
+async function startOnce(ctx, paths, args, ask) {
+  const disk = await protectDataDisk(ctx, paths)
+  if (disk.kind === 'unknown') return { kind: 'not_started', reason: disk.reason }
+  const start = await colima(ctx, paths, [...args], COLIMA_START_TIMEOUT_MS)
+  const vmLogs = `VM logs: ${paths.colimaLogDir}/ha.stderr.log`
+  if (start.code !== 0) {
+    const what = `Starting the Kovo Colima VM failed (\`colima ${args.join(' ')}\`, exit ${start.code})`
+    return { kind: 'not_started', reason: `${what}:\n${colimaError(start)}\n${vmLogs}` }
+  }
+  let engine = await ask()
+  for (let check = 1; engine.kind === 'silent' && check < DOCKER_CHECKS; check++) {
+    await ctx.sleep(DOCKER_CHECK_MS)
+    engine = await ask()
+  }
+  if (engine.kind !== 'silent') return { kind: 'up', engine }
+  log(ctx, vmLogs)
+  return { kind: 'silent', reason: `Colima reported success but Docker at ${paths.kovoSocket} does not answer: ${engine.reason.replace(/\.$/, '')}` }
 }
 
 /** Download, SHA-256 verify, then place one asset. Returns null on success, else a human-readable failure. */
@@ -632,41 +726,24 @@ async function installWith(ctx, assets) {
   const failure = await installAssets(ctx, paths, assets[arch])
   if (failure) return blocked(paths, failure)
 
-  const env = kovoEnv(ctx, paths)
-  const binaryFailure = await verifyBinaries(ctx, paths, env)
+  const binaryFailure = await verifyBinaries(ctx, paths, kovoEnv(ctx, paths))
   if (binaryFailure) return blocked(paths, binaryFailure)
 
   // `colima start` on an existing profile boots the old VM and reattaches its data disk instead of creating one.
   const reuse = (await exists(ctx, paths.colimaProfileDir)) ? reusedVm(paths, 'was stopped and is started again') : FRESH
   if (reuse.kind === 'reused') log(ctx, reuse.notice)
-  const disk = await protectDataDisk(ctx, paths)
-  if (disk.kind === 'unknown') return blocked(paths, disk.reason)
   log(ctx, `starting Colima (this downloads a VM image the first time; can take several minutes)`)
-  const start = await run(ctx, paths.colima, [...COLIMA_START_ARGS], { env, timeoutMs: COLIMA_START_TIMEOUT_MS })
-  if (start.stdout.trim()) log(ctx, `colima stdout:\n${start.stdout.trim()}`)
-  if (start.stderr.trim()) log(ctx, `colima stderr:\n${start.stderr.trim()}`)
-  if (start.code !== 0) {
-    const tail = start.stderr.trim().split('\n').slice(-3).join('\n') || `exit ${start.code}`
-    return blocked(
-      paths,
-      `Starting the Kovo Colima VM failed (\`colima ${COLIMA_START_ARGS.join(' ')}\`, exit ${start.code}):\n${tail}\n` +
-        `VM logs: ${paths.colimaLogDir}/ha.stderr.log`,
-    )
-  }
-
   const kovoCli = { kind: 'kovo', docker: paths.docker, config: paths.dockerConfig, userConfig: paths.userDockerConfig }
   const endpoint = { host: `unix://${paths.kovoSocket}`, source: KOVO_ENGINE_SOURCE }
   const [cmd, ...base] = cliArgv(kovoCli, endpoint.host)
-  const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], { env })
-  if (info.code !== 0) {
-    return blocked(
-      paths,
-      `Colima reported success but Docker at ${paths.kovoSocket} does not answer: ${firstLine(info.stderr) || `exit ${info.code}`}.\n` +
-        `VM logs: ${paths.colimaLogDir}/ha.stderr.log`,
-    )
-  }
-  log(ctx, `ready: Docker ${info.stdout.trim()} at ${paths.kovoSocket}`)
-  return readyFor(endpoint, kovoCli, reuse)
+  const started = await startVm(ctx, paths, COLIMA_START_ARGS, async () => {
+    const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], { env: kovoEnv(ctx, paths) })
+    if (info.code !== 0) return { kind: 'silent', reason: firstLine(info.stderr) || `exit ${info.code}` }
+    return { kind: 'answers', version: info.stdout.trim() }
+  })
+  if (started.kind === 'blocked') return started
+  log(ctx, `ready: Docker ${started.engine.version} at ${paths.kovoSocket}`)
+  return { ...readyFor(endpoint, kovoCli, reuse), restart: started.restart }
 }
 
 /**
@@ -676,15 +753,14 @@ async function installWith(ctx, assets) {
  */
 export async function retire(ctx) {
   const paths = macPaths(ctx)
-  const colima = command =>
-    run(ctx, paths.colima, [command, '--profile', COLIMA_PROFILE], { env: kovoEnv(ctx, paths), timeoutMs: COLIMA_STOP_TIMEOUT_MS })
-  const stop = await colima('stop')
+  const onProfile = command => colima(ctx, paths, [command, '--profile', COLIMA_PROFILE], COLIMA_STOP_TIMEOUT_MS)
+  const stop = await onProfile('stop')
   if (stop.code !== 0) {
     const why = stop.stderr.trim().split('\n').at(-1) || `colima exited with code ${stop.code}`
     return { kind: 'failed', reason: `Kovo could not stop its VM: ${why}` }
   }
   // `colima status` succeeds only while the VM runs.
-  if ((await colima('status')).code === 0) return { kind: 'failed', reason: 'Kovo could not stop its VM: it is still running.' }
+  if ((await onProfile('status')).code === 0) return { kind: 'failed', reason: 'Kovo could not stop its VM: it is still running.' }
   return { kind: 'stopped' }
 }
 

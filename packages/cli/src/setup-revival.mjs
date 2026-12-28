@@ -7,6 +7,7 @@ import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { isRestorable, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { restartNotice } from './runtime/sick-vm.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
   appRepo, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask, START_JOB,
@@ -80,7 +81,10 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
     const runtime = await deps.runtime(local, false).ensureRunning()
     // The start job would report the same engine issue after the same wait.
     if (runtime.kind !== 'ready') return { kind: 'issue', result: runtime }
-    if (startedStackUnchanged(home, stackFingerprint({ ...local, stackRuntime: runtime }, home))) {
+    const restarted = restartNotice(runtime)
+    // The server answered before the VM was restarted: the start job waits for it, and then brings the lab back.
+    if (restarted !== null) local.onJobRestarted?.(restarted)
+    else if (startedStackUnchanged(home, stackFingerprint({ ...local, stackRuntime: runtime }, home))) {
       local.stackRuntime = runtime
       return { kind: 'live', lab: 'unproven', note: null }
     }

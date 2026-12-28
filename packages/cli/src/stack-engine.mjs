@@ -11,6 +11,7 @@ import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
+import { restartNotice } from './runtime/sick-vm.mjs'
 import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
@@ -129,7 +130,12 @@ async function engineRuntime(ctx, config) {
   if (!pending) {
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
     pending = runtimeFor(ctx, false).ensureRunning().then(async result => {
-      if (result.kind === 'ready') return result
+      if (result.kind === 'ready') {
+        const notice = restartNotice(result)
+        // Kovo's own containers start with the VM; a lab does not.
+        if (notice !== null) ctx.err(`[kovo] ${notice} If a lab was running, \`kovo setup --json\` brings it back.`)
+        return result
+      }
       // A stopped Docker of the user's looks like none at all: `result` would then ask for what Kovo's own Docker needs.
       const down = await reusedDockerDown(ctx, config.home)
       if (down === null) throw managedEngineError(result)

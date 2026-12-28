@@ -195,33 +195,14 @@ function unitFolders(ctx) {
   return [wants, user, dirname(user), dirname(dirname(user))]
 }
 
-/** When `path` was made, in epoch ms; null when it is not there or the file system does not say. @param {RuntimeCtx} ctx @param {string} path */
-async function madeAt(ctx, path) {
-  try {
-    const { birthtimeMs } = await ctx.fs.stat(path)
-    return birthtimeMs > 0 ? birthtimeMs : null
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'EACCES') return null
-    throw error
-  }
-}
-
 /**
- * The folders of the unit that Kovo made: those it noted, or, where an older Kovo noted none, those that are newer than
- * `~/.kovo`. The user's own config folder is never one of the latter.
+ * The folders of the unit that Kovo noted as made by itself. Without the note (an older Kovo wrote none) nobody knows whose they
+ * are, so they are the user's.
  * @param {RuntimeCtx} ctx @returns {Promise<string[]>}
  */
 export async function kovosUnitFolders(ctx) {
-  const { unitFoldersMade } = linuxPaths(ctx.homedir)
-  const noted = await readOrNull(ctx, unitFoldersMade)
-  if (noted !== null) return noted.split('\n').filter(Boolean)
-  const newer = []
-  for (const folder of unitFolders(ctx).slice(0, -1)) {
-    if (!(await exists(ctx, folder))) continue
-    const [made, kovo] = [await madeAt(ctx, folder), await madeAt(ctx, join(ctx.homedir, '.kovo'))]
-    if (made !== null && kovo !== null && made > kovo) newer.push(folder)
-  }
-  return newer
+  const noted = await readOrNull(ctx, linuxPaths(ctx.homedir).unitFoldersMade)
+  return noted === null ? [] : noted.split('\n').filter(Boolean)
 }
 
 /** Make the folders of the unit, and note which ones Kovo made: an uninstall removes only those. @param {RuntimeCtx} ctx */

@@ -205,7 +205,7 @@ function colimaLeft(ctx) {
  * Desktop installed later.
  * @param {string} home @param {SetupState} state @returns {string | null}
  */
-const lastEngine = (home, state) =>
+export const lastEngine = (home, state) =>
   startedEngine(home) ?? (state.steps.runtime.status === 'done' ? state.steps.runtime.details.engine : null)
 
 /**

@@ -1,0 +1,52 @@
+// Kovo's own VM (QEMU on Linux, Colima on macOS) that runs although Docker or ssh in it is dead: each runtime shuts it down and
+// starts it again by itself, once per command. This module has what both tell the user about that.
+import { join } from 'node:path'
+import { appendSetupLog } from '../setup-log.mjs'
+import { kovoCommand } from '../user-command.mjs'
+
+/**
+ * @typedef {{ kind: 'none' } | { kind: 'restarted', notice: string }} Restart did this command restart a sick VM? `notice`:
+ *   whole sentences for the user
+ * @typedef {import('./linux.mjs').ScanUse} ScanUse
+ */
+
+/** @type {Restart} */
+export const NOT_RESTARTED = Object.freeze({ kind: 'none' })
+
+/** What the restart of a sick VM did, for the user; null when the runtime restarted none. @param {object} runtime a ready one */
+export const restartNotice = runtime =>
+  ('restart' in runtime && runtime.restart.kind === 'restarted' ? /** @type {string} */ (runtime.restart.notice) : null)
+
+/** Sentences for the user as one text; undefined without any. @param {(string | null | undefined)[]} notices */
+export const joinNotices = notices => notices.filter(Boolean).join(' ') || undefined
+
+/** @param {ScanUse} scans asked before the VM stopped */
+function scansText(scans) {
+  switch (scans.kind) {
+    case 'none':
+      return ''
+    case 'unfinished': {
+      const [what, each] = scans.ids.length === 1 ? ['a scan', 'it'] : ['scans', 'each']
+      const commands = scans.ids.map(id => `\`${kovoCommand(['runs', 'inspect', id])}\``).join(', ')
+      return ` This interrupted ${what} that had not finished: ${scans.ids.join(', ')}. To see how far ${each} got: ${commands}.`
+    }
+    case 'unknown':
+      return ` Kovo could not check whether a scan was running (${scans.reason}); if one was, this interrupted it.`
+    default:
+      throw new Error(`unhandled scan use: ${JSON.stringify(scans)}`)
+  }
+}
+
+/**
+ * The restart in words for the user, also kept in `~/.kovo/logs/setup.log`: a later step can fail before anybody reads it.
+ * @param {string} homedir
+ * @param {{ why: string, killed: boolean, scans: ScanUse }} restart `why`: what did not work, without a period at its end;
+ *   `killed`: the VM did not shut down when it was asked to
+ * @returns {Extract<Restart, { kind: 'restarted' }>}
+ */
+export function restarted(homedir, { why, killed, scans }) {
+  const lost = killed ? ' It did not shut down by itself, so Kovo ended it: what was written in the last seconds may be lost.' : ''
+  const notice = `Kovo restarted its VM, because it was running but did not work: ${why.replace(/\.$/, '')}.${lost}${scansText(scans)}`
+  appendSetupLog(join(homedir, '.kovo'), `step=runtime vm=restarted notice=${JSON.stringify(notice)}`)
+  return { kind: 'restarted', notice }
+}

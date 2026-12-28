@@ -661,14 +661,14 @@ test("the folders of the user's own rootless Docker stay, and a runc folder in u
   assert.deepEqual(readdirSync(shared.xdg), ['runc'])
 })
 
-test('the systemd folder an older Kovo made without a note goes when it is empty, one older than Kovo stays', async t => {
+test('a systemd folder without the note that Kovo made it stays, whether it is newer or older than Kovo', async t => {
   const kovo = serviceHost(t)
   // Birth times come from the kernel's clock tick.
   await sleep(20)
   put(kovo.p.unit, '[Unit]\n')
   mkdirSync(dirname(kovo.p.unitLink))
   assert.deepEqual(await retireEngine(kovo.ctx), { kind: 'stopped' })
-  assert.deepEqual(readdirSync(join(kovo.homedir, '.config')), [])
+  assert.ok(existsSync(dirname(kovo.p.unit)))
 
   const homedir = tempHome(t)
   const user = join(homedir, '.config', 'systemd', 'user')
