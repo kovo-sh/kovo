@@ -11,6 +11,11 @@ import {
   batchControlBinds,
   controlIdempotencyKeyOf,
 } from '../src/server/kernel/support/batch-control-binding.ts'
+import {
+  hostBefore,
+  reqPlane,
+  sealHost,
+} from '../src/server/kernel/support/transcript-host-view.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 
@@ -57,6 +62,24 @@ const stepOf = (
           ],
         },
 })
+const entryOf = (step: ImpactStep, i: number): HostTranscriptEntry => ({
+  exchangeId: step.id,
+  step,
+  seq: i + 1,
+  timestampMs: (i + 1) * 1_000,
+  actorPersona: ACTOR.handle,
+  cleanSession: true,
+  actorRoleLabel: 'member (org-a)',
+})
+const batchEntry = (headers: Headers = { [KEY]: 'k-bat-2' }): HostTranscriptEntry =>
+  entryOf(stepOf('b', 200, [OWN, FOREIGN], headers), 4)
+/** The scan over a transcript sealed as the hydrator seals it. */
+const scanKeys = (c: HostTranscriptEntry, b: HostTranscriptEntry, entries: HostTranscriptEntry[]) =>
+  controlIdempotencyKeyOf(c, b, {
+    entries,
+    order: () => hostBefore(sealHost(entries)),
+    requestText: e => reqPlane(e).text,
+  })
 interface Arms {
   readonly control?: Headers
   readonly batch?: Headers
@@ -80,15 +103,7 @@ const arms = (a: Arms) => ({
 function judge(a: Arms) {
   const { control, batch, earlier } = arms(a)
   const entries = [...earlier, control, batch].map((step, i): HostTranscriptEntry => {
-    const base: HostTranscriptEntry = {
-      exchangeId: step.id,
-      step,
-      seq: i + 1,
-      timestampMs: (i + 1) * 1_000,
-      actorPersona: ACTOR.handle,
-      cleanSession: true,
-      actorRoleLabel: 'member (org-a)',
-    }
+    const base = entryOf(step, i)
     return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
   })
   return defaultTerminalOracleRegistry.evaluate(
@@ -189,10 +204,71 @@ describe('a control key another exchange carried may replay a cached refusal', (
     assert.equal(batchControlBinds(control, batch, ids, new Set(), 'fresh'), true)
   })
   test('the scan answers only for two differing sole keys', () => {
-    const [c, b] = [{ [KEY]: 'a1' }, { [KEY]: 'b2' }]
-    assert.equal(controlIdempotencyKeyOf(c, b, [b, null, undefined]), 'fresh')
-    assert.equal(controlIdempotencyKeyOf(c, b, [b, { [KEY]: 'A1' }]), 'reused')
-    assert.equal(controlIdempotencyKeyOf(c, c, []), undefined)
-    assert.equal(controlIdempotencyKeyOf({}, b, []), undefined)
+    const scan = (control: Headers, batch: Headers) => {
+      const [c, b] = [entryOf(stepOf('c', 403, [FOREIGN], control), 0), batchEntry(batch)]
+      return scanKeys(c, b, [c, b])
+    }
+    assert.equal(scan({ [KEY]: 'a1' }, { [KEY]: 'b2' }), 'fresh')
+    assert.equal(scan({ [KEY]: 'a1' }, { [KEY]: 'a1' }), undefined)
+    assert.equal(scan({ [KEY]: 'a1' }, { [KEY]: '"A1"' }), undefined)
+    assert.equal(scan({}, { [KEY]: 'b2' }), undefined)
+  })
+})
+
+describe('an earlier exchange is read in every plane, and an unread plane is never "no key"', () => {
+  const REUSED = 'k-ctl-1'
+  const [c, b] = [entryOf(stepOf('c', 403, [FOREIGN], { [KEY]: REUSED }), 1), batchEntry()]
+  const base = stepOf('e', 403, [FOREIGN], {}, JSON_TYPE, 'delete')
+  const scan = (over: Partial<ImpactStep>, at = 0) =>
+    scanKeys(c, b, [entryOf({ ...base, ...over }, at), c, b])
+  const form = { 'content-type': 'application/x-www-form-urlencoded' }
+  const may: Record<string, Partial<ImpactStep>> = {
+    'null header plane': { requestHeaders: null },
+    'absent header plane': { requestHeaders: undefined },
+    'quoted header': { requestHeaders: { ...JSON_TYPE, [KEY]: `"${REUSED}"` } },
+    'JSON body member': { requestBody: `{"idempotency_key":"${REUSED}"}` },
+    'nested JSON body member': { requestBody: `{"meta":{"idempotency":{"key":"${REUSED}"}}}` },
+    'query parameter': { pathAndQuery: `${PATH}?idempotency_key=${REUSED}` },
+    'form body member': { requestHeaders: form, requestBody: `a=1&idempotency_key=${REUSED}` },
+    'repeated JSON key': { requestBody: `{"idempotency_key":"${REUSED}","idempotency_key":"z"}` },
+    'cut JSON body': { requestBody: '{"action":"delete","ids":[' },
+    'JSON declared as a form': {
+      requestHeaders: form,
+      requestBody: `{"idempotency_key":"${REUSED}"}`,
+    },
+  }
+  for (const [name, over] of Object.entries(may))
+    test(`${name}: reused`, () => assert.equal(scan(over), 'reused'))
+  const clear: Record<string, Partial<ImpactStep>> = {
+    'no key at all': {},
+    'another key in the body': { requestBody: '{"idempotency_key":"k-old-0"}' },
+    'another key in a form': { requestHeaders: form, requestBody: 'idempotency_key=k-old-0' },
+    'no body': { method: 'GET', requestBody: '' },
+  }
+  for (const [name, over] of Object.entries(clear))
+    test(`${name}: fresh`, () => assert.equal(scan(over), 'fresh'))
+  test('an exchange sent after both arms primed neither answer', () => {
+    assert.equal(scan({ requestHeaders: null }, 9), 'fresh')
+  })
+})
+
+describe('the batch must answer live too', () => {
+  const c = entryOf(stepOf('c', 403, [FOREIGN], { [KEY]: 'k-ctl-1' }), 2)
+  const primer = (key: string) => entryOf(stepOf('e', 200, [OWN, FOREIGN], { [KEY]: key }), 0)
+  test('a batch key an earlier permitted batch carried: reused', () => {
+    const b = batchEntry()
+    assert.equal(scanKeys(c, b, [primer('k-bat-2'), c, b]), 'reused')
+    assert.equal(scanKeys(c, b, [primer('k-old-0'), c, b]), 'fresh')
+  })
+  test('a batch response that declares a replay, or whose headers are unrecorded: reused', () => {
+    const answer = (over: Partial<ImpactStep>) => {
+      const e = batchEntry(),
+        b = { ...e, step: { ...e.step, ...over } }
+      return scanKeys(c, b, [c, b])
+    }
+    assert.equal(answer({ responseHeaders: { 'Idempotent-Replayed': 'true' } }), 'reused')
+    assert.equal(answer({ responseHeaders: null }), 'reused')
+    assert.equal(answer({ json: { items: [], idempotent_replay: true } }), 'reused')
+    assert.equal(answer({ json: { items: [], idempotent_replay: false } }), 'fresh')
   })
 })

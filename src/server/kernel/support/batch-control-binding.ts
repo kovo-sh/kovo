@@ -16,9 +16,17 @@
 import { observedCustodyText } from '../../core/http/body-observation.ts'
 import { parseWireJsonText, spelledJsonReading } from '../../core/json/wire-json.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import type { BindingStep } from './impact-target.ts'
-import { stableCanonicalJson } from './json-leaves.ts'
+import { readBodyJson, stableCanonicalJson } from './json-leaves.ts'
 import { sameRecordOperation } from './observed-operation.ts'
+import {
+  idempotencyScalars,
+  keysIn,
+  namesIdempotency,
+  requestIdempotencyKeys,
+  type RequestKeyPlanes,
+} from './request-idempotency-keys.ts'
 import { basePath, queryValues } from './resource-identity.ts'
 import { requestHeadersBound } from './v8-family-evidence.ts'
 
@@ -28,7 +36,7 @@ export interface BatchControlIds {
   readonly requested: ReadonlySet<string>
 }
 
-/** Whether another recorded exchange already carried the control's own `Idempotency-Key`. */
+/** `fresh`: neither arm may be a stored idempotent answer ({@link controlIdempotencyKeyOf}). */
 export type ControlIdempotencyKey = 'fresh' | 'reused'
 
 /** One request plane, every string / number leaf wire-spelled (`spelledJsonReading`: `s` / `n` tag, then the text). */
@@ -46,19 +54,60 @@ const lower = (k: string): string => k.trim().toLowerCase()
 const headerValues = (h: Headers, name: string): readonly unknown[] =>
   Object.entries(h ?? {}).flatMap(([k, v]: [string, unknown]) => (lower(k) === name ? [v] : []))
 
-/** Decoded pairs by key, every value spelled as a string leaf and each key's values in wire order. */
-const spelledPairs = (byKey: ReadonlyMap<string, readonly string[]>): Record<string, unknown> =>
-  Object.fromEntries(
-    [...byKey].map(([k, texts]) => {
-      const values = texts.map(t => `s${t}`)
-      return [k, values.length > 1 ? values : values[0]] as const
-    }),
-  )
+/**
+ * What another key must start with to be a member of the same record as `key`: `r[` for `r[][id]` and `r[id]`, `r.` for
+ * `r.id`. A sole trailing `[]` marks a list of scalars, so only a longer spelling of that list (`ids[][op]`) joins it.
+ * `null`: a flat key, which no record holds.
+ */
+function recordStem(key: string): string | null {
+  if (key.endsWith('[]') && key.indexOf('[]') === key.length - 2) return key
+  const at = [...key].findIndex(c => c === '[' || c === '.')
+  return at < 0 ? null : [...key].slice(0, at + 1).join('')
+}
+
+/**
+ * Whether a repeated key of `text` may pair with a sibling by wire order, as record-list decoders read
+ * `i[][id]=1&i[][op]=a&i[][id]=2`: two or more keys repeat, another key stands between the copies, or another key is a
+ * member of the same record ({@link recordStem}), however often that one is sent.
+ */
+function pairsByWireOrder(text: string, byKey: ReadonlyMap<string, readonly string[]>): boolean {
+  const repeated = [...byKey].flatMap(([k, values]) => (values.length > 1 ? [k] : [])),
+    [key] = repeated
+  if (key === undefined) return false
+  if (repeated.length > 1) return true
+  const stem = recordStem(key)
+  if (stem !== null && [...byKey.keys()].some(k => k !== key && k.startsWith(stem))) return true
+  const wire = text
+    .split('&')
+    .filter(Boolean)
+    .map(pair => queryValues(`?${pair}`)?.has(key) === true)
+  return wire.lastIndexOf(true) - wire.indexOf(true) >= byKey.get(key)!.length
+}
+
+/**
+ * Decoded pairs by key, every value spelled as a string leaf and each key's values in wire order. A by-key reading loses
+ * which values pair up, so a text that {@link pairsByWireOrder} stays one opaque leaf and binds only its identical twin.
+ */
+const spelledPairs = (
+  text: string,
+  byKey: ReadonlyMap<string, readonly string[]>,
+): Record<string, unknown> =>
+  pairsByWireOrder(text, byKey)
+    ? { wire: [`s${text}`] }
+    : Object.fromEntries(
+        [...byKey].map(([k, texts]) => {
+          const values = texts.map(t => `s${t}`)
+          return [k, values.length > 1 ? values : values[0]] as const
+        }),
+      )
 
 /** Query pairs by key; `null` when the target has no single lossless reading. */
 function queryPlane(target: string): Plane | null {
-  const byKey = queryValues(target)
-  return byKey === null ? null : { value: spelledPairs(byKey) }
+  const byKey = queryValues(target),
+    sent = target.split('#')[0] ?? ''
+  return byKey === null
+    ? null
+    : { value: spelledPairs(sent.slice(basePath(sent).length + 1), byKey) }
 }
 
 /** The parameters of a sole `Content-Type` declaring a urlencoded form; `null` for any other declaration. */
@@ -71,19 +120,15 @@ function formParams(h: Headers): readonly string[] | null {
 }
 
 /**
- * The one reading of a urlencoded body, decoded as {@link queryPlane} decodes a query. A text that also reads as JSON,
- * is past the body ceiling, or holds a raw `#` (which the query decoder would drop with all that follows) reads as
- * nothing. Two or more repeated keys pair up by wire order in record-list decoders (`i[][op]=a&i[][id]=1&i[][op]=b`),
- * which a by-key reading loses, so such a body stays one opaque text and binds only its identical twin.
+ * The decoded pairs of a urlencoded body, as {@link queryPlane} decodes a query. A text that also reads as JSON, is past
+ * the body ceiling, or holds a raw `#` (which the query decoder would drop with all that follows) reads as nothing.
  */
-function formPlane(text: string): BodyPlane | null {
+function formValues(text: string): Map<string, string[]> | null {
   const json = parseWireJsonText(text)
   if (json.kind !== 'invalid_or_truncated' || json.reason === 'budget_exceeded') return null
-  const byKey = text.includes('#') ? null : queryValues(`?${text}`)
-  if (byKey === null) return null
-  const repeated = [...byKey.values()].filter(v => v.length > 1).length
-  return { kind: 'form', value: repeated > 1 ? { wire: [`s${text}`] } : spelledPairs(byKey) }
+  return text.includes('#') ? null : queryValues(`?${text}`)
 }
+const isUtf8 = (params: readonly string[]): boolean => params.every(p => p === 'charset=utf-8')
 
 /**
  * The one reading of a sealed request body: none, one declared UTF-8 urlencoded form, or one lossless JSON document with
@@ -95,7 +140,10 @@ function bodyPlane(s: SentBody): BodyPlane | null {
   if (text === null) return null
   if (text === '') return NO_BODY
   const form = formParams(s.requestHeaders)
-  if (form !== null) return form.every(p => p === 'charset=utf-8') ? formPlane(text) : null
+  if (form !== null) {
+    const byKey = isUtf8(form) ? formValues(text) : null
+    return byKey && { kind: 'form', value: spelledPairs(text, byKey) }
+  }
   const json = parseWireJsonText(text)
   return json.kind === 'unique' ? { kind: 'json', value: spelledJsonReading(json) } : null
 }
@@ -190,29 +238,81 @@ function soleIdempotencyKey(h: Headers): string | null {
     only = hits.length === 1 ? hits[0] : null
   return typeof only === 'string' && only.trim() ? only.trim() : null
 }
-const namesIdempotency = (k: string): boolean => lower(k).includes('idempoten')
+
+/** The host transcript as the hydrator seals it (`transcript-host-view.ts`), for {@link controlIdempotencyKeyOf}. */
+export interface SealedTranscriptReader {
+  readonly entries: readonly HydratableEntry[]
+  /** Host order over `entries`: the first arm completed before the second was sent. */
+  readonly order: () => (a: HydratableEntry, b: HydratableEntry) => boolean
+  /** The sealed request body text; `null` when none was recorded or custody does not hold it whole. */
+  readonly requestText: (e: HydratableEntry) => string | null
+}
+
+/** The decoded request body of a host entry for the key scan; `unread` when custody holds no single whole reading. */
+function sentBodyOf(e: HydratableEntry, t: SealedTranscriptReader): RequestKeyPlanes['body'] {
+  const sealed = stepRequestBody(e),
+    text = sealed === null ? null : observedCustodyText(sealed)
+  if (text === '') return { kind: 'read', value: undefined }
+  // A body the sealed view does not hold whole (cut in transit) is unread, whatever its prefix spells.
+  if (text === null || t.requestText(e) === null) return { kind: 'unread' }
+  const form = formParams(e.step.requestHeaders)
+  if (form !== null) {
+    const byKey = isUtf8(form) ? formValues(text) : null
+    return byKey ? { kind: 'read', value: Object.fromEntries(byKey) } : { kind: 'unread' }
+  }
+  const json = parseWireJsonText(text)
+  return json.kind === 'unique' ? { kind: 'read', value: json.value } : { kind: 'unread' }
+}
+
+const keysOf = (e: HydratableEntry, t: SealedTranscriptReader): ReadonlySet<string> | null => {
+  const target = e.step.pathAndQuery ?? e.step.route
+  return target === undefined
+    ? null
+    : requestIdempotencyKeys({ headers: e.step.requestHeaders, target, body: sentBodyOf(e, t) })
+}
 
 /**
- * Whether the control's own `Idempotency-Key` is new to the transcript, given the request headers of every OTHER
- * exchange. A key seen before may replay that exchange's cached refusal. `undefined` when the two arms do not carry
- * two differing sole keys, so there is nothing to exempt.
+ * Whether the response of `e` may declare an idempotent replay, in a header or a JSON member. A body that is no JSON
+ * declares nothing; unrecorded headers and an unread body may.
+ */
+function mayDeclareReplay(e: HydratableEntry): boolean {
+  const headers = e.step.responseHeaders,
+    answer = readBodyJson(e.step)
+  if (!headers || Object.keys(headers).some(namesIdempotency)) return true
+  if (answer.kind !== 'parsed') return answer.kind === 'unread'
+  const said = idempotencyScalars(answer.value)
+  return said === null || said.flatMap(keysIn).some(v => v !== 'false')
+}
+
+/**
+ * Whether BOTH arms of a pair under two keys answered live. A key an exchange carried before, in any plane, may replay
+ * that exchange's stored answer: a cached refusal of another action, or a success from before access was withdrawn. So
+ * may an exchange with an unread plane, or one host order does not place after the arm. `undefined` when the arms do not
+ * carry two differing sole header keys, so there is nothing to exempt.
  */
 export function controlIdempotencyKeyOf(
-  control: Headers,
-  batch: Headers,
-  others: Iterable<Headers>,
+  control: HydratableEntry | undefined,
+  batch: HydratableEntry | undefined,
+  transcript: SealedTranscriptReader,
 ): ControlIdempotencyKey | undefined {
-  const [kc, kb] = [soleIdempotencyKey(control), soleIdempotencyKey(batch)]
-  if (kc === null || kb === null || kc === kb) return undefined
-  for (const h of others)
-    for (const [k, v] of Object.entries(h ?? {}) as [string, unknown][])
-      if (namesIdempotency(k) && (typeof v !== 'string' || lower(v) === lower(kc))) return 'reused'
-  return 'fresh'
+  const [kc, kb] = [control, batch].map(e => soleIdempotencyKey(e?.step.requestHeaders))
+  if (!control || !batch || !kc || !kb || same(keysIn(kc), keysIn(kb))) return undefined
+  const before = transcript.order()
+  const live = (arm: HydratableEntry): boolean => {
+    const own = keysOf(arm, transcript)
+    if (own === null || mayDeclareReplay(arm)) return false
+    return transcript.entries.every(e => {
+      if (e.exchangeId === arm.exchangeId || before(arm, e)) return true
+      const used = keysOf(e, transcript)
+      return used !== null && [...own].every(k => !used.has(k))
+    })
+  }
+  return live(control) && live(batch) ? 'fresh' : 'reused'
 }
 
 /**
  * recall-c8f4727227: the arms agree on every header but their `Idempotency-Key`, and the control's refusal is its own:
- * its key is fresh, its observed response declares no idempotent replay, and neither key spells a tenant or record id.
+ * both arms' keys are fresh, its observed response declares no idempotent replay, and neither key spells a tenant or record id.
  */
 function freshIdempotencyKeyBound(
   c: BindingStep,

@@ -187,13 +187,13 @@ export function hydrateDualTenant(h: HCtx): void {
       mutRb = recOf(h, 'postMutationReadback'),
       own = tenantOf(bE) ?? tenantOf(ctrl)
     if (own) out.ownTenantId = own
-    // recall-c8f4727227: a control key any other recorded exchange carried may replay that exchange's cached refusal.
-    const others = [...idx.entriesById.values()].filter(e => e.exchangeId !== ctrl?.exchangeId),
-      controlKey = controlIdempotencyKeyOf(
-        ctrl?.step.requestHeaders,
-        bE?.step.requestHeaders,
-        others.map(e => e.step.requestHeaders),
-      )
+    // recall-c8f4727227: an arm key an earlier recorded exchange may have carried may replay its stored answer.
+    const entries = [...idx.entriesById.values()],
+      controlKey = controlIdempotencyKeyOf(ctrl, bE, {
+        entries,
+        order: () => hostBefore(sealHost(entries)),
+        requestText: e => reqPlane(e).text,
+      })
     if (controlKey) out.controlIdempotencyKey = controlKey
     // BH46: a capability-handle arm is issued by the host-resolved actor who minted the handle.
     const capIdx = buildCapOriginIndex(idx.entriesById.values(), ANON_HANDLE_RE),

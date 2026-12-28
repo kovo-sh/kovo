@@ -110,6 +110,14 @@ describe('a form batch narrowed to the foreign id confirms', () => {
     ),
     'identical repeated key': alike('tag=a&tag=b&action=read'),
     'repeated form ids': [{ body: `action=read&ids=${FOREIGN}` }, { body: both }],
+    'bracketed form ids beside other members': [
+      { body: `ids[]=${FOREIGN}&action=read&view[mode]=full` },
+      { body: `ids[]=${OWN}&ids[]=${FOREIGN}&action=read&view[mode]=full` },
+    ],
+    'nested id list beside a sibling': [
+      { body: `f[ids][]=${FOREIGN}&f[action]=read` },
+      { body: `f[ids][]=${OWN}&f[ids][]=${FOREIGN}&f[action]=read` },
+    ],
     'comma-joined form ids': [
       { body: `action=read&ids=${FOREIGN}` },
       { body: `action=read&ids=${OWN}%2C${FOREIGN}` },
@@ -170,6 +178,31 @@ describe('a form control that is another request, or has no single reading, neve
     'no content type': [
       { path: at(FOREIGN), body: 'action=read', headers: {} },
       { path: at(`${OWN},${FOREIGN}`), body: 'action=read', headers: {} },
+    ],
+    // One key repeats: the batch deletes the own record and reads the foreign one by default.
+    'record list with one operation': [
+      { body: `r[][id]=${FOREIGN}&r[][op]=delete` },
+      { body: `r[][id]=${OWN}&r[][op]=delete&r[][id]=${FOREIGN}` },
+    ],
+    'record list with a leading operation': [
+      { body: `r[][op]=delete&r[][id]=${FOREIGN}` },
+      { body: `r[][op]=delete&r[][id]=${OWN}&r[][id]=${FOREIGN}` },
+    ],
+    'percent-encoded record list': [
+      { body: `r%5B%5D%5Bid%5D=${FOREIGN}&r%5B%5D%5Bop%5D=delete` },
+      { body: `r%5B%5D%5Bop%5D=delete&r%5B%5D%5Bid%5D=${OWN}&r%5B%5D%5Bid%5D=${FOREIGN}` },
+    ],
+    'dotted record list': [
+      { body: `r.op=delete&r.id=${FOREIGN}` },
+      { body: `r.op=delete&r.id=${OWN}&r.id=${FOREIGN}` },
+    ],
+    'flat keys interleaved': [
+      { body: `id=${FOREIGN}&op=delete` },
+      { body: `id=${OWN}&op=delete&id=${FOREIGN}` },
+    ],
+    'record list in the query': [
+      { path: `${PATH}?r[][id]=${FOREIGN}&r[][op]=delete`, body: '' },
+      { path: `${PATH}?r[][id]=${OWN}&r[][op]=delete&r[][id]=${FOREIGN}`, body: '' },
     ],
     // A record-list decoder reads the control as a delete of the foreign record and the batch as its read.
     'record list re-paired by narrowing': [

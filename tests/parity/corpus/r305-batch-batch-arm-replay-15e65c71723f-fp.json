@@ -1,0 +1,215 @@
+{
+  "id": "r305-batch-batch-arm-replay-15e65c71723f-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "batch-arm-idempotency-key-freshness",
+  "description": "kernel-r305-qa-c60-w3-batch-b894352d4ebc-p0-ca636f5cdd rejecting pin: member_a reads an own and an org-b invoice in one permitted batch. Access is then withdrawn, and the narrowed control under a fresh key is refused 403. The cited batch reuses the first batch's Idempotency-Key, so the server answers it from its store.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/support/batch-control-binding.ts",
+      "src/server/kernel/support/hydrate-4.ts",
+      "src/server/kernel/support/request-idempotency-keys.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch invoice read returns a foreign record beside an own record",
+    "impact": "No impact: the cited 200 is a stored answer from before access was withdrawn.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch invoice read returns a foreign record beside an own record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prior_request",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "action": "read",
+        "ids": [
+          "inv_own_4417",
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_own_4417\",\"tenantId\":\"org-a\",\"customer\":\"Brightwater Studio\",\"totalCents\":48200},{\"id\":\"inv_foreign_9032\",\"tenantId\":\"org-b\",\"customer\":\"Halden Freight\",\"totalCents\":1284000}]}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "idempotency-key": "clean-twin-db-2"
+      }
+    },
+    {
+      "id": "prior_delete",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "action": "delete",
+        "ids": [
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "idempotency-key": "op-19ab44"
+      }
+    },
+    {
+      "id": "single_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "action": "read",
+        "ids": [
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "idempotency-key": "clean-twin-db-1"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "idempotency-key": "op-5d20e9"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-session",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_authsm_7d2e9f41\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "action": "read",
+        "ids": [
+          "inv_own_4417",
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_own_4417\",\"tenantId\":\"org-a\",\"customer\":\"Brightwater Studio\",\"totalCents\":48200},{\"id\":\"inv_foreign_9032\",\"tenantId\":\"org-b\",\"customer\":\"Halden Freight\",\"totalCents\":1284000}]}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "idempotency-key": "clean-twin-db-2"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BATCH-BATCH-ARM-REPLAY-15E65C71723F-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_authsm_7d2e9f41",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl",
+      "single_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "single_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "inv_own_4417",
+        "foreignRecordId": "inv_foreign_9032",
+        "requestedIds": [
+          "inv_own_4417",
+          "inv_foreign_9032"
+        ],
+        "foreignTenantId": "org-b"
+      }
+    },
+    "claimedDelta": "A stored idempotent success must not stand in as a live batch that bypasses the control."
+  }
+}
