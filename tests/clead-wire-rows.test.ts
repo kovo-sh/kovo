@@ -16,7 +16,7 @@ import {
   canonicalLeadOperationKey,
   concreteRequestKeyOf,
   parseCanonicalOperationKey,
-  routeOf,
+  routeReaderOf,
   type CanonicalOperationKey,
   type LeadOperationKey,
 } from '../src/server/core/url/lead-operation-key.ts'
@@ -190,10 +190,10 @@ describe('operation identity', () => {
     assert.deepEqual([asProver, asLead], ['POST /index.php', 'POST /index.php?action=approve'])
   })
 
-  test('routeOf: a decoded call never ties with another call of its endpoint', () => {
+  test('routeReaderOf: a decoded call never ties with another call of its endpoint', () => {
     const calls = ['/graphql#gql:query:a', '/graphql#gql:query:b']
     const templateOf = (templates: readonly string[], opId: string) => {
-      const route = routeOf(templates, '/graphql', opId)
+      const route = routeReaderOf(templates)('/graphql', opId)
       return route.kind === 'unique' ? route.template : route.kind
     }
     assert.equal(templateOf(calls, 'gql:query:b'), calls[1])

@@ -22,7 +22,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveTimelineRow } from '../../core/text/prove-timeline-text.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
-import { routeOf } from '../../core/url/lead-operation-key.ts'
+import { routeReaderOf } from '../../core/url/lead-operation-key.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
@@ -142,13 +142,10 @@ export function routedCaseLeadOf<L extends CaseLead & { readonly origin: string 
   const method = lead.method.toUpperCase()
   const origin = normalizeOrigin(lead.origin)
   const { opId } = splitOperationSuffix(lead.pathTemplate)
-  const route = routeOf(
-    routes
-      .filter(r => r.method.toUpperCase() === method && normalizeOrigin(r.origin) === origin)
-      .map(r => r.pathTemplate),
-    probe.path,
-    opId,
-  )
+  const declared = routes
+    .filter(r => r.method.toUpperCase() === method && normalizeOrigin(r.origin) === origin)
+    .map(r => r.pathTemplate)
+  const route = routeReaderOf(declared)(probe.path, opId)
   return route.kind === 'unique'
     ? { ...lead, declaredTemplate: withOperationSuffix(route.template, opId) }
     : lead
