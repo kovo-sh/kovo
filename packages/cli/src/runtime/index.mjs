@@ -10,7 +10,7 @@ import { exists } from './linux-host.mjs'
 import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import * as windows from './windows.mjs'
-import { endKeeper, keeperNews, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
+import { endKeeper, keeperNews, keeperState, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
 export { systemDocker } from './linux.mjs'
 
@@ -149,16 +149,50 @@ export function stopLinuxVm(ctx) {
 }
 
 /**
- * Uninstall without --purge: stop and turn off what Kovo runs, its own Docker and its VM, and keep their data. The engine
- * goes first: its service manager may run only while lingering is on.
+ * Uninstall without --purge: stop Kovo's own sandbox, make sure that nothing starts it again, and keep its data, which a later
+ * install uses again.
  * @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
  */
-export async function retireLinuxSandbox(ctx) {
+export async function retireSandbox(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'linux':
+      return retireLinux(ctx)
+    case 'darwin':
+      return macos.retire({ ...host, homedir })
+    case 'win32':
+      return windows.retire({ ...host, homedir, arch: arch() })
+    default:
+      throw new CliError(`Kovo has no sandbox runtime for ${ctx.platform}.`, { exitCode: 4 })
+  }
+}
+
+/**
+ * {@link retireSandbox} for Kovo's own Docker and its VM. The engine goes before the VM: its service manager may run only while
+ * lingering is on. Inside WSL 2 the keeper goes first: when it does not end, the engine is still whole for the retry.
+ */
+async function retireLinux(ctx) {
+  await letThisWslStop(ctx)
+  if (!(await keeperEnded(linuxHost(ctx)))) {
+    return { kind: 'failed', reason: 'Kovo could not end its process that keeps this Linux running in WSL.' }
+  }
   const engine = await linux.retireEngine({ ...hostFor(ctx, false), homedir: ctx.homedir })
   if (engine.kind === 'failed') return { kind: 'failed', reason: `Kovo could not stop its Docker: ${engine.reason}` }
   const vm = await retireLinuxVm(ctx)
-  if (vm.kind !== 'failed') await endWslKeeper(ctx)
   return vm.kind === 'failed' ? { kind: 'failed', reason: `Kovo could not stop its VM: ${vm.reason}` } : { kind: 'stopped' }
+}
+
+const KEEPER_END_POLLS = 30
+const KEEPER_END_POLL_MS = 100
+
+/** Whether the keeper is gone; a process that was told to end takes a moment. */
+async function keeperEnded(host) {
+  for (let i = 0; i < KEEPER_END_POLLS; i++) {
+    if ((await keeperState(host)).kind !== 'runs') return true
+    await host.sleep(KEEPER_END_POLL_MS)
+  }
+  return false
 }
 
 /**

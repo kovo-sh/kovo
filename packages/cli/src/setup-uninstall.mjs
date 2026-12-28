@@ -46,7 +46,7 @@ function stillHereNote({ wsl, labFolders }, dataFolder) {
  */
 function keptSandboxNote(preserveRuntime, sandboxes) {
   if (!preserveRuntime) return ''
-  if (sandboxes.length === 0) return ' Its managed sandbox was kept with your data.'
+  if (sandboxes.length === 0) return ' Its managed sandbox was stopped, and kept with your data.'
   const names = sandboxes.map(({ name }) => name).join(' and ')
   const [be, its] = sandboxes.length === 1 ? ['is', 'Its'] : ['are', 'Their']
   return ` Stopped and turned off: ${names}, which ${be} not started again when this computer starts. ${its} data was kept, and a ` +
@@ -65,7 +65,8 @@ export async function cmdUninstall(ctx, flags) {
     if (result.kind === 'uninstalled') {
       // A future reinstall must start the stopped stack again.
       if (!flags.purge) {
-        if (keptSandboxes.length > 0) resetKeepingSandbox(home, ctx.now())
+        // Only Linux has two sandboxes to choose from.
+        if (ctx.platform === 'linux' && keptSandboxes.length > 0) resetKeepingSandbox(home, ctx.now())
         else reset(home, ctx.now())
         rmSync(pendingKeyFile(home), { force: true })
       }

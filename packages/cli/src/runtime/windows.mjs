@@ -11,7 +11,7 @@ import { labWallScript } from './lab-wall.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
- * @typedef {(cmd: string, args: string[], opts?: { input?: string, env?: Record<string, string> }) => Promise<ExecResult>} Exec
+ * @typedef {(cmd: string, args: string[], opts?: { input?: string, env?: Record<string, string>, timeoutMs?: number }) => Promise<ExecResult>} Exec
  * @typedef {{
  *   mkdir(path: string, opts: { recursive: true }): Promise<unknown>,
  *   writeFile(path: string, data: Uint8Array | string): Promise<void>,
@@ -68,6 +68,8 @@ const DOCKERD_UP_INSTALL = `cat > ${DOCKERD_UP}.new && chmod 0755 ${DOCKERD_UP}.
 const DOCKERD_LOCK = '/run/kovo-dockerd-up.lock'
 const SETUP_RETRY = 'kovo setup --json'
 const PS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']
+/** Stopping a distro takes seconds; this bounds a WSL that hangs. */
+const TERMINATE_TIMEOUT_MS = 2 * 60_000
 const RESTART_CODES = new Set([3010, 1641])
 const SHORTCUT_REMOVE = "$l = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Kovo.lnk'; "
   + "if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force; 'KOVO_SHORTCUT_REMOVED' }"
@@ -232,7 +234,7 @@ async function ensureDistroDockerd(ctx) {
   await ctx.fs.writeFile(marker, `${r.code}\n`)
   const again = repeated ? ' again' : ''
   const lastResort = repeated
-    ? ' If it keeps failing after a retry, uninstalling Kovo (kovo uninstall) and installing it again resets the engine, '
+    ? ' If it keeps failing after a retry, uninstalling Kovo (kovo uninstall --purge) and installing it again resets the engine, '
       + `but deletes Kovo's data in it (${distroDisk(ctx)}).`
     : ''
   return blocked(`The Docker engine in the Kovo WSL distro did not start${again}.${engineLogTail(withoutWslNotices(stderr))}${lastResort}`, [
@@ -355,15 +357,18 @@ const DISTROS_QUERY = "$ErrorActionPreference = 'Stop'; $k = 'HKCU:\\Software\\M
   + "if (Test-Path -LiteralPath $k) { Get-ChildItem -LiteralPath $k | ForEach-Object { $_.GetValue('DistributionName') } | "
   + "Where-Object { $_ } | ForEach-Object { 'KOVO_LISTED=' + $_ } }"
 
-/** Whether WSL is the user's: another distro is registered, or that could not be read. */
-async function wslInUse(ctx) {
+/** The WSL distros of this user; null when that could not be read. @returns {Promise<string[] | null>} */
+async function registeredDistros(ctx) {
   const r = await run(ctx, 'powershell', [...PS, '-Command', DISTROS_QUERY])
   if (r.code !== 0) {
     ctx.log(`windows: could not list the WSL distros (code ${r.code}): ${r.stderr.trim()}`)
-    return true
+    return null
   }
-  return [...r.stdout.matchAll(/^KOVO_LISTED=(.*?)\r?$/gm)].some(([, name]) => name !== DISTRO)
+  return [...r.stdout.matchAll(/^KOVO_LISTED=(.*?)\r?$/gm)].map(([, name]) => name)
 }
+
+/** Whether WSL is the user's: another distro is registered, or that could not be read. */
+const wslInUse = async ctx => (await registeredDistros(ctx))?.some(name => name !== DISTRO) ?? true
 
 /**
  * The visible, branded "Kovo setup" window: resume.ps1 runs this CLI's `setup --resume` with the pinned Node,
@@ -521,7 +526,7 @@ async function createDistro(ctx) {
   await ctx.fs.mkdir(distroDir(ctx), { recursive: true })
   const imp = await run(ctx, 'wsl', ['--import', DISTRO, distroDir(ctx), rootfs.path, '--version', '2'])
   if (imp.code !== 0) return blocked(`wsl --import failed (code ${imp.code}): ${wslText(imp.stderr || imp.stdout).trim()}`)
-  return provisionDistro(ctx, { title: 'Remove the half-built distro, then retry setup', command: 'kovo uninstall' })
+  return provisionDistro(ctx, { title: 'Remove the half-built distro, then retry setup', command: 'kovo uninstall --purge' })
 }
 
 /** @param {RuntimeCtx} ctx @param {Remediation} fix what to do when it fails @returns {Promise<InstallResult>} */
@@ -693,6 +698,39 @@ export async function notify(ctx, title, body, url) {
   return { kind: 'fallback', message: url ? `${title}: ${body} ${url}` : `${title}: ${body}` }
 }
 
+/** Remove the Start-menu shortcut that opens setup. @param {RuntimeCtx} ctx @returns {Promise<boolean>} whether there was one */
+async function removeShortcut(ctx) {
+  const shortcut = await run(ctx, 'powershell', [...PS, '-Command', SHORTCUT_REMOVE])
+  return shortcut.code === 0 && shortcut.stdout.includes('KOVO_SHORTCUT_REMOVED')
+}
+
+/** Why the `kovo` distro still runs after Kovo stopped it; null when it does not. @param {RuntimeCtx} ctx */
+async function terminateDistro(ctx) {
+  const end = await run(ctx, 'wsl', ['--terminate', DISTRO], { timeoutMs: TERMINATE_TIMEOUT_MS })
+  if (end.code !== 0) {
+    // WSL also refuses a distro it does not know, and one that is not registered does not run.
+    const distros = await registeredDistros(ctx)
+    return distros !== null && !distros.includes(DISTRO) ? null : wslFailure(end)
+  }
+  const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
+  return running.code === 0 && listsKovo(running) ? 'it is still running.' : null
+}
+
+/**
+ * Uninstall without --purge: remove what opens Kovo setup (the logon task, the Start-menu shortcut), then stop the `kovo`
+ * distro. The distro and its disk stay, so a later install starts it again.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function retire(ctx) {
+  // `schtasks /delete` fails the same way for a task that is not there and for one it could not delete.
+  if ((await unregisterResumeTask(ctx)).kind === 'absent' && (await run(ctx, 'schtasks', ['/query', '/tn', RESUME_TASK])).code === 0) {
+    return { kind: 'failed', reason: `Kovo could not delete its scheduled task "${RESUME_TASK}", which opens setup when you sign in.` }
+  }
+  await removeShortcut(ctx)
+  const runs = await terminateDistro(ctx)
+  return runs === null ? { kind: 'stopped' } : { kind: 'failed', reason: `Kovo could not stop its WSL distro "${DISTRO}": ${runs}` }
+}
+
 /**
  * Remove only what Kovo installed: the `kovo` distro, the resume logon task, the toast Start-menu shortcut,
  * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them);
@@ -708,8 +746,7 @@ export async function cleanup(ctx, { purge }) {
     removed.push(`wsl distro ${DISTRO}`)
   }
   if ((await unregisterResumeTask(ctx)).kind === 'removed') removed.push(`scheduled task ${RESUME_TASK}`)
-  const shortcut = await run(ctx, 'powershell', [...PS, '-Command', SHORTCUT_REMOVE])
-  if (shortcut.code === 0 && shortcut.stdout.includes('KOVO_SHORTCUT_REMOVED')) removed.push('Start-menu shortcut Kovo')
+  if (await removeShortcut(ctx)) removed.push('Start-menu shortcut Kovo')
   for (const dir of [distroDir(ctx), downloadsDir(ctx)]) {
     await ctx.fs.rm(dir, { recursive: true, force: true })
     removed.push(dir)
