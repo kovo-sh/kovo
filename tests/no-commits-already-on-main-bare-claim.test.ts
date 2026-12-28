@@ -5,6 +5,8 @@
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { classifyNoCommits, noCommitsResult } from '../scripts/lib/no-commits-outcome.mts'
 import { commit, noCommitsFixture, sh } from './helpers/no-commits-fixture.ts'
 
@@ -110,6 +112,84 @@ describe('ALREADY_ON_MAIN bare claim', () => {
     const unrelated = await claim(f.brief(holdsB), later)
     assert.equal(unrelated.kind, 'empty_unexpected')
     assert.match(noCommitsResult(unrelated).detail, /already passes before it .*not the fix/)
+  })
+
+  /** A CI heal claim whose check runs `src/check.mjs` as a real exit command. */
+  const healClaim = (
+    f: ReturnType<typeof noCommitsFixture>,
+    failed: string,
+    sha: string,
+    cmd = [process.execPath, 'src/check.mjs'],
+    env: Record<string, string> = {},
+  ) =>
+    classifyNoCommits(
+      {
+        ...f.job(f.brief({ exit_commands: [{ id: 'tests', cmd }] }), null),
+        baseSha: sh(f.repo, 'rev-parse', 'main'),
+        alreadyFixedAfterSha: failed,
+      },
+      `ALREADY_ON_MAIN: ${sha}`,
+      { ...f.deps, env: { ...process.env, ...f.deps.env, ...env } },
+    )
+
+  it('a CI heal never settles on a stream commit forked before the failed head; its merge commit can', async () => {
+    const f = fresh()
+    sh(f.repo, 'checkout', '-q', '-b', 'side')
+    const side = commit(f.repo, 'src/fix.mjs', 'export const ok = true\n', 'stream commit')
+    sh(f.repo, 'checkout', '-q', 'main')
+    // Flake class: the check is green on the failed head itself, but its file is absent on the old fork point.
+    const flaky = commit(f.repo, 'src/check.mjs', 'process.exit(0)\n', 'adds the flaky test')
+    sh(f.repo, 'merge', '-q', '--no-ff', '--no-edit', 'side')
+    const out = await healClaim(f, flaky, side)
+    assert.equal(out.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(out).detail, /first parent .* does not contain failed head/)
+
+    // TP twin: the same topology where the stream really fixed the red settles on the merge commit.
+    const g = fresh()
+    sh(g.repo, 'checkout', '-q', '-b', 'side')
+    commit(g.repo, 'src/fix.mjs', 'export const ok = true\n', 'the fix')
+    sh(g.repo, 'checkout', '-q', 'main')
+    const red = commit(g.repo, 'src/check.mjs', "await import('./fix.mjs')\n", 'red')
+    const unrelated = commit(g.repo, 'src/c.ts', 'export const c = 3\n', 'still red')
+    sh(g.repo, 'merge', '-q', '--no-ff', '--no-edit', 'side')
+    const merge = sh(g.repo, 'rev-parse', 'HEAD')
+    assert.equal((await healClaim(g, red, merge)).kind, 'already_on_main')
+    // Its parent is red and main is green, but the check is still red on the commit itself.
+    assert.equal((await healClaim(g, red, unrelated)).kind, 'empty_unexpected')
+  })
+
+  it('a CI heal never reads a faulted parent run (kill, wrapped kill, timeout, spawn failure) as red', async () => {
+    const f = fresh()
+    const failed = commit(f.repo, 'src/other.ts', 'export const o = 1\n', 'failed head')
+    // Green once src/b.ts exists; before that the run ends the way `mode` says.
+    const body = `import { existsSync } from 'node:fs'
+if (!existsSync('src/b.ts')) {
+  const mode = process.argv[2]
+  if (mode === 'kill') process.kill(process.pid, 'SIGKILL')
+  if (mode === 'hang') setInterval(() => {}, 1000)
+  else process.exitCode = Number(mode)
+}
+`
+    commit(f.repo, 'src/check.mjs', body, 'check')
+    const landed = commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'cited')
+    const run = (mode: string, env = {}) =>
+      healClaim(f, failed, landed, [process.execPath, 'src/check.mjs', mode], env)
+    assert.equal((await run('1')).kind, 'already_on_main', 'an observed test failure is red')
+    for (const [mode, why, env] of [
+      ['kill', /killed by SIGKILL/, {}],
+      ['137', /exit 137/, {}],
+      ['hang', /timed out after/, { KOVO_DELIVERABLE_TIMEOUT_MS: '700' }],
+    ] as const) {
+      const out = await run(mode, env)
+      assert.equal(out.kind, 'empty_unexpected', mode)
+      assert.match(noCommitsResult(out).detail, why)
+    }
+    writeFileSync(join(f.repo, 'tool'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    sh(f.repo, 'add', '-A')
+    sh(f.repo, 'commit', '-q', '-m', 'adds the tool')
+    const spawn = await healClaim(f, failed, sh(f.repo, 'rev-parse', 'HEAD'), ['./tool'])
+    assert.equal(spawn.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(spawn).detail, /spawn failed/)
   })
 
   it('a post-base commit that never reached main fails closed', async () => {
