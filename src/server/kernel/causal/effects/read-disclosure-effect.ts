@@ -45,6 +45,7 @@ import {
   outcomeAdmits,
   outcomeHttpStatus,
   readRequestWireBody,
+  statusAdmitsOk,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -394,7 +395,7 @@ function surfaceShows(surface: string, needle: string): boolean {
 
 /**
  * P71-1: whether a response held as bytes, not text, may show `needle`. Only a WHOLE archive (uncut byte custody, a
- * full-representation status, no cut mark, range or content coding, the declared length) whose every byte the strict
+ * whole-body `2xx`, no cut mark, range or content coding, the declared length) whose every byte the strict
  * container rules account for can rule it out, and only when no surface of it shows the needle.
  */
 function heldBytesShow(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
@@ -402,12 +403,14 @@ function heldBytesShow(p: FactEvidenceProjection, arm: CustodyArm, needle: strin
   if (held === null || held === undefined || held.truncated !== false) return true
   const bytes = Buffer.from(held.bodyBase64, 'base64')
   if (bytes.length === 0 || bytes.toString('base64') !== held.bodyBase64) return true
-  const status = p.view.read(p.view.status(arm.ref))
-  if (status < 200 || status === 206 || status === 304) return true
+  // A `206` is a whole outcome over part of the body, so the outcome reading alone would admit it.
+  if (p.view.read(p.view.status(arm.ref)) === 206) return true
+  if (!statusAdmitsOk(p.view.read(p.view.status(arm.ref)), 'credit')) return true
   for (const name of [BROKER_CUT_MARK_HEADER, 'content-range'])
     if (responseHeaders(p, arm, name)?.length !== 0) return true
   const codings = responseHeaders(p, arm, 'content-encoding')?.flatMap(v => v.split(','))
-  if (!codings?.every(c => ['', 'identity'].includes(c.trim().toLowerCase()))) return true
+  const encodes = (c: string): boolean => c !== '' && c.toLowerCase() !== 'identity'
+  if (codings === undefined || codings.some(c => encodes(c.trim()))) return true
   const lengths = responseHeaders(p, arm, 'content-length')
   if (lengths === null || lengths.length > 1) return true
   if (lengths.length === 1 && lengths[0]!.trim() !== String(bytes.length)) return true

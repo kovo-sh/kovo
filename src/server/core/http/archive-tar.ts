@@ -111,23 +111,28 @@ const isZero = (b: Uint8Array, from: number, to: number): boolean => {
   return true
 }
 
-/** The `[offset, length]` text and number fields of a ustar header (POSIX adds the name prefix). */
-const TEXT_FIELDS = [
-  [0, 100],
-  [157, 100],
-  [265, 32],
-  [297, 32],
-] as const
-const NUMBER_FIELDS = [
-  [100, 8],
-  [108, 8],
-  [116, 8],
-  [124, 12],
-  [136, 12],
-  [148, 8],
-  [329, 8],
-  [337, 8],
-] as const
+/** The ustar header fields in wire order, by byte width; they tile the header up to the POSIX name prefix. */
+const HEADER_LAYOUT: readonly {
+  readonly kind: 'text' | 'octal' | 'judged'
+  readonly bytes: number
+}[] = [
+  { kind: 'text', bytes: 100 }, // name
+  { kind: 'octal', bytes: 8 }, // mode
+  { kind: 'octal', bytes: 8 }, // uid
+  { kind: 'octal', bytes: 8 }, // gid
+  { kind: 'octal', bytes: 12 }, // size
+  { kind: 'octal', bytes: 12 }, // mtime
+  { kind: 'octal', bytes: 8 }, // checksum
+  { kind: 'judged', bytes: 1 }, // type flag: `readTar` rejects an unknown one
+  { kind: 'text', bytes: 100 }, // link name
+  { kind: 'judged', bytes: 8 }, // magic and version: `strictHeaderTexts` admits POSIX or GNU only
+  { kind: 'text', bytes: 32 }, // user name
+  { kind: 'text', bytes: 32 }, // group name
+  { kind: 'octal', bytes: 8 }, // device major
+  { kind: 'octal', bytes: 8 }, // device minor
+]
+const POSIX_PREFIX = { kind: 'text', bytes: 155 } as const
+const isOctalByte = (c: number): boolean => c === 0 || c === SPACE || (c >= 0x30 && c <= 0x37)
 /**
  * The header's texts, or `null` when a byte is unaccounted for: bytes after a text field's NUL, a number field that is
  * not octal, a magic other than POSIX or GNU, or bytes past the last field.
@@ -135,18 +140,20 @@ const NUMBER_FIELDS = [
 function strictHeaderTexts(h: Uint8Array, posix: boolean): readonly string[] | null {
   const gnu = h[262] === SPACE && h[263] === SPACE && h[264] === 0
   if (!posix && !gnu) return null
-  if (!isZero(h, posix ? 500 : 345, BLOCK)) return null
-  for (const [at, len] of NUMBER_FIELDS)
-    for (const c of h.subarray(at, at + len))
-      if (c !== 0 && c !== SPACE && (c < 0x30 || c > 0x37)) return null
   const texts: string[] = []
-  for (const [at, len] of posix ? [...TEXT_FIELDS, [345, 155] as const] : TEXT_FIELDS) {
-    const raw = field(h, at, len),
-      text = strictUtf8(raw)
-    if (text === null || !isZero(h, at + raw.length, at + len)) return null
-    texts.push(text)
+  let at = 0
+  for (const { kind, bytes } of posix ? [...HEADER_LAYOUT, POSIX_PREFIX] : HEADER_LAYOUT) {
+    const end = at + bytes
+    if (kind === 'octal' && !h.subarray(at, end).every(isOctalByte)) return null
+    if (kind === 'text') {
+      const raw = field(h, at, bytes),
+        text = strictUtf8(raw)
+      if (text === null || !isZero(h, at + raw.length, end)) return null
+      texts.push(text)
+    }
+    at = end
   }
-  return texts
+  return isZero(h, at, BLOCK) ? texts : null
 }
 /** Every pax key and value, or `null` when a value is not UTF-8. */
 function strictPaxTexts(pax: ReadonlyMap<string, Uint8Array>): readonly string[] | null {

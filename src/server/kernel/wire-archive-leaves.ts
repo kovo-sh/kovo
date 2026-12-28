@@ -230,7 +230,18 @@ function tagEnd(text: string, from: number): number {
   return -1
 }
 
-const PLAIN_XML_ENCODINGS: readonly string[] = ['utf-8', 'utf8', 'us-ascii', 'ascii']
+/** XML encoding labels (lower case) whose bytes read the same as the UTF-8 decoded here. */
+function readsAsUtf8(label: string): boolean {
+  switch (label) {
+    case 'utf-8':
+    case 'utf8':
+    case 'us-ascii':
+    case 'ascii':
+      return true
+    default:
+      return false
+  }
+}
 /** An XML declaration that names a non-UTF-8 encoding, or whose encoding cannot be read for certain. */
 function declaresForeignEncoding(text: string): boolean {
   const head = text.trimStart()
@@ -243,7 +254,7 @@ function declaresForeignEncoding(text: string): boolean {
   const quoted = assigned.slice(1).trimStart()
   const quote = quoted[0]
   if (more.length > 0 || assigned[0] !== '=' || (quote !== '"' && quote !== "'")) return true
-  return !PLAIN_XML_ENCODINGS.includes(quoted.slice(1, quoted.indexOf(quote, 1)))
+  return !readsAsUtf8(quoted.slice(1, quoted.indexOf(quote, 1)))
 }
 /**
  * Whether a text may be read as characters other than the ones decoded here: a NUL (UTF-16 without a byte order mark),
