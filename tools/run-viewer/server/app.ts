@@ -4,6 +4,7 @@
  * sign-in, one for a listed host name; other sites may link to a page, no more. It only reads: no route changes a run or its
  * folder.
  */
+import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { connect } from 'node:net'
@@ -20,6 +21,7 @@ import type { RunPage, RunsList, TextState } from '../shared.ts'
 import { builtCommit } from './build-stamp.ts'
 import { databaseStamp } from './open-untouched.ts'
 import { COMMIT_HEADER, readRelease } from './release.ts'
+import { listPage } from './list-page.ts'
 import { listRunFiles, readRunFile } from './run-files.ts'
 import { type FoundRun, runDbOf, RunIndex } from './run-index.ts'
 import { lookAtRun, RunRecords, type TextRule } from './run-records.ts'
@@ -121,6 +123,19 @@ async function compressed(answer: Response, encoding: Encoding | null): Promise<
 
 const problem = (status: number, error: string): Response => Response.json({ error }, { status })
 const NOT_FOUND = 'Not found.'
+
+/**
+ * `value`, or a short "not modified" to a page that names the one it is showing. The page keeps that itself, in memory: the
+ * browser may store neither answer.
+ */
+function unlessKnown(value: unknown, known = ''): Response {
+  const body = JSON.stringify(value)
+  // Weak, as the same answer may be sent in several encodings.
+  const etag = `W/"${createHash('sha256').update(body).digest('base64url')}"`
+  if (known.split(',').some(tag => tag.trim() === etag))
+    return new Response(null, { status: 304, headers: { etag, ...VARY } })
+  return new Response(body, { headers: { 'content-type': 'application/json', etag } })
+}
 
 const textStateOf = (rule: TextRule): TextState =>
   rule.kind === 'withheld' ? rule : { kind: 'shown' }
@@ -355,7 +370,8 @@ export class RunViewer {
     if (pathname === '/sign-in' && signIn.kind === 'none') return problem(404, NOT_FOUND)
     if (pathname === '/api/runs') {
       const { viewerCommit } = this
-      return Response.json({ ...this.index.list(), viewerCommit } satisfies RunsList)
+      const list = { ...listPage(this.index.refresh(), searchParams), viewerCommit }
+      return unlessKnown(list satisfies RunsList, request.headers['if-none-match'])
     }
     if (isApi) return this.runAnswer(pathname, searchParams, headers, user)
     const page =

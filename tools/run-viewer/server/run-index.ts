@@ -4,6 +4,9 @@
  *
  * Listing reads the manifest, each run database's `runs` table and, for a copy listed without a result or version, its
  * confirmed findings, recorded Kovo version and `summary.json`; never a transcript. What a database said is kept until its files change.
+ *
+ * A refresh between two full looks checks only what can have news: the folders that hold the runs, the lists of copies,
+ * and the runs still being written.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -11,7 +14,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { id } from '../../../src/domain/primitives.ts'
 import { redact } from '../../../src/server/redact.ts'
-import { type Manifest, type ManifestEntry, readManifest } from '../collect/manifest.ts'
+import { type Manifest, type ManifestEntry, manifestPath, readManifest } from '../collect/manifest.ts'
 import { readRegularFile } from '../collect/redact-copy.ts'
 import type { DiskReserve, FoundRuns, RunRow, RunState } from '../shared.ts'
 import { databaseStamp, openUntouched } from './open-untouched.ts'
@@ -253,60 +256,188 @@ function pickReserve(reserves: readonly DiskReserve[]): DiskReserve | null {
   return first
 }
 
+/** How long a finished run may go unchecked. Its files rarely change again, and looking at all of them takes a while. */
+const FULL_LOOK_MS = 60_000
+
+/** What the folders hold, and since when each run is known. */
+export interface IndexedRuns extends FoundRuns {
+  /** When the newest run came in. */
+  readonly asOf: number
+  /** When `run` came in; 0 for all that were there at the first look. */
+  readonly arrivedAt: (run: RunRow) => number
+}
+
+/** One folder as it was last looked at. */
+interface Look {
+  /** Null: it holds no run database, or none yet. */
+  readonly dataDir: string | null
+  /** Changes whenever the database, its unmerged changes or the summary do. */
+  readonly stamp: string
+  /** Some Kovo has the database open, or died with it open. */
+  readonly isOpen: boolean
+}
+
+function lookAt(folder: string): Look {
+  const dataDir = dataDirOf(folder)
+  if (dataDir === null) return { dataDir, stamp: '', isOpen: false }
+  const database = databaseStamp(runDbOf(dataDir))
+  const stamp = `${database} ${fileStamp(summaryPath(dataDir))}`
+  return { dataDir, stamp, isOpen: !database.endsWith(' absent absent') }
+}
+
+function fileStamp(path: string): string {
+  const stat = statSync(path, { throwIfNoEntry: false })
+  return stat ? `${stat.ino}:${stat.size}:${stat.mtimeMs}` : 'absent'
+}
+
+const copiesIn = (root: string): string => join(root, 'runs')
+
+/** Changes whenever a folder is added or removed, or the list of copies is written. */
+const rootStamp = (root: string): string =>
+  [root, copiesIn(root), manifestPath(root)].map(fileStamp).join(' ')
+
+const idOf = (run: RunRow): string => run.runId ?? run.key
+
+const isRunning = ({ state }: RunRow): boolean => state.kind === 'open' && state.running
+
 export class RunIndex {
   private readonly roots: readonly string[]
   private readonly workRoot: string
   private scanned = new Map<string, { readonly stamp: string; readonly rows: readonly RunRow[] }>()
   private recorded = new Map<string, { readonly stamp: string; readonly facts: RecordedFacts }>()
   private found: ReadonlyMap<string, FoundRun> = new Map()
+  private looks = new Map<string, Look>()
+  private manifests = new Map<string, { readonly stamp: string; readonly manifest: Manifest }>()
+  private rootStamps: ReadonlyMap<string, string> = new Map()
+  /** Folders looked at on every refresh. */
+  private watched: readonly string[] = []
+  /** Kept when a run goes away, so that a folder missing for a moment brings no "new" runs back. */
+  private readonly arrivals = new Map<string, number>()
+  private latest: IndexedRuns | null = null
+  private fullLookAt = -Infinity
 
   constructor(roots: readonly string[], workRoot: string) {
     this.roots = [...new Set(roots.map(root => resolve(root)))]
     this.workRoot = workRoot
   }
 
-  list(): FoundRuns {
+  /** Looks at every run folder. */
+  list(): IndexedRuns {
+    this.looks.clear()
+    this.manifests.clear()
+    this.fullLookAt = performance.now()
+    return this.build()
+  }
+
+  /** The same without looking again at finished runs, but for a full look now and then. The same object: nothing changed. */
+  refresh(): IndexedRuns {
+    if (this.latest === null || performance.now() - this.fullLookAt >= FULL_LOOK_MS)
+      return this.list()
+    return this.hasNews() ? this.build() : this.latest
+  }
+
+  find(runId: string): FoundRun | null {
+    if (!this.found.has(runId)) this.refresh()
+    if (!this.found.has(runId)) this.list()
+    return this.found.get(runId) ?? null
+  }
+
+  private hasNews(): boolean {
+    let isChanged = false
+    for (const folder of this.watched) {
+      const known = this.looks.get(folder)
+      try {
+        const now = lookAt(folder)
+        if (now.dataDir === known?.dataDir && now.stamp === known.stamp) continue
+        this.looks.set(folder, now)
+      } catch {
+        this.looks.delete(folder) // building the list looks again, and says which folder cannot be read
+      }
+      isChanged = true
+    }
+    try {
+      return isChanged || this.roots.some(root => this.rootStamps.get(root) !== rootStamp(root))
+    } catch {
+      return true // as above
+    }
+  }
+
+  private build(): IndexedRuns {
     const problems: string[] = []
     const machines = new Map<string, string>()
     const reserves: DiskReserve[] = []
     const best = new Map<string, FoundRun>()
     const scanned: typeof this.scanned = new Map()
     const recorded: typeof this.recorded = new Map()
+    const looks: typeof this.looks = new Map()
+    const rootStamps = new Map<string, string>()
     for (const root of this.roots) {
       try {
-        for (const run of this.runsIn(root, scanned, recorded, machines, reserves, problems)) {
-          const key = run.row.runId ?? run.row.key
+        // Taken first: a change made while the folder is read shows at the next refresh.
+        rootStamps.set(root, rootStamp(root))
+        for (const run of this.runsIn(root, scanned, recorded, looks, machines, reserves, problems)) {
+          const key = idOf(run.row)
           const other = best.get(key)
           if (!other || preference(run) > preference(other)) best.set(key, run)
         }
       } catch {
         problems.push(`The folder ${root} could not be read.`)
+        rootStamps.delete(root) // so the next refresh tries again
       }
     }
     this.scanned = scanned
     this.recorded = recorded
+    this.looks = looks
+    this.rootStamps = rootStamps
     this.found = best
-    return {
+    this.watched = [...looks]
+      .filter(
+        ([folder, { dataDir, isOpen }]) =>
+          dataDir === null ||
+          isOpen ||
+          this.roots.includes(folder) ||
+          scanned.get(runDbOf(dataDir))?.rows.some(isRunning),
+      )
+      .map(([folder]) => folder)
+    const asOf = this.noteArrivals(best.keys())
+    this.latest = {
       runs: [...best.values()]
         .map(({ row }) => row)
-        .sort((a, b) => (b.startedAt ?? -Infinity) - (a.startedAt ?? -Infinity) || 0),
+        // Pages need one fixed order, also among runs that started together or have no start time.
+        .sort(
+          (a, b) =>
+            (b.startedAt ?? -Infinity) - (a.startedAt ?? -Infinity) ||
+            (idOf(a) < idOf(b) ? -1 : 1),
+        ),
       machines: [...machines]
         .map(([name, lastDeliveryAt]) => ({ name, lastDeliveryAt }))
         .sort((a, b) => a.name.localeCompare(b.name)),
       problems,
       diskReserve: pickReserve(reserves),
+      asOf,
+      arrivedAt: run => this.arrivals.get(idOf(run)) ?? 0,
     }
+    return this.latest
   }
 
-  find(runId: string): FoundRun | null {
-    if (!this.found.has(runId)) this.list()
-    return this.found.get(runId) ?? null
+  /** Returns when the newest run came in. Later runs always get a later time, whatever the clock does. */
+  private noteArrivals(ids: Iterable<string>): number {
+    const before = this.latest?.asOf ?? null
+    const now = before === null ? Date.now() : Math.max(Date.now(), before + 1)
+    let hasNew = false
+    for (const id of ids) {
+      if (this.arrivals.has(id)) continue
+      this.arrivals.set(id, before === null ? 0 : now)
+      hasNew = true
+    }
+    return before === null || hasNew ? now : before
   }
 
   private *runsIn(
     root: string,
     scanned: typeof this.scanned,
     recorded: typeof this.recorded,
+    looks: typeof this.looks,
     machines: Map<string, string>,
     reserves: DiskReserve[],
     problems: string[],
@@ -317,7 +448,7 @@ export class RunIndex {
     }
     let manifest: Manifest | null = null
     try {
-      manifest = readManifest(root)
+      manifest = this.manifestOf(root)
     } catch {
       problems.push(`The list of copied runs in ${root} is damaged, so its details are missing.`)
     }
@@ -326,11 +457,16 @@ export class RunIndex {
 
     if (manifest?.diskReserve) reserves.push(manifest.diskReserve)
 
-    const copies = join(root, 'runs')
+    const copies = copiesIn(root)
     const listed = new Map(Object.entries(manifest?.runs ?? {}))
-    const isRun = dataDirOf(root) !== null
+    const look = (folder: string): Look => {
+      const seen = looks.get(folder) ?? this.looks.get(folder) ?? lookAt(folder)
+      looks.set(folder, seen)
+      return seen
+    }
+    const isRun = look(root).dataDir !== null
     for (const folder of isRun ? [root] : [...subfolders(root), ...subfolders(copies)]) {
-      const dataDir = dataDirOf(folder)
+      const { dataDir, stamp } = look(folder)
       if (dataDir === null) continue
       const name = basename(folder)
       const entry = folder === join(copies, name) ? listed.get(name) : undefined
@@ -339,12 +475,12 @@ export class RunIndex {
         const { omittedFiles } = entry
         const facts =
           entry.result === null || entry.kovoVersion === null
-            ? this.factsOf(dataDir, entry.runId, recorded)
+            ? this.factsOf(dataDir, stamp, entry.runId, recorded)
             : NO_FACTS
         const row = manifestRow(root, withFacts(entry, facts), { kind: 'open', running: false })
         yield { row, dataDir, omittedFiles }
       } else
-        for (const row of this.scan(dataDir, name, scanned))
+        for (const row of this.scan(dataDir, stamp, name, scanned))
           yield { row, dataDir, omittedFiles: [] }
     }
     for (const entry of listed.values()) {
@@ -356,10 +492,24 @@ export class RunIndex {
     }
   }
 
+  /** Read again only when it was written: it lists every copy. Throws when it is damaged. */
+  private manifestOf(root: string): Manifest {
+    const stamp = fileStamp(manifestPath(root))
+    const known = this.manifests.get(root)
+    if (known?.stamp === stamp) return known.manifest
+    this.manifests.delete(root)
+    const manifest = readManifest(root)
+    this.manifests.set(root, { stamp, manifest })
+    return manifest
+  }
+
   /** What a copy listed without a result or version says itself; read again only when its files change. */
-  private factsOf(dataDir: string, runId: string, recorded: typeof this.recorded): RecordedFacts {
-    const summary = statSync(summaryPath(dataDir), { throwIfNoEntry: false })
-    const stamp = `${databaseStamp(runDbOf(dataDir))} ${summary?.size}:${summary?.mtimeMs}`
+  private factsOf(
+    dataDir: string,
+    stamp: string,
+    runId: string,
+    recorded: typeof this.recorded,
+  ): RecordedFacts {
     const known = this.recorded.get(dataDir)
     let facts = NO_FACTS
     if (known?.stamp === stamp) facts = known.facts
@@ -373,9 +523,13 @@ export class RunIndex {
     return facts
   }
 
-  private scan(dataDir: string, folder: string, scanned: typeof this.scanned): readonly RunRow[] {
+  private scan(
+    dataDir: string,
+    stamp: string,
+    folder: string,
+    scanned: typeof this.scanned,
+  ): readonly RunRow[] {
     const path = runDbOf(dataDir)
-    const stamp = databaseStamp(path)
     const known = this.scanned.get(path)
     const rows = known?.stamp === stamp ? known.rows : this.readDatabase(path, dataDir, folder)
     scanned.set(path, { stamp, rows })

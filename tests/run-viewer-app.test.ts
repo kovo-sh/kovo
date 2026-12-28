@@ -623,7 +623,7 @@ test('3,000 runs list quickly: half copied, half read from their own folders', a
   const viewer = await openViewer(t, [cells, dest])
   for (const name of ['first list of 3000 runs', 'next list of 3000 runs']) {
     const from = performance.now()
-    const list = await viewer.list()
+    const list = await viewer.get<RunsList>('/api/runs?pageSize=3000')
     const ms = performance.now() - from
     assert.equal(list.runs.length, 2 * half)
     assert.ok(list.runs.every(run => run.state.kind === 'open'))
