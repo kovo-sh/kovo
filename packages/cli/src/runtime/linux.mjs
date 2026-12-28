@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
+import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
 import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import {
@@ -466,6 +467,32 @@ export function systemdUnit(paths, dockerdArgs, env) {
   ].join('\n')
 }
 
+/** Say once in `~/.kovo/logs/setup.log` why Kovo's engine is no systemd user service (setup re-runs repeat the refusal). */
+async function logLingerDenied(ctx, reason) {
+  const line = `step=runtime linger=denied engine=background reason=${JSON.stringify(reason)}`
+  ctx.log(`linux runtime: ${line}`)
+  const home = join(ctx.homedir, '.kovo')
+  if ((await readOrNull(ctx, setupLogFile(home)))?.includes(`${line}\n`)) return
+  const written = appendSetupLog(home, line)
+  if (written.kind === 'failed') ctx.log(`linux runtime: could not write setup.log: ${written.reason}`)
+}
+
+/**
+ * How Kovo's own rootless engine runs right now, without starting it (`kovo doctor`).
+ * @param {Pick<RuntimeCtx, 'exec' | 'fs' | 'homedir' | 'env'>} ctx
+ * @returns {Promise<{ kind: 'not_installed' } | { kind: 'background', pid: string } | { kind: 'user_service' }
+ *   | { kind: 'not_running' }>}
+ */
+export async function engineProcess(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  if (!(await exists(ctx, p.manifest))) return { kind: 'not_installed' }
+  // The pidfile first: a unit file may exist although `systemctl --user start` failed and a background dockerd runs.
+  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
+  if (pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))) return { kind: 'background', pid }
+  const active = await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])
+  return active.code === 0 ? { kind: 'user_service' } : { kind: 'not_running' }
+}
+
 /**
  * Lingering first, whether or not this session reaches a user manager: it gives a `su` / `sudo -u` / cron session the
  * user slice + `/run/user/<uid>` that rootless dockerd's systemd cgroup driver needs, and keeps dockerd past logout.
@@ -476,7 +503,7 @@ async function ensureLinger(ctx, ident) {
   if (linger.code === 0 && linger.stdout.trim() === 'yes') return true
   const enable = await run(ctx, 'loginctl', ['enable-linger', ident.user])
   if (enable.code !== 0) {
-    ctx.log(`linux runtime: lingering denied (${enable.stderr.trim()}); using a background dockerd started on demand`)
+    await logLingerDenied(ctx, enable.stderr.trim() || `loginctl exited ${enable.code}`)
     return false
   }
   // Uninstall disables lingering again only when Kovo turned it on.

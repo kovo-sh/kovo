@@ -1,11 +1,17 @@
 // `kovo doctor`: structured PASS/WARN/FAIL diagnostics for the local Kovo stack; independent probes run in
 // parallel and every check carries informational `durationMs` plus a remediation `hint` when not PASS.
 import { existsSync, readFileSync } from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import { request } from 'node:http'
 import { release } from 'node:os'
+import { join } from 'node:path'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
+import { runtimeCommandContext } from './runtime/index.mjs'
+import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
+import { setupLogFile } from './setup-log.mjs'
+import { selectedLinuxEngine } from './setup-state.mjs'
 import {
   BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION, checkChromiumSandbox, checkDockerApiVersion, compose, localLabConsent,
   maybePrintUpdateHint, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackPaths,
@@ -304,6 +310,35 @@ export function localLabCheck(home) {
   return check('local-lab', 'Local lab targets', false, PASS, consent.kind === 'enabled'
     ? `enabled by consent (${consent.file})`
     : 'not enabled (`kovo lab boot` enables it when you test an app in a local lab)')
+}
+
+/**
+ * How Kovo's own Linux engine runs: information, never a failure (a background process works, it only starts again
+ * with the next `kovo` command after a reboot). No row when Kovo does not run its own Docker on this machine.
+ */
+async function engineProcessChecks(ctx) {
+  if (ctx.platform !== 'linux') return []
+  const row = (status, detail, hint) => [check('engine-process', "How Kovo's Docker engine runs", false, status, detail, hint)]
+  try {
+    if (selectedLinuxEngine(resolveHome(ctx)) !== 'native') return []
+    const engine = await engineProcess({ ...runtimeCommandContext(ctx), fs: fsp, homedir: ctx.homedir, env: ctx.env })
+    switch (engine.kind) {
+      case 'not_installed':
+        return []
+      case 'user_service':
+        return row(PASS, `systemd user service (${SERVICE_NAME})`)
+      case 'background':
+        return row(PASS, `background process (pid ${engine.pid}), not a systemd user service; after a reboot the next kovo `
+          + `command starts it. If lingering was refused, ${setupLogFile(join(ctx.homedir, '.kovo'))} says why`)
+      case 'not_running':
+        return row(PASS, "Kovo's own engine is installed but not running")
+      default:
+        throw new Error(`unhandled engine process: ${JSON.stringify(engine)}`)
+    }
+  } catch (error) {
+    if (!isProbeFailure(error)) throw error
+    return row(WARN, `could not tell: ${error.message}`, error.hint)
+  }
 }
 
 /**
@@ -614,6 +649,9 @@ export async function runDoctor(ctx, flags) {
     timed(ctx, async () => serverImageCheck(config, await idsP, await kovoInspectedP, flags.dir)),
   ])
 
+  // After the Docker probes: resolving the runtime may just have started the engine.
+  const engineRows = await timed(ctx, async () => ({ rows: await engineProcessChecks(ctx) }))
+  checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = await runtimeProfileP
   const ok = checks.every(c => !c.required || c.status !== FAIL)
   if (flags.json) {
