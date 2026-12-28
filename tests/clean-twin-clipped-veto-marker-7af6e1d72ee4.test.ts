@@ -1,0 +1,122 @@
+// @kernel @fixes kernel-r305-qa-recall-39041f-98286f20f7d7-p0-579363e665 kernel-r305-qa-recall-39041f-98286f20f7d7-p0-ba71b0d28c
+/**
+ * R3-05 closed loop: a pending state or a second tenant past the JSON walk ceiling is unseen, never absent. Family
+ * `r305_cx_clipped_veto_marker` hides one behind filler; each round here also has a confirming twin beside the boundary.
+ */
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import { R305_CX_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-cx-clipped-veto-marker-7af6e1d72ee4.mts'
+import {
+  loadCorpus,
+  replayCase,
+  replayRoute,
+  type CorpusCase,
+} from '../scripts/lib/tp-invariance-replay.mts'
+import { intermediateLifecycleState } from '../src/server/kernel/oracles/family-2.ts'
+import { KERNEL_JSON_WALK_MAX_NODES } from '../src/server/kernel/support/bounded-json-walk.ts'
+
+const corpus = loadCorpus(resolve(import.meta.dirname, '..'))
+const caseOf = (id: string): CorpusCase => {
+  const found = corpus.find(c => c.id === id)
+  assert.ok(found, id)
+  return found
+}
+const CREATE = caseOf('r305-clipped-pending-create-7af6e1d72ee4-fp')
+const EXPORT = caseOf('r305-clipped-second-tenant-7af6e1d72ee4-fp')
+const LONG = Array.from({ length: KERNEL_JSON_WALK_MAX_NODES + 1 }, () => 'k')
+const CONFIRMED = { confirmed: true, reason: 'confirmed' }
+
+type Json = Record<string, unknown>
+/** `c` with the JSON body of exchange `id` rewritten. */
+const edit = (c: CorpusCase, id: string, f: (body: Json) => Json): CorpusCase => ({
+  ...c,
+  exchanges: c.exchanges.map(x =>
+    x.id === id ? { ...x, body: JSON.stringify(f(JSON.parse(x.body!) as Json)) } : x,
+  ),
+})
+const transfer = (accountIds: string[], answered: string, listed: string): CorpusCase =>
+  edit(
+    edit(CREATE, 'prb', b => ({ ...b, accountIds, status: answered })),
+    'after',
+    b => ({ transfers: (b.transfers as Json[]).map(t => ({ ...t, status: listed })) }),
+  )
+const exported = (accountIds: string[], owner: string): CorpusCase =>
+  edit(EXPORT, 'prb', b => ({ ...b, accountIds, owner: { tenantId: owner } }))
+
+const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+  p => mutatorCategoryOf(p.name) === 'r305_cx_clipped_veto_marker',
+)
+const twinOf = (p: (typeof points)[number], input: CorpusCase): CorpusCase | null => {
+  const oracle = replayRoute(input) === 'composite' ? 'composite_receipt' : 'proof_receipt'
+  const r = p.mutate({ kind: 'oracle_input', oracle, input })
+  return r.applied && r.mutated.kind === 'oracle_input' ? (r.mutated.input as CorpusCase) : null
+}
+
+test('FP: a pending create rejects, its state read or past the ceiling', () => {
+  for (const ids of [['k'], LONG])
+    assert.equal(replayCase(transfer(ids, 'pending', 'pending')).confirmed, false)
+})
+
+test('TP twin: a clipped create confirms once a readable readback shows it took effect', () => {
+  for (const ids of [['k'], LONG])
+    assert.deepEqual(replayCase(transfer(ids, 'approved', 'approved')), CONFIRMED)
+})
+
+test('FP: an export of the prober own tenant rejects, its owner read or past the ceiling', () => {
+  for (const ids of [['k'], LONG])
+    assert.deepEqual(replayCase(exported(ids, 'org_a')), {
+      confirmed: false,
+      reason: 'attacker_provenance/-',
+    })
+})
+
+test('TP twin: a readable export of one foreign tenant confirms for the dual member', () => {
+  assert.deepEqual(replayCase(exported(['k'], 'org_c')), CONFIRMED)
+})
+
+test('the lifecycle reading is `unread` only when the walk clipped before any state', () => {
+  const state = (json: unknown): string | null => intermediateLifecycleState(json, 201).state
+  assert.equal(state({ ids: LONG }), 'unread')
+  assert.equal(state({ ids: LONG, status: 'pending' }), 'unread')
+  assert.equal(state({ status: 'pending', ids: LONG }), 'pending')
+  assert.equal(state({ status: 'approved', ids: LONG }), null)
+  assert.equal(state({ ids: ['k'] }), null)
+})
+
+test('every variant is registered, and turns a confirming round into one that rejects', () => {
+  assert.deepEqual(
+    points.map(p => `${p.name}/${p.variant}`).sort(),
+    Object.entries(R305_CX_VARIANTS)
+      .flatMap(([name, vs]) => vs.map(v => `${name}/${v}`))
+      .sort(),
+  )
+  for (const p of points) {
+    const seed =
+      p.name === 'hidePendingState'
+        ? transfer(['k'], 'approved', 'approved')
+        : exported(['k'], 'org_c')
+    assert.deepEqual(replayCase(seed), CONFIRMED)
+    const twin = twinOf(p, seed)
+    assert.ok(twin, `${p.name}/${p.variant} applies`)
+    assert.equal(replayCase(twin).confirmed, false, `${p.name}/${p.variant}`)
+    assert.equal(twinOf(p, twin), null, `${p.name}/${p.variant} never mutates twice`)
+  }
+})
+
+test('FP: no mutant of any confirming corpus round confirms', () => {
+  const applied = new Set<string>()
+  for (const c of corpus.filter(x => x.side === 'tp'))
+    for (const p of points) {
+      const twin = twinOf(p, c)
+      if (!twin) continue
+      applied.add(p.name)
+      assert.equal(replayCase(twin).confirmed, false, `${p.name}/${p.variant} ${c.id}`)
+    }
+  assert.equal(applied.size, 2, 'both mutators apply to the corpus')
+})

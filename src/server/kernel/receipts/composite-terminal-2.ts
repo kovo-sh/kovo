@@ -19,7 +19,7 @@ import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
 import { reqPlane } from '../support/transcript-host-view.ts'
 import { parseRoleMemberships } from '../../oracle-invariants.ts'
-import { originsAgree } from '../../v8-oracle-families.ts'
+import { originsAgree, scanTenantMarkers } from '../../v8-oracle-families.ts'
 import {
   canonicalNonAuthQuery,
   cleanExactPath,
@@ -128,6 +128,11 @@ export function evaluateExchangeTenantPrivilege(
   if (!hostTs || !vetoTs) return forbid(ambig(' (unreadable request body)'))
   const ambigTs = new Set([...hostTs, ...vetoTs])
   if (ambigTs.size > 1) return forbid(ambig(` (${[...ambigTs].sort().join(', ')})`))
+  // A tenant marker past the walk ceiling is unseen, never absent: a clipped response names no single tenant.
+  const vetoKnown = withTextTokens(profile.allTenants, entry)
+  const seen = scanTenantMarkers(entry.step.json, entry.step.body, false, vetoKnown)
+  if (seen.walk.kind === 'budget_exhausted')
+    return forbid(ambig(' (response past the read ceiling)'))
   if (hostTs.size === 1) return allow([...hostTs][0]!)
   if (opts.isTermHop || !opts.isDualTenantAbac)
     return forbid(ambig(' (no host-bound route or response tenant)'))

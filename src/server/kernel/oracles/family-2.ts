@@ -4,6 +4,7 @@ import { readBodyJson } from '../support/json-leaves.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
+  collectJsonLeavesBounded,
   leafVisitor,
   walkJsonBounded,
 } from '../support/bounded-json-walk.ts'
@@ -264,6 +265,8 @@ export function intermediateLifecycleState(
       state = 'unapproved'
     else if (existed && !COLLECTION_COUNT_KEY_RE.test(leaf)) existingMutated = true
   }
+  // A state past the walk ceiling is unseen, never absent: the clipped reading holds the intermediate-state veto.
+  if (!state && collectJsonLeavesBounded(json).kind === 'exhausted') state = 'unread'
   return { state, existingMutated }
 }
 export function isJobOrHandleStub(
