@@ -17,14 +17,18 @@
  * job's lease, and the brief's `## Deliverable Check` manifest (cutover-manifest-check.mts) passes on that tree. A
  * lease-less job or a brief without a manifest is `unverified` (exit 1): tree equality or a bare claim never settles.
  * A CI heal has no lease (any file may hold the fix), so the host proves the cited commit IS the fix: the manifest
- * fails on its first parent and passes on the integration branch.
+ * fails on its first parent (which must hold the failed head) and passes on that commit and the integration branch.
  * An unreadable brief, an invalid manifest, a failed check, or a git error is `empty_unexpected`
  * (exit 1, fail closed). The other stop markers only name WHY the worker stopped; they stay failures.
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { manifestToWire, parseDeliverableCheck } from './cutover-manifest-check.mts'
+import {
+  EXIT_COMMAND_NOT_RULED,
+  manifestToWire,
+  parseDeliverableCheck,
+} from './cutover-manifest-check.mts'
 import { integrationBranch, type ImplementBranchJob } from './empty-implement-branch.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 import { assertNever } from './merge-infra-verdict.mts'
@@ -270,6 +274,16 @@ async function verifyCitedAncestor(
     // Only git's explicit "not an ancestor" (exit 1) passes; a git error is no proof.
     if (git(repoRoot, ['merge-base', '--is-ancestor', sha, failed]).code !== 1)
       return bad(`already-on-main claim: ${claim} is not a commit made after failed head ${failed}`)
+    // redToGreenEvidence runs the tests on the first parent: on a side branch forked before the failed head they can
+    // fail only because their code is not there yet, so that parent must hold the failed head.
+    if (
+      !job.lease?.length &&
+      git(repoRoot, ['merge-base', '--is-ancestor', failed, `${sha}^1`]).code !== 0
+    )
+      return bad(
+        `already-on-main claim: the first parent of ${claim} does not contain failed head ${failed} ` +
+          '(cite the merge commit that landed it)',
+      )
   }
   const files = git(repoRoot, ['diff', '--name-only', `${sha}^1`, sha])
   if (files.code !== 0) return bad(`already-on-main claim: diff of ${claim} failed`)
@@ -313,7 +327,7 @@ function resolveCommit(git: Git, repoRoot: string, rev: string): string {
 /** Host evidence for an already-on-main settlement: proven, disproven, or not provable (never ok by default). */
 type Evidence =
   | { readonly kind: 'holds' }
-  /** `checked`: the deliverable checker itself ruled FAIL (else the host could not run or read the check). */
+  /** `checked`: every failed rule was observed failing (else the host could not run or read some check). */
   | { readonly kind: 'fails'; readonly why: string; readonly checked?: true }
   | { readonly kind: 'unverified'; readonly why: string }
 
@@ -337,8 +351,9 @@ async function alreadyOnMainEvidence(
 
 /**
  * The evidence of a lease-less CI heal: the brief's `## Deliverable Check` (the failed run's tests) passes on `tip` and
- * is ruled FAIL on the first parent of the cited `sha`, so that commit turned it green. A test that never failed there
- * (a flake, a GitHub-only failure, an unrelated commit) settles nothing.
+ * on the cited `sha`, and is ruled FAIL on the first parent of `sha` (which holds the failed head: the caller checked),
+ * so that commit turned it green. A test that never failed there (a flake, a GitHub-only failure, an unrelated commit)
+ * settles nothing, and neither does a parent run that faulted.
  */
 async function redToGreenEvidence(
   job: NoCommitsJob,
@@ -346,17 +361,18 @@ async function redToGreenEvidence(
   tip: string,
   deps: NoCommitsDeps,
 ): Promise<Evidence> {
-  const green = await deliverableHolds(job, tip, deps)
-  if (green.kind !== 'holds') return green
   const parent = resolveCommit(deps.git, deps.repoRoot, `${sha}^1`)
   if (!parent) return { kind: 'fails', why: `first parent of ${sha} unresolvable` }
+  const green = await deliverableHolds(job, tip, deps)
+  if (green.kind !== 'holds') return green
   const before = await deliverableHolds(job, parent, deps)
   if (before.kind === 'holds')
     return {
       kind: 'fails',
       why: `deliverable check already passes before it (${parent}): not the fix`,
     }
-  return before.kind === 'fails' && before.checked ? { kind: 'holds' } : before
+  if (before.kind !== 'fails' || !before.checked) return before
+  return sha === tip ? green : deliverableHolds(job, sha, deps)
 }
 
 /** The brief's declared `## Deliverable Check` holds on `sha` (absent = unverified; unreadable / invalid = fails). */
@@ -414,7 +430,8 @@ async function deliverableHolds(
     ? failed.join('; ')
     : `exit=${run.status ?? run.signal} ${run.error?.message ?? ''}`.trim()
   const failure = { kind: 'fails', why: `deliverable check failed: ${why}` } as const
-  return run.status === 1 && failed.length ? { ...failure, checked: true } : failure
+  const ruled = failed.length > 0 && !failed.some(l => l.includes(EXIT_COMMAND_NOT_RULED))
+  return run.status === 1 && ruled ? { ...failure, checked: true } : failure
 }
 
 const DELIVERABLE_CHECKER = fileURLToPath(new URL('../check-cutover-manifest.mts', import.meta.url))

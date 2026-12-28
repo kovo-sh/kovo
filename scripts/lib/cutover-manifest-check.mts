@@ -554,6 +554,16 @@ export function deliverableTimeoutMs(env: Readonly<Record<string, string | undef
   return Number.isSafeInteger(v) && v > 0 ? v : PRE_ENQUEUE_REMOTE_TIMEOUT_MS
 }
 
+/**
+ * Leads the `detail` of an exit command that did not run to an exit of its own (missing cwd, spawn failure, timeout,
+ * signal kill, also as a wrapper's 126+ exit). It still fails its rule; a caller that needs an observed failure (no-commits-outcome.mts) must not read
+ * it as one.
+ */
+export const EXIT_COMMAND_NOT_RULED = 'EXIT_COMMAND_NOT_RULED'
+
+/** POSIX shell / wrapper exits from here up are "cannot execute" (126), "not found" (127) and 128+signal. */
+const POSIX_NOT_RUN_EXIT = 126
+
 /** Runs one exit command in `repo` and returns its failure (null = the rule holds). */
 export type ExitCommandRunner = (rule: ExitCommandRule, repo: string) => DeliverableFailure | null
 
@@ -571,9 +581,11 @@ export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
     rule: describeExitCommand(rule),
     detail,
   })
+  const notRuled = (code: DeliverableFailureCode, why: string) =>
+    fail(code, `${EXIT_COMMAND_NOT_RULED} ${why}`)
   const cwd = join(repo, rule.cwd)
   if (!existsSync(cwd) || !statSync(cwd).isDirectory())
-    return fail('DELIVERABLE_ANCHOR_MISSING', `cwd ${rule.cwd} is not a directory`)
+    return notRuled('DELIVERABLE_ANCHOR_MISSING', `cwd ${rule.cwd} is not a directory`)
   const timeoutMs = deliverableTimeoutMs(process.env)
   const r = spawnSync(rule.cmd[0], rule.cmd.slice(1), {
     cwd,
@@ -586,14 +598,17 @@ export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
   })
   const tail = (s: string | null) => (s ?? '').trim().split('\n').slice(-3).join(' | ')
   if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
-    return fail('DELIVERABLE_EXIT_COMMAND_FAILED', `timed out after ${timeoutMs}ms (killed)`)
-  if (r.error) return fail('DELIVERABLE_EXIT_COMMAND_FAILED', `spawn failed: ${r.error.message}`)
-  if (r.signal) return fail('DELIVERABLE_EXIT_COMMAND_FAILED', `killed by ${r.signal}`)
-  if (r.status !== rule.expectExit)
-    return fail(
+    return notRuled('DELIVERABLE_EXIT_COMMAND_FAILED', `timed out after ${timeoutMs}ms (killed)`)
+  if (r.error)
+    return notRuled('DELIVERABLE_EXIT_COMMAND_FAILED', `spawn failed: ${r.error.message}`)
+  if (r.signal) return notRuled('DELIVERABLE_EXIT_COMMAND_FAILED', `killed by ${r.signal}`)
+  if (r.status !== rule.expectExit) {
+    const ruled = r.status !== null && r.status < POSIX_NOT_RUN_EXIT
+    return (ruled ? fail : notRuled)(
       'DELIVERABLE_EXIT_COMMAND_FAILED',
       `exit ${r.status} (want ${rule.expectExit}); stderr: ${tail(r.stderr) || '-'}; stdout: ${tail(r.stdout) || '-'}`,
     )
+  }
   const bad = stdoutProblem(rule.stdout, r.stdout ?? '')
   return bad === null ? null : fail('DELIVERABLE_EXIT_COMMAND_FAILED', bad)
 }
