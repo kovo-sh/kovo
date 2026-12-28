@@ -170,6 +170,10 @@ describe('Vercel AI Gateway profiles (real-process CLIs)', () => {
         ['https://ai-gateway.vercel.sh/v1', 'chat-completions', 'amazon/ergo-1.0'],
         ['https://ai-gateway.vercel.sh/v1', 'chat-completions', 'meta/muse-ember-1.1'],
       ])
+      assert.deepEqual(
+        gateway.map(p => p.thinkingLevel),
+        ['high', 'high'],
+      )
       const ergo = gateway.find(p => p.model === 'amazon/ergo-1.0')!
       assert.deepEqual(
         [ergo.inputCostPerMtok, ergo.outputCostPerMtok, ergo.cachedInputCostPerMtok],

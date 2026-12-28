@@ -73,7 +73,7 @@ const MODEL_PROFILES_V15_DDL = `
     enabled INTEGER NOT NULL DEFAULT 1,
     context_window INTEGER NOT NULL DEFAULT 1048576,
     max_tokens INTEGER NOT NULL DEFAULT 16384,
-    thinking_level TEXT NOT NULL DEFAULT 'medium',
+    thinking_level TEXT NOT NULL DEFAULT 'high',
     role_affinity TEXT NOT NULL DEFAULT 'any',
     input_cost_per_mtok REAL NOT NULL DEFAULT 0.15,
     cached_input_cost_per_mtok REAL NOT NULL DEFAULT 0.003,
