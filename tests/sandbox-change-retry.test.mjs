@@ -170,9 +170,10 @@ const DATA = 'the data of the user'
 
 /**
  * Setup chose `engine`, whose install has not finished, and Kovo's stack files are there from the sandbox before. The change runs
- * the stop of production; `docker` answers what the Docker of this computer is asked. @param {(line: string) => object | null} docker
+ * the stop of production; `docker` answers what this computer is asked. @param {(line: string) => object | null} docker
+ * @param {{ arch?: string, runtimeDone?: boolean }} [more] `runtimeDone`: the install has finished, in the user's own Docker
  */
-function unfinished(t, engine, docker) {
+function unfinished(t, engine, docker, more = {}) {
   const h = harness(t)
   h.setup.stopSandbox = undefined
   const user = dirname(h.home)
@@ -189,10 +190,16 @@ function unfinished(t, engine, docker) {
     writeFileSync(file, text)
   }
   const ran = []
+  const { arch = 'x86_64', runtimeDone = false } = more
+  if (runtimeDone) {
+    const details = { engine: 'docker' }
+    const done = { ...steps, runtime: { status: 'done', at, details } }
+    saveSetupState(h.home, { ...state, steps: done, runtime: { setting: engine, engine } })
+  }
   const runner = async (cmd, args = []) => {
     const line = [cmd, ...args].join(' ')
     ran.push(line)
-    if (line === 'uname -m') return { code: 0, stdout: 'x86_64\n', stderr: '' }
+    if (line === 'uname -m') return { code: 0, stdout: `${arch}\n`, stderr: '' }
     if (line === 'id -u') return { code: 0, stdout: '1000\n', stderr: '' }
     if (line === 'id -un') return { code: 0, stdout: 'ana\n', stderr: '' }
     return docker(line) ?? { code: 1, stdout: '', stderr: `${cmd}: no answer` }
@@ -246,5 +253,211 @@ test('a Docker that answers before its install finished: the Kovo in it is stopp
     downs().every(line => !line.includes('--volumes')),
     'the data stays',
   )
+  assert.ok(h.kept())
+})
+
+const said = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+const refused = stderr => ({ code: 1, stdout: '', stderr })
+const containerOf = folder => ({
+  Id: 'c1',
+  Name: '/kovo-kovo-1',
+  Image: 'sha256:1',
+  Ref: 'ghcr.io/kovo-sh/kovo:1',
+  Labels: {
+    'com.docker.compose.project': 'kovo',
+    'com.docker.compose.service': 'kovo',
+    'com.docker.compose.project.working_dir': folder,
+  },
+  Created: '2026-12-01T00:00:00Z',
+  Mounts: [],
+  Networks: {},
+})
+
+/** The user's Docker without a compose, with the containers of the Kovo in `folder`; null: it has none. */
+const withoutCompose = folder => line => {
+  if (/compose/.test(line)) return refused("docker: 'compose' is not a docker command.")
+  if (!line.startsWith('docker ')) return null
+  if (line.includes('{{.ServerVersion}}') || line === 'docker --version') return said('29.0.0\n')
+  if (folder() === null) return said()
+  if (/ ps /.test(line)) return said('c1\n')
+  return said(
+    line.includes(' container inspect ') ? `${JSON.stringify(containerOf(folder()))}\n` : '',
+  )
+}
+
+test('a Docker that answers without a compose: a Kovo in it cannot be stopped, so nothing changes and Kovo says why', async t => {
+  let folder = null
+  const h = unfinished(
+    t,
+    'native',
+    withoutCompose(() => folder),
+  )
+  folder = h.home
+  const kept = await h.run([...SETUP, '--runtime', 'vm'])
+  assert.equal(kept.envelope.status, 'error', kept.stdout)
+  assert.match(kept.data.message, /still in the Docker .*compose/)
+  assert.deepEqual(
+    kept.envelope.remediation.map(({ command }) => command),
+    ['kovo setup --runtime native --json'],
+  )
+  assert.equal(loadSetupState(h.home, 0).runtime.engine, 'native')
+
+  // Clean twins: no Kovo there, or only another one's.
+  for (const other of [null, '/home/someone/else/.kovo']) {
+    folder = other
+    const free = unfinished(
+      t,
+      'native',
+      withoutCompose(() => folder),
+    )
+    const changed = await free.run([...SETUP, '--runtime', 'vm'])
+    assert.equal(changed.data.complete, true, changed.stdout)
+  }
+})
+
+test('when Kovo cannot even look for a Docker, it does not call the old sandbox stopped', async t => {
+  const h = unfinished(t, 'native', () => null, { arch: '' })
+  const kept = await h.run([...SETUP, '--runtime', 'vm'])
+  assert.equal(kept.envelope.status, 'error', kept.stdout)
+  assert.match(kept.data.message, /could not look whether/)
+  assert.equal(loadSetupState(h.home, 0).runtime.engine, 'native')
+})
+
+test("Kovo's own service that needs minutes to stop is waited for, and one that fails is reported", async t => {
+  let state = 'deactivating'
+  let stops = 0
+  const h = unfinished(t, 'native', line => {
+    if (/^systemctl --user is-active/.test(line)) return { ...refused(''), stdout: `${state}\n` }
+    if (!/^systemctl --user disable --now/.test(line)) return null
+    // `systemctl` gives up waiting; the stop itself goes on.
+    return ++stops < 3 ? refused('') : state === 'active' ? refused('Access denied') : said()
+  })
+  const { unit } = linuxPaths(dirname(h.home), {})
+  mkdirSync(dirname(unit), { recursive: true })
+  writeFileSync(unit, '')
+  const changed = await h.run([...SETUP, '--runtime', 'vm'])
+  assert.equal(changed.data.complete, true, changed.stdout)
+  assert.equal(stops, 3)
+  assert.match(changed.stderr, /waiting for Kovo's Docker to stop/)
+
+  state = 'active'
+  const back = await h.run([...SETUP, '--runtime', 'native'])
+  assert.equal(back.data.complete, true, back.stdout)
+  const failed = await h.run([...SETUP, '--runtime', 'vm'])
+  assert.equal(failed.envelope.status, 'error', failed.stdout)
+  assert.equal(loadSetupState(h.home, 0).runtime.engine, 'native')
+})
+
+test("Kovo's own service that has stopped but would start again with the computer does not count as left", async t => {
+  const h = unfinished(t, 'native', line => (line.startsWith('systemctl ') ? said() : null))
+  const { unit, unitLink } = linuxPaths(dirname(h.home), {})
+  mkdirSync(dirname(unitLink), { recursive: true })
+  for (const file of [unit, unitLink]) writeFileSync(file, '')
+  const kept = await h.run([...SETUP, '--runtime', 'vm'])
+  assert.equal(kept.envelope.status, 'error', kept.stdout)
+  assert.match(kept.data.message, /start it again with this computer/)
+  assert.equal(loadSetupState(h.home, 0).runtime.engine, 'native')
+})
+
+/** Setup is complete on `from`. */
+async function complete(t, from) {
+  const h = harness(t)
+  const run = args => h.cli(args, fastClock(5))
+  const first = await run([...SETUP, '--runtime', from])
+  assert.equal(first.data.complete, true, first.stdout)
+  assert.deepEqual(
+    h.vm.filter(line => line.startsWith('stop:')),
+    [],
+  )
+  const stops = () => h.vm.filter(line => line.startsWith('stop:'))
+  const saved = () => loadSetupState(h.home, 0).runtime.engine
+  return { ...h, run, stops, saved }
+}
+
+for (const { from, to } of DIRECTIONS) {
+  test(`${from} to ${to} with --reset: the old sandbox is stopped, and Kovo says so`, async t => {
+    const h = await complete(t, from)
+    const changed = await h.run([...SETUP, '--reset', '--runtime', to])
+    assert.equal(changed.data.complete, true, changed.stdout)
+    assert.deepEqual([h.stops(), h.saved()], [[`stop:${from}`], to])
+    assert.match(
+      changed.data.message,
+      new RegExp(`ran on ${NAMES[from]}: it was stopped there, and its data there is kept`),
+    )
+  })
+
+  test(`${from} to ${to} with --reset, and the old sandbox does not stop: nothing is reset, and the next try does it`, async t => {
+    const h = await complete(t, from)
+    const before = readFileSync(h.stateFile, 'utf8')
+    const stop = h.setup.stopSandbox
+    h.setup.stopSandbox = async () => {
+      throw new Error('it does not stop')
+    }
+    // An engine that answers: it is the stop that failed.
+    const runner = async (cmd, args) => {
+      if (cmd === 'uname') return said('x86_64\n')
+      if (cmd === 'id') return said(args[0] === '-u' ? '1000\n' : 'ana\n')
+      return said('29.0.0\n')
+    }
+    const args = [...SETUP, '--reset', '--runtime', to]
+    const failed = await h.cli(args, { ...fastClock(5), runner })
+    assert.equal(failed.envelope.status, 'error', failed.stdout)
+    assert.match(failed.data.message, /it does not stop/)
+    assert.equal(readFileSync(h.stateFile, 'utf8'), before)
+    h.setup.stopSandbox = stop
+    assert.equal((await h.run(args)).data.complete, true)
+    assert.deepEqual([h.stops(), h.saved()], [[`stop:${from}`], to])
+  })
+
+  test(`--reset with a record that cannot be read, to ${to}: whatever runs of the other sandbox is stopped`, async t => {
+    const h = await complete(t, from)
+    writeFileSync(h.stateFile, '{')
+    const changed = await h.run([...SETUP, '--reset', '--runtime', to])
+    assert.equal(changed.data.complete, true, changed.stdout)
+    assert.deepEqual([h.stops(), h.saved()], [[`stop:${from}`], to])
+  })
+
+  test(`--reset that stays on ${from} stops nothing`, async t => {
+    const h = await complete(t, from)
+    const same = await h.run([...SETUP, '--reset', '--runtime', from])
+    assert.equal(same.data.complete, true, same.stdout)
+    assert.deepEqual([h.stops(), h.saved()], [[], from])
+  })
+}
+
+test('a plain --reset goes to the Kovo VM, so it stops the Docker of before too', async t => {
+  const h = await complete(t, 'native')
+  assert.equal((await h.run([...SETUP, '--reset'])).data.complete, true)
+  assert.deepEqual([h.stops(), h.saved()], [['stop:native'], 'vm'])
+})
+
+test('--reset on a computer without a record stops nothing', async t => {
+  const h = harness(t)
+  assert.equal((await h.cli([...SETUP, '--reset'], fastClock(5))).data.complete, true)
+  assert.deepEqual(
+    h.vm.filter(line => line.startsWith('stop:')),
+    [],
+  )
+})
+
+test('--reset after the user removed the Docker that Kovo ran in goes through, and says what it could not stop', async t => {
+  const h = unfinished(t, 'native', () => null, { runtimeDone: true })
+  const changed = await h.run([...SETUP, '--reset'])
+  assert.equal(changed.data.complete, true, changed.stdout)
+  assert.match(changed.data.message, /Docker that Kovo used before does not answer/)
+  assert.equal(loadSetupState(h.home, 0).runtime.engine, 'vm')
+  assert.ok(h.kept())
+})
+
+test('--reset with a record that cannot be read stops the Kovo in the Docker that answers', async t => {
+  const h = unfinished(t, 'native', line =>
+    line.startsWith('docker ') ? said(line.includes('{{.ServerVersion}}') ? '29.0.0\n' : '') : null,
+  )
+  writeFileSync(h.stateFile, '{')
+  const changed = await h.run([...SETUP, '--reset', '--runtime', 'vm'])
+  assert.equal(changed.data.complete, true, changed.stdout)
+  const downs = h.ran.filter(line => / down( |$)/.test(line))
+  assert.equal(downs.length, 1)
+  assert.doesNotMatch(downs[0], /--volumes/)
   assert.ok(h.kept())
 })

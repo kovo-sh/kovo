@@ -1,14 +1,14 @@
 // Linux sandbox selection for `kovo setup`: the Kovo VM by default, native Docker on request
 // (`--runtime native`) or when this user cannot use /dev/kvm. The selection is persisted in setup-state.json so every
 // later `kovo` command drives the same engine; switching engines stops the old sandbox and redoes the runtime step.
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { discardJob, runningJobs } from './background-job.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
-import { engineAnswers, linuxPaths, SERVICE_NAME } from './runtime/linux.mjs'
-import { isOurPid } from './runtime/linux-engine.mjs'
+import { engineThatAnswers } from './runtime/linux.mjs'
+import { haltEngine } from './runtime/linux-engine.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
 import { endWslKeeper, linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
@@ -16,9 +16,12 @@ import { RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { dropRuntimeReady, installRuntimeJob, stepJobStatus } from './setup-jobs.mjs'
 import { completed, failed, remediation, runtimeOutcome, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { cannotScan } from './container-limits.mjs'
-import { isPassed, linuxEngine, loadSetupState, saveSetupState, selectedLinuxEngine, selectRuntime } from './setup-state.mjs'
-import { OtherKovoError, downStack, stackPaths } from './stack.mjs'
-import { CliError } from './util.mjs'
+import {
+  initialSetupState, isPassed, linuxEngine, recordedSandbox, saveSetupState, selectedLinuxEngine, selectRuntime,
+} from './setup-state.mjs'
+import { OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
+import { isStackContainer, readEngine } from './stack-owner.mjs'
+import { assertNever, CliError } from './util.mjs'
 
 /**
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
@@ -95,9 +98,45 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
     const same = requested === null && state.runtime?.fallback === chosen.runtime?.fallback
     return { state: chosen, note: same ? null : fallbackNote(chosen) }
   }
-  const name = engine === 'vm' ? 'the Kovo VM' : 'Docker'
+  const name = ENGINE_NAMES[engine]
   const why = fallbackNote(chosen)
   return { state: chosen, note: `${why ? `${why} ` : ''}Kovo now runs on ${name}; setup prepares and starts it again.` }
+}
+
+const ENGINE_NAMES = Object.freeze({ vm: 'the Kovo VM', native: 'Docker' })
+
+/**
+ * `--reset` deletes the record of the sandbox Kovo ran in, so the one that setup will not choose again stops first, with its data
+ * kept. When it does not stop, this throws and nothing is reset. Of a record that cannot be read, whatever is there of the
+ * other sandbox stops. A Docker that no longer answers does not hold up the reset: it is also the way on for a user who removed it.
+ * @param {object} ctx @param {object} flags @param {RuntimeChoiceDeps} deps @param {string} home
+ * @returns {Promise<string | null>} what became of the old sandbox, for the user
+ */
+export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
+  if (ctx.platform !== 'linux') return null
+  const recorded = recordedSandbox(home, ctx.now())
+  if (recorded.kind === 'none') return null
+  const setting = runtimeFlag(ctx, flags) ?? 'vm'
+  const kvm = setting === 'vm' ? await deps.probeKvm(ctx) : { kind: 'kvm' }
+  const next = linuxEngine(selectRuntime(initialSetupState(ctx.now()), setting, /** @type {any} */ (kvm)))
+  const previous = recorded.kind === 'recorded' ? recorded.engine : next === 'vm' ? 'native' : 'vm'
+  if (previous === next) return null
+  await endJobsOfOldSandbox(ctx, home)
+  const name = ENGINE_NAMES[previous]
+  let note = recorded.kind === 'recorded'
+    ? `Before the reset Kovo ran on ${name}: it was stopped there, and its data there is kept.`
+    : `Kovo could not read where it ran before the reset, so it stopped what it still had on ${name}; its data there is kept.`
+  try {
+    await deps.stopSandbox(ctx, home, previous)
+  } catch (error) {
+    if (previous === 'vm' || (await engineThatAnswers(hostOf(ctx))).kind !== 'none') throw error
+    // It may hang, and still be Kovo's own.
+    await stopNativeDaemon(ctx)
+    note = 'The Docker that Kovo used before does not answer, so Kovo could not remove its old containers there. If that Docker ' +
+      'starts again, they can start with it.'
+  }
+  rmSync(sessionPath(home), { force: true })
+  return note
 }
 
 /**
@@ -246,10 +285,11 @@ async function stopSandbox(ctx, home, engine) {
     await endWslKeeper(ctx)
     return
   }
-  if (existsSync(stackPaths(home).compose) && (await nativeStackCanRun(ctx, home))) {
+  const stack = await nativeStack(ctx, home)
+  if (stack.kind === 'may_run') {
     try {
       // Not its labs: a note to bring them back would start them in the other sandbox, which has none of their containers.
-      await downStack({ ...ctx, err: () => {} }, { dir: home, json: true }, async () => {})
+      await downStack({ ...stack.ctx, err: () => {} }, { dir: home, json: true }, async () => {})
     } catch (error) {
       // Only another Kovo runs there: this one has nothing to stop.
       if (!(error instanceof OtherKovoError)) throw error
@@ -262,46 +302,51 @@ async function stopSandbox(ctx, home, engine) {
 /**
  * Can Kovo's stack run in the native Docker? Its files do not say so: a stack in the VM has the same ones. Once the runtime step
  * passed, it can, and `down` starts a stopped engine to reach it. Before that an engine that does not answer runs no stack, and
- * may never have been able to start.
+ * may never have been able to start. Throws when it may run and Kovo cannot stop it.
  * @param {object} ctx @param {string} home
+ * @returns {Promise<{ kind: 'none' } | { kind: 'may_run', ctx: object }>} `ctx`: what `down` runs with
  */
-async function nativeStackCanRun(ctx, home) {
-  if (isPassed(loadSetupState(home, ctx.now()).steps.runtime)) return true
-  return engineAnswers(hostOf(ctx))
+async function nativeStack(ctx, home) {
+  if (!existsSync(stackPaths(home).compose)) return { kind: 'none' }
+  const recorded = recordedSandbox(home, ctx.now())
+  if (recorded.kind === 'recorded' && recorded.installed) return { kind: 'may_run', ctx }
+  const found = await engineThatAnswers(hostOf(ctx))
+  switch (found.kind) {
+    case 'none':
+      return found
+    case 'answers':
+      return { kind: 'may_run', ctx: { ...ctx, stackRuntime: found.engine } }
+    case 'no_compose':
+      if (!(await stackIsIn({ ...ctx, stackRuntime: found.engine }, home))) return { kind: 'none' }
+      throw new CliError('Kovo did not change its sandbox: Kovo is still in the Docker that it would leave, and it cannot stop there, ' +
+        'because that Docker has no compose that runs. Let setup install the compose first, then change the sandbox again.', {
+        hint: 'kovo setup --runtime native --json',
+      })
+    case 'unknown':
+      throw new CliError(`Kovo did not change its sandbox: it could not look whether Kovo still runs in Docker. ${found.reason}`)
+    default:
+      return assertNever(found, 'answer of Docker')
+  }
 }
 
-/** systemd stops dockerd (and its containers) within its own stop timeout; this bounds a hung user manager. */
-const STOP_TIMEOUT_MS = 120_000
+/** Has the engine of `ctx.stackRuntime` containers of this Kovo's stack? @param {object} ctx @param {string} home */
+async function stackIsIn(ctx, home) {
+  const config = resolveStackConfig(ctx, home)
+  const { containers } = await readEngine(args => runStackDocker(ctx, config, args))
+  return containers.some(container => isStackContainer(container, { home, project: config.project }))
+}
 
 /**
- * Stop Kovo's rootless dockerd (with its containerd and rootlesskit): disable its systemd user unit, so a lingering
- * user manager does not start it at the next boot, or signal the background dockerd from its pidfile. Re-selecting
+ * Stop Kovo's rootless dockerd (with its containerd and rootlesskit) and wait until it has ended: its systemd user unit is
+ * disabled, so a lingering user manager does not start it at the next boot, and a background dockerd is signalled. Re-selecting
  * native Docker redoes the runtime step, which enables it again. A Docker Kovo did not install is never touched.
  * @param {object} ctx CLI context (`createContext`)
  */
 export async function stopNativeDaemon(ctx) {
-  const { exec } = runtimeCommandContext(ctx)
-  const paths = linuxPaths(ctx.homedir)
-  if (existsSync(paths.unit)) {
-    const off = await exec('systemctl', ['--user', 'disable', '--now', SERVICE_NAME], { timeoutMs: STOP_TIMEOUT_MS })
-    if (off.code !== 0) throw new CliError(`Kovo could not stop its Docker service: ${off.stderr.trim()}`)
-  }
-  const pid = readFileOrNull(paths.pidfile)?.trim()
-  if (!pid || !/^\d+$/.test(pid)) return
-  // Only Kovo's own dockerd: a recycled pid belongs to some other process.
-  if (await isOurPid({ fs: fsp, homedir: ctx.homedir }, pid)) {
-    const kill = await exec('kill', ['-TERM', pid], { timeoutMs: STOP_TIMEOUT_MS })
-    if (kill.code !== 0) throw new CliError(`Kovo could not stop its Docker daemon: ${kill.stderr.trim()}`)
-  }
-  rmSync(paths.pidfile, { force: true })
-}
-
-/** @param {string} file */
-function readFileOrNull(file) {
+  const notice = event => event.kind === 'progress' && ctx.err(`[kovo] ${event.label}`)
   try {
-    return readFileSync(file, 'utf8')
+    await haltEngine(/** @type {any} */ ({ ...hostOf(ctx), notice }), 'disable')
   } catch (error) {
-    if (error?.code === 'ENOENT') return null
-    throw error
+    throw new CliError(`Kovo could not stop its Docker: ${error?.message ?? error}`)
   }
 }

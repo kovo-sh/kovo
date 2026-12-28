@@ -159,19 +159,25 @@ export const isUserBusFailure = text =>
   /(?:unable to start|error while starting) unit [^\n]*(?:Interactive authentication required|\/run\/systemd\/private)/.test(text)
 
 /**
- * Stop a live background dockerd and wait for it to exit (SIGKILL after the grace period).
+ * Stop a live background dockerd and wait for it to exit (SIGKILL after the grace period). Throws when it still runs after that.
  * @param {{ exec(cmd: string, args: string[], opts?: object): Promise<{ code: number, stderr: string }>,
  *   sleep(ms: number): Promise<void> }} ctx
  * @param {string} pid @param {() => Promise<boolean>} alive
  */
 export async function stopDockerd(ctx, pid, alive) {
-  await ctx.exec('kill', ['-TERM', pid], { timeoutMs: 10_000 })
-  for (let i = 0; i < STOP_POLLS; i++) {
-    if (!(await alive())) return
-    await ctx.sleep(STOP_POLL_MS)
+  const ends = async () => {
+    for (let i = 0; i < STOP_POLLS; i++) {
+      if (!(await alive())) return true
+      await ctx.sleep(STOP_POLL_MS)
+    }
+    return false
   }
+  await ctx.exec('kill', ['-TERM', pid], { timeoutMs: 10_000 })
+  if (await ends()) return
   const kill = await ctx.exec('kill', ['-KILL', pid], { timeoutMs: 10_000 })
-  if (kill.code !== 0 && (await alive())) throw new Error(`could not stop dockerd pid ${pid}: ${kill.stderr.trim()}`)
+  // A process that waits for a disk ends only after that: a signal that was sent is not yet an end.
+  if (kill.code === 0 ? await ends() : !(await alive())) return
+  throw new Error(`dockerd (pid ${pid}) is still running${kill.code === 0 ? '' : `: ${kill.stderr.trim()}`}`)
 }
 
 /**
