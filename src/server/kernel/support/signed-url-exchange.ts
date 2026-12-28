@@ -180,18 +180,19 @@ const isQuotedUrlList = (run: string): boolean =>
  */
 function listTailReadings(run: string): SignedCloudUrlReading[] {
   const [first = '', ...rest] = run.split("'")
-  const queryOf = (text: string): string => text.split('?').slice(1).join('?')
-  const query = new Map<string, string>()
-  const add = (text: string): void => {
-    for (const [k, v] of new URLSearchParams(queryOf(text))) query.set(k.trim().toLowerCase(), v)
-  }
-  add(first)
+  const pairsOf = (text: string): string[] => text.split('?').slice(1).join('?').split('&')
+  const nameOf = (pair: string): string => pair.split('=', 1)[0]!.trim().toLowerCase()
+  const withPair = (pairs: readonly string[], pair: string): readonly string[] => [
+    ...pairs.filter(p => nameOf(p) !== nameOf(pair)),
+    pair,
+  ]
+  let pairs = pairsOf(first).reduce(withPair, [])
   // The last part has no closing quote: the run's length limit may cut it, and a cut signature is no signature.
   const literals = rest.slice(0, -1)
   return literals.filter(holdsQueryPair).map(part => {
-    add(part)
+    pairs = pairsOf(part).reduce(withPair, pairs)
     // `%27`: the key goes on past the quote that cut it, so it is never empty.
-    return readSignedCloudUrl(`${first.split('?', 1)[0]}%27?${new URLSearchParams([...query])}`)
+    return readSignedCloudUrl(`${first.split('?', 1)[0]}%27?${pairs.join('&')}`)
   })
 }
 

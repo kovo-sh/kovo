@@ -83,7 +83,11 @@ test('FP: a quoted URL inside a control URL is not hidden by the companion that 
     url("a','https://b.example.test/q.json", HELD_SIG),
   ]) {
     const shown = held.replaceAll("'", "\\'")
-    for (const text of [`u=['${shown}']`, `u=['${shown}','${PREVIEW}']`, `u=['${PREVIEW}','${shown}','${PREVIEW}']`])
+    for (const text of [
+      `u=['${shown}']`,
+      `u=['${shown}','${PREVIEW}']`,
+      `u=['${PREVIEW}','${shown}','${PREVIEW}']`,
+    ])
       assert.equal(judge(text).rejectedBy, 'signed_url_ambiguous_key', text)
   }
 })
