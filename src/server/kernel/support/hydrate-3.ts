@@ -389,6 +389,12 @@ function paidShownInCents(roots: readonly unknown[]): boolean {
  * record is read at its shallowest object holding a refund total. A `refunded_cents` total counts only when every paid
  * amount shows cents too (`paidShownInCents`); otherwise the totals without a unit label count. `undefined` (fail
  * closed): a record totals its refunds in cents alone while the paid ceiling is not known to be in cents.
+ *
+ * recall-60c5d5d1cf: refund responses in cents alone keep the unlabelled order totals when they prove those are in major
+ * units: both reads show one, the largest response total is exactly 100x the final one, and so is every twin pair.
+ *
+ * Stated limit (recall-4bb063fc47, fail closed): `{ paid: 100, paid_amount_cents: 10000, refunded: 140 }` counts in
+ * cents, since on the wire it is the same as a conserved 1.40 refund (140 cents) beside a major-unit display `paid`.
  */
 export function refundTotalReader(
   baseJson: unknown,
@@ -405,11 +411,23 @@ export function refundTotalReader(
     unlabelled = (root: unknown) => read(root, K.refTotal, K.refunded)
   if (paidShownInCents([baseJson, finJson]))
     return cents(finJson) === undefined ? unlabelled : cents
-  return [baseJson, finJson, ...responses].some(
-    r => cents(r) !== undefined && unlabelled(r) === undefined,
+  const centsOnly = (r: unknown) => cents(r) !== undefined && unlabelled(r) === undefined
+  if ([baseJson, finJson].some(centsOnly)) return undefined
+  if (!responses.some(centsOnly)) return unlabelled
+  const isHundredfold = (major: number | undefined, minor: number | undefined): boolean =>
+    major !== undefined && minor !== undefined && Math.abs(major * 100 - minor) <= 1e-6
+  const twinsAgree = [baseJson, finJson, ...responses].every(
+    r =>
+      cents(r) === undefined ||
+      unlabelled(r) === undefined ||
+      isHundredfold(unlabelled(r), cents(r)),
   )
-    ? undefined
-    : unlabelled
+  const largest = Math.max(...responses.flatMap(r => cents(r) ?? []))
+  return unlabelled(baseJson) !== undefined &&
+    twinsAgree &&
+    isHundredfold(unlabelled(finJson), largest)
+    ? unlabelled
+    : undefined
 }
 export function resolveEconomicEquation(
   raw: StrRec,
