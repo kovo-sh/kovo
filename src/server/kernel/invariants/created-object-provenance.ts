@@ -228,16 +228,24 @@ export function probeCreatedTarget(
 const SECRET_VALUE_MIN_CHARS = 8
 const SECRET_VALUE_MIN_DISTINCT_CHARS = 5
 
+/** A run of one repeated character no random secret shows: three of a symbol (`***`), or four of anything (`xxxx`). */
+const hasMaskRun = (value: string): boolean =>
+  [...value].some((c, i, all) => {
+    if (c !== all[i + 1] || c !== all[i + 2]) return false
+    const symbol = c.toLowerCase() === c.toUpperCase() && !(c >= '0' && c <= '9')
+    return symbol || c === all[i + 3]
+  })
+
 /**
- * The recorded value is the secret itself: no host redaction token, no mask. An unsalted digest is equal for equal content
- * (two projects holding the same file), so a `hash` leaf counts only as a salted crypt / PHC string (`$<id>$...`).
+ * The recorded value is the secret itself: no mask, and no `[` (every host redaction token is bracketed). An unsalted
+ * digest is equal for equal content (two projects holding the same file), so a `hash` leaf counts only as a salted
+ * crypt / PHC string (`$<id>$...`).
  */
 const isVerbatimSecret = (leaf: string, value: string): boolean =>
   value.length >= SECRET_VALUE_MIN_CHARS &&
   new Set(value).size >= SECRET_VALUE_MIN_DISTINCT_CHARS &&
-  !['[redacted', '[persona:', '[pii:', '***', '\u2022\u2022'].some(mark =>
-    value.toLowerCase().includes(mark),
-  ) &&
+  !hasMaskRun(value) &&
+  !value.includes('[') &&
   (!leaf.toLowerCase().endsWith('hash') || value.startsWith('$'))
 
 const digestOf = (fp: StructuredSecretFingerprint): string => fp.sha256Prefix.trim().toLowerCase()

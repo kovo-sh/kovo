@@ -94,11 +94,12 @@ import {
   assessInjectionImpact,
 } from './oracle-invariants-7.ts'
 
+const isSecretLeaf = (leaf: string): boolean => SAME_TENANT_SECRET_FIELD_RE.test(leaf)
 const OBJECT_ID_READERS: EmbeddedSecretReaders = Object.freeze({
   idsOf: resourceIdsInJson,
   rootId: rootOwnId,
   objectScoped: isObjectScopedRequest,
-  secretField: (leaf: string) => SAME_TENANT_SECRET_FIELD_RE.test(leaf),
+  secretField: isSecretLeaf,
   eligibleFingerprint: isEligibleSecretFingerprint,
 })
 
@@ -749,7 +750,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       sameTenantControlRead || responseScopedToOwnTenant(probe, steps, resourceTenant)
     const privateFields = disclosure.fields.filter(path => {
       const leaf = path.split('.').pop() ?? ''
-      const secret = SAME_TENANT_SECRET_FIELD_RE.test(leaf),
+      const secret = isSecretLeaf(leaf),
         priv = PRIVATE_DATA_RE.test(leaf)
       return sameTenantOrgRead ? secret : sameTenantControlUnread ? secret && priv : priv
     })
