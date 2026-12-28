@@ -104,7 +104,8 @@ A failed update leaves the running release as it is, and `kovo-run-viewer-update
 
 The updater also posts one message to `--notify-url` (default: the `session-visualizer-v2` room on this machine; `''` turns
 it off) for each version of `main` that fails, another if the viewer then goes down, and one when updates work again.
-`failure-notice.json` in the `app/` folder is there while a failure has been announced.
+Failed fetches are only announced once they have gone on for an hour (`--fetch-fail-debounce-sec`), unless the viewer is
+down too. `failure-notice.json` in the `app/` folder is there while a failure has been announced or fetches are failing.
 
 The updater is a user unit with its owner's git login and network. The viewer keeps its sandbox: it sees the releases
 read-only, and no longer the checkout. A polkit rule the installer writes lets the updater's user restart that one service.

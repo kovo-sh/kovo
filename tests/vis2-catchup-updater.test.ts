@@ -147,7 +147,7 @@ echo $! >"${pidFile}"`,
         symlinkSync(join(REPO, 'node_modules'), join(checkout, 'node_modules'))
     },
     /** Nobody is told, unless a test names its own stand-in for the room. */
-    async update(notifyUrl = '') {
+    async update(notifyUrl = '', extra: readonly string[] = []) {
       const args = ['--app', app, '--roots', runs, '--auth', 'none', '--live', `unix:${socket}`]
       const { child } = spawnDisposable(
         t,
@@ -155,7 +155,7 @@ echo $! >"${pidFile}"`,
         [
           join(checkout, DEPLOY, 'update-devbox.mts'),
           ...[...args, '--live-host', HOST, '--live-wait-seconds', '4'],
-          ...['--notify-url', notifyUrl],
+          ...['--notify-url', notifyUrl, ...extra],
         ],
         { env, stdio: ['ignore', 'pipe', 'pipe'] },
       )
@@ -520,6 +520,96 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
       assert.equal(code, 2)
       assert.match(output, /--notify-url must be an http or https URL/)
     }
+  })
+
+  test('failed fetches are announced only once they have gone on for long enough', async t => {
+    const { box, first } = await running(t)
+    const { url, take, answer } = await room(t)
+    const notice = join(box.app, 'failure-notice.json')
+    const state = () => JSON.parse(readFileSync(notice, 'utf8'))
+    const away = `${box.origin}-away`
+    const failFetch = async (...extra: string[]) => {
+      if (existsSync(box.origin)) renameSync(box.origin, away)
+      const { code, output } = await box.update(url, extra)
+      assert.equal(code, 1, output)
+      assert.equal(box.status().stage, 'fetch')
+    }
+    const failingFor = (minutes: number) =>
+      writeFileSync(
+        notice,
+        JSON.stringify({ firstFetchFailureAt: new Date(Date.now() - minutes * 60_000) }),
+      )
+
+    // A hiccup: the first failure is what counts, and nobody hears of it.
+    await failFetch()
+    const pending = state()
+    assert.deepEqual(Object.keys(pending), ['firstFetchFailureAt'])
+    await failFetch()
+    assert.deepEqual([state(), take()], [pending, []])
+    renameSync(away, box.origin)
+    assert.equal((await box.update(url)).code, 0)
+    assert.deepEqual([box.status().state, existsSync(notice), take()], ['up_to_date', false, []])
+
+    // The default is an hour. A message that does not get through leaves the time as it was.
+    await failFetch()
+    failingFor(55)
+    await failFetch()
+    assert.deepEqual(take(), [])
+    failingFor(61)
+    const long = state()
+    answer.status = 500
+    await failFetch()
+    assert.deepEqual([take().length, state()], [1, long])
+    answer.status = 200
+    await failFetch()
+    const [text, ...others] = take()
+    assert.deepEqual(others, [])
+    assert.ok(
+      text!.startsWith(`Run viewer update failed (fetch). The viewer is still running ${first}.\n`),
+      text,
+    )
+    assert.deepEqual([state().main, state().isViewerDown], [null, false])
+    await failFetch()
+    assert.deepEqual(take(), [])
+    renameSync(away, box.origin)
+    assert.equal((await box.update(url)).code, 0)
+    assert.deepEqual(take(), [`Run viewer update recovered: now running ${first}.`])
+    assert.equal(existsSync(notice), false)
+
+    // A build that fails is told of at once, and its fetch worked, so the time starts anew.
+    await failFetch()
+    failingFor(61)
+    renameSync(away, box.origin)
+    box.commit({ 'tools/run-viewer/ui/broken.ts': '(' })
+    answer.status = 500
+    assert.equal((await box.update(url)).code, 1)
+    assert.deepEqual([box.status().stage, take().length, existsSync(notice)], ['build', 1, false])
+    answer.status = 200
+    await failFetch()
+    assert.deepEqual(take(), [])
+    await failFetch('--fetch-fail-debounce-sec', '0')
+    assert.equal(take().length, 1)
+
+    for (const wrong of ['', '-1', 'soon']) {
+      const { code, output } = await box.update(url, [`--fetch-fail-debounce-sec=${wrong}`])
+      assert.equal(code, 2)
+      assert.match(output, /--fetch-fail-debounce-sec must be a number, zero or more/)
+    }
+  })
+
+  test('a viewer that is down is announced at once, even when the fetch fails too', async t => {
+    const { box, first } = await running(t)
+    const { url, take } = await room(t)
+    // As an update leaves it that was cut short after the switch.
+    symlinkSync(join('releases', first), join(box.app, 'fallback'))
+    box.denyRestarts(true)
+    process.kill(Number(box.pid()))
+    renameSync(box.origin, `${box.origin}-away`)
+    assert.equal((await box.update(url)).code, 1)
+    assert.deepEqual([box.status().stage, box.status().isViewerDown], ['fetch', true])
+    const [text, ...others] = take()
+    assert.deepEqual(others, [])
+    assert.match(text!, /\(fetch\)\. THE VIEWER IS DOWN;/)
   })
 
   test('one update at a time', async t => {
