@@ -427,8 +427,15 @@ export function scanTenantMarkers(
         .replace(/^["']|["']$/g, '')
         .toLowerCase()
     const isTKey = (k: string): boolean => TENANT_MARKER_KEYS.has(cleanV(k).replace(/-/g, '_'))
+    const isTVal = (v: string): boolean =>
+      /^[\w.@-]{2,64}$/.test(v) && !TEXT_TENANT_NOISE_RE.test(v)
     const add = (v: string): void => {
-      if (/^[\w.@-]{2,64}$/.test(v) && !TEXT_TENANT_NOISE_RE.test(v)) cand.add(v)
+      if (isTVal(v)) cand.add(v)
+    }
+    const segsOf = (l: string): string[] => l.split(/[=:]/.test(l) ? /[;&,]/ : /[;&]/)
+    const pairOf = (seg: string): (readonly [key: string, value: string])[] => {
+      const m = TEXT_TENANT_PAIR_RE.exec(seg)
+      return m && isTKey(m[1]!) ? [[cleanV(m[1]!), m[2]!.toLowerCase()]] : []
     }
     const linesOf = (s: string): string[] =>
       s
@@ -436,16 +443,11 @@ export function scanTenantMarkers(
         .map(l => l.trim())
         .filter(Boolean)
     const ls = linesOf(body.slice(0, 65536)).slice(0, 256)
-    for (const l of ls)
-      for (const seg of l.split(/[=:]/.test(l) ? /[;&,]/ : /[;&]/)) {
-        const m = TEXT_TENANT_PAIR_RE.exec(seg)
-        if (m && isTKey(m[1]!)) add(m[2]!.toLowerCase())
-      }
+    for (const l of ls) for (const seg of segsOf(l)) for (const [, v] of pairOf(seg)) add(v)
     const sep = ls[0]?.includes('\t') ? '\t' : ',',
-      hdr = ls[0] ? ls[0].split(sep).map(cleanV) : []
-    const cols = !(cand.size > 0 && hdr.length === 2 && isTKey(hdr[0]!))
-      ? hdr.flatMap((c, i) => (isTKey(c) ? [i] : []))
-      : []
+      hdr = ls[0] ? ls[0].split(sep).map(cleanV) : [],
+      pairHdr = cand.size > 0 && hdr.length === 2 && isTKey(hdr[0]!)
+    const cols = !pairHdr ? hdr.flatMap((c, i) => (isTKey(c) ? [i] : [])) : []
     if (cols.length > 0 && ls.length >= 2)
       for (const r of ls.slice(1, 128)) {
         const cs = r.split(sep).map(cleanV)
@@ -453,9 +455,27 @@ export function scanTenantMarkers(
       }
     if ([...cand].some(v => kn.has(v))) for (const v of cand) out.add(v)
     // Past a text ceiling, a host-known tenant on a tenant-keyed line (or under a tenant column) that was not read as a
-    // marker is unseen: report the scan clipped, never complete. It credits no marker (rejection direction only).
+    // marker is unseen: report the scan clipped, never complete. An unread line credits no marker.
     const all = linesOf(body)
     if (body.length > 65536 || all.length > 128) {
+      // recall-80119e89b4: a known tenant past the ceiling opens the `known` gate for the markers already read under the
+      // same key, as it does in a short export. Both sides read tenant columns of rows as wide as the header, or lines
+      // made only of pairs: a prose cell opens nothing, a line cut at the body ceiling is not read, and no unread line
+      // is credited.
+      const strict = (l: string): (readonly [key: string, value: string])[] => {
+        if (cols.length > 0) {
+          const cs = l.split(sep).map(cleanV)
+          return cs.length === hdr.length ? cols.map(i => [`${i}`, cs[i]!] as const) : []
+        }
+        const segs = segsOf(l)
+        return segs.every(seg => seg.includes('=') || seg.includes(':')) ? segs.flatMap(pairOf) : []
+      }
+      if (out.size === 0 && cand.size > 0 && !pairHdr) {
+        const whole = body.length > 65536 ? ls.slice(0, -1) : ls,
+          lateKeys = new Set(all.flatMap(strict).flatMap(([k, v]) => (kn.has(v) ? [k] : [])))
+        for (const [k, v] of (cols.length > 0 ? whole.slice(1, 128) : whole).flatMap(strict))
+          if (lateKeys.has(k) && isTVal(v)) out.add(v)
+      }
       const unseen = all.some(l => {
         // @syntactic-regex: lexer `TEXT_TENANT_PAIR_RE` — splits on every char outside its value class
         const toks = l.toLowerCase().split(/[^\w.@-]+/)
