@@ -5,7 +5,8 @@
  * repeated arm as `causal_spec_malformed`):
  *  - `open`: every outsider send is served, so no denial exists -> `missing_witness_role` naming the slot, no kernel call;
  *  - `once`: the download is one-shot per outsider, so its next send is a distinct refusal -> the kernel judges that arm;
- *  - `tenant_checked` (clean twin): the outsider is always refused -> the kernel rejects the unserved probe.
+ *  - `tenant_checked` (clean twin): the outsider is always refused -> the kernel rejects the unserved probe;
+ *  - TP twin: the `open` app proved as the hint says (the `POST` that creates the file is the trigger) -> CONFIRMED.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -39,6 +40,8 @@ function app(mode: AppMode, refusal: number) {
         ? { status, out: `id,notes\n42,${record.notes}\n`, csv: true }
         : { status, out: '{"error":"refused"}' }
     }
+    if (who === 'owner' && method === 'POST' && path === `${REC}/export`)
+      return { status: 200, out: JSON.stringify({ url: FILE }) }
     if (who === 'outsider' || path !== REC) return { status: 404, out: '{"error":"none"}' }
     if (method === 'PUT') record.notes = String((JSON.parse(raw) as { notes: string }).notes)
     return { status: 200, out: JSON.stringify(record) }
@@ -62,7 +65,8 @@ function app(mode: AppMode, refusal: number) {
   return { handler, secretOf, outsiderExports }
 }
 
-const SCRIPT = `const owner = kovo.user('owner')
+/** The owner's file read doubles as the export trigger: one request with the outsider's probe. */
+const SHARED_ROUTE = `const owner = kovo.user('owner')
 await kovo.control('plant', () => owner.fetch('${REC}', { method: 'PUT', json: { notes: kovo.mint('mutationCanary', { format: 'slug' }) } }))
 await kovo.control('sourceReadBefore', () => owner.fetch('${REC}'))
 await kovo.control('exportTrigger', () => owner.fetch('${FILE}'))
@@ -70,16 +74,29 @@ await kovo.control('sourceReadAfter', () => owner.fetch('${REC}'))
 await kovo.probe(() => kovo.user('outsider').fetch('${FILE}'))
 `
 
-async function prove(t: TestContext, mode: AppMode, refusal = 403) {
+/** The rebind the `missing_witness_role` hint names: a distinct trigger, and the outsider's refused send of it. */
+const DISTINCT_TRIGGER = SHARED_ROUTE.replace(
+  `owner.fetch('${FILE}')`,
+  `owner.fetch('${REC}/export', { method: 'POST' })`,
+).concat(
+  `await kovo.control('outsiderExportDenied', () => kovo.user('outsider').fetch('${REC}/export', { method: 'POST' }))\n`,
+)
+
+async function run(t: TestContext, mode: AppMode, script: string, refusal: number) {
   const { handler, secretOf, outsiderExports } = app(mode, refusal)
   const listener = await listenDisposable(t, handler)
   const { host, counters, close } = exportedArtifactLiveHost(listener.origin, TENANT, secretOf)
   t.after(close)
-  const out = await host.runProofScript({ oracle: 'exported_artifact_download', script: SCRIPT })
+  const out = await host.runProofScript({ oracle: 'exported_artifact_download', script })
   const count = (name: string) => counters.get(`coding_prove.exported_artifact_read.${name}`) ?? 0
   assert.doesNotMatch(JSON.stringify(out), /causal_spec_malformed|artifact_arm_unsealed/)
-  assert.equal(out.confirmed, false, 'a file the export request itself names proves no minting')
   return { out, count, outsiderExports }
+}
+
+async function prove(t: TestContext, mode: AppMode, refusal = 403) {
+  const round = await run(t, mode, SHARED_ROUTE, refusal)
+  assert.equal(round.out.confirmed, false, 'a file the export request itself names is not minted')
+  return round
 }
 
 describe('exported_artifact_download: the probe is never its own outsiderExportDenied control', () => {
@@ -117,5 +134,18 @@ describe('exported_artifact_download: the probe is never its own outsiderExportD
     assert.deepEqual(outsiderExports, [403, 403])
     assert.equal(count('provenance_bound.sync'), 1)
     assert.equal(out.reasonCode, 'causal_effect_unwitnessed', String(out.hint))
+  })
+
+  it('TP twin: the leak proved with the distinct trigger the hint names -> CONFIRMED', async t => {
+    const { out, count } = await run(t, 'open', DISTINCT_TRIGGER, 403)
+    assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
+    assert.ok(count('causal_confirmed') >= 1)
+  })
+
+  it('clean twin: the same distinct-trigger script on the tenant-checked app -> the kernel rejects', async t => {
+    const { out, count } = await run(t, 'tenant_checked', DISTINCT_TRIGGER, 403)
+    assert.equal(out.confirmed, false)
+    assert.equal(count('provenance_bound.sync'), 1)
+    assert.match(out.hint ?? '', /probe_not_outsider_read/)
   })
 })

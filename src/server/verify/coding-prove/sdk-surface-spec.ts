@@ -271,6 +271,8 @@ const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
   attackerBaseline: "Attacker persona's own-tenant baseline read.",
   privilegedControl: 'Outranking same-tenant persona performing the action legitimately.',
   unauthControl: 'Credential-free control of the same action.',
+  outsiderExportDenied:
+    "Another tenant's refused send of the exportTrigger request (exported_artifact_download).",
   anon: 'Anonymous control (host-assigned for anonymous denied controls).',
   trueArm: 'Boolean differential true arm.',
   falseArm: 'Boolean differential false arm.',
