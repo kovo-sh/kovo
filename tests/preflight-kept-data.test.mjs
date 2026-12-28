@@ -2,7 +2,15 @@
 // data is still there. Also here: the pkexec text says where to type the command, and an uninstall removes the systemd folders
 // Kovo made. Commands are stubs, folders are real, and disk sizes are sparse files or the answer of a stubbed `du`.
 import assert from 'node:assert/strict'
-import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import fs, {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -38,20 +46,29 @@ function tempHome(t) {
  * A computer with `free` bytes left. `du`: the size it prints for a folder; `images`: those of a Docker that answers (null:
  * none does); `disks`: free bytes by folder, where they are not those of the home folder.
  */
-function computer(t, { platform = 'linux', engine = 'native', free, du = KEPT, duCode = 0, images = null, disks = {} }) {
+function computer(
+  t,
+  { platform = 'linux', engine = 'native', free, du = KEPT, duCode = 0, images = null, disks = {} },
+) {
   const homedir = tempHome(t)
   const home = join(homedir, '.kovo')
   mkdirSync(home)
   const state = initialSetupState(0)
-  saveSetupState(home, platform === 'linux' ? { ...state, runtime: { setting: engine, engine } } : state)
+  saveSetupState(
+    home,
+    platform === 'linux' ? { ...state, runtime: { setting: engine, engine } } : state,
+  )
   const calls = []
   const runner = async (cmd, args) => {
     calls.push([cmd, ...args].join(' '))
-    if (cmd === 'du') return { code: duCode, stdout: `${Math.round(du / 1024)}\t${args.at(-1)}\n`, stderr: '' }
+    if (cmd === 'du')
+      return { code: duCode, stdout: `${Math.round(du / 1024)}\t${args.at(-1)}\n`, stderr: '' }
     if (cmd !== 'docker' || images === null) return failed('no such command')
     if (args[0] === 'info') return ok('/var/lib/docker\n')
-    if (args[1] === 'inspect') return images.includes(args.at(-1)) ? ok('sha256:1\n') : failed('No such image')
-    if (args[1] === 'ls') return ok(images.some(ref => ref.startsWith(`${args.at(-1)}:`)) ? 'abc\n' : '')
+    if (args[1] === 'inspect')
+      return images.includes(args.at(-1)) ? ok('sha256:1\n') : failed('No such image')
+    if (args[1] === 'ls')
+      return ok(images.some(ref => ref.startsWith(`${args.at(-1)}:`)) ? 'abc\n' : '')
     return failed(`unexpected docker ${args.join(' ')}`)
   }
   const ctx = createContext({ homedir, platform, runner, env: { PATH: '/usr/bin' } })
@@ -145,7 +162,10 @@ test('an update asks for the images it has to download', async t => {
   assert.match(tight.reason, /needs about 6\.4 GB/)
   assert.equal((await check(MIN_DISK_BYTES + both, older)).kind, 'ok')
   // Only the worker is new.
-  assert.equal((await check(MIN_DISK_BYTES + WORKER_IMAGE_BYTES, pc => [pc.current[0], OLD_WORKER])).kind, 'ok')
+  assert.equal(
+    (await check(MIN_DISK_BYTES + WORKER_IMAGE_BYTES, pc => [pc.current[0], OLD_WORKER])).kind,
+    'ok',
+  )
 })
 
 test('what cannot be read gives a warning, and stops setup only when nothing could work', async t => {
@@ -226,7 +246,10 @@ test('images in a Docker the user already had are not asked for again, and its o
 
   const elsewhere = bytes => ({ disks: { '/var/lib/docker': bytes } })
   assert.equal((await reused(4 * GIB, () => [], elsewhere(50 * GIB))).kind, 'ok')
-  assert.match((await reused(4 * GIB, () => [], elsewhere(3 * GIB))).reason, /free in \/var\/lib\/docker/)
+  assert.match(
+    (await reused(4 * GIB, () => [], elsewhere(3 * GIB))).reason,
+    /free in \/var\/lib\/docker/,
+  )
 })
 
 test('the pkexec text says to type the command in a terminal, like the others', async () => {
@@ -235,14 +258,17 @@ test('the pkexec text says to type the command in a terminal, like the others', 
       env: { PATH: '/usr/bin', DISPLAY: ':0' },
       fs: { readFile: async () => '0::/user.slice/session-2.scope\n' },
       exec: async (cmd, args) => {
-        if (cmd === 'sh') return programs.includes(args.at(-1)) ? ok(`/usr/bin/${args.at(-1)}\n`) : failed()
-        if (cmd === 'busctl') return failed('An authentication agent already exists for the given subject')
+        if (cmd === 'sh')
+          return programs.includes(args.at(-1)) ? ok(`/usr/bin/${args.at(-1)}\n`) : failed()
+        if (cmd === 'busctl')
+          return failed('An authentication agent already exists for the given subject')
         return failed()
       },
     })
   const pkexec = await runner(['pkexec', 'sudo'])
   assert.equal(pkexec.command('sh x'), 'pkexec sh x')
-  for (const { how } of [pkexec, await runner(['sudo']), await runner(['doas']), await runner([])]) assert.match(how, /in a terminal/)
+  for (const { how } of [pkexec, await runner(['sudo']), await runner(['doas']), await runner([])])
+    assert.match(how, /in a terminal/)
 })
 
 /** Start Kovo's engine as a systemd service in a real home folder, then uninstall it. `before`: runs on the home first. */
@@ -284,7 +310,9 @@ test('an uninstall removes the systemd folders Kovo made', async t => {
 
 test("an uninstall leaves the user's own systemd folders, also an empty one, and one of Kovo's that is in use", async t => {
   const user = home => join(home, '.config', 'systemd', 'user')
-  const theirs = await startAndRetire(t, { before: home => mkdirSync(user(home), { recursive: true }) })
+  const theirs = await startAndRetire(t, {
+    before: home => mkdirSync(user(home), { recursive: true }),
+  })
   assert.ok(existsSync(user(theirs.homedir)))
   assert.ok(!existsSync(join(user(theirs.homedir), 'default.target.wants')))
 
