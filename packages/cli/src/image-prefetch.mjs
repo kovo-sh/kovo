@@ -232,10 +232,33 @@ export async function missingImages(docker, images, sizeMb) {
   return Promise.all(missing.map(async ({ image, older }) => ({ image, mb: await sizeMb(image), older })))
 }
 
-/** "downloading Kovo's images (1 of 2, 505 MB)" @param {string} what @param {ImageDownload[]} downloads @param {number} index */
-export function downloadLabel(what, downloads, index) {
+/**
+ * "downloading Kovo's images (1 of 2, 505 MB, 3 of 12 parts here)"
+ * @param {string} what @param {ImageDownload[]} downloads @param {number} index @param {PulledParts} [parts]
+ */
+export function downloadLabel(what, downloads, index, parts = { here: 0, total: 0 }) {
   const { mb, older } = downloads[index]
-  return `downloading ${what} (${index + 1} of ${downloads.length}${mb === null ? '' : `, ${older ? 'up to ' : ''}${mb} MB`})`
+  const size = mb === null ? '' : `, ${older ? 'up to ' : ''}${mb} MB`
+  const arrived = parts.total === 0 ? '' : `, ${parts.here} of ${parts.total} parts here`
+  return `downloading ${what} (${index + 1} of ${downloads.length}${size}${arrived})`
+}
+
+/** @typedef {{ here: number, total: number }} PulledParts the layers of an image: those on this computer, and all */
+
+/**
+ * Follows the output of `docker pull`. Without a terminal it names each layer as it starts and ends (`a1b2c3d4e5f6: Download
+ * complete`) and leaves out the bytes, so an image's layers are the finest measure there is.
+ * @returns {(line: string) => PulledParts}
+ */
+export function pullFollower() {
+  const all = new Set()
+  const here = new Set()
+  return line => {
+    const [, layer, state] = /^([0-9a-f]{12}): (.+)$/.exec(line.trim()) ?? []
+    if (layer !== undefined) all.add(layer)
+    if (['Already exists', 'Download complete', 'Pull complete'].includes(state)) here.add(layer)
+    return { here: here.size, total: all.size }
+  }
 }
 
 /**

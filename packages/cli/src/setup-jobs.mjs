@@ -11,7 +11,7 @@ import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { downloadLabel, imageDownloadMb, loadPrefetchedImages, missingImages } from './image-prefetch.mjs'
+import { downloadLabel, imageDownloadMb, loadPrefetchedImages, missingImages, pullFollower } from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
@@ -147,7 +147,7 @@ export async function imageDownloads(local, home) {
 }
 
 /**
- * `ctx` that says when a command it runs downloads one of `downloads`, and when the last of them is there. The pull stays
+ * `ctx` that says when a command it runs downloads one of `downloads`, how many of its parts are here, and when the last of them is there. The pull stays
  * where it is, after the checks of `startStack` that can refuse this Docker.
  * @param {JobCtx} ctx @param {ImageDownload[]} downloads @param {(label: string) => void} onDownload
  * @param {() => void} onDone @returns {JobCtx} `ctx` itself when there is nothing to download
@@ -159,8 +159,16 @@ function tellDownloads(ctx, downloads, onDownload, onDone) {
   /** @type {JobCtx['runner']} */
   const runner = async (command, args, options) => {
     const index = args.at(-2) === 'pull' ? downloads.findIndex(({ image }) => image === args.at(-1)) : -1
-    if (index >= 0) tell(index)
-    const result = await ctx.runner(command, args, options)
+    if (index < 0) return ctx.runner(command, args, options)
+    tell(index)
+    const follow = pullFollower()
+    let told = ''
+    const onLine = line => {
+      const label = downloadLabel("Kovo's images", downloads, index, follow(line))
+      if (label !== told) onDownload(label)
+      told = label
+    }
+    const result = await ctx.runner(command, args, { ...options, onLine })
     if (index === downloads.length - 1) onDone()
     return result
   }

@@ -236,8 +236,9 @@ sign in normally, so check a test account with `kovo persona test <handle> --jso
 ## An image build prints nothing new
 
 While an image builds, the progress says how long the build has printed nothing (`no new build output for 14 min`). Some
-steps are quiet for a while, such as compiling. If a download stays at the same line, run `kovo lab down --json`, then
-`kovo lab boot --json` again. The build cache is kept, so the retry resumes: finished build steps are not repeated, and
+steps are quiet for a while, such as compiling. The line also says what the build's downloads do: data still arrives, no
+download is open (the step is computing), or open connections have received nothing for some minutes. Only in that last
+case has the download stopped: run `kovo lab down --json`, then `kovo lab boot --json` again. The build cache is kept, so the retry resumes: finished build steps are not repeated, and
 only the step that was running starts over. To build from scratch instead, run `kovo lab down --purge --json` first (it
 also deletes the keys of a Clerk app Kovo created for the lab).
 
