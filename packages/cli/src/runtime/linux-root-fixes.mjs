@@ -8,6 +8,7 @@ import {
   APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run,
   runtimeDir, shQuote, systemPath,
 } from './linux-host.mjs'
+import { recordKvmGroupAsk } from './linux-kvm.mjs'
 import { kvmGroupRoute, userBus } from './linux-session.mjs'
 
 /**
@@ -21,9 +22,12 @@ import { kvmGroupRoute, userBus } from './linux-session.mjs'
  * @typedef {'newuidmap' | 'nft' | 'userBus'} RootTool what the root script can install: a missing program, or the systemd
  *   user units of the D-Bus session bus
  * @typedef {{ name: string, distros: string[], packages: Record<RootTool, string>, install: (pkg: string) => string[],
- *   remove: (pkg: string) => string }} PackageManager `name` is its command, `distros` the os-release ids whose own
- *   manager it is, `packages` the package providing each tool, `remove` the undo command (it asks before removing)
+ *   remove: (pkg: string) => string, installed: (pkg: string) => string }} PackageManager `name` is its command, `distros` the os-release ids whose own
+ *   manager it is, `packages` the package providing each tool, `remove` the undo command (it asks before removing),
+ *   `installed` the shell test that the package is there
  */
+
+const rpmInstalled = pkg => `rpm -q ${pkg} >/dev/null 2>&1`
 
 /**
  * Every package manager Kovo's root script can use; a new one is one entry here. The order only decides on a host whose
@@ -45,6 +49,7 @@ const PACKAGE_MANAGERS = Object.freeze([
       `Kovo: could not install package ${pkg}. If the package list is out of date, update the whole system ` +
         'as root (pacman -Syu). If that update installed a new kernel, restart the computer. Then re-run this script.'),
     remove: pkg => `pacman -R ${pkg}`,
+    installed: pkg => `pacman -Q ${pkg} >/dev/null 2>&1`,
   },
   {
     name: 'zypper',
@@ -56,6 +61,7 @@ const PACKAGE_MANAGERS = Object.freeze([
       `Kovo: zypper reported a problem installing package ${pkg}. Check the repositories (zypper refresh, as root), ` +
         `then run ${RESUME_COMMAND} again as your normal user.`),
     remove: pkg => `zypper remove ${pkg}`,
+    installed: rpmInstalled,
   },
   {
     name: 'apt-get',
@@ -64,6 +70,8 @@ const PACKAGE_MANAGERS = Object.freeze([
     install: pkg => hinted(`apt-get update\napt-get install -y ${pkg}`,
       `Kovo: could not install package ${pkg}. Check the apt sources (/etc/apt/sources.list*), then re-run this script.`),
     remove: pkg => `apt-get remove ${pkg}`,
+    // `dpkg -s` alone also succeeds for a removed package whose configuration files are still there.
+    installed: pkg => `dpkg -s ${pkg} 2>/dev/null | grep -q '^Status: install ok installed'`,
   },
   {
     name: 'dnf',
@@ -71,12 +79,16 @@ const PACKAGE_MANAGERS = Object.freeze([
     packages: { newuidmap: 'shadow-utils', nft: 'nftables', userBus: 'dbus-broker' },
     install: pkg => [`dnf install -y ${pkg}`],
     remove: pkg => `dnf remove ${pkg}`,
+    installed: rpmInstalled,
   },
 ])
 
-/** `commands` with an EXIT trap armed around them that prints a plain hint (no quotes in it) when `set -e` aborts. */
+/**
+ * `commands` with an EXIT trap armed around them that prints a plain hint (no quotes in it) when `set -e` aborts, and still
+ * records a package that was installed all the same ({@link packageStep} defines `kovo_record`).
+ */
 function hinted(commands, hint) {
-  return [`trap 'rc=$?; [ "$rc" -eq 0 ] || echo "${hint}" >&2' EXIT`, ...commands.split('\n'), 'trap - EXIT']
+  return [`trap 'rc=$?; [ "$rc" -eq 0 ] || echo "${hint}" >&2; kovo_record' EXIT`, ...commands.split('\n'), 'trap - EXIT']
 }
 
 const SYSCTL_FIXES = Object.freeze([
@@ -348,7 +360,8 @@ async function packageManager(ctx) {
 }
 
 /**
- * Install the package providing `tool` with this host's package manager; null when Kovo does not know it.
+ * Install the package providing `tool` with this host's package manager; null when Kovo does not know it. The script itself
+ * records the package, and only when it was missing before and is there after: only the script knows who added it.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {RootTool} tool
  * @param {(pkg: string, manager: string) => string} change the plain words the user reads (one short line)
  * @returns {Promise<RootStep | null>}
@@ -358,11 +371,18 @@ async function packageStep(ctx, tool, change) {
   if (manager === null) return null
   const pkg = manager.packages[tool]
   const root = await rootRunner(ctx)
+  const ledger = `${manager.name}:${pkg}`
+  const record = `echo ${ledger} >> ${shQuote(linuxPaths(ctx.homedir).rootLedger)}`
   return {
     change: change(pkg, manager.name),
     undo: removeStep(root, manager, pkg),
-    lines: manager.install(pkg),
-    ledger: `${manager.name}:${pkg}`,
+    lines: [
+      `kovo_had=yes; ${manager.installed(pkg)} || kovo_had=no`,
+      `kovo_record() { if [ "$kovo_had" = no ] && ${manager.installed(pkg)}; then ${record} || :; fi; }`,
+      ...manager.install(pkg),
+      'kovo_record',
+    ],
+    ledger,
   }
 }
 
@@ -386,12 +406,14 @@ export async function needsHuman(ctx, reasons, steps) {
   const again = (await readOrNull(ctx, p.enableScript)) === script ? ' If the script printed an error, show it to your agent.' : ''
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.writeFile(p.enableScript, script, { mode: 0o700 })
-  await recordRootPackages(ctx, steps)
+  // Made here, so it stays the user's file when the root script appends to it.
+  if (steps.some(step => step.ledger !== undefined) && !(await exists(ctx, p.rootLedger))) await ctx.fs.writeFile(p.rootLedger, '')
   ctx.log(`linux runtime: wrote ${p.enableScript} (${reasons.join('; ')})`)
   const root = await rootRunner(ctx)
   const command = root.command(`sh ${shQuote(p.enableScript)}`)
   const fix = `Run \`${command}\` (${root.how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.`
   const kvm = await kvmGroupRoute(ctx, user)
+  await recordKvmGroupAsk(ctx, user)
   return {
     kind: 'needs_human',
     reason:
@@ -413,20 +435,19 @@ export async function dropOfferedScript(ctx) {
   if (await exists(ctx, enableScript)) await ctx.fs.rm(enableScript, { recursive: true, force: true })
 }
 
-/** Remember which packages Kovo's script installs, so uninstall can name them (never removes them silently). */
-async function recordRootPackages(ctx, steps) {
-  const p = linuxPaths(ctx.homedir)
-  const packages = new Set(await recordedPackages(ctx))
-  for (const { ledger } of steps) if (ledger !== undefined) packages.add(ledger)
-  await ctx.fs.writeFile(p.rootLedger, `${JSON.stringify({ packages: [...packages] })}\n`)
-}
-
-/** @returns {Promise<string[]>} `<manager>:<package>` entries Kovo's root script installs. */
-async function recordedPackages(ctx) {
-  const text = await readOrNull(ctx, linuxPaths(ctx.homedir).rootLedger)
-  if (text === null) return []
-  const parsed = JSON.parse(text)
-  return Array.isArray(parsed?.packages) ? parsed.packages.filter(x => typeof x === 'string') : []
+/**
+ * The packages Kovo's root script added that are still installed.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @returns {Promise<{ manager: PackageManager, pkg: string }[]>}
+ */
+async function addedPackages(ctx) {
+  const added = []
+  for (const entry of new Set((await readOrNull(ctx, linuxPaths(ctx.homedir).rootLedger))?.split('\n'))) {
+    const [name, pkg] = entry.split(':')
+    const manager = PACKAGE_MANAGERS.find(known => known.name === name)
+    if (manager === undefined || !Object.values(manager.packages).includes(pkg)) continue
+    if ((await run(ctx, 'sh', ['-c', manager.installed(pkg)])).code === 0) added.push({ manager, pkg })
+  }
+  return added
 }
 
 /**
@@ -457,12 +478,9 @@ export async function writeRootUninstall(ctx) {
   }
   const root = await rootRunner(ctx)
   const packages = []
-  for (const entry of await recordedPackages(ctx)) {
-    const [name, pkg] = entry.split(':')
-    const manager = PACKAGE_MANAGERS.find(known => known.name === name)
-    const unknown = `remove package ${pkg} with ${name} if nothing else needs it`
-    packages.push({ name: pkg, remove: manager === undefined ? unknown : removeStep(root, manager, pkg) })
-    lines.push(manager === undefined ? `# ${unknown}` : `# ${manager.remove(pkg)}  # uncomment if nothing else needs it`)
+  for (const { manager, pkg } of await addedPackages(ctx)) {
+    packages.push({ name: pkg, remove: removeStep(root, manager, pkg) })
+    lines.push(`# ${manager.remove(pkg)}  # uncomment if nothing else needs it`)
   }
   if (leftovers.length === 0) {
     await ctx.fs.rm(p.uninstallRootScript, { recursive: true, force: true })

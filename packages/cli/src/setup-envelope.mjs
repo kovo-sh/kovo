@@ -1,5 +1,6 @@
 // Onboarding command envelope: one-line agent JSON envelope or human text, with shared error handling.
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { withContainerLimitsWarning } from './container-limits.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { remediation, withJsonFlag } from './setup-recovery.mjs'
 import { slimSetupData } from './setup-slim.mjs'
@@ -59,7 +60,7 @@ export async function onboardingCommand(ctx, flags, command, run) {
   const started = ctx.now()
   const emit = (...args) => emitOnboarding(ctx, flags, command, started, ...args)
   try {
-    return await run(emit)
+    return await run(command === 'setup' ? withContainerLimitsWarning(emit, ctx) : emit)
   } catch (error) {
     const status = error?.exitCode === 8 ? 'usage' : error?.exitCode === 4 ? 'env_missing' : 'error'
     const hint = error?.hint

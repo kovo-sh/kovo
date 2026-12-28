@@ -305,7 +305,7 @@ export function purgeTarget(target, userHome, platform) {
 
 /**
  * Wire the uninstaller to the selected local runtime and stack lifecycle. `keptPackages`: system packages Kovo's root
- * script installed on Linux, which the user may remove.
+ * script installed on Linux, which the user may remove. `kvmGroup`: the kvm group change Kovo asked for, which they may undo.
  */
 export async function uninstallLocal(ctx, home, purge) {
   if (purge) {
@@ -321,6 +321,8 @@ export async function uninstallLocal(ctx, home, purge) {
   const preserveRuntime = !purge && hasOwnedRuntime(ctx)
   /** @type {import('./runtime/linux.mjs').KeptPackage[]} */
   let keptPackages = []
+  /** @type {import('./runtime/linux.mjs').KvmGroupChange} */
+  let kvmGroup = { kind: 'none' }
   const result = await uninstall(
     {
       kovoHome: home,
@@ -387,6 +389,7 @@ export async function uninstallLocal(ctx, home, purge) {
             if (result.kind === 'blocked') return { kind: 'failed', detail: redactText(result.reason) }
             const detail = result.removed.join(', ') || 'No Kovo runtime files to remove.'
             if ('rootFollowUp' in result) keptPackages = result.rootFollowUp.packages
+            if ('kvmGroup' in result) kvmGroup = result.kvmGroup
             if ('rootFollowUp' in result && result.rootFollowUp.kind === 'needs_root') {
               const { leftovers, command, how } = result.rootFollowUp
               return {
@@ -405,5 +408,5 @@ export async function uninstallLocal(ctx, home, purge) {
     },
     { purge },
   )
-  return { result, preserveRuntime, keptPackages }
+  return { result, preserveRuntime, keptPackages, kvmGroup }
 }

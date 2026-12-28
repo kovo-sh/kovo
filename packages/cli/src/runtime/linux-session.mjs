@@ -3,8 +3,9 @@
 // user bus, so without them every container start fails. Lingering gives the user a manager without a login; a
 // dockerd that still has neither uses the cgroupfs driver. A minimal image can have the manager but no bus: Debian ships
 // the bus's user units in a package of its own, `dbus-user-session`. Effects go through the injected `ctx`.
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { exists, run } from './linux-host.mjs'
+import { exists, linuxPaths, run } from './linux-host.mjs'
 import { kvmAccess, kvmGroupSteps } from './linux-kvm.mjs'
 
 /** The user manager appears within seconds of `loginctl enable-linger`. */
@@ -38,7 +39,22 @@ export const USER_BUS_PACKAGE = `the package with the systemd user unit ${BUS_UN
 export const NO_USER_BUS =
   "Docker cannot start any container: it limits each container's memory and CPU through this user's D-Bus session bus, and it " +
   'cannot use that bus.'
-export const USER_BUS_HINT = `Have an administrator of this computer install ${USER_BUS_PACKAGE}, then run \`kovo setup --json\`.`
+export const USER_BUS_HINT = `Run \`systemctl --user start ${BUS_UNIT}\`. If that fails, have an administrator of this computer install ` +
+  `${USER_BUS_PACKAGE}, then run \`kovo setup --json\`.`
+
+/**
+ * Does a bus answer on the socket `<dir>/bus`? Systemd leaves the socket file behind when the user bus stops, so the file
+ * alone says nothing. busctl ships with systemd, which the systemd cgroup driver needs anyway.
+ * @param {Pick<import('./linux.mjs').RuntimeCtx, 'exec' | 'env'> & { fs: { access(path: string): Promise<void> } }} ctx
+ * @param {string} dir @returns {Promise<boolean>}
+ */
+export async function userBusAnswers(ctx, dir) {
+  const bus = join(dir, 'bus')
+  if (!(await exists(ctx, bus))) return false
+  const address = `unix:path=${bus.split('/').map(encodeURIComponent).join('/')}`
+  const name = 'org.freedesktop.DBus'
+  return (await run(ctx, 'busctl', [`--address=${address}`, 'call', name, '/org/freedesktop/DBus', name, 'GetId'])).code === 0
+}
 
 /**
  * The user bus under runtime dir `xdg`, started first when systemd can: a user manager that is already running needs a
@@ -48,20 +64,19 @@ export const USER_BUS_HINT = `Have an administrator of this computer install ${U
  * @returns {Promise<{ kind: 'running' } | { kind: 'no_manager' } | { kind: 'not_installed' } | { kind: 'not_started' }>}
  */
 export async function userBus(ctx, xdg) {
-  const bus = join(xdg, 'bus')
-  if (await exists(ctx, bus)) return { kind: 'running' }
+  if (await userBusAnswers(ctx, xdg)) return { kind: 'running' }
   if ((await run(ctx, 'systemctl', ['--user', 'daemon-reload'])).code !== 0) return { kind: 'no_manager' }
   const unit = await run(ctx, 'systemctl', ['--user', 'show', BUS_UNIT, '--property=LoadState', '--value'])
   if (unit.stdout.trim() === 'not-found') return { kind: 'not_installed' }
   const start = await run(ctx, 'systemctl', ['--user', 'start', BUS_UNIT])
-  if (await exists(ctx, bus)) return { kind: 'running' }
-  ctx.log(`linux runtime: ${BUS_UNIT} did not open ${bus} (exit ${start.code}): ${start.stderr.trim()}`)
+  if (await userBusAnswers(ctx, xdg)) return { kind: 'running' }
+  ctx.log(`linux runtime: nothing answers on ${join(xdg, 'bus')} after starting ${BUS_UNIT} (exit ${start.code}): ${start.stderr.trim()}`)
   return { kind: 'not_started' }
 }
 
 /**
  * Extra dockerd args, for the systemd user service and the background dockerd alike: cgroupfs unless the user slice AND
- * the user bus under the engine's runtime dir exist (the systemd driver creates container scopes through that bus, inside
+ * the user bus under the engine's runtime dir are there (the systemd driver creates container scopes through that bus, inside
  * that slice).
  * @param {import('./linux.mjs').RuntimeCtx} ctx
  * @param {string} uid @param {string} xdg
@@ -69,8 +84,22 @@ export async function userBus(ctx, xdg) {
  */
 export async function cgroupDriverArgs(ctx, uid, xdg) {
   if ((await userBus(ctx, xdg)).kind === 'running' && (await exists(ctx, userSlice(uid)))) return []
-  ctx.log(`linux runtime: no systemd user session (${userSlice(uid)} or ${join(xdg, 'bus')} missing); dockerd uses cgroupfs`)
+  ctx.log(`linux runtime: no systemd user session (no ${userSlice(uid)}, or no bus on ${join(xdg, 'bus')}); dockerd uses cgroupfs`)
   return CGROUPFS_ARGS
+}
+
+/**
+ * Was Kovo's own engine last started without container limits ({@link cgroupDriverArgs})? Its systemd unit, or the command
+ * line of its live background dockerd, holds the arguments it was started with.
+ * @param {string} homedir @returns {boolean}
+ */
+export function startedWithoutLimits(homedir) {
+  const p = linuxPaths(homedir)
+  const read = file => (existsSync(file) ? readFileSync(file, 'utf8') : '')
+  if (read(p.unit).includes(CGROUPFS_ARGS[1])) return true
+  const pid = read(p.pidfile).trim()
+  const cmdline = /^\d+$/.test(pid) ? read(`/proc/${pid}/cmdline`) : ''
+  return cmdline.includes(p.root) && cmdline.includes(CGROUPFS_ARGS[1])
 }
 
 /** `docker` args that make the engine report its cgroup driver and whether it is rootless ({@link engineCgroups}). */
@@ -80,18 +109,18 @@ export const CGROUP_INFO_ARGS = Object.freeze(
 /**
  * Can this engine apply its cgroup driver? Only a rootless engine depends on the user bus. Rootless dockerd reports the
  * driver `none` when it runs with cgroupfs: containers start, without memory and CPU limits.
- * @param {{ fs: { access(path: string): Promise<void> } }} ctx
+ * @param {Parameters<typeof userBusAnswers>[0]} ctx
  * @param {{ code: number, stdout: string }} info the {@link CGROUP_INFO_ARGS} result
  * @param {readonly string[]} dirs runtime dirs whose `bus` the engine can use
  * @returns {Promise<{ kind: 'rootful' } | { kind: 'limited' } | { kind: 'no_limits', bus: boolean } | { kind: 'no_user_bus' }
- *   | { kind: 'unknown' }>} `bus`: the bus is there now, so the engine's next start can apply limits
+ *   | { kind: 'unknown' }>} `bus`: the bus answers now, so the engine's next start can apply limits
  */
 export async function engineCgroups(ctx, info, dirs) {
   const facts = info.code === 0 ? cgroupFacts(info.stdout) : null
   if (facts === null) return { kind: 'unknown' }
   if (!facts.security.some(option => String(option).split(',').includes('name=rootless'))) return { kind: 'rootful' }
   let bus = false
-  for (const dir of dirs) bus ||= await exists(ctx, join(dir, 'bus'))
+  for (const dir of new Set(dirs)) bus ||= await userBusAnswers(ctx, dir)
   if (facts.driver !== 'systemd') return { kind: 'no_limits', bus }
   return { kind: bus ? 'limited' : 'no_user_bus' }
 }

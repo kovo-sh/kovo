@@ -13,13 +13,14 @@ import {
   exists, identity, linuxArch, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, RESUME_COMMAND, run, runtimeDir,
   SERVICE_NAME, systemPath,
 } from './linux-host.mjs'
+import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import {
   chromiumFix, dropOfferedScript, firewallFailure, firewallTool, hostFixes, needsHuman, rootlesskitStep, userBusFix,
   writeRootUninstall,
 } from './linux-root-fixes.mjs'
 import {
   CGROUP_INFO_ARGS, cgroupDriverArgs, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
-  waitForUserManager,
+  userBusAnswers, waitForUserManager,
 } from './linux-session.mjs'
 
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
@@ -66,7 +67,9 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   leftovers: string[], packages: KeptPackage[] }} RootFollowUp
  *   Root-owned leftovers Kovo cannot remove itself: `script` lives OUTSIDE `~/.kovo` so a purge keeps it. `how` says where
  *   to run `command` and which password it asks for.
- * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp }} CleanupResult
+ * @typedef {{ kind: 'none' } | { kind: 'added', user: string, remove: string }} KvmGroupChange `added`: an admin put `user` in
+ *   the kvm group because Kovo asked; `remove` is the optional undo, like {@link KeptPackage}'s
+ * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp, kvmGroup: KvmGroupChange }} CleanupResult
  */
 
 export const DOCKER_VERSION = '29.10.2'
@@ -323,7 +326,7 @@ export async function ensureRunning(ctx) {
  */
 async function lacksUserBus(ctx, engine) {
   const xdg = await runtimeDir(ctx, (await identity(ctx)).uid)
-  if (await exists(ctx, join(xdg, 'bus'))) return false
+  if (await userBusAnswers(ctx, xdg)) return false
   const [cmd, ...args] = engine.dockerArgv([...CGROUP_INFO_ARGS])
   const socket = /^unix:\/\/(\/.+)$/.exec(engine.dockerHost ?? '')?.[1]
   const dirs = socket === undefined ? [xdg] : [xdg, dirname(socket)]
@@ -725,6 +728,7 @@ async function engineDidNotStart(ctx, ident, mode) {
   if (firewall.kind === 'fixes') return needsHuman(ctx, firewall.reasons, firewall.steps)
   if (firewall.kind === 'blocked' || firewall.kind === 'restart_required') return firewall
   const kvm = await kvmGroupRoute(ctx, ident.user)
+  await recordKvmGroupAsk(ctx, ident.user)
   return {
     kind: 'blocked',
     reason: `Kovo's rootless Docker did not start (${mode}). Last log lines:\n${tail.trim()}`,
@@ -744,7 +748,7 @@ async function isOurPid(ctx, pid) {
 /**
  * Stop Kovo's dockerd and remove only what Kovo installed. Lingering is turned off again when Kovo turned it on.
  * With `purge`, root-owned leftovers (AppArmor profiles, sysctl drop-ins) go into `~/.kovo-uninstall-root.sh` for the
- * human, and packages Kovo's script installed are named as optional; Kovo never runs sudo itself.
+ * human, and packages Kovo's script installed and the kvm group change are named as optional; Kovo never runs sudo itself.
  * @param {RuntimeCtx} ctx
  * @param {{ purge: boolean }} opts
  * @returns {Promise<CleanupResult>}
@@ -782,13 +786,15 @@ export async function cleanup(ctx, { purge }) {
     await ctx.fs.rm(p.lingerMarker, { recursive: true, force: true })
   }
   const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none', packages: [] }
-  for (const path of [p.enableScript, p.rootLedger]) {
+  const kvmGroup = purge ? await kvmGroupChange(ctx) : { kind: /** @type {const} */ ('none') }
+  // Without purge a later purge still has to name what the admin changed.
+  for (const path of [p.enableScript, ...(purge ? [p.rootLedger, p.kvmGroupAsked] : [])]) {
     if (!(await exists(ctx, path))) continue
     await ctx.fs.rm(path, { recursive: true, force: true })
     removed.push(path)
   }
   ctx.log(`linux runtime: cleanup removed ${removed.length} path(s)`)
-  return { kind: 'cleaned', removed, rootFollowUp }
+  return { kind: 'cleaned', removed, rootFollowUp, kvmGroup }
 }
 
 /**

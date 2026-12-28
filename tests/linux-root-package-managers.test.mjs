@@ -25,6 +25,8 @@ function fakeHost(commands, osRelease) {
     if (files.has(path)) return files.get(path)
     throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
   }
+  /** Packages the package manager's own query finds. */
+  const installed = []
   const ctx = {
     homedir: '/fake-home',
     env: {},
@@ -40,10 +42,11 @@ function fakeHost(commands, osRelease) {
     exec: async (cmd, args) => {
       if (cmd === 'id')
         return { code: 0, stdout: args[0] === '-u' ? '1000\n' : 'ana\n', stderr: '' }
-      return { code: commands.includes(args.at(-1)) ? 0 : 1, stdout: '', stderr: '' }
+      const there = commands.includes(args.at(-1)) || installed.some(pkg => args[1].includes(` ${pkg} `))
+      return { code: there ? 0 : 1, stdout: '', stderr: '' }
     },
   }
-  return { ctx, files, p: linuxPaths(ctx.homedir, {}) }
+  return { ctx, installed, files, p: linuxPaths(ctx.homedir, {}) }
 }
 
 const MANAGERS = [
@@ -87,7 +90,7 @@ for (const { manager, osRelease, uidmap, install, remove, hint } of MANAGERS) {
     { missing: 'firewall tool', present: UIDMAP, pkg: 'nftables' },
   ]) {
     test(`missing ${missing} on a ${manager} host: the script installs ${pkg}, and uninstall can undo it`, async () => {
-      const { ctx, files, p } = fakeHost([...present, manager, 'sudo'], osRelease)
+      const { ctx, installed, files, p } = fakeHost([...present, manager, 'sudo'], osRelease)
       const fixes = await hostFixes(ctx, IDENT)
       assert.equal(fixes.kind, 'fixes', JSON.stringify(fixes))
       assert.equal(fixes.steps.length, 1)
@@ -99,7 +102,7 @@ for (const { manager, osRelease, uidmap, install, remove, hint } of MANAGERS) {
       )
       const script = files.get(p.enableScript)
       assert.ok(script.includes(`\n${install(pkg)}`), script)
-      assert.deepEqual(JSON.parse(files.get(p.rootLedger)), { packages: [`${manager}:${pkg}`] })
+      assert.equal(files.get(p.rootLedger), '', 'an offer records nothing')
 
       // Run it in a real shell that finds no command at all, so the install fails: the hint must survive the quoting.
       const failed = spawnSync('/bin/sh', ['-c', script], {
@@ -109,6 +112,9 @@ for (const { manager, osRelease, uidmap, install, remove, hint } of MANAGERS) {
       assert.equal(failed.status, 127, failed.stderr)
       if (hint !== null) assert.match(failed.stderr, hint)
 
+      // The script ran: it left its record and the package is there.
+      files.set(p.rootLedger, `${manager}:${pkg}\n`)
+      installed.push(pkg)
       const offer = {
         name: pkg,
         remove: `run \`sudo ${remove(pkg)}\` if nothing else needs it`,

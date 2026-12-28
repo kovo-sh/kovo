@@ -40,7 +40,10 @@ export function linuxPaths(home, env) {
     engineDir: join(run, 'dockerd.runtime-dir'),
     xdgFallback: join(run, 'xdg-runtime'),
     enableScript: join(run, 'enable-sandbox.sh'),
-    rootLedger: join(run, 'root-steps.json'),
+    /** `<manager>:<package>` lines the root script appends for each package it really added. */
+    rootLedger: join(run, 'root-packages.txt'),
+    /** The user Kovo asked an admin to add to the kvm group. */
+    kvmGroupAsked: join(run, 'kvm-group-asked'),
     lingerMarker: join(run, 'linger-enabled-by-kovo'),
     uninstallRootScript: join(home, '.kovo-uninstall-root.sh'),
     dockerdLog: join(home, '.kovo', 'logs', 'dockerd.log'),

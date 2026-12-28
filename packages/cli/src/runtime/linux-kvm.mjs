@@ -1,7 +1,7 @@
 // Can this Linux user run Kovo's hardware-accelerated VM, and if not, why and what an admin can do about it. Kovo works on
 // Docker without it, so every step named here is optional. Effects go through the injected `ctx`.
 import { userInfo } from 'node:os'
-import { distroIds, readOrNull, rootRunner, run, shQuote } from './linux-host.mjs'
+import { distroIds, linuxPaths, readOrNull, rootRunner, run, shQuote } from './linux-host.mjs'
 
 /**
  * @typedef {Pick<import('./linux.mjs').RuntimeCtx, 'exec' | 'env'> & { fs: {
@@ -48,6 +48,35 @@ export async function kvmGroupSteps(ctx, user) {
   const name = shQuote(user)
   const root = await rootRunner(ctx)
   return `have an admin run \`${root.command(`usermod -aG kvm ${name}`)}\` once, then start a new login shell (\`su - ${name}\`)`
+}
+
+/** Is `user` in the kvm group now, whether or not this login has it yet? @returns {Promise<boolean | null>} null: unknown */
+async function inKvmGroup(ctx, user) {
+  const groups = await run(ctx, 'id', ['-nG', user])
+  return groups.code === 0 ? groups.stdout.trim().split(/\s+/).includes('kvm') : null
+}
+
+/**
+ * Remember that Kovo asked for {@link kvmGroupSteps}, so uninstall can name the undo. A user who is already in the group
+ * was not added because of this ask.
+ * @param {Pick<import('./linux.mjs').RuntimeCtx, 'exec' | 'env' | 'fs' | 'homedir'>} ctx @param {string} user
+ */
+export async function recordKvmGroupAsk(ctx, user) {
+  if ((await kvmAccess(ctx.fs)).kind !== 'denied' || (await inKvmGroup(ctx, user)) !== false) return
+  const p = linuxPaths(ctx.homedir)
+  await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
+  await ctx.fs.writeFile(p.kvmGroupAsked, `${user}\n`)
+}
+
+/**
+ * The kvm group change Kovo asked for, when it was made and still holds, with the optional step that undoes it.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @returns {Promise<import('./linux.mjs').KvmGroupChange>}
+ */
+export async function kvmGroupChange(ctx) {
+  const user = (await readOrNull(ctx, linuxPaths(ctx.homedir).kvmGroupAsked))?.trim()
+  if (!user || (await inKvmGroup(ctx, user)) !== true) return { kind: 'none' }
+  const root = await rootRunner(ctx)
+  return { kind: 'added', user, remove: `run \`${root.command(`gpasswd -d ${shQuote(user)} kvm`)}\` if nothing else needs it` }
 }
 
 /**
