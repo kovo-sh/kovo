@@ -26,7 +26,7 @@ import {
   type RunsSearch,
   splitCaseVariant,
 } from '../shared.ts'
-import { noteSeen, scrollTopFor, useRunsList } from './use-runs-list.ts'
+import { noteScroll, noteSeen, scrollTopFor, useRunsList } from './use-runs-list.ts'
 
 const CELL = 'border-b border-line px-2.5 py-1.5 align-top'
 /** A short value that stays on one line. */
@@ -227,7 +227,7 @@ function LoadedRuns({
           ref={scroller}
           aria-busy={isLoading}
           className="min-h-0 flex-1 overflow-auto"
-          onScroll={event => noteSeen({ scrollTop: event.currentTarget.scrollTop })}
+          onScroll={event => noteScroll(listed, event.currentTarget.scrollTop)}
         >
           <RunsTable runs={list.runs} />
           {list.runs.length === 0 && (
