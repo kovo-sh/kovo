@@ -98,6 +98,20 @@ export function modelOutcome(result, liveUrl) {
 }
 
 /**
+ * `data` of a call that was to add the key after its step had passed (skipped, or saved without credit) and did not. Every
+ * step may have passed, so the state alone could say `complete`: this names the key as what is still open.
+ * @param {import('./setup-state.mjs').SetupState} state
+ * @param {{ kind: 'needs_human', reason: string, action: string, data?: object } | { kind: 'failed', data?: object }} outcome
+ */
+export function keyRedoData(state, outcome) {
+  const redo = { step: /** @type {const} */ ('model_key'), command: FINISH_MODEL_KEY }
+  const next = outcome.kind === 'needs_human'
+    ? { kind: outcome.kind, ...redo, reason: outcome.reason, action: outcome.action }
+    : { kind: /** @type {const} */ ('run'), ...redo }
+  return { ...stoppedData(state, next), ...outcome.data }
+}
+
+/**
  * Where this run's OpenRouter key comes from, in precedence order: a key a browser sign-in already staged (Windows),
  * a key typed at `--key-prompt`, a key piped into `--key-stdin`, OPENROUTER_API_KEY, else a browser sign-in.
  * @param {{env: Record<string, string | undefined>}} ctx @param {string} home

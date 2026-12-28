@@ -137,7 +137,7 @@ function world(f: F, s: Scenario) {
       },
       {
         repo: f.repo,
-        labRoot: f.repo,
+        labSource: async () => ({ kind: 'host', path: f.repo }),
         composeFile: lab.LAB_COMPOSE_FILE,
         service,
         port,

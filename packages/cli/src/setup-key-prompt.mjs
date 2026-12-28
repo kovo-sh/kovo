@@ -3,8 +3,8 @@
 // driving setup the key is saved and setup stops; with no agent, setup continues in this terminal. Messages printed
 // in the terminal speak to that person, never in the agent's `kovo setup --json` hints.
 import { keyPromptCommand } from './openrouter-auth.mjs'
-import { remediation } from './setup-recovery.mjs'
-import { agentDriven, statusData } from './setup-state.mjs'
+import { keyRedoData, remediation } from './setup-recovery.mjs'
+import { agentDriven, isPassed, statusData } from './setup-state.mjs'
 import { CliError } from './util.mjs'
 
 const STEP_COMMAND_RESUME = 'kovo setup --json'
@@ -79,7 +79,7 @@ export function emitKeySaved(emit, flags, state) {
  */
 export function emitTypedKeyIssue(ctx, emit, flags, state, outcome) {
   const status = outcome.kind === 'needs_human' ? 'needs_human' : 'error'
-  const data = { ...statusData(state), ...outcome.data }
+  const data = isPassed(state.steps.model_key) ? keyRedoData(state, outcome) : { ...statusData(state), ...outcome.data }
   if (flags.json) return emit(status, outcome.reason, data, outcome.fixes ?? outcome.remediation ?? [])
   const again = outcome.kind === 'needs_human'
     ? 'OpenRouter did not accept that key. Run this line again with a valid key:'

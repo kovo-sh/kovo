@@ -81,7 +81,14 @@ async function failedStart(t, { upError, dies }) {
     runner: async () => assert.fail('a plain folder never runs git'),
   }
   const result = await labBoot(ctx, {
-    ...{ repo, labRoot: repo, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000, engine },
+    ...{
+      repo,
+      labSource: async () => ({ kind: 'host', path: repo }),
+      composeFile: LAB_COMPOSE_FILE,
+      service: 'web',
+      port: 3000,
+      engine,
+    },
     rpc: async name => assert.fail(name),
     home: join(root, 'home'),
     enableLocalLab: async () => assert.fail('consent given'),

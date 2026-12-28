@@ -97,7 +97,7 @@ function boot(f, services, { answers = () => ok('200\n'), build, up, flags, egre
   }
   return lab.labBoot(ctx, {
     repo: f.repo,
-    labRoot: f.repo,
+    labSource: async () => ({ kind: 'host', path: f.repo }),
     composeFile: lab.LAB_COMPOSE_FILE,
     service: flags?.service ?? null,
     port: flags?.port ?? null,

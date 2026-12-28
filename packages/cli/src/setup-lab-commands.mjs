@@ -14,16 +14,15 @@ import { labProjectId, loadSetupState } from './setup-state.mjs'
 import { recordLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
-import { labSource } from './setup-windows.mjs'
-import { normalizeRemediation, remediation } from './setup-recovery.mjs'
+import { remediation } from './setup-recovery.mjs'
 import {
+  bootSource,
   dropReadyOfDownLab,
   JOB_WAIT_MS,
   LAB_BOOT,
+  labBootTask,
   labData,
-  labJobName,
   labOutcome,
-  liveLabBoot,
   pollLabTask,
   progressText,
   runningJobData,
@@ -85,22 +84,17 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
 
     const deadline = ctx.now() + JOB_WAIT_MS
     await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline)
-    // A poll of a boot under way keeps its source: the repo is copied (into the WSL distro) only when a boot starts.
-    const live = liveLabBoot(home, repo, ctx.now())
-    const source = live?.source ?? (await labSource(ctx, deps, deps.runtime(ctx, false), repo))
-    if (source.kind === 'blocked')
-      return emit('error', redactText(source.reason), {}, normalizeRemediation(source.remediation))
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
       await deps.askLabVendors(repo)
     const projectId = labProjectId(state, repo)
-    const task = live?.task ?? {
-      kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile,
-      service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,
-    }
+    const task = labBootTask(repo, {
+      composeFile, service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,
+    })
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
     const poll = await pollLabTask(ctx, home, task, deps, deadline, 'agent')
+    const source = bootSource(home, repo, ctx.now(), poll)
     if (poll.kind === 'running') {
       return emit(
         'ok',

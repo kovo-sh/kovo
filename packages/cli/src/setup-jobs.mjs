@@ -1,6 +1,7 @@
 // The slow setup work as background jobs (`background-job.mjs`): preparing the Windows sandbox (its UAC dialog),
 // starting Kovo, booting a lab and restoring a lab after a reboot. This file is also the detached job's entry point. `kovo setup` and `kovo lab boot` start or poll
 // the SAME job per lab (`lab-<slug>`), so the two entry points never boot one lab twice at the same time.
+import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, peekJob, publishJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -12,10 +13,11 @@ import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
 import { checkHealth, describeHealth, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
-import { runtimeFor } from './runtime/index.mjs'
+import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import { completed, failed, localConnection, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
+import { labSource } from './setup-windows.mjs'
 import {
   enableLocalLab,
   readContainerSessionToken,
@@ -40,8 +42,9 @@ export const LAB_BOOT = 'kovo lab boot --json'
  * @typedef {(ctx: object, engine: import('./lab-network.mjs').LabEngine, home: string, repo: string, deadline: number)
  *   => Promise<import('./lab-restore.mjs').LabLiveness>} LabLive `labLive` bound to the host's loopback port check;
  *   `deadline` bounds its wait by the calling command's budget
- * @typedef {{ kind: 'lab_boot', repo: string, labRoot: string, source: 'host' | 'distro' | 'vm', composeFile: string,
- *   service: string | null,
+ * @typedef {import('./setup-windows.mjs').LabCopy | { kind: 'not_copied' }} BootSource where a boot's engine reads the repo;
+ *   `not_copied` until the boot has made the copy
+ * @typedef {{ kind: 'lab_boot', repo: string, source: BootSource, composeFile: string, service: string | null,
  *   port: number | null, projectId: string | null, learnBuildHosts: boolean }
  *   | { kind: 'lab_restore', repo: string }
  *   | { kind: 'start' } | { kind: 'runtime' }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL)
@@ -59,6 +62,7 @@ export const LAB_BOOT = 'kovo lab boot --json'
  *   enableLocalLab: typeof enableLocalLab, runtime: typeof runtimeFor, startStack: typeof startStack,
  *   readContainerSessionToken: typeof readContainerSessionToken, loadImages: typeof loadImages,
  *   labLive: LabLive, liveProof: typeof liveProof, checkHealth: typeof checkHealth,
+ *   importRepo: (ctx: object, repo: string) => ReturnType<typeof windows.importRepo>,
  *   mirrorLabRepo: typeof labVmDeps.mirrorLabRepo, publishLabPorts: typeof labVmDeps.publishLabPorts,
  *   spawnJob: (ctx: object, deps: JobDeps) => SpawnJob }} JobDeps
  * @typedef {{ kind: 'live', lab: 'proven' | 'unproven' } | { kind: 'issue', result: object } | { kind: 'running', poll: Extract<JobPoll,
@@ -90,20 +94,38 @@ export async function loadImages(local, home, onLabel) {
 export const labJobName = repo => `lab-${labProjectName(repo).slice(LAB_PROJECT_PREFIX.length)}`
 
 /**
- * The lab boot already under way for `repo` (its job is running, or finished with a result not yet handed out), with
- * the task and lab source it started with; null when a poll must start one. Polling a live boot reuses these, so the
- * repo is copied into the sandbox only when a boot starts, never under a running build.
+ * The task of the lab boot already under way for `repo` (its job is running, or finished with a result not yet handed
+ * out); null when a poll must start one.
  * @param {string} home @param {string} repo @param {number} now
- * @returns {{ task: Extract<JobTask, { kind: 'lab_boot' }>, source: { kind: 'host' | 'distro' | 'vm', path: string } }
- *   | null}
+ * @returns {Extract<JobTask, { kind: 'lab_boot' }> | null}
  */
 export function liveLabBoot(home, repo, now) {
   const name = labJobName(repo)
   const poll = peekJob(home, name, now)
   if (poll === null || poll.kind === 'crashed') return null
   const task = readJob(home, name)?.task
-  return task?.kind === 'lab_boot' && task.repo === repo ? { task, source: { kind: task.source, path: task.labRoot } } : null
+  return task?.kind === 'lab_boot' && task.repo === repo ? task : null
 }
+
+/** @type {BootSource} */
+const NOT_COPIED = Object.freeze({ kind: 'not_copied' })
+
+/**
+ * A new boot of `repo`. The boot itself copies the repo into the sandbox (`labSource`), so starting it copies nothing.
+ * @param {string} repo
+ * @param {Omit<Extract<JobTask, { kind: 'lab_boot' }>, 'kind' | 'repo' | 'source'>} options
+ * @returns {Extract<JobTask, { kind: 'lab_boot' }>}
+ */
+export const labBootTask = (repo, options) => ({ kind: 'lab_boot', repo, source: NOT_COPIED, ...options })
+
+/**
+ * Where the boot behind `poll` reads the repo, for its envelope: a running job's record says so once the copy is made, a
+ * finished one's result does.
+ * @param {string} home @param {string} repo @param {number} now @param {JobPoll} poll @returns {BootSource}
+ */
+export const bootSource = (home, repo, now, poll) =>
+  (poll.kind === 'running' ? liveLabBoot(home, repo, now)?.source : poll.kind === 'finished' ? poll.result.source : null) ?? NOT_COPIED
+
 const START_JOB = 'start'
 const RUNTIME_JOB = 'runtime'
 const RUNTIME_STEPS = 2
@@ -116,29 +138,26 @@ export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
  * @param {JobDeps} deps @param {number} startedAt
  */
 export async function runJobTask(ctx, home, name, task, deps, startedAt) {
-  const record = { schema: JOB_SCHEMA, pid: process.pid, identity: identityOf(process.pid), task, startedAt }
+  let record = { schema: JOB_SCHEMA, pid: process.pid, identity: identityOf(process.pid), task, startedAt }
   const onProgress = progress => publishJob(home, name, { ...record, kind: 'running', progress })
+  /** The record names the copy from the next progress on. @param {BootSource} source */
+  const onSource = source => (record = { ...record, task: { ...task, source } })
   let result
   try {
-    result = await executeTask(ctx, home, task, deps, onProgress)
+    result = await executeTask(ctx, home, task, deps, onProgress, onSource)
   } catch (error) {
     // Never cut: the cause of a Docker failure is at the end of its message.
     const reason = redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY })
     result = { kind: 'error', reason, fixes: errorFixes(error) }
   }
+  if (record.task.kind === 'lab_boot') result = { ...result, source: record.task.source }
   publishJob(home, name, { ...record, kind: 'finished', result })
 }
 
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
-async function executeTask(ctx, home, task, deps, onProgress) {
+async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   switch (task.kind) {
     case 'lab_boot': {
-      // On the Kovo VM the repo is mirrored into the guest once per boot (never per poll: the lab bind-mounts it).
-      if (task.source === 'vm') {
-        onProgress({ label: 'copying the app into the Kovo VM', step: 0, total: null })
-        const mirrored = await deps.mirrorLabRepo(ctx, task.repo)
-        if (mirrored.kind === 'failed') return { kind: 'error', reason: mirrored.reason, fixes: [] }
-      }
       if (serverOutdated(ctx, home)) {
         onProgress({ label: 'moving Kovo to the server image this CLI pins', step: 0, total: null })
         const moved = await enableLocalLabAnswering(ctx, home, deps)
@@ -146,7 +165,12 @@ async function executeTask(ctx, home, task, deps, onProgress) {
       }
       return withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
-        labRoot: task.labRoot,
+        labSource: async () => {
+          const onCopy = where => onProgress({ label: `copying the app into ${where}`, step: 0, total: null })
+          const source = await labSource(ctx, deps, deps.runtime(ctx, false), task.repo, onCopy)
+          if (source.kind !== 'blocked') onSource(source)
+          return source
+        },
         composeFile: task.composeFile,
         service: task.service,
         port: task.port,
@@ -287,6 +311,7 @@ export const jobDeps = {
   labLive: (ctx, engine, home, repo, deadline) => labLive(ctx, engine, home, repo, loopbackPortOpen, deadline),
   liveProof,
   checkHealth,
+  importRepo: (ctx, repo) => windows.importRepo({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir }, repo),
   ...labVmDeps,
   spawnJob: spawnDetachedJob,
 }

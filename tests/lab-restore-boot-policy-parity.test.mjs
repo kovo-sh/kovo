@@ -77,7 +77,7 @@ function boot(f, engine) {
     { cwd: f.repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,

@@ -24,8 +24,7 @@ test('setup polling a lab reboot after `kovo lab down` copies the repo into the 
   const task = {
     kind: 'lab_boot',
     repo: h.repo,
-    labRoot: DISTRO_ROOT,
-    source: 'distro',
+    source: { kind: 'distro', path: DISTRO_ROOT },
     composeFile: '.kovo/lab.compose.yml',
     service: null,
     port: null,

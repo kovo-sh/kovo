@@ -121,7 +121,8 @@ export function harness(t: TestContext, platform = 'linux') {
       calls.push('lab_boot')
       assert.equal(input.repo, repo)
       // Windows boots from the repo copy inside the kovo distro; elsewhere from the repo itself.
-      assert.equal(input.labRoot, platform === 'win32' ? '/var/lib/kovo/apps/repo-0123abcd' : repo)
+      const source = await input.labSource()
+      assert.equal(source.path, platform === 'win32' ? '/var/lib/kovo/apps/repo-0123abcd' : repo)
       assert.equal(input.home, home)
       assert.equal(typeof input.engine.docker, 'function')
       return {

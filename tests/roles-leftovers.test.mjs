@@ -243,7 +243,7 @@ function bootOnFakeEngine({ home, repo }, service, port) {
   }
   return labBoot(ctx, {
     repo,
-    labRoot: repo,
+    labSource: async () => ({ kind: 'host', path: repo }),
     composeFile: LAB_COMPOSE_FILE,
     service: null,
     port: null,
