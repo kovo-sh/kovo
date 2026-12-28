@@ -13,7 +13,7 @@
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -22,6 +22,23 @@ import { promisify } from 'node:util'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+/**
+ * A candidate checkout of its own that the pool serves: one commit over this repo's objects (they hold the genesis commit
+ * `poolServesRepo` looks for). The review snapshots its worktree, and in a gate other tests write files into ROOT: a file
+ * gone between git's listing and its stat fails the snapshot, a routing fault instead of the capacity wait under test.
+ */
+function privateCandidate(dir: string): string {
+  const git = (cwd: string, ...args: string[]): string => {
+    const id = ['-c', 'user.email=t@example.invalid', '-c', 'user.name=t']
+    return execFileSync('git', [...id, ...args], { cwd, encoding: 'utf8' }).trim()
+  }
+  mkdirSync(dir)
+  git(dir, 'init', '-q', '-b', 'main')
+  const objects = git(ROOT, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
+  writeFileSync(join(dir, '.git/objects/info/alternates'), `${objects}\n`)
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'candidate')
+  return dir
+}
 const url = (rel: string) => JSON.stringify(pathToFileURL(join(ROOT, 'scripts', rel)).href)
 const NODE = 'kovo-test-node-a'
 const BRANCHES = ['agents/docs-a', 'agents/docs-b']
@@ -181,6 +198,7 @@ describe('merge-train settlement of a gate without a verdict', { concurrency: tr
   test('the real review names a spent capacity wait `unplaced` and a routing miss `no_verdict`', async t => {
     const state = mkdtempSync(join(tmpdir(), 'kovo-unplaced-review-'))
     t.after(() => rmSync(state, { recursive: true, force: true }))
+    const worktree = privateCandidate(join(state, 'candidate'))
     writeFileSync(
       join(state, 'compute-pool.json'),
       JSON.stringify({ nodes: [{ name: 'local', disabled: true }, NODE] }),
@@ -192,7 +210,7 @@ describe('merge-train settlement of a gate without a verdict', { concurrency: tr
       let slept = 0
       Object.assign(wallClock, { now: () => slept, sleep: () => void (slept += 60000) })
       for (const baseRef of ['HEAD', 'no-such-rev'])
-        console.log(JSON.stringify(trainKernelReview({ worktree: ${JSON.stringify(ROOT)}, baseRef, special: [] })))`
+        console.log(JSON.stringify(trainKernelReview({ worktree: ${JSON.stringify(worktree)}, baseRef, special: [] })))`
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       HOME: state,
