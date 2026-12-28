@@ -30,6 +30,7 @@ import { all, evaluateObligationTree, need, quiet } from '../../primitives/oblig
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import { isContentNegotiationHeader } from '../../../core/http/header-read.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../../core/http/stream-horizon.ts'
 import { isDecimalIntKey } from '../../support/carries-token.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import { searchDecodedPlane } from '../../support/plane-decode.ts'
@@ -73,6 +74,14 @@ import {
 } from './private-read-custody.ts'
 import { decodeHtmlCharRefs } from '../../../core/http/html-char-refs.ts'
 import { boundedContains } from '../../support/bounded-contains.ts'
+import {
+  archiveFormat,
+  base64NeedleForms,
+  strictArchiveSurfaces,
+  textReadingUncertain,
+  withoutAsciiWhitespace,
+  xmlConcatenatedText,
+} from '../../wire-archive-leaves.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
 import { writeAck } from '../../support/write-ack.ts'
@@ -295,24 +304,26 @@ export function documentOf(p: FactEvidenceProjection, arm: CustodyArm): CodecDoc
   return 'kind' in json ? { kind: 'unobserved' } : { kind: 'json', root: p.view.read(json) }
 }
 
-/** Whether any key or scalar of a decoded JSON tree spells `needle` (a JSON `\u` escape is decoded here). */
-function jsonCarries(root: unknown, needle: string): boolean {
+/** Whether `hit` holds for any key or scalar text of a decoded JSON tree (a JSON `\u` escape is decoded here). */
+function jsonSome(root: unknown, hit: (text: string) => boolean): boolean {
   const stack: unknown[] = [root]
   while (stack.length > 0) {
     const node = stack.pop()
     if (typeof node === 'string' || typeof node === 'number') {
-      if (String(node).includes(needle)) return true
+      if (hit(String(node))) return true
     } else if (Array.isArray(node)) {
       stack.push(...node)
     } else if (typeof node === 'object' && node !== null) {
       for (const [k, v] of Object.entries(node)) {
-        if (k.includes(needle)) return true
+        if (hit(k)) return true
         stack.push(v)
       }
     }
   }
   return false
 }
+const jsonCarries = (root: unknown, needle: string): boolean =>
+  jsonSome(root, text => text.includes(needle))
 
 const hexValue = (c: number): number =>
   c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1
@@ -355,12 +366,65 @@ function escapedTextShows(text: string, needle: string): boolean {
 }
 
 /**
+ * P71-1: whether one archive text surface may spell `needle`: an uncertain reading, the raw or percent-decoded text, a
+ * decoded JSON key or scalar, the text under its escapes, the character data of its markup joined across tags, comments
+ * and CDATA (an OOXML string split over rich-text runs), or a base64 run holding it at any byte alignment.
+ */
+function surfaceShows(surface: string, needle: string): boolean {
+  if (textReadingUncertain(surface)) return true
+  if (textCarriesPercentDecoded(surface, needle) !== false) return true
+  const json = parseWireJsonText(surface)
+  if (json.kind === 'unique' ? jsonCarries(json.value, needle) : escapedTextShows(surface, needle))
+    return true
+  const concat = surface.includes('<') ? xmlConcatenatedText(surface) : ''
+  if (concat === null || escapedTextShows(concat, needle)) return true
+  // Indentation between two runs is no character data to a spreadsheet reader.
+  const joined = withoutAsciiWhitespace(decodeHtmlCharRefs(concat, 'text'))
+  if (joined.includes(withoutAsciiWhitespace(needle))) return true
+  const forms = base64NeedleForms(needle)
+  if (forms.length === 0) return false
+  const encodes = (text: string): boolean => {
+    const run = withoutAsciiWhitespace(text)
+    return forms.some(f => run.includes(f))
+  }
+  return (
+    encodes(surface) || encodes(joined) || (json.kind === 'unique' && jsonSome(json.value, encodes))
+  )
+}
+
+/**
+ * P71-1: whether a response held as bytes, not text, may show `needle`. Only a WHOLE archive (uncut byte custody, a
+ * full-representation status, no cut mark, range or content coding, the declared length) whose every byte the strict
+ * container rules account for can rule it out, and only when no surface of it shows the needle.
+ */
+function heldBytesShow(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
+  const held = arm.fact.responseBinary
+  if (held === null || held === undefined || held.truncated !== false) return true
+  const bytes = Buffer.from(held.bodyBase64, 'base64')
+  if (bytes.length === 0 || bytes.toString('base64') !== held.bodyBase64) return true
+  const status = p.view.read(p.view.status(arm.ref))
+  if (status < 200 || status === 206 || status === 304) return true
+  for (const name of [BROKER_CUT_MARK_HEADER, 'content-range'])
+    if (responseHeaders(p, arm, name)?.length !== 0) return true
+  const codings = responseHeaders(p, arm, 'content-encoding')?.flatMap(v => v.split(','))
+  if (!codings?.every(c => ['', 'identity'].includes(c.trim().toLowerCase()))) return true
+  const lengths = responseHeaders(p, arm, 'content-length')
+  if (lengths === null || lengths.length > 1) return true
+  if (lengths.length === 1 && lengths[0]!.trim() !== String(bytes.length)) return true
+  const format = archiveFormat(bytes)
+  if (format === null) return true
+  const read = strictArchiveSurfaces(bytes, format)
+  return read.kind === 'opaque' || read.surfaces.some(s => surfaceShows(s, needle))
+}
+
+/**
  * Whether the arm's response may show `needle`: unobserved text, the raw text, any decoded JSON key or scalar, or a
- * non-JSON body spelling it under its escapes ({@link escapedTextShows}). Only a `false` rules it out.
+ * non-JSON body spelling it under its escapes ({@link escapedTextShows}). A body cut from text because only its bytes
+ * are held is read as a whole archive ({@link heldBytesShow}). Only a `false` rules it out.
  */
 export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
   const body = p.view.rawBodyText(arm.ref, 'response')
-  if ('kind' in body) return true
+  if ('kind' in body) return body.suffix !== 'envelope_truncated' || heldBytesShow(p, arm, needle)
   const text = p.view.read(body)
   if (textCarriesPercentDecoded(text, needle) !== false) return true
   const doc = documentOf(p, arm)

@@ -15,7 +15,15 @@ export interface TarMember {
   readonly data: Uint8Array
 }
 export type TarParse =
-  | { readonly ok: true; readonly members: readonly TarMember[] }
+  | {
+      readonly ok: true
+      readonly members: readonly TarMember[]
+      /**
+       * Every text the headers carry (names, link names, owner names, pax keys and values); `null`: some header or
+       * padding byte is unaccounted for, or a text is not UTF-8.
+       */
+      readonly headerTexts: readonly string[] | null
+    }
   | { readonly ok: false; readonly reason: TarFailure }
 
 const BLOCK = 512
@@ -103,9 +111,63 @@ const isZero = (b: Uint8Array, from: number, to: number): boolean => {
   return true
 }
 
-function readTar(b: Uint8Array): readonly TarMember[] {
+/** The `[offset, length]` text and number fields of a ustar header (POSIX adds the name prefix). */
+const TEXT_FIELDS = [
+  [0, 100],
+  [157, 100],
+  [265, 32],
+  [297, 32],
+] as const
+const NUMBER_FIELDS = [
+  [100, 8],
+  [108, 8],
+  [116, 8],
+  [124, 12],
+  [136, 12],
+  [148, 8],
+  [329, 8],
+  [337, 8],
+] as const
+/**
+ * The header's texts, or `null` when a byte is unaccounted for: bytes after a text field's NUL, a number field that is
+ * not octal, a magic other than POSIX or GNU, or bytes past the last field.
+ */
+function strictHeaderTexts(h: Uint8Array, posix: boolean): readonly string[] | null {
+  const gnu = h[262] === SPACE && h[263] === SPACE && h[264] === 0
+  if (!posix && !gnu) return null
+  if (!isZero(h, posix ? 500 : 345, BLOCK)) return null
+  for (const [at, len] of NUMBER_FIELDS)
+    for (const c of h.subarray(at, at + len))
+      if (c !== 0 && c !== SPACE && (c < 0x30 || c > 0x37)) return null
+  const texts: string[] = []
+  for (const [at, len] of posix ? [...TEXT_FIELDS, [345, 155] as const] : TEXT_FIELDS) {
+    const raw = field(h, at, len),
+      text = strictUtf8(raw)
+    if (text === null || !isZero(h, at + raw.length, at + len)) return null
+    texts.push(text)
+  }
+  return texts
+}
+/** Every pax key and value, or `null` when a value is not UTF-8. */
+function strictPaxTexts(pax: ReadonlyMap<string, Uint8Array>): readonly string[] | null {
+  const texts: string[] = []
+  for (const [key, value] of pax) {
+    const text = strictUtf8(value)
+    if (text === null) return null
+    texts.push(key, text)
+  }
+  return texts
+}
+
+function readTar(b: Uint8Array): Omit<TarParse & { ok: true }, 'ok'> {
   const members: TarMember[] = [],
-    names = new Set<string>()
+    names = new Set<string>(),
+    texts: string[] = []
+  let accounted = true
+  const account = (found: readonly string[] | null): void => {
+    if (found === null) accounted = false
+    else for (const t of found) texts.push(t)
+  }
   let at = 0,
     pax: ReadonlyMap<string, Uint8Array> | null = null
   for (;;) {
@@ -115,7 +177,10 @@ function readTar(b: Uint8Array): readonly TarMember[] {
       if (pax !== null) fail('malformed')
       if (at + 2 * BLOCK > b.length) fail('truncated')
       if (!isZero(b, at + BLOCK, b.length)) fail('malformed')
-      return members
+      return {
+        members: Object.freeze(members),
+        headerTexts: accounted ? Object.freeze(texts) : null,
+      }
     }
     if (!hasUstarMagic(h) || !checksumOk(h)) fail('malformed')
     const posix = h[262] === 0 && h[263] === 0x30 && h[264] === 0x30
@@ -126,9 +191,11 @@ function readTar(b: Uint8Array): readonly TarMember[] {
       dataEnd = dataStart + size
     if (dataEnd > b.length) fail('truncated')
     at = dataStart + Math.ceil(size / BLOCK) * BLOCK
+    account(isZero(b, dataEnd, Math.min(at, b.length)) ? strictHeaderTexts(h, posix) : null)
     if (type === 0x78) {
       if (pax !== null) fail('malformed')
       pax = paxRecords(b.subarray(dataStart, dataEnd))
+      account(strictPaxTexts(pax))
       continue
     }
     const paxPath = pax?.get('path')
@@ -143,6 +210,7 @@ function readTar(b: Uint8Array): readonly TarMember[] {
     pax = null
     if (name === '' || name.includes('\0') || names.has(name)) fail('malformed')
     names.add(name)
+    texts.push(name)
     // `0` / NUL / `7`: regular file; `5`: directory; `1`-`4`, `6`: links and devices; any other type rejects.
     if (type === 0x30 || type === 0 || type === 0x37)
       members.push(Object.freeze({ name, data: b.subarray(dataStart, dataEnd) }))
@@ -167,7 +235,7 @@ export function isTarHeader(b: Uint8Array): boolean {
 /** Parse a whole tar archive; any structural doubt rejects the archive. */
 export function parseTar(b: Uint8Array): TarParse {
   try {
-    return { ok: true, members: Object.freeze(readTar(b)) }
+    return { ok: true, ...readTar(b) }
   } catch (e) {
     if (e instanceof TarReject) return { ok: false, reason: e.reason }
     throw e

@@ -15,7 +15,7 @@
 import { gunzip, isGzipMagic } from '../core/http/archive-gzip.ts'
 import { isTarHeader, parseTar } from '../core/http/archive-tar.ts'
 import { crc32, inflateRaw } from '../core/http/inflate.ts'
-import { parseZipDirectory, strictUtf8 } from '../core/http/zip-directory.ts'
+import { parseZipDirectory, strictUtf8, zipContainerTexts } from '../core/http/zip-directory.ts'
 
 /** Decoded bytes (archive members + PDF Flate streams) per response body (kernel member, like `KERNEL_JSON_WALK_*`). */
 export const KERNEL_ARCHIVE_MAX_DECODED_BYTES = 32 * 1024 * 1024 // kovo-cap: physical: binary export inflate (zip-bomb) ceiling per response
@@ -65,6 +65,13 @@ interface Walk {
   remaining: number
   readonly texts: ArchiveTextMember[]
   readonly opaque: OpaqueArchiveMember[]
+  /** P71-1 absence proof only: every text surface, container texts and blank members included. */
+  readonly surfaces: string[] | null
+}
+/** Under the absence proof a container must account for all its bytes: `null` texts reject the body. */
+const addContainerTexts = (w: Walk, texts: () => readonly string[] | null): void => {
+  if (w.surfaces === null) return
+  for (const t of texts() ?? reject('undecodable')) w.surfaces.push(t)
 }
 const spend = (w: Walk, n: number): void => {
   if (n > w.remaining) reject('truncated')
@@ -83,6 +90,7 @@ function zipMembers(b: Uint8Array, w: Walk): readonly (readonly [string, Uint8Ar
       dir.detail === 'eocd_missing' || dir.detail === 'too_short' ? 'truncated' : 'undecodable',
     )
   if (dir.zip64) reject('undecodable')
+  addContainerTexts(w, () => zipContainerTexts(b))
   for (const e of dir.entries)
     if (
       e.flags & 0x41 ||
@@ -109,18 +117,20 @@ function zipMembers(b: Uint8Array, w: Walk): readonly (readonly [string, Uint8Ar
 function gzipMember(b: Uint8Array, w: Walk): readonly (readonly [string, Uint8Array])[] {
   const out = gunzip(b, w.remaining)
   if (!out.ok) return reject(out.reason === 'malformed' ? 'undecodable' : 'truncated')
+  addContainerTexts(w, () => out.headerTexts)
   spend(w, out.out.length)
   return [['!gzip', out.out]]
 }
-function tarMembers(b: Uint8Array): readonly (readonly [string, Uint8Array])[] {
+function tarMembers(b: Uint8Array, w: Walk): readonly (readonly [string, Uint8Array])[] {
   const tar = parseTar(b)
   if (!tar.ok) return reject(tar.reason === 'truncated' ? 'truncated' : 'undecodable')
+  addContainerTexts(w, () => tar.headerTexts)
   return tar.members.map(m => [`!tar:${JSON.stringify(m.name)}`, m.data] as const)
 }
 
 function walk(b: Uint8Array, format: ArchiveFormat, prefix: string, depth: number, w: Walk): void {
   const members =
-    format === 'zip' ? zipMembers(b, w) : format === 'gzip' ? gzipMember(b, w) : tarMembers(b)
+    format === 'zip' ? zipMembers(b, w) : format === 'gzip' ? gzipMember(b, w) : tarMembers(b, w)
   for (const [key, data] of members) {
     const path = `${prefix}${key}`,
       nested = archiveFormat(data)
@@ -133,6 +143,7 @@ function walk(b: Uint8Array, format: ArchiveFormat, prefix: string, depth: numbe
       continue
     }
     const text = strictUtf8(data)
+    if (text !== null) w.surfaces?.push(text)
     if (text === null) w.opaque.push(Object.freeze({ path, reason: 'binary' as const }))
     else if (text.trim()) w.texts.push(Object.freeze({ path, text }))
   }
@@ -140,7 +151,12 @@ function walk(b: Uint8Array, format: ArchiveFormat, prefix: string, depth: numbe
 
 /** Decode one archive body (format from {@link archiveFormat}) into its text and opaque members; any doubt rejects. */
 export function archiveMembers(b: Uint8Array, format: ArchiveFormat): ArchiveMembers {
-  const w: Walk = { remaining: KERNEL_ARCHIVE_MAX_DECODED_BYTES, texts: [], opaque: [] }
+  const w: Walk = {
+    remaining: KERNEL_ARCHIVE_MAX_DECODED_BYTES,
+    texts: [],
+    opaque: [],
+    surfaces: null,
+  }
   try {
     walk(b, format, '', 1, w)
   } catch (e) {
@@ -151,6 +167,112 @@ export function archiveMembers(b: Uint8Array, format: ArchiveFormat): ArchiveMem
     kind: 'members' as const,
     texts: Object.freeze(w.texts),
     opaqueMembers: Object.freeze(w.opaque),
+  })
+}
+
+export type ArchiveSurfaces =
+  | { readonly kind: 'surfaces'; readonly surfaces: readonly string[] }
+  | { readonly kind: 'opaque' }
+/**
+ * P71-1: every text surface of one archive body (each member's whole text, blank ones included, and every container
+ * text: names, comments, link and owner names, pax records), for a reader that must prove a value ABSENT. `opaque` on
+ * any member not read as text and on any byte, at any nesting level, that no container rule accounts for.
+ */
+export function strictArchiveSurfaces(b: Uint8Array, format: ArchiveFormat): ArchiveSurfaces {
+  const surfaces: string[] = []
+  const w: Walk = { remaining: KERNEL_ARCHIVE_MAX_DECODED_BYTES, texts: [], opaque: [], surfaces }
+  try {
+    walk(b, format, '', 1, w)
+  } catch (e) {
+    if (e instanceof ArchiveReject) return { kind: 'opaque' }
+    throw e
+  }
+  if (w.opaque.length > 0) return { kind: 'opaque' }
+  return Object.freeze({ kind: 'surfaces' as const, surfaces: Object.freeze(surfaces) })
+}
+
+// ---- text planes of one surface (absence proof) ----
+
+/**
+ * The character data of an XML / HTML text as a reader joins it: CDATA unwrapped, comments, processing instructions
+ * and quote-aware tags dropped, nothing inserted between runs. `null`: some markup never ends. One linear pass.
+ */
+export function xmlConcatenatedText(text: string): string | null {
+  const parts: string[] = []
+  let pos = 0
+  for (let at = text.indexOf('<'); at >= 0; at = text.indexOf('<', pos)) {
+    parts.push(text.slice(pos, at))
+    const [open, close] = text.startsWith('<![CDATA[', at)
+      ? ['<![CDATA[', ']]>']
+      : text.startsWith('<!--', at)
+        ? ['<!--', '-->']
+        : text.startsWith('<?', at)
+          ? ['<?', '?>']
+          : ['<', '']
+    const from = at + open.length
+    const end = close === '' ? tagEnd(text, from) : text.indexOf(close, from)
+    if (end < 0) return null
+    if (close === ']]>') parts.push(text.slice(from, end))
+    pos = end + (close === '' ? 1 : close.length)
+  }
+  parts.push(text.slice(pos))
+  return parts.join('')
+}
+/** Offset of the `>` that ends a tag, quoted attribute values skipped (`-1`: none). */
+function tagEnd(text: string, from: number): number {
+  for (let k = from; k < text.length; k++) {
+    const c = text[k]
+    if (c === '>') return k
+    if (c !== '"' && c !== "'") continue
+    k = text.indexOf(c, k + 1)
+    if (k < 0) return -1
+  }
+  return -1
+}
+
+const PLAIN_XML_ENCODINGS: readonly string[] = ['utf-8', 'utf8', 'us-ascii', 'ascii']
+/** An XML declaration that names a non-UTF-8 encoding, or whose encoding cannot be read for certain. */
+function declaresForeignEncoding(text: string): boolean {
+  const head = text.trimStart()
+  if (head.slice(0, 5).toLowerCase() !== '<?xml') return false
+  const end = head.indexOf('?>')
+  if (end < 0) return true
+  const [, value, ...more] = head.slice(5, end).toLowerCase().split('encoding')
+  if (value === undefined) return false
+  const assigned = value.trimStart()
+  const quoted = assigned.slice(1).trimStart()
+  const quote = quoted[0]
+  if (more.length > 0 || assigned[0] !== '=' || (quote !== '"' && quote !== "'")) return true
+  return !PLAIN_XML_ENCODINGS.includes(quoted.slice(1, quoted.indexOf(quote, 1)))
+}
+/**
+ * Whether a text may be read as characters other than the ones decoded here: a NUL (UTF-16 without a byte order mark),
+ * a document type or entity declaration, or a foreign XML encoding.
+ */
+export function textReadingUncertain(text: string): boolean {
+  if (text.includes('\0')) return true
+  const lower = text.toLowerCase()
+  return lower.includes('<!doctype') || lower.includes('<!entity') || declaresForeignEncoding(text)
+}
+
+/** `text` without ASCII whitespace (base64 line wrapping, indentation between XML runs). */
+export const withoutAsciiWhitespace = (text: string): string =>
+  [' ', '\t', '\n', '\f', '\r'].reduce((t, c) => t.replaceAll(c, ''), text)
+
+/** A shorter needle has too few whole base64 characters at an unknown alignment to be told from chance. */
+const BASE64_NEEDLE_MIN_BYTES = 12
+/** Base64 / base64url characters every encoding of a text holding `needle` contains, one per byte alignment. */
+export function base64NeedleForms(needle: string): readonly string[] {
+  const bytes = Buffer.from(needle, 'utf8')
+  if (bytes.length < BASE64_NEEDLE_MIN_BYTES) return []
+  return [0, 1, 2].flatMap(lead => {
+    const encoded = Buffer.concat([Buffer.alloc(lead), bytes]).toString('base64')
+    // Drop the characters that also hold bits of the unknown neighbour bytes.
+    const inner = encoded.slice(
+      Math.ceil((lead * 8) / 6),
+      Math.floor(((lead + bytes.length) * 8) / 6),
+    )
+    return [inner, inner.replaceAll('+', '-').replaceAll('/', '_')]
   })
 }
 
