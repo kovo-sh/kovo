@@ -1,6 +1,6 @@
 /** The page of "check every rejected proof attempt": each attempt, kept or dropped, and why in plain words. */
 import { useState } from 'react'
-import type { TimelineStepPage } from '../../../../src/actions/run-timeline.ts'
+import type { TimelineStepPage } from './shown-answers.ts'
 import { fmtN } from '../../../../src/components/run/format.ts'
 import {
   attemptGroups,

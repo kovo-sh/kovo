@@ -168,14 +168,14 @@ test('run timeline page: the chat', async t => {
       await checkLayout('loop-agents')
       await row('Root (30 turns)').click()
       await turn(30).waitFor()
-      assert.deepEqual(fetched, ['', '/agents/root?start=-20'])
+      assert.deepEqual(fetched, ['', '/agents/root?start=-8'])
       assert.equal(await row('Root (30 turns)').getAttribute('aria-expanded'), null)
       assert.equal(await page.locator('[data-row][aria-level="3"]').count(), 0)
       assert.equal(await row('Turn-0').isVisible(), true)
-      assert.equal(await turns.locator('[data-turn]').count(), 20)
+      assert.equal(await turns.locator('[data-turn]').count(), 8)
       assert.equal(
         await page.getByTestId('agent-chat-earlier').innerText(),
-        'Earlier turns not loaded (10 remaining)\nLoad earlier',
+        'Earlier turns not loaded (22 remaining)\nLoad earlier',
       )
       await untilTurnInUrl(30)
       assert.deepEqual(inUrl(), ['root', '30'])
@@ -207,14 +207,17 @@ test('run timeline page: the chat', async t => {
   await t.test(
     'scrolling up loads earlier turns in place and puts the turn in the URL',
     async () => {
-      const before = await turn(11).locator('[data-testid=turn-divider]').textContent()
+      const before = await turn(23).locator('[data-testid=turn-divider]').textContent()
+      await turns.evaluate(el => void (el.scrollTop = 0))
+      await turn(3).waitFor({ state: 'attached' })
+      assert.ok(Math.abs(await topOf(23)) < 60, 'the turn being read did not move')
       await turns.evaluate(el => void (el.scrollTop = 0))
       await turn(1).waitFor({ state: 'attached' })
-      assert.ok(Math.abs(await topOf(11)) < 60, 'the turn being read did not move')
+      assert.ok(Math.abs(await topOf(3)) < 60, 'nor did it the second time')
       assert.equal(await page.getByTestId('agent-chat-earlier').count(), 0)
       const dividers = await turns.getByTestId('turn-divider').allTextContents()
       assert.equal(dividers.length, 30)
-      assert.equal(dividers[10], before)
+      assert.equal(dividers[22], before)
       dividers.forEach((text, index) => assert.ok(text.startsWith(`Turn ${index + 1} -- `), text))
       assert.match(
         dividers[1]!,
@@ -231,7 +234,12 @@ test('run timeline page: the chat', async t => {
 
   await t.test('Kovo and the Root speak on opposite sides, with every text in full', async () => {
     const update = turn(2).locator('[data-from=kovo]').filter({ hasText: 'Board update' })
+    assert.equal(await update.locator('p').textContent(), UPDATE.split('\n', 6).join('\n'))
+    const top = await topOf(2)
+    await update.getByRole('button', { name: 'Show all, 2 KB' }).click()
+    await update.getByText('LAST LINE OF THE UPDATE').waitFor()
     assert.equal(await update.locator('p').textContent(), UPDATE)
+    assert.equal(await topOf(2), top, 'opening a text moves nothing above it')
     const progress = turn(2).locator('[data-progress]')
     assert.equal(await progress.textContent(), progressOf(2))
     assert.ok(await progress.evaluate(el => el.scrollHeight <= el.clientHeight + 1))

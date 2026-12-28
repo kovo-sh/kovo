@@ -1,14 +1,9 @@
 /** Pure model of the run timeline page: which rows show, what each one says, and where the keyboard goes next. */
-import type {
-  ChatStep,
-  ChatTurn,
-  LoopSpan,
-  LoopStepRow,
-  RunTimeline,
-  TimelineStepPage,
-} from '../../../../src/actions/run-timeline.ts'
+import type { LoopSpan, LoopStepRow, RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { plural } from '../../../../src/components/run/format.ts'
+import type { ChatStep, ChatTurn, TimelineStepPage } from './shown-answers.ts'
+import { argumentsPreview, type LongText } from '../../shared.ts'
 import { postLoopRows, reviewTitleOf } from './post-loop-rows.ts'
 
 type Phase = RunTimeline['phases'][number]
@@ -609,22 +604,9 @@ export function turnUsage(steps: readonly ChatStep[]) {
 export const relayedCommand = (name: string, argv: readonly string[]): string =>
   [name, ...argv].join(' ')
 
-/** A tool call's arguments for its card: the bare value of a lone argument, otherwise `name: value` pairs. */
-export function argumentsPreview(text: string): string {
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    return text // the model sent no valid JSON: show what it sent
-  }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return text
-  const pairs = Object.entries(value).map(
-    ([name, item]) => [name, typeof item === 'string' ? item : JSON.stringify(item)] as const,
-  )
-  return pairs.length === 1
-    ? pairs[0]![1]
-    : pairs.map(([name, item]) => `${name}: ${item}`).join('\n')
-}
+/** A tool call's arguments for its card. The server cuts long ones only after giving them this form. */
+export const cardArguments = (text: LongText): string =>
+  typeof text === 'string' ? argumentsPreview(text) : text.preview
 
 const pad = (value: number, width = 2) => String(value).padStart(width, '0')
 

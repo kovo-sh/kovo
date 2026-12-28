@@ -1,10 +1,11 @@
 /** What one atomic step of the post-loop review shows below its times. */
 import type { ReactNode } from 'react'
-import type { TimelineStepPage } from '../../../../src/actions/run-timeline.ts'
+import type { TimelineStepPage } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { AttemptsBody } from './attempts-body.tsx'
 import { Block, Facts, NOTE, PRE, Table } from './detail-parts.tsx'
+import { LongTextView } from './long-text.tsx'
 import { PassStepBody } from './pass-step-body.tsx'
 import { ResultStepBody } from './result-step-body.tsx'
 
@@ -172,7 +173,7 @@ function BoardLeads({ leads }: { leads: DetailOf<'board_leads_collected'>['leads
           ['Oracle', lead.oracle ?? 'not named'],
         ]}
       />
-      <pre className={PRE}>{lead.text}</pre>
+      <LongTextView as="pre" text={lead.text} className={PRE} />
     </Block>
   ))
 }

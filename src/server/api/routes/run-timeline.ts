@@ -27,10 +27,9 @@ import {
   type LoopTurnRow,
   type SavedToolCall,
   type SavedTranscript,
-  type SavedTurn,
   type TurnStepDetail,
 } from '../../observability/loop-timeline-reader.ts'
-import { LOOP_EVENT_KINDS, type TranscriptRef } from '../../observability/loop-timeline.ts'
+import { LOOP_EVENT_KINDS } from '../../observability/loop-timeline.ts'
 import type { AgentRef } from '../../observability/loop-span.ts'
 import {
   buildPostLoopStepPage,
@@ -66,11 +65,12 @@ import {
   readUnrecordedAgents,
   savedAgentChat,
   savedStepPage,
-  savedTurnReader,
   secretsReader,
   unavailable,
   withSavedAgents,
+  withSavedTurns,
   type FromTranscript,
+  type ReadTurn,
   type TurnRange,
 } from './run-timeline-saved.ts'
 
@@ -231,15 +231,15 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
       const range = z.tuple([turnOffset, turnOffset]).safeParse([query.start, query.end])
       if (!range.success) return refuse(400, 'Invalid turn range.')
       const { agentId } = query
+      const reader = hasLoopRecords ? loop() : null
       const chat =
         reviewChat(review, agentId, range.data) ??
-        (hasLoopRecords
-          ? (buildAgentChat(
-              ...([loop(), agentId, range.data] as const),
-              ...([savedTurnReader(store.directory, secretsOf), clean] as const),
+        (reader
+          ? (withSavedTurns(store.directory, secretsOf, readTurn =>
+              buildAgentChat(reader, agentId, range.data, readTurn, clean),
             ) ??
             savedAgentChat(
-              ...([readUnrecordedAgents(store, runId, loop()), agentId] as const),
+              ...([readUnrecordedAgents(store, runId, reader), agentId] as const),
               ...([range.data, secretsOf] as const),
             ))
           : savedAgentChat(readSavedAgents(store, runId), agentId, range.data, secretsOf))
@@ -271,7 +271,7 @@ function stepPageOf(
       ? recordedStepPage(
           store,
           runId,
-          loop.stepPage(stepId, savedTurnReader(store.directory, secretsOf)),
+          withSavedTurns(store.directory, secretsOf, readTurn => loop.stepPage(stepId, readTurn)),
           clean,
         )
       : null) ??
@@ -398,7 +398,7 @@ function buildAgentChat(
   loop: LoopReader,
   agentId: string,
   range: TurnRange,
-  readTurn: (ref: TranscriptRef) => SavedTranscript<SavedTurn>,
+  readTurn: ReadTurn,
   clean: Clean,
 ): AgentChat | null {
   const chat = loop.chat(agentId)
