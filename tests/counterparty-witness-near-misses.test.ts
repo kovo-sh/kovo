@@ -179,6 +179,49 @@ describe('a foreign read with no actor baseline', () => {
     )
   })
 
+  test('an empty side field of the record the path id names does not make it an empty view', () => {
+    const asked = { format: 'full' }
+    const sideFields = { tags: [], attachments: [], metadata: {} }
+    for (const body of [
+      { ...memo, ...sideFields },
+      { data: { ...memo, author: { name: 'Ines Okafor', badges: [] } }, total: 1 },
+    ])
+      assert.equal(round(byPath, asked, body, body), 'same_object_served')
+    // The clean twins: the empty list is beside the record that states the id, or the record holds no text of its own.
+    const report = '/api/reports/202601'
+    for (const empty of [
+      { period: { id: 202601, name: 'January' }, rows: [] },
+      { id: 202601, rows: [], total: 0 },
+      { id: 7, rows: [], period: { id: 202601, name: 'January' } },
+      { period: 202601, status: 'ready', page: { rows: [] } },
+    ])
+      assert.equal(round(report, { account: 'owner' }, empty, empty), null, JSON.stringify(empty))
+  })
+
+  test('rows of a child collection need not repeat the parent id; an empty child view is still no witness', () => {
+    const path = '/api/users/17/invoices'
+    const asked = { page: '1' }
+    const rows = [
+      { id: 'inv_42', title: 'Globex merger memo', tags: [] },
+      { id: 'inv_43', title: 'Board travel booking', tags: ['travel'] },
+    ]
+    for (const body of [rows, { invoices: rows, total: 2 }])
+      assert.equal(round(path, asked, body, body), 'same_object_served')
+    assert.equal(round(path, asked, rows, [{ ...rows[0], title: 'Lunch menu' }, rows[1]!]), null)
+    // The clean twins: a period as the parent and two callers' own empty views under an ignored selector.
+    const report = '/api/periods/202601/report'
+    for (const empty of [
+      { rows: [], total: 0, status: 'ready' },
+      { total: 0, status: 'ready' },
+      { rows: [], total: 3, status: 'ready' },
+      { columns: [{ id: 'title', label: 'Title' }], rows: [] },
+      { columns: [{ id: 1, label: 'Title' }], rows: [] },
+      { buckets: [{ id: 'open', label: 'Open now', count: 0 }] },
+      { buckets: [{ label: 'Open now', count: 0 }] },
+    ])
+      assert.equal(round(report, { account: 'owner' }, empty, empty), null, JSON.stringify(empty))
+  })
+
   test('a path id excuses no other body, no other path id, no refusal and no same-tenant reader', () => {
     const asked = { format: 'full' }
     const probe = get(ACTOR, byPath, memo, asked)

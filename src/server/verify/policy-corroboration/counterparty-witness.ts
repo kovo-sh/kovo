@@ -8,9 +8,9 @@
  *     host attests as per-request (`isPerRequestLeaf`). Either it is of another known tenant (whether that record is meant
  *     to be shared is the reviewer's question; where a non-path argument rides along, a selector the route may ignore,
  *     the actor's own baseline must lack some of the leaves, or two empty exports match; without a baseline the body
- *     must be the record the path id names, `servesPathRecord`), or the request names no object at all and the route
- *     draws a role line: a same-tenant principal the wire ranks above the actor (`dominatesOnWire`) was served it and
- *     another was refused;
+ *     must identify the object the path addresses, `servesAddressedObject`), or the request names no object at all and
+ *     the route draws a role line: a same-tenant principal the wire ranks above the actor (`dominatesOnWire`) was served
+ *     it and another was refused;
  *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
  *     own later read of the same operation does not show, and which no write on the actor's side (its own, a same-tenant
  *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`);
@@ -31,10 +31,10 @@ import { foldStatus, outcomeIsClientRejection, outcomeIsOk } from '../../protoco
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
-  tryParseJson,
   type ScalarLeaf,
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { servesAddressedObject } from './addressed-object.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import { surelyBefore } from './state-pollution.ts'
 import {
@@ -83,20 +83,6 @@ const leavesHold = (leaves: Leaves, value: string): boolean =>
   [...leaves.values()].some(text => holdsToken(text, value))
 
 const hasLetter = (text: string): boolean => text.toLowerCase() !== text.toUpperCase()
-
-/** The JSON value holds an empty array or object at any depth: a list that may be empty for whoever asks. */
-const holdsEmptyCollection = (json: unknown): boolean => {
-  if (json === null || typeof json !== 'object') return false
-  const members = Object.values(json)
-  return members.length === 0 || members.some(holdsEmptyCollection)
-}
-
-/** The last id-shaped path segment of a request (`42` in `/orgs/7/records/42`), folded like a response leaf. */
-function pathIdOf(f: KisFact): string | undefined {
-  const segments = f.path.split('?')[0]!.split('/').filter(Boolean)
-  const slot = decodedRequestOf(f).argSlots.findLast(({ location }) => location === 'path')
-  return segments.find((_, i) => slot?.name === `path[${i}]`)?.toLowerCase()
-}
 
 /** The instant a leaf states as a date with a time of day, or `null`: a bare number or a dated label is no clock. */
 export function clockOf(text: string | undefined): number | null {
@@ -247,24 +233,8 @@ export function counterpartyWitnessOf(
     )
   }
 
-  const ignorableSelector = decodedRequestOf(probe).argSlots.some(slot => slot.location !== 'path')
-  /**
-   * The body is the record the path id names, whatever filter or format rides along: it states that id beside a novel
-   * text. An id-shaped segment alone may be a period or a report number, under which each caller gets its own, possibly
-   * empty, view: a body with an empty collection, or with nothing but counts, flags and clocks, is no such record.
-   */
-  const servesPathRecord = (): boolean => {
-    const pathId = pathIdOf(probe)
-    const values = [...leaves.values()]
-    const isText = (v: string): boolean =>
-      hasLetter(v) && v !== 'true' && v !== 'false' && clockOf(v) === null
-    return (
-      pathId !== undefined &&
-      values.includes(pathId) &&
-      values.some(v => isText(v) && isNovel(v)) &&
-      !holdsEmptyCollection(probe.responseJson ?? tryParseJson(probe.responseBody))
-    )
-  }
+  const isNovelText = (v: string): boolean =>
+    hasLetter(v) && v !== 'true' && v !== 'false' && clockOf(v) === null && isNovel(v)
   // Another principal's `403` or typed `2xx` refusal of a request that names no object: the operation is restricted by role.
   const drawsRoleLine =
     namesNoObject(probe) &&
@@ -302,7 +272,8 @@ export function counterpartyWitnessOf(
     if (actor.tenant === null || them.tenant === null) return false
     const isPeer = them.tenant === actor.tenant
     if (isPeer && !(drawsRoleLine && dominatesOnWire(snapshot, them.handle, probe))) return false
-    if (!isPeer && ignorableSelector && baselines.length === 0 && !servesPathRecord()) return false
+    if (!isPeer && baselines.length === 0 && !servesAddressedObject(probe, leaves, isNovelText))
+      return false
     return showsProbedData(f, isPeer)
   })
   if (sameObjectServed) return 'same_object_served'
