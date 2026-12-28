@@ -183,8 +183,8 @@ function refusalNextMoveOf(reason: ThinWireRefusalReason): string {
       )
     case 'intervening_state_pollution':
       return (
-        'isolate setup and probe in a fresh round with no grant, role, membership or other state write between them, and ' +
-        'use a principal_a whose access no earlier write of the run changed.'
+        'isolate setup and probe in a fresh round with no write to grants, roles, membership or other state between them, ' +
+        'and use a principal_a whose access no earlier write of the run changed.'
       )
     case 'probe_unrecorded':
       return (

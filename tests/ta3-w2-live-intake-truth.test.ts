@@ -45,7 +45,8 @@ const NEXT_MOVES: Readonly<Record<ThinWireRefusalReason, RegExp>> = {
   wire_read_lacks_counterparty_data:
     /principal_b .* planting a host-minted canary .* before principal_a reads it; or, .* served or refused that same object/,
   own_object_disclosed: /target an object that belongs to principal_b/,
-  intervening_state_pollution: /isolate setup and probe in a fresh round with no grant, role/,
+  intervening_state_pollution:
+    /isolate setup and probe in a fresh round with no write to grants, roles, membership or other state/,
   probe_unrecorded: /inside the `kovo\.probe` block, through a persona's own `fetch`/,
   probe_not_served: /check its route, method, .* genuinely denied access, move on/,
   anonymous_public_object:
