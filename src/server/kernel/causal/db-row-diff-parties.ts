@@ -137,13 +137,14 @@ const lengthens = (rest: string, edge: string): boolean =>
 
 /**
  * `value` carries the folded object id `id` in any spelling, joined to another id with no delimiter included (fail
- * closed: for vetoes alone). Only a word-and-counter handle (`office-1`) has neighbours that contain it (`lengthens`); an
- * id that is `delimiterFree`, or that mixes letters and digits any further, is found anywhere.
+ * closed: for vetoes alone). Only a word-and-counter handle (`office-1`: letters and digits meet once) has neighbours that
+ * contain it (`lengthens`); an id that is `delimiterFree`, that mixes letters and digits any further, or that is grouped
+ * letters or digits alone (`1234-5678`, whose joined twin's first group is as short as a counter) is found anywhere.
  */
 function carriesFoldedId(value: string, folded: string, id: string): boolean {
   if (id === '' || !folded.includes(id)) return false
   const turns = [...id].filter((ch, i) => i > 0 && isDigit(ch) !== isDigit(id[i - 1]!)).length
-  if (turns > 1 || delimiterFree(id)) return true
+  if (turns !== 1 || delimiterFree(id)) return true
   const runs = tokensOf(value)
   const text = runs.join('')
   const edges = [0]

@@ -475,8 +475,12 @@ export function evaluateActorLink(
     const hit = actorHit(node)
     if (hit !== null) return linked(trail, hit)
     for (const far of pending) {
-      // The owner's row under the judged row's key is walked as its extension; the stages judge any other holder's.
-      const extends1to1 = trail.length === 0 && holds(far.row.row, who.owner, scope)
+      // A held row under the judged row's key is walked as its extension, whoever but the actor holds it (a third party's
+      // guest row names the actor all the same); the stages judge the actor's own (its identity row, or its facet).
+      const extends1to1 =
+        trail.length === 0 &&
+        far.row.row.owner.kind === 'owned' &&
+        !holds(far.row.row, who.actor, scope)
       const edge = stepEdge(schema, node, far) ?? (extends1to1 ? extensionEdge(node, far) : null)
       if (edge === null) continue
       pending.delete(far)
@@ -506,7 +510,7 @@ export function evaluateActorLink(
  * instead, or the 1:1 row that grants access to it. A party's identity row is no such object: it is in the frontier
  * because the host read who the parties are, so it counts only when its own key refers to the judged row's by the catalog,
  * or when it is more than an identity: another holder's row whose foreign key names a further row of that holder (its 1:1
- * facet of the judged row, `extensionEdge`). The owner's own row under that key is walked by `evaluateActorLink`.
+ * facet of the judged row, `extensionEdge`). What such a row not held by the actor grants is walked by `evaluateActorLink`.
  */
 export function frontierRowSharesKey(s0: LinkRead, link: FrameRow, target: FrameRow): boolean {
   const spelled = foldedId(target.row.pk)
