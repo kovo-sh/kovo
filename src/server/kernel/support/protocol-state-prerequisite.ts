@@ -32,12 +32,15 @@ import {
   type RaceExchange,
   timed,
 } from './protocol-state-fresh-state.ts'
-import { nonCredHeadersMatch, type HeaderPlane } from './request-credentials.ts'
+import { nonCredHeadersMatch } from './request-credentials.ts'
 import { hasOwnId } from './tenancy-record-id-keys.ts'
 import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import { foldStatus } from './typed-outcome.ts'
-import { isBrowserAmbientHeader } from './viewer-planes.ts'
-import { protocolStateWriteHeld, type ProtocolStateWriteHeldClaim } from './write-held.ts'
+import {
+  protocolStateWriteHeld,
+  selectorPlane,
+  type ProtocolStateWriteHeldClaim,
+} from './write-held.ts'
 import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 
 type Path = readonly string[]
@@ -625,18 +628,13 @@ export interface CreditedEffect<X extends ProtocolStateSealExchange> extends Cre
 const sameAddress = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean =>
   sameBasePath(a.pathAndQuery, b.pathAndQuery) && sameQueryReading(a.pathAndQuery, b.pathAndQuery)
 
-/** The headers that may select a resource (`null`: an unrecorded plane never matches). */
-function selectorPlane(x: ProtocolStateSealExchange): HeaderPlane | null {
-  if (!x.requestHeaders) return null
-  const kept = Object.entries(x.requestHeaders).filter(([name]) => {
-    const lower = name.trim().toLowerCase()
-    return lower !== 'content-type' && !isBrowserAmbientHeader(lower)
-  })
-  return { requestHeaders: Object.fromEntries(kept), attestedAuthHeaders: [] }
-}
+/** `a` and `b` sent the same {@link selectorPlane} headers (an unrecorded plane never matches). */
 const sameSelectors = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean => {
-  const [x, y] = [selectorPlane(a), selectorPlane(b)]
-  return x !== null && y !== null && nonCredHeadersMatch(x, y)
+  const [x, y] = [a.requestHeaders, b.requestHeaders]
+  if (!x || !y) return false
+  const plane = (requestHeaders: typeof x) =>
+    selectorPlane({ requestHeaders, attestedAuthHeaders: [] })
+  return nonCredHeadersMatch(plane(x), plane(y))
 }
 
 /** The innermost list row around the leaf `at` of `data` (`null`: no list on the way). */

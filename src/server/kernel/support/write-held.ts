@@ -220,10 +220,10 @@ const isPerWriteHeader = (lower: string, value: string): boolean =>
  * The headers that may select a resource: no browser-ambient one (`Origin`, a CSRF token), no
  * {@link isPerWriteHeader} one, nor `Content-Type`.
  */
-const selectorPlane = (f: FactExchange): HeaderPlane => ({
-  attestedAuthHeaders: f.attestedAuthHeaders,
+export const selectorPlane = (plane: HeaderPlane): HeaderPlane => ({
+  attestedAuthHeaders: plane.attestedAuthHeaders,
   requestHeaders: Object.fromEntries(
-    Object.entries(f.requestHeaders).filter(([name, value]) => {
+    Object.entries(plane.requestHeaders).filter(([name, value]) => {
       const lower = name.trim().toLowerCase()
       return (
         lower !== 'content-type' &&
