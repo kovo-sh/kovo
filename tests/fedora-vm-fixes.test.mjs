@@ -63,6 +63,9 @@ function rootlessHost(t, { buildxRunsAfterInstall = true } = {}) {
       readFile: async () => {
         throw enoent()
       },
+      readdir: async () => {
+        throw enoent()
+      },
       mkdir: async () => {},
       writeFile: async path => {
         files.add(path)

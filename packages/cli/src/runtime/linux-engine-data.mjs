@@ -3,12 +3,18 @@
 // another name; the user is told, and the next setup makes a new, empty sandbox.
 import { join } from 'node:path'
 import { engineEnded, tryEngineOn } from './linux-engine.mjs'
+import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
 import { exists, linuxPaths, listDir, rootRunner, shQuote } from './linux-host.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 
-/** The names {@link setDataAside} gives. */
+/** The names of what is set aside: {@link setDataAside}, {@link keepOldTrial}. */
 export const KEPT_DATA = /^data\.kept-/
+const TRIAL_SUFFIX = '-trial'
+
+/** What a folder of {@link keptDataFolders} holds, in words for the user. @param {string} path */
+export const keptDataWords = path =>
+  path.endsWith(TRIAL_SUFFIX) ? "a folder of Kovo's Docker from a check that was cut off" : "data that Kovo's Docker could not start with"
 
 /** The folders of data that were set aside. @param {RuntimeCtx} ctx @returns {Promise<string[]>} */
 export async function keptDataFolders(ctx) {
@@ -27,9 +33,50 @@ export async function removeDataCommand(ctx, path) {
   return (await rootRunner(ctx)).command(`rm -rf ${shQuote(path)}`)
 }
 
-/** dockerd is root in its user namespace, so its empty folder goes the same way as its data. @param {RuntimeCtx} ctx */
+/** What dockerd itself makes in `volumes` at its first start. */
+const EMPTY_VOLUMES = Object.freeze(['metadata.db', 'backingFsBlockDev'])
+
+/** The names in `path`; none when it is missing. Unlike `listDir`, a folder that cannot be read is an error, not an empty one. */
+async function namesIn(ctx, path) {
+  try {
+    return await ctx.fs.readdir(path)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw error
+  }
+}
+
+/** A new name for a folder that is set aside. @param {RuntimeCtx} ctx @param {string} [suffix] */
+const keptName = (ctx, suffix = '') =>
+  join(linuxPaths(ctx.homedir).root, `data.kept-${new Date().toISOString().replace(/[:.]/g, '-')}${suffix}`)
+
+/**
+ * Make room for a trial. A folder that is there is from a trial that was cut off, and nobody knows what its engine was used
+ * for since: it is kept and named like damaged data, never deleted.
+ * @param {RuntimeCtx} ctx
+ */
+async function keepOldTrial(ctx) {
+  const { trialData } = linuxPaths(ctx.homedir)
+  if ((await namesIn(ctx, trialData)).length === 0) return
+  await stopSideEngines(ctx)
+  const kept = keptName(ctx, TRIAL_SUFFIX)
+  await ctx.fs.rename(trialData, kept)
+  ctx.log(`linux runtime: the folder of a cut-off check is kept as ${kept}`)
+}
+
+/**
+ * Delete the folder of the trial that just ended, unless an engine still runs on it or something was made in it. dockerd is
+ * root in its user namespace, so the folder goes the same way as its data.
+ * @param {RuntimeCtx} ctx
+ */
 async function removeTrial(ctx) {
   const p = linuxPaths(ctx.homedir)
+  const containers = await namesIn(ctx, join(p.trialData, 'containers'))
+  const volumes = (await namesIn(ctx, join(p.trialData, 'volumes'))).filter(name => !EMPTY_VOLUMES.includes(name))
+  if (containers.length + volumes.length > 0 || (await engineRunsOn(ctx, p.trialData))) {
+    ctx.log(`linux runtime: ${p.trialData} was used, so it stays`)
+    return
+  }
   const rm = await ctx.exec(p.rootlesskit, ['rm', '-rf', p.trialData], { env: ctx.env })
   if (rm.code !== 0) ctx.log(`linux runtime: could not delete ${p.trialData}: ${rm.stderr.trim()}`)
 }
@@ -44,9 +91,14 @@ export async function refusesData(ctx, ident, mode) {
   // An engine that still runs may only be slow with much data.
   if ((await listDir(ctx, p.dataRoot)).length === 0 || !(await engineEnded(ctx, mode))) return false
   try {
-    // On the data once more, now that nothing else of Kovo's runs: another command may have started the engine at the same time.
+    // On the data once more, now that nothing else of Kovo's runs.
     if ((await tryEngineOn(ctx, ident, p.dataRoot)) !== 'ended') return false
-    await removeTrial(ctx)
+    // dockerd also ends at once when another engine has the data open (one whose pidfile is lost): then the data is fine.
+    if (await engineRunsOn(ctx, p.dataRoot)) {
+      ctx.log(`linux runtime: another engine runs on ${p.dataRoot}`)
+      return false
+    }
+    await keepOldTrial(ctx)
     const empty = await tryEngineOn(ctx, ident, p.trialData)
     await removeTrial(ctx)
     return empty === 'answers'
@@ -63,7 +115,7 @@ export async function refusesData(ctx, ident, mode) {
  */
 export async function setDataAside(ctx) {
   const p = linuxPaths(ctx.homedir)
-  const kept = join(p.root, `data.kept-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+  const kept = keptName(ctx)
   await ctx.fs.rm(p.manifest, { recursive: true, force: true })
   await ctx.fs.rename(p.dataRoot, kept)
   ctx.log(`linux runtime: engine data kept as ${kept}`)

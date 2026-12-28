@@ -3,7 +3,7 @@
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { check, engineHost, WARN } from './doctor-scan-checks.mjs'
-import { keptDataFolders, removeDataCommand } from './runtime/linux-engine-data.mjs'
+import { keptDataFolders, keptDataWords, removeDataCommand } from './runtime/linux-engine-data.mjs'
 import { listDir, shQuote } from './runtime/linux-host.mjs'
 import { KEPT_DISK } from './runtime/linux-vm-disk.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
@@ -26,7 +26,7 @@ export async function keptData(ctx) {
       remove: `rm ${shQuote(path)}`,
     })),
     ...(await Promise.all(folders.map(async path =>
-      ({ path, what: "data that Kovo's Docker could not start with", remove: await removeDataCommand(host, path) })))),
+      ({ path, what: keptDataWords(path), remove: await removeDataCommand(host, path) })))),
   ]
 }
 

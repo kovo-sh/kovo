@@ -8,13 +8,15 @@
 import { dirname, join } from 'node:path'
 import { cannotScan } from '../container-limits.mjs'
 import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
+import { takeTurn } from '../setup-lock.mjs'
 import {
   BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, installBuildx, managedDocker, PINS,
 } from './linux-clients.mjs'
 import {
-  endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
+  endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
   removeUnitFolders, restartEngine, startEngine, waitForEngine,
 } from './linux-engine.mjs'
+import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
 import { keptDataFolders, refusesData, removeDataCommand, setDataAside } from './linux-engine-data.mjs'
 import {
   exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
@@ -159,7 +161,8 @@ const PODMAN_NOTE =
 
 /**
  * Find a working Docker engine: the CLI default (DOCKER_HOST / active context), `/var/run/docker.sock`, then
- * the rootless socket under the runtime dir. Ready needs a compose too (plugin, or Kovo's pinned binary).
+ * the rootless socket under the runtime dir. Ready needs a compose too (plugin, or Kovo's pinned binary). An engine of
+ * Kovo's that does not serve Kovo's data ({@link isSideFolder}) is none: what a user makes in it would be lost.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<Probe>}
  */
@@ -179,6 +182,11 @@ async function probe(ctx) {
     for (const endpoint of endpoints) {
       const env = engineEnv(ctx, endpoint)
       if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code !== 0) continue
+      const folder = await answeringFolder(ctx, [cmd, ...base], env)
+      if (folder !== null && isSideFolder(p, folder)) {
+        ctx.log(`linux runtime: the engine at ${endpoint ?? 'CLI default endpoint'} serves ${folder}, not Kovo's data; not using it`)
+        continue
+      }
       ctx.log(`linux runtime: ${engine} engine answers via ${endpoint ?? 'CLI default endpoint'}`)
       const composeWorks = (await run(ctx, cmd, [...base, 'compose', 'version'], env)).code === 0
       if (!composeWorks && !(await exists(ctx, p.compose))) return { kind: 'needs_compose', engine, endpoint, client }
@@ -249,6 +257,27 @@ function missingPlan(found) {
 }
 
 /**
+ * One command at a time looks for the engine, starts it and repairs it: a second one waits, then finds the engine of the first.
+ * Without this it takes an engine that is still starting for one that cannot start. `work` must not ask the Kovo server
+ * anything (`ctx.sandboxUse`): that comes back here through {@link ensureRunning} and would wait for itself.
+ * @template R @param {RuntimeCtx} ctx @param {() => Promise<R>} work
+ */
+async function oneStart(ctx, work) {
+  const { engineLock } = linuxPaths(ctx.homedir)
+  let endTurn
+  try {
+    endTurn = await takeTurn(engineLock, ctx.sleep, () => ctx.log('linux runtime: waiting for another start of the engine'))
+  } catch (error) {
+    return blocked(`Kovo could not write ${engineLock}: ${error?.message ?? error}`, 'Make that folder writable for this user')
+  }
+  try {
+    return await work()
+  } finally {
+    endTurn()
+  }
+}
+
+/**
  * Make the selected engine answer without installing anything: a stopped Kovo rootless dockerd (e.g. after a reboot
  * on a host that denies lingering) is started on demand, idempotently (a live Kovo dockerd from the pidfile is only
  * waited for). Every stack command resolves its runtime through this, so any `kovo` command brings the engine back. A
@@ -257,7 +286,10 @@ function missingPlan(found) {
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult | InstallResult>}
  */
-export async function ensureRunning(ctx) {
+export const ensureRunning = ctx => oneStart(ctx, () => bringUp(ctx))
+
+/** {@link ensureRunning} for the holder of the start lock. @param {RuntimeCtx} ctx @returns {Promise<DetectResult | InstallResult>} */
+async function bringUp(ctx) {
   const found = await probe(ctx)
   if (found.kind === 'ready') {
     const broken = (await lacksUserBus(ctx, found)) || (await hasLinkedDataRoot(ctx, found))
@@ -265,6 +297,11 @@ export async function ensureRunning(ctx) {
   } else if (found.kind !== 'stopped') return describe(ctx, found)
   const p = linuxPaths(ctx.homedir)
   const ident = await identity(ctx)
+  try {
+    await stopSideEngines(ctx)
+  } catch (error) {
+    return couldNotStart(error)
+  }
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   const alive = pid !== undefined && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))
   const recorded = alive ? await recordedEngineDir(ctx) : null
@@ -280,20 +317,26 @@ export async function ensureRunning(ctx) {
       }
       started = await restartEngine(ctx, ident)
     } catch (error) {
-      return {
-        kind: 'blocked',
-        reason: `Kovo's rootless Docker is installed but could not be started: ${error?.message ?? error}`,
-        remediation: [{ title: 'Re-run setup to repair the sandbox', command: RESUME_COMMAND }],
-      }
+      return couldNotStart(error)
     }
   }
   const endpoint = `unix://${join(started.xdg, 'docker.sock')}`
   const how = alive && recorded === current ? `found dockerd pid ${pid}` : `started dockerd (${started.mode})`
   ctx.log(`linux runtime: ensureRunning ${how}; waiting for ${endpoint}`)
   if (!(await waitForEngine(ctx, endpoint, started.mode))) return engineDidNotStart(ctx, ident, started.mode)
+  if (!(await engineIsOn(ctx, endpoint, p.dataRoot))) return couldNotStart(`another Docker answers at ${endpoint}`)
   if (!(await buildxWorks(ctx, p)))
     return describe(ctx, { kind: 'needs_buildx', engine: 'kovo-rootless-docker', endpoint, client: p.docker })
   return ready('kovo-rootless-docker', endpoint, managedDocker(p))
+}
+
+/** @param {unknown} error @returns {Extract<DetectResult, { kind: 'blocked' }>} */
+function couldNotStart(error) {
+  return {
+    kind: 'blocked',
+    reason: `Kovo's rootless Docker is installed but could not be started: ${error instanceof Error ? error.message : error}`,
+    remediation: [{ title: 'Re-run setup to repair the sandbox', command: RESUME_COMMAND }],
+  }
 }
 
 /**
@@ -360,13 +403,14 @@ async function runningContainers(ctx, engine) {
 }
 
 /**
- * Stop the engine for a new start with limits, also under Kovo's own containers when no scan needs them: setup brings Kovo
+ * May the engine stop for a new start with limits? Also under Kovo's own containers when no scan needs them: setup brings Kovo
  * and its lab back afterwards. Anything else in it stays the user's decision.
  * @param {InstallCtx} ctx @param {Ready} engine @param {string} names the limits it lacks
- * @returns {Promise<{ kind: 'stopped' } | { kind: 'not_ours' | 'other_containers' | 'did_not_stop' }
+ * @returns {Promise<{ kind: 'may_stop', own: Parameters<typeof stopOwnEngine>[1] }
+ *   | { kind: 'not_ours' | 'other_containers' | 'did_not_stop' }
  *   | { kind: 'scans', scans: Exclude<ScanUse, { kind: 'none' }> }>}
  */
-async function stopForLimits(ctx, engine, names) {
+async function mayStopForLimits(ctx, engine, names) {
   const own = await engineProcess(ctx)
   if (own.kind !== 'user_service' && own.kind !== 'background') return { kind: 'not_ours' }
   const containers = await runningContainers(ctx, engine)
@@ -379,12 +423,12 @@ async function stopForLimits(ctx, engine, names) {
     if (scans.kind !== 'none') return { kind: 'scans', scans }
     ctx.notice({ kind: 'engine_restarting', names })
   }
-  return { kind: (await stopOwnEngine(ctx, own)) ? 'stopped' : 'did_not_stop' }
+  return { kind: 'may_stop', own }
 }
 
 /**
  * Why the engine that has to start again was not stopped, and what the user decides.
- * @param {InstallCtx} ctx @param {Exclude<Awaited<ReturnType<typeof stopForLimits>>, { kind: 'stopped' }>} left @param {string} names
+ * @param {InstallCtx} ctx @param {Exclude<Awaited<ReturnType<typeof mayStopForLimits>>, { kind: 'may_stop' }>} left @param {string} names
  */
 async function askEngineRestart(ctx, left, names) {
   const reason = `Docker started before this computer allowed it to limit containers (${names}), and it reads that only when it ` +
@@ -434,7 +478,7 @@ function blocked(reason, title) {
  * @returns {Promise<InstallResult>}
  */
 async function installWith(ctx, pinTable) {
-  const prepared = await prepareEngine(ctx, pinTable)
+  const prepared = await oneStart(ctx, () => prepareEngine(ctx, pinTable))
   const result = prepared.kind === 'ready' ? await withLimits(ctx, prepared, pinTable) : prepared
   if (result.kind !== 'ready') return result
   await dropOfferedScript(ctx)
@@ -463,10 +507,14 @@ async function withLimits(ctx, engine, pinTable) {
     case 'blocked':
       return { kind: 'blocked', reason: gap.reason, remediation: gap.remediation }
     case 'restart': {
-      const stop = await stopForLimits(ctx, engine, gap.names)
-      if (stop.kind !== 'stopped') return askEngineRestart(ctx, stop, gap.names)
-      ctx.log(`linux runtime: starting the engine again so that it can limit containers (${gap.names})`)
-      const again = await prepareEngine(ctx, pinTable)
+      const stop = await mayStopForLimits(ctx, engine, gap.names)
+      if (stop.kind !== 'may_stop') return askEngineRestart(ctx, stop, gap.names)
+      const again = await oneStart(ctx, async () => {
+        if (!(await stopOwnEngine(ctx, stop.own))) return null
+        ctx.log(`linux runtime: starting the engine again so that it can limit containers (${gap.names})`)
+        return prepareEngine(ctx, pinTable)
+      })
+      if (again === null) return askEngineRestart(ctx, { kind: 'did_not_stop' }, gap.names)
       if (again.kind !== 'ready' || (await engineLimitsGap(ctx, again)).kind === 'none') return again
       const still = `Docker still cannot limit containers (${gap.names}) after a new start. Every scan worker needs these limits`
       if (await mayAskRestart(ctx, 'limits')) return blocked(cannotScan(still), 'Restart this computer')
@@ -481,7 +529,10 @@ async function withLimits(ctx, engine, pinTable) {
   }
 }
 
-/** @param {RuntimeCtx} ctx @param {PinTable} pinTable @returns {Promise<InstallResult>} */
+/**
+ * Only for the holder of the start lock ({@link oneStart}).
+ * @param {RuntimeCtx} ctx @param {PinTable} pinTable @returns {Promise<InstallResult>}
+ */
 async function prepareEngine(ctx, pinTable) {
   const found = await probe(ctx)
   if (found.kind === 'blocked') return found
@@ -529,10 +580,12 @@ async function prepareEngine(ctx, pinTable) {
     const again = hasData ? await probe(ctx) : found
     if (again.kind === 'ready') return again
   }
+  await stopSideEngines(ctx)
   const { mode, xdg } = await startEngine(ctx, ident)
   const endpoint = `unix://${join(xdg, 'docker.sock')}`
   ctx.log(`linux runtime: dockerd started (${mode}); waiting for ${endpoint}`)
   if (!(await waitForEngine(ctx, endpoint, mode))) return engineDidNotStart(ctx, ident, mode)
+  if (!(await engineIsOn(ctx, endpoint, p.dataRoot))) return couldNotStart(`another Docker answers at ${endpoint}`)
   return (await repairBuildx(ctx, p, pins)) ?? ready('kovo-rootless-docker', endpoint, managedDocker(p))
 }
 
