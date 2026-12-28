@@ -11,7 +11,7 @@
 
   Each lens returns `{class: stale | contradiction | duplicate | verbose, file:line, evidence (code file:line or flag --help), edit, bytesSaved}` (structured rows only; no doc bodies).
 
-- **Apply:** Neon branches (`agents/docs-daily-audit-<date>-neon`, authored ONLY by Gemini Neon per [`agent-docs-authorship.md`](agent-docs-authorship.md), apply jobs use `neon-low`, trailer `Agent-docs-author: gemini-4-neon`, NOT counted as `unjustified_gemini_spawns`). For `~/foundry`, dispatch via `kovo-dispatch.mjs --repo foundry` and hand off in batches to `@foundry-warm-farm-ops`. Human-only decisions ([`human-only-decisions.md`](human-only-decisions.md)) or any safety, telemetry, confirmation-kernel, or `0`-FP meaning change are **never** auto-applied — put them on a `<pino-action>` card instead.
+- **Apply:** Neon branches (`agents/docs-daily-audit-<date>-neon`, per [`agent-docs-authorship.md`](agent-docs-authorship.md), apply jobs use `neon-low`). For `~/foundry`, dispatch via `kovo-dispatch.mjs --repo foundry` and hand off in batches to `@foundry-warm-farm-ops`. Human-only decisions ([`human-only-decisions.md`](human-only-decisions.md)) or any safety, telemetry, confirmation-kernel, or `0`-FP meaning change are **never** auto-applied — put them on a `<pino-action>` card instead.
 - **Report:** post **one** update card summarizing applied/proposed edits and bytes saved; stay **100% silent** when nothing is found ([`quiet-turns-and-memory.md`](quiet-turns-and-memory.md)).
 
 ## Checks & Guardrails (H1–H4)
@@ -70,4 +70,4 @@ H1 and H3 run inline (`$0`, ~1s).
      console.log(JSON.stringify({base:B,normativeBefore:before.size,normativeAfter:after.size,dropped:dropped.length,sample:dropped.slice(0,20).map(s=>s.slice(0,140))}))'
      ```
 
-   - validate with the pre-enqueue checks in [`agent-docs-authorship.md`](agent-docs-authorship.md), `node --test tests/check-agent-docs-tags.test.ts`, `bash scripts/run-fast-tests.sh --suites-only --file tests/sys-contract-canary.test.ts`, and `bash scripts/worker-gate.sh --preflight`; enqueue via `node scripts/lib/merge-train-queue.mjs enqueue --branch agents/docs-daily-audit-<date>-neon` (or `scripts/merge-stream.sh` when P0 queue is empty; `~/foundry` branches batched to `@foundry-warm-farm-ops`).
+   - validate with the pre-enqueue checks in [`agent-docs-authorship.md`](agent-docs-authorship.md), `node --test tests/check-agent-docs-tags.test.ts`, and `bash scripts/run-fast-tests.sh --suites-only --file tests/sys-contract-canary.test.ts`; enqueue via `node scripts/lib/merge-train-queue.mjs enqueue --branch agents/docs-daily-audit-<date>-neon` (or `scripts/merge-stream.sh` when P0 queue is empty; `~/foundry` branches batched to `@foundry-warm-farm-ops`).

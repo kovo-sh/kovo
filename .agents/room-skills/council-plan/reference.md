@@ -98,7 +98,7 @@ Every seat MUST open its proposal with a **Bitter-Lesson Sniff Test** table clas
 
 Write `<artifactDir>/scratch/council-brief-<slug>.md`:
 
-1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils paste the `$0` death-map table + `Triggers` block verbatim and target `RANKED_BOTTLENECK`.
+1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils follow the [Recall-Council Loop](#recall-council-loop).
 2. **Scoped Bitter-Lesson Check & Smoking-Gun Snippets:** 1–2 paragraph summary + 3–6 snippets per [Bitter-Lesson Falsification Protocol §1–2](#bitter-lesson-falsification-protocol).
 3. **Hard Invariants & Constraints:** `0.0%` clean-twin FP, R3-05, Bitter-Lesson doctrine (`AGENTS.md`), polyglot / anti-overfitting check, no invented caps ([`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)), and explicit human sign-off for any Harness Design Law / compaction / KV-prefix / concurrency / turn-phase gating change ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
 4. **Key Codebase Anchors:** repo-relative paths + subsystems to inspect read-only at `HEAD`.
@@ -106,7 +106,7 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md`:
    - **Opening — Bitter-Lesson Sniff Test** (mandatory, before §1; [table](#3-seat-level-bitter-lesson-sniff-test-opening-of-every-6-section-contract)).
    1. Root structural diagnosis (`file:line` evidence tied to the verbatim smoking-gun snippets)
    2. Core paradigm shift & replacement architecture (with diagram)
-   3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**); end every proposed move with the [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report) plus `Data:` (one measured number with its source)
+   3. Every bold move, ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**); end every proposed move with the [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report) plus `Data:` (one measured number with its source)
    4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = real compile/import dependencies only, per [`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md) item 2; every stream declares `Landing: main | cutover`)
    5. Falsifiable milestone gates & held-out evaluation criteria
    6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
@@ -172,7 +172,7 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 4. **Triangulation Matrix:** rows keyed to numbered moves `M1…Mn`; columns = 5 seats (one cell per seat: `for`, `against: <their alternative>`, `silent`, or `dropped`) + Triangulated Decision (unanimous vs unique catches, same-family vs cross-family agreement, tension resolutions).
 5. **Empirical / Ground-Truth Cross-Check:** map real bugs/traces/benchmark failures against proposed moves to catch blind spots all 5 seats missed.
 6. **Architecture Diagram (`mermaid`):** one clean `flowchart LR`.
-7. **Top 5–6 Ranked Concrete Moves (`M1…Mn`):** number moves `M1…Mn`; for each move include modules to create/edit, exact legacy wordlists/cages/paths to delete, Bitter-Lesson disposition (`Deletes Heuristic/Cage` vs `Residual Heuristic (Debt)`), safety/review gates, plus:
+7. **Ranked Concrete Moves (`M1…Mn`):** for each move include modules to create/edit, exact legacy wordlists/cages/paths to delete, Bitter-Lesson disposition (`Deletes Heuristic/Cage` vs `Residual Heuristic (Debt)`), safety/review gates, plus:
    - [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report);
    - `Data:` measured number citing the Empirical Cross-Check row or the seat file it came from;
    - `Confidence: high|medium|low — <one-line reason>`.

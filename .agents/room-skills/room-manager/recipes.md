@@ -14,7 +14,7 @@ node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" \
   --title "<= 8 plain words" --why "<= 15-word purpose" [--hold]
 
 # Small host-plumbing job on Opus (mechanical non-kernel work defaults to Codex sol: rules/routing-ladder.md)
-node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --effort medium --no-pre-enqueue-check [--hold]
+node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --no-pre-enqueue-check [--hold]
 
 # Codebase research / forensics / architecture lookups (read-only: Read,Grep,Glob,Agent; --out written locally)
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode research --out "$OUT"

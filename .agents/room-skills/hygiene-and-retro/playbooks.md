@@ -11,7 +11,7 @@ node -e '
 const fs=require("fs"),os=require("os"),p=require("path");const S=process.env.KOVO_STATE_DIR||p.join(os.homedir(),".config/kovo");
 const r=(()=>{try{const j=JSON.parse(fs.readFileSync(p.join(S,"pool-leases.json"),"utf8"));return Object.values(j.leases||j).filter(l=>l.expiresAt>Date.now()&&!/^(merge|pre-enqueue)/.test(l.jobKind)).length}catch{return null}})();
 const q=(()=>{try{return JSON.parse(fs.readFileSync(p.join(S,"merge-train-queue.json"),"utf8")).entries.filter(e=>e.state==="queued"||e.state==="in_flight").length}catch{return null}})();
-const red=fs.existsSync(p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"main-red.lock"));const pr=fs.readFileSync(p.join(S,"priorities.md"),"utf8").split("<!-- AUTO:LIVE-END -->").pop();
+const red=fs.existsSync(p.join(process.env.KOVO_GATE_STATE_DIR||p.join(os.homedir(),".config/kovo"),"main-red.lock"));const pr=fs.readFileSync(p.join(S,"priorities.md"),"utf8").split("<!-- AUTO:LIVE-END -->").pop().replace(/^## Hygiene retro log[\s\S]*?(?=^## |(?![\s\S]))/m,"");
 console.log(JSON.stringify({runningWorkers:r,mergeReady:q,mainRed:red,p0Open:/\bP0\b|release cut|RELEASE/.test(pr)}))'
 ```
 
@@ -110,7 +110,7 @@ The hygiene runner checks every merged `fix-p0-kernel-*` branch: each needs a cl
 
 ### A3. Green night (ALL of A–G green): silent
 
-Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene retro log` **below** `<!-- AUTO:LIVE-END -->` (create heading if missing; never write inside AUTO:LIVE markers; keep only the latest 7 entries = 42 lines). **Post nothing to chat** ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
+Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene retro log` at the end of the file (create heading if missing; keep only the latest 7 entries = 42 lines). **Post nothing to chat** ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
 
 ```text
 - 2026-12-04 06:00 retro GREEN (24h): workers=<n> exit42=<x>% implement p50/p90=<a>/<b>m over30=<x>%
@@ -127,7 +127,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
    - `workers/stragglers`: `{branch, durMin, cause class, fix lease}`
    - `merge/flakes`: `{test file, failure class, root-cause file:line, proposed deterministic fix}`
    - `coord`: `{waste class, minutes lost, rule or skill edit to propose}`
-2. **Auto-fix concrete gate flakes.** Each `merge/flakes` row with a concrete root cause gets one implement worker on `agents/fix-gate-flake-<slug>` (`fix(gate):` / `test(worker-gate):`). Fix the mechanism (deterministic ordering, isolated state, injected clocks); never bump timeouts or add retries; quarantine (`tests/QUARANTINE.json`) only when intractable. Gate-repair commits are **`tests/` only** unless carrying `Kernel-change:` + `Reviewed-by:` (R3-05 §4). Stragglers and coordinator findings are **proposals**, not auto-fixes.
+2. **Auto-fix concrete gate flakes.** The host already dispatches one `fix-flaky-<slug>` worker per recurring flake (`scripts/lib/flaky-test-dispatch.mts`, ledger `~/.config/kovo/flaky-tests.jsonl`), so skip any file with a live owner there. Each remaining `merge/flakes` row with a concrete root cause gets one implement worker on `agents/fix-gate-flake-<slug>` (`fix(gate):` / `test(worker-gate):`). Fix the mechanism (deterministic ordering, isolated state, injected clocks); never bump timeouts or add retries; never quarantine (`tests/QUARANTINE.json` is capped at 0 cases). Gate-repair commits are **`tests/` only** unless carrying `Kernel-change:` + `Reviewed-by:` (R3-05 §4). Stragglers and coordinator findings are **proposals**, not auto-fixes.
 3. **Surface exactly one morning card** (unfenced in the real message; set `supersedes` to yesterday's open retro card) and append the 6-line log entry (`ANOMALY` + `<letter>=RED`):
 
    ```xml
@@ -218,13 +218,11 @@ Run `sys-contract-canary` on a pool node, never the Pino host ([`max-throughput/
 
 Dry-run first, print counts only, then delete (never touch live work):
 
-1. **Merged branches:** `git branch --merged main --list 'agents/*'` minus running workers or queued merges → `git branch -d` (never `-D`).
-2. **Orphaned worktrees:** `git worktree prune`; remove `/tmp/wt-*` (`git worktree remove`, no `--force`) only if branch is merged/deleted, tree is clean, and no running worker owns it. Never touch `~/.cache/kovo/merge-slots/*`.
-3. **Logs >14 days:** `find ~/.config/kovo/{worker-logs,merge-logs,merge-queue-logs} -type f -mtime +14` (count, then `-delete`; run A1 first).
-4. **Docker:** `docker builder prune --filter until=168h -f` and `docker image prune -f` (dangling only). Never prune volumes, warm-farm containers, or tagged `kovo*:local-dev` images.
-5. **Every remote pool node** (iterate `node scripts/pool-scheduler.mjs status --json` `.nodes[]` where `name != "local"`, never hardcode hosts): run via `ssh -o BatchMode=yes -- <node> '<cmd>'` (Docker GC via `node scripts/pool-scheduler.mjs gc [--node-name <node>] --dry-run` first; extend `foundry/scripts/remote-lab-exec.sh` when applicable). Clear bundle/result `mktemp` dirs >14 days. Never delete under `~/warm-farm` except via `warm-oss-farm.sh down --purge`.
-6. **Capacity:** `df -P /` free `>= 15%` per host and every pool node `online` in `pool-scheduler.mjs status --json`.
-7. Log `{branchesDeleted, worktreesRemoved, logsDeleted, dockerReclaimedGB}` per host. Card only on refused step, `< 15%` free, or offline node.
+1. **Branches, worktrees, logs:** `kovo-dispatch` already runs `node scripts/kovo-housekeeping.mts --apply` every 6 h. Nightly, run it with `--dry-run --json` and log what it plans or keeps; never repeat its deletions by hand. It skips two places: remove `/tmp/wt-*` (`git worktree remove`, no `--force`) only if the branch is merged/deleted, the tree is clean and no running worker owns it; and count, then `-delete`, `~/.config/kovo/merge-queue-logs` files older than 14 days. Never touch `~/.cache/kovo/merge-slots/*`.
+2. **Docker:** `docker builder prune --filter until=168h -f` and `docker image prune -f` (dangling only). Never prune volumes, warm-farm containers, or tagged `kovo*:local-dev` images.
+3. **Every remote pool node** (iterate `node scripts/pool-scheduler.mjs status --json` `.nodes[]` where `name != "local"`, never hardcode hosts): run via `ssh -o BatchMode=yes -- <node> '<cmd>'` (Docker GC via `node scripts/pool-scheduler.mjs gc [--node-name <node>] --dry-run` first; extend `foundry/scripts/remote-lab-exec.sh` when applicable). Clear bundle/result `mktemp` dirs >14 days. Never delete under `~/warm-farm` except via `warm-oss-farm.sh down --purge`.
+4. **Capacity:** `df -P /` free `>= 15%` per host and every pool node `online` in `pool-scheduler.mjs status --json`.
+5. Log `{branchesDeleted, worktreesRemoved, logsDeleted, dockerReclaimedGB}` per host. Card only on refused step, `< 15%` free, or offline node.
 
 ## Playbook G — Warm-farm & `$0`-cassette freshness (daily)
 
