@@ -396,7 +396,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
     personaScopeMismatchesByRun: Map<string, unknown>
     personaScopeMismatchKeysByRun: Map<string, unknown>
     ephemeralTokenDigestsByRun: Map<string, unknown>
-    redactedSecretsByRun: Map<string, unknown>
+    redaction: { redactedSecretsByRun: Map<string, unknown> }
   }
   assert.equal(brokerPriv.sessionJars.size, 0)
   assert.equal(brokerPriv.latestScopeRevisionByRun.size, 0)
@@ -404,5 +404,5 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
   assert.equal(brokerPriv.personaScopeMismatchesByRun.size, 0)
   assert.equal(brokerPriv.personaScopeMismatchKeysByRun.size, 0)
   assert.equal(brokerPriv.ephemeralTokenDigestsByRun.size, 0)
-  assert.equal(brokerPriv.redactedSecretsByRun.size, 0)
+  assert.equal(brokerPriv.redaction.redactedSecretsByRun.size, 0)
 })

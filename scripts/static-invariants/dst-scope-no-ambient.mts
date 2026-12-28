@@ -12,8 +12,10 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 const SWARM = 'src/server/engine/coding-swarm'
 const DST_SCOPE: readonly string[] = [
   'src/server/app/cli/seed-cli-ports.ts',
+  'src/server/boundary/transport/broker-load-audit.ts',
   'src/server/boundary/transport/broker-origin-quiesce.ts',
   'src/server/boundary/transport/broker-recording.ts',
+  'src/server/boundary/transport/broker-redaction-registry.ts',
   'src/server/boundary/transport/broker-wire-deadline.ts',
   'src/server/boundary/transport/broker.ts',
   'src/server/boundary/transport/origin-budget-breaker.ts',
