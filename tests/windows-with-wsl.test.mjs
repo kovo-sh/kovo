@@ -39,15 +39,19 @@ function fakeDownloads(t) {
   }
 }
 
+function tempHome(t) {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-with-wsl-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  return home
+}
+
 /**
  * Install the sandbox on a computer with this Windows build, these features and this answer to `wsl --version` (null: only
  * the `wsl.exe` built into Windows, or none).
  */
-async function install(t, { build, features, version, exit = 0 }) {
+async function install(t, { build, features, version, exit = 0, home = tempHome(t) }) {
   fakeDownloads(t)
-  const home = mkdtempSync(join(tmpdir(), 'kovo-with-wsl-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
-  mkdirSync(join(home, '.kovo'))
+  mkdirSync(join(home, '.kovo'), { recursive: true })
   const elevated = []
   const wsl = []
   const exec = async (cmd, args) => {
@@ -280,6 +284,21 @@ test('uninstall offers to remove the WSL Kovo turned on only while no other dist
     assert.equal(shared.wsl, 'none')
     assert.doesNotMatch(shared.message, /WSL|wsl --uninstall/)
   }
+})
+
+test('install, purge, install, purge: only the first purge finds that Kovo turned WSL on', async t => {
+  const home = tempHome(t)
+  const exec = async (cmd, args) => (cmd === 'wsl' && args[0] === '--version' ? ok(CURRENT) : ok())
+  const purge = () =>
+    windows.cleanup({ exec, fs: fsp, homedir: () => home, log: () => {} }, { purge: true })
+
+  const first = await install(t, { home, build: WINDOWS_11, features: [], version: null })
+  assert.equal(first.marker, true)
+  assert.equal((await purge()).wsl, 'kept')
+  // WSL stayed, so the second install finds it there.
+  const again = { home, build: WINDOWS_11, features: [VM_PLATFORM], version: CURRENT }
+  assert.equal((await install(t, again)).marker, false)
+  assert.equal((await purge()).wsl, 'none')
 })
 
 // ---- A failure that was already shown

@@ -198,24 +198,8 @@ const exists = (ctx, path) => ctx.fs.readFile(path, 'utf8').then(() => true, () 
  * stays. Older versions also wrote it where the user already had WSL, so {@link cleanup} looks for other distros too.
  */
 const wslTurnedOnMarker = ctx => join(kovoDir(ctx), 'wsl-turned-on')
-/**
- * The same note after a purge, which deletes Kovo's folder while WSL stays: a value beside WSL's own settings of this user. A
- * later install finds WSL there and cannot tell who turned it on.
- */
-const WSL_TURNED_ON_VALUE = 'KovoTurnedOnWsl'
-/** Whether an earlier purge left {@link WSL_TURNED_ON_VALUE}. @param {RuntimeCtx} ctx */
-async function wslNoteLeft(ctx) {
-  const r = await run(ctx, 'reg', ['query', LXSS_KEY, '/v', WSL_TURNED_ON_VALUE])
-  return r.code === 0 && r.stdout.includes(WSL_TURNED_ON_VALUE)
-}
-/** Leave the note, or take it back once WSL is gone. @param {RuntimeCtx} ctx @param {boolean} left @param {boolean} keep */
-async function settleWslNote(ctx, left, keep) {
-  if (left === keep) return
-  const change = keep ? ['add', LXSS_KEY, '/v', WSL_TURNED_ON_VALUE, '/t', 'REG_DWORD', '/d', '1', '/f']
-    : ['delete', LXSS_KEY, '/v', WSL_TURNED_ON_VALUE, '/f']
-  const r = await run(ctx, 'reg', change)
-  if (r.code !== 0) ctx.log(`windows: could not ${change[0]} the note about WSL (code ${r.code}): ${r.stderr.trim()}`)
-}
+/** A value beside WSL's own settings that a purge by a build of December 2026 left behind: {@link cleanup} only deletes it. */
+const OLD_WSL_NOTE = 'KovoTurnedOnWsl'
 /** Present while the last kovo-dockerd-up failed: a second failure in a row is a repeated, diagnosed one. */
 const dockerdFailedMarker = ctx => join(kovoDir(ctx), 'run', 'dockerd-up-failed')
 
@@ -781,7 +765,8 @@ export async function retire(ctx) {
 /**
  * Remove only what Kovo installed: the `kovo` distro, the resume logon task, what {@link START_MENU_REMOVE} names,
  * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them);
- * `wsl` says so when Kovo turned them on, WSL is still there and no other distro is registered.
+ * `wsl` says so when Kovo turned them on, WSL is still there and no other distro is registered. A purge forgets who turned
+ * WSL on, so only the first one says it.
  * @param {RuntimeCtx} ctx @param {{ purge: boolean }} opts
  * @returns {Promise<{ kind: 'cleaned', removed: string[], wsl: 'kept' | 'none' } | Blocked>}
  */
@@ -798,11 +783,11 @@ export async function cleanup(ctx, { purge }) {
     await ctx.fs.rm(dir, { recursive: true, force: true })
     removed.push(dir)
   }
-  const noteLeft = await wslNoteLeft(ctx)
-  const ours = (noteLeft || (await exists(ctx, wslTurnedOnMarker(ctx)))) && (await wslPackage(ctx)) !== 'absent'
+  const ours = (await exists(ctx, wslTurnedOnMarker(ctx))) && (await wslPackage(ctx)) !== 'absent'
   // Without purge the marker stays: a later purge still has to say that WSL stays.
   if (purge) {
-    await settleWslNote(ctx, noteLeft, ours)
+    // `reg delete` fails the same way for a value that is not there, which is the usual case.
+    await run(ctx, 'reg', ['delete', LXSS_KEY, '/v', OLD_WSL_NOTE, '/f'])
     await ctx.fs.rm(wslTurnedOnMarker(ctx), { recursive: true, force: true })
   }
   return { kind: 'cleaned', removed, wsl: ours && !(await wslInUse(ctx)) ? 'kept' : 'none' }

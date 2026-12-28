@@ -1,6 +1,6 @@
 // Small things a Windows user met in setup: a lock file another process has open never stops setup, the download of Kovo's
 // images is a step of its own, the job that brings Kovo back also checks that scans can run, a lab failure setup has shown is
-// not shown again, and an uninstall cleans up after Kovo and remembers who turned WSL on.
+// not shown again, and an uninstall leaves nothing of Kovo's behind and says once that Kovo turned WSL on.
 // Hermetic: the real CLI, job records and Windows runtime over a temp home; Docker, WSL, PowerShell, the Windows registry and
 // the image registry are fakes.
 import assert from 'node:assert/strict'
@@ -366,7 +366,8 @@ function computer() {
   const reg = ([verb, , , name]) => {
     if (verb === 'query')
       return pc.values.has(name) ? ok(`    ${name}    REG_DWORD    0x1\r\n`) : fail()
-    pc.values[verb === 'add' ? 'add' : 'delete'](name)
+    if (verb === 'delete') return pc.values.delete(name) ? ok() : fail()
+    pc.values.add(name)
     return ok()
   }
   pc.runner = async (cmd, args) => {
@@ -382,35 +383,66 @@ function computer() {
 
 const TURNED_ON = /Windows Subsystem for Linux \(WSL\), which Kovo turned on/
 
-test('a purge after a reinstall still says that Kovo turned WSL on, until WSL is gone', async t => {
+const OLD_NOTE = 'KovoTurnedOnWsl'
+
+/** Uninstall Kovo on `pc`; the message. */
+async function uninstalled(h, pc, ...flags) {
+  const out = await h.cli(['uninstall', ...flags, '--json'], { runner: pc.runner })
+  assert.equal(out.envelope.status, 'ok', out.stdout)
+  assert.equal(existsSync(h.home), !flags.includes('--purge'))
+  return out.data.message
+}
+
+const reinstall = async h => assert.equal((await h.cli(FIRST_SETUP)).data.complete, true)
+
+test('the first purge says that Kovo turned WSL on and how to turn it off; one after a reinstall does not', async t => {
   const pc = computer()
   const h = await finished(t)
-  const purge = async () => {
-    const out = await h.cli(['uninstall', '--purge', '--json'], { runner: pc.runner })
-    assert.equal(out.envelope.status, 'ok', out.stdout)
-    assert.ok(!existsSync(h.home))
-    return out.data.message
-  }
-  const reinstall = async () => assert.equal((await h.cli(FIRST_SETUP)).data.complete, true)
   writeFileSync(join(h.home, 'wsl-turned-on'), '')
-  const first = await purge()
+  const first = await uninstalled(h, pc, '--purge')
   assert.match(first, TURNED_ON)
-  assert.match(first, /left a note of this in your Windows registry/)
-  await reinstall()
-  assert.match(await purge(), TURNED_ON)
-  assert.equal(pc.values.size, 1)
+  assert.match(first, /to turn it off later.*`wsl --uninstall`.*"Turn Windows features on or off"/)
+  assert.doesNotMatch(first, /registry/)
+  assert.equal(pc.values.size, 0, 'nothing of Kovo is in the registry')
 
-  await reinstall()
+  await reinstall(h)
+  assert.equal(await uninstalled(h, pc, '--purge'), 'Kovo was uninstalled.')
+  assert.equal(pc.values.size, 0)
+})
+
+test('a purge deletes the registry value an older build left, and does not go by it', async t => {
+  const pc = computer()
+  const h = await finished(t)
+  pc.values.add(OLD_NOTE).add('OOBEComplete')
+  assert.equal(await uninstalled(h, pc, '--purge'), 'Kovo was uninstalled.')
+  assert.deepEqual([...pc.values], ['OOBEComplete'], "WSL's own settings stay")
+})
+
+test('a plain uninstall keeps the note in the data folder, so a later purge still names WSL', async t => {
+  const pc = computer()
+  const h = await finished(t)
+  const marker = join(h.home, 'wsl-turned-on')
+  writeFileSync(marker, '')
+  await uninstalled(h, pc)
+  assert.ok(existsSync(marker))
+  assert.equal(pc.values.size, 0)
+  await reinstall(h)
+  assert.match(await uninstalled(h, pc, '--purge'), TURNED_ON)
+  assert.equal(pc.values.size, 0)
+})
+
+test('a purge says nothing about a WSL that is gone', async t => {
+  const pc = computer()
   pc.wsl = false
-  assert.doesNotMatch(await purge(), TURNED_ON)
-  assert.equal(pc.values.size, 0, 'the note goes with WSL')
+  const h = await finished(t)
+  writeFileSync(join(h.home, 'wsl-turned-on'), '')
+  assert.doesNotMatch(await uninstalled(h, pc, '--purge'), TURNED_ON)
 })
 
 test('where the user had WSL, no purge claims it or leaves a note', async t => {
   const pc = computer()
   const h = await finished(t)
-  const out = await h.cli(['uninstall', '--purge', '--json'], { runner: pc.runner })
-  assert.equal(out.data.message, 'Kovo was uninstalled.')
+  assert.equal(await uninstalled(h, pc, '--purge'), 'Kovo was uninstalled.')
   assert.equal(pc.values.size, 0)
 })
 
