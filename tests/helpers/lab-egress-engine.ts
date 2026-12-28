@@ -121,8 +121,8 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
           ),
         )
       if (args[0] === 'exec' && args.at(-1)?.startsWith('/data/lab-ext/')) return mine(ok())
-      // A failed boot asks whether the engine still answers (`engineAnswers`): this one is alive.
-      if (args[0] === 'version') return mine(ok('29.1.3\n'))
+      // A failed boot asks whether the engine still answers (`engineAnswers`): this one is alive (not recorded: no boot step).
+      if (args[0] === 'version') return ok('29.1.3\n')
       const networks = options.networks ?? []
       if (cmd === 'network ls --quiet')
         return mine(ok(networks.map((_, i) => `net${i}\n`).join('')))
