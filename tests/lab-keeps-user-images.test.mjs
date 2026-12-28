@@ -256,8 +256,7 @@ test(
     t.after(() => realDocker(['image', 'rm', ref]))
     const made = realDocker(['import', tar, ref])
     assert.equal(made.code, 0, made.stderr)
-    const idOf = () =>
-      (realDocker(['image', 'inspect', '--format', '{{.Id}}', ref])).stdout.trim()
+    const idOf = () => realDocker(['image', 'inspect', '--format', '{{.Id}}', ref]).stdout.trim()
     const before = idOf()
 
     const calls = []
