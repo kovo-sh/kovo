@@ -2,10 +2,10 @@
 // removes only what is certainly this Kovo's (`ours`). A thing that carries Kovo's label but may belong to another Kovo on
 // the same engine is `unsure`: it is named, never removed. Everything else is `foreign` and is not mentioned.
 import { readFileSync } from 'node:fs'
-import { BUILD_LABEL, GATE_IMAGE } from './lab-egress.mjs'
+import { GATE_IMAGE } from './lab-egress.mjs'
 import { BUILDKIT_IMAGE } from './lab-build.mjs'
-import { RELAY_LABEL } from './lab-engine.mjs'
-import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from './lab-network.mjs'
+import { PROJECT_LABEL } from './lab-network.mjs'
+import { inScope, isLab, labProjectOf } from './lab-scope.mjs'
 import { BUNDLED_COMPOSE } from './stack-files.mjs'
 import {
   inspected, isKovoLabelled, isKovoRef, isOtherKovos, isStackContainer, otherKovo, repositoryOf, stackNetworkOwner, stackVolumeOwner,
@@ -23,8 +23,9 @@ export { otherKovo }
  * @typedef {import('./stack-owner.mjs').Owner} Owner
  * @typedef {{ id: string, tags: string[], digests: string[], labels: Labels, layers: string[], size: number, tagged: string }}
  *   Image `tagged`: when this engine got the image's name (its pull or build)
- * @typedef {{ home: string, project: string, kovoImage: string, workerImage: string }} KovoNames `project`: the compose
- *   project of the Kovo stack
+ * @typedef {import('./lab-scope.mjs').LabScope} LabScope
+ * @typedef {{ home: string, project: string, kovoImage: string, workerImage: string, labs: LabScope }} KovoNames
+ *   `project`: the compose project of the Kovo stack; `labs`: the labs that are this Kovo's
  */
 
 /** @type {string[] | undefined} */
@@ -44,11 +45,8 @@ function proxyImageRefs() {
 /** @param {Image} image */
 export const isProxyImage = image => proxyImageRefs().some(ref => hasRef(image, ref))
 
-/** The builder of a lab's images: its container and its cache volume carry no label, only this name. */
-const LAB_BUILDER = new RegExp(`^buildx_buildkit_${LAB_PROJECT_PREFIX}.+-build\\d+(?:_state)?$`)
-
-const isLab = project => typeof project === 'string' && project.startsWith(LAB_PROJECT_PREFIX)
-const labProjectOf = labels => [labels[PROJECT_LABEL], labels[RELAY_LABEL], labels[BUILD_LABEL]].find(isLab)
+/** Whose a lab's thing is: `foreign` when its lab may be another Kovo's. @param {string} lab @param {LabScope} labs @returns {Owner} */
+const labOwner = (lab, labs) => (inScope(labs, project => project === lab) ? 'ours' : 'foreign')
 
 /** Every image, untagged ones included. @param {Docker} docker @returns {Promise<Image[]>} */
 export async function readImages(docker) {
@@ -66,21 +64,25 @@ export async function readImages(docker) {
 
 /** @param {Volume} volume @param {EngineState} state @param {KovoNames} names @returns {Owner} */
 export function volumeOwner(volume, state, names) {
-  if (isLab(volume.labels[PROJECT_LABEL]) || LAB_BUILDER.test(volume.name)) return 'ours'
+  const lab = labProjectOf(volume)
+  if (lab !== undefined) return labOwner(lab, names.labs)
   const owner = stackVolumeOwner(volume, state, names)
   return owner === 'foreign' && isKovoLabelled(volume.labels) ? 'unsure' : owner
 }
 
 /** @param {Network} network @param {EngineState} state @param {KovoNames} names @returns {Owner} */
 export function networkOwner(network, state, names) {
-  if (labProjectOf(network.labels) !== undefined) return 'ours'
+  const lab = labProjectOf(network)
+  if (lab !== undefined) return labOwner(lab, names.labs)
   const owner = stackNetworkOwner(network, state, names)
   return owner === 'foreign' && isKovoLabelled(network.labels) ? 'unsure' : owner
 }
 
 /** @param {Container} c @param {EngineState} state @param {KovoNames} names @returns {Owner} */
 export function containerOwner(c, state, names) {
-  if (labProjectOf(c.labels) !== undefined || LAB_BUILDER.test(c.name) || isStackContainer(c, names)) return 'ours'
+  const lab = labProjectOf(c)
+  if (lab !== undefined) return labOwner(lab, names.labs)
+  if (isStackContainer(c, names)) return 'ours'
   if (isOtherKovos(c, names)) return 'unsure'
   if (!isKovoLabelled(c.labels)) return 'foreign'
   // A scan's containers name no install. They are this Kovo's when they use its volumes, networks or images, unless
@@ -99,6 +101,11 @@ export const isKovoImage = image =>
   isLabImage(image) || [...image.tags, ...image.digests].some(isKovoRef)
 /** @param {Image} image */
 const isLabImage = image => isLab(image.labels[PROJECT_LABEL]) || image.tags.some(isLab)
+
+/** Built for a lab that may be another Kovo's. @param {Image} image @param {LabScope} labs */
+export const isOtherLabImage = (image, labs) =>
+  isLabImage(image) &&
+  !inScope(labs, project => image.labels[PROJECT_LABEL] === project || image.tags.some(tag => tag.startsWith(`${project}-`)))
 
 /** @param {Image} image @param {string} ref a reference as it was pulled */
 function hasRef(image, ref) {

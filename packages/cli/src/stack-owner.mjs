@@ -160,6 +160,25 @@ export function otherKovo(state, names) {
 export const onlyOtherKovo = (state, names) =>
   state.containers.some(c => isStackContainer(c, names)) ? null : otherKovo(state, names)
 
+/** The server of a Kovo from another folder, whatever its project name. @param {Container} c @param {StackNames} names */
+const isServerElsewhere = (c, names) => {
+  const project = c.labels[PROJECT_LABEL]
+  return project !== undefined && c.labels[SERVICE_LABEL] === 'kovo' && !isStackContainer(c, { ...names, project }) &&
+    (isKovoRef(c.ref) || c.volumes.includes(dataVolumeName(project)))
+}
+
+/**
+ * The folder of another Kovo on this engine, also one with a project name of its own: a second install gets `kovo-2`
+ * (`freeProject`). Its stack is told apart by that name, its labs are not. Null when there is none.
+ * @param {EngineState} state @param {StackNames} names @returns {string | null}
+ */
+export function kovoBeside(state, names) {
+  const same = otherKovo(state, names)
+  if (same !== null) return same
+  const server = state.containers.find(c => isServerElsewhere(c, names))
+  return server === undefined ? null : (server.labels[WORKING_DIR_LABEL] ?? server.name)
+}
+
 /** @param {Volume} volume @param {EngineState} state @param {StackNames} names @returns {Owner} */
 export function stackVolumeOwner({ name, labels }, state, names) {
   const users = state.containers.filter(c => c.volumes.includes(name))

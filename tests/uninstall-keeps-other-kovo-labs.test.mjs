@@ -1,6 +1,6 @@
 // A plain `kovo uninstall` in a Docker that only another Kovo uses leaves that Kovo's labs alone, and the only Kovo still
-// removes its own labs and keeps its data volume. The real CLI over a temp home and an in-memory Docker that, like the
-// real one, removes whatever it is told to.
+// removes its own labs and keeps its data volume. When both use it, only the labs this one has a record of go. The real
+// CLI over a temp home and an in-memory Docker that, like the real one, removes whatever it is told to.
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -119,6 +119,7 @@ function fakeDocker(state, refuse = () => null) {
     if (verb === 'ls') return list(group, args)
     if (verb === 'inspect')
       return lines(state[group].filter(named).map(row => JSON.stringify(shown[group](row))))
+    if (group === 'container' && verb === 'stop') return ok()
     assert.equal(verb, 'rm', `unexpected docker ${args.join(' ')}`)
     drop(group, named)
     return ok()
@@ -220,4 +221,76 @@ test('the only Kovo removes its own stack and labs, and keeps its data volume', 
     engine.state.volume.map(v => v.name),
     STACK_VOLUMES,
   )
+})
+
+const OTHER_LAB = 'kovo-lab-blog-89abcdef'
+const CACHE = lab => `buildx_buildkit_${lab}-build0_state`
+/** Another Kovo's containers beside this one's: under the same project name, or as a second install under its own. */
+const BESIDE = {
+  'the same project name': container(
+    'kovo-docker-proxy-1',
+    { [PROJECT]: 'kovo', [SERVICE]: 'docker-proxy', [FOLDER]: OTHER },
+    [],
+    [],
+  ),
+  'its own project name': container(
+    'kovo-2-kovo-1',
+    { [PROJECT]: 'kovo-2', [SERVICE]: 'kovo', [FOLDER]: OTHER },
+    ['kovo-2_kovo_data'],
+    [],
+  ),
+}
+/** Add a second lab, and the build cache of both. */
+function addLab(state) {
+  const labels = { [PROJECT]: OTHER_LAB }
+  const network = `${OTHER_LAB}_default`
+  state.container.push(container(`${OTHER_LAB}-web-1`, labels, [`${OTHER_LAB}_db`], [network]))
+  state.network.push({ name: network, labels })
+  state.volume.push({ name: `${OTHER_LAB}_db`, labels })
+  for (const lab of [LAB, OTHER_LAB]) state.volume.push({ name: CACHE(lab), labels: {} })
+}
+function recordLab(home, lab) {
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  const record = { projectId: 'p1', origin: 'http://web:3000', restore: null, hostPorts: [] }
+  writeFileSync(join(home, 'labs', `${lab}.json`), JSON.stringify(record), { mode: 0o600 })
+}
+const namesOf = (state, lab) =>
+  Object.values(state)
+    .flat()
+    .map(row => row.name)
+    .filter(name => name.includes(lab))
+    .sort()
+
+for (const [how, other] of Object.entries(BESIDE)) {
+  test(`two Kovos in one Docker, the other under ${how}: only the recorded lab goes, the other is named`, async t => {
+    const pc = computer(t)
+    recordLab(pc.home, LAB)
+    const state = kovoWithLab(pc.home)
+    state.container = [...state.container.filter(c => c.name !== other.name), other]
+    addLab(state)
+    const engine = fakeDocker(state)
+    const theirs = namesOf(engine.state, OTHER_LAB)
+    const answer = await pc.cli(engine)
+    assert.equal(answer.status, 'ok', JSON.stringify(answer))
+    assert.deepEqual(namesOf(engine.state, LAB), [])
+    assert.deepEqual(namesOf(engine.state, OTHER_LAB), theirs)
+    assert.ok(engine.state.container.some(c => c.name === other.name))
+    const note =
+      `Another Kovo, from ${OTHER}, uses this Docker too, so the labs that this Kovo has no record of ` +
+      `were left alone: ${OTHER_LAB}.`
+    assert.ok(answer.data.message.includes(note), answer.data.message)
+    const { result } = answer.data.steps.find(s => s.step === 'stop_labs')
+    assert.deepEqual(result, { kind: 'done', detail: `Removed 1 lab(s). ${note}` })
+  })
+}
+
+test('the only Kovo removes a lab with a record and one without', async t => {
+  const pc = computer(t)
+  recordLab(pc.home, LAB)
+  const engine = fakeDocker(kovoWithLab(pc.home))
+  addLab(engine.state)
+  const answer = await pc.cli(engine)
+  assert.equal(answer.status, 'ok', JSON.stringify(answer))
+  assert.deepEqual(namesOf(engine.state, 'kovo-lab-'), [])
+  assert.doesNotMatch(answer.data.message, /Another Kovo/)
 })
