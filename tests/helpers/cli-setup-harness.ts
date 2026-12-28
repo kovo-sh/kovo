@@ -189,6 +189,10 @@ export function harness(t: TestContext, platform = 'linux') {
       request: async (url: string) => {
         assert.fail(`Unexpected network request ${url}`)
       },
+      // No AppArmor sysctl of this computer: Ubuntu 24.04 restricts user namespaces and the preflight of `kovo up` refuses.
+      readTextFile: (path: string) => {
+        throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
+      },
       stdout: (chunk: string) => {
         stdout += chunk
       },
