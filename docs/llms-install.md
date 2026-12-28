@@ -29,8 +29,8 @@ a raw URL to fetch at that moment.
 - Pass `--json`. Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr.
 - Branch on the envelope `status` (or the exit code; they always agree). `data.message` carries the situational steps
   (the envelope has no top-level `message`).
-- When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written, except a line Kovo says the
-  user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
+- When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written (one that updates Kovo
+  is an installer or npm line instead), except a line Kovo says the user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
 - An entry whose `command` is `null` is something to do first, usually by the user or an admin of this computer: write its
   `remediation[].message` out in full in your reply and wait until they say it is done. Only then run the `command` of
   a later entry; running that one first only brings the same answer again.

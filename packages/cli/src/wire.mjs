@@ -8,6 +8,10 @@
 // guessing.
 
 import { createHash } from 'node:crypto'
+import { THIS_INSTALL, updateKovo } from './install-behind.mjs'
+
+/** The server sent something only a newer CLI can read. */
+const olderCli = () => `this Kovo CLI is older than its server; ${updateKovo(THIS_INSTALL, 'then retry')}.`
 
 /** seroval node type tags (SerovalNodeType). */
 const T = Object.freeze({
@@ -193,7 +197,7 @@ export function decodeNode(root) {
       case T.Plugin: {
         const tag = typeof node.c === 'string' ? decodeString(node.c) : ''
         if (tag !== TSR_ERROR_PLUGIN_TAG) {
-          throw new Error(`Unsupported RPC response plugin ${JSON.stringify(tag)}; upgrade @kovo-sh/cli to match the server.`)
+          throw new Error(`Unsupported RPC response plugin ${JSON.stringify(tag)}: ${olderCli()}`)
         }
         const err = assign(node.i, new Error(''))
         const message = node.s && typeof node.s === 'object' ? decode(node.s.message, depth) : undefined
@@ -206,7 +210,7 @@ export function decodeNode(root) {
         return assign(node.i, node.s ? value : Object.assign(new Error('RPC promise rejected.'), { cause: value }))
       }
       default:
-        throw new Error(`Unsupported RPC response node type ${String(node.t)}; upgrade @kovo-sh/cli to match the server.`)
+        throw new Error(`Unsupported RPC response node type ${String(node.t)}: ${olderCli()}`)
     }
   }
   return decode(root, 0)

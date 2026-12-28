@@ -2,6 +2,7 @@
 // they match their pinned size and hash. Every download and file access goes through the injected `ctx`.
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { THIS_INSTALL, updateKovo } from '../install-behind.mjs'
 
 /**
  * @typedef {{ title: string, command: string }} Remediation
@@ -111,7 +112,7 @@ async function fetchInto(ctx, { url, file, part, size, progress }) {
     return failed(
       res.status === 404
         ? `Alpine no longer serves ${file} at ${url} (HTTP 404). Alpine replaces package builds in place, so this ` +
-            "Kovo build's pinned VM packages are out of date; a newer Kovo carries fresh pins."
+            `Kovo build's pinned VM packages are out of date: ${updateKovo(THIS_INSTALL, 'then retry')}.`
         : `Downloading ${file} from ${url} failed with HTTP ${res.status}. Retry in a moment.`,
     )
   }

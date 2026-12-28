@@ -4,8 +4,10 @@
 // browser typed (`login-observation.ts`). This module reads it off the wire, says it in one sentence and names the
 // concrete next step, owned by whoever answered: an error answer is the app's or the provider's, never the secret's.
 
+import { pinnedNote } from './install-behind.mjs'
 import { removeEach } from './persona-test-output.mjs'
 import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
+import { assertNever } from './util.mjs'
 
 /**
  * @typedef {'open_sign_in' | 'provider_control' | 'identifier' | 'password' | 'mail' | 'one_time_code' | 'completion'} SignInStep
@@ -251,11 +253,32 @@ export const blockedByKovo = o => {
 }
 
 /**
+ * What to do about a refusal of Kovo's own before using another way to sign in, and the command that does it.
+ * @param {import('./install-update.mjs').InstallUpdate} update @returns {[string, string | null]}
+ */
+function updateFirst(update) {
+  switch (update.kind) {
+    case 'current':
+      return ['This Kovo is already the newest, so updating does not help:', null]
+    case 'pinned': {
+      const note = pinnedNote(update.what)
+      return [`${note[0].toUpperCase()}${note.slice(1)}. With this version,`, null]
+    }
+    case 'available':
+    case 'unknown':
+      return ['Update Kovo. Then run `kovo setup --json`, which moves the server to the new version, and test again. '
+        + 'Until it signs in,', update.command]
+    default:
+      return assertNever(update, 'install update')
+  }
+}
+
+/**
  * The concrete next step for a sign-in that failed at the observed step, or for the app's or identity provider's error
  * answer when there was one. `null`: the outcome's own remediation applies (the completion check is a refusal of the
  * credentials, which `rejected` already handles).
  * @param {SignInObservation} o @param {string[]} handles every persona that stopped this way @param {string} projectId
- * @param {import('./install-update.mjs').InstallUpdate} update whether a newer Kovo exists, for a failure that is Kovo's
+ * @param {import('./install-update.mjs').InstallUpdate | null} update whether a newer Kovo exists; null unless {@link blockedByKovo}
  * @param {{ platform: string }} [ctx] the shell its commands are for
  * @returns {Fix[] | null}
  */
@@ -291,9 +314,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
   }
   // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
   if (blockedByKovo(o)) {
-    const [next, command] = update.kind === 'current'
-      ? ['This Kovo is already the newest, so updating does not help:', null]
-      : ['Update Kovo and test again. Until it signs in,', 'kovo upgrade']
+    if (update === null) throw new Error('a sign-in that Kovo itself refused needs the answer of installUpdate')
+    const [next, command] = updateFirst(update)
     return [{
       text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '
         + `${next} add the account with --storage-state <file> or --kind cookie`,

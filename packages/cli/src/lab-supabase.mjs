@@ -20,6 +20,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { posix } from 'node:path'
 import { diagnoseRegistryFault } from './lab-boot-diagnostics.mjs'
 import { composeLiteral as literal, GATE_IMAGE } from './lab-egress.mjs'
+import { updateKovo } from './install-behind.mjs'
 import { LAB_EXT_HEALTH_TIMING } from './lab-ext.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
@@ -669,12 +670,13 @@ export function recordsSupabase(override, supabase, origin) {
 
 /**
  * Why the lab's Supabase did not start, when that is what stopped `compose up`: the first of its services, in start order,
- * that failed or never got ready. @param {ReturnType<typeof import('./stack.mjs').parseComposePs>} states `compose ps --all`
+ * that failed or never got ready. @param {import('./install-behind.mjs').InstallCtx} ctx
+ * @param {ReturnType<typeof import('./stack.mjs').parseComposePs>} states `compose ps --all`
  * @param {(service: string) => Promise<string[]>} logTail
  * @param {() => import('./lab-supabase-migrations.mjs').SkippedMigration[]} skipped `skippedMigrations`, read only when needed
  * @returns {Promise<SupabaseStartDiagnosis>}
  */
-export async function diagnoseSupabaseStart(states, logTail, skipped) {
+export async function diagnoseSupabaseStart(ctx, states, logTail, skipped) {
   const of = name => states.find(s => s.service === name)
   // Docker's own code for a container it could not start: its log, if any, is from an earlier run.
   const neverRan = name => of(name)?.state === 'exited' && of(name)?.exitCode === 128
@@ -700,7 +702,7 @@ export async function diagnoseSupabaseStart(states, logTail, skipped) {
     report(
       'kovo',
       `The lab's Supabase did not start: ${what}. This is not a mistake in your lab file. Run \`kovo lab boot --json\`, which ` +
-        'starts all of it again. If that fails the same way, update Kovo with `kovo upgrade`, then boot again.',
+        `starts all of it again. If that fails the same way, ${updateKovo(ctx, 'then boot again')}.`,
     )
   const recreate = why =>
     report('kovo', `${why} Run \`kovo lab down --json\` (it deletes the lab's data), then boot again.`, [

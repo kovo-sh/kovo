@@ -261,7 +261,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
         bringLabUp(ctx, { attempt: 'restart', engine, boot, lab, override, deadline, model: full, recreate: moved !== null }))
   if (started.kind === 'failed') {
     const { up } = started
-    const why = await diagnoseFailedUp(engine, {
+    const why = await diagnoseFailedUp(ctx, engine, {
       attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, boot,
       secrets, signIn, supabase,
     })
@@ -276,7 +276,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     if (joined.kind === 'failed') return fail('register', 'kovo', [], joined.reason)
   }
   const stoppedFake = () =>
-    diagnoseStoppedFake(engine, { attempt: 'restart', home: input.home, shown: spec.composeFile, model, lab, boot })
+    diagnoseStoppedFake(ctx, engine, { attempt: 'restart', home: input.home, shown: spec.composeFile, model, lab, boot })
   input.onProgress({ label: 'waiting for the app to answer', step: 3, total })
   const watch = { kind: 'service', project, service: spec.service }
   const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, deadline, watch)

@@ -24,6 +24,9 @@ const { recoverSandbox } = await load('setup-sandbox-gone.mjs')
 const { initialSetupState } = await load('setup-state.mjs')
 const wire = await load('wire.mjs')
 
+/** The install the update advice is for. */
+const INSTALL = { platform: 'linux', env: {}, installSource: () => ({ kind: 'package' }) }
+
 const SETUP = ['setup', '--json', '--runtime', 'native', '--skip-model-key', '--app-current']
 const AGAIN = ['setup', '--json']
 const STATUS = ['status', '--json']
@@ -541,7 +544,7 @@ async function failedUp(t, service, limits, stderr) {
     kovoProject: 'kovo',
     docker: async args => (args[0] === 'info' ? ok(reported) : ok()),
   }
-  return diagnoseFailedUp(engine, {
+  return diagnoseFailedUp(INSTALL, engine, {
     attempt: 'boot',
     home: tempDir(t),
     repo: tempDir(t),

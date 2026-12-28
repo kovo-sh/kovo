@@ -231,8 +231,8 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const signIn = check.signIn
   const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn, words)}`
   // Only a refusal of Kovo's own asks GitHub whether a newer Kovo exists.
-  /** @type {import('./install-update.mjs').InstallUpdate} */
-  const update = signIn !== null && blockedByKovo(signIn) ? await installUpdate(ctx) : { kind: 'unknown', command: 'kovo upgrade' }
+  /** @type {import('./install-update.mjs').InstallUpdate | null} */
+  const update = signIn !== null && blockedByKovo(signIn) ? await installUpdate(ctx) : null
   if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId, update, ctx) !== null) {
     return { status: 'error', check, say: handles => ({
       message: `${subject(handles)} did not sign in (${check.outcome}).${observed}${saw}`,

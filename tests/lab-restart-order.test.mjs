@@ -14,6 +14,9 @@ import { bringLabUp } from '../packages/cli/src/lab-up-failure.mjs'
 import { labBootFixes } from '../packages/cli/src/setup-jobs.mjs'
 import { block, lab as repoLab, ORIGIN, override } from './helpers/lab-supabase-repo.mjs'
 
+/** The install the update advice is for. */
+const INSTALL = { platform: 'linux', env: {}, installSource: () => ({ kind: 'package' }) }
+
 const PROJECT = 'kovo-lab-app-a'
 const NEVER = '0001-01-01T00:00:00Z'
 const on = (...waits) => ({
@@ -366,6 +369,7 @@ const state = (service, code, health = '') => ({
 })
 const diagnose = (states, tail = []) =>
   diagnoseSupabaseStart(
+    INSTALL,
     states,
     async () => tail,
     () => [],

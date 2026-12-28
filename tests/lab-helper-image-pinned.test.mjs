@@ -158,6 +158,9 @@ test('the static check passes on this tree and names the file and line of every 
 
 const LAB_FILE = '.kovo/lab.compose.yml'
 
+/** The install the update advice is for. */
+const INSTALL = { platform: 'linux', env: {}, installSource: () => ({ kind: 'package' }) }
+
 /** Diagnose a failed `compose up` whose containers are `states` (`docker compose ps` rows) with `logs` by service. */
 async function diagnose(
   t,
@@ -183,7 +186,7 @@ async function diagnose(
     signIn: { kind: signIn },
     supabase: { kind: 'off' },
   }
-  const why = await diagnoseFailedUp({ docker: async () => ok() }, failure)
+  const why = await diagnoseFailedUp(INSTALL, { docker: async () => ok() }, failure)
   return { fixBy: why.fixBy, hint: why.hint, services: why.services.map(s => s.name) }
 }
 const up = (Service, extra = {}) => ({
