@@ -1,10 +1,10 @@
 // The data of Kovo's rootless Docker when the engine does not start: is it the data's fault? A failed start alone never says so.
-// The proof is that the same engine ends again on the data, and answers on an empty folder. Only then is the data kept under
-// another name; the user is told, and the next setup makes a new, empty sandbox.
+// The proof is that the same engine ends again on the data, and answers on an empty folder. Only then, and only when no process
+// has the data open, is it kept under another name; the user is told, and the next setup makes a new, empty sandbox.
 import { join } from 'node:path'
 import { engineEnded, tryEngineOn } from './linux-engine.mjs'
 import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
-import { exists, linuxPaths, listDir, rootRunner, shQuote } from './linux-host.mjs'
+import { exists, linuxPaths, listDir, realPath, RESUME_COMMAND, rootRunner, shQuote } from './linux-host.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 
@@ -109,15 +109,80 @@ export async function refusesData(ctx, ident, mode) {
 }
 
 /**
- * Keep the data of the stopped engine under a new name. The install record goes first: without it the next setup looks at what
- * is left, and either finds this data again or a sandbox that is gone.
- * @param {RuntimeCtx} ctx @returns {Promise<string>} the new name
+ * What `read` finds under /proc/<pid>; null when it is closed to this user or the process has ended. One that ended and is not
+ * collected yet has no mounts (EINVAL) and no open files.
+ * @template T @param {Promise<T>} read @returns {Promise<T | null>}
+ */
+async function fromProc(read) {
+  try {
+    return await read
+  } catch (error) {
+    if (['ENOENT', 'EACCES', 'EPERM', 'ESRCH', 'EINVAL'].includes(error?.code)) return null
+    throw error
+  }
+}
+
+/** Does `text` name one of `folders`, or something in it? `data.kept-…` is not in `data`. @param {string | null} text */
+const namesFolder = (text, folders) =>
+  text !== null && folders.some(folder => text.split(folder).slice(1).some(rest => rest === '' || /^[/\0\s,:]/.test(rest)))
+
+/**
+ * A live process that uses the engine's data: its command line names the folder (dockerd), it has a file of it open or works in
+ * it, or it has something of it mounted (a container). The kernel shows this user all of that for every process in a user
+ * namespace of theirs, and rootless Docker with its containers runs in one: a process whose files are closed to this user is
+ * not the engine's.
+ * @param {RuntimeCtx} ctx @returns {Promise<string | null>} its pid; null when there is none
+ */
+async function dataUser(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  const folders = [...new Set([realPath(p.dataRoot), p.dataRoot, join(p.rootAsGiven, 'data')])]
+  // The way mountinfo writes a space.
+  const mounted = folders.map(folder => folder.replaceAll(' ', '\\040'))
+  const pids = (await ctx.fs.readdir('/proc')).filter(name => /^\d+$/.test(name))
+  if (pids.length === 0) throw new Error('/proc lists no process')
+  for (const pid of pids) {
+    const at = `/proc/${pid}`
+    if (namesFolder(await fromProc(ctx.fs.readFile(`${at}/cmdline`, 'utf8')), folders)) return pid
+    if (namesFolder(await fromProc(ctx.fs.readFile(`${at}/mountinfo`, 'utf8')), mounted)) return pid
+    const files = (await fromProc(ctx.fs.readdir(`${at}/fd`))) ?? []
+    for (const link of [`${at}/cwd`, ...files.map(fd => `${at}/fd/${fd}`)])
+      if (namesFolder(await fromProc(ctx.fs.readlink(link)), folders)) return pid
+  }
+  return null
+}
+
+/**
+ * Keep the data of the stopped engine under a new name, unless a process still uses it or that cannot be told. The install record
+ * goes first: without it the next setup looks at what is left, and either finds this data again or a sandbox that is gone.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'kept', path: string } | { kind: 'left', reason: string }>} `left`: nothing
+ *   was moved
  */
 export async function setDataAside(ctx) {
   const p = linuxPaths(ctx.homedir)
+  try {
+    const pid = await dataUser(ctx)
+    if (pid !== null) return { kind: 'left', reason: `process ${pid} still uses ${p.dataRoot}` }
+  } catch (error) {
+    return { kind: 'left', reason: `could not find out whether a process still uses ${p.dataRoot}: ${error?.message ?? error}` }
+  }
   const kept = keptName(ctx)
   await ctx.fs.rm(p.manifest, { recursive: true, force: true })
   await ctx.fs.rename(p.dataRoot, kept)
   ctx.log(`linux runtime: engine data kept as ${kept}`)
-  return kept
+  return { kind: 'kept', path: kept }
+}
+
+/**
+ * The engine's data was damaged and is set aside: what the user has to know.
+ * @param {RuntimeCtx} ctx @param {string} kept its new name @param {string} tail the end of the engine's log
+ * @returns {Promise<Extract<import('./linux.mjs').InstallResult, { kind: 'blocked' }>>}
+ */
+export async function keptDataResult(ctx, kept, tail) {
+  return {
+    kind: 'blocked',
+    reason: `The data of Kovo's Docker is now kept as ${kept}, with any earlier runs and test accounts in it. Run setup again to ` +
+      'make a new, empty sandbox. Docker starts without that data, but not with it. If you do not need it, delete it with ' +
+      `\`${await removeDataCommand(ctx, kept)}\`. Last log lines:\n${tail.trim()}`,
+    remediation: [{ title: 'Run setup again to make a new, empty sandbox', command: RESUME_COMMAND }],
+  }
 }

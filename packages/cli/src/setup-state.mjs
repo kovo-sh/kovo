@@ -43,7 +43,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   | {status:'done', at:string, details:Record<string, unknown>}
  *   | {status:'skipped', at:string, reason:string, command:string}
  *   | {status:'needs_human', at:string, reason:string, action:string}
- *   | {status:'failed', at:string, reason:string, remediation:Remediation[]}} StepRecord
+ *   | {status:'failed', at:string, reason:string, remediation:Remediation[], command?:string}} StepRecord `failed.command`:
+ *   what runs the step again after this failure; absent: the step's own command ({@link stepCommand})
  * @typedef {{bootId:string, choice:'pending'|'now'|'later'}} SetupRestart
  * @typedef {'ask'|'skip'} ModelKeyChoice `skip`: the user chose "later" for the key (survives a Windows restart)
  * @typedef {'vm'|'native'} RuntimeSetting `kovo setup --runtime` (Linux): the Kovo VM (default) or native Docker
@@ -67,7 +68,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   | {kind:'skipped', reason:string}
  *   | {kind:'needs_human', reason:string, action:string}
  *   | {kind:'restart_required', reason:string, action:string}
- *   | {kind:'failed', reason:string, remediation:Remediation[]}} StepOutcome
+ *   | {kind:'failed', reason:string, remediation:Remediation[], command?:string}} StepOutcome `command`: see {@link StepRecord}
  */
 
 /** `<kovoHome>/setup-state.json`. */
@@ -167,7 +168,7 @@ function validRecord(rec) {
     case 'needs_human':
       return isStr(rec.at) && isStr(rec.reason) && isStr(rec.action)
     case 'failed':
-      return isStr(rec.at) && isStr(rec.reason) && validRemediation(rec.remediation)
+      return isStr(rec.at) && isStr(rec.reason) && validRemediation(rec.remediation) && (rec.command === undefined || isStr(rec.command))
     default:
       return false
   }
@@ -259,6 +260,7 @@ export function applyOutcome(state, step, outcome, nowMs) {
       if (!validRemediation(outcome.remediation))
         throw new CliError('A failed step needs a remediation list.', { exitCode: 8 })
       record = { status: 'failed', at, reason: outcome.reason, remediation: outcome.remediation }
+      if (outcome.command !== undefined) record.command = outcome.command
       break
     default:
       throw new CliError(`Unknown step outcome: ${String(/** @type {any} */ (outcome).kind)}`, {
@@ -523,6 +525,12 @@ export function nextStep(state) {
 export const stoppedData = (state, next) => ({ ...statusData(state), complete: false, next })
 
 /**
+ * The command that performs `step` for the chosen app: an app that runs already has no lab to boot, and setup registers it.
+ * @param {SetupState} state @param {SetupStep} step @returns {string}
+ */
+const stepCommand = (state, step) => STEP_COMMANDS[step === 'lab_boot' && state.app?.kind === 'url' ? 'app' : step]
+
+/**
  * `data` for `kovo status --json`: per-step status, what is done, and a discriminated `next` with the exact command.
  * @param {SetupState} state
  */
@@ -545,7 +553,7 @@ export function statusData(state) {
   }
   if (step === null) return { ...base, complete: true, next: { kind: 'complete' } }
   const rec = state.steps[step]
-  const command = STEP_COMMANDS[step]
+  const command = (rec.status === 'failed' ? rec.command : undefined) ?? stepCommand(state, step)
   switch (rec.status) {
     case 'pending':
       return { ...base, complete: false, next: { kind: 'run', step, command } }

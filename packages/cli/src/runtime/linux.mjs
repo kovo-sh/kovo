@@ -17,7 +17,7 @@ import {
   removeUnitFolders, restartEngine, startEngine, waitForEngine,
 } from './linux-engine.mjs'
 import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
-import { keptDataFolders, refusesData, removeDataCommand, setDataAside } from './linux-engine-data.mjs'
+import { keptDataFolders, keptDataResult, refusesData, setDataAside } from './linux-engine-data.mjs'
 import {
   exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
 } from './linux-host.mjs'
@@ -256,6 +256,10 @@ function missingPlan(found) {
   }
 }
 
+/** Take the start lock of the engine. @param {RuntimeCtx} ctx @returns {Promise<() => void>} ends the turn */
+const engineTurn = ctx =>
+  takeTurn(linuxPaths(ctx.homedir).engineLock, ctx.sleep, () => ctx.log('linux runtime: waiting for another start of the engine'))
+
 /**
  * One command at a time looks for the engine, starts it and repairs it: a second one waits, then finds the engine of the first.
  * Without this it takes an engine that is still starting for one that cannot start. `work` must not ask the Kovo server
@@ -266,7 +270,7 @@ async function oneStart(ctx, work) {
   const { engineLock } = linuxPaths(ctx.homedir)
   let endTurn
   try {
-    endTurn = await takeTurn(engineLock, ctx.sleep, () => ctx.log('linux runtime: waiting for another start of the engine'))
+    endTurn = await engineTurn(ctx)
   } catch (error) {
     return blocked(`Kovo could not write ${engineLock}: ${error?.message ?? error}`, 'Make that folder writable for this user')
   }
@@ -381,7 +385,8 @@ async function stopIdleEngine(ctx, engine) {
 /** @param {RuntimeCtx} ctx @param {Extract<Awaited<ReturnType<typeof engineProcess>>, { kind: 'user_service' | 'background' }>} own */
 async function stopOwnEngine(ctx, own) {
   if (own.kind === 'background') {
-    await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
+    // It may have ended while this command waited for its turn, and another program can have its pid by now.
+    if (await isOurPid(ctx, own.pid)) await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
     return true
   }
   const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS })
@@ -622,14 +627,9 @@ async function engineDidNotStart(ctx, ident, mode) {
   if (firewall.kind === 'restart_required') return firewall
   if (await refusesData(ctx, ident, mode)) {
     await endEngine(ctx, [])
-    const kept = await setDataAside(ctx)
-    return {
-      kind: 'blocked',
-      reason: `The data of Kovo's Docker is now kept as ${kept}, with any earlier runs and test accounts in it. Run setup again to ` +
-        'make a new, empty sandbox. Docker starts without that data, but not with it. If you do not need it, delete it with ' +
-        `\`${await removeDataCommand(ctx, kept)}\`. Last log lines:\n${tail.trim()}`,
-      remediation: [{ title: 'Run setup again to make a new, empty sandbox', command: RESUME_COMMAND }],
-    }
+    const aside = await setDataAside(ctx)
+    if (aside.kind === 'kept') return keptDataResult(ctx, aside.path, tail)
+    ctx.log(`linux runtime: engine data left in place: ${aside.reason}`)
   }
   const kvm = await kvmGroupRoute(ctx, ident.user)
   await recordKvmGroupAsk(ctx, ident.user)
@@ -678,7 +678,12 @@ async function endEngine(ctx, removed) {
  */
 export async function retireEngine(ctx) {
   try {
-    await endEngine(ctx, [])
+    const endTurn = await engineTurn(ctx)
+    try {
+      await endEngine(ctx, [])
+    } finally {
+      endTurn()
+    }
     return { kind: 'stopped' }
   } catch (error) {
     return { kind: 'failed', reason: String(error?.message ?? error) }
@@ -754,8 +759,14 @@ export async function cleanup(ctx, { purge }) {
   const p = linuxPaths(ctx.homedir)
   const removed = []
   try {
-    await endEngine(ctx, removed)
-    await removeEngineData(ctx)
+    // Not while another command starts the engine on this data.
+    const endTurn = await engineTurn(ctx)
+    try {
+      await endEngine(ctx, removed)
+      await removeEngineData(ctx)
+    } finally {
+      endTurn()
+    }
   } catch (error) {
     return {
       kind: 'blocked',

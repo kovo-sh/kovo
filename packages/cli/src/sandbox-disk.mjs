@@ -1,12 +1,12 @@
 // How much of a Kovo install is already on this computer, for the disk check of `kovo setup` (`preflight.mjs`): a plain
 // uninstall keeps the sandbox with its images and data, and a Docker the user already had may still have Kovo's images. It only
 // looks: it starts no sandbox.
-import { lstatSync, readdirSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { engineEnv } from './runtime/linux-engine.mjs'
 import { linuxPaths } from './runtime/linux-host.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
-import { macPaths } from './runtime/macos.mjs'
+import { macDockerSockets, macPaths } from './runtime/macos.mjs'
 import { distroDisk } from './runtime/windows-host.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
@@ -91,15 +91,18 @@ function isThere(path) {
 /** The disk space `path` takes; a VM disk is a sparse file, so not its length. @returns {Promise<Measured>} */
 async function measure(ctx, path) {
   if (!isThere(path)) return { kind: 'absent' }
+  let real
   try {
-    const st = statSync(path)
+    // The folder may be a link to another drive, and `du` measures a link as a link: nothing.
+    real = realpathSync(path)
+    const st = statSync(real)
     if (!st.isDirectory()) return { kind: 'measured', bytes: st.blocks * 512, whole: true }
-    readdirSync(path)
+    readdirSync(real)
   } catch (error) {
     return { kind: 'unreadable', reason: `could not read ${path} (${error?.code ?? error})` }
   }
   // Containers' own users close some folders in rootless Docker's data: du then exits with 1, and prints the size of the rest.
-  const du = await ctx.runner('du', ['-skx', path], { env: ctx.env, timeoutMs: DU_TIMEOUT_MS })
+  const du = await ctx.runner('du', ['-skx', real], { env: ctx.env, timeoutMs: DU_TIMEOUT_MS })
   const kib = /^(\d+)\s/.exec(du.stdout)?.[1]
   if (kib === undefined) return { kind: 'unreadable', reason: `could not measure ${path}` }
   return { kind: 'measured', bytes: Number(kib) * 1024, whole: du.code === 0 }
@@ -142,7 +145,7 @@ function dockerSockets(ctx) {
     case 'linux':
       return ['/var/run/docker.sock', ...(ctx.env.XDG_RUNTIME_DIR ? [join(ctx.env.XDG_RUNTIME_DIR, 'docker.sock')] : [])]
     case 'darwin':
-      return [join(ctx.homedir, '.docker', 'run', 'docker.sock'), join(ctx.homedir, '.orbstack', 'run', 'docker.sock')]
+      return macDockerSockets({ homedir: () => ctx.homedir, env: ctx.env }).map(({ socket }) => socket)
     default:
       return []
   }

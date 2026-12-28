@@ -474,13 +474,22 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         if (task.kind === 'error') {
           // Setup again, not `kovo lab boot`: that would run the seeds again on the data of the kept lab.
           const fixes = [remediation('Try again once Docker answers', STEP_COMMAND_RESUME)]
-          state = advance(home, step, failed(task.reason, fixes), ctx.now())
-          return emit('error', task.reason, stoppedData(state, { kind: 'run', step, command: STEP_COMMAND_RESUME }), fixes)
+          state = advance(home, step, { ...failed(task.reason, fixes), command: STEP_COMMAND_RESUME }, ctx.now())
+          return emit('error', task.reason, statusData(state), fixes)
         }
         const poll = await pollLabTask(local, home, task, deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
         outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
+        // The kept lab is still marked, so setup restores it again; a boot would run the seeds on its data.
+        if (task.kind === 'lab_restore' && outcome.kind === 'failed') {
+          const fixes = [
+            ...kovoFixes(result),
+            remediation('Try again: setup restores the lab it kept, with its data', STEP_COMMAND_RESUME),
+            remediation('If that never works, boot the lab anew: this runs its seeds again on the kept data', LAB_BOOT),
+          ]
+          outcome = { ...outcome, remediation: fixes, command: STEP_COMMAND_RESUME }
+        }
         if (result.kind === 'ready') {
           learned = buildHostsNote(result.buildHosts)
           tellLabWarnings(labWarnings(result))

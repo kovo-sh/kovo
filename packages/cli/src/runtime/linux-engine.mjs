@@ -369,6 +369,20 @@ export async function engineIsOn(ctx, endpoint, dataRoot) {
   return !(await servesAnother(ctx, managedDocker(linuxPaths(ctx.homedir)), engineEnv(ctx, endpoint), dataRoot))
 }
 
+/**
+ * Is it shown that the engine that answers at `endpoint` is the one Kovo just started on `dataRoot`? Another engine can answer on
+ * the same socket, so an engine that cannot be asked, or a started process that has ended, shows nothing.
+ * @param {RuntimeCtx} ctx @param {string} endpoint @param {string} dataRoot
+ */
+async function startedOneAnswers(ctx, endpoint, dataRoot) {
+  const p = linuxPaths(ctx.homedir)
+  const [cmd, ...base] = managedDocker(p)
+  const asked = await run(ctx, cmd, [...base, 'info', '--format', '{{.DockerRootDir}}'], engineEnv(ctx, endpoint))
+  if (asked.code !== 0 || !(await engineIsOn(ctx, endpoint, dataRoot))) return false
+  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
+  return pid !== undefined && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))
+}
+
 /** Stop whatever Kovo started its engine as; its service stays set up. */
 async function haltEngine(ctx) {
   const p = linuxPaths(ctx.homedir)
@@ -393,7 +407,7 @@ export async function tryEngineOn(ctx, ident, dataRoot) {
   try {
     const { mode, xdg } = await spawnBackground(ctx, ident, await dockerdLaunch(ctx, ident, dataRoot))
     const endpoint = `unix://${join(xdg, 'docker.sock')}`
-    if (await waitForEngine(ctx, endpoint, mode)) return (await engineIsOn(ctx, endpoint, dataRoot)) ? 'answers' : 'silent'
+    if (await waitForEngine(ctx, endpoint, mode)) return (await startedOneAnswers(ctx, endpoint, dataRoot)) ? 'answers' : 'silent'
     return (await engineEnded(ctx, mode)) ? 'ended' : 'silent'
   } finally {
     await haltEngine(ctx)
