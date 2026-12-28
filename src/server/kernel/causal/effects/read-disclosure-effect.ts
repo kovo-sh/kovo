@@ -366,30 +366,89 @@ function escapedTextShows(text: string, needle: string): boolean {
   return [text, html, once].some(r => textCarriesPercentDecoded(r, needle) !== false)
 }
 
-/**
- * P71-1: whether one archive text surface may spell `needle`: an uncertain reading, the raw or percent-decoded text, a
- * decoded JSON key or scalar, the text under its escapes, the character data of its markup joined across tags, comments
- * and CDATA (an OOXML string split over rich-text runs), or a base64 run holding it at any byte alignment.
- */
-function surfaceShows(surface: string, needle: string): boolean {
-  if (textReadingUncertain(surface)) return true
-  if (textCarriesPercentDecoded(surface, needle) !== false) return true
-  const json = parseWireJsonText(surface)
-  if (json.kind === 'unique' ? jsonCarries(json.value, needle) : escapedTextShows(surface, needle))
-    return true
-  const concat = surface.includes('<') ? xmlConcatenatedText(surface) : ''
-  if (concat === null || escapedTextShows(concat, needle)) return true
-  // Indentation between two runs is no character data to a spreadsheet reader.
-  const joined = withoutAsciiWhitespace(decodeHtmlCharRefs(concat, 'text'))
-  if (joined.includes(withoutAsciiWhitespace(needle))) return true
-  const forms = base64NeedleForms(needle)
-  if (forms.length === 0) return false
-  const encodes = (text: string): boolean => {
-    const run = withoutAsciiWhitespace(text)
-    return forms.some(f => run.includes(f))
+/** `text` with every quoted-printable `=XX` escape decoded as UTF-8 and every soft line break removed (RFC 2045). */
+function quotedPrintableText(text: string): string {
+  if (!text.includes('=')) return text
+  const bytes = Buffer.from(text, 'utf8')
+  const at = (k: number): number => bytes[k] ?? 0
+  const out = Buffer.alloc(bytes.length)
+  let n = 0
+  for (let k = 0; k < bytes.length; k += 1) {
+    if (at(k) === 0x3d) {
+      const high = hexValue(at(k + 1)),
+        low = hexValue(at(k + 2))
+      if (high >= 0 && low >= 0) {
+        out[n++] = high * 16 + low
+        k += 2
+        continue
+      }
+      let end = k + 1
+      while (at(end) === 0x20 || at(end) === 0x09) end += 1
+      if (at(end) === 0x0d && at(end + 1) === 0x0a) end += 1
+      if (at(end) === 0x0d || at(end) === 0x0a) {
+        k = end
+        continue
+      }
+    }
+    out[n++] = at(k)
   }
+  return out.toString('utf8', 0, n)
+}
+
+/** `text` with every folded content line joined: a line break and the ONE blank after it removed (RFC 5545 3.1). */
+const contentLinesUnfolded = (text: string): string =>
+  ['\r\n', '\n', '\r']
+    .flatMap(eol => [`${eol} `, `${eol}\t`])
+    .reduce((t, fold) => t.replaceAll(fold, ''), text)
+
+/**
+ * `text` and every other text its format's own line folding may make of it: a calendar or contact card unfolded, a mail
+ * part's quoted-printable decoded, or both. The format is never guessed: a reader must rule a value out of each.
+ */
+function lineFoldReadings(text: string): readonly string[] {
+  const decoded = quotedPrintableText(text)
+  return [...new Set([text, decoded, contentLinesUnfolded(text), contentLinesUnfolded(decoded)])]
+}
+
+/**
+ * Whether a mail header may continue one value over adjacent encoded words (RFC 2047) or numbered parameters (RFC
+ * 2231). Neither is joined here, so a text holding one never rules a value out.
+ */
+function mailHeaderValueSplit(surface: string): boolean {
+  const run = withoutAsciiWhitespace(surface)
+  return run.includes('?==?') || run.includes('*1=') || run.includes('*1*=')
+}
+
+/** P71-1: whether one archive text surface may spell `needle`: an uncertain text, or any reading of it that shows it. */
+const surfaceShows = (surface: string, needle: string): boolean =>
+  textReadingUncertain(surface) ||
+  mailHeaderValueSplit(surface) ||
+  lineFoldReadings(surface).some(reading => readingShows(reading, needle))
+
+/**
+ * Whether one reading of an archive text may spell `needle`: the raw or percent-decoded text, a decoded JSON key or
+ * scalar, the text under its escapes, the text or the character data of its markup (joined across tags, comments and
+ * CDATA: an OOXML string split over rich-text runs) without whitespace, or a base64 run holding it at any alignment.
+ */
+function readingShows(reading: string, needle: string): boolean {
+  if (textCarriesPercentDecoded(reading, needle) !== false) return true
+  const json = parseWireJsonText(reading)
+  if (json.kind === 'unique' ? jsonCarries(json.value, needle) : escapedTextShows(reading, needle))
+    return true
+  const concat = reading.includes('<') ? xmlConcatenatedText(reading) : reading
+  if (concat === null || (concat !== reading && escapedTextShows(concat, needle))) return true
+  // Neither indentation between two runs nor a hard line wrap is character data to a reader.
+  const joined = withoutAsciiWhitespace(decodeHtmlCharRefs(concat, 'text'))
+  const wrapped = withoutAsciiWhitespace(reading)
+  const bare = withoutAsciiWhitespace(needle)
+  const spelled = [bare, ...base64NeedleForms(needle)]
+  if (spelled.some(s => joined.includes(s) || wrapped.includes(s))) return true
   return (
-    encodes(surface) || encodes(joined) || (json.kind === 'unique' && jsonSome(json.value, encodes))
+    json.kind === 'unique' &&
+    jsonSome(json.value, text => {
+      const run = withoutAsciiWhitespace(text)
+      return spelled.some(s => run.includes(s))
+    })
   )
 }
 
@@ -422,8 +481,9 @@ function heldBytesShow(p: FactEvidenceProjection, arm: CustodyArm, needle: strin
 
 /**
  * Whether the arm's response may show `needle`: unobserved text, the raw text, any decoded JSON key or scalar, or a
- * non-JSON body spelling it under its escapes ({@link escapedTextShows}). A body cut from text because only its bytes
- * are held is read as a whole archive ({@link heldBytesShow}). Only a `false` rules it out.
+ * non-JSON body spelling it under its escapes ({@link escapedTextShows}) or its line folding ({@link lineFoldReadings}).
+ * A body cut from text because only its bytes are held is read as a whole archive ({@link heldBytesShow}). Only a
+ * `false` rules it out.
  */
 export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle: string): boolean {
   const body = p.view.rawBodyText(arm.ref, 'response')
@@ -432,7 +492,7 @@ export function responseShows(p: FactEvidenceProjection, arm: CustodyArm, needle
   if (textCarriesPercentDecoded(text, needle) !== false) return true
   const doc = documentOf(p, arm)
   if (doc.kind === 'json') return jsonCarries(doc.root, needle)
-  return escapedTextShows(text, needle)
+  return escapedTextShows(text, needle) || lineFoldReadings(text).some(r => r.includes(needle))
 }
 
 /** Whether the request sent `needle` (path, query, a header value, or the body); `null`: never ruled out. */
