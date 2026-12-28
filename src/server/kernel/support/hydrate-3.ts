@@ -353,6 +353,7 @@ export const ECON_KEYS = {
   actRefundCents: keyVars(inCents(ACT_REFUND)),
   // c60-6d2c7e45e1: the refund's own id; a `request_id` or `event_id` is fresh on every replay, so it never names one.
   refundId: keyVars('id refund_id'),
+  refundRecords: keyVars('refund refunds'), // the members that hold refund records
   // BH46: bare `paid` / `charged` are status flags as often as amounts, so they never read as the charge (fail closed).
   charged: keyVars('paid_amount amount_paid charged_amount'),
   // BH46: settled / charged total only; pre-discount subtotal / price / value never stand in (fail closed).
@@ -523,13 +524,59 @@ const isRefundRecord = (response: unknown, node: object): boolean => {
  * without any request or total: a `refund` record, or a root that holds nothing but the amount and its refund id. Any other
  * holder of a refund id may be an order or payment that names itself by another key and points at its latest refund
  * (`{ payment_id: 'pay_9', amount_cents: 15000, refund_id: 're_1' }`), so its amount must be the one its request asked for.
+ * So must one beside an equal bare `id`: with counted ids, order 1 points at refund 1 (`{ id: 1, refund_id: 1 }`).
  */
 const showsRefundAlone = (response: unknown, node: object): boolean =>
   (node === response &&
+    idsOf(node).bare.length === 0 &&
     Object.keys(node).every(k =>
       [...ECON_KEYS.actRefund, ...ECON_KEYS.refundId].includes(k.toLowerCase()),
     )) ||
   findBfsField(response, ['refund'], v => (v === node ? true : undefined), false) === true
+/**
+ * R3-05 review of 0eeb0578ae: whether `root` (the response, or the final read) shows the refund that `node` names with
+ * another amount than `amount` cents, so `amount` is the gross one of an order or payment. Only records at or below a
+ * `refund` / `refunds` member count: those that share an id with `node`, else those without an id (all of them where
+ * `node` has none). One of them must show `amount`, in cents or in major units. A partial walk proves nothing.
+ */
+function showsOtherRefundAmount(root: unknown, node: object, amount: number): boolean {
+  const namesOf = (o: object): readonly string[] => {
+      const { refund, bare } = idsOf(o)
+      return [...refund, ...bare].filter(id => typeof id === 'string')
+    },
+    own = namesOf(node),
+    records: { readonly ids: readonly string[]; readonly agrees: boolean }[] = []
+  let whole = true
+  const onObjectEnd = (o: object): void => {
+    const shown = Object.entries(o).flatMap(([k, v]) =>
+      ECON_KEYS.actRefund.includes(k.toLowerCase()) &&
+      (typeof v === 'number' || (typeof v === 'string' && v.trim() !== ''))
+        ? [Math.abs(Number(v))]
+        : [],
+    )
+    if (shown.length > 0)
+      records.push({
+        ids: namesOf(o),
+        agrees: shown.every(n => n === amount || Math.round(n * 100) === amount),
+      })
+  }
+  const onEntry = (k: string, v: unknown): 'descend' => {
+    if (ECON_KEYS.refundRecords.includes(k.toLowerCase()) && v !== null && typeof v === 'object')
+      whole &&=
+        walkJsonBounded(
+          v,
+          leafVisitor(() => undefined, { onObjectEnd }),
+        ).kind === 'complete'
+    return 'descend'
+  }
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onEntry }),
+  )
+  const same = records.filter(r => r.ids.some(id => own.includes(id))),
+    named = same.length > 0 ? same : records.filter(r => own.length === 0 || r.ids.length === 0)
+  return !whole || walk.kind !== 'complete' || (named.length > 0 && !named.some(r => r.agrees))
+}
 /**
  * Whether several responses are each a record of their own: the same members, and a different id in each (the explicit
  * refund id, else the bare `id`). The one order or payment that every refund updates shows the same `id` each time. The
@@ -564,8 +611,10 @@ function areDistinctRecords(responses: readonly unknown[]): boolean {
  * and it is the amount its own request asked for (`requested`): refunds of a split payment may answer with each tender's
  * gross amount. `finTotal` is `undefined` when the baseline shows no refund total or the paid amount moved: a total beside
  * a paid amount net of refunds caps nothing.
+ * R3-05 review of 0eeb0578ae: an amount without such a total never counts when the response or the final read (`finJson`)
+ * shows that refund with another amount (`showsOtherRefundAmount`).
  * Stated limit: a request for more than was paid that is silently clamped, and answered with the requested amount beside a
- * refund id, still counts; on the wire it is the same as the refund itself.
+ * refund id, still counts where no read shows the refund's own amount; on the wire it is the same as the refund itself.
  * Stated limit (fail closed): a single `{ id: 're_1', amount_cents: 14000 }` without a final total is refused, since on
  * the wire it is the same as the payment of a partly paid order.
  */
@@ -574,6 +623,7 @@ export function refundAmountsInCents(
   requested: readonly (number | undefined)[],
   totals: RefundReadTotals,
   finTotal: number | undefined,
+  finJson: unknown,
 ): readonly (number | undefined)[] {
   const K = ECON_KEYS,
     distinct = areDistinctRecords(responses)
@@ -591,9 +641,11 @@ export function refundAmountsInCents(
       nodeWhere(n => heldUnder(n, K.actRefundCents).length === 0)
     if (node === undefined) return { labelled: true, value: undefined }
     const proven = (amount: number | undefined): boolean =>
-      isRefundRecord(r, node)
+      amount !== undefined &&
+      (isRefundRecord(r, node)
         ? showsRefundAlone(r, node) || requested[i] === amount
-        : distinct && requested[i] === amount
+        : distinct && requested[i] === amount) &&
+      ![r, finJson].some(root => showsOtherRefundAmount(root, node, amount))
     if (heldUnder(node, K.actRefundCents).length === 0) {
       const plain = heldUnder(node, K.actRefundUnlabelled)[0]
       return {

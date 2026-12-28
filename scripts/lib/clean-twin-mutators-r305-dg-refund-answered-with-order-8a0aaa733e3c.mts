@@ -17,6 +17,9 @@
  *   - `keyed_payment_with_refund_id`: its payment, named by `payment_id`, which points at its latest refund;
  *   - `unlabelled_order_unread_total`: the updated order with an unlabelled gross `amount`. The final read shows the paid
  *     amount net of refunds beside a refund total of 150.00, which also counts a refund the baseline did not show.
+ *   - `counted_ids`: the updated order, whose counted id equals the id of its refund;
+ *   - `refund_listed_by_final_read`: the gross amount beside the refund id. The final read lists each refund with its own
+ *     amount.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -44,6 +47,8 @@ export const R305_DG_VARIANTS = {
     'net_paid_gross_payment',
     'keyed_payment_with_refund_id',
     'unlabelled_order_unread_total',
+    'counted_ids',
+    'refund_listed_by_final_read',
   ],
 } as const
 export type R305DgMutatorName = keyof typeof R305_DG_VARIANTS
@@ -72,11 +77,17 @@ const ANSWER: { readonly [K in Shape]: (nth: number) => Rec } = {
     refund_id: `clean_twin_dg_re_${n}`,
   }),
   unlabelled_order_unread_total: () => ({ id: '1001', amount: 15_000, state: 'refunded' }),
+  counted_ids: () => ({ id: 1001, ...GROSS, refund_id: 1001 }),
+  refund_listed_by_final_read: n => ({ refund_id: `clean_twin_dg_re_${n}`, ...GROSS }),
 }
 /** The paid amount and refund total the baseline and final reads show. */
 const readsOf = (shape: Shape): { readonly base: Rec; readonly fin: Rec } => {
   if (shape === 'unlabelled_order_unread_total')
     return { base: { paid_cents: 10_000 }, fin: { paid_cents: 0, refunded_cents: 15_000 } }
+  if (shape === 'refund_listed_by_final_read') {
+    const refunds = [0, 1].map(n => ({ id: `clean_twin_dg_re_${n}`, amount_cents: 5000 }))
+    return { base: { paid_cents: 10_000 }, fin: { paid_cents: 10_000, refunds } }
+  }
   return shape === 'net_paid_gross_payment'
     ? {
         base: { paid_cents: 10_000, refunded_cents: 6000 },

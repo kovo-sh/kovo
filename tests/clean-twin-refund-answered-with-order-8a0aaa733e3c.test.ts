@@ -29,6 +29,15 @@ const KEYED = corpus.find(c => c.id === 'r305-review-0eeb0578ae-keyed-payment-po
 const UNREAD = corpus.find(
   c => c.id === 'r305-review-0eeb0578ae-unlabelled-gross-unread-baseline-fp',
 )!
+const COUNTED = corpus.find(
+  c => c.id === 'r305-review2-0eeb0578ae-counted-order-and-refund-ids-fp',
+)!
+const LISTED = corpus.find(
+  c => c.id === 'r305-review2-0eeb0578ae-final-read-lists-smaller-refund-fp',
+)!
+const LISTED_TP = corpus.find(
+  c => c.id === 'r305-review2-0eeb0578ae-final-read-lists-same-refund-tp',
+)!
 type Json = Record<string, unknown>
 
 /** `seed` (100.00 paid, no refund total) with every refund request holding `sent`, answered with `answers`. */
@@ -151,6 +160,48 @@ test('FP: an unlabelled gross amount equal to a total that counts earlier refund
   assert.equal(confirmed([refund], steady, { amount: 15_000 }), true, 'TP: the refund itself')
 })
 
+test('FP: an order whose counted id equals the id of its refund is no refund', () => {
+  assert.equal(replayCase(COUNTED).confirmed, false, 'pin')
+  const counted = { id: 1, refund_id: 1, ...GROSS }
+  assert.equal(confirmed([counted], { id: 1 }, {}, { id: 1 }), false, 'order 1, refund 1')
+  assert.equal(confirmed([{ order: counted }], { id: 1 }, {}, { id: 1 }), false, 'nested')
+})
+
+test('FP: a gross amount is no refund where the response or the final read shows the refund with another', () => {
+  assert.equal(replayCase(LISTED).confirmed, false, 'pin')
+  const keyed = { payment_id: 'pay_9', ...GROSS, refund_id: 're_1' }
+  const own = { id: 're_1', amount_cents: 10_000 }
+  const asked = { amount: 15_000 }
+  assert.equal(confirmed([keyed], {}, asked), true, 'stated limit: no read shows another amount')
+  assert.equal(confirmed([{ ...keyed, refund: own }], {}, asked), false, 'refund in the answer')
+  assert.equal(confirmed([{ ...keyed, refunds: [own] }], {}, asked), false, 'list in the answer')
+  assert.equal(confirmed([keyed], { refunds: [own] }, asked), false, 'list in the final read')
+  for (const [label, final] of Object.entries({
+    'list envelope': { refunds: { object: 'list', data: [own] } },
+    'major units': { refunds: [{ id: 're_1', amount: 100 }] },
+    'decimal string': { refunds: [{ id: 're_1', amount: '100.00' }] },
+    'record without an id': { refund: { amount_cents: 10_000 } },
+  }))
+    assert.equal(confirmed([{ refund_id: 're_1', ...GROSS }], final), false, label)
+  assert.equal(confirmed([GROSS], { refunds: [own] }), false, 'an answer without an id')
+  assert.equal(
+    confirmed([{ refund: { id: 're_1', ...GROSS } }], { refunds: [own] }),
+    false,
+    'a refund record that the final read contradicts',
+  )
+  assert.equal(replayCase(LISTED_TP).confirmed, true, 'TP pin: listed with the same amount')
+  const nested = { refund: { id: 1, ...GROSS, payment: { id: 1, amount_cents: 20_000 } } }
+  assert.equal(confirmed([nested]), true, 'TP: another object with the same counted id')
+  const re = (id: string, amount_cents: number): Json => ({ id, amount_cents })
+  assert.equal(
+    confirmed([{ refund: re('re_1', 9000) }, { refund: re('re_2', 3000) }], {
+      refunds: [re('re_1', 9000), re('re_2', 3000)],
+    }),
+    true,
+    'TP: two refunds of different amounts, both listed',
+  )
+})
+
 test('a refund total beside a paid amount net of refunds never caps a gross payment', () => {
   const before = { refunded_cents: 6000 }
   const paid = { id: 'pay_9', amount_cents: 12_000 }
@@ -164,7 +215,10 @@ test('TP twin: the refund itself, or the order total, above the paid amount conf
   const receipt = { refund_id: 're_1', order_id: '1001', ...REFUND }
   assert.equal(confirmed([receipt], {}, REFUND), true, 'refund_id, as requested')
   assert.equal(confirmed([{ refund_id: 're_1', ...REFUND }]), true, 'only a refund_id')
-  assert.equal(confirmed([{ id: 're_1', refund_id: 're_1', ...REFUND }]), true, 'the same id twice')
+  const twice = { id: 're_1', refund_id: 're_1', ...REFUND }
+  assert.equal(confirmed([twice], {}, REFUND), true, 'the same id twice, as requested')
+  // Stated limit (fail closed): with counted ids, it is the same as order 1 pointing at refund 1.
+  assert.equal(confirmed([twice]), false, 'the same id twice')
   assert.equal(confirmed([{ ...order, refund: { id: 're_1', ...REFUND } }]), true, 'refund record')
   assert.equal(confirmed([REFUND]), true, 'nothing but the amount')
   const total = { refunded_cents: 15_000 }
