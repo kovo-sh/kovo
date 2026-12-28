@@ -109,6 +109,7 @@ export function isUnverifiedTargetProbeStub(
       parseStepJson(e.step),
       e.step.status,
       pj && typeof pj === 'object' ? flattenJson(pj) : new Map(),
+      pj, // raw: the flat map drops every leaf past the walk ceiling
     )
     return Boolean(lc.state && !lc.existingMutated)
   }

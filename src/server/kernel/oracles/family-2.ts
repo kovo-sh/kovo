@@ -12,6 +12,7 @@ import {
   buildEvidenceFactGraph,
   isAuthDenied,
   isHttpAuthDenied as isDenied,
+  isObjectIdKey,
 } from '../fact-graph/index.ts'
 import { isLoginBounce } from '../support/login-bounce.ts'
 import { SENSITIVE_DATA_KEY_RE, classifyTerminalEffect } from './effect-typing.ts'
@@ -253,16 +254,56 @@ function lifecycleMemberOf(path: string, status: number | null | undefined): Lif
     return { kind: 'flag', leaf, pendingValue: 'false' }
   return { kind: 'other', leaf }
 }
+/** `k` may name the record or one it refers to (`guid`, `approvalID`, `ref`): over-matching only ever ends a match. */
+const namesRecord = (k: string): boolean => {
+  const lk = k.toLowerCase()
+  return lk.endsWith('id') || lk.endsWith('ref') || lk.endsWith('slug') || isObjectIdKey(k)
+}
+type JsonNode = Readonly<Record<string, unknown>>
+const isNode = (v: unknown): v is JsonNode => typeof v === 'object' && v !== null
+/** The node carries its own `id`: a reference (`itemId`, `tenantId`) never tells two records apart. */
+const isIdValue = (v: unknown): boolean => v != null && !isNode(v)
+const hasOwnRecordId = (v: JsonNode): boolean => isIdValue(v.id) || isIdValue(v._id)
+const sameContainer = (a: JsonNode, b: unknown): b is JsonNode =>
+  isNode(b) && Array.isArray(a) === Array.isArray(b)
+/** Strict JSON equality on an explicit stack; nested past the depth bound (a cycle included) is never equal. */
+function sameJson(left: unknown, right: unknown): boolean {
+  const work: (readonly [unknown, unknown, number])[] = [[left, right, 0]]
+  for (let next = work.pop(); next; next = work.pop()) {
+    const [a, b, depth] = next
+    if (a === b) continue
+    if (!isNode(a) || !sameContainer(a, b) || depth > KERNEL_JSON_WALK_MAX_NODES) return false
+    const keys = Object.keys(a)
+    if (keys.length !== Object.keys(b).length) return false
+    for (const k of keys) {
+      if (!Object.hasOwn(b, k)) return false
+      work.push([a[k], b[k], depth + 1])
+    }
+  }
+  return true
+}
+/** `before` as the baseline of `node`: the same container kind, and the same record by every identity key of either. */
+const baselineOf = (node: JsonNode, before: unknown): JsonNode | null =>
+  sameContainer(node, before) &&
+  (Array.isArray(node) ||
+    [...Object.keys(node), ...Object.keys(before)].every(
+      k => !namesRecord(k) || node[k] === before[k],
+    ))
+    ? before
+    : null
 /**
  * Veto only: some lifecycle member of `json`, past the walk ceiling included, may show an unfinished state the bounded
  * reading did not judge. A flag may at its pending value. A state may unless its value is finalized, echoes the HTTP
  * status, or is one the reading already saw under that name (`seen`): an unlisted word is unread, never ordinary. An
- * object / array is never read here, and a body too deep to serialize may hold such a member. It credits nothing.
+ * object / array is never read here. Only the identical primitive at the same path of the same records in `beforeJson`
+ * clears a member: its holder, and every array element around it, keeps its own `id` or is wholly unchanged, and no
+ * record around it is renamed. Nesting past the depth bound (a cycle included) may hold a member. It credits nothing.
  */
 function mayHoldLifecycleState(
   json: unknown,
   status: number | null | undefined,
   seen: ReadonlySet<string>,
+  beforeJson: unknown,
 ): boolean {
   const unread = (member: LifecycleMember, value: unknown): boolean => {
     if (member.kind === 'other' || value === null) return false
@@ -274,21 +315,38 @@ function mayHoldLifecycleState(
       !FINALIZED_LIFECYCLE_STATES.has(lv) && value !== status && !seen.has(`${member.leaf} ${lv}`)
     )
   }
-  let held = false
-  try {
-    JSON.stringify(json, (key: string, value: unknown) => {
-      held ||= unread(lifecycleMemberOf(key, status), value)
-      return held ? undefined : value
-    })
-  } catch {
-    return true // nested past the serializer's stack: unseen, so the veto holds
+  // `same`: this whole subtree already compared equal to its baseline, so nothing in it is compared again.
+  const work = [{ node: json, before: beforeJson, depth: 0, same: false }]
+  for (let next = work.pop(); next; next = work.pop()) {
+    const { node, before, depth } = next
+    if (!isNode(node)) continue
+    if (depth > KERNEL_JSON_WALK_MAX_NODES) return true
+    const base = baselineOf(node, before),
+      listed = Array.isArray(node)
+    let same = next.same
+    const sameRecord = (v: JsonNode, was: unknown): boolean =>
+      same || hasOwnRecordId(v) || sameJson(v, was)
+    for (const [k, v] of Object.entries(node)) {
+      if (!unread(lifecycleMemberOf(k, status), v)) continue
+      if (isNode(v) || !base || !Object.hasOwn(base, k) || base[k] !== v) return true
+      if (!sameRecord(node, base)) return true
+      same ||= !hasOwnRecordId(node)
+    }
+    for (const [k, v] of Object.entries(node)) {
+      if (!isNode(v)) continue
+      const was = base && Object.hasOwn(base, k) ? base[k] : undefined
+      const kept = !listed || sameRecord(v, was)
+      const equal = same || (listed && kept && !hasOwnRecordId(v))
+      work.push({ node: v, before: kept ? was : undefined, depth: depth + 1, same: equal })
+    }
   }
-  return held
+  return false
 }
 export function intermediateLifecycleState(
   json: unknown,
   status?: number | null,
   beforeFlat?: Map<string, string>,
+  beforeJson?: unknown,
 ): { state: string | null; existingMutated: boolean } {
   if (!json || typeof json !== 'object') return { state: null, existingMutated: false }
   let state: string | null = null,
@@ -307,11 +365,11 @@ export function intermediateLifecycleState(
     else if (existed && !COLLECTION_COUNT_KEY_RE.test(member.leaf)) existingMutated = true
   }
   // A state past the walk ceiling is unseen, never absent: a clipped reading holds the intermediate-state veto unless no
-  // lifecycle member anywhere in the body may show a state this reading did not judge.
+  // lifecycle member anywhere in the body may show a state neither this reading nor the raw baseline accounts for.
   if (
     !state &&
     collectJsonLeavesBounded(json).kind === 'exhausted' &&
-    mayHoldLifecycleState(json, status, seen)
+    mayHoldLifecycleState(json, status, seen, beforeJson)
   )
     state = 'unread'
   return { state, existingMutated }
