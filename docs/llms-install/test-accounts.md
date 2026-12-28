@@ -66,7 +66,11 @@ When `.kovo/lab.json` lists the accounts (`signIn.accounts`, `signIn.mail` or `s
 one a `persona` with what Kovo should know of it, then add them all at once. The passwords come from that file, so pass none:
 
 ```json
-{ "email": "ada@app-a.test", "password": "lab-ada", "persona": { "tenant": "org-a", "privilege": "admin" } }
+{
+  "email": "ada@app-a.test",
+  "password": "lab-ada",
+  "persona": { "tenant": "org-a", "privilege": "admin" }
+}
 ```
 
 ```sh
