@@ -6,6 +6,7 @@ import {
   parseDecodedQueryPlane,
 } from '../../core/http/decoded-param-plane.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { recordedBodyField } from '../../core/receipts/recorded-request-body.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import { sameEntryOperation } from './observed-operation.ts'
@@ -711,6 +712,16 @@ function queryAgreesOnRefund(target: string | undefined, amount: number): boolea
   )
 }
 /**
+ * 7ed4e1c1fcc0: whether `body` is the text the wire carried. A recorded body is read trimmed, and a body that is one JSON
+ * string is recorded without its quotes; to a form parser both change the first key or the last value.
+ */
+function isSentText(e: HEntry, body: string): boolean {
+  return (
+    recordedBodyField(e) === body &&
+    (e.carrierText === undefined || e.carrierText.endsWith(`\n${body}`))
+  )
+}
+/**
  * recall-5f2ce38f78: the one refund amount a form-encoded request asks for. Every parser must read the same amount from
  * it, so a body that is cut, coded, not UTF-8 or not declared as a form has none, nor has one with a repeated key, a
  * second amount key, a `;` (a separator to some parsers), or a query that names another amount.
@@ -727,7 +738,7 @@ function requestedFormRefund(e: HEntry, body: string): number | undefined {
     .filter(p => p !== '')
   if (media !== 'application/x-www-form-urlencoded' || params.some(p => p !== 'charset=utf-8'))
     return undefined
-  if (carriesBrokerCutMark(headers)) return undefined
+  if (carriesBrokerCutMark(headers) || !isSentText(e, body)) return undefined
   if (observedCustodyText(body) === null || body.length > MAX_WIRE_BODY_CHARS) return undefined
   const declared = declaredBodyBytes(Object.entries(headers ?? {}))
   if (declared !== null && declared !== Buffer.byteLength(body, 'utf8')) return undefined
@@ -742,11 +753,23 @@ function requestedFormRefund(e: HEntry, body: string): number | undefined {
     ? amount
     : undefined
 }
+/**
+ * R3-05 review of 7ed4e1c1fcc0: whether the request declares its body as something other than JSON (a form, plain text), or
+ * declares it twice. An app that reads the body by that type finds no JSON members in it.
+ * Stated limit: a request recorded without a content type still reads as JSON.
+ */
+function declaresOtherThanJson(e: HEntry): boolean {
+  const ct = headerLookupCIStrict(e.step.requestHeaders, 'content-type')
+  if (ct === '') return false
+  const media = ct?.split(';', 1)[0]!.trim().toLowerCase()
+  return media !== 'application/json' && media?.endsWith('+json') !== true
+}
 /** The one refund amount a JSON or form request asks for; `undefined` without one, or without a single reading. */
 export function requestedRefund(e: HEntry | undefined): number | undefined {
-  const body = e === undefined ? undefined : reqJsonOf(e)
-  if (e !== undefined && typeof body === 'string') return requestedFormRefund(e, body)
-  if (body === null || typeof body !== 'object') return undefined
+  if (e === undefined) return undefined
+  const body = reqJsonOf(e)
+  if (typeof body === 'string') return requestedFormRefund(e, body)
+  if (body === null || typeof body !== 'object' || declaresOtherThanJson(e)) return undefined
   const asked = heldUnder(body, ECON_KEYS.actRefund)
   return asked.length === 1 ? asked[0] : undefined
 }
