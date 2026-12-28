@@ -1,13 +1,13 @@
 // The server image of a commit is found by its full id. Two commits can share their first 7 characters, so the short image name
 // alone must never decide which server an install runs. The installers' picker runs for real against a loopback GitHub and ghcr.io.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import { imagesForTag, parseInstallMetadata, serverPin } from '../packages/cli/src/version.mjs'
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -89,6 +89,8 @@ async function pick(t, tags, ref = 'main') {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-image-name-'))
   for (const s of [server, storage]) await new Promise(ok => s.listen(0, '127.0.0.1', () => ok()))
   t.after(() => {
+    server.closeAllConnections()
+    storage.closeAllConnections()
     server.close()
     storage.close()
     rmSync(dir, { recursive: true, force: true })
@@ -97,16 +99,14 @@ async function pick(t, tags, ref = 'main') {
   writeFileSync(script, PICKER)
   const base = `http://127.0.0.1:${server.address().port}`
   const args = [script, 'pick', ref, 'kovo-sh/kovo', `${base}/github`, `${base}/ghcr`, '50']
-  const child = spawn(process.execPath, args, {
-    env: { ...process.env, KOVO_INSTALL_TEST_SECOND_MS: '1' },
+  const env = { ...process.env, KOVO_INSTALL_TEST_SECOND_MS: '1' }
+  const { status, stdout, stderr } = await spawnAsync(t, process.execPath, args, {
+    cwd: dir,
+    env,
+    signal: t.signal,
   })
-  let stdout = ''
-  let stderr = ''
-  child.stdout.on('data', chunk => (stdout += chunk))
-  child.stderr.on('data', chunk => (stderr += chunk))
-  const code = await new Promise(ok => child.on('close', ok))
   assert.deepEqual(refused, [], 'the token stays with the registry')
-  assert.equal(code, 0, stderr)
+  assert.equal(status, 0, stderr)
   const [commit, pinned, behind] = stdout.trim().split('\n')
   const picked = { ref, commit, server: JSON.parse(pinned) }
   // What the installer writes is what the CLI reads.

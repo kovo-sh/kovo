@@ -82,9 +82,7 @@ function answer(c, call, url, res) {
     case 'manifest':
       return json(
         {},
-        c.log.slice(c.unpublished).some(id => url.pathname.endsWith(`sha-${id}`))
-          ? 200
-          : 404,
+        c.log.slice(c.unpublished).some(id => url.pathname.endsWith(`sha-${id}`)) ? 200 : 404,
       )
     case 'source':
       return res.end(sourceTarball)

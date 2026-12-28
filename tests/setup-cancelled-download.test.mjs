@@ -1,10 +1,12 @@
 // `kovo setup --runtime` while a background job still works for the sandbox chosen before: Kovo ends that job itself, so how it
 // ended is no failure, and nothing it did counts for the new sandbox. The job is a real process, as in production.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
+import { startDetachedNode } from '../packages/cli/src/detached-process.mjs'
+import { isPidAlive } from '../packages/cli/src/openrouter-signin.mjs'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 
@@ -16,31 +18,27 @@ const DIED = 'docker pull failed: Cannot connect to the Docker daemon at unix://
 async function downloading(t, kind) {
   const h = harness(t)
   const inline = h.setup.spawnJob
-  /** @type {{ child: import('node:child_process').ChildProcess, record: object } | null} */
+  /** @type {{ pid: number } | null} */
   let slow = null
   const started = []
   h.setup.spawnJob = (ctx, deps) => async (home, name, task, startedAt) => {
     started.push(task.kind)
     if (slow !== null || task.kind !== kind) return inline(ctx, deps)(home, name, task, startedAt)
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-      detached: true,
-      stdio: 'ignore',
-    })
-    t.after(() => child.kill('SIGKILL'))
-    await once(child, 'spawn')
-    const { pid } = child
-    const record = { schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt }
-    slow = { child, record }
-    publishJob(home, name, { ...record, kind: 'running', progress: PULLING })
+    const entry = join(h.repo, 'download.mjs')
+    writeFileSync(entry, 'setTimeout(() => {}, 60_000)')
+    const pid = await startDetachedNode({ entry, payload: {}, env: process.env })
+    t.after(() => isPidAlive(pid) && process.kill(pid, 'SIGKILL'))
+    slow = { schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt }
+    publishJob(home, name, { ...slow, kind: 'running', progress: PULLING })
     return pid
   }
-  const alive = () => slow.child.exitCode === null && slow.child.signalCode === null
+  const alive = () => isPidAlive(slow.pid)
   // The engine goes away under a job that is still at work, which then fails like any other pull.
   h.setup.stopSandbox = async (_ctx, home, engine) => {
     h.vm.push(`stop:${engine}`)
     if (!alive()) return
     const result = { kind: 'error', reason: DIED, fixes: [] }
-    publishJob(home, kind, { ...slow.record, kind: 'finished', result })
+    publishJob(home, kind, { ...slow, kind: 'finished', result })
   }
   // A poll waits 25 s for the job it starts: this clock runs fast.
   let now = Date.now()
@@ -73,10 +71,10 @@ test('changing to the Kovo VM while Kovo downloads its images goes on in the sam
 
 test('a download that failed just before the change is not told of the new sandbox either', async t => {
   const h = await downloading(t, 'start')
-  h.slow().child.kill('SIGKILL')
-  await once(h.slow().child, 'exit')
+  process.kill(h.slow().pid, 'SIGKILL')
+  while (h.alive()) await new Promise(resolve => setTimeout(resolve, 5))
   const result = { kind: 'error', reason: DIED, fixes: [] }
-  publishJob(h.home, 'start', { ...h.slow().record, kind: 'finished', result })
+  publishJob(h.home, 'start', { ...h.slow(), kind: 'finished', result })
   const switched = await h.run(['setup', '--json', '--runtime', 'vm'])
   assert.equal(switched.data.complete, true, switched.stdout)
 })
@@ -101,7 +99,7 @@ test('clean twin: choosing the same sandbox again leaves its download alone', as
 test('clean twin: a download that fails without a change is still reported', async t => {
   const h = await downloading(t, 'start')
   const result = { kind: 'error', reason: DIED, fixes: [] }
-  publishJob(h.home, 'start', { ...h.slow().record, kind: 'finished', result })
+  publishJob(h.home, 'start', { ...h.slow(), kind: 'finished', result })
   const failed = await h.run(['setup', '--json'])
   assert.equal(failed.envelope.status, 'error')
   assert.match(failed.data.message, /Cannot connect to the Docker daemon/)

@@ -64,7 +64,10 @@ test('choosing the app again by its other path changes nothing', async t => {
     assert.deepEqual(h.state().app, before.app)
     assert.equal(h.state().leftLabs, undefined)
   }
-  assert.ok(!h.calls.some(call => call.startsWith('stop_lab') || call === 'lab_boot'), h.calls.join())
+  assert.ok(
+    !h.calls.some(call => call.startsWith('stop_lab') || call === 'lab_boot'),
+    h.calls.join(),
+  )
 })
 
 test('lab commands from the other path act on the lab that is there', async t => {
@@ -99,7 +102,10 @@ test('test accounts, scans and results from the other path belong to the project
     assert.equal(labForCwd(h.home, cwd)?.projectId, PROJECT)
   }
   // Setup tests another app by now, so only the current folder says which one this run was of.
-  writeFileSync(h.stateFile, JSON.stringify({ ...h.state(), app: { kind: 'folder', path: h.home } }))
+  writeFileSync(
+    h.stateFile,
+    JSON.stringify({ ...h.state(), app: { kind: 'folder', path: h.home } }),
+  )
   const written = await exportRunToRepo({
     ...{ home: h.home, cwd: h.linked, nowMs: Date.now(), endedAt: null, reportable: [] },
     ...{ sarifContent: '{}', repo: { kind: 'auto' }, dashboardUrl: 'http://127.0.0.1:8000' },
@@ -147,7 +153,8 @@ test('clean twin: another folder of the same name is another app, also where the
   const changed = await h.cli([...SETUP, '--app-folder', copy])
   assert.match(changed.data.message, /Kovo now tests .* instead of/)
   assert.equal(h.state().app.path, copy)
-  assert.deepEqual(h.calls.filter(call => call.startsWith('stop_lab')), [
-    `stop_lab:${labProjectName(h.repo)}`,
-  ])
+  assert.deepEqual(
+    h.calls.filter(call => call.startsWith('stop_lab')),
+    [`stop_lab:${labProjectName(h.repo)}`],
+  )
 })

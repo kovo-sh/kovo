@@ -217,9 +217,10 @@ function serveGit(
     else json({ errors: [{ code: 'DENIED' }] }, 403)
     return true
   }
-  const manifest = /^\/ghcr\/v2\/kovo-sh\/(kovo|kovo-worker)\/manifests\/sha-([0-9a-f]{40}|[0-9a-f]{7})$/.exec(
-    path,
-  )
+  const manifest =
+    /^\/ghcr\/v2\/kovo-sh\/(kovo|kovo-worker)\/manifests\/sha-([0-9a-f]{40}|[0-9a-f]{7})$/.exec(
+      path,
+    )
   if (manifest) {
     const [, image, commit] = manifest
     // The labels of an image that has only a short name are read (`image-name-full-commit.test.mjs`); here none has one.
@@ -427,7 +428,9 @@ describe('install.sh', { skip, concurrency: true }, () => {
   const sourceRequests = (c: ReturnType<typeof newCase>) =>
     c.requests().filter(r => r.startsWith('/codeload/'))
   const manifestRequests = (c: ReturnType<typeof newCase>, image: string) =>
-    c.requests().filter(r => new RegExp(`^/ghcr/v2/kovo-sh/${image}/manifests/sha-[0-9a-f]{40}$`).test(r))
+    c
+      .requests()
+      .filter(r => new RegExp(`^/ghcr/v2/kovo-sh/${image}/manifests/sha-[0-9a-f]{40}$`).test(r))
 
   test('KOVO_INSTALL_REF: a branch tip with both images installs that exact commit from GitHub, never the registry', async t => {
     const log = linear('exact-tip', [BOTH, BOTH])
