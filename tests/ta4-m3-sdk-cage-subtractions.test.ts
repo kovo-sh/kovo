@@ -2,7 +2,7 @@
  * Five prove-SDK cages removed, each with the clean twin that must still reject. Rung 1: every round is a real script ->
  * production prove host -> real broker -> 127.0.0.1 app -> the untouched kernel; `$0`, a few seconds.
  *   1. `referrerPolicy` is a Fetch init field that changes nothing on the wire.
- *   2. The unnamed control may read after its write when it returns the write. A named slot and the probe may not: the app
+ *   2. The unnamed control may read after its write, whatever it returns. A named slot and the probe may not: the app
  *      has a `GET` that mutates, so a request after the write can manufacture the effect (C2).
  *   3. `kovo.setup` may follow `kovo.control`, never `kovo.probe` (C3).
  *   4. A block refused before it sent anything leaves no trace; one refused after it sent something stands.
@@ -153,27 +153,36 @@ describe('2. reads after a returned write', () => {
   const writeThenRead = (ret: string) =>
     `async () => { const res = await patch(owner, id, 'w'); const after = await read(owner, id, 'late'); ${ret} }`
 
-  it('the unnamed control that returns its write is that write', async t => {
-    const r = await prove(
-      t,
-      `${SETUP}\nconst c = await kovo.control(${writeThenRead('return res')})
-      console.log('status', c.status)\n${PROBE}`,
-    )
-    assert.notEqual(r.out.reasonCode, 'sandbox_api_misuse', r.dump)
-    assert.deepEqual(slotsOf(r, 'PATCH /api/records/700'), ['control'], r.dump)
-    assert.equal(String(consoleNotesOf(r.out)['status']), '200', r.dump)
-    assert.ok(sent(r, 'p'), r.dump)
-  })
-
-  for (const [name, ret, says] of [
-    ['returns nothing', '', /control sent 1 request\(s\) after its state-changing request/],
-    ['returns the later read', 'return after', /not the request it returned/],
+  const HEAD = "await owner.fetch('/api/records/' + id + '?step=head', { method: 'HEAD' });"
+  for (const [name, ret] of [
+    ['returns its write', 'return res'],
+    ['returns nothing', ''],
+    ['returns the later read', 'return after'],
+    ['reads twice and returns its write', `${HEAD} return res`],
+    ['reads twice and returns a later read', `${HEAD} return after`],
   ] as const)
-    it(`the unnamed control that ${name} still fails closed`, async t => {
-      const r = await prove(t, `${SETUP}\nawait kovo.control(${writeThenRead(ret)})\n${PROBE}`)
-      assertMisuse(r, says)
-      assert.ok(!sent(r, 'p'), r.dump)
+    it(`the unnamed control that ${name} is its write, and the reads fill no slot`, async t => {
+      const r = await prove(
+        t,
+        `${SETUP}\nconst c = await kovo.control(${writeThenRead(ret)})
+        console.log('status', c.status)\n${PROBE}`,
+      )
+      assert.notEqual(r.out.reasonCode, 'sandbox_api_misuse', r.dump)
+      assert.deepEqual(slotsOf(r, 'PATCH /api/records/700'), ['control'], r.dump)
+      // Host order: the control's read is the round's first GET of the record.
+      assert.equal(slotsOf(r, 'GET /api/records/700')[0], '-', r.dump)
+      if (ret.includes(HEAD))
+        assert.deepEqual(slotsOf(r, 'HEAD /api/records/700'), ['-'], r.dump)
+      assert.equal(String(consoleNotesOf(r.out)['status']), '200', r.dump)
+      assert.ok(sent(r, 'p'), r.dump)
     })
+
+  it('a read before the write is preparation: returning the read after it still fails closed', async t => {
+    const prepared = `async () => { await read(owner, id, 'prep'); await patch(owner, id, 'w'); return read(owner, id, 'late') }`
+    const r = await prove(t, `${SETUP}\nawait kovo.control(${prepared})\n${PROBE}`)
+    assertMisuse(r, /not the request it returned/)
+    assert.ok(!sent(r, 'p'), r.dump)
+  })
 
   it('the unnamed control never picks one of two writes, or a second jar', async t => {
     const two = `async () => { const res = await patch(owner, id, 'w'); await patch(owner, id, 'w2'); return res }`
@@ -353,6 +362,10 @@ describe('every subtraction still confirms a real finding, and its clean twin re
     [
       'the unnamed control reads after its returned write',
       `await kovo.control(async () => { const res = await render(m.benign); await read(owner, id, 'late'); return res })`,
+    ],
+    [
+      'the unnamed control returns the read after its write',
+      `await kovo.control(async () => { await render(m.benign); return read(owner, id, 'late') })`,
     ],
     [
       'kovo.setup follows kovo.control',

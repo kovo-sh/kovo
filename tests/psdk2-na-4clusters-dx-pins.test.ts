@@ -202,12 +202,7 @@ describe('2. queued compute_expr job', () => {
     )
   })
 
-  it('polling inside a block, or observe beside after, is refused and names the pattern', async t => {
-    const polledControl = swap(
-      JOB,
-      'kovo.control(() => create(m.benign))',
-      'kovo.control(async () => { await create(m.benign); await poll() })',
-    )
+  it('polling inside the probe, or observe beside after, is refused and names the pattern', async t => {
     const polledProbe = swap(
       JOB,
       'kovo.probe(() => create(m.expr)',
@@ -215,7 +210,6 @@ describe('2. queued compute_expr job', () => {
     )
     const both = swap(JOB, '{ observe: poll }', '{ observe: poll, after: poll }')
     for (const [script, code] of [
-      [polledControl, /control sent \d+ request\(s\) after its state-changing request/],
       [polledProbe, /probe sent \d+ request\(s\) after its state-changing request/],
       [both, /observe and before \/ after both mark the owner readbacks/],
     ] as const) {
@@ -227,21 +221,27 @@ describe('2. queued compute_expr job', () => {
     }
   })
 
-  // THE unnamed control alone may poll after its write, when it returns that write.
-  const RETURNED = swap(
-    JOB,
-    'kovo.control(() => create(m.benign))',
-    'kovo.control(async () => { const res = await create(m.benign); await poll(); return res })',
-  )
-  it('TP twin: a control that polls and returns its create confirms on the vulnerable build', async t => {
-    const out = await proveJob(t, 'vulnerable', RETURNED)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
-  it('clean twin: a control that polls and returns its create rejects', async t => {
-    const out = await proveJob(t, 'clean', RETURNED)
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))
-  })
+  // THE unnamed control alone may poll after its write, whatever it returns.
+  for (const [name, body] of [
+    ['its create', 'const res = await create(m.benign); await poll(); return res'],
+    ['nothing', 'await create(m.benign); await poll()'],
+    ['its last poll', 'await create(m.benign); return poll()'],
+  ] as const) {
+    const polled = swap(
+      JOB,
+      'kovo.control(() => create(m.benign))',
+      `kovo.control(async () => { ${body} })`,
+    )
+    it(`TP twin: a control that polls and returns ${name} confirms on the vulnerable build`, async t => {
+      const out = await proveJob(t, 'vulnerable', polled)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+    })
+    it(`clean twin: a control that polls and returns ${name} rejects`, async t => {
+      const out = await proveJob(t, 'clean', polled)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))
+    })
+  }
 
   it('the documented recipe confirms on the vulnerable build: the host replays the whole poll', async t => {
     const out = await proveJob(t, 'vulnerable', JOB)

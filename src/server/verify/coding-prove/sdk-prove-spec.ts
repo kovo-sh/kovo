@@ -35,7 +35,7 @@ export const PHASE_BLOCK_MEMBERS: Readonly<Record<'setup' | 'control' | 'probe',
     doc: [
       'The benign twin of the probe, run before it: one request, or (browser execution) one `newPage()` visit. Never send',
       'the `browserExecNonce` here. Omit it when the probe calls `kovo.sync`: the host runs the serial twin itself.',
-      'If reads follow its write, return the write response.',
+      'Reads after its one write are allowed: it stays that write, and its response is the write response.',
       "`kovo.control('<slot>', fn)` fills that one settlement slot instead, wherever its oracle orders it: `'commit'`",
       "before `kovo.setup`, `'baseline'` before the probe, `'recheck'` or an `'after*'` slot after `kovo.probe`. Call it",
       'again with the same name, one request each, for a slot that takes several (a burst, one arm per run).',
