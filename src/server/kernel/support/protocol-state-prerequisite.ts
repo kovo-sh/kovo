@@ -11,6 +11,7 @@
  * `k3` readings arrive through {@link PrerequisiteDeps}, so this module imports no peer oracle code.
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
 import {
@@ -626,39 +627,54 @@ export interface CreditedEffect<X extends ProtocolStateSealExchange> extends Cre
   readonly deps: WriteWindowDeps<X>
 }
 
-/** The headers of one plane whose name speaks of idempotency (`Idempotency-Key`, `Idempotent-Replayed`), name folded. */
+/** A header or body member whose name speaks of idempotency (`Idempotency-Key`, `idempotency_key`), name folded. */
+const namesIdempotency = (name: string): boolean => name.toLowerCase().includes('idempoten')
+/** The headers of one plane that speak of idempotency (`Idempotency-Key`, `Idempotent-Replayed`). */
 const idempotencyHeaders = (plane: ProtocolStateSealExchange['requestHeaders']): string[] =>
-  Object.entries(plane ?? {}).flatMap(([name, value]) =>
-    name.toLowerCase().includes('idempoten') ? [value] : [],
-  )
+  Object.entries(plane ?? {}).flatMap(([name, value]) => (namesIdempotency(name) ? [value] : []))
 /** The key(s) one header value carries, by a loose reading: list members, bare or quoted, letter case apart. */
 const keysIn = (value: string): string[] =>
   value.split(',').map(k => k.replaceAll('"', '').trim().toLowerCase())
 
 /**
+ * Every idempotency key the request of `x` carries, in a header or in a body member at any depth (an API may take the key
+ * as `idempotency_key`). `null`: an unrecorded header plane, or a body with no single whole reading, may hide one.
+ */
+function requestKeysOf<X extends ProtocolStateSealExchange>(
+  x: X,
+  av: ArmsView<X>,
+): ReadonlySet<string> | null {
+  const body = av.requestPayload(x)
+  if (!x.requestHeaders || body === UNOBSERVED) return null
+  const keys = new Set(idempotencyHeaders(x.requestHeaders).flatMap(keysIn))
+  const members = leafVisitor((value, name) => {
+    if (namesIdempotency(name)) for (const k of keysIn(String(value))) keys.add(k)
+  })
+  return walkJsonBounded(body, members).kind === 'complete' ? keys : null
+}
+
+/**
  * No idempotency replay may have answered `x`, so its acceptance is its own execution (credit polarity). A server answers
  * a used key from its store and runs nothing. So a keyed `x` counts only when no request of the round that may have come
- * first carried one of its keys (an unrecorded header plane may have), whoever sent it and whatever it got; and no `x`
- * counts whose response carries an idempotency header other than an echo of its key or a plain `false`.
+ * first carried one of its keys (an unread request may have: {@link requestKeysOf}), whoever sent it and whatever it got;
+ * and no `x` counts whose own request is unread, or whose response carries an idempotency header other than an echo of
+ * its key or a plain `false`.
  */
 function ranAfresh<X extends ProtocolStateSealExchange>(
   x: X,
   round: readonly X[],
   av: ArmsView<X>,
 ): boolean {
-  const own = new Set(idempotencyHeaders(x.requestHeaders).flatMap(keysIn))
+  const own = requestKeysOf(x, av)
+  if (own === null) return false
   const fresh = (k: string): boolean => k === 'false' || own.has(k)
   if (!idempotencyHeaders(x.responseHeaders).flatMap(keysIn).every(fresh)) return false
   if (own.size === 0) return true
-  return round.every(
-    e =>
-      e.exchangeId === x.exchangeId ||
-      av.precedes(x, e) ||
-      (!!e.requestHeaders &&
-        !idempotencyHeaders(e.requestHeaders)
-          .flatMap(keysIn)
-          .some(k => own.has(k))),
-  )
+  return round.every(e => {
+    if (e.exchangeId === x.exchangeId || av.precedes(x, e)) return true
+    const used = requestKeysOf(e, av)
+    return used !== null && [...own].every(k => !used.has(k))
+  })
 }
 
 const sameAddress = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean =>

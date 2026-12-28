@@ -97,6 +97,17 @@ describe('a later write ends the window only as its own execution (@kernel)', ()
     }
     assert.equal(ends(restore({ sentOrder: 61, doneOrder: 65 } as Partial<Arm>), [inFlight]), false)
   })
+  const bodyKeyed = (seq: number, key: string) =>
+    arm(seq, 'PATCH', { role: 'user', idempotency_key: key })
+  it('TP twin: a fresh key in the body leaves the write its own execution', () => {
+    assert.equal(ends(bodyKeyed(6, 'k-1')), true)
+    assert.equal(ends(bodyKeyed(6, 'k-1'), [bodyKeyed(1, 'k-0')]), true)
+  })
+  it('FP twin: a key an earlier body or header carried never does', () => {
+    assert.equal(ends(bodyKeyed(6, 'k-1'), [bodyKeyed(1, 'k-1')]), false)
+    assert.equal(ends(bodyKeyed(6, 'k-1'), [setup('k-1')]), false)
+    assert.equal(ends(bodyKeyed(6, 'k-1'), [{ ...setup('k-0'), requestBody: '{"role":' }]), false)
+  })
   it('FP twin: a response that attests a replay never does', () => {
     const answered = (h: Headers) => restore({ responseHeaders: { ...JSON_HDR, ...h } })
     assert.equal(ends(answered({ 'Idempotent-Replayed': 'true' })), false)
