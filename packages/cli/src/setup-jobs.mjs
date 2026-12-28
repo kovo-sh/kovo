@@ -6,7 +6,9 @@
 // lab twice at the same time.
 import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, peekJob, publishJob, readJob, takeJob } from './background-job.mjs'
+import {
+  awaitJob, detachedSpawner, dropOutdatedReady, dropRead, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeJob,
+} from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { loadPrefetchedImages } from './image-prefetch.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
@@ -748,6 +750,45 @@ export function progressText(progress) {
     : `${progress.label} (step ${progress.step} of ${progress.total})`
 }
 
+/** The background job of setup step `step`; null when it has none. @param {SetupState} state @param {string} step */
+function stepJobName(state, step) {
+  if (step === 'start') return START_JOB
+  if (step === 'runtime') return RUNTIME_JOB
+  const repo = step === 'lab_boot' ? appRepo(state) : null
+  return repo === null ? null : labJobName(repo)
+}
+
+/**
+ * `kovo status` has just shown that step `step` failed: that its job crashed, or `reason`, the failure setup recorded. The
+ * job's own record of it counts as read then. A job that ended otherwise, or with another failure, has not been shown.
+ * @param {string} home @param {SetupState} state @param {string} step @param {number} now
+ * @param {{ kind: 'crash' } | { kind: 'failure', reason: string }} shown
+ */
+export function markFailureShown(home, state, step, now, shown) {
+  const name = stepJobName(state, step)
+  if (name === null) return
+  markRead(home, name, now, end => {
+    if (end.kind === 'crashed') return shown.kind === 'crash' || end.reason === shown.reason
+    if (shown.kind === 'crash') return false
+    // As `labOutcome` puts it in the setup state.
+    const { result } = end
+    const reason = result.kind === 'failed' ? result.hint : result.kind === 'error' ? result.reason : null
+    return reason === shown.reason
+  })
+}
+
+/**
+ * Failures `kovo status` has shown are not shown again by `kovo setup`: the jobs that ended with them run afresh. What
+ * `kovo lab down` stopped stays stopped until setup has said so.
+ * @param {string} home @param {SetupState} state @param {number} now
+ */
+export function dropShownFailures(home, state, now) {
+  for (const step of RESTORED_STEPS) {
+    const name = stepJobName(state, step)
+    if (name !== null) dropRead(home, name, now, end => !isStop(end))
+  }
+}
+
 /**
  * The background job of setup step `step` (runtime: the UAC dialog it waits on; start: image N of M while archived
  * images load; lab_boot) as `kovo status` reports it, or null when the step has none. A job whose process is gone
@@ -757,15 +798,7 @@ export function progressText(progress) {
  *   | { kind: 'crashed', message: string, job: { kind: 'crashed', reason: string } } | null}
  */
 export function stepJobStatus(home, state, step, now) {
-  const repo = step === 'lab_boot' ? appRepo(state) : null
-  const name =
-    step === 'start'
-      ? START_JOB
-      : step === 'runtime'
-        ? RUNTIME_JOB
-        : repo !== null
-          ? labJobName(repo)
-          : null
+  const name = stepJobName(state, step)
   const poll = name ? peekJob(home, name, now) : null
   if (poll === null || poll.kind === 'finished') return null
   if (poll.kind === 'crashed') {

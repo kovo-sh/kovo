@@ -326,7 +326,7 @@ function windowsPc(t, { disk, adopts = true, provisioned = true }) {
   const did = []
   const exec = async (cmd, args) => {
     if (cmd === 'docker') return fail('no Docker Desktop')
-    if (cmd === 'powershell') return ok('2')
+    if (cmd === 'powershell') return ok('KOVO_BUILD=22631\r\nKOVO_FEATURE=VirtualMachinePlatform\r\n')
     if (cmd !== 'wsl') return ok()
     if (args[0] === '--list') return ok('Ubuntu\r\n')
     if (args[0].startsWith('--import')) did.push(args[0])

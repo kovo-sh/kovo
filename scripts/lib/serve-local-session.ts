@@ -121,9 +121,18 @@ export function writePinnedOrigin(directory: string, origin: string): void {
   }
 }
 
+/** Who started this server, and so which command gives its owner a sign-in link: the `kovo` CLI, or Docker Compose alone. */
+export type ServerStarter = 'kovo-cli' | 'compose'
+
+/** The CLI names itself in the compose overlay it generates (`renderPinFile` in `packages/cli/src/stack-files.mjs`). */
+export function serverStarter(env: NodeJS.ProcessEnv): ServerStarter {
+  return env.KOVO_STARTED_BY === 'kovo-cli' ? 'kovo-cli' : 'compose'
+}
+
 export function formatBootstrapBanner(options: {
   localUrl: string
   secret: string
+  startedBy: ServerStarter
   publicOrigin?: string
 }): string {
   const lines = [
@@ -141,7 +150,11 @@ export function formatBootstrapBanner(options: {
     lines.push('  Behind an HTTPS proxy (exe.dev, Fly, Tailscale, Caddy)?')
     lines.push('  Open your https://... URL and paste the token above (auto-pins host).')
   }
-  lines.push('  Retrieve anytime: docker compose exec kovo cat /data/bootstrap')
+  lines.push(
+    options.startedBy === 'kovo-cli'
+      ? '  New sign-in link anytime: kovo login'
+      : '  Retrieve anytime: docker compose exec kovo cat /data/bootstrap',
+  )
   lines.push('========================================================================')
   lines.push('')
   return lines.join('\n')

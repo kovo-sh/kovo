@@ -57,7 +57,8 @@ function processes(world, disk) {
       if (!world.registry) return fail('Access is denied.')
       return ok(`KOVO_DISTRO=${world.listed ? 'registered' : 'none'}\r\nKOVO_DOCKER=none\r\n`)
     }
-    if (line.includes('Win32_OptionalFeature')) return ok(world.wslOn ? '2' : '0')
+    if (line.includes('Win32_OptionalFeature'))
+      return ok(`KOVO_BUILD=22631\r\n${world.wslOn ? 'KOVO_FEATURE=VirtualMachinePlatform\r\n' : ''}`)
     if (line.includes('elevate.ps1')) {
       world.did.push('elevate')
       return ok('KOVO_ELEVATED_EXIT=3010\n')

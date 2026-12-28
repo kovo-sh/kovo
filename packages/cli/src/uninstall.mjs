@@ -405,7 +405,7 @@ function labFolders(apps, home, platform) {
 /**
  * Wire the uninstaller to the selected local runtime and stack lifecycle. `keptPackages`: system packages Kovo's root
  * script installed on Linux, which the user may remove. `kvmGroup`: the kvm group change Kovo asked for, which they may undo.
- * `wsl`: `kept` when the sandbox is gone but WSL, which Kovo turned on, stays.
+ * `wsl`: `kept` when the sandbox is gone but WSL, which Kovo turned on, stays and no other distro uses it.
  * `keptSandboxes`: what an uninstall without `purge` stopped and turned off on Linux, and kept with its data.
  * `labFolders`: the `.kovo/` folders in the user's apps, which stay. `docker`: what stays in the user's own Docker.
  */

@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { folderPlace, placeRefusal } from '../folder-place.mjs'
 import { windowsExe } from '../windows-exe.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { labWallScript } from './lab-wall.mjs'
@@ -169,7 +170,10 @@ export async function distroStopped(ctx) {
 }
 
 const exists = (ctx, path) => ctx.fs.readFile(path, 'utf8').then(() => true, () => false)
-/** Written once Kovo's admin step turned WSL on (or installed it): the uninstall then says that it stays. */
+/**
+ * Written once Kovo's admin step turned WSL on (or installed it) on a computer that had none: the uninstall then says that it
+ * stays. Older versions also wrote it where the user already had WSL, so {@link cleanup} looks for other distros too.
+ */
 const wslTurnedOnMarker = ctx => join(kovoDir(ctx), 'wsl-turned-on')
 /** Present while the last kovo-dockerd-up failed: a second failure in a row is a repeated, diagnosed one. */
 const dockerdFailedMarker = ctx => join(kovoDir(ctx), 'run', 'dockerd-up-failed')
@@ -292,17 +296,73 @@ async function download(ctx, pin) {
   return { kind: 'ok', path: dest }
 }
 
-/** State of the two Windows features via CIM (readable without admin): InstallState 1 = enabled. */
-async function featuresEnabled(ctx) {
-  const query = "(Get-CimInstance Win32_OptionalFeature | Where-Object { $_.Name -in "
-    + "'VirtualMachinePlatform','Microsoft-Windows-Subsystem-Linux' -and $_.InstallState -eq 1 }).Count"
-  const r = await run(ctx, 'powershell', [...PS, '-Command', query])
-  return r.code === 0 && r.stdout.trim() === '2'
+const VM_PLATFORM = 'VirtualMachinePlatform'
+/** The WSL 1 driver and, on Windows 10, a part WSL 2 needs too. */
+const WSL_COMPONENT = 'Microsoft-Windows-Subsystem-Linux'
+const FIRST_WINDOWS_11_BUILD = 22000
+
+/**
+ * The Windows features WSL 2 needs, by WSL's own rule (`WslInstall::CheckForMissingOptionalComponents`: "Include the WSL
+ * optional component if it was requested, or if the OS is not Windows 11 or later"):
+ * https://github.com/microsoft/WSL/blob/0629695b0169b6148a5c7213688db8305aadbc83/src/windows/common/WslInstall.cpp#L186-L199
+ * An unknown build gets both: turning on one too many is harmless.
+ * @param {number | null} build
+ */
+const featuresNeeded = build => (build !== null && build >= FIRST_WINDOWS_11_BUILD ? [VM_PLATFORM] : [WSL_COMPONENT, VM_PLATFORM])
+
+const FEATURES_QUERY = "'KOVO_BUILD=' + [Environment]::OSVersion.Version.Build; Get-CimInstance Win32_OptionalFeature | "
+  + `Where-Object { $_.Name -in '${VM_PLATFORM}','${WSL_COMPONENT}' -and $_.InstallState -eq 1 } | `
+  + "ForEach-Object { 'KOVO_FEATURE=' + $_.Name }"
+
+/**
+ * The two Windows features via CIM (readable without admin; InstallState 1 = enabled).
+ * @returns {Promise<{ kind: 'read', enabled: string[], missing: string[] } | { kind: 'unread', missing: string[] }>}
+ *   `missing`: what Kovo has to turn on, everything when Windows did not say
+ */
+async function windowsFeatures(ctx) {
+  const r = await run(ctx, 'powershell', [...PS, '-Command', FEATURES_QUERY])
+  if (r.code !== 0) {
+    ctx.log(`windows: could not read the Windows features (code ${r.code}): ${r.stderr.trim()}`)
+    return { kind: 'unread', missing: featuresNeeded(null) }
+  }
+  const enabled = [...r.stdout.matchAll(/^KOVO_FEATURE=(\S+)/gm)].map(([, name]) => name)
+  const build = /^KOVO_BUILD=(\d+)/m.exec(r.stdout)
+  return { kind: 'read', enabled, missing: featuresNeeded(build && Number(build[1])).filter(name => !enabled.includes(name)) }
 }
 
-/** The inbox wsl.exe stub rejects `--version`; the real (MSI/Store) WSL answers it. */
-async function wslPackageInstalled(ctx) {
-  return (await run(ctx, 'wsl', ['--version'])).code === 0
+/**
+ * The first WSL version that is not a preview (November 2022). It has all Kovo uses: `--import-in-place` and, in its Linux
+ * kernel (5.15), what Docker and the lab wall need.
+ * https://devblogs.microsoft.com/commandline/the-windows-subsystem-for-linux-in-the-microsoft-store-is-now-generally-available-on-windows-10-and-11/
+ */
+const WSL_MIN_MAJOR = 1
+
+/**
+ * The WSL package (MSI/Store). The `wsl.exe` built into Windows rejects `--version`, so there it is `absent`. The labels
+ * around the version are translated; WSL's own version is always the first one.
+ * @returns {Promise<'absent' | 'too_old' | 'usable'>}
+ */
+async function wslPackage(ctx) {
+  const r = await run(ctx, 'wsl', ['--version'])
+  if (r.code !== 0) return 'absent'
+  const version = /(\d+)\.\d+\.\d+/.exec(wslText(r.stdout))
+  if (version === null) ctx.log('windows: `wsl --version` names no version; using this WSL as it is')
+  return version !== null && Number(version[1]) < WSL_MIN_MAJOR ? 'too_old' : 'usable'
+}
+
+/** Windows lists each distro of this user in the registry; unlike `wsl --list`, reading it tells "none" from a failure. */
+const DISTROS_QUERY = "$ErrorActionPreference = 'Stop'; $k = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss'; "
+  + "if (Test-Path -LiteralPath $k) { Get-ChildItem -LiteralPath $k | ForEach-Object { $_.GetValue('DistributionName') } | "
+  + "Where-Object { $_ } | ForEach-Object { 'KOVO_LISTED=' + $_ } }"
+
+/** Whether WSL is the user's: another distro is registered, or that could not be read. */
+async function wslInUse(ctx) {
+  const r = await run(ctx, 'powershell', [...PS, '-Command', DISTROS_QUERY])
+  if (r.code !== 0) {
+    ctx.log(`windows: could not list the WSL distros (code ${r.code}): ${r.stderr.trim()}`)
+    return true
+  }
+  return [...r.stdout.matchAll(/^KOVO_LISTED=(.*?)\r?$/gm)].some(([, name]) => name !== DISTRO)
 }
 
 /**
@@ -356,12 +416,12 @@ async function markerSeen(ctx, file, ended) {
 }
 
 /**
- * The single UAC step: enable features and/or install the pinned WSL MSI. The dialog is "settled" as soon as the user
- * approves it (elevate.ps1 writes the marker before dism + the MSI run for minutes), else when the step ends. After
- * that, enable-wsl.ps1's busy marker (the MSI waits behind Windows Installer / Windows Update) becomes a
+ * The single UAC step: turn on the named Windows features and/or install the pinned WSL MSI. The dialog is "settled" as
+ * soon as the user approves it (elevate.ps1 writes the marker before dism + the MSI run for minutes), else when the step
+ * ends. After that, enable-wsl.ps1's busy marker (the MSI waits behind Windows Installer / Windows Update) becomes a
  * `windows_busy` notice, so setup says why the step takes long instead of a bare "finishing the sandbox".
  */
-async function elevate(ctx, { enableFeatures, msi }) {
+async function elevate(ctx, { features, msi }) {
   const approved = join(kovoDir(ctx), 'run', 'uac-approved')
   const busy = join(kovoDir(ctx), 'run', 'windows-busy')
   await ctx.fs.rm(approved, { recursive: true, force: true })
@@ -369,7 +429,7 @@ async function elevate(ctx, { enableFeatures, msi }) {
   await ctx.fs.mkdir(dirname(approved), { recursive: true })
   const args = [...PS, '-File', join(ASSETS, 'elevate.ps1'), '-Script', join(ASSETS, 'enable-wsl.ps1'), '-ApprovedFile', approved,
     '-BusyFile', busy]
-  if (enableFeatures) args.push('-EnableFeatures')
+  if (features.length > 0) args.push('-Features', features.join(','))
   if (msi) args.push('-MsiPath', msi.path, '-MsiSha256', msi.sha256)
   ctx.notice({ kind: 'uac_waiting', message: UAC_WAITING })
   let ended = false
@@ -490,9 +550,10 @@ export async function install(ctx) {
   if (found.kind === 'ready' && found.engine === 'wsl-kovo') await ensureDistroBuildx(ctx)
   if (found.kind !== 'missing') return found
   if (!Object.hasOwn(PINS.wslMsi, ctx.arch)) return blocked(`Unsupported Windows architecture: ${ctx.arch}`, [])
-  const enableFeatures = !(await featuresEnabled(ctx))
-  const needMsi = !(await wslPackageInstalled(ctx))
-  if (enableFeatures || needMsi) {
+  const features = await windowsFeatures(ctx)
+  const wsl = await wslPackage(ctx)
+  const needMsi = wsl !== 'usable'
+  if (features.missing.length > 0 || needMsi) {
     let msi
     if (needMsi) {
       const pin = PINS.wslMsi[ctx.arch]
@@ -500,13 +561,16 @@ export async function install(ctx) {
       if (got.kind === 'failed') return blocked(got.reason)
       msi = { path: got.path, sha256: pin.sha256 }
     }
-    ctx.log(`windows: elevating (features=${enableFeatures}, msi=${needMsi})`)
-    const up = await elevate(ctx, { enableFeatures, msi })
+    ctx.log(`windows: elevating (features=${features.missing.join(',') || 'none'}, msi=${needMsi})`)
+    const up = await elevate(ctx, { features: features.missing, msi })
     if (up.kind === 'declined') {
       return { kind: 'needs_human', reason: UAC_DECLINED, action: UAC_ACTION, resumeCommand: RESUME_COMMAND }
     }
     if (up.kind === 'failed') return blocked(up.reason)
-    if (up.code === 0 || RESTART_CODES.has(up.code)) await ctx.fs.writeFile(wslTurnedOnMarker(ctx), '')
+    // A distro could run before: WSL 1 with its component, WSL 2 with the VM platform and the package.
+    const hadWsl = features.kind === 'unread' || features.enabled.includes(WSL_COMPONENT) ||
+      (features.enabled.includes(VM_PLATFORM) && wsl !== 'absent')
+    if (!hadWsl && (up.code === 0 || RESTART_CODES.has(up.code))) await ctx.fs.writeFile(wslTurnedOnMarker(ctx), '')
     if (RESTART_CODES.has(up.code)) {
       if (!(await registerResumeTask(ctx))) {
         return blocked('Windows needs a restart, but Kovo could not register itself to resume after it.', [
@@ -570,6 +634,9 @@ async function restoreExecBits(ctx, winPath, distroPath) {
  * @returns {Promise<{ kind: 'imported', distroPath: string } | Blocked>}
  */
 export async function importRepo(ctx, winPath) {
+  // Setup refuses these when the app is chosen; an app an older version recorded, or one named with --repo, ends here.
+  const refusal = placeRefusal(folderPlace({ platform: 'win32', cwd: 'C:\\' }, winPath))
+  if (refusal !== null) return blocked(`${refusal.reason} ${refusal.hint}`, [])
   if (!/^[A-Za-z]:\\[^"%^&|<>\r\n]*$/.test(winPath)) {
     return blocked(`Unsupported repo path for import (need an absolute drive path without " % ^ & | < >): ${winPath}`)
   }
@@ -626,7 +693,7 @@ export async function notify(ctx, title, body, url) {
 /**
  * Remove only what Kovo installed: the `kovo` distro, the resume logon task, the toast Start-menu shortcut,
  * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them);
- * `wsl` says so when Kovo turned them on and WSL is still there.
+ * `wsl` says so when Kovo turned them on, WSL is still there and no other distro is registered.
  * @param {RuntimeCtx} ctx @param {{ purge: boolean }} opts
  * @returns {Promise<{ kind: 'cleaned', removed: string[], wsl: 'kept' | 'none' } | Blocked>}
  */
@@ -644,7 +711,7 @@ export async function cleanup(ctx, { purge }) {
     await ctx.fs.rm(dir, { recursive: true, force: true })
     removed.push(dir)
   }
-  const kept = (await exists(ctx, wslTurnedOnMarker(ctx))) && (await wslPackageInstalled(ctx))
+  const kept = (await exists(ctx, wslTurnedOnMarker(ctx))) && (await wslPackage(ctx)) !== 'absent' && !(await wslInUse(ctx))
   // Without purge a later purge still has to say that WSL stays.
   if (purge) await ctx.fs.rm(wslTurnedOnMarker(ctx), { recursive: true, force: true })
   return { kind: 'cleaned', removed, wsl: kept ? 'kept' : 'none' }

@@ -13,6 +13,7 @@ import { resolveHome } from './rpc.mjs'
 import {
   advance,
   applyOutcome,
+  initialSetupState,
   isPassed,
   lastLabBoot,
   loadSetupState,
@@ -26,7 +27,7 @@ import {
   STEP_COMMANDS,
   stoppedData,
 } from './setup-state.mjs'
-import { assertSameApp } from './setup-app.mjs'
+import { appPlaceRefusal, assertSameApp } from './setup-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
@@ -65,6 +66,7 @@ import {
 import {
   bootSource,
   dropReadyOfDownLab,
+  dropShownFailures,
   emitRunning,
   installRuntimeJob,
   JOB_WAIT_MS,
@@ -113,7 +115,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     const tty = overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)
     const surface = setupSurface(ctx, flags, tty)
     const interactive = surface.kind === 'terminal'
-    explicitApp(flags)
+    const named = explicitApp(flags)
     runtimeFlag(ctx, flags)
     if (flags['key-stdin'] && process.stdin.isTTY)
       throw new CliError(
@@ -126,6 +128,12 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       throw new CliError('Choose either --skip-model-key or a way to add the key.', { exitCode: 8 })
     if (flags['key-prompt'] && flags['key-stdin'])
       throw new CliError('Choose either --key-prompt or --key-stdin.', { exitCode: 8 })
+    // The resume window goes on with what was chosen; its own folder says nothing.
+    if (!windowed) {
+      const state = flags.reset ? initialSetupState(ctx.now()) : loadSetupState(home, ctx.now())
+      const refusal = await appPlaceRefusal(ctx, named, state.app, deps.gitTopLevel)
+      if (refusal !== null) return emitRefusedApp(emit, state, refusal)
+    }
     let typed = null
     if (flags['key-prompt']) {
       const got = await deps.promptKey()
@@ -251,6 +259,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     state = { ...state, restart: { ...state.restart, choice: 'later' } }
     saveSetupState(home, state)
   }
+  dropShownFailures(home, state, ctx.now())
   const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home } }
   // A revival that runs a step's job shows that step, like the step machine below does.
   const announce = step => show(step, true)
@@ -514,6 +523,17 @@ function emitRecovering(emit, state, worker) {
     default:
       throw new CliError('Unexpected scan worker recovery.')
   }
+}
+
+/**
+ * Setup did nothing yet: the app is in a folder Kovo cannot test from here.
+ * @param {import('./setup-state.mjs').SetupState} state @param {import('./folder-place.mjs').FolderRefusal} refusal
+ */
+function emitRefusedApp(emit, state, { reason, hint }) {
+  const next = { kind: 'needs_human', step: 'app', reason, action: hint, command: STEP_COMMANDS.app }
+  return emit('needs_human', `${reason} ${hint}`, stoppedData(state, next), [
+    remediation('Or test another app: name it with --app-folder, --app-github or --app-url', null),
+  ])
 }
 
 /** A step that did not finish: its reason and what to do next. `ready` fails only when this computer cannot scan. */

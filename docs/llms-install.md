@@ -5,7 +5,8 @@ You are a coding agent. The user asked you to install Kovo. Follow these steps i
 Kovo is an open-source, self-hosted defensive security testing tool. It tests apps the user owns, inside a sandboxed
 local lab. The user does not need Node, Docker or any other tool installed first. Kovo always installs into `~/.kovo`
 in the user's home folder, whatever your working directory is. It needs no admin rights, with two exceptions: Windows
-asks once, for WSL, and on Linux without KVM access an admin may have to run a one-time sandbox script (step 2).
+asks once, for WSL (not when WSL 2 already works), and on Linux without KVM access an admin may have to run a one-time
+sandbox script (step 2).
 
 ## Source
 
@@ -42,6 +43,10 @@ a raw URL to fetch at that moment.
 - Only test apps the user owns or is authorized to test. Never run the app's code on the host yourself.
 
 ## Step 1: run the installer
+
+**WSL.** If you work inside WSL, use the Linux command below there, and keep the app in that system's own folders (such as
+`~/app`, not `/mnt/c/…`). If you are on Windows and the app is inside a WSL system such as Ubuntu
+(`\\wsl.localhost\Ubuntu\…`), do not install Kovo in Windows: open that system with `wsl -d Ubuntu` and install Kovo there.
 
 macOS or Linux:
 

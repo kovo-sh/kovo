@@ -53,6 +53,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-12 [core] User-terminal lines already fit the user's shell; relay them verbatim. «already fit the user's shell» «relay them verbatim»
 - S1-13 [ref:troubleshooting] What the user sees during install. «"installed Kovo CLI"»
 - S1-14 [core] An install that skipped newer commits is a typed warning, shown once: mention it once and carry on. «`install_behind`» «mention it to the user once and carry on» «`data.install.updateCommand`»
+- S1-15 [core] Inside WSL, or on Windows with the app inside a WSL system: install Kovo in that system, app in its own folders. «If you work inside WSL, use the Linux command below there» «do not install Kovo in Windows: open that system with `wsl -d Ubuntu` and install Kovo there»
 
 ## Remote machine (SSH) key
 

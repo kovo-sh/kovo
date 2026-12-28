@@ -41,9 +41,9 @@ const BOOT_SLACK_MS = 5_000
  * @typedef {{ schema: typeof JOB_SCHEMA, pid: number, identity: string | null, task: JobTask, startedAt: number }} JobOwner
  *   `identity`: which process instance `pid` is (`process-identity.mjs`); null when the OS did not tell, or in a
  *   record an older CLI wrote
- * @typedef {JobOwner & { kind: 'running', progress: JobProgress }} RunningRecord
+ * @typedef {JobOwner & { kind: 'running', progress: JobProgress, read?: true }} RunningRecord
  * @typedef {JobOwner & { kind: 'finished', result: JobResult, read?: true }} FinishedRecord `read`: the user already knows
- *   this end ({@link markStopRead}); a record without it is unread
+ *   this end ({@link markRead}); a record without it is unread. A `running` record has it only once its job crashed
  * @typedef {RunningRecord | FinishedRecord} JobRecord
  * @typedef {{ kind: 'absent' } | { kind: 'running', record: RunningRecord } | { kind: 'crashed', record: RunningRecord }
  *   | { kind: 'finished', record: FinishedRecord }} JobView
@@ -194,30 +194,38 @@ export function dropOutdatedReady(home, name, now) {
   if (view.kind === 'finished' && view.record.result?.kind === 'ready') removeEnded(home, name, view.record, now)
 }
 
+/** @typedef {(end: Exclude<JobPoll, { kind: 'running' }>) => boolean} EndTest which ends of a job a caller means */
+
 /**
- * The command that stopped job `name` has told the user so: its `cancelled` end counts as read. The record stays for a
- * reader that polls the stopped job; {@link dropReadStop} forgets it. Any other end is untouched: nobody has seen it.
+ * The caller has told the user the end of job `name`, if it is one `told` accepts: that end counts as read. The record stays
+ * for a reader that polls the job; {@link dropRead} forgets it. Any other end is untouched: nobody has seen it.
  * While another caller holds the claim, that caller is the one taking the end.
- * @param {string} home @param {string} name @param {number} now
+ * @param {string} home @param {string} name @param {number} now @param {EndTest} told
  */
-export function markStopRead(home, name, now) {
+export function markRead(home, name, now, told) {
   const release = claim(home, name, now)
   if (release === null) return
   try {
-    const record = readJob(home, name)
-    if (record?.kind === 'finished' && record.result?.kind === 'cancelled') publishJob(home, name, { ...record, read: true })
+    const view = viewJob(home, name, now)
+    if ((view.kind === 'finished' || view.kind === 'crashed') && told(jobEnd(view)))
+      publishJob(home, name, { ...view.record, read: true })
   } finally {
     release()
   }
 }
 
+/** The end `kovo lab down` leaves. @type {EndTest} */
+export const isStop = end => end.kind === 'finished' && end.result?.kind === 'cancelled'
+
 /**
- * Forget the end of job `name` when it counts as read ({@link markStopRead}), so {@link awaitJob} starts a fresh job.
- * @param {string} home @param {string} name @param {number} now
+ * Forget the end of job `name` when it counts as read ({@link markRead}) and `which` accepts it, so {@link awaitJob} starts a
+ * fresh job.
+ * @param {string} home @param {string} name @param {number} now @param {EndTest} which
  */
-export function dropReadStop(home, name, now) {
+export function dropRead(home, name, now, which) {
   const view = viewJob(home, name, now)
-  if (view.kind === 'finished' && view.record.read === true) removeEnded(home, name, view.record, now)
+  if ((view.kind === 'finished' || view.kind === 'crashed') && view.record.read === true && which(jobEnd(view)))
+    removeEnded(home, name, view.record, now)
 }
 
 /**
