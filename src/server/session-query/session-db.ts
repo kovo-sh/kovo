@@ -245,8 +245,10 @@ export function readSessionDb(dataDir: string, sessionId: SessionId): SessionRea
     path,
     () => builder.turnsRead,
     db => {
-      const rows = db.prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC')
-      for (const row of rows.iterate()) builder.add(row, recordOf(row))
+      for (const row of db
+        .prepare('SELECT id, commit_seq, record FROM entries ORDER BY commit_seq ASC')
+        .iterate())
+        builder.add(row, recordOf(row))
     },
   )
   return builder.read(path)

@@ -89,9 +89,9 @@ export function withSavedTurns<T>(
   const wanted = new Map<string, TranscriptRef>()
   const unread = build(ref => {
     wanted.set(refKey(ref), ref)
-    return NOT_READ
+    return WITHHELD // a stand-in: this first answer is thrown away
   })
-  if (!wanted.size) return unread
+  if (!wanted.size) return unread // nothing was asked for, so nothing stands in
   const secrets = secretsOf()
   if (secrets === null) return build(() => WITHHELD)
   const read = new Map<string, SavedTranscript<SavedTurn>>()
@@ -99,10 +99,8 @@ export function withSavedTurns<T>(
     const turns = readSavedTurns(directory, file, refs, secrets)
     for (const [at, ref] of refs.entries()) read.set(refKey(ref), turns[at]!)
   }
-  return build(ref => read.get(refKey(ref)) ?? NOT_READ)
+  return build(ref => read.get(refKey(ref)) ?? WITHHELD)
 }
-
-const NOT_READ = unavailable('This turn was not read.')
 
 /** One answer per ref, in the same order. */
 function readSavedTurns(

@@ -46,7 +46,8 @@ const ORIGIN = 'https://app-a.example.test'
 const TURNS = 150
 
 /** 1,024 characters is where a preview ends, so a login that starts at 1,010 lies across that cut. */
-const planted = (what: string): string => `${what} `.padEnd(1_010, '.') + LOGIN + ' and on.'.repeat(400)
+const planted = (what: string): string =>
+  `${what} `.padEnd(1_010, '.') + LOGIN + ' and on.'.repeat(400)
 const isClean = (text: string): boolean => !text.includes(LOGIN.slice(0, 8))
 
 function tempDir(t: TestContext): string {
@@ -61,7 +62,10 @@ async function recordLoop(store: Store, runId: string): Promise<string> {
   const clock = { wallNow: () => (now += 5), monotonicNow: () => (now += 5) }
   const file = randomUUID()
   const loop = openLoopTimeline(store, runId, file, clock)
-  const transcript = createV9DurableTranscriptWriter({ directory: store.directory, sessionId: file })
+  const transcript = createV9DurableTranscriptWriter({
+    directory: store.directory,
+    sessionId: file,
+  })
   const { signal } = new AbortController()
   const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
   for (let turn = 1; turn <= TURNS; turn += 1) {
@@ -211,7 +215,9 @@ const detailOf = <K extends ChatStep['detail']['kind']>(steps: readonly ChatStep
   assert.ok(found, kind)
   return found.detail as Extract<ChatStep['detail'], { kind: K }>
 }
-const saved = <T>(from: { kind: 'saved'; value: T } | { kind: 'unavailable'; reason: string }): T => {
+const saved = <T>(
+  from: { kind: 'saved'; value: T } | { kind: 'unavailable'; reason: string },
+): T => {
   assert.ok(from.kind === 'saved', JSON.stringify(from))
   return from.value
 }
@@ -270,21 +276,24 @@ test('the viewer loads a long chat in one read, folded, and gives each text whol
     assert.deepEqual(outputs, ['output 9', 'output 7', null, 'output 9'])
   })
 
-  await t.test('a login across the cut is gone from the preview and from the whole text', async () => {
-    const { turns } = await run.chat('root', 9, 10)
-    const { steps } = turns[0]!
-    const { reasoning, reply } = saved(detailOf(steps, 'model_asked').saved)
-    const { texts } = detailOf(steps, 'updates_read')
-    for (const [text, said] of [
-      [texts[0], 'message 10'],
-      [reasoning, 'reasoning 10'],
-      [reply, 'reply 10'],
-    ] as const)
-      assertAllOf(await whole(text, said), said)
-    const { arguments: given } = saved(detailOf(steps, 'tool_called').saved)
-    const args = JSON.parse(await whole(given, 'command 10')) as { command: string }
-    assertAllOf(args.command, 'command 10')
-  })
+  await t.test(
+    'a login across the cut is gone from the preview and from the whole text',
+    async () => {
+      const { turns } = await run.chat('root', 9, 10)
+      const { steps } = turns[0]!
+      const { reasoning, reply } = saved(detailOf(steps, 'model_asked').saved)
+      const { texts } = detailOf(steps, 'updates_read')
+      for (const [text, said] of [
+        [texts[0], 'message 10'],
+        [reasoning, 'reasoning 10'],
+        [reply, 'reply 10'],
+      ] as const)
+        assertAllOf(await whole(text, said), said)
+      const { arguments: given } = saved(detailOf(steps, 'tool_called').saved)
+      const args = JSON.parse(await whole(given, 'command 10')) as { command: string }
+      assertAllOf(args.command, 'command 10')
+    },
+  )
 
   await t.test('a short text is sent whole', async () => {
     const { turns } = await run.chat('root', 8, 9)
@@ -300,7 +309,9 @@ test('the viewer loads a long chat in one read, folded, and gives each text whol
     assert.ok(answer.detail.kind === 'tool_called')
     const { arguments: given, output } = saved(answer.detail.saved)
     assertAllOf(await whole(output, 'output 10'), 'output 10')
-    const args = JSON.parse(await whole(given, '{\n  "command": "command 10')) as { command: string }
+    const args = JSON.parse(await whole(given, '{\n  "command": "command 10')) as {
+      command: string
+    }
     assertAllOf(args.command, 'command 10')
   })
 
@@ -330,14 +341,17 @@ test('the viewer loads a long chat in one read, folded, and gives each text whol
     assertAllOf(await whole(saved(page.answer.detail.saved).output, 'seen 1'), 'seen 1')
   })
 
-  await t.test('a text is served under the rules of its chat, and an unknown one is not found', async () => {
-    const { turns } = await run.chat('root', 9, 10)
-    const { reply } = saved(detailOf(turns[0]!.steps, 'model_asked').saved)
-    const { href } = folded(reply)
-    assert.equal((await fetch(run.base + href)).status, 401)
-    const unknown = `${run.timeline}/agents/root?start=9&end=10&text=${'0'.repeat(64)}`
-    assert.equal((await fetch(run.base + unknown, { headers: run.headers })).status, 404)
-  })
+  await t.test(
+    'a text is served under the rules of its chat, and an unknown one is not found',
+    async () => {
+      const { turns } = await run.chat('root', 9, 10)
+      const { reply } = saved(detailOf(turns[0]!.steps, 'model_asked').saved)
+      const { href } = folded(reply)
+      assert.equal((await fetch(run.base + href)).status, 401)
+      const unknown = `${run.timeline}/agents/root?start=9&end=10&text=${'0'.repeat(64)}`
+      assert.equal((await fetch(run.base + unknown, { headers: run.headers })).status, 404)
+    },
+  )
 
   /** A chat pane: turns of these heights under each other, and the reader's place kept as the page keeps it. */
   const openPane = async (firstTurn: number | null) => {
@@ -391,46 +405,57 @@ test('the viewer loads a long chat in one read, folded, and gives each text whol
     return { view, asked, chat, reading, settle }
   }
 
-  await t.test('scrolling up through 150 turns never waits at an edge and never jumps', async () => {
-    const pane = await openPane(null)
-    assert.deepEqual(pane.asked, ['-8:'], 'the first screen comes first')
-    assert.equal(pane.chat().turns.at(-1)?.position, TURNS)
-    await pane.settle()
-    while (pane.reading() > 1) {
-      pane.view.scrollTop = Math.max(0, pane.view.scrollTop - pane.view.clientHeight)
-      const isStart = unloadedTurns(pane.chat()).earlier === 0
-      assert.ok(isStart || pane.view.scrollTop > 0, 'turns are there before the reader is')
+  await t.test(
+    'scrolling up through 150 turns never waits at an edge and never jumps',
+    async () => {
+      const pane = await openPane(null)
+      assert.deepEqual(pane.asked, ['-8:'], 'the first screen comes first')
+      assert.equal(pane.chat().turns.at(-1)?.position, TURNS)
       await pane.settle()
-    }
-    assert.deepEqual(
-      pane.chat().turns.map(({ position }) => position),
-      Array.from({ length: TURNS }, (_, index) => index + 1),
-    )
-  })
+      while (pane.reading() > 1) {
+        pane.view.scrollTop = Math.max(0, pane.view.scrollTop - pane.view.clientHeight)
+        const isStart = unloadedTurns(pane.chat()).earlier === 0
+        assert.ok(isStart || pane.view.scrollTop > 0, 'turns are there before the reader is')
+        await pane.settle()
+      }
+      assert.deepEqual(
+        pane.chat().turns.map(({ position }) => position),
+        Array.from({ length: TURNS }, (_, index) => index + 1),
+      )
+    },
+  )
 
-  await t.test('a link to turn 3 of 150 loads the turns around it, then goes on below', async () => {
-    const pane = await openPane(3)
-    assert.deepEqual(pane.asked, ['0:8'])
-    assert.equal(pane.reading(), 3)
-    await pane.settle()
-    assert.equal(pane.reading(), 3)
-    assert.ok(unloadedTurns(pane.chat()).later > 100, 'the rest stays unloaded')
-    const middle = await openPane(75)
-    assert.deepEqual(middle.asked, ['70:78'])
-    await middle.settle()
-    const { earlier, later } = unloadedTurns(middle.chat())
-    assert.equal(middle.reading(), 75)
-    assert.ok(earlier < 70 && later < TURNS - 78, 'both sides are ready')
-  })
+  await t.test(
+    'a link to turn 3 of 150 loads the turns around it, then goes on below',
+    async () => {
+      const pane = await openPane(3)
+      assert.deepEqual(pane.asked, ['0:8'])
+      assert.equal(pane.reading(), 3)
+      await pane.settle()
+      assert.equal(pane.reading(), 3)
+      assert.ok(unloadedTurns(pane.chat()).later > 100, 'the rest stays unloaded')
+      const middle = await openPane(75)
+      assert.deepEqual(middle.asked, ['70:78'])
+      await middle.settle()
+      const { earlier, later } = unloadedTurns(middle.chat())
+      assert.equal(middle.reading(), 75)
+      assert.ok(earlier < 70 && later < TURNS - 78, 'both sides are ready')
+    },
+  )
 })
 
 test('a preview keeps six lines or 1,024 characters, and never half a character', () => {
-  const lines = (count: number) => Array.from({ length: count }, (_, i) => `line ${i + 1}`).join('\n')
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, i) => `line ${i + 1}`).join('\n')
   assert.equal(previewOf(lines(6)), null)
   assert.equal(previewOf(`${lines(6)}\n`), null, 'a last line break hides nothing')
   assert.equal(previewOf(lines(7)), lines(6))
   assert.equal(previewOf('x'.repeat(1_024)), null)
   assert.equal(previewOf('x'.repeat(1_025)), 'x'.repeat(1_024))
   assert.equal(previewOf(`${'x'.repeat(1_023)}😀 and on`), 'x'.repeat(1_023))
-  assert.deepEqual([812, 41 * 1_024, 3 * 1_024 ** 2].map(sizeText), ['812 bytes', '41 KB', '3.0 MB'])
+  assert.deepEqual([812, 41 * 1_024, 3 * 1_024 ** 2].map(sizeText), [
+    '812 bytes',
+    '41 KB',
+    '3.0 MB',
+  ])
 })
