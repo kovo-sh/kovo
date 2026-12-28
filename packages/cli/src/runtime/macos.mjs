@@ -69,7 +69,7 @@ const COLIMA_VERSION = 'v0.10.3'
 const LIMA_VERSION = '2.3.1'
 const DOCKER_VERSION = '29.10.2'
 const COMPOSE_VERSION = 'v5.8.1'
-/** Same buildx as Kovo's Linux runtime (`BUILDX_VERSION` in `linux.mjs`). */
+/** Same buildx as Kovo's Linux runtime (`BUILDX_VERSION` in `linux-clients.mjs`). */
 const BUILDX_VERSION = '0.39.1'
 
 /**
