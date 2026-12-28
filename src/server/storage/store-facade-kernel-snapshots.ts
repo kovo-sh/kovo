@@ -163,6 +163,8 @@ export function listStoredKernelInputSnapshots(
   const q =
     runId === undefined
       ? host.client.prepare(`SELECT ${cols} ORDER BY run_id, attempt_index`)
-      : host.client.prepare(`SELECT ${cols} WHERE run_id = ? AND attempt_index > ? ORDER BY attempt_index`)
+      : host.client.prepare(
+          `SELECT ${cols} WHERE run_id = ? AND attempt_index > ? ORDER BY attempt_index`,
+        )
   return (runId === undefined ? q.all() : q.all(runId, afterAttempt)) as KernelInputSnapshotRow[]
 }

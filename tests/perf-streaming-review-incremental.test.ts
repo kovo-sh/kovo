@@ -13,6 +13,7 @@ import {
   createRunEvidenceHistory,
   readRunEvidence,
   type RunEvidence,
+  type RunEvidenceStore,
 } from '../src/server/orchestration/run-evidence.ts'
 import {
   judgedRoutesOf,
@@ -71,6 +72,32 @@ async function openScan(t: TestContext) {
     ...{ routes: ROUTES, personas: PERSONAS },
   })
   return { s, session }
+}
+
+/** The run's own store behind its evidence port, noting what is asked of it; `readBody` may stand in a failing disk. */
+function observed(
+  { storage }: Scan,
+  readBody: (read: () => string | null) => string | null = read => read(),
+) {
+  const seen = { capsules: [] as string[], exchanges: [] as string[] }
+  const port: RunEvidenceStore = {
+    findingsRepo: storage.findingsRepo,
+    readBlob: (...args) => storage.readBlob(...args),
+    listKernelInputSnapshots: (...args) => {
+      const listed = storage.listKernelInputSnapshots(...args)
+      seen.capsules.push(...listed.map(r => r.id))
+      return listed
+    },
+    getExchange: (runId, id) => {
+      seen.exchanges.push(id)
+      return storage.getExchange(runId, id)
+    },
+    createKisExchangeReader: runId => {
+      const reader = storage.createKisExchangeReader(runId)
+      return { ...reader, read: sha256 => readBody(() => reader.read(sha256)) }
+    },
+  }
+  return { port, seen }
 }
 
 /** Everything a reading decides on, and what each open lead is reviewed on. */
@@ -175,8 +202,7 @@ describe('1. a reading over the history equals a whole one', () => {
 describe('2. nothing is read twice', () => {
   test('attempt N reads its own capsule and its own rows alone', async t => {
     const { s, session } = await openScan(t)
-    const listed = t.mock.method(s.storage, 'listKernelInputSnapshots')
-    const hydrated = t.mock.method(s.storage, 'getExchange')
+    const { trace } = session.graph
     const history = createRunEvidenceHistory()
     for (let n = 1; n <= 5; n += 1) {
       const ids = s.record([
@@ -184,10 +210,9 @@ describe('2. nothing is read twice', () => {
         hit('viewer_a', 'GET', LIST, 403),
       ])
       const capsule = s.seal(onPath(stripped(), `/api/orgs/org-a/keys-${n}/rotate`))
-      listed.mock.resetCalls()
-      hydrated.mock.resetCalls()
+      const { port, seen } = observed(s)
       const evidence = readRunEvidence(
-        session.graph,
+        { storage: port, trace },
         s.runId,
         session.confirmedOperations,
         () => [],
@@ -196,20 +221,12 @@ describe('2. nothing is read twice', () => {
       assert.equal(evidence.sealed().evaluated, n)
       assert.equal(evidence.wire().length, 2 * n)
       evidence.release()
-      assert.deepEqual(
-        listed.mock.calls.map(c => c.result!.map(r => r.id)),
-        [[capsule]],
-      )
-      assert.deepEqual(
-        hydrated.mock.calls.map(c => c.arguments[1]),
-        ids,
-      )
+      assert.deepEqual(seen, { capsules: [capsule], exchanges: ids })
     }
   })
 
   test('the coordinator holds one history for the whole scan', async t => {
     const { s, session } = await openScan(t)
-    const listed = t.mock.method(s.storage, 'listKernelInputSnapshots')
     let asked = 0
     const stream = createStreamingTier2Coordinator(
       session,
@@ -230,10 +247,8 @@ describe('2. nothing is read twice', () => {
         await new Promise(resolve => setTimeout(resolve, 5))
       }
     }
-    const capsules = listed.mock.calls.flatMap(c => c.result!.map(r => r.id))
-    assert.equal(capsules.length, paths.length)
-    assert.equal(new Set(capsules).size, paths.length)
     const counts = session.graph.trace.snapshot() as Record<string, number>
+    assert.equal(counts['seam.evidence.capsules_decoded'], paths.length)
     assert.equal(counts['seam.lead.wire_rows_decoded'], 2 * paths.length)
     assert.ok(counts['seam.evidence.index_built']! >= paths.length)
     assert.deepEqual(
@@ -249,26 +264,21 @@ describe('2. nothing is read twice', () => {
     const history = createRunEvidenceHistory()
     const read = (over?: () => typeof history) =>
       readRunEvidence(session.graph, s.runId, session.confirmedOperations, () => [], over)
-    const { createKisExchangeReader } = s.storage
-    let bodies = 0
-    const broken = t.mock.method(
-      s.storage,
-      'createKisExchangeReader',
-      function (this: typeof s.storage, runId: string) {
-        const reader = createKisExchangeReader.call(this, runId)
-        const failing = (sha256: string) => {
-          bodies += 1
-          if (history.tally.read === 1) throw new Error('disk I/O error')
-          return reader.read(sha256)
-        }
-        return { ...reader, read: failing }
-      },
+    let isDown = true
+    const { port } = observed(s, body => {
+      if (isDown && history.tally.read === 1) throw new Error('disk I/O error')
+      return body()
+    })
+    const faulted = readRunEvidence(
+      { storage: port, trace: session.graph.trace },
+      s.runId,
+      session.confirmedOperations,
+      () => [],
+      () => history,
     )
-    const faulted = read(() => history)
     assert.throws(() => faulted.sealed(), /disk I\/O error/)
     faulted.release()
-    assert.ok(bodies > 0)
-    broken.mock.restore()
+    isDown = false
     assert.equal(history.tally.read, 1)
     assert.deepEqual(read(() => history).sealed(), read().sealed())
   })
@@ -278,11 +288,12 @@ test('3. an evidence with no history of its own keeps nothing past release', asy
   const { s, session } = await openScan(t)
   s.record([hit('member_a', 'GET', LIST, 200)])
   s.seal(stripped())
-  const evidence = readRunEvidence(session.graph, s.runId, session.confirmedOperations)
+  const { port, seen } = observed(s)
+  const { trace } = session.graph
+  const evidence = readRunEvidence({ storage: port, trace }, s.runId, session.confirmedOperations)
   const before = [evidence.sealed(), evidence.wire()]
   evidence.release()
-  const hydrated = t.mock.method(s.storage, 'getExchange')
   assert.deepEqual([evidence.sealed(), evidence.wire()], before)
-  assert.equal(hydrated.mock.callCount(), 1, 'read whole again')
+  assert.deepEqual([seen.capsules.length, seen.exchanges.length], [2, 2], 'read whole again')
   evidence.release()
 })

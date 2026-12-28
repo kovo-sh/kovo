@@ -227,6 +227,7 @@ export function readRunEvidence(
         } else tally.unreadable += 1
         // Counted last: a row whose reading threw is read again.
         tally.read += 1
+        trace.count('seam.evidence.capsules_decoded')
       }
     } finally {
       bodies.dispose()
@@ -294,7 +295,17 @@ export function readRunEvidence(
     release: () => {
       reader?.dispose()
       reader = null
-      for (const part of [past, capsules, sealed, wire, flips, universes, declared, exchanges, snapshots])
+      for (const part of [
+        past,
+        capsules,
+        sealed,
+        wire,
+        flips,
+        universes,
+        declared,
+        exchanges,
+        snapshots,
+      ])
         part.drop()
     },
   }
