@@ -160,6 +160,7 @@ const fullFacts: RootFooterFacts = {
       crossPersonaWrites: 1,
       deleteBesideCollection403: 1,
       rows: {
+        partlyJudged: [],
         sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({ op, origin })),
         crossPersona2xx: [
           { op: 'GET /a', origin, access: 'read', personas: ['alice', 'bob'] },

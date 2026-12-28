@@ -19,7 +19,13 @@
  */
 import { canonicalMethod } from '../http/method-semantics.ts'
 import { requestMethodOf } from '../http/request-method.ts'
-import { dispatchQueryOf, restActionQueryOf } from '../http/request-dispatch-identity.ts'
+import {
+  declaredBranchNamesOf,
+  dispatchQueryOf,
+  restActionQueryOf,
+  sentParamNamesOf,
+  surfaceQueryOf,
+} from '../http/request-dispatch-identity.ts'
 import {
   mintOperationKey,
   protocolOpIdOf,
@@ -238,14 +244,32 @@ export function spelledRestActionOf(method: string, path: string): string {
   return hostFreeQueryOf(transport, template, url => restActionQueryOf(method, url))
 }
 
-/** `operation` as the surface ledger reads it off the request that was sent: with that request's REST action query. */
+/**
+ * The parameter names a REST path is spelled with: the branch selectors its source declares (`declaredBranchNamesOf`), or
+ * every one a request sent (`sentParamNamesOf`). `[]`: none, a protocol op, or a name carrying a host marker.
+ */
+export function spelledParamNamesOf(path: string, by: 'source' | 'request'): string[] {
+  const { path: transport, opId } = splitOperationSuffix(path)
+  if (opId !== '') return []
+  const template = normalizePathTemplate(foldHostMarkers(transport))
+  const read = by === 'source' ? declaredBranchNamesOf : sentParamNamesOf
+  return hostFreeQueryOf(transport, template, url => read(url).join('&'))
+    .split('&')
+    .filter(Boolean)
+}
+
+/** `operation` as the surface ledger reads it off the request that was sent: with its REST action and parameter names. */
 export function sentSpellingOf(
   operation: CanonicalOperationKey,
   pathAndQuery: string,
 ): { method: string; path: string } {
   const { method, path } = splitLeadOperationKey(operation)
   if (splitOperationSuffix(path).opId !== '') return { method, path }
-  return { method, path: `${path}${spelledRestActionOf(method, pathAndQuery)}` }
+  const names = spelledParamNamesOf(pathAndQuery, 'request')
+  return {
+    method,
+    path: `${path}${surfaceQueryOf(spelledRestActionOf(method, pathAndQuery), names)}`,
+  }
 }
 
 /**
@@ -302,9 +326,10 @@ export function operationPartsOf(key: CanonicalOperationKey): OperationParts {
 
 /**
  * What a path is: a `template` some source or spec wrote (its literals are route words, whatever they look like), or the
- * `concrete` path of a request, whose id-shaped segments are values.
+ * `concrete` path of a request, whose id-shaped segments are values. A `source` template may also declare the one bare
+ * query parameter its handler branches on (`/items/new?source_id`); in a spec's template that query is dropped.
  */
-export type PathReading = 'template' | 'concrete'
+export type PathReading = 'template' | 'source' | 'concrete'
 
 /** One operation keyed for joining its source, spec and wire spellings: every parameter reads `:id`. */
 export interface SurfaceOperation extends OperationParts {
@@ -316,7 +341,8 @@ export interface SurfaceOperation extends OperationParts {
  * {@link parseCanonicalOperationKey} with parameter names erased, so `/orgs/{orgId}`, `/orgs/:org` and `/orgs/42` are one
  * operation; dispatch query and protocol op stay part of it. Only a `concrete` path also folds opaque-token ids, so the
  * template `/rpc/getUserByIdV2` stays literal. Unlike the keys above, `dispatch` also holds the literal action of a REST
- * path (`POST /orders/:id?command=approve`). `null`: `method path` names no operation (fail closed).
+ * path (`POST /orders/:id?command=approve`), or the branch selector of a `source` one (`GET /items/new?source_id`).
+ * `null`: `method path` names no operation (fail closed).
  */
 export function surfaceOperationOf(
   method: string,
@@ -326,7 +352,9 @@ export function surfaceOperationOf(
   const parsed = parseCanonicalOperationKey(`${method} ${path}`)
   if (parsed === null) return null
   const named = operationPartsOf(parsed)
-  const parts = { ...named, dispatch: named.dispatch || spelledRestActionOf(method, path).slice(1) }
+  const [branch = '', ...others] = reading === 'source' ? spelledParamNamesOf(path, 'source') : []
+  const action = named.dispatch || spelledRestActionOf(method, path).slice(1)
+  const parts = { ...named, dispatch: action || (others.length === 0 ? branch : '') }
   const template = normalizeRouteTemplate(parts.template, {
     collapseConcreteIds: reading === 'concrete',
     literalDigitBearingWords: true,

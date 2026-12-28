@@ -7,10 +7,12 @@ import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import {
   exportedArtifactCitedArms,
   exportedArtifactUnarmedLabel,
+  grantWindowIntrudersOf,
   type ExportedArtifactArming,
   type ExportedArtifactMode,
 } from '../prove-causal-exported-artifact-producer.ts'
 import { causalMissRejection } from '../causal/producer-kit.ts'
+import { withRejectFacts } from '../prove-reject-facts-types.ts'
 import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import { confirmedSettlement, rejectedSettlement } from '../prove-terminal-evidence.ts'
@@ -63,7 +65,11 @@ export function settlePreparedExportedArtifact(
       ? 'coding_prove.exported_artifact_read.causal_confirmed'
       : `coding_prove.exported_artifact_read.causal_rejected.${result.rejectCode}`,
   )
-  if (!result.ok) return causalMissRejection(probePath, result)
+  if (!result.ok)
+    return withRejectFacts(
+      causalMissRejection(probePath, result),
+      grantWindowIntrudersOf(core.kernel, request, result),
+    )
   return confirmedSettlement(result.verdict, probePath, result.verdict.reason, {
     oracle: EXPORTED_ARTIFACT_DOWNLOAD_ORACLE,
     mode,

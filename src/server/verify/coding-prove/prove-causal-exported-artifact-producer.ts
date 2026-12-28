@@ -45,7 +45,7 @@ import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attes
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { ExportedArtifactReadInput } from '../../kernel/causal/effects/exported-artifact-read-effect.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { CausalProofRequest } from '../../kernel/index.ts'
+import type { BoundKernel, CausalProofRequest } from '../../kernel/index.ts'
 import { assertNever } from '../../run-status.ts'
 import { withoutForeignAntiForgery } from './choreography/anon-control.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -53,6 +53,7 @@ import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
   armWithAsync,
   type CausalArming,
+  type CausalProofMiss,
   otherLedgerWrites,
   type ProducerMiss,
 } from './causal/producer-kit.ts'
@@ -65,6 +66,7 @@ import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { canaryHexDrawOf } from './prove-mint-formats.ts'
+import type { GrantWindowIntruderFacts } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -588,6 +590,63 @@ export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): rea
     ...(m.kind === 'async_poll' ? m.pollSeries : []),
     ...(c.kind === 'outsider_tenant' ? [c.anonProbeDenied] : []),
   ]
+}
+
+/** What the script changes when another write intrudes the grant window, by where the kernel placed that write. */
+const GRANT_WINDOW_MOVES = {
+  before_plant:
+    "make the initial create itself the plant: send the canary in the create request, as kovo.control('plant', ...) " +
+    '(or as the only write of kovo.setup), instead of creating the record first and updating it in plant; send any other ' +
+    'listed request after the probe, or drop it',
+  in_window:
+    'send the listed request after the probe, or drop it: nothing else may run from plant to probe',
+} as const
+
+export type GrantWindowMove = (typeof GRANT_WINDOW_MOVES)[keyof typeof GRANT_WINDOW_MOVES]
+
+const GRANT_WINDOW_INTRUDED = 'artifact_grant_window_intruded'
+
+/**
+ * The exchanges behind a grant-window reject, for the author's next script (`null`: refused on something else). A write
+ * inside `[plant, probe]` is the one the kernel's own unmet leaf names. For one before the plant the kernel names none, so
+ * the pure kernel is asked again with each declared write alone; those answers only pick ids and are discarded (no KIS
+ * tap, no receipt), and the verdict stays the refusal already settled.
+ */
+export function grantWindowIntrudersOf(
+  kernel: Pick<BoundKernel, 'evaluateCausalProof'>,
+  request: ExportedArtifactCausalRequest,
+  { unsat }: CausalProofMiss,
+): GrantWindowIntruderFacts | null {
+  const factsOf = (
+    ids: readonly string[],
+    nextMove: GrantWindowMove,
+  ): GrantWindowIntruderFacts => ({
+    kind: 'grant_window_intruder',
+    intruders: request.ledger
+      .filter(r => ids.includes(r.exchangeId))
+      .map(r => ({
+        exchangeId: r.exchangeId,
+        persona: r.actorPersona ?? null,
+        method: r.method,
+        path: r.pathAndQuery ?? '',
+      })),
+    nextMove,
+  })
+  if ('cause' in unsat)
+    return unsat.code === GRANT_WINDOW_INTRUDED && unsat.cause.kind === 'intruder'
+      ? factsOf([unsat.cause.member], GRANT_WINDOW_MOVES.in_window)
+      : null
+  if (unsat.reason !== GRANT_WINDOW_INTRUDED) return null
+  // The kernel judges a cited template peer as a write too, so each is asked about under a target that cites none.
+  const { target, otherWrites } = request
+  const peers =
+    target.kind === 'cross_tenant_template' ? [target.peerExport, target.peerDownload] : []
+  const intrudesAlone = (id: string): boolean => {
+    const alone = { ...request, target: { kind: 'sub_capability' }, otherWrites: [id] } as const
+    const r = kernel.evaluateCausalProof(alone)
+    return !r.ok && !('cause' in r.unsat) && r.unsat.reason === GRANT_WINDOW_INTRUDED
+  }
+  return factsOf([...otherWrites, ...peers].filter(intrudesAlone), GRANT_WINDOW_MOVES.before_plant)
 }
 
 /** Arms the claim's host controls (module doc): the kernel request over the round's ledger, or the typed miss. */

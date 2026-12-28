@@ -282,6 +282,7 @@ export function plainRejectHintOf(fact: RoundRejectFacts): PlainRejectHint | nul
     case 'seed_custody_fact':
     case 'stored_render_gap':
     case 'false_arm_response':
+    case 'grant_window_intruder':
     case 'unwitnessed':
       return null
     default:

@@ -1,10 +1,12 @@
 /**
- * The operations of the run's surface no kernel round has judged yet, as five raw reads of the ledger's records: the
- * routes a worker read in source, the ones two or more personas were answered `2xx` on, every other one answered `2xx`,
- * the ones answered by a redirect and never `2xx`, and the item `DELETE`s whose parent collection answered `403`. An
- * operation may sit in several. Nothing is clipped or gated (Harness Law 3), and no path is guessed: a collection is the
- * item's own template without its last parameter, on the same origin, and a source route is listed under its mounted
- * spelling only on a mount the app itself named (`mountedSpellingsOf`).
+ * The operations of the run's surface no kernel round has judged an access-control claim on yet, as five raw reads of the
+ * ledger's records: the routes a worker read in source, the ones two or more personas were answered `2xx` on, every other
+ * one answered `2xx`, the ones answered by a redirect and never `2xx`, and the item `DELETE`s whose parent collection
+ * answered `403`. An operation may sit in several. A verdict answers its own {@link ProofFamily} only: a rejected header
+ * proof retires none of these rows, and `partlyJudged` names every judged operation another family is still open on.
+ * Nothing is clipped or gated (Harness Law 3), and no path is guessed: a collection is the item's own template without its
+ * last parameter, on the same origin, and a source route is listed under its mounted spelling only on a mount the app
+ * itself named (`mountedSpellingsOf`).
  */
 import { ROOT_FOOTER_SAMPLE_OPS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
@@ -17,7 +19,35 @@ import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
+import {
+  routeSettlesNonAuthz,
+  routesOfLabel,
+  type ProveOracleDescriptor,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { assertNever } from './seam-contracts.ts'
 import { isRedirect, mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
+
+/** What a proof asks of an operation, read off its route row's own declarations. */
+export type ProofFamily =
+  /** Who may reach it (tenancy, role, missing authentication, disclosure). */
+  | 'access_control'
+  /** What its input reaches: an interpreter, a file, a callback, a browser script. */
+  | 'input_execution'
+  /** What its response headers let through: a redirect, a CORS grant, a split header. */
+  | 'header_redirect'
+  /** What another site's page can do with it (CSRF, framing, socket hijack, sign-in leak). */
+  | 'cross_site'
+  /** Whether its state machine holds (races, tokens, session ends). */
+  | 'protocol_state'
+
+/** The families every operation is asked: `partlyJudged` lists a judged one until both have a verdict. */
+const OPEN_ON_EVERY_OPERATION = ['access_control', 'input_execution'] as const
+
+/** An operation some family's verdict of this run judged while another one is still open. */
+export interface PartlyJudgedRow extends UnprovedOperationRow {
+  readonly judged: readonly ProofFamily[]
+  readonly unproved: readonly (typeof OPEN_ON_EVERY_OPERATION)[number][]
+}
 
 /** One unproved operation, spelled as its `route-coverage.json` `operations` row spells it. */
 export interface UnprovedOperationRow {
@@ -63,7 +93,8 @@ export interface RefusedCollectionRow extends UnprovedOperationRow {
 }
 
 /**
- * The five lists. `crossPersona2xx`, `singlePersona2xx` and `redirectOnly` read writes first, then object-ID reads, then
+ * The five access-control lists, and `partlyJudged` (first-seen order). `crossPersona2xx`, `singlePersona2xx` and
+ * `redirectOnly` read writes first, then object-ID reads, then
  * collection reads (`bySignal`), `singlePersona2xx` only after the rows whose answers already set personas side by side
  * (`isCrossPersonaSignal`). `sourceRoutes` and `deleteBesideCollection403` keep first-seen order.
  */
@@ -73,6 +104,7 @@ export interface UnprovedOperations {
   readonly singlePersona2xx: readonly SinglePersonaRow[]
   readonly redirectOnly: readonly RedirectOnlyRow[]
   readonly deleteBesideCollection403: readonly RefusedCollectionRow[]
+  readonly partlyJudged: readonly PartlyJudgedRow[]
 }
 
 /** The counts of {@link UnprovedOperations} and the rows they count (the footer's `unproved_*` segments). */
@@ -95,12 +127,36 @@ const personasAnswered = (
   ...new Set(answers.filter(a => a.phase === 'live' && is(a.status)).map(a => a.persona)),
 ]
 
+function proofFamilyOf(route: ProveOracleDescriptor): ProofFamily {
+  const { effectPlane, settlement } = route.spec
+  switch (effectPlane) {
+    case 'state':
+      return routeSettlesNonAuthz(route) ? 'protocol_state' : 'access_control'
+    case 'cross_site_boundary':
+      return 'cross_site'
+    case 'sink_boundary':
+      return settlement === 'header_contract' ? 'header_redirect' : 'input_execution'
+    default:
+      return assertNever(effectPlane, 'RouteEffectPlane')
+  }
+}
+
 /**
- * Whether a kernel judged a claim of this run on the operation, whatever its verdict. Another run's verdict never counts,
- * nor does a round no kernel judged (unarmed host, transient failure, missing prerequisite).
+ * The families a kernel judged a claim of this run in on the operation, whatever its verdict, first-seen order. Another
+ * run's verdict never counts, nor does a round no kernel judged (unarmed host, transient failure, missing prerequisite),
+ * and an oracle no route speaks for answers no family.
  */
-const kernelJudged = (o: SurfaceOperationRecord): boolean =>
-  o.proofs.some(p => p.phase !== 'prior_run' && p.verdict.kind !== 'host_unarmed')
+const judgedFamiliesOf = (o: SurfaceOperationRecord): ProofFamily[] => [
+  ...new Set(
+    o.proofs
+      .filter(p => p.phase !== 'prior_run' && p.verdict.kind !== 'host_unarmed')
+      .flatMap(p => routesOfLabel(p.oracle).map(proofFamilyOf)),
+  ),
+]
+
+/** Whether a verdict of this run answered who may reach the operation, the question the five lists ask. */
+const accessJudged = (o: SurfaceOperationRecord): boolean =>
+  judgedFamiliesOf(o).includes('access_control')
 
 const is2xx = (status: number): boolean => status >= 200 && status < 300
 
@@ -188,10 +244,14 @@ export function unprovedOperationsOf(
   const oneSided: SinglePersonaRow[] = []
   const redirectOnly: RedirectOnlyRow[] = []
   const deleteBesideCollection403 = new Map<string, RefusedCollectionRow>()
+  const partlyJudged: PartlyJudgedRow[] = []
   for (const o of operations) {
-    if (kernelJudged(o)) continue
     const { origin, operation } = o.identity
     const row = { op: operation.key, origin }
+    const judged = judgedFamiliesOf(o)
+    const unproved = OPEN_ON_EVERY_OPERATION.filter(family => !judged.includes(family))
+    if (judged.length > 0 && unproved.length > 0) partlyJudged.push({ ...row, judged, unproved })
+    if (judged.includes('access_control')) continue
     const mounted = mountedSpellingOf(o)
     const access = isStateChangingMethod(operation.method) ? 'write' : 'read'
     const cross = crossPersonasOf(o.answers)
@@ -205,7 +265,7 @@ export function unprovedOperationsOf(
     } else if (redirected.length > 0 && mounted === null)
       redirectOnly.push({ ...row, access, personas: redirected, locations: locationsOf(o.answers) })
     // What the source spelling stands for, unless a kernel judged that one.
-    if (mounted !== null && mounted.record !== null && kernelJudged(mounted.record)) continue
+    if (mounted !== null && mounted.record !== null && accessJudged(mounted.record)) continue
     const { key, method, template } = mounted?.operation ?? operation
     const listed = { op: key, origin }
     if (o.sources.includes('source_attested')) sourceRoutes.set(placeOf(origin, key), listed)
@@ -225,6 +285,7 @@ export function unprovedOperationsOf(
     singlePersona2xx: [...bySignal(signalled), ...bySignal(oneSided)],
     redirectOnly: bySignal(redirectOnly),
     deleteBesideCollection403: [...deleteBesideCollection403.values()],
+    partlyJudged,
   }
 }
 

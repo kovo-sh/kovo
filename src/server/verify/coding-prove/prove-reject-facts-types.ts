@@ -21,6 +21,7 @@ import type {
 } from './choreography/spine.ts'
 import type { LiveEffectWitness } from '../policy-corroboration/thin-wire-effect.ts'
 import type { CausalTenancyUnarmedReason } from './prove-causal-authz-settlement.ts'
+import type { GrantWindowMove } from './prove-causal-exported-artifact-producer.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import type { DbRowDiffUnarmedReason } from './prove-db-row-bracket.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
@@ -509,6 +510,18 @@ export interface SessionCookieCustodyGapFacts {
   readonly attestedCookies: number
 }
 
+/** The exchanges that intruded an exported artifact's grant window, and what the script must change (kernel-refused). */
+export interface GrantWindowIntruderFacts {
+  readonly kind: 'grant_window_intruder'
+  readonly intruders: readonly {
+    readonly exchangeId: string
+    readonly persona: string | null
+    readonly method: string
+    readonly path: string
+  }[]
+  readonly nextMove: GrantWindowMove
+}
+
 /** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
 interface UnwitnessedFacts {
   readonly kind: 'unwitnessed'
@@ -543,6 +556,7 @@ export type RoundRejectFacts =
   | ConservationGapFacts
   | UnbornAddressGapFacts
   | SessionCookieCustodyGapFacts
+  | GrantWindowIntruderFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']
@@ -671,6 +685,8 @@ export function rejectFactsWithLeaves(
       }
     case 'unborn_address_gap':
       return { ...facts, probePath: leaf(facts.probePath) }
+    case 'grant_window_intruder':
+      return { ...facts, intruders: facts.intruders.map(i => ({ ...i, path: leaf(i.path) })) }
     case 'session_cookie_custody_gap':
     case 'policy_effect_sealed':
     case 'math_challenge_gap':
