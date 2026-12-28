@@ -60,7 +60,9 @@ interface SealedResponse {
  */
 function sealedResponse(exchange: SignedUrlMintExchange): SealedResponse {
   const wire = sealedResponseReading(exchange)
-  const alone = sealedResponseReading({ ...exchange, responseBody: null })
+  // `wire` already judged the response headers against the wire bytes. The record is re-encoded compactly, so a wire
+  // `Content-Length` (pretty-printed or escaped JSON) never measures it.
+  const alone = sealedResponseReading({ ...exchange, responseBody: null, responseHeaders: {} })
   // No record (sealed alone it is an absent envelope): the wire text is the one reading.
   if (!wire.observed || (alone.observed && alone.text === null)) return wire
   const record = canonicalResponse(alone)
