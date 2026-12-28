@@ -169,7 +169,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'operations row per operation and origin, parameters and ids as :id. A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(unproved_source_routes and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
-      'base path its served spec or its own redirect named). ' +
+      'base path its served spec or its own redirect named, and only 404 or a redirect there as the source spells it). ' +
       'phase resumed: seen by an earlier session of this run; prior_run: by the run this one resumed',
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +

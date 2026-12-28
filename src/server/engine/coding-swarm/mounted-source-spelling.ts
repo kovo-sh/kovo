@@ -2,6 +2,8 @@
  * The mounted spelling of a route the source spells without its base path (`DELETE /users/:id` -> `DELETE /api/users/:id`).
  * A mount is only what the app itself said: the base path of a spec it serves, or a redirect of its own that added one.
  * No prefix is guessed from the shape of the live paths, and no ledger record is re-keyed: only the open-work lists read this.
+ * An app may serve one path both at its root and under a mount. Those are two routes, so a spelling stands for the mounted
+ * one only once the live target said it is not served as spelled.
  */
 import type {
   ObservedMountFact,
@@ -35,9 +37,9 @@ const keepsMethod = (status: number, method: string): boolean =>
 const isLiveTarget = (a: SurfaceAnswer): boolean =>
   a.phase === 'live' && a.universe.kind === 'canonical'
 
-/** Whether the live target answered on the operation with anything but `404`. */
-const isHit = (o: SurfaceOperationRecord): boolean =>
-  o.answers.some(a => isLiveTarget(a) && a.status !== 404)
+/** Whether the live target answered with anything but `404`. */
+const isHit = (answers: readonly SurfaceAnswer[]): boolean =>
+  answers.some(a => isLiveTarget(a) && a.status !== 404)
 
 const isBare = ({ dispatch, opId }: SurfaceOperation): boolean => dispatch === '' && opId === ''
 
@@ -61,10 +63,10 @@ function redirectedRecordOf(
   const to = surfaceOperationOf(method, target, 'template')
   if (to === null || !isMountRedirect(template, to.template)) return null
   const mounted = byKey.get(placeOf(origin, to.key))
-  return mounted !== undefined && isHit(mounted) ? mounted : null
+  return mounted !== undefined && isHit(mounted.answers) ? mounted : null
 }
 
-/** Whether only source (or the repo's own spec) spells `o`, and no request to that spelling found a route. */
+/** Whether only source (or the repo's own spec) spells `o`, and no request with its method found a route there. */
 const isUnservedSourceSpelling = (o: SurfaceOperationRecord): boolean =>
   o.sources.includes('source_attested') &&
   !o.sources.some(s => s === 'served_spec' || s === 'wire_index') &&
@@ -72,10 +74,14 @@ const isUnservedSourceSpelling = (o: SurfaceOperationRecord): boolean =>
   o.proofs.length === 0 &&
   o.answers.every(a => a.status === 404)
 
+/** A template and, for an item, its collection: a hidden or missing record answers `404` on a path its collection proves live. */
+const withCollection = (template: string): string[] =>
+  template.endsWith('/:id') ? [template, template.slice(0, -'/:id'.length) || '/'] : [template]
+
 /**
- * Reads the mounted spelling of each operation: the one the app redirected it to, else, for a source spelling no request
- * found a route at, the one observed mount of its origin under which the live target answered on that same path with any
- * method. `null`: it stands as spelled (no such mount, or several).
+ * Reads the mounted spelling of each operation: the one the app redirected it to, else, for a source spelling the app does
+ * not serve as spelled, the one observed mount of its origin under which the live target answered on that same path with
+ * any method. `null`: it stands as spelled (no such mount, several, or no word yet that the path is not served there).
  */
 export function mountedSpellingsOf(
   operations: readonly SurfaceOperationRecord[],
@@ -84,9 +90,25 @@ export function mountedSpellingsOf(
   const byKey = new Map(
     operations.map(o => [placeOf(o.identity.origin, o.identity.operation.key), o]),
   )
-  const hitPaths = new Set(
-    operations.filter(isHit).map(o => placeOf(o.identity.origin, o.identity.operation.template)),
-  )
+  /** Every answer on a path, whatever the method. */
+  const answersAt = new Map<string, SurfaceAnswer[]>()
+  for (const { identity, answers } of operations) {
+    const place = placeOf(identity.origin, identity.operation.template)
+    const known = answersAt.get(place)
+    if (known === undefined) answersAt.set(place, [...answers])
+    else known.push(...answers)
+  }
+  const answersOn = (origin: CanonicalOrigin, template: string): readonly SurfaceAnswer[] =>
+    answersAt.get(placeOf(origin, template)) ?? []
+  /** The live target answered on `template`, and it and its collection only ever drew `404` or a redirect to `prefix`. */
+  const isOnlyUnder = (origin: CanonicalOrigin, prefix: string, template: string): boolean =>
+    answersOn(origin, template).some(isLiveTarget) &&
+    withCollection(template).every(path =>
+      answersOn(origin, path).every(
+        a =>
+          a.status === 404 || (isRedirect(a.status) && a.locationTemplate === `${prefix}${path}`),
+      ),
+    )
   const prefixes = new Map<CanonicalOrigin, Set<string>>()
   const observe = (origin: CanonicalOrigin, path: string): void => {
     const prefix = path.endsWith('/') ? path.slice(0, -1) : path
@@ -109,9 +131,10 @@ export function mountedSpellingsOf(
     const { origin, operation } = o.identity
     const [only, ...others] = [...(prefixes.get(origin) ?? [])].flatMap(prefix => {
       const at = surfaceOperationOf(operation.method, `${prefix}${operation.template}`, 'template')
-      return at !== null && hitPaths.has(placeOf(origin, at.template)) ? [at] : []
+      return at !== null && isHit(answersOn(origin, at.template)) ? [{ at, prefix }] : []
     })
     if (only === undefined || others.length > 0) return null
-    return { operation: only, record: byKey.get(placeOf(origin, only.key)) ?? null }
+    if (!isOnlyUnder(origin, only.prefix, operation.template)) return null
+    return { operation: only.at, record: byKey.get(placeOf(origin, only.at.key)) ?? null }
   }
 }
