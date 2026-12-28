@@ -18,6 +18,7 @@ import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
+import { labEngine } from './lab-engine.mjs'
 import { labsToBringBack } from './lab-folders.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop } from './runtime/index.mjs'
@@ -320,8 +321,7 @@ export async function cmdDown(ctx, flags) {
  * Stop the labs, which use most of the memory, and say so. @returns {Promise<string[]>} those that still run, and why
  */
 async function stopLabsToo(ctx, config) {
-  const docker = (args, options) => runStackDocker(ctx, config, args, options)
-  const stopped = await stopRunningLabs(ctx, docker, config.home, isOwnEngine(await stackRuntime(ctx, config)))
+  const stopped = await stopRunningLabs(ctx, labEngine(ctx, config.home, config), config.home, isOwnEngine(await stackRuntime(ctx, config)))
   if (stopped.kind === 'failed') return [`the labs, because Docker did not list them (${redactText(stopped.reason)})`]
   const failures = []
   for (const { name, stop, returns } of stopped.labs) {

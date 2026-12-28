@@ -81,6 +81,10 @@ function fakeDocker(state, refuse = () => null) {
     if (args.includes('version')) return ok('2.40.0\n')
     if (args.includes('config')) return lines(['kovo', 'docker-proxy'])
     if (args.includes('ps')) return ok()
+    if (args[1] === '-p' && args[2].startsWith('kovo-lab-') && args[3] === 'stop') {
+      for (const c of state.container) if (c.labels[PROJECT] === args[2]) c.running = false
+      return ok()
+    }
     assert.ok(
       args.includes('down') && !args.includes('--volumes'),
       `unexpected compose ${args.join(' ')}`,

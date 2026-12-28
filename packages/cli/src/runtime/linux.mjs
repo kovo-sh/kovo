@@ -14,7 +14,8 @@ import {
 } from './linux-clients.mjs'
 import {
   endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
-  kovosRuntimeDirs, kovosUnitFolders, removeRuntimeFolders, removeUnitFolders, restartEngine, startEngine, waitForEngine,
+  kovosRuntimeDirs, kovosUnitFolders, removeRuntimeFolders, removeUnit, removeUnitFolders, restartEngine, startEngine, updateUnit,
+  waitForEngine,
 } from './linux-engine.mjs'
 import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
 import { keptDataResult, leftDataResult, refusesData, setDataAside, sideDataFolders } from './linux-engine-data.mjs'
@@ -317,7 +318,10 @@ async function bringUp(ctx) {
   const found = await probe(ctx)
   if (found.kind === 'ready') {
     const broken = (await lacksUserBus(ctx, found)) || (await hasLinkedDataRoot(ctx, found))
-    if (!broken || !(await stopIdleEngine(ctx, found))) return found
+    if (!broken || !(await stopIdleEngine(ctx, found))) {
+      await updateUnit(ctx)
+      return found
+    }
   } else if (found.kind !== 'stopped') return describe(ctx, found)
   const p = linuxPaths(ctx.homedir)
   const ident = await identity(ctx)
@@ -574,7 +578,10 @@ async function prepareEngine(ctx, pinTable) {
     const steps = [...chromium.steps, ...session.steps]
     if (steps.length > 0) return needsHuman(ctx, [...chromium.reasons, ...session.reasons], steps)
     if (found.kind === 'ready') {
-      if (!noBus && !(await hasLinkedDataRoot(ctx, found))) return found
+      if (!noBus && !(await hasLinkedDataRoot(ctx, found))) {
+        await updateUnit(ctx)
+        return found
+      }
       // Kovo knows no package for the bus: its own engine starts again without container limits ({@link withLimits} says so).
       if (!(await stopIdleEngine(ctx, found))) return noBus ? blocked(NO_USER_BUS, USER_BUS_HINT) : found
     }
@@ -679,7 +686,7 @@ async function endEngine(ctx, removed) {
     if (stop.code !== 0 && (await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])).code === 0) {
       throw new Error(`the service ${SERVICE_NAME} is still running: ${stop.stderr.trim() || `systemctl exited ${stop.code}`}`)
     }
-    await ctx.fs.rm(p.unit, { recursive: true, force: true })
+    await removeUnit(ctx)
     await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
     removed.push(p.unit)
   }
