@@ -14,8 +14,8 @@
  *     `outcome: 'rejected'` fact line to `/kovo-shared/confirmed-findings.jsonl` (`recordReject`) for every peer.
  *   - ONE run clock: `RunStopGate` (`run-stop-gate.ts`) arms a reactive timer at the live (stall-credited) deadline;
  *     the post-stop drain is bounded by the registered flush grace, so the stop reason and host summary always commit.
- * LLM turns are metered per role (`coding_swarm.role.*`); a soft Root provider outage is slept through within the run
- * horizon (`root-provider-outage.ts`); failures fail the run closed as ONE typed `SwarmRunFailedError`.
+ * LLM turns are metered per role (`coding_swarm.role.*`); a soft provider outage of any session is slept through within the
+ * run horizon (`root-provider-outage.ts`); failures fail the run closed as ONE typed `SwarmRunFailedError`.
  */
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,7 +44,7 @@ import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
 import { openEngineScratch } from './engine-scratch.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { reconcileBoardLedger } from './host-confirmation-boarding.ts'
-import { absorbRootProviderOutages } from './root-provider-outage.ts'
+import { absorbProviderOutages, type RunOutageAccount } from './root-provider-outage.ts'
 import { RoundProjections } from './round-projections.ts'
 import { RunRoundLedger } from './run-round-ledger.ts'
 import { RunSurfaceAdapter } from './seam-surface-adapter.ts'
@@ -281,6 +281,11 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       ctx.failures.push(err)
       gate.stop('worker_failed')
     }
+    // One outage account for the Root and every sub-worker; each session waits on its own stop signal.
+    const outage: RunOutageAccount = {
+      withinBudget: () => gate.withinBudget(),
+      beginStall: () => orchestrator.beginProviderStall(),
+    }
     const p = new SwarmWorkerPool({
       rt: art,
       llm,
@@ -293,6 +298,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       admitTurn,
       budgetUsd: cfg.budgetUsd,
       deadlineMs,
+      outage,
       contextWindow,
       toolOutputMaxBytes,
       scratchRoot,
@@ -415,10 +421,11 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       const root = await runMinimalCodingWorker({
         rt: withRootIdentity(art, workerId, refused),
         // A soft provider outage is slept through within the run horizon; anything else still throws (`root_failed`).
-        llm: absorbRootProviderOutages(llm, {
+        llm: absorbProviderOutages(llm, {
+          ...outage,
+          owner: 'root',
           signal: gate.signal,
           deadlineMs,
-          withinBudget: () => gate.withinBudget(),
           runtime: srt.hostRuntime,
           counter,
         }),

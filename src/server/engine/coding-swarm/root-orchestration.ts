@@ -273,6 +273,11 @@ export class RootOrchestrator {
     return this.bootTopology
   }
 
+  /** One agent (the Root or a sub-worker) starts a `$0` provider-outage wait; the returned call ends it. */
+  beginProviderStall(): () => void {
+    return this.burnMeter.beginStall()
+  }
+
   /** Accepted terminal disposition (`null` while the scan is still running). */
   get disposition(): TerminalDisposition | null {
     return this.finished

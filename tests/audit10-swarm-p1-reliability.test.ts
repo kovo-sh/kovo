@@ -59,6 +59,7 @@ import { WorkerSettlementGrace } from '../src/server/engine/coding-swarm/worker-
 import { exhaustedTurnError } from '../src/server/engine/live-turn-exhaustion.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { chaosRuntime, type ChaosRuntimeOptions } from './helpers/engine-chaos-harness.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const TARGET = 'http://app.test'
 const roots: string[] = []
@@ -138,6 +139,7 @@ function poolOf(o: {
     admitTurn: () => !run.signal.aborted,
     budgetUsd: 1,
     deadlineMs: () => null,
+    outage: UNMETERED_OUTAGE,
     contextWindow: 200_000,
     toolOutputMaxBytes: 64_000,
     scratchRoot: tempDir(),

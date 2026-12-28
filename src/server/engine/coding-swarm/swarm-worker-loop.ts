@@ -21,8 +21,10 @@
  *     live open leads (`BoardLeadLifecycle.openSnapshot`): `openLeadCount`, and in `openLeads` the ones opened since the
  *     previous wake (a non-empty delta counts `root.host_facts_injected` and `root.open_leads_listed`).
  *   - A settled child's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line.
- *   - Isolated child failure (edge `C43-E7`): a child whose LLM provider failed in a way the priority pool could not
- *     route around (typed `ProviderFailureError` with a failover status, or a status-less transport-retryable kind)
+ *   - A child sleeps through a soft provider outage and re-sends the same request on its own signal
+ *     (`root-provider-outage.ts`, shared with the Root), so `stop_worker` or the run's stop wakes it at once.
+ *   - Isolated child failure (edge `C43-E7`): a child whose LLM provider failed in a way neither the priority pool nor
+ *     that wait could route around (typed `ProviderFailureError` with a failover status, or a status-less transport-retryable kind)
  *     retires ALONE (`llm.failure.isolated`), and so does a child dying on ANY other unexpected throw (a `TypeError`,
  *     an `AggregateError` of socket resets, ...: `worker.failed_isolated.unexpected`). Either way its report `summary`
  *     names every unwrapped cause (`describeFailure`: `AggregateError.errors[]` + `cause` chains) and the Root is woken;
@@ -57,6 +59,7 @@ import {
 } from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
+import { absorbProviderOutages, type RunOutageAccount } from './root-provider-outage.ts'
 import { messagesPast } from './board-read-cursors.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
@@ -189,6 +192,8 @@ export interface SwarmWorkerPoolOptions {
   readonly budgetUsd: number
   /** The run's live deadline (`null`: none): re-read per heartbeat / launch, it moves with credited provider stalls. */
   readonly deadlineMs: () => number | null
+  /** Budget check and burn credit of a child's wait through a soft provider outage (the Root's own is the same object). */
+  readonly outage: RunOutageAccount
   readonly contextWindow: number
   readonly toolOutputMaxBytes: number
   /** Host scratch root: workspace-less workers keep their private dirs under it and share its one plane. */
@@ -672,9 +677,17 @@ export class SwarmWorkerPool {
     }
   }
 
-  /** The worker's LLM port: every served turn counted. */
+  /** The worker's LLM port: soft outages slept through on the child's own signal, every served turn counted. */
   private meteredLlm(w: PoolWorker): SwarmLlmPort {
-    const { llm } = this.o
+    const { outage, counter } = this.o
+    const llm = absorbProviderOutages(this.o.llm, {
+      ...outage,
+      owner: 'worker',
+      signal: w.signal,
+      deadlineMs: this.o.deadlineMs,
+      runtime: this.runtime,
+      counter,
+    })
     const forks = this.forks
     return {
       model: llm.model,

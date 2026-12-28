@@ -39,6 +39,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 test('the Root prompt carries progress facts (no solo probe workflow); a sub-worker brief carries its assignment', () => {
   const rt = {
@@ -144,6 +145,7 @@ test(
       admitTurn: () => !controller.signal.aborted,
       budgetUsd: 1,
       deadlineMs: () => deadline,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
@@ -319,6 +321,7 @@ test(
       admitTurn: () => !controller.signal.aborted,
       budgetUsd: 50,
       deadlineMs: () => null,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,

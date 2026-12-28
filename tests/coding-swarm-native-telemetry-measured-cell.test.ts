@@ -34,6 +34,7 @@ import {
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const roots: string[] = []
@@ -187,6 +188,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       admitTurn: () => !controller.signal.aborted,
       budgetUsd: 50,
       deadlineMs: () => null,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: tempDir('kovo-c46-pool-'),

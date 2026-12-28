@@ -89,7 +89,7 @@ export interface RootSurfaceHost {
   routeCoverage(): RouteCoverageFacts
   spendUsd(): number
   elapsedSec(): number
-  counter(name: string): void
+  counter(name: string, delta?: number): void
 }
 
 /** One read of the Root's surface: the live host and board, plus what the orchestrator itself resolved. */

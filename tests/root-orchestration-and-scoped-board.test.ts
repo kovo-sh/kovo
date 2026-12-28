@@ -51,6 +51,7 @@ import { noHostSummary } from './helpers/host-summary.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const FORKABLE = { kind: 'fork_available' } as const
 
@@ -419,6 +420,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       admitTurn: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,

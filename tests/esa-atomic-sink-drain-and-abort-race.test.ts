@@ -50,6 +50,7 @@ import {
   NO_SEAM_RUN_CONTROLS,
   ZERO_SEAM_METRICS,
 } from './helpers/seam-test-factory.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 
@@ -442,6 +443,7 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
     admitTurn: () => !controller.signal.aborted,
     budgetUsd: 1,
     deadlineMs: () => null,
+    outage: UNMETERED_OUTAGE,
     contextWindow: 200_000,
     toolOutputMaxBytes: 64_000,
     scratchRoot: dir,

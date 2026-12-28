@@ -15,7 +15,7 @@ import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.ts'
-import { absorbRootProviderOutages } from '../src/server/engine/coding-swarm/root-provider-outage.ts'
+import { absorbProviderOutages } from '../src/server/engine/coding-swarm/root-provider-outage.ts'
 import { createSeamLlmPort } from '../src/server/engine/coding-swarm/seam-llm-port.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { codingSwarmCallScheduling } from '../src/server/engine/coding-swarm/tool-surface.ts'
@@ -32,6 +32,7 @@ import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-er
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
@@ -191,10 +192,11 @@ describe('signal forwarding through the LLM ports', () => {
       throw drop
     })
     const counters: string[] = []
-    const wrapped = absorbRootProviderOutages(llm, {
+    const wrapped = absorbProviderOutages(llm, {
+      ...UNMETERED_OUTAGE,
+      owner: 'root',
       signal: new AbortController().signal, // the run itself is still live
       deadlineMs: () => Date.now() + 3_600_000,
-      withinBudget: () => true,
       runtime: liveHostRuntime,
       counter: name => void counters.push(name),
     })
