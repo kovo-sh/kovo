@@ -1,4 +1,4 @@
-import { stepBodyFields, stepBodyText } from './impact-step-custody.ts'
+import { foldedReadback, stepBodyFields, stepBodyText } from './impact-step-custody.ts'
 import { flattenJson, flattenJsonPathExact } from '../../proof-kernel/reflection.ts'
 import { entryIsPostRedirectGet, foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
@@ -52,7 +52,6 @@ import {
   type PersistenceProof,
   isDeleteStep,
   probeDelta,
-  foldedReadback,
   isControlWrite,
   type MassAssignmentAssessment,
   firstOriginGap,
