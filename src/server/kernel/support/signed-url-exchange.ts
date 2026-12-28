@@ -157,31 +157,84 @@ function stringEscapesResolved(text: string): string {
   return out.reverse().join('')
 }
 
+/** `text` starts a `name=` query pair somewhere. */
+// @syntactic-regex: rfc RFC 3986 §3.4 — `?name=` or `&name=`
+const holdsQueryPair = (text: string): boolean => /[?&][^?&=]+=/.test(text)
+
+/**
+ * `run`, opened by a single quote, is only whole single-quoted literals: every query pair in it sits in a literal that
+ * is itself an `https://` URL. Text outside a literal, or in any other one, that holds a pair may be the rest of a URL.
+ */
+const isQuotedUrlList = (run: string): boolean =>
+  run
+    .split("'")
+    .every(
+      (part, i) =>
+        !holdsQueryPair(part) || (i % 2 === 0 && part.toLowerCase().startsWith('https://')),
+    )
+
+/**
+ * The first URL of a quoted URL list may hold quoted URLs of its own (in its key or a query value), and then a later
+ * literal's query is the rest of its query. One reading per later literal: the first URL with every query so far, a later
+ * copy of a name winning. In a real list that reading carries a signature its own literal already shows, or none.
+ */
+function listTailReadings(run: string): SignedCloudUrlReading[] {
+  const [first = '', ...rest] = run.split("'")
+  const pairsOf = (text: string): string[] => text.split('?').slice(1).join('?').split('&')
+  const nameOf = (pair: string): string => pair.split('=', 1)[0]!.trim().toLowerCase()
+  const withPair = (pairs: readonly string[], pair: string): readonly string[] => [
+    ...pairs.filter(p => nameOf(p) !== nameOf(pair)),
+    pair,
+  ]
+  let pairs = pairsOf(first).reduce(withPair, [])
+  // The last part has no closing quote: the run's length limit may cut it, and a cut signature is no signature.
+  const literals = rest.slice(0, -1)
+  return literals.filter(holdsQueryPair).map(part => {
+    pairs = pairsOf(part).reduce(withPair, pairs)
+    // `%27`: the key goes on past the quote that cut it, so it is never empty.
+    return readSignedCloudUrl(`${first.split('?', 1)[0]}%27?${pairs.join('&')}`)
+  })
+}
+
 /**
  * Readings of `decoded` with an apostrophe as a URL character (RFC 3986 sub-delims: legal in an object key). The same
- * character also closes a JS string, so each URL is read whole, and with every query value ended at its first apostrophe:
- * no signature holds one, so that single reading covers each quote that can end a signed URL. Two adjacent single-quoted
- * URLs are never one ambiguous URL: each is read from its own start. The joined text still counts when it reads as
- * signed, so no signed URL is lost to that split.
+ * character also closes a JS string, so each text is read whole, and with every query value ended at its first apostrophe:
+ * no signature holds one, so that single reading covers each quote that can end a signed URL.
+ *
+ * Before a single-quoted URL the first URL is `split` off at its closing quote. That quote may instead be a character
+ * of the first URL itself, so the split alone never drops text: `joined` reads the run up to the next URL's opening
+ * quote, and whole. Only the repeated query names of a proven list of quoted URLs ({@link isQuotedUrlList}) are no
+ * ambiguity: they are the names of two URLs. The first URL may still hold a quoted URL of its own, so the list is also
+ * read by {@link listTailReadings}.
  */
-function apostropheReadings(decoded: string): SignedCloudUrlReading[] {
-  const read = (raw: string) => readSignedCloudUrl(raw.replaceAll("'", '%27'))
-  const readings: SignedCloudUrlReading[] = []
+function apostropheReadings(decoded: string): {
+  readonly split: readonly SignedCloudUrlReading[]
+  readonly joined: readonly SignedCloudUrlReading[]
+} {
+  const read = (text: string): SignedCloudUrlReading[] => {
+    const [path = '', ...query] = text.split('?')
+    // @syntactic-regex: rfc RFC 3986 §3.4 — the rest of one query value
+    const closed = `${path}?${query.join('?').replace(/'[^&]*/g, '')}`
+    return [text, closed].map(t => readSignedCloudUrl(t.replaceAll("'", '%27')))
+  }
+  const split: SignedCloudUrlReading[] = []
+  const joined: SignedCloudUrlReading[] = []
   // @syntactic-regex: rfc RFC 3986 §2.2 — a URL run, apostrophe included, from every scheme start (one may sit inside another)
   const starts = decoded.matchAll(/(?=(https:\/\/[^\s"<>\\`]{16,4096}))/gi)
-  for (const [, raw = ''] of starts) {
+  for (const { 1: raw = '', index } of starts) {
     if (!raw.includes("'")) continue
     // @syntactic-regex: lexer ECMA-262 §12.9.4 — closing quote, separator, then the next literal's opening quote and URL
     const next = raw.search(/'[^']*'https:\/\//i)
-    const own = next < 0 ? raw : raw.slice(0, next)
-    const [path = '', ...query] = own.split('?')
-    // @syntactic-regex: rfc RFC 3986 §3.4 — the rest of one query value
-    const closed = query.join('?').replace(/'[^&]*/g, '')
-    readings.push(read(own), read(`${path}?${closed}`))
-    const joined = next < 0 ? null : read(raw)
-    if (joined?.kind === 'signed') readings.push(joined)
+    split.push(...read(next < 0 ? raw : raw.slice(0, next)))
+    if (next < 0) continue
+    if (decoded[index - 1] === "'" && isQuotedUrlList(raw))
+      joined.push(
+        ...read(raw).filter(r => r.kind !== 'ambiguous_repeated_query_key'),
+        ...listTailReadings(raw),
+      )
+    else joined.push(...read(raw.slice(0, raw.indexOf("'", next + 1))), ...read(raw))
   }
-  return readings
+  return { split, joined }
 }
 
 /** The cause a reading outside the plain body text and `Location` gives its arm. */
@@ -298,19 +351,20 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
   const shown = [response.text ?? '', ...Object.values(exchange.responseHeaders ?? {})].join('\n')
   const decoded = decodeHtmlAndNumericEntities(stringEscapesResolved(shown))
   const signatures = new Set(urls.map(u => u.signature))
-  const readings = [
-    ...httpsCandidates(decoded).map(readSignedCloudUrl),
-    ...apostropheReadings(decoded),
-  ]
-  for (const reading of readings) {
-    if (reading.kind === 'not_signed') continue
-    if (reading.kind === 'signed' && signatures.has(reading.url.signature)) continue
+  const noteShown = (reading: SignedCloudUrlReading): void => {
+    if (reading.kind === 'not_signed') return
+    if (reading.kind === 'signed' && signatures.has(reading.url.signature)) return
     const rawUrl = reading.kind === 'signed' ? reading.url.rawUrl : reading.rawUrl
-    if (seenUrls.has(rawUrl)) continue
+    if (seenUrls.has(rawUrl)) return
     seenUrls.add(rawUrl)
     ambiguousKeyUrls.push(rawUrl)
     ambiguousKinds.add(ambiguityKindOf(reading))
   }
+  const { split, joined } = apostropheReadings(decoded)
+  for (const reading of [...httpsCandidates(decoded).map(readSignedCloudUrl), ...split])
+    noteShown(reading)
+  // A joined reading spans several URLs, so it names the cause only when no single URL already fails the arm closed.
+  if (ambiguousKeyUrls.length === 0) joined.forEach(noteShown)
   return {
     urls,
     ambiguousKeyUrls,

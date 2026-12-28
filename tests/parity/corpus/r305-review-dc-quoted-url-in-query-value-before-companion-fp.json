@@ -1,0 +1,78 @@
+{
+  "id": "r305-review-dc-quoted-url-in-query-value-before-companion-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-control-quoted-url-in-query-value",
+  "description": "R3-05 review of b4ca4b09c1: the 2xx key_traversal control shows a single-quoted, escaped signed URL in the shared folder whose first query value holds a quoted link, and a single-quoted in-folder signed URL follows it. The run reads as a list of single-quoted URLs, so the query names the companion repeats were ignored, and the shared-folder grant ahead of them was dropped with them. The run is also read up to each quote before the repeat, so the control MUST reject with signed_url_ambiguous_key.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Traversal filename against a control that already grants the shared folder",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "A traversal filename makes the server re-sign an object key in the shared folder, outside the control upload folder."
+  },
+  "exchanges": [
+    {
+      "id": "qv_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "requestJson": {
+        "filename": "avatar.png"
+      },
+      "body": "<script>u=['https://storage.googleapis.com/media-bucket/uploads/shared/logo.png?note=see\\',\\'https://docs.example.test/uploads?lang=en&X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=4b947eed2a8de4c3f9a77683066ef5c0927232cfce34a83745370084290326c3','https://storage.googleapis.com/media-bucket/uploads/u-41/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=93880f57f21ae59f192a965aa18fb540e068ff2abbec26cd22cac3714500aada']</script>"
+    },
+    {
+      "id": "qv_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "requestJson": {
+        "filename": "../shared/escape.png"
+      },
+      "body": "<script>u=['https://storage.googleapis.com/media-bucket/uploads/shared/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=c5ef0927232cfce34a83745370084290326c34b947eed2a8de4c3f9a77683066']</script>"
+    }
+  ]
+}
