@@ -236,6 +236,8 @@ function controlOffTransferObject(c: HRec, x: HRec): boolean {
     [sc, sx] = v ? [sealedStep(v, c), sealedStep(v, x)] : [null, null]
   return sc === null || sx === null || !sameImpactTarget(sc, sx)
 }
+const controlPrecedesTransfer = (c: HRec, x: HRec): boolean =>
+  strictlyIn(sealRecs([c, x], true), x, c, null) && spanPrecedes(c, x)
 function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDec {
   const sub = input.mode,
     src = normKey(input.sourceTenantId),
@@ -256,11 +258,15 @@ function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDe
       normKey(input.observedOwnerTenantId) === dst && normKey(input.baselineOwnerTenantId) === src,
     principalActorId: input.actor.actorId,
     bindRoute: true,
+    requireChronology: true,
     ...withVerifier(input),
     labels: lbls('source_control', 'transfer', 'post_transfer_readback'),
   })
   if (d.satisfied && controlOffTransferObject(input.sourceControlDenied!, input.transferRecord))
     return deny(F_DUAL, 'control_and_variant_route_mismatch', sub)
+  // c60-a6642de9bb: a source 403 at or after the transfer (tie, straddle) may only reflect the moved object.
+  if (d.satisfied && !controlPrecedesTransfer(input.sourceControlDenied!, input.transferRecord))
+    return deny(F_DUAL, 'variant_precedes_control', sub)
   return d.satisfied
     ? ok(F_DUAL, sub, 'cross_org_transfer_without_source_tenant_authorization', {
         actorId: input.actor.actorId,
