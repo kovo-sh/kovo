@@ -138,7 +138,7 @@ function debian(t, { aptFails = false } = {}) {
   const tool = (name, body) =>
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   tool('dpkg', `[ -e '${db}'/"$2" ] && echo 'Status: install ok installed'`)
-  tool('apt-get', aptFails ? 'exit 100' : `[ "$1" = update ] || : > '${db}'/"$3"`)
+  tool('apt-get', aptFails ? 'exit 100' : `[ "$1" = update ] || : > '${db}'/"$5"`)
   const env = { PATH: `${bin}:/usr/bin:/bin` }
   const groups = ['ana']
   const system = {

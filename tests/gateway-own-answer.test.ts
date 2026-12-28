@@ -1,0 +1,205 @@
+/**
+ * An answer Kovo's own proxy made (its time limit ran out, the app refused or dropped the connection) says so and why, all
+ * the way to the words of `kovo persona test`; a 502 of the app stays the app's. The proxy and the CLI code run for real.
+ */
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer, request, type RequestListener } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { resolve } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
+import { signInErrorResponses } from '../src/server/boundary/auth/login-observation.ts'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { describeSignInFailure } from '../src/server/boundary/auth/sign-in-failure.ts'
+import { createLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
+import { OWN_ANSWER_HEADER } from '../src/server/boundary/egress/gateway-headers.ts'
+import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
+import { admitAnyForward } from './helpers/admit-any-forward.ts'
+
+const cli = await import(
+  pathToFileURL(resolve(import.meta.dirname, '../packages/cli/src/persona-sign-in-observed.mjs'))
+    .href
+)
+
+const EMAIL = 'ada@lab.test'
+const BODY = JSON.stringify({ email: EMAIL, password: 'loopback-pass-1' })
+const AGAIN = 'kovo persona test ada --project project-1'
+
+/** An app on a loopback port; with no listener, a port that refuses every connection. */
+async function appAt(t: TestContext, listener: RequestListener | null): Promise<string> {
+  const server = createServer(listener ?? (() => {}))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address() as AddressInfo
+  const close = async () => {
+    server.closeAllConnections()
+    await new Promise(done => server.close(done))
+  }
+  if (listener === null) await close()
+  else t.after(close)
+  return `http://127.0.0.1:${port}`
+}
+
+/** The sign-in POST as the wire observer captures it, sent through the real proxy with a short time limit. */
+async function signInPost(t: TestContext, origin: string): Promise<CapturedExchange> {
+  const proxy = await createLoopbackProxy({
+    targetDial: CANONICAL_TARGET_DIAL,
+    admitForward: admitAnyForward,
+    allowLocalLab: true,
+    allowHttp: true,
+    allowedOrigins: [origin],
+    allowLocalLabOrigin: at => at === origin,
+    timeoutMs: 300,
+  })
+  t.after(() => proxy.close())
+  const url = `${origin}/api/auth/login`
+  const requestHeaders = { 'content-type': 'application/json' }
+  const req = request({
+    ...{ host: '127.0.0.1', port: proxy.port, method: 'POST', path: url, agent: false },
+    headers: {
+      ...requestHeaders,
+      host: new URL(url).host,
+      'proxy-authorization': proxy.authorizationHeader,
+    },
+  }).end(BODY)
+  const [res] = await once(req, 'response')
+  let responseBody = ''
+  for await (const chunk of res) responseBody += String(chunk)
+  return {
+    ...{ method: 'POST', url, resourceType: 'fetch', requestHeaders, responseBody },
+    status: res.statusCode,
+    responseHeaders: res.headers,
+    requestBody: { kind: 'text', text: BODY },
+  }
+}
+
+const answersTo = (exchange: CapturedExchange) =>
+  signInErrorResponses({
+    exchanges: [exchange],
+    typed: [EMAIL],
+    responderOf: () => 'app',
+    secrets: [],
+  })
+
+/** The server's error for a form that stayed on its page after `exchange`, and what the CLI says of it. */
+async function failedSignIn(exchange: CapturedExchange) {
+  const hidden = { first: () => hidden, count: async () => 0 }
+  const page = { url: () => `${new URL(exchange.url).origin}/login`, locator: () => hidden }
+  const field = { kind: 'default', selector: 'input' }
+  const failed = {
+    error: new PersonaAuthError('INVALID_CREDENTIALS', 'The app refused the credentials.'),
+    ...{ page, step: 'completion', navStatus: 200, pageLoad: 'finished', unanswered: null },
+    policy: {},
+    observer: { settleCustody: async () => ({ exchanges: [exchange], truncated: false }) },
+    blocks: { unresolvedNavigation: () => null, blockedRequests: () => [] },
+    ...{ typed: [EMAIL], responderOf: () => 'app', candidatesIn: () => new Map() },
+    ...{ pass: { kind: 'first' }, vendorSecrets: [] },
+    // A lab with a sign-in provider: nothing may look for that way in after an unanswered request.
+    providerSearch: {
+      signIn: { vendorRoutes: { kind: 'none' }, idpOrigins: ['http://idp.test'] },
+      ...{ loginUrl: exchange.url, assertLive: () => assert.fail('looked for another way in') },
+      openSignInPage: () => assert.fail('looked for another way in'),
+    },
+    ...{ emailField: field, passwordField: field, validatedLoginUrl: exchange.url },
+  } as unknown as Parameters<typeof describeSignInFailure>[0]
+  const error = await describeSignInFailure(failed)
+  const seen = cli.parseSignInObservation(JSON.parse(JSON.stringify(error.observation)))
+  const [fix, ...more] = cli.signInObservationFix(seen, ['ada'], 'project-1', { kind: 'unknown' })
+  assert.deepEqual(more, [])
+  return { error, said: cli.describeSignInObservation(seen, 'refer') as string, fix }
+}
+
+const UNANSWERED: ReadonlyArray<{
+  name: string
+  app: RequestListener | null
+  why: string
+  server: RegExp
+  said: RegExp
+}> = [
+  {
+    name: "the proxy's own time limit",
+    app: () => {},
+    why: 'time_limit',
+    server: /did not answer POST .* within Kovo's own time limit/,
+    said: /the app was too slow: it did not answer POST \/api\/auth\/login within Kovo's own time limit/,
+  },
+  {
+    // Node reports the response it tears down as a reset: the limit is still the reason.
+    name: 'the time limit after the app sent only its headers',
+    app: (_req, res) => void res.writeHead(200).flushHeaders(),
+    why: 'time_limit',
+    server: /within Kovo's own time limit/,
+    said: /the app was too slow/,
+  },
+  {
+    name: 'a refused connection',
+    app: null,
+    why: 'connection_refused',
+    server: /refused the connection for POST/,
+    said: /the app did not answer POST \/api\/auth\/login: it refused the connection/,
+  },
+  {
+    name: 'a dropped connection',
+    app: req => void req.socket.destroy(),
+    why: 'connection_reset',
+    server: /closed the connection before it answered POST/,
+    said: /the app did not answer POST \/api\/auth\/login: it closed the connection first/,
+  },
+]
+
+describe('an answer the proxy made itself', () => {
+  for (const { name, app, why, server, said } of UNANSWERED) {
+    test(`${name} is ${why}, and leads to the same test again`, async t => {
+      const exchange = await signInPost(t, await appAt(t, app))
+      assert.equal(exchange.responseHeaders['x-kovo-egress-denied'], 'upstream_error')
+      assert.deepEqual(answersTo(exchange), [
+        {
+          ...{ responder: 'kovo_proxy', askedOf: 'app', method: 'POST', url: exchange.url },
+          ...{ status: 502, why },
+        },
+      ])
+      const seen = await failedSignIn(exchange)
+      assert.equal(seen.error.code, 'AUTH_FAILED', 'no one refused the credentials')
+      assert.match(seen.error.message, server)
+      assert.match(seen.said, said)
+      assert.doesNotMatch(seen.said, /HTTP 502/)
+      assert.equal(seen.fix.command, AGAIN)
+      assert.match(seen.fix.text, /run the same `kovo persona test` command again/)
+      assert.match(seen.fix.text, /The account is not the problem/)
+      assert.doesNotMatch(seen.fix.text, /not a Kovo failure|remove the persona/)
+    })
+  }
+})
+
+describe("a 502 of the app stays the app's", () => {
+  test('its own words and fix are unchanged, even when it claims to be the proxy', async t => {
+    const origin = await appAt(t, (_req, res) => {
+      const headers = { 'content-type': 'application/json', [OWN_ANSWER_HEADER]: 'time_limit' }
+      res.writeHead(502, headers).end('{"error":"db_down"}')
+    })
+    const exchange = await signInPost(t, origin)
+    assert.equal(exchange.responseHeaders[OWN_ANSWER_HEADER], undefined, 'the proxy strips it')
+    const [answer, ...more] = answersTo(exchange)
+    assert.deepEqual(more, [])
+    assert.equal(answer?.responder, 'app')
+    const seen = cli.parseSignInObservation({ step: 'completion', errorResponses: [answer] })
+    assert.match(
+      cli.describeSignInObservation(seen, 'refer'),
+      /the app answered POST \/api\/auth\/login with HTTP 502 \(db_down\)/,
+    )
+    const [fix] = cli.signInObservationFix(seen, ['ada'], 'project-1', { kind: 'unknown' })
+    assert.match(fix.text, /The HTTP 502 is the app's answer to what Kovo typed, not a Kovo/)
+    assert.equal(fix.command, AGAIN)
+  })
+
+  test('over https the proxy sees no response, so the mark there is only what the app says', () => {
+    const [answer] = answersTo({
+      ...{ method: 'POST', url: 'https://app-a.test/login', requestHeaders: {}, status: 502 },
+      responseHeaders: { [OWN_ANSWER_HEADER]: 'time_limit' },
+      requestBody: { kind: 'text', text: BODY },
+    })
+    assert.equal(answer?.responder, 'app')
+  })
+})

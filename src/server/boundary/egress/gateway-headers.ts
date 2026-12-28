@@ -354,6 +354,51 @@ export function unsupportedContentEncodingError(contentEncoding: string): Error 
 }
 
 /**
+ * Why the loopback proxy answered a plain-HTTP request itself, although it had let the request out: its own time limit ran
+ * out, or the target refused, dropped or otherwise failed the connection.
+ */
+export type OwnAnswerReason = 'time_limit' | 'connection_refused' | 'connection_reset' | 'failed'
+
+/**
+ * Marks such an answer, with its {@link OwnAnswerReason}. The proxy strips the name from every response it relays, so on a
+ * plain-HTTP exchange no target can set it; what comes through a CONNECT tunnel is the target's own words.
+ */
+export const OWN_ANSWER_HEADER = 'x-kovo-own-answer'
+
+/** The reason a failed connection to the target states by its Node error code. */
+export function connectionFailureReason(error: unknown): Exclude<OwnAnswerReason, 'time_limit'> {
+  switch (error instanceof Error && 'code' in error ? error.code : undefined) {
+    case 'ECONNREFUSED':
+      return 'connection_refused'
+    case 'ECONNRESET':
+    case 'EPIPE':
+      return 'connection_reset'
+    default:
+      return 'failed'
+  }
+}
+
+/** Why the proxy itself made the answer to `url`, or null when the target answered. */
+export function ownAnswerReason(
+  url: string,
+  headers: Readonly<Record<string, string | readonly string[]>>,
+): OwnAnswerReason | null {
+  if (URL.parse(url)?.protocol !== 'http:') return null
+  const said = Object.entries(headers).find(
+    ([name]) => name.toLowerCase() === OWN_ANSWER_HEADER,
+  )?.[1]
+  switch (said) {
+    case 'time_limit':
+    case 'connection_refused':
+    case 'connection_reset':
+    case 'failed':
+      return said
+    default:
+      return null
+  }
+}
+
+/**
  * Shared transport catch path: returns the error to throw. A kill-switch trip (the bound signal's
  * reason, or a switch that is now active, which throws here) wins over the transport error it
  * caused; any other error is returned as-is.

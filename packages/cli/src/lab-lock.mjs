@@ -1,7 +1,8 @@
 // The per-lab lock is the lab's background job (`lab-<slug>`, `setup-jobs.mjs`): while it runs, a boot or restore owns
 // the lab. `kovo lab down` must not tear the lab out from under it (the boot would then fail on a builder that vanished
-// and blame the sandbox engine), so it stops the job first and leaves a finished record that says why: the next
-// `kovo lab boot` or `kovo setup` poll reports it `cancelled` by `kovo lab down`, which is no failure of Kovo or of the lab file.
+// and blame the sandbox engine), so it stops the job first and leaves a finished record that says why: a poll
+// of that job reports it `cancelled` by `kovo lab down`, which is no failure of Kovo or of the lab file. Once `kovo lab down`
+// has told the user, that end counts as read (`markStopRead`) and the next `kovo lab boot` boots.
 import { JOB_WAIT_MS, peekJob, publishJob, readJob, signalJob } from './background-job.mjs'
 import { isPidAlive } from './openrouter-signin.mjs'
 import { labJobName } from './setup-jobs.mjs'

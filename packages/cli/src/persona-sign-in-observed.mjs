@@ -11,7 +11,12 @@ import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
  * @typedef {'open_sign_in' | 'provider_control' | 'identifier' | 'password' | 'mail' | 'one_time_code' | 'completion'} SignInStep
  * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
  * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
- *   codes: string[], message: string | null }} SignInErrorResponse
+ *   codes: string[], message: string | null }} SignInResponderError
+ * @typedef {'time_limit' | 'connection_refused' | 'connection_reset' | 'failed'} NoAnswerReason
+ * @typedef {{ responder: 'kovo_proxy', askedOf: 'app' | 'identity_provider', method: string, url: string | null,
+ *   status: number, why: NoAnswerReason }} SignInUnansweredRequest the app or its provider gave no answer, so Kovo's own
+ *   proxy made one; `status` is that page's, never the app's
+ * @typedef {SignInResponderError | SignInUnansweredRequest} SignInErrorResponse
  * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string,
  *   needed: boolean, refusedBy: 'kovo' | 'origin_limit' }} SignInBlockedRequest a request of the sign-in browser that Kovo
  *   itself refused; the server's message leads with it when it is `needed` (its loss can stop the sign-in). `origin_limit`:
@@ -29,6 +34,7 @@ import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
 
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
+const NO_ANSWER_REASONS = /** @type {const} */ (['time_limit', 'connection_refused', 'connection_reset', 'failed'])
 const INPUT_NAMES = /** @type {const} */ ([
   ['identifier', 'email/username'],
   ['password', 'password'],
@@ -43,8 +49,16 @@ const INPUT_NAMES = /** @type {const} */ ([
 function parseErrorResponse(raw) {
   if (typeof raw !== 'object' || raw === null) return null
   const r = /** @type {Record<string, unknown>} */ (raw)
-  if ((r.responder !== 'app' && r.responder !== 'identity_provider') || typeof r.method !== 'string') return null
-  if (!Number.isInteger(r.status) || !Array.isArray(r.codes) || r.codes.some(code => typeof code !== 'string')) return null
+  if (typeof r.method !== 'string' || !Number.isInteger(r.status)) return null
+  if (r.responder === 'kovo_proxy') {
+    return {
+      responder: r.responder, askedOf: r.askedOf === 'identity_provider' ? 'identity_provider' : 'app', method: r.method,
+      url: typeof r.url === 'string' ? r.url : null, status: /** @type {number} */ (r.status),
+      // A reason only a newer server knows still means that nothing answered.
+      why: NO_ANSWER_REASONS.find(why => why === r.why) ?? 'failed',
+    }
+  }
+  if ((r.responder !== 'app' && r.responder !== 'identity_provider') || !Array.isArray(r.codes) || r.codes.some(code => typeof code !== 'string')) return null
   return {
     responder: r.responder, method: r.method, url: typeof r.url === 'string' ? r.url : null,
     status: /** @type {number} */ (r.status), codes: /** @type {string[]} */ (r.codes),
@@ -125,10 +139,10 @@ const STEP_TEXT = {
   completion: 'checking the sign-in completed',
 }
 
-/** Who answered, in words. @param {SignInErrorResponse} r */
-function responderName(r) {
-  const host = r.url !== null && URL.canParse(r.url) ? new URL(r.url).host : null
-  if (r.responder === 'app') return 'the app'
+/** Who answered, or was asked, in words. @param {'app' | 'identity_provider'} who @param {string | null} url */
+function responderName(who, url) {
+  const host = url !== null && URL.canParse(url) ? new URL(url).host : null
+  if (who === 'app') return 'the app'
   return host === null ? "the app's identity provider" : `the app's identity provider ${host}`
 }
 
@@ -138,15 +152,35 @@ function responderName(r) {
  * @typedef {'quote' | 'refer'} ProviderWords
  */
 
+/** @param {SignInErrorResponse} r */
+const requestText = r => (r.url === null ? r.method : `${r.method} ${new URL(r.url).pathname}`)
+
+/** A request nobody answered, in words. @param {SignInUnansweredRequest} r */
+function describeNoAnswer(r) {
+  const who = responderName(r.askedOf, r.url)
+  switch (r.why) {
+    case 'time_limit':
+      return `${who} was too slow: it did not answer ${requestText(r)} within Kovo's own time limit`
+    case 'connection_refused':
+      return `${who} did not answer ${requestText(r)}: it refused the connection`
+    case 'connection_reset':
+      return `${who} did not answer ${requestText(r)}: it closed the connection first`
+    case 'failed':
+      return `${who} did not answer ${requestText(r)}`
+    default:
+      throw new Error(`unexpected reason for no answer ${JSON.stringify(r.why)}`)
+  }
+}
+
 /**
  * One error answer in words: who, which request, the status and the provider's own codes and message.
  * @param {SignInErrorResponse} r @param {ProviderWords} words
  */
 function describeErrorResponse(r, words) {
-  const request = r.url === null ? r.method : `${r.method} ${new URL(r.url).pathname}`
+  if (r.responder === 'kovo_proxy') return describeNoAnswer(r)
   const message = r.message === null ? '' : words === 'quote' ? r.message : 'its message is in data.check.signIn.errorResponses'
   const said = [r.codes.join(', '), message].filter(Boolean).join(words === 'quote' ? ': ' : '; ')
-  return `${responderName(r)} answered ${request} with HTTP ${r.status}${said ? ` (${said})` : ''}`
+  return `${responderName(r.responder, r.url)} answered ${requestText(r)} with HTTP ${r.status}${said ? ` (${said})` : ''}`
 }
 
 /**
@@ -175,6 +209,10 @@ export function describeSignInObservation(o, words) {
  * @param {SignInErrorResponse} r @param {string} again @returns {Fix[]}
  */
 function errorResponseFix(r, again) {
+  if (r.responder === 'kovo_proxy') {
+    const said = describeNoAnswer(r)
+    return loadAgain(`${said[0].toUpperCase()}${said.slice(1)}`, again)
+  }
   if (r.codes.includes('clerk_js_outdated')) {
     return [{
       text: "The app's Clerk SDK is too old for a new Clerk app: upgrade the app's @clerk/* packages and boot again, "
@@ -193,7 +231,7 @@ function errorResponseFix(r, again) {
 }
 
 /**
- * The page load did not finish, so nothing is known of the account or of --login-url: test again, then read the app's log.
+ * The page load or a sign-in request got no answer, so nothing is known of the account or of --login-url: test again, then read the app's log.
  * @param {string} what @param {string} again @returns {Fix[]}
  */
 const loadAgain = (what, again) => [{

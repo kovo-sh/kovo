@@ -26,7 +26,13 @@ import {
   tunnelCargoOf,
   type TunnelCargoKind,
 } from './connect-tunnel-cargo.ts'
-import { bindEgressKillSwitchSignal, parseRawHeadersNullProto } from './gateway-headers.ts'
+import {
+  bindEgressKillSwitchSignal,
+  connectionFailureReason,
+  OWN_ANSWER_HEADER,
+  parseRawHeadersNullProto,
+  type OwnAnswerReason,
+} from './gateway-headers.ts'
 import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from './gateway-http1.ts'
 import { EgressDeniedError, type EgressDenyCode } from './gateway-types.ts'
 import {
@@ -82,6 +88,11 @@ export function writeConnectError(
   } catch {
     socket.destroy()
   }
+}
+
+/** The proxy's own `502` for a request it let out that got no whole answer, marked as its own with the reason. */
+function writeOwnAnswer(res: ServerResponse, why: OwnAnswerReason, message: string): void {
+  writeProxyErrorResponse(res, 502, 'upstream_error', message, { [OWN_ANSWER_HEADER]: why })
 }
 
 /** Per-proxy state shared by the request handlers (owned by `startLoopbackProxy`). */
@@ -363,8 +374,13 @@ export async function handleLoopbackHttpRequest(
   }
 
   const { timeoutMs, rejectUnauthorized } = resolveEgressDialFloors(policy)
+  // Node reports the torn-down response of a timed-out request as a reset, so the limit itself is remembered.
+  let timedOut = false
+  const failureReason = (error: unknown): OwnAnswerReason =>
+    timedOut ? 'time_limit' : connectionFailureReason(error)
   const onResponse = (upRes: IncomingMessage) =>
     relayLoopbackUpstreamResponse({
+      failureReason,
       upRes,
       upstream,
       res,
@@ -401,11 +417,12 @@ export async function handleLoopbackHttpRequest(
         )
 
   upstream.setTimeout(timeoutMs, () => {
+    timedOut = true
     upstream.destroy(new Error('Upstream proxy request timed out.'))
   })
-  upstream.on('error', () => {
+  upstream.on('error', error => {
     if (!res.headersSent) {
-      writeProxyErrorResponse(res, 502, 'upstream_error', 'Upstream connection failed.')
+      writeOwnAnswer(res, failureReason(error), 'Upstream connection failed.')
     } else {
       res.destroy()
     }
@@ -438,10 +455,11 @@ function relayLoopbackUpstreamResponse(flow: {
   res: ServerResponse
   validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
   state: LoopbackProxyPolicy
+  failureReason: (error: unknown) => OwnAnswerReason
 }): void {
-  const { upRes, upstream, res, validated, state } = flow
+  const { upRes, upstream, res, validated, state, failureReason } = flow
   let failed = false
-  const failUpstream = () => {
+  const failUpstream = (error: unknown) => {
     failed = true
     try {
       upRes.destroy()
@@ -454,14 +472,18 @@ function relayLoopbackUpstreamResponse(flow: {
       /* ignore */
     }
     if (!res.headersSent) {
-      writeProxyErrorResponse(res, 502, 'upstream_error', 'Upstream response failed.')
+      writeOwnAnswer(res, failureReason(error), 'Upstream response failed.')
     } else if (!res.destroyed) {
       res.destroy()
     }
   }
   try {
     let respHeaders: IncomingHttpHeaders = parseRawHeadersNullProto(upRes.rawHeaders)
-    for (const h of [...CONNECTION_SPECIFIC, ...connectionNominated(respHeaders)])
+    for (const h of [
+      ...CONNECTION_SPECIFIC,
+      ...connectionNominated(respHeaders),
+      OWN_ANSWER_HEADER,
+    ])
       delete respHeaders[h]
     if (state.transformResponseHeaders) {
       respHeaders = state.transformResponseHeaders(validated.url, respHeaders)
@@ -488,8 +510,8 @@ function relayLoopbackUpstreamResponse(flow: {
             })
           }
         }
-      } catch {
-        failUpstream()
+      } catch (error) {
+        failUpstream(error)
       }
     })
     upRes.once('end', () => {
@@ -497,20 +519,20 @@ function relayLoopbackUpstreamResponse(flow: {
         if (failed) return
         flushHeaders()
         if (!res.destroyed) res.end()
-      } catch {
-        failUpstream()
+      } catch (error) {
+        failUpstream(error)
       }
     })
-    upRes.once('error', () => {
+    upRes.once('error', error => {
       if (failed) return
       if (!res.headersSent) {
-        writeProxyErrorResponse(res, 502, 'upstream_error', 'Upstream response failed.')
+        writeOwnAnswer(res, failureReason(error), 'Upstream response failed.')
       } else {
         res.destroy()
       }
     })
-  } catch {
-    failUpstream()
+  } catch (error) {
+    failUpstream(error)
   }
 }
 

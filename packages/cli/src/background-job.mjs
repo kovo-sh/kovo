@@ -42,7 +42,8 @@ const BOOT_SLACK_MS = 5_000
  *   `identity`: which process instance `pid` is (`process-identity.mjs`); null when the OS did not tell, or in a
  *   record an older CLI wrote
  * @typedef {JobOwner & { kind: 'running', progress: JobProgress }} RunningRecord
- * @typedef {JobOwner & { kind: 'finished', result: JobResult }} FinishedRecord
+ * @typedef {JobOwner & { kind: 'finished', result: JobResult, read?: true }} FinishedRecord `read`: the user already knows
+ *   this end ({@link markStopRead}); a record without it is unread
  * @typedef {RunningRecord | FinishedRecord} JobRecord
  * @typedef {{ kind: 'absent' } | { kind: 'running', record: RunningRecord } | { kind: 'crashed', record: RunningRecord }
  *   | { kind: 'finished', record: FinishedRecord }} JobView
@@ -191,6 +192,32 @@ function removeEnded(home, name, ended, now) {
 export function dropOutdatedReady(home, name, now) {
   const view = viewJob(home, name, now)
   if (view.kind === 'finished' && view.record.result?.kind === 'ready') removeEnded(home, name, view.record, now)
+}
+
+/**
+ * The command that stopped job `name` has told the user so: its `cancelled` end counts as read. The record stays for a
+ * reader that polls the stopped job; {@link dropReadStop} forgets it. Any other end is untouched: nobody has seen it.
+ * While another caller holds the claim, that caller is the one taking the end.
+ * @param {string} home @param {string} name @param {number} now
+ */
+export function markStopRead(home, name, now) {
+  const release = claim(home, name, now)
+  if (release === null) return
+  try {
+    const record = readJob(home, name)
+    if (record?.kind === 'finished' && record.result?.kind === 'cancelled') publishJob(home, name, { ...record, read: true })
+  } finally {
+    release()
+  }
+}
+
+/**
+ * Forget the end of job `name` when it counts as read ({@link markStopRead}), so {@link awaitJob} starts a fresh job.
+ * @param {string} home @param {string} name @param {number} now
+ */
+export function dropReadStop(home, name, now) {
+  const view = viewJob(home, name, now)
+  if (view.kind === 'finished' && view.record.read === true) removeEnded(home, name, view.record, now)
 }
 
 /**
