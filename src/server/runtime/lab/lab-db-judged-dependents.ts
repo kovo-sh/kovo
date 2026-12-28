@@ -27,6 +27,7 @@ import {
   joinFold,
   joinsThrough,
   mayName,
+  mayReference,
   undeclaredReferenceColumnsOf,
 } from './db-catalog-facts.ts'
 import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
@@ -93,7 +94,8 @@ function restatedValues(
     const v = spelledOf(c)
     if (v === '') continue
     if (declared.has(c.column)) return null
-    if (open.has(c.column)) {
+    // A MySQL `tinyint(1)` is no count to watch: one holding more than a flag holds the row (last arm).
+    if (open.has(c.column) && joinsThrough(c.valueClass)) {
       // A small key may be any table's row, the actor's included: it is checked like every other number.
       if (!isDecimal(v) && joinFold(v) === key) continue
       if (!isDecimal(v) && !copied.has(v)) return null
@@ -171,9 +173,13 @@ export async function upkeepRowsOf(
   const naming = await rowsNaming(plant, graph, actor, signal)
   if (naming === null) return new Map()
   const judgedKey = rowKey(judged.target)
+  const refers = (r: DbRowObservation, c: DbCellObservation): boolean => {
+    const t = graph.tables.get(r.table)
+    return t === undefined || mayReference(t, c.column, spelledOf(c))
+  }
   const texts = naming
     .filter(r => rowKey(r) !== judgedKey)
-    .flatMap(r => [r.pk, ...r.cells.filter(c => joinsThrough(c.valueClass)).map(spelledOf)])
+    .flatMap(r => [r.pk, ...r.cells.filter(c => refers(r, c)).map(spelledOf)])
   const theirs = (v: string): boolean => texts.some(text => mayName(text, v))
   // A row spelling the actor is one of `naming` itself, whatever its values meet.
   const names = new Set(naming.map(rowKey))
