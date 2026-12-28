@@ -78,10 +78,14 @@ describe('TP: a forged value no earlier write set', () => {
     assert.equal(run([read], query('tenant=10042')), 'confirmed')
   })
 
-  test('a plain name is no code, whatever an earlier write or header holds', () => {
-    const named = write('{"group":"internal"}', { ...JSON_TYPE, 'x-group': 'internal' })
-    assert.equal(run([named], header('x-user-group', 'internal')), 'confirmed')
-    assert.equal(run([named], query('group=internal')), 'confirmed')
+  test('a plain name or flag that no earlier write or header holds as a string', () => {
+    const others = [sets('sunrise'), write('{"group":"internal-audit","internal":true}')]
+    for (const earlier of others) {
+      assert.equal(run([earlier], header('x-user-group', 'internal')), 'confirmed')
+      assert.equal(run([earlier], query('group=internal')), 'confirmed')
+      assert.equal(run([earlier], header('x-forwarded-user', 'admin')), 'confirmed')
+      assert.equal(run([earlier], header('x-internal', 'true')), 'confirmed')
+    }
   })
 
   test('the same caller tried the header before, on another read or on this one', () => {
@@ -158,6 +162,12 @@ describe('FP: the probe presents a code its owner set', () => {
 })
 
 describe('FP: clean twins the wire cannot tell from a forged identity number', () => {
+  test('a plain name an earlier write set, which equals a code of letters alone', () => {
+    const named = write('{"group":"internal"}')
+    assert.equal(run([named], header('x-user-group', 'internal')), SHARED)
+    assert.equal(run([named], query('group=internal')), SHARED)
+  })
+
   test('two owners each set a code, and the caller presents either in the access-code header', () => {
     const other = write('{"accessCode":"917204"}', JSON_TYPE, {
       ...as('owner-b'),
