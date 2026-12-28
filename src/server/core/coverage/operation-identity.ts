@@ -9,6 +9,8 @@ import {
   type CanonicalOperationKey,
   type SurfaceOperation,
 } from '../url/lead-operation-key.ts'
+import { isScriptEntry } from '../http/request-dispatch-identity.ts'
+import { isMountRedirect } from '../url/mount-prefix.ts'
 import { resolveUniqueRouteTemplate } from '../url/route-shape.ts'
 
 declare const scopedOperationKeyBrand: unique symbol
@@ -33,14 +35,27 @@ export type OperationIdentityResult =
   | { readonly kind: 'identified'; readonly identity: OperationIdentity }
   | { readonly kind: 'rejected'; readonly reason: 'invalid_origin' | 'invalid_operation' }
 
+/** Whether the operation is told apart by the literal `?command=` / `?action=` of a REST path (`restActionQueryOf`). */
+export const isRestAction = ({ dispatch, template }: SurfaceOperation): boolean =>
+  dispatch !== '' && !isScriptEntry(template)
+
 /**
  * The named templates holding a literal segment that reads as an id on the wire (`/rpc/getUserByIdV2`), by the key such a
  * request folds to. A request spelling one of them out names that template; any other keeps its folded `:id` key.
+ * It also holds the declared REST actions: a request's `?command=` / `?action=` names an operation of its own only when
+ * source or a spec declared that literal on the path (or the path below a mount); any other is a request to the bare path.
  */
 export class OperationTemplateIndex {
   private readonly byFold = new Map<CanonicalOperationKey, Map<string, SurfaceOperation>>()
+  /** `METHOD ?action` -> the templates declared with it. */
+  private readonly actions = new Map<string, Set<string>>()
 
   add(operation: SurfaceOperation): void {
+    if (isRestAction(operation)) {
+      const action = `${operation.method} ?${operation.dispatch}`
+      const declared = this.actions.get(action) ?? new Set<string>()
+      this.actions.set(action, declared.add(operation.template))
+    }
     const { method, path } = splitLeadOperationKey(operation.key)
     const folded = surfaceOperationOf(method, path, 'concrete')
     if (folded === null || folded.key === operation.key) return
@@ -50,6 +65,18 @@ export class OperationTemplateIndex {
 
   /** The operation of one concrete request; two equally literal templates name neither, so it stays folded. */
   resolve(method: string, path: string): SurfaceOperation | null {
+    const operation = this.resolveSpelled(method, path)
+    if (operation === null || !isRestAction(operation) || this.declaresAction(operation))
+      return operation
+    return this.resolveSpelled(method, path.split('?', 1)[0]!)
+  }
+
+  private declaresAction({ method, dispatch, template }: SurfaceOperation): boolean {
+    const declared = this.actions.get(`${method} ?${dispatch}`) ?? new Set<string>()
+    return [...declared].some(t => t === template || isMountRedirect(t, template))
+  }
+
+  private resolveSpelled(method: string, path: string): SurfaceOperation | null {
     const folded = surfaceOperationOf(method, path, 'concrete')
     const named = folded === null ? undefined : this.byFold.get(folded.key)
     const spelled = named === undefined ? null : surfaceOperationOf(method, path, 'template')
@@ -84,9 +111,4 @@ export const concreteIdentityOf = (
   { origin, method, path }: OperationSpelling,
   templates: ReadonlyMap<CanonicalOrigin, OperationTemplateIndex>,
 ): OperationIdentityResult =>
-  identify(origin, at => {
-    const index = templates.get(at)
-    return index === undefined
-      ? surfaceOperationOf(method, path, 'concrete')
-      : index.resolve(method, path)
-  })
+  identify(origin, at => (templates.get(at) ?? new OperationTemplateIndex()).resolve(method, path))

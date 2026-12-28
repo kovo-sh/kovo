@@ -78,7 +78,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S(SHARED_FACTS_FILE),
     writer:
       'every kovo-board fact (exact-text deduplicated, redacted before the write); ' +
-      `kovo-board fact --prelude '<app-wide auth / CSRF fact>' also freezes it into ${S(APP_PRELUDE_FILE)}`,
+      `kovo-board fact --prelude '<app-wide auth / CSRF fact>' also freezes it into ${S(APP_PRELUDE_FILE)}. ` +
+      'A "dead" / "skip" fact lists the exact fixtures / object instances it tested and rules out only those: an ' +
+      'unsent_mutating_ops row stays open while any other fixture or instance is untested',
     schema:
       '{seq, workerId, route, oracle, text} (route / oracle: the scope of a scoped fact, else null)',
     oneLiner: `jq -r '[.seq, .workerId, .route, .oracle, .text] | @tsv' ${S(SHARED_FACTS_FILE)}`,
@@ -88,7 +90,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD[,METHOD] /path file:line [guard]` row " +
       'per line, then `EOF`; one row alone: `kovo-board route METHOD[,METHOD] /path --at file:line`. Each method is ' +
-      'its own operation. The host checks each file:line against /repos; one bad row exits 2 and registers nothing. ' +
+      'its own operation, and so is each literal `?command=<verb>` / `?action=<verb>` of a write: give it one row. The host checks each file:line against /repos; one bad row exits 2 and registers nothing. ' +
       "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`",
     schema: '{workerId, method, pathTemplate, at, note}',
     oneLiner: `jq -r '[.method, .pathTemplate, .at] | @tsv' ${S(SOURCE_ROUTES_FILE)}`,
@@ -166,7 +168,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     path: S('route-coverage.json'),
     writer:
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
-      'operations row per operation and origin, parameters and ids as :id. A source route stays as the source spells ' +
+      'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write has its own ' +
+      'row once source or a spec declares it. A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(unproved_source_routes and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
       'base path its served spec or its own redirect named, and only 404 or a redirect there as the source spells it). ' +

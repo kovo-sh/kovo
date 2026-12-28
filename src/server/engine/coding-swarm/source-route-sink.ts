@@ -23,6 +23,7 @@ import {
   operationPartsOf,
   parseCanonicalOperationKey,
   parseSourceOperationKey,
+  spelledRestActionOf,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
@@ -75,7 +76,7 @@ type RouteRegistration =
 
 interface SourceRouteRow {
   readonly method: string
-  /** `/template[?dispatch][#protocol-op]`: handlers multiplexed on one URL are distinct rows. */
+  /** `/template[?dispatch][#protocol-op]` (a REST path keeps its literal `?command=` / `?action=`): handlers multiplexed on one URL are distinct rows. */
   readonly pathTemplate: string
   /** Repo-relative `path:line` of the handler. */
   readonly at: string
@@ -196,7 +197,8 @@ function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[]
     if (!isHttpMethod(method)) return `'${token.trim()}' in '${list}' is not an HTTP method`
     const route = parseSourceOperationKey(`${method} ${path}`)
     if (route === null) return ROUTE_ROW_FORM
-    templates.set(method, splitLeadOperationKey(route).path)
+    const action = spelledRestActionOf(method, path)
+    templates.set(method, `${splitLeadOperationKey(route).path}${action}`)
   }
   const read = anchorPacketOf(load, at)
   if (read.kind === 'refused') return read.reason

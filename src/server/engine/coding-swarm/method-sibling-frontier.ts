@@ -3,7 +3,7 @@
  * request reached, the paths `GET` was sent to and no state-changing method was, and the methods a `405` / `OPTIONS`
  * answer's `Allow` header declared that no request used.
  * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
- * Nothing is clipped or gated; the unsent writes on a path that already served a persona not declared admin come first. Declarations are this session's only: a resumed run hears them again.
+ * Nothing is clipped or gated; the unsent writes the source spells come first, then the ones on one object (`unsentRankOf`). Declarations are this session's only: a resumed run hears them again.
  */
 import { ADMIN_RANK } from '../../core/auth/declared-role-rank.ts'
 import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
@@ -55,7 +55,7 @@ export interface UnsentAllowedRow extends SurfacePath {
   readonly exchangeId: string
 }
 
-/** The three lists, each in first-seen order; `unsentMutating` lists the rows with a `sibling2xxPersonas` first. */
+/** The three lists, each in first-seen order; `unsentMutating` by `unsentRankOf` first. */
 export interface MethodSiblings {
   readonly unsentMutating: readonly UnsentMutatingRow[]
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
@@ -88,6 +88,19 @@ export function allowedMethodsOf(
 type OperationPlace = Pick<OperationIdentity, 'origin' | 'operation'>
 
 const placeOf = ({ origin, operation }: OperationPlace): string => `${origin} ${operation.template}`
+
+/** One unsent write and what ranks it. */
+interface UnsentWrite extends OperationPlace {
+  /** The host read the route's words in the source file a worker anchored it at (`spelledInSource`). */
+  readonly spelled: boolean
+}
+
+/**
+ * Source-spelled writes before every other, then writes on one object (a parameter in the path) before collection writes,
+ * then the ones on a path that already served a persona not declared admin; `0` leads.
+ */
+const unsentRankOf = ({ spelled, operation }: UnsentWrite, isServed: boolean): number =>
+  (spelled ? 0 : 4) + (operation.template.split('/').includes(':id') ? 0 : 2) + (isServed ? 0 : 1)
 
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
@@ -128,7 +141,7 @@ export class MethodSiblingFrontier {
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const served = new Map<string, Set<string>>()
-    const unsent = new Map<string, OperationPlace>()
+    const unsent = new Map<string, UnsentWrite>()
     for (const o of operations) {
       const { origin, operation } = o.identity
       if (!wasSent(o)) {
@@ -136,7 +149,9 @@ export class MethodSiblingFrontier {
         const mounted = mountedSpellingOf(o)
         if (mounted !== null && mounted.record !== null && wasSent(mounted.record)) continue
         const at = mounted?.operation ?? operation
-        unsent.set(`${origin} ${at.key}`, { origin, operation: at })
+        const key = `${origin} ${at.key}`
+        const spelled = o.spelledInSource || unsent.get(key)?.spelled === true
+        unsent.set(key, { origin, operation: at, spelled })
         continue
       }
       const place = placeOf(o.identity)
@@ -149,15 +164,18 @@ export class MethodSiblingFrontier {
       for (const { status } of o.answers) row.statuses.add(status)
       gets.set(place, row)
     }
-    const rows = [...unsent.values()].map((at): UnsentMutatingRow => ({
-      op: at.operation.key,
-      origin: at.origin,
-      sibling2xxPersonas: [...(served.get(placeOf(at)) ?? [])],
-    }))
-    const unsentMutating = [
-      ...rows.filter(r => r.sibling2xxPersonas.length > 0),
-      ...rows.filter(r => r.sibling2xxPersonas.length === 0),
-    ]
+    const unsentMutating = [...unsent.values()]
+      .map(at => {
+        const sibling2xxPersonas = [...(served.get(placeOf(at)) ?? [])]
+        const row: UnsentMutatingRow = {
+          op: at.operation.key,
+          origin: at.origin,
+          sibling2xxPersonas,
+        }
+        return { row, rank: unsentRankOf(at, sibling2xxPersonas.length > 0) }
+      })
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ row }) => row)
     const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
       [...(sent.get(place) ?? [])].some(isStateChangingMethod)
         ? []

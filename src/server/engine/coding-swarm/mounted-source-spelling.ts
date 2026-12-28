@@ -5,6 +5,7 @@
  * An app may serve one path both at its root and under a mount. Those are two routes, so a spelling stands for the mounted
  * one only once the live target said it is not served as spelled.
  */
+import { isRestAction } from '../../core/coverage/operation-identity.ts'
 import type {
   ObservedMountFact,
   SurfaceAnswer,
@@ -70,7 +71,7 @@ function redirectedRecordOf(
 const isUnservedSourceSpelling = (o: SurfaceOperationRecord): boolean =>
   o.sources.includes('source_attested') &&
   !o.sources.some(s => s === 'served_spec' || s === 'wire_index') &&
-  isBare(o.identity.operation) &&
+  (isBare(o.identity.operation) || isRestAction(o.identity.operation)) &&
   o.proofs.length === 0 &&
   o.answers.every(a => a.status === 404)
 
@@ -130,7 +131,9 @@ export function mountedSpellingsOf(
     if (!isUnservedSourceSpelling(o)) return null
     const { origin, operation } = o.identity
     const [only, ...others] = [...(prefixes.get(origin) ?? [])].flatMap(prefix => {
-      const at = surfaceOperationOf(operation.method, `${prefix}${operation.template}`, 'template')
+      const action = operation.dispatch === '' ? '' : `?${operation.dispatch}`
+      const path = `${prefix}${operation.template}${action}`
+      const at = surfaceOperationOf(operation.method, path, 'template')
       return at !== null && isHit(answersOn(origin, at.template)) ? [{ at, prefix }] : []
     })
     if (only === undefined || others.length > 0) return null

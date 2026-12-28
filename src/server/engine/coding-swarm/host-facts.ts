@@ -61,8 +61,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'unowned: unproved item DELETEs whose collection answered some persona 403; no worker is assigned to any ' +
     'unproved_* row until you spawn one',
   unsent_mutating_ops:
-    'discovered state-changing operations no request has reached; sibling_2xx: the path answered a persona not ' +
-    'declared admin 2xx (listed first)',
+    'discovered state-changing operations no request has reached (source-spelled, then object, first); ' +
+    'sibling_2xx: the path answered a persona not declared admin 2xx',
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',

@@ -15,7 +15,11 @@ import type {
   RuntimeHttpRequest,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { dispatchQueryOf, effectiveMethodOf } from '../../core/http/request-dispatch-identity.ts'
+import {
+  dispatchQueryOf,
+  effectiveMethodOf,
+  restActionQueryOf,
+} from '../../core/http/request-dispatch-identity.ts'
 import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -41,6 +45,8 @@ export interface RouteHop {
   readonly wireRoute: string
   /** `METHOD template[?dispatch][#protocol-op]`: the host-stamped operation, so multiplexed operations never collapse. */
   readonly opId: string
+  /** The path of `opId` as the surface ledger reads it: with the sent `?command=` / `?action=` of a REST path. */
+  readonly surfacePath: string
   readonly persona: string
   readonly status: number
   /** The scrubbed route a `3xx` answer's `Location` names (`null`: no redirect, or no `Location`). */
@@ -189,6 +195,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
   // A dispatch query or protocol op spelling a host value is left out whole, never folded in place.
   const hostFree = (part: string): string => (carriesHostValue(part, mints) ? '' : part)
   const template = `${normalizePathTemplate(wireRoute)}${hostFree(dispatch)}`
+  const action = hostFree(restActionQueryOf(method, url))
   return {
     lane,
     origin: url.origin,
@@ -196,6 +203,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     method,
     wireRoute,
     opId: `${method} ${withOperationSuffix(template, hostFree(protocolOp))}`,
+    surfacePath: withOperationSuffix(`${template}${action}`, hostFree(protocolOp)),
     persona,
     status,
     // A value no single segment holds folds the whole path (the redirect itself stays a fact).
