@@ -184,7 +184,10 @@ describe('B. sealed rounds of the real prove host', { concurrency: true }, () =>
       sealed.facts.some(f => f.status === 302),
       'the redirected write is on the wire',
     )
-    return readbackDeltaOf(sealed, sealed.facts.find(f => f.exchangeId === sealed.claims.probe)!)
+    return readbackDeltaOf(
+      sealed,
+      sealed.facts.find(f => f.exchangeId === sealed.claims.probe)!,
+    )
   }
   const ANON = `kovo.user('anonymous').fetch(url, { method: 'DELETE', redirect: 'manual' })`
   const PRG = `kovo.user('ada').fetch(url, { method: 'PUT', json: { title: 'x' }, redirect: 'manual' })`
