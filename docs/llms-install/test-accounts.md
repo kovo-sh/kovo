@@ -304,6 +304,9 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
   absolute URL on the lab origin: `data.origin` from `kovo lab boot --json` plus the page's path, e.g.
   `--login-url "<data.origin>/account/login"`. A URL on any other origin (such as the compose service name
   `http://web:3000`) is refused.
+- Form behind a button: on a local lab it needs no `--login-url`. Kovo presses the page's controls and uses the one that opens
+  the form. If several open different forms, Kovo names them and types nothing: pass the address that shows the right form, or
+  use `--storage-state <file>`. When the message names an element that takes the click, turn that window off for the lab.
 - Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
   `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
 

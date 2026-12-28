@@ -5,8 +5,9 @@
  */
 import assert from 'node:assert/strict'
 import { request as httpRequest } from 'node:http'
+import type { Socket } from 'node:net'
 import { resolve } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
@@ -15,6 +16,8 @@ import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import type { ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import { fromTest } from './helpers/disposable.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -163,6 +166,82 @@ describe('a sign-in page whose lab app is down', () => {
     )
     assert.equal(observation.httpStatus, null, "the proxy's 502 is not the app's status")
     assertRestores(said, { reason: 'lab_app_not_running', origin, observed: 'no_answer' })
+  })
+})
+
+/** The port of an app that does `app` with each raw connection. */
+async function rawApp(t: TestContext, app: (socket: Socket) => void): Promise<number> {
+  const onConnection = (socket: Socket) => {
+    socket.on('error', () => {}) // the proxy may hang up first
+    app(socket)
+  }
+  const server = await listenDisposableStream(fromTest(t), onConnection, { port: 0 })
+  assert.ok(server.kind === 'tcp')
+  return server.port
+}
+
+/** Apps that run and take the connection, yet give no page: what each does with it, and what Kovo says. */
+const RUNNING_WITHOUT_ANSWER: ReadonlyArray<{
+  name: string
+  app: (socket: Socket) => void
+  said: (url: string) => string
+  pageLoad: 'timed_out' | 'failed'
+}> = [
+  {
+    name: 'resets the connection',
+    app: socket => void socket.once('data', () => socket.resetAndDestroy()),
+    said: url => `The app closed the connection before it answered GET ${url}.`,
+    pageLoad: 'failed',
+  },
+  {
+    name: 'answers with something that is no HTTP',
+    app: socket =>
+      void socket.once('data', () => socket.end('nonsense, not a status line\r\n\r\n')),
+    said: url => `The app's answer to GET ${url} was not readable as HTTP.`,
+    pageLoad: 'failed',
+  },
+  {
+    name: 'never answers',
+    app: socket => void socket.resume(),
+    said: url => `The app did not answer GET ${url} within Kovo's own time limit.`,
+    pageLoad: 'timed_out',
+  },
+]
+
+describe('a lab app that runs, and gives the sign-in page no answer', () => {
+  for (const { name, app, said, pageLoad } of RUNNING_WITHOUT_ANSWER) {
+    test(`an app that ${name} is not called "not running", and its own log is named`, async t => {
+      const origin = `http://app-a-web:${await rawApp(t, app)}`
+      const seen = await failedSignIn(origin, async () => ['127.0.0.1'])
+      assert.equal(seen.error.code, 'AUTH_FAILED')
+      assert.equal(
+        seen.error.message,
+        `${said(`${origin}/login`)} The app's own log may say why: \`kovo lab logs\`.`,
+      )
+      const { notRunning, httpStatus, blockedRequests } = seen.observation
+      assert.deepEqual([notRunning, httpStatus, blockedRequests], [null, null, []])
+      assert.equal(seen.observation.pageLoad, pageLoad)
+      const update = { kind: 'unknown' }
+      const [fix, ...more] = cli.signInObservationFix(seen.said, ['ada'], 'project-1', update)
+      assert.deepEqual(more, [])
+      assert.equal(fix.command, 'kovo persona test ada --project project-1')
+      assert.match(fix.text, /check the app's log with `kovo lab logs`/)
+      assert.doesNotMatch(fix.text, /502|remove the persona|kovo setup/)
+    })
+  }
+
+  test('an app outside a lab has no lab log to read', async t => {
+    const port = await rawApp(t, socket => void socket.once('data', () => socket.destroy()))
+    const origin = `http://127.0.0.1:${port}`
+    const failed = await signInAt(origin, {
+      ...{ timeoutMs: 1_000, launchBrowser: browserOf([]), plaintext: 'https_only' },
+    })
+    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    assert.equal(
+      failed.message,
+      `The app closed the connection before it answered GET ${origin}/login.`,
+    )
+    assert.deepEqual([failed.observation?.httpStatus, failed.observation?.notRunning], [null, null])
   })
 })
 
