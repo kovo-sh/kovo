@@ -91,6 +91,7 @@ describe('1. one report decodes to one finding', () => {
       { ...CONSISTENT, note: 'x' },
       { contradictions: 'none', verdict: 'consistent' },
       { verdict: 'consistent' },
+      { contradictions: {}, verdict: 'consistent' },
       { ...NOT_ESTABLISHED, unestablished: ['x'] },
       UNKNOWN_VERDICT,
     ])
@@ -105,6 +106,12 @@ describe('1. one report decodes to one finding', () => {
       [{ ...SELF_INCONSISTENT, note: 'x' }, 'self_inconsistent'],
       [{ contradictions: ['x'], verdict: 'consistent' }, 'self_inconsistent'],
       [{ ...NOT_ESTABLISHED, contradictions: [ENTRY] }, 'self_inconsistent'],
+      [{ ...UNKNOWN_VERDICT, contradictions: [ENTRY] }, 'self_inconsistent'],
+      [{ contradictions: [ENTRY] }, 'self_inconsistent'],
+      [{ contradictions: ['x'], verdict: null }, 'self_inconsistent'],
+      [{ contradictions: ENTRY, verdict: 'consistent' }, 'self_inconsistent'],
+      [{ contradictions: ENTRY, verdict: 'maybe' }, 'self_inconsistent'],
+      [{ contradictions: ENTRY, verdict: 'contradicted' }, 'contradicted'],
     ] as const)
       assert.equal(decoded(report).kind, kind, JSON.stringify(report))
   })
@@ -172,9 +179,19 @@ describe('2. what each finding still allows, over the real close and provider tr
     ['consistent', CONSISTENT, { judged: 1 }],
     ['contradicted', CONTRADICTED, { 'abstain.span_claim_mismatch': 1 }],
     ['self_inconsistent', SELF_INCONSISTENT, { 'abstain.span_claim_check_failed': 1 }],
+    [
+      'self_inconsistent',
+      { ...UNKNOWN_VERDICT, contradictions: [ENTRY] },
+      { 'abstain.span_claim_check_failed': 1 },
+    ],
+    [
+      'self_inconsistent',
+      { ...CONSISTENT, contradictions: ENTRY },
+      { 'abstain.span_claim_check_failed': 1 },
+    ],
   ] as const
   for (const [kind, report, outcomes] of ENDS)
-    test(`${kind}: final after one check call`, async t => {
+    test(`${kind}: final after one check call (${JSON.stringify(report)})`, async t => {
       // Everything past the first report would convict.
       const script = [FIRST, report, CORRECTED, CONSISTENT, CONSISTENT]
       const r = await reviewed(
