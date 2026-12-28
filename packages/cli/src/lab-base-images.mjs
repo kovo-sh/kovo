@@ -12,7 +12,9 @@
 //            to a newer image and leave the old one without a name. Only a missing one is pulled (`docker pull <ref>`), and
 //            only that is recorded as Kovo's (`stack-files.mjs` `pulled-images`). One that is there but cannot be used
 //            (another processor type, damaged) fails the boot with what to do; Kovo never replaces it. Only an image Kovo
-//            pulled itself is pulled again, when the engine has it for another platform than the `FROM` needs
+//            pulled itself is pulled again, when the engine has it for another platform than the `FROM` needs. A listed name
+//            does not show that: the user may have had the image, or given the name to another one since. So each pull also
+//            keeps what the name stood for after it (`pulled-image-ids`), and only that same image is Kovo's to replace
 //            `FROM --platform=<os/arch>` is pulled and exported for that platform; one written with a variable is left to
 //            the engine's own choice (`$BUILDPLATFORM` is this engine), never passed on
 //   export   `docker save` into `<kovo home>/lab-images/<project>/`, unpacked into an OCI layout (the engine's images are
@@ -29,7 +31,7 @@ import { join, posix, win32 } from 'node:path'
 import { extractPlainTar } from './extract-tgz.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import { GATE_IMAGE } from './node-image.mjs'
-import { pulledImages } from './stack-files.mjs'
+import { pulledImages, writeAtomic } from './stack-files.mjs'
 import { printedCommand } from './user-command.mjs'
 
 /**
@@ -46,8 +48,9 @@ import { printedCommand } from './user-command.mjs'
  *   `fixBy`: `compose_file` when a pull failed (`kovo`: of Kovo's own image), `this_computer` when an image
  *   that is there cannot be used; `override`: the `compose build` override
  *   (JSON, fed on stdin) naming each layout; null when nothing was pulled. `dir`: the layouts, removed after the builds
- * @typedef {{ kind: 'present', platform: string | null } | { kind: 'missing' } | { kind: 'unreadable', reason: string, logTail: string[] }}
- *   EngineImage what the engine has under a reference; `platform`: `os/arch[/variant]`, null when the image names none
+ * @typedef {{ kind: 'present', id: string | null, platform: string | null } | { kind: 'missing' }
+ *   | { kind: 'unreadable', reason: string, logTail: string[] }} EngineImage what the engine has under a reference; `id`:
+ *   null when the engine names none; `platform`: `os/arch[/variant]`, null when the image names none
  * @typedef {{ name: string, from: 'dockerfile' | 'build_args', value: string, via: UsedArg[] }} UsedArg a variable a
  *   reference used; `via`: the variables a Dockerfile default expanded from (`ARG IMAGE=${REG}/app` carries `REG`)
  * @typedef {{ ref: string, line: number, args: UsedArg[], platform?: string }} DockerfileImage
@@ -418,12 +421,32 @@ export async function engineImage(engine, ref) {
     return { kind: 'unreadable', reason: lastLine(res), logTail: boundedLogTail(output(res)) }
   }
   try {
-    const { Os: os, Architecture: arch, Variant: variant } = JSON.parse(res.stdout)
-    return { kind: 'present', platform: os && arch ? [os, arch, variant].filter(Boolean).join('/') : null }
+    const { Id: id, Os: os, Architecture: arch, Variant: variant } = JSON.parse(res.stdout)
+    return { kind: 'present', id: id || null, platform: os && arch ? [os, arch, variant].filter(Boolean).join('/') : null }
   } catch (error) {
     return { kind: 'unreadable', reason: error instanceof Error ? error.message : String(error), logTail: [] }
   }
 }
+
+/** @param {string} home */
+const pulledIdsFile = home => join(home, 'pulled-image-ids')
+
+/**
+ * What each name stood for right after Kovo last pulled it for a build: `imageKey` to `imageStamp`, one pair per line.
+ * @param {string} home @returns {Map<string, string>}
+ */
+function pulledIds(home) {
+  const file = pulledIdsFile(home)
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []
+  return new Map(lines.map(line => [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)]))
+}
+
+/**
+ * One image for one platform: Docker's containerd store gives a tag the same id for every platform. Null when the engine
+ * names no id: then nothing can show that the image is Kovo's.
+ * @param {EngineImage} image @returns {string | null}
+ */
+const imageStamp = image => (image.kind === 'present' && image.id !== null ? `${image.id} ${image.platform ?? '-'}` : null)
 
 /** `os/arch` of a platform. @param {string} platform */
 const osArch = platform => platform.split('/').slice(0, 2).join('/')
@@ -530,15 +553,27 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
   const wanted = plan.refs.flatMap(ref =>
     [...new Set(every.filter(u => u.ref === ref).map(u => u.platform))].map(asked => ({ ref, asked })),
   )
-  const recorded = new Set(pulledImages(home).map(imageKey))
-  /** @param {string} ref whether Kovo pulled it, in an earlier boot or this one */
-  const isKovos = ref => recorded.has(imageKey(ref))
+  const listed = new Set(pulledImages(home).map(imageKey))
+  const ids = pulledIds(home)
+  /**
+   * Whether the image is the very one Kovo pulled under this name, in an earlier boot or this one: only that is replaced.
+   * @param {string} ref @param {EngineImage} image
+   */
+  const isKovos = (ref, image) => {
+    const stamp = imageStamp(image)
+    return stamp !== null && ids.get(imageKey(ref)) === stamp
+  }
+  /**
+   * Whether Kovo may have pulled the image: a name listed without an id cannot tell, so that image is used as it is.
+   * @param {string} ref @param {EngineImage} image
+   */
+  const maybeKovos = (ref, image) => (ids.has(imageKey(ref)) ? isKovos(ref, image) : listed.has(imageKey(ref)))
   /**
    * Whether a FROM line without a platform needs Kovo's own image pulled again: it is not for this engine's processor.
    * @param {string} ref @param {EngineImage} image
    */
   const isForOther = async (ref, image) => {
-    if (!isKovos(ref) || image.kind !== 'present' || image.platform === null) return false
+    if (image.kind !== 'present' || image.platform === null || !isKovos(ref, image)) return false
     const own = await enginePlatform(engine)
     return own !== null && osArch(own) !== osArch(image.platform)
   }
@@ -549,7 +584,7 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
     if (image.kind === 'unreadable') return fail(unusable(ref, image.reason, asked), image.logTail)
     const platform = image.kind === 'present' ? image.platform : null
     // A platform the Dockerfile names is the user's choice, and the export below finds whether the engine has it.
-    if (asked === undefined && platform !== null && !isKovos(ref)) {
+    if (asked === undefined && platform !== null && !maybeKovos(ref, image)) {
       const own = await cannotRun(engine, platform)
       if (own !== null) return fail(otherProcessor(ref, platform, own), [])
     }
@@ -558,14 +593,21 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
   onRead([...new Set(images.filter(({ image, again }) => again || image.kind === 'missing').map(({ ref }) => ref))])
   /** The images this boot pulled: their tag may name another platform's image than the one read above. */
   const moved = new Set()
-  /** @param {string} ref @param {string | undefined} asked */
+  /** Pull, and keep which image the name stands for now (`now`). @param {string} ref @param {string | undefined} asked */
   const pull = async (ref, asked) => {
     const res = await engine.docker(['pull', ...platformArgs(asked), ref])
-    if (res.code === 0) {
-      recorded.add(imageKey(ref))
-      moved.add(imageKey(ref))
+    if (res.code !== 0) return { kind: /** @type {const} */ ('failed'), res }
+    const key = imageKey(ref)
+    moved.add(key)
+    const now = await engineImage(engine, ref)
+    const stamp = imageStamp(now)
+    if (stamp !== null) {
+      ids.set(key, stamp)
+      // Read again: another lab's boot may have written its own pulls since.
+      const lines = [...pulledIds(home).set(key, stamp)].map(pair => `${pair.join(' ')}\n`)
+      writeAtomic(pulledIdsFile(home), lines.join(''), 0o600)
     }
-    return res
+    return { kind: /** @type {const} */ ('pulled'), now }
   }
   /** @param {string} ref @param {string | undefined} asked @param {import('./lab-network.mjs').RunResult} res */
   const pullFailed = (ref, asked, res) => {
@@ -590,15 +632,15 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
     let fresh = image.kind === 'missing' || refit
     if (fresh) {
       const pulled = await pull(ref, asked)
-      if (pulled.code !== 0) {
+      if (pulled.kind === 'failed') {
         // Without the registry, an image this engine emulates still builds, unless another FROM line's platform is why it is there.
         const shared = wanted.some(w => imageKey(w.ref) === imageKey(ref) && w.asked !== undefined)
-        if (!refit || shared || platform === null || (await cannotRun(engine, platform)) !== null) return pullFailed(ref, asked, pulled)
+        if (!refit || shared || platform === null || (await cannotRun(engine, platform)) !== null)
+          return pullFailed(ref, asked, pulled.res)
         fresh = false
       } else if (refit) {
         // What the engine has now: the export below may name this platform, never the one that was replaced.
-        const now = await engineImage(engine, ref)
-        platform = now.kind === 'present' ? now.platform : null
+        platform = pulled.now.kind === 'present' ? pulled.now.platform : null
       }
     }
     const archive = join(dir, `${i}.tar`)
@@ -611,9 +653,9 @@ export async function stageBaseImages(engine, { home, project, plan }, onRead = 
     )
     // The engine has only another platform of it. The user's own image stays; Kovo's own is pulled for this one.
     if (saved.code !== 0 && asked !== undefined && platform !== null && !isAsked) {
-      if (!isKovos(ref)) return fail(otherThanAsked(ref, platform, asked), boundedLogTail(output(saved)))
+      if (!isKovos(ref, image)) return fail(otherThanAsked(ref, platform, asked), boundedLogTail(output(saved)))
       const pulled = await pull(ref, asked)
-      if (pulled.code !== 0) return pullFailed(ref, asked, pulled)
+      if (pulled.kind === 'failed') return pullFailed(ref, asked, pulled.res)
       fresh = true
       saved = await saveImage(engine, archive, ref, [asked, null])
     }
