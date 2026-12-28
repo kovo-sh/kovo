@@ -58,7 +58,7 @@ import type { ProveOobRoundAttestation } from '../src/server/verify/coding-prove
 import {
   attestOobRoundWithHostArms,
   type OobHostArmPort,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+} from '../src/server/verify/coding-prove/oob/host-arms.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {

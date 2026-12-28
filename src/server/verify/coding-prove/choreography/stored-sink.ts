@@ -321,7 +321,7 @@ async function armStep(
       return { sealed: await port.seal(sub), committed: plantingWriteCommitOf(sent) !== null }
     }
     case 'retrigger_as':
-      // An outbound-callback trigger: the OOB host arms own it (`oob/custody-session.ts`), never a browser round.
+      // An outbound-callback trigger: the OOB host arms own it (`oob/host-arms.ts`), never a browser round.
       return NOTHING_ARMED
     default:
       return assertNever(step, 'StoredSinkStep')
