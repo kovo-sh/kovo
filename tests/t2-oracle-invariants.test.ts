@@ -86,6 +86,8 @@ test('C-6: host-recorded denial or entitled cross-tenant read supplies the bound
     impactClass: 'business_logic',
     resourceTenant: 'globex',
     steps: [
+      // c60-63b26b0a8b: the victim tenant minted order 1; a foreign read alone never proves it owns the record.
+      step({ id: 'mint', arm: 'setup', route: '/api/orders', status: 201, actor: foreignOwner, json: { id: 1, status: 'draft' } }),
       step({ id: 'entitled', arm: 'control', method: 'GET', actor: foreignOwner, json: { id: 1, status: 'draft' } }),
       step({ id: 'write', requestJson: { status: 'paid' }, json: { ok: true } }),
       step({ id: 'victim-after', arm: 'control', method: 'GET', actor: foreignOwner, json: { id: 1, status: 'paid' } }),
