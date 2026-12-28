@@ -219,7 +219,7 @@ function hostGapOf(
 /**
  * An open policy whose capsule the Tier 2 review admits says so in its typed facts, so its author stops proving the same
  * route. The capsule is read by the review's own predicate (`liveIntakeOf`). Another settlement's own witness is kept,
- * except a mint-free lane's miss: the sealed effect answers it. The verdict is never touched.
+ * except a mint-free lane's miss and an unborn address: the sealed effect answers both. The verdict is never touched.
  */
 function withSealedEffect(
   core: ProveHostCore,
@@ -238,6 +238,7 @@ function withSealedEffect(
     case undefined:
     case 'unwitnessed':
     case 'mint_free_write_miss':
+    case 'unborn_address_gap':
       return withRejectFacts(result, { kind: 'policy_effect_sealed', effect: intake.effect.kind })
     default:
       return result

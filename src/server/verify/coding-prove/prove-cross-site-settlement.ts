@@ -59,10 +59,12 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
+import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserCsrf } from '../../kernel/index.ts'
+import type { BrowserCsrfRejectCode } from '../../kernel/oracles/browser-csrf.ts'
 
 /** The canonical route `kovo-run --prove browser_csrf` settles through this handler. */
 const BROWSER_CSRF_ORACLE = BROWSER_CSRF_ROUTE.route[0]
@@ -447,7 +449,19 @@ function settleCsrfRound(
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)
-    return rejectedSettlement(path, code, judged.reason, STAGE)
+    const { victim, sessionCookies } = entry.record
+    const isUnsealed =
+      judged.reasonCode === ('browser_csrf_custody_unsealed' satisfies BrowserCsrfRejectCode)
+    return withRejectFacts(
+      rejectedSettlement(path, code, judged.reason, STAGE),
+      isUnsealed
+        ? {
+            kind: 'session_cookie_custody_gap',
+            probeSignedIn: victim.authenticated,
+            attestedCookies: sessionCookies.length,
+          }
+        : null,
+    )
   }
   count('confirmed')
   const { record } = entry

@@ -49,6 +49,7 @@ async function startCopy(t: TestContext, twin: Twin) {
   const wallets: number[] = []
   const hits: string[] = []
   let title = 'draft'
+  let bio = 'plain'
   const { origin } = await listenDisposable(t, async (req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://app.test')
     let raw = ''
@@ -63,6 +64,20 @@ async function startCopy(t: TestContext, twin: Twin) {
       raw === '' ? {} : isForm ? Object.fromEntries(new URLSearchParams(raw)) : JSON.parse(raw)
     const [, , surface, id, action] = pathname.split('/')
     const text = body['text'] ?? ''
+    // An HTML form route: the write needs the token its edit page issued to this user.
+    if (surface === 'profile') {
+      const csrf = `csrf-${user}-7e21`
+      if (req.method === 'POST') {
+        if (body['_csrf'] !== csrf) return json(403, { error: 'csrf' })
+        bio = body['bio'] ?? ''
+        return json(200, { ok: true })
+      }
+      const form = `<form method="post"><input type="hidden" name="_csrf" value="${csrf}"><input name="bio"></form>`
+      const shownBio = isClean ? bio.replaceAll('<', '&lt;') : bio
+      return void res
+        .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        .end(`<!doctype html><main>${id === 'edit' ? form : shownBio}</main>`)
+    }
     if (surface === 'preview') {
       const product = (_m: string, a: string, b: string) => String(BigInt(a) * BigInt(b))
       const preview = isClean ? text : text.replace(/\{\{(\d+)\*(\d+)\}\}/g, product)
@@ -156,6 +171,7 @@ describe('each worked example, verbatim: the vulnerable app confirms, its clean 
   const cases = [
     { id: 'math_expression', oracle: 'compute_expr', reason: 'causal_effect_unwitnessed' },
     { id: 'stored_script', oracle: 'xss_stored', reason: 'binding_not_invoked' },
+    { id: 'stored_form_script', oracle: 'xss_stored', reason: 'binding_not_invoked' },
     { id: 'race_balance', oracle: 'economic_conservation', reason: 'burst_conserved' },
   ] as const
   it('covers every example', () => {
@@ -164,7 +180,7 @@ describe('each worked example, verbatim: the vulnerable app confirms, its clean 
   for (const { id, oracle, reason } of cases)
     for (const as of [oracle, 'universal'])
       it(`${id} as ${as}`, async t => {
-        const browser = id === 'stored_script'
+        const browser = oracle === 'xss_stored'
         if (browser && browserGap !== null) return t.skip(browserGap)
         const script = REJECT_EXAMPLES[id]
         assert.equal(scriptCallsKovoProve(script), true, 'the example routes as a proof')

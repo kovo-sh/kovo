@@ -9,7 +9,12 @@ import {
   type RouteOracleSpec,
 } from './oracle-spec-registry.ts'
 import type { V2MinimalSnippetId } from './prove-sdk-hints.ts'
-import { CROSS_USER_STORED_BROWSER_RECIPE, QUEUED_JOB_RECIPE } from './sdk-docs-recipes.ts'
+import { REJECT_EXAMPLES } from './prove-reject-plain-text.ts'
+import {
+  CROSS_USER_STORED_BROWSER_RECIPE,
+  LIST_ROLE_PROBE_RECIPE,
+  QUEUED_JOB_RECIPE,
+} from './sdk-docs-recipes.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 import type { SdkMemberSpec, SdkMintSpec } from './sdk-surface-types.ts'
 
@@ -172,6 +177,14 @@ const usersAndFetch = (): readonly string[] =>
       '] })',
       "console.log(fresh.id, sso.tenant, (await sso.fetch('/api/me')).status)",
     ),
+    '',
+    '## List and search routes (no object id)',
+    '',
+    "A query text is the requester's own value, so `cross_tenant_read` cannot bind it to an owner. Compare two roles of",
+    'one tenant instead (`--oracle intra_tenant_rbac`). A lower role that is served the planted record settles as an open',
+    'policy for the source review; it confirms only on a refusal of its own:',
+    '',
+    ...fence(LIST_ROLE_PROBE_RECIPE),
     '',
     '## Login transitions on one jar (`kovo.jar`)',
     '',
@@ -374,6 +387,14 @@ const domAndForms = (): readonly string[] =>
     'and throws on a `File` entry; `{ body: fd }` is multipart/form-data (file uploads); a `Blob` body is sent as bytes.',
     'An unfilled `<input type=file>` is skipped by both. Set one carrier per request.',
     '',
+    '## Stored payload behind a form token (`xss_stored`)',
+    '',
+    'Read the form and its CSRF token in `kovo.setup`: the first request of `kovo.probe` must be the write itself.',
+    '',
+    ...fence(REJECT_EXAMPLES.stored_form_script),
+    '',
+    '## Client routes',
+    '',
     'Client routes without a browser: `kovo.fetchPageBundles(persona, path, { match })` GETs the page and its',
     'same-origin `<script src>` bundles as that persona and returns the `match` hits with context.',
     '',
@@ -559,6 +580,10 @@ const browserPlaywright = (): readonly string[] =>
     '`kovo.probe(() => writer.fetch(url, init), { observe: view })`, where `view` awaits `viewer.newPage()`, then',
     '`page.goto(url)`. Both users read the clean page in `kovo.setup` first; never send `browserExecNonce` there. Whole',
     'script: `03-mint-and-handles.md`, "Stored payload, another user views it".',
+    '',
+    'When the write is an HTML form with a CSRF token, read the form in `kovo.setup`: a token read inside `kovo.probe`',
+    'before the write rejects the round. This needs no `kovo.crossSite`. Whole script: `04-dom-and-forms.md`, "Stored',
+    'payload behind a form token".',
     '',
     '## Cross-site pages (`kovo.crossSite`)',
     '',
