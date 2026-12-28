@@ -20,10 +20,7 @@ import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { eligibleOn } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { RunRelayLookup } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
-import { LabForkRssLedger } from '../src/server/runtime/lab/lab-fork-memory.ts'
-import { RunForkTemplate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
-import type { ForkTarget } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import {
   openCorrelatedQmpSession,
   qmpConnectionLost,
@@ -33,10 +30,9 @@ import {
   openCloneIngress,
   restoreClone,
 } from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
-import type { VmGuestEngine } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
-import { HEALTHY, VM_HOST, paused, scratch, scripted } from './helpers/scripted-qemu.ts'
+import { HEALTHY, VM_HOST, paused, runOver, scratch, scripted } from './helpers/scripted-qemu.ts'
 import type { Cont, Machine } from './helpers/scripted-qemu.ts'
 import { NO_RUN_RELAYS, published } from './helpers/vm-host-artifacts.ts'
 
@@ -315,11 +311,11 @@ describe('a clone that never comes up', { concurrency: true }, () => {
       nothingLeft()
     })
 
-  it('a snapshot that never finishes loading falls back to cold Docker', async t => {
+  it('a snapshot that never finishes loading ends the clone', async t => {
     const { input, signal, nothingLeft } = await scripted(t, { ...WEDGED, load: 'stuck' })
     const restored = await restoreClone(input)
-    assert.ok(restored.kind === 'cold_docker_only', JSON.stringify(restored))
-    assert.match(restored.detail, /^VM clone restore: restore: QMP wait aborted: .*timeout/)
+    assert.ok(restored.kind === 'clone_failed', JSON.stringify(restored))
+    assert.match(restored.reason, /^VM clone restore: restore: QMP wait aborted: .*timeout/)
     assert.equal(signal.aborted, false)
     nothingLeft()
   })
@@ -341,51 +337,22 @@ describe('a clone that never comes up', { concurrency: true }, () => {
     nothingLeft()
   })
 
-  it('turns its run cold, which wakes no other clone', async t => {
+  it('fails alone: its run clones again for the next fork, and stays warm', async t => {
     const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
+    const failures = published(t, 'lab.fork.vm_clone_failed')
     const machine: Machine = { ...WEDGED, guest: 'mute' }
     const { input, signal, nothingLeft, log } = await scripted(t, machine)
-    const { ports, template, binding } = input
-    const key = { id: 'app-a' }
-    const run = new RunForkTemplate({
-      ...{ runId: ports.runId, s0EpochOf: () => binding.s0Epoch },
-      custody: {
-        ...{ ...ports.custody, stateDir: '/nonexistent' },
-        ownerExtraLabels: () => assert.fail('no container'),
-        removeContainerOutcome: () => assert.fail('no container'),
-      },
-      rss: new LabForkRssLedger(() => {}),
-      engine: {
-        restore: restoreClone,
-        // The template is sealed already: of the capture only the started stack is needed, not its digest.
-        capture: async ({ bringUpS0, signal: capturing }) => {
-          await bringUpS0({} as VmGuestEngine, capturing, new Map()).catch(() => undefined)
-          return { kind: 'captured', template, dispose: async () => {} }
-        },
-      },
-      eligibility: {
-        ...{ kind: 'eligible', key },
-        plan: {
-          ...{ kind: 'kvm_snapshot', relayed: { kind: 'none' }, ...ports },
-          pod: {
-            ...{ guest: template.guest, images: [] },
-            start: async () => ({
-              containers: ['guest-app'],
-              connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],
-            }),
-          },
-        },
-      },
-    })
-    const target = {
-      ...{ originBase: { bind: '127.0.0.1' }, healthTimeoutMs: machine.healthTimeoutMs },
-    } as ForkTarget
-    for (let at = 0; at < 2; at += 1)
-      assert.equal((await run.clone(target, signal)).kind, 'cold_docker_only')
-    assert.equal(cold.length, 1)
-    assert.match(String(cold[0]?.detail), /^VM clone gate: the guest agent never answered: /)
-    assert.equal(log().filter(line => line === 'dialed').length, 1)
-    nothingLeft()
+    const { run, target } = runOver(input)
+    for (let at = 0; at < 2; at += 1) {
+      const out = await run.clone(target, signal)
+      assert.ok(out.kind === 'clone_failed', JSON.stringify(out))
+      assert.match(out.reason, /^VM clone gate: the guest agent never answered: /)
+      assert.equal(failures.at(-1)?.reason, out.reason)
+      nothingLeft()
+    }
+    assert.deepEqual(cold, [])
+    assert.equal(failures.length, 2)
+    assert.equal(log().filter(line => line === 'dialed').length, 2, 'each woke a clone of its own')
     await run.close()
   })
 })

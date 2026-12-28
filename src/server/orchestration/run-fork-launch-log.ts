@@ -3,8 +3,8 @@
  * launch, from the lab's `lab.fork.launch_settled` channel, with how it ended and how long each stage took. `forkId` joins
  * it to the `fork_checkout.settled` event of the checkout it served; a standby nobody took has none.
  *
- * The VM snapshot path adds one event per captured template, per served clone, and one when the run falls back to cold
- * Docker boots, each under its channel's own name.
+ * The VM snapshot path adds one event per captured template, per served clone, per clone that failed alone, and one when the
+ * run falls back to cold Docker boots, each under its channel's own name.
  */
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import {
@@ -14,6 +14,7 @@ import {
 
 const VM_TEMPLATE_CAPTURED = 'lab.fork.vm_template_captured'
 const VM_CLONE_SERVED = 'lab.fork.vm_clone_served'
+const VM_CLONE_FAILED = 'lab.fork.vm_clone_failed'
 const SNAPSHOT_COLD_DOCKER_ONLY = 'lab.fork.snapshot_cold_docker_only'
 
 // What each VM snapshot channel's one publisher sends.
@@ -29,6 +30,12 @@ type VmCloneServed = {
   readonly forkId: string
   readonly templateId: string
   readonly restoreMs: number
+}
+type VmCloneFailed = {
+  readonly runId: string
+  readonly forkId: string
+  readonly templateId: string
+  readonly reason: string
 }
 type SnapshotColdDockerOnly = { readonly runId: string; readonly detail: string }
 
@@ -81,6 +88,12 @@ export function recordRunForkLaunches(
       VM_CLONE_SERVED,
       'VM clone served.',
       ({ forkId, templateId, restoreMs }) => ({ forkId, templateId, restoreMs }),
+    ),
+    record<VmCloneFailed>(
+      VM_CLONE_FAILED,
+      VM_CLONE_FAILED,
+      'VM clone failed; its fork boots cold.',
+      ({ forkId, templateId, reason }) => ({ forkId, templateId, reason }),
     ),
     record<SnapshotColdDockerOnly>(
       SNAPSHOT_COLD_DOCKER_ONLY,
