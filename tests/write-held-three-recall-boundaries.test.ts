@@ -70,6 +70,27 @@ describe('a form that restores the text of a server-rendered page', () => {
     assert.equal(restores('<ul><li>old</li></ul>', `<ul><li>${CANARY}</li></ul>`, old), false)
     assert.equal(restores(record(CANARY), record(CANARY), old), false, 'nothing was replaced')
   })
+  test('REJECT: a page that still shows the restored text may hold it in another slot', () => {
+    const old = { note: 'old' }
+    const slots = (a: string, b: string) => `<main><p>1. ${a}</p><p>2. ${b}</p></main>`
+    assert.equal(restores(slots('old', 'old'), slots('old', CANARY), old), false)
+    assert.equal(restores(slots('OLD', 'old'), slots('OLD', CANARY), old), false)
+    const joined = (text: string) => `<main><p>old, ${text}</p></main>`
+    assert.equal(restores(joined('old'), joined(CANARY), old), false)
+    assert.equal(restores(slots('new', 'old'), slots('new', CANARY), old), true, 'TP: shown once')
+  })
+  test('TP: a fresh form token that both requests send is no restored text', () => {
+    const [first, fresh] = ['tok-Qm7Zx', 'tok-Wp4Ry']
+    const probe = { note: CANARY, csrf: first }
+    const w = send('POST', `${PAGE}/edit`, { note: 'old', csrf: fresh })
+    const [before, readback] = [record('old', first), record(CANARY, fresh)].map(b => html(PAGE, b))
+    const round = { before: before!, readback: readback! }
+    const cited = { ...round, targetId: null, leakedRowId: null }
+    assert.equal(
+      writesCreditedTarget(w, { ...cited, probe: send('POST', `${PAGE}/edit`, probe) }),
+      true,
+    )
+  })
 })
 
 describe('an action beside a grant whose request states no amount', () => {
@@ -97,6 +118,10 @@ describe('an action beside a grant whose request states no amount', () => {
   })
   test('REJECT: a loss of just the second grant is what the app reversing it looks like', () => {
     assert.equal(explains(-50, act('settings', { dailyLimit: 50 })), false)
+  })
+  test('REJECT: a loss of both grants, or of more than one, is what the app voiding them looks like', () => {
+    assert.equal(explains(-100, act('settings', { dailyLimit: 100 })), false)
+    assert.equal(explains(-80, act('settings', { dailyLimit: 80 })), false)
   })
   test('REJECT: several numbers leave open which one is the amount', () => {
     assert.equal(explains(-30, act('debit', { amount: 30, limit: 7 })), false)

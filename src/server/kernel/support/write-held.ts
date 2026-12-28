@@ -582,24 +582,28 @@ function wireTargetId(
   return null
 }
 
-/** The decoded text runs of a server-rendered `page`, and its elements in order (`null`: {@link renderedPage} reads none). */
-function pageTextOf(
-  page: FactExchange,
-): { readonly runs: readonly string[]; readonly spans: readonly HtmlElementSpan[] } | null {
+/** The decoded markup and text runs of a server-rendered `page`, and its elements (`null`: {@link renderedPage} reads none). */
+function pageTextOf(page: FactExchange): {
+  readonly markup: string
+  readonly runs: readonly string[]
+  readonly spans: readonly HtmlElementSpan[]
+} | null {
   const rendered = renderedPage(page)
   if (rendered === null) return null
   const runs = htmlDomTokens(rendered.text).tokens.flatMap(t => {
     if (t.kind === 'text') return [decodeHtmlWireCharRefs(t.raw)]
     return t.kind === 'rawText' ? [decodeHtmlWireCharRefs(t.text)] : []
   })
-  return { runs, spans: rendered.spans }
+  return { markup: decodeHtmlWireCharRefs(rendered.text), runs, spans: rendered.spans }
 }
 
 /**
  * `w` puts back the text the probe replaced on one server-rendered record (`recall-3991293d0d`): it sends the probe's own
  * operation again, and the page before the probe is the readback with each text the probe sent replaced by the one `w`
  * sends in the same field. Both pages have the same elements and no row element ({@link ROW_ELEMENTS}), so nothing was
- * added or pushed off. Any other text of `w` may be a newer row on a page that shows only the newest one.
+ * added or pushed off. Any other text of `w` may be a newer row on a page that shows only the newest one. The readback
+ * must show the restored text nowhere, in any letter case: a page with a fixed number of slots whose entries share one text
+ * reads the same whether the canary replaced that text or took a slot of its own.
  */
 function restoresPageText(
   w: FactExchange,
@@ -617,8 +621,11 @@ function restoresPageText(
   const swaps = argLeavesOf(w).flatMap(l => {
     const written = String(argLeafAt(probe, l.path)?.value ?? '')
     const restored = String(l.value)
-    return written && restored && written !== restored ? [{ written, restored }] : []
+    const isShown = written !== '' && now.runs.some(run => run.includes(written))
+    return isShown && restored && written !== restored ? [{ written, restored }] : []
   })
+  const markup = now.markup.toLowerCase()
+  if (swaps.some(({ restored }) => markup.includes(restored.toLowerCase()))) return false
   const undone = now.runs.map(run =>
     swaps.reduce((text, { written, restored }) => text.replaceAll(written, () => restored), run),
   )
@@ -1360,20 +1367,28 @@ const answeredNumbers = (f: FactExchange): readonly (readonly [string, number])[
   return numbers
 }
 
-/** `move` may be just what the probe added: some number of the readback differs by it from the read before (or is unread). */
-const mayBeProbesOwnMove = ({ before, readback }: RecordedRound, move: number): boolean => {
+/**
+ * `move` may be the app taking back what the probe and its repeats added: it is no smaller than what one attempt changed in
+ * some number of the readback (or a read is unread). A smaller loss leaves part of the repeated effect in place.
+ */
+const mayUndoAttempts = ({ before, readback }: RecordedRound, move: number): boolean => {
   const was = before === null ? null : answeredNumbers(before)
   const now = answeredNumbers(readback)
   if (was === null || now === null) return true
-  return now.some(([path, n]) => was.some(([at, m]) => at === path && sameAmount(n - m, move)))
+  return now.some(([path, n]) =>
+    was.some(([at, m]) => {
+      const added = Math.abs(n - m)
+      return at === path && added > 0 && (Math.abs(move) >= added || sameAmount(added, move))
+    }),
+  )
 }
 
 /**
  * {@link compensatesMove} for a probe that states no amount at all, such as a coupon code (`recall-354cb7af94`): no field of
  * it says where an amount goes. So the accepted actions `between` must leave no choice: all of them were read, every number
  * they state sits in one field of `w`'s own endpoint, which is not the probe's, and those numbers add up to the move. A loss
- * of just what the probe added never counts ({@link mayBeProbesOwnMove}): the app's own reversal looks the same, and a setting
- * may hold that number by chance.
+ * of one attempt's worth or more never counts ({@link mayUndoAttempts}): the app voiding one grant or all of them looks the
+ * same, and a setting may hold that number by chance.
  */
 function solelyStatesMove(
   w: FactExchange,
@@ -1382,7 +1397,7 @@ function solelyStatesMove(
   move: number,
 ): boolean {
   if (!Number.isFinite(move) || move === 0 || !actsBesideProbe(w, r)) return false
-  if (sameResource(w, r.probe) || mayBeProbesOwnMove(r, move)) return false
+  if (sameResource(w, r.probe) || mayUndoAttempts(r, move)) return false
   const [field, ...others] = statedNumbers(w) ?? []
   if (field === undefined || others.length > 0) return false
   let sum = 0
