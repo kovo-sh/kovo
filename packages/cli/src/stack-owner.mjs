@@ -6,10 +6,14 @@
 //   a volume      it has the compose key of one of Kovo's volumes, and no container of the user's project alone uses it
 //   a network     it has the name of one of Kovo's networks, a container of the stack is in it (or its compose key is one
 //                 only Kovo uses), and no container of the user's project is
+//
+// Another Kovo (a second install, a source checkout) can have the same names. While one is there, only what a container of
+// this stack uses is this Kovo's.
 import { realpathSync } from 'node:fs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { dataVolumeName, scratchVolumeName, SERVICES } from './stack-files.mjs'
 import { CliError } from './util.mjs'
+import { KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY } from './version.mjs'
 
 /**
  * @typedef {(args: string[]) => Promise<{ code: number, stdout: string, stderr: string }>} Docker
@@ -120,6 +124,42 @@ export function isStackContainer(c, { home, project }) {
 /** @param {Container} c @param {StackNames} names a container of the user's own project with the stack's project name */
 const isNamesake = (c, names) => c.labels[PROJECT_LABEL] === names.project && !isStackContainer(c, names)
 
+/** `<repository>` of an image reference. @param {string} ref */
+export const repositoryOf = ref => ref.replace(/@.*$/, '').replace(/:[^:/]*$/, '')
+/** An image Kovo publishes. @param {string} ref */
+export const isKovoRef = ref => [KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY].includes(repositoryOf(ref))
+
+/** A container of the Kovo stack with this project name. @param {Container} c @param {StackNames} names */
+const inStack = (c, names) => c.labels[PROJECT_LABEL] === names.project && SERVICES.includes(c.labels[SERVICE_LABEL])
+
+/**
+ * A container named like one of the stack's that a Kovo made: the user's own project can have a service called `kovo`.
+ * @param {Container} c @param {StackNames} names
+ */
+const isKovoMade = (c, names) =>
+  c.labels[SERVICE_LABEL] !== 'kovo' || isKovoRef(c.ref) || c.volumes.includes(dataVolumeName(names.project))
+
+/** A stack container of another Kovo with the same names. @param {Container} c @param {StackNames} names */
+export const isOtherKovos = (c, names) => inStack(c, names) && !isStackContainer(c, names) && isKovoMade(c, names)
+
+/**
+ * The folder of another Kovo whose server is on this engine under the same names (a source checkout, a second install);
+ * null when there is none. Its volumes have the same names as this one's.
+ * @param {EngineState} state @param {StackNames} names @returns {string | null}
+ */
+export function otherKovo(state, names) {
+  const other = state.containers.find(c => isOtherKovos(c, names))
+  return other === undefined ? null : (other.labels[WORKING_DIR_LABEL] ?? other.name)
+}
+
+/**
+ * The folder of another Kovo when only that one has containers here: then a compose command of this Kovo would reach the
+ * other's things alone. Null when there is none, or when this Kovo has containers too: then each thing is judged on its own.
+ * @param {EngineState} state @param {StackNames} names @returns {string | null}
+ */
+export const onlyOtherKovo = (state, names) =>
+  state.containers.some(c => isStackContainer(c, names)) ? null : otherKovo(state, names)
+
 /** @param {Volume} volume @param {EngineState} state @param {StackNames} names @returns {Owner} */
 export function stackVolumeOwner({ name, labels }, state, names) {
   const users = state.containers.filter(c => c.volumes.includes(name))
@@ -128,13 +168,16 @@ export function stackVolumeOwner({ name, labels }, state, names) {
   // Docker creates a volume without labels when a container asks for one that is not there yet.
   if (project === undefined) {
     if (!stackFullNames(names.project).volume.includes(name)) return 'foreign'
-    if (used || users.some(c => isKovoLabelled(c.labels))) return 'ours'
+    if (used) return 'ours'
+    if (users.some(c => isKovoLabelled(c.labels))) return otherKovo(state, names) === null ? 'ours' : 'unsure'
     return users.length > 0 ? 'foreign' : 'unsure'
   }
   if (project !== names.project) return 'foreign'
   // One that the user's `compose.override.yml` gave the stack: theirs, or made for it.
   if (!VOLUME_KEYS.includes(labels[VOLUME_LABEL])) return used ? 'unsure' : 'foreign'
-  return used || !users.some(c => isNamesake(c, names)) ? 'ours' : 'foreign'
+  if (used) return 'ours'
+  if (users.some(c => isNamesake(c, names))) return 'foreign'
+  return otherKovo(state, names) === null ? 'ours' : 'unsure'
 }
 
 /** @param {Network} network @param {EngineState} state @param {StackNames} names @returns {Owner} */
@@ -144,7 +187,8 @@ export function stackNetworkOwner({ name, labels }, state, names) {
   if (users.some(c => isNamesake(c, names))) return 'foreign'
   const used = users.some(c => isStackContainer(c, names))
   if (!stackFullNames(names.project).network.includes(name)) return used ? 'unsure' : 'foreign'
-  return used || labels[NETWORK_LABEL] === SOCKET_NETWORK ? 'ours' : 'unsure'
+  if (used) return 'ours'
+  return labels[NETWORK_LABEL] === SOCKET_NETWORK && otherKovo(state, names) === null ? 'ours' : 'unsure'
 }
 
 /**

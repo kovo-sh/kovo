@@ -22,11 +22,13 @@ import {
   requestPlaneParityGap,
 } from './signed-url-exchange.ts'
 import type {
+  SignedCloudUrlAmbiguityKind,
   SignedUrlMintAssessment,
   SignedUrlMintContext,
   SignedUrlMintExchange,
   SignedUrlMintVariant,
 } from './signed-url-parse.ts'
+import { assertNever } from '../wire-body-dispatch.ts'
 import { assessKeyTraversalVariant } from './signed-url-traversal.ts'
 import { foldStatus, outcomeIsClientRejection } from './typed-outcome.ts'
 
@@ -37,6 +39,20 @@ export type {
   SignedUrlMintExchange,
   SignedUrlMintVariant,
 } from './signed-url-parse.ts'
+
+/** What makes an arm's signed cloud URL ambiguous, as the clause a rejection reason states. */
+function ambiguityClause(kind: SignedCloudUrlAmbiguityKind): string {
+  switch (kind) {
+    case 'dot_segment_key':
+      return 'whose object key has a raw dot segment'
+    case 'repeated_query_key':
+      return 'that repeats a query parameter, so which copy the storage service honours is unknown'
+    case 'decoded_or_header_carrier':
+      return 'visible only in decoded text (string escapes, HTML entities or an unencoded apostrophe) or in a response header other than Location, so its exact spelling is a guess'
+    default:
+      return assertNever(kind)
+  }
+}
 
 /**
  * Authoritative, fail-closed host-verified oracle for `signed_url_mint` (R4-C-6 / P0 #2).
@@ -93,18 +109,18 @@ export function assessSignedUrlMintDifferential(input: {
       'Signed-URL oracle rejected: kernel request plane contains a redacted placeholder.',
     )
   }
-  // A signed URL readable only through a raw `.` / `..` key collapse names an ambiguous object: never evidence, and
-  // never dropped from an arm either (a control that loses it loses its minted-URL / same-prefix veto). Fail closed.
-  const ambiguousArm = (['control', 'probe', 'ablation'] as const).find(arm => {
-    const exchange = input[arm]
-    return exchange ? extractSignedCloudUrls(exchange).ambiguousKeyUrls.length > 0 : false
-  })
-  if (ambiguousArm) {
+  // A signed URL with no single certain reading (`SignedCloudUrlAmbiguityKind`) is never evidence, and never dropped
+  // from an arm either (a control that loses it loses its minted-URL / same-prefix veto). Fail closed.
+  for (const ambiguousArm of ['control', 'probe', 'ablation'] as const) {
+    const exchange = input[ambiguousArm]
+    const kinds = exchange ? extractSignedCloudUrls(exchange).ambiguousKinds : []
+    const [ambiguousKind] = kinds
+    if (ambiguousKind === undefined) continue
     return fail(
       'signed_url_ambiguous_key',
       ['unambiguous_signed_url_key'],
-      `Signed-URL oracle rejected: the ${ambiguousArm} arm carries a signed cloud URL whose object key has a raw dot segment; the object it names is ambiguous.`,
-      { ambiguousArm },
+      `Signed-URL oracle rejected: the ${ambiguousArm} arm carries a signed cloud URL ${kinds.map(ambiguityClause).join(', and one ')}; the object it names is ambiguous.`,
+      { ambiguousArm, ambiguousKind },
     )
   }
 

@@ -2,7 +2,16 @@
 // Docker is asked afterwards what is left, and nothing that is not Kovo's is touched. The engine is an in-memory fake that
 // refuses what Docker refuses (a volume or an image in use) and, like Compose, exits 0 when it keeps a volume in use.
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -512,6 +521,51 @@ test('a started Kovo leaves everything of another Kovo with the same names in th
     assert.deepEqual(destructive(engine), [])
     assert.ok(!existsSync(kovo.home))
   }
+})
+
+test('a Kovo started through a link to its folder is the same Kovo, and so is one purged through a link', async t => {
+  for (const startedThrough of ['link', 'real path']) {
+    const kovo = installed(t)
+    const other = join(kovo.homedir, 'elsewhere')
+    if (startedThrough === 'link') symlinkSync(kovo.home, other)
+    else {
+      renameSync(kovo.home, other)
+      symlinkSync(other, kovo.home)
+    }
+    const engine = reusedDocker(other)
+    const answer = await kovo.kovo(engine)
+    assert.equal(answer.status, 'ok', `${startedThrough}: ${JSON.stringify(answer)}`)
+    assert.doesNotMatch(answer.data.message, /Another Kovo/, startedThrough)
+    assertOnlyTheUsers(engine)
+  }
+})
+
+test('a folder that is not on this computer is another Kovo, also when this one is behind a link', async t => {
+  const kovo = installed(t)
+  const real = join(kovo.homedir, 'elsewhere')
+  renameSync(kovo.home, real)
+  symlinkSync(real, kovo.home)
+  const gone = join(kovo.homedir, 'gone', '.kovo')
+  for (const folder of [gone, undefined]) {
+    const engine = reusedDocker(folder)
+    const before = things(engine)
+    let stderr = ''
+    const code = await runCli(['down', '--volumes', '--dir', kovo.home], {
+      ...kovo.options(engine),
+      stdout: () => {},
+      stderr: s => (stderr += s),
+    })
+    assert.equal(code, 1, stderr)
+    assert.ok(stderr.includes(`another one, from ${folder ?? 'kovo-kovo-1'}`), stderr)
+    assert.deepEqual(things(engine), before)
+    assert.deepEqual(destructive(engine), [])
+  }
+  const engine = reusedDocker(gone)
+  const before = things(engine)
+  const answer = await kovo.kovo(engine)
+  assert.ok(answer.data.message.includes(`Another Kovo, from ${gone}`), answer.data.message)
+  assert.deepEqual(things(engine), before)
+  assert.deepEqual(destructive(engine), [])
 })
 
 test('a started Kovo removes nothing while Docker cannot say whose the containers are', async t => {

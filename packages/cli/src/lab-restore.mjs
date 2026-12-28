@@ -29,6 +29,7 @@ import {
 import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { currentOverride, groupBlockedHosts, runtimeEgressReport } from './lab-egress.mjs'
+import { recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
@@ -233,7 +234,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const ext = await prepareLabExt(engine, project)
   if (ext.kind === 'failed') return fail('start', 'kovo', [], ext.reason)
   // A lab an older Kovo booted: its networks move to today's settings, which the recorded override may not have.
-  const override = withCurrentExtImage(currentOverride(spec.override), ext.place.image)
+  const recorded = currentOverride(spec.override, services => reviseLabImages(services, model, project))
+  const override = withCurrentExtImage(recorded, ext.place.image)
   const stdin = { input: Buffer.from(override) }
   // A restart around finished one-shots names every other service, so it needs the ones the override adds too.
   let full = model
@@ -255,7 +257,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
   const started = closed.kind === 'gate_failed'
     ? { kind: /** @type {const} */ ('failed'), up: closed.up }
-    : await bringLabUp(ctx, { attempt: 'restart', engine, project, lab, override, deadline, model: full, recreate: moved !== null })
+    : await recordingPulls(engine, input.home, model, () =>
+        bringLabUp(ctx, { attempt: 'restart', engine, project, lab, override, deadline, model: full, recreate: moved !== null }))
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(engine, {

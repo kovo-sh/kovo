@@ -96,6 +96,7 @@ test('an old image under the tag is ignored: the helper is built from the digest
 test("a failed download of the helper's base image does not send the user to a Dockerfile", async t => {
   const { staged } = await stageHelper(t, () => no('denied'))
   assert.equal(staged.kind, 'failed')
+  assert.equal(staged.fixBy, 'kovo')
   assert.match(staged.reason, /the lab file is not wrong/)
   assert.doesNotMatch(staged.reason, /in the Dockerfile/)
 })

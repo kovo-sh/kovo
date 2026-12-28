@@ -14,7 +14,7 @@ import { linuxPaths } from './runtime/linux.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
 import { loadSetupState } from './setup-state.mjs'
-import { cmdDown, resolveStackConfig, stackPaths } from './stack.mjs'
+import { OtherKovoError, cmdDown, resolveStackConfig, stackPaths } from './stack.mjs'
 import { dockerPurge, isFailure, OWN_ENGINE_REMOVED } from './uninstall-docker.mjs'
 import { CliError } from './util.mjs'
 
@@ -479,6 +479,8 @@ export async function uninstallLocal(ctx, home, purge) {
           await cmdDown({ ...ctx, err: () => {} }, { dir: home, json: true })
           return { kind: 'done', detail: 'Stopped the Kovo stack.' }
         } catch (error) {
+          // This Kovo has nothing running there, so there is nothing to stop.
+          if (error instanceof OtherKovoError) return { kind: 'skipped', reason: `Another Kovo (${error.other}) uses this Docker.` }
           return { kind: 'failed', detail: redactText(error?.message ?? error) }
         }
       },

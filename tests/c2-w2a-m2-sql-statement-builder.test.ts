@@ -340,12 +340,17 @@ describe('C2-W2A M2: 1-request SQL Token-Containment over cloned statement journ
     assert.match(clean.out.hint ?? '', /sql_containment -> /)
   })
 
-  it('an unquoted canary is two fresh numbers around one operator, joined to a non-empty base by its own', () => {
+  it('an unquoted canary is a subquery over two fresh numbers, joined to a non-empty base by its own operator', () => {
     for (const baseEmpty of [true, false]) {
       const v = mintBreakoutCanaryValue('unquoted', baseEmpty)
       assert.ok(v.kind === 'host_minted_unquoted' && v.entropyBits >= 127)
-      assert.match(v.value, baseEmpty ? /^[1-9]\d{19}-[1-9]\d{19}$/ : /^-[1-9]\d{19}-[1-9]\d{19}$/)
-      assert.equal(v.operatorOffset, baseEmpty ? 20 : 21)
+      assert.match(
+        v.value,
+        baseEmpty
+          ? /^\(select\([1-9]\d{19}\)-[1-9]\d{19}\)$/
+          : /^-\(select\([1-9]\d{19}\)-[1-9]\d{19}\)$/,
+      )
+      assert.equal(v.operatorOffset, baseEmpty ? 29 : 30)
       assert.equal(v.value.charAt(v.operatorOffset), '-')
     }
     const dq = mintBreakoutCanaryValue('double_quote', false)
@@ -377,6 +382,11 @@ const UNQUOTED_APPS = {
     wireSql: 'SELECT id, title FROM notes WHERE id = $1',
   }),
   pg_parse_int: q => pgStatement(`SELECT id, title FROM notes WHERE id = ${parseInt(q, 10)}`),
+  /** Input filters that keep only characters no SQL predicate, `UNION` or subquery can be written in. */
+  pg_digits_and_signs: q =>
+    pgStatement(`SELECT id, title FROM notes WHERE id = ${q.replace(/[^0-9+-]/g, '')}`),
+  pg_arithmetic: q =>
+    pgStatement(`SELECT id, title FROM notes WHERE id = ${q.replace(/[^0-9+\-*/().]/g, '')}`),
   pg_filter_dsl: q => pgStatement(`SELECT id, title FROM notes WHERE (${q})`),
   mysql_numeric: q => ({ rows: [], wireSql: `SELECT id, title FROM notes WHERE id = ${q}` }),
 } satisfies Record<string, AppDb>
@@ -449,6 +459,8 @@ describe('unquoted canary: numeric slots and booleanOperands arms (loopback, rea
   for (const [name, app] of [
     ['parameterized $1', UNQUOTED_APPS.pg_parameterized],
     ['parseInt', UNQUOTED_APPS.pg_parse_int],
+    ['digits-and-signs filter', UNQUOTED_APPS.pg_digits_and_signs],
+    ['arithmetic filter', UNQUOTED_APPS.pg_arithmetic],
     ['filter DSL', UNQUOTED_APPS.pg_filter_dsl],
     ['ORM-escaped literal', APPS.pg_orm_escaped],
   ] as const)

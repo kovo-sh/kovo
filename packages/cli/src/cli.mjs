@@ -59,7 +59,7 @@ Options:
   -h, --help       Show help (also: kovo <command> --help)
   -v, --version    Print the CLI version
 
-Upgrade:     npx @kovo-sh/cli@latest upgrade   (or: docker compose up -d --pull always)
+Upgrade:     npx @kovo-sh/cli@latest upgrade   (Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d)
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 needs the user's answer`
 
@@ -89,8 +89,9 @@ Options:
 
 Upgrade an existing stack in place (run it as \`npx @kovo-sh/cli@latest upgrade\` to get the newest
 release). Refuses while a scan is running or queued, refreshes docker-compose.yml +
-docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes are kept), always
-pulls the pinned server + worker images, recreates the containers, and waits for /health.
+docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes are kept), pulls
+the pinned server + worker images if they are missing, recreates the containers, and waits for
+/health.
 
 Options:
   --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; also how you roll back)
@@ -103,7 +104,7 @@ Options:
   --timeout <sec>   Health wait timeout (default 180)
   --json            Machine-readable output
 
-Docker Compose without the CLI: \`docker compose up -d --pull always\` in your compose directory.`,
+Docker Compose without the CLI: \`KOVO_VERSION=<vX.Y.Z> docker compose up -d\` in your compose directory.`,
   },
   down: {
     options: { ...DIR, volumes: bool },

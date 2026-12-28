@@ -4,12 +4,12 @@
 import { BUILD_LABEL, GATE_IMAGE } from './lab-egress.mjs'
 import { BUILDKIT_IMAGE } from './lab-build.mjs'
 import { RELAY_LABEL } from './lab-engine.mjs'
-import { LAB_PROJECT_PREFIX, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
-import { SERVICES, dataVolumeName } from './stack-files.mjs'
+import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from './lab-network.mjs'
 import {
-  inspected, isKovoLabelled, isStackContainer, stackNetworkOwner, stackVolumeOwner, WORKING_DIR_LABEL,
+  inspected, isKovoLabelled, isKovoRef, isOtherKovos, isStackContainer, otherKovo, repositoryOf, stackNetworkOwner, stackVolumeOwner,
 } from './stack-owner.mjs'
-import { KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY } from './version.mjs'
+
+export { otherKovo }
 
 /**
  * @typedef {import('./stack-owner.mjs').Docker} Docker
@@ -45,26 +45,6 @@ export async function readImages(docker) {
   }))
 }
 
-/** A container of the Kovo stack with this project name. @param {Container} c @param {KovoNames} names */
-const inStack = (c, names) => c.labels[PROJECT_LABEL] === names.project && SERVICES.includes(c.labels[SERVICE_LABEL])
-
-/**
- * A container named like one of the stack's that a Kovo made: the user's own project can have a service called `kovo`.
- * @param {Container} c @param {KovoNames} names
- */
-const isKovoMade = (c, names) =>
-  c.labels[SERVICE_LABEL] !== 'kovo' || isKovoRef(c.ref) || c.volumes.includes(dataVolumeName(names.project))
-
-/**
- * The folder of another Kovo whose server is on this engine under the same names (a source checkout, a second install);
- * null when there is none. Its volumes have the same names as this one's.
- * @param {EngineState} state @param {KovoNames} names @returns {string | null}
- */
-export function otherKovo(state, names) {
-  const other = state.containers.find(c => inStack(c, names) && !isStackContainer(c, names) && isKovoMade(c, names))
-  return other === undefined ? null : (other.labels[WORKING_DIR_LABEL] ?? other.name)
-}
-
 /** @param {Volume} volume @param {EngineState} state @param {KovoNames} names @returns {Owner} */
 export function volumeOwner(volume, state, names) {
   if (isLab(volume.labels[PROJECT_LABEL]) || LAB_BUILDER.test(volume.name)) return 'ours'
@@ -82,7 +62,7 @@ export function networkOwner(network, state, names) {
 /** @param {Container} c @param {EngineState} state @param {KovoNames} names @returns {Owner} */
 export function containerOwner(c, state, names) {
   if (labProjectOf(c.labels) !== undefined || LAB_BUILDER.test(c.name) || isStackContainer(c, names)) return 'ours'
-  if (inStack(c, names) && isKovoMade(c, names)) return 'unsure'
+  if (isOtherKovos(c, names)) return 'unsure'
   if (!isKovoLabelled(c.labels)) return 'foreign'
   // A scan's containers name no install. They are this Kovo's when they use its volumes, networks or images, unless
   // another Kovo that uses the same ones is here.
@@ -94,11 +74,6 @@ export function containerOwner(c, state, names) {
   const tied = [...c.volumes, ...c.networks].some(name => kovos.has(name)) || c.ref === names.workerImage || isKovoRef(c.ref)
   return tied ? 'ours' : 'unsure'
 }
-
-/** `<repository>` of an image reference. @param {string} ref */
-const repositoryOf = ref => ref.replace(/@.*$/, '').replace(/:[^:/]*$/, '')
-/** An image Kovo publishes. @param {string} ref */
-const isKovoRef = ref => [KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY].includes(repositoryOf(ref))
 
 /** Built for a lab, or published by Kovo. @param {Image} image */
 export const isKovoImage = image =>

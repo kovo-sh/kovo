@@ -13,18 +13,16 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  containerOwner, engineTime, imagesKovoUsed, isKovoImage, kovoSince, networkOwner, otherKovo, readImages, volumeOwner,
+  containerOwner, engineTime, imagesKovoUsed, isKovoImage, kovoSince, networkOwner, readImages, volumeOwner,
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDownAll } from './lab-down.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { lastLine } from './lab-network.mjs'
 import { systemDocker } from './runtime/index.mjs'
-import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
-import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
-import { compose, dockerFailure, runStackDocker, stackRuntime } from './stack-engine.mjs'
+import { compose, dockerFailure, isOwnEngine, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { dataVolumeName, pulledImages, stackPaths } from './stack-files.mjs'
-import { isForeign, isKovoLabelled, isStackContainer, leftAloneNote, readEngine, stackThings } from './stack-owner.mjs'
+import { isForeign, isKovoLabelled, isStackContainer, leftAloneNote, onlyOtherKovo, readEngine, stackThings } from './stack-owner.mjs'
 import { printedCommand } from './user-command.mjs'
 import { commandOnPath } from './util.mjs'
 
@@ -46,9 +44,6 @@ export const isFailure = result => result.kind === 'failed' || result.kind === '
 
 /** Written once Kovo's own sandbox is deleted, so that a retry does not take the user's Docker for the one Kovo used. */
 export const OWN_ENGINE_REMOVED = 'own-engine-removed'
-
-/** The engines Kovo installs for itself (`ReadyRuntime.engine`). */
-const OWN_ENGINES = new Set([VM_ENGINE, 'kovo-rootless-docker', 'wsl-kovo', KOVO_ENGINE_SOURCE])
 
 /** @param {number} bytes */
 const sizeText = bytes => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`)
@@ -98,8 +93,8 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
    * @param {import('./docker-leftovers.mjs').EngineState} state @returns {StepResult | null}
    */
   const leaveToOther = state => {
-    const other = otherKovo(state, names)
-    if (other === null || state.containers.some(c => isStackContainer(c, names))) return null
+    const other = onlyOtherKovo(state, names)
+    if (other === null) return null
     report.notes.push(`Another Kovo, from ${other}, uses the Docker on this computer, so its data there was left alone.`)
     return { kind: 'skipped', reason: `Another Kovo (${other}) uses this Docker.` }
   }
@@ -140,7 +135,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     if (!hasStack) return addSystemDocker(!own)
     try {
       const runtime = await stackRuntime(ctx, config)
-      own = OWN_ENGINES.has(runtime.engine)
+      own = isOwnEngine(runtime)
       const docker = args => runStackDocker(ctx, config, args)
       // Before the stop: Compose goes by the project name, so it would stop the other Kovo's containers.
       const state = own ? null : await readEngine(docker)
