@@ -43,10 +43,10 @@ const RETRY_AFTER_MS = 7_000
 const RATE_LIMITED: FaultPlan = {
   http: { kind: 'http_429', retryAfter: 'numeric', seconds: RETRY_AFTER_MS / 1000 },
 }
-/** Rate limited on its first request only. */
-const limitedOnce = (id: string): SimProfile => ({
+/** Rate limited on its first `times` requests only. */
+const limited = (id: string, times: number): SimProfile => ({
   id,
-  fault: n => (n === 1 ? RATE_LIMITED : undefined),
+  fault: n => (n <= times ? RATE_LIMITED : undefined),
 })
 
 /** An unhurried run of the vulnerable twin on one steady profile. */
@@ -75,7 +75,7 @@ const sharedScan = (options: SimScanOptions): (() => Promise<SimScan>) => {
 }
 
 /** The first profile is rate limited once and the second is steady. */
-const FAILOVER: SimScanOptions = { ...UNHURRIED, profiles: [limitedOnce('p1'), steady('p2')] }
+const FAILOVER: SimScanOptions = { ...UNHURRIED, profiles: [limited('p1', 2), steady('p2')] }
 const failoverScan = sharedScan(FAILOVER)
 
 /** Everything a seed decides; ids minted by the store and the kernel are random by design and absent here. */
@@ -187,7 +187,7 @@ describe('TP-1: the stop gate trips while three workers prove', () => {
 
 describe('TP-2: rate limits and clock jumps in virtual time', () => {
   test('a lone profile waits out exactly its Retry-After', async () => {
-    const s = await scan({ ...UNHURRIED, profiles: [limitedOnce('p1')] })
+    const s = await scan({ ...UNHURRIED, profiles: [limited('p1', 1)] })
     const wait = only(
       s.events.filter(e => e.kind === 'v9.option7.provider_retry_after'),
       'Retry-After wait',
@@ -197,10 +197,12 @@ describe('TP-2: rate limits and clock jumps in virtual time', () => {
     assert.equal(s.confirmedRows.length, COLLECTIONS.length)
   })
 
-  test('with a second profile the turn fails over at once and stays there while the first cools', async () => {
+  test('with a second profile the turn retries once, fails over and stays there while the first cools', async () => {
     const s = await failoverScan()
-    const [refused, ...rest] = s.modelRequests
-    assert.equal(refused?.profileId, 'p1')
+    const [refused, retried, ...rest] = s.modelRequests
+    assert.deepEqual([refused?.profileId, retried?.profileId], ['p1', 'p1'])
+    const wait = only(at(s, 'v9.option7.provider_peak_load_retry'), 'retry wait')
+    assert.equal(retried?.atMs, wait + RETRY_AFTER_MS)
     assert.equal(only(at(s, 'v9.option7.provider_failover'), 'failover'), rest[0]?.atMs)
     assert.ok(rest.every(r => r.profileId === 'p2'))
     assert.equal(s.confirmedRows.length, COLLECTIONS.length)

@@ -1,0 +1,74 @@
+/**
+ * The v9 turn's one same-profile retry of a peak-load rejection (429 / 529).
+ *
+ * The rejected attempt is not recorded on the run-shared circuit, so it neither demotes the profile for the failback hold
+ * nor moves the turn to a cold sibling; only the retry's own failure does. The plan is the one the runtime `providerPool`
+ * uses (`planPeakLoadRetry`).
+ */
+import type { HostRuntime } from '../core/fx/host-runtime.ts'
+import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
+import { planPeakLoadRetry } from '../runtime/llm/model-pool.ts'
+import type { ProviderFailureError } from '../runtime/llm/provider-core-errors.ts'
+import type { Run, Store } from '../store.ts'
+import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
+import type { Option7TurnRequest } from './engine-contracts.ts'
+
+export interface PeakLoadRetryInput {
+  readonly storage: Store
+  readonly runtime: HostRuntime
+  readonly run: Run
+  readonly signal: AbortSignal
+  readonly horizon: StallCreditedRunTimeHorizon
+  readonly req: Option7TurnRequest
+  readonly profileId: string
+  /** The attempt's typed failure when the provider refused it before accepting a stream, else `null`. */
+  readonly rejection: ProviderFailureError | null
+  /** Attempts this turn already sent to the profile before the rejected one. */
+  readonly attempt: number
+  /** Peak-load retries this turn already spent on any profile. */
+  readonly spentRetries: number
+  /** The caller's re-send budget; absent: one per turn, like a multi-profile `providerPool` call. */
+  readonly maxTransportRetries?: number
+}
+
+/**
+ * Wait for the retry and return the milliseconds waited, or `null` when the rejection earns none (the caller records the
+ * failure and fails over). An abort ends the wait early: the caller re-checks its run limits before sending again.
+ */
+export async function awaitPeakLoadRetry(input: PeakLoadRetryInput): Promise<number | null> {
+  const { rejection, req, profileId, runtime } = input
+  if (rejection === null) return null
+  const waitMs = planPeakLoadRetry(rejection, {
+    attempt: input.attempt,
+    transientAttempts: input.spentRetries,
+    maxTransportRetries: input.maxTransportRetries ?? 1,
+    random: defaultRuntimeEnv().random,
+  })
+  if (waitMs === null || waitMs >= input.horizon.remainingMs()) return null
+  try {
+    input.storage.event(
+      input.run.id,
+      'v9.option7.provider_peak_load_retry',
+      `Option 7 v9 retrying ${profileId} once in ${waitMs}ms on ${req.asset.assetId} turn ${req.turn}.`,
+      {
+        assetId: req.asset.assetId,
+        turn: req.turn,
+        profileId,
+        failureKind: rejection.kind,
+        status: rejection.status ?? null,
+        retryAfterMs: rejection.retryAfterMs ?? null,
+        waitMs,
+      },
+    )
+  } catch {
+    /* telemetry is additive */
+  }
+  const startedAtMs = runtime.monotonicNow()
+  const signal = AbortSignal.any(req.signal ? [input.signal, req.signal] : [input.signal])
+  try {
+    await runtime.sleep(waitMs, signal)
+  } catch (err) {
+    if (!signal.aborted) throw err
+  }
+  return Math.round(runtime.monotonicNow() - startedAtMs)
+}

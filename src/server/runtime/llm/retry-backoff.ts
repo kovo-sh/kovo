@@ -93,6 +93,16 @@ export function computeProviderRetryBackoffMs(input: {
   return Math.floor(floorMs + unitDraw(input.random) * (capMs - floorMs))
 }
 
+/** Wait before the one same-profile retry of a peak-load rejection: the provider's `Retry-After`, else uniform jitter. */
+export function computePeakLoadRetryMs(input: {
+  retryAfterMs?: number
+  random: RuntimeEnv['random']
+}): number {
+  if (input.retryAfterMs !== undefined) return Math.max(0, Math.floor(input.retryAfterMs))
+  const { minMs, maxMs } = FAILURE_POLICY.transport.peakLoadRetryJitterMs
+  return Math.floor(minMs + unitDraw(input.random) * (maxMs - minMs))
+}
+
 /**
  * Pool sibling-cooldown wake time: the soonest sibling's `waitMs` plus a jittered spread
  * (`LLM_POOL_COOLDOWN_WAIT_BOUNDS.wakeSpreadMaxMs` / `wakeSpreadFraction`) past its `recoversAtMs`, so concurrent calls

@@ -171,7 +171,7 @@ for (const protocol of ['responses', 'chat-completions', 'messages'] as const) {
     // `messages` has no OpenAI reasoning knob to refuse; every protocol can refuse a forced tool choice.
     const refusals = protocol === 'messages' ? [toolChoice400] : [reasoning400, toolChoice400]
     const { sent, attempts, conversationParses } = await runTurns(t, protocol, [
-      () => served200(protocol), // pins the primary: only a warm profile is retried after a 429
+      () => served200(protocol), // pins the primary, which is retried once after a 429
       ...refusals,
       rateLimit429,
       rateLimit429,

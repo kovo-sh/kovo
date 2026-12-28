@@ -86,8 +86,6 @@ interface PoolCallContext {
   readonly scenario: string
   readonly options: ProviderOptions
   readonly testSeams: ProviderTestSeams
-  /** The session's warm (last-served) profile. */
-  readonly pinnedId: () => string | null
   readonly callCounter: { count: number; readonly maxCalls: number }
   readonly emitTelemetry: ReturnType<typeof createTelemetryEmitter>
   readonly retryBaseMs: number
@@ -201,10 +199,9 @@ async function* runPoolRound(
 
       const { typed, attempt } = settled
       // An accepted stream that failed is not re-sent to the profile that failed it: only a sibling may take over.
-      const retryMs = attempt.streamAccepted
+      const retry = attempt.streamAccepted
         ? null
         : planSameProfileRetry(typed, {
-            isPinned: candidate.id === ctx.pinnedId(),
             isLastCandidate: idx === ordered.length - 1,
             attempt: sameProfileAttempt,
             transientAttempts: state.transientAttempts,
@@ -212,6 +209,9 @@ async function* runPoolRound(
             baseMs: ctx.retryBaseMs,
             random: defaultRuntimeEnv().random,
           })
+      const retryMs = retry?.waitMs ?? null
+      // A first peak-load rejection says nothing of the profile's health yet: only its failed retry opens a cooldown.
+      if (retry?.kind !== 'peak_load') ctx.noteCandidateFailure(candidate, typed, route.sessionKey)
       state.exhaustion.note(typed)
       if (typed.kind === 'context_overflow')
         state.overflowedWindow = Math.max(state.overflowedWindow, candidate.contextWindow)
@@ -237,7 +237,7 @@ async function* runPoolRound(
 type PoolAttemptSettlement =
   /** The attempt settled the call: served, aborted, or failed past the safe window. */
   | { readonly kind: 'final' }
-  /** Failed before any model output with a failure another attempt may recover from. */
+  /** Failed before any model output with a failure another attempt may recover from; the round records its health. */
   | {
       readonly kind: 'failover'
       readonly typed: ProviderFailureError
@@ -308,10 +308,7 @@ async function* runPoolAttempt(
       profileId: candidate.id,
     })
     if (typed) box.lastFailure = typed
-    if (!pastSafeWindow && typed && canFailover(typed)) {
-      ctx.noteCandidateFailure(candidate, typed, session)
-      return { kind: 'failover', typed, attempt }
-    }
+    if (!pastSafeWindow && typed && canFailover(typed)) return { kind: 'failover', typed, attempt }
     recordAttemptFailure(ctx.emitTelemetry, candidate, attempt, typed, false, null)
     if (!result) {
       box.thrown = typed ?? failed.error
@@ -385,7 +382,6 @@ export function openProviderPool(
     scenario,
     options,
     testSeams,
-    pinnedId: () => affinity.pinnedId,
     callCounter: { count: 0, maxCalls: options.maxCalls ?? Number.POSITIVE_INFINITY },
     emitTelemetry: createTelemetryEmitter(options),
     retryBaseMs:
