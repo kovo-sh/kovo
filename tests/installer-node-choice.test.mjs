@@ -235,11 +235,7 @@ describe('install.sh picks a Node.js that works', { skip, concurrency: true }, (
 
   test('a silent crash names the exit code, and a long loader error is shortened with a count', async t => {
     const silent = computer()
-    const crash = await silent.install(
-      t,
-      [],
-      silent.publish('linux-x64', '#!/bin/sh\nexit 132\n'),
-    )
+    const crash = await silent.install(t, [], silent.publish('linux-x64', '#!/bin/sh\nexit 132\n'))
     assert.equal(crash.status, 1)
     assert.ok(crash.stderr.endsWith(`stopped with exit code 132\n${CANNOT_RUN}`), crash.stderr)
 
