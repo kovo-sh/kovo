@@ -416,18 +416,19 @@ function resolveTierTimeouts(
         totalTimeoutMs: Math.max(120_000, tierFloor.total),
         slowTurnThresholdMs: tierFloor.slowTurn,
       }
+    // A thinking tier's judge windows never undercut the tier floor: the model is silent before its one report.
     case 'dedupe-judge':
       return {
-        firstEventTimeoutMs: tier === 'reasoning' ? tierFloor.firstEvent : 30_000,
-        idleTimeoutMs: tier === 'reasoning' ? tierFloor.idle : 30_000,
-        totalTimeoutMs: tier === 'reasoning' ? Math.max(90_000, tierFloor.total) : 45_000,
+        firstEventTimeoutMs: tier !== 'fast' ? tierFloor.firstEvent : 30_000,
+        idleTimeoutMs: tier !== 'fast' ? tierFloor.idle : 30_000,
+        totalTimeoutMs: tier !== 'fast' ? Math.max(90_000, tierFloor.total) : 45_000,
         slowTurnThresholdMs: tierFloor.slowTurn,
       }
     case 'approval-safety-judge':
       return {
-        firstEventTimeoutMs: tier === 'reasoning' ? tierFloor.firstEvent : 20_000,
-        idleTimeoutMs: tier === 'reasoning' ? tierFloor.idle : 20_000,
-        totalTimeoutMs: tier === 'reasoning' ? Math.max(90_000, tierFloor.total) : 30_000,
+        firstEventTimeoutMs: tier !== 'fast' ? tierFloor.firstEvent : 20_000,
+        idleTimeoutMs: tier !== 'fast' ? tierFloor.idle : 20_000,
+        totalTimeoutMs: tier !== 'fast' ? Math.max(90_000, tierFloor.total) : 30_000,
         slowTurnThresholdMs: tierFloor.slowTurn,
       }
     case 'connection':
