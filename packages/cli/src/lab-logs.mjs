@@ -123,7 +123,7 @@ export async function cmdLabLogs(ctx, flags, overrides = {}, positionals = []) {
   return onboardingCommand(ctx, flags, 'lab logs', async plainEmit => {
     const deps = { gitTopLevel, labEngine, ...overrides }
     const home = resolveHome(ctx)
-    const lab = await resolveLabRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
+    const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
     const emit = labScopedEmit(plainEmit, lab)
     const range = logRange(flags)
     const engine = deps.labEngine(ctx, home)

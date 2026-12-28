@@ -47,14 +47,24 @@ export function readLabRecord(home, project) {
   return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts }
 }
 
-/** The labs Kovo booted (`<kovoHome>/labs/*.json`). @param {string} home @returns {LabRecord[]} */
-export function bootedLabs(home) {
+/** @param {string} home @returns {{ project: string, record: LabRecord }[]} */
+function labRecords(home) {
   if (!existsSync(labsDir(home))) return []
   return readdirSync(labsDir(home))
     .filter(name => name.endsWith('.json'))
-    .map(name => readLabRecord(home, name.slice(0, -'.json'.length)))
-    .filter(rec => rec !== null)
+    .map(name => name.slice(0, -'.json'.length))
+    .flatMap(project => {
+      const record = readLabRecord(home, project)
+      return record === null ? [] : [{ project, record }]
+    })
 }
+
+/** The labs Kovo booted (`<kovoHome>/labs/*.json`). @param {string} home @returns {LabRecord[]} */
+export const bootedLabs = home => labRecords(home).map(({ record }) => record)
+
+/** The app folder of each lab Kovo can restart, as the sandbox sees it. @param {string} home @returns {{ project: string, root: string }[]} */
+export const labRoots = home =>
+  labRecords(home).flatMap(({ project, record }) => (record.restore === null ? [] : [{ project, root: record.restore.root }]))
 
 /**
  * Record the lab ports now forwarded from host 127.0.0.1, so a later liveness check reads a missing forward (e.g.

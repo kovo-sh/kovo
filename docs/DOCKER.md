@@ -45,7 +45,7 @@ Tag conventions:
 | -------------------------------------------------- | ------------------------------------------------------------------------- |
 | Approved release (`release.yml`, `vX.Y.Z`)         | `vX.Y.Z`, `X.Y`, `latest` (non-prerelease, unless `publish_latest=false`) |
 | Approved prerelease (`release.yml`, `vX.Y.Z-rc.1`) | `vX.Y.Z-rc.1`                                                             |
-| Push to `main`                                     | `edge`, `sha-<7-char>`                                                    |
+| Push to `main`                                     | `edge`, `sha-<commit>`, `sha-<7-char>`                                    |
 
 ## `docker-socket-proxy` security model
 

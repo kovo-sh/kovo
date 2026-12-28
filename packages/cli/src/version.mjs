@@ -70,7 +70,16 @@ const INSTALL_REF_RE = /^[A-Za-z0-9._/-]{1,200}$/
 const COMMIT_RE = /^[0-9a-f]{40}$/
 const REINSTALL_HINT = 'Re-run the installer from https://kovo.sh/llms-install.md to rewrite it.'
 
-const shaTag = commit => `sha-${commit.slice(0, 7)}`
+/** The image tag of a commit. */
+const shaTag = commit => `sha-${commit}`
+
+/**
+ * The tag names the image of `commit`. An image published before images had the full name has only the short one, which another
+ * commit can share: the installer took it only when the image's own label named this commit, and `server-pin.mjs` checks that
+ * label again before the server starts.
+ * @param {unknown} tag @param {string} commit @returns {tag is string}
+ */
+const isTagOf = (tag, commit) => tag === shaTag(commit) || tag === `sha-${commit.slice(0, 7)}`
 
 function malformed(detail) {
   return new CliError(`The Kovo install record (install.json beside the CLI) is malformed: ${detail}.`, { hint: REINSTALL_HINT })
@@ -87,12 +96,12 @@ function parseServerRecord(server, commit) {
   switch (record.kind) {
     case 'exact':
       if (commit === null) throw malformed('an "exact" server pin needs the 40-hex CLI "commit"')
-      if (record.imageTag !== shaTag(commit)) throw malformed(`"server.imageTag" must be "${shaTag(commit)}" for commit ${commit}`)
+      if (!isTagOf(record.imageTag, commit)) throw malformed(`"server.imageTag" must be "${shaTag(commit)}" for commit ${commit}`)
       return { kind: 'exact', imageTag: record.imageTag }
     case 'nearest_image': {
       const imageCommit = record.imageCommit
       if (typeof imageCommit !== 'string' || !COMMIT_RE.test(imageCommit)) throw malformed('"server.imageCommit" must be a 40-hex commit')
-      if (record.imageTag !== shaTag(imageCommit)) throw malformed(`"server.imageTag" must be "${shaTag(imageCommit)}"`)
+      if (!isTagOf(record.imageTag, imageCommit)) throw malformed(`"server.imageTag" must be "${shaTag(imageCommit)}"`)
       return { kind: 'nearest_image', imageTag: record.imageTag, imageCommit }
     }
     default:

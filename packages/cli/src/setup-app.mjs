@@ -2,6 +2,7 @@
 // as a project, and an app flag that names another app than the chosen one changes the app.
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
+import { appFolders, knownFolder } from './app-folder.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
@@ -91,7 +92,8 @@ const describeApp = app => (app.kind === 'url' ? app.url : app.kind === 'github'
  */
 export async function changeApp(ctx, home, state, choice, flags, deps) {
   const old = /** @type {SetupApp} */ (state.app)
-  if (await matches(ctx, choice, old, deps.gitTopLevel)) return { kind: 'same' }
+  const known = path => knownFolder(home, appFolders(state), path)
+  if (await matches(ctx, choice, old, deps.gitTopLevel, known)) return { kind: 'same' }
   if (isPassed(state.steps.start)) assertNoScan((await deps.sandboxUse(ctx, home)).scans, old)
   const picked = await deps.pickApp(ctx, flags, deps, false)
   if (picked.kind === 'needs_human') return picked
@@ -148,17 +150,22 @@ export async function stopLeftLabs(ctx, home, state, deps, say) {
   return next
 }
 
-/** @param {object} ctx @param {AppChoice} choice @param {SetupApp} app @param {(ctx: object) => Promise<string | null>} gitTopLevel */
-async function matches(ctx, choice, app, gitTopLevel) {
+/**
+ * @param {object} ctx @param {AppChoice} choice @param {SetupApp} app @param {(ctx: object) => Promise<string | null>} gitTopLevel
+ * @param {(path: string) => string} known the path Kovo knows a folder by
+ */
+async function matches(ctx, choice, app, gitTopLevel, known) {
   switch (choice.kind) {
     case 'running_url':
       return app.kind === 'url' && URL.canParse(choice.url) && new URL(choice.url).origin === app.url
     case 'github':
       return app.kind === 'github' && app.url === choice.url
     case 'folder':
-      return app.kind !== 'url' && app.path === resolve(/** @type {any} */ (ctx).cwd, choice.path)
-    case 'current':
-      return app.kind !== 'url' && app.path === (await gitTopLevel(ctx))
+      return app.kind !== 'url' && app.path === known(resolve(/** @type {any} */ (ctx).cwd, choice.path))
+    case 'current': {
+      const top = await gitTopLevel(ctx)
+      return app.kind !== 'url' && top !== null && app.path === known(top)
+    }
     default:
       throw new CliError('Unexpected app option.')
   }

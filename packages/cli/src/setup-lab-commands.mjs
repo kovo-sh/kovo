@@ -70,7 +70,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
     const state = loadSetupState(home, ctx.now())
-    const lab = await resolveLabRepo(ctx, flags, deps, state)
+    const lab = await resolveLabRepo(ctx, home, flags, deps, state)
     const { repo, selectedRepo } = lab
     const emit = labScopedEmit(plainEmit, lab)
     const port = flags.port === undefined ? null : Number(flags.port)
@@ -144,7 +144,7 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'lab down', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
-    const lab = await resolveLabRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
+    const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
     const { repo } = lab
     const emit = labScopedEmit(plainEmit, lab)
     const project = labProjectName(repo)

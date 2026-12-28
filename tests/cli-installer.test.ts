@@ -2,7 +2,7 @@
  * install/install.sh end to end against loopback fixtures: the default path installs `@kovo-sh/cli` from a fake npm
  * registry at the exact `latest` dist-tag version (real npm, `--ignore-scripts`, sha512 integrity), then runs
  * `npm audit signatures` and fails closed on an invalid signature; KOVO_INSTALL_REF keeps the GitHub source tarball
- * path, at the commit whose two ghcr.io `sha-<7 hex>` server images are published (exact pair for main and tags,
+ * path, at the commit whose two ghcr.io `sha-<commit>` server images are published (exact pair for main and tags,
  * `nearest_image` for a branch tip without images); an npm failure stops with a clear error and never falls back to
  * GitHub; non-loopback test overrides are refused.
  *
@@ -154,7 +154,7 @@ function buildFixtures(dir: string): Omit<Fixture, 'server' | 'base' | 'requests
   return { dir, runtime, packs, sourceTarball, oldNodeDir }
 }
 
-/** One commit of the fake repo; `images` lists the ghcr.io images published as `sha-<7 hex>` for it. */
+/** One commit of the fake repo; `images` lists the ghcr.io images published as `sha-<commit>` for it. */
 type FakeCommit = { sha: string; parents: string[]; images: string[] }
 /** `log` is `git log <ref>` order (newest first, side-branch commits interleaved), as GitHub's commits API lists it. */
 type FakeGit = { ref: string; tag: boolean; log: FakeCommit[] }
@@ -165,6 +165,8 @@ const BOTH = ['kovo', 'kovo-worker']
 const FAKE_GITHUB_PAGE = 4
 
 const fakeSha = (label: string) => createHash('sha1').update(label).digest('hex')
+const tagOf = (sha: string) => `sha-${sha}`
+/** The start of every name an image of this commit can have. */
 const tag7 = (sha: string) => `sha-${sha.slice(0, 7)}`
 /** A linear first-parent chain, newest first: `images[i]` is what ghcr.io has for commit i. */
 function linear(label: string, images: string[][]): FakeCommit[] {
@@ -215,13 +217,16 @@ function serveGit(
     else json({ errors: [{ code: 'DENIED' }] }, 403)
     return true
   }
-  const manifest = /^\/ghcr\/v2\/kovo-sh\/(kovo|kovo-worker)\/manifests\/sha-([0-9a-f]{7})$/.exec(
-    path,
-  )
+  const manifest =
+    /^\/ghcr\/v2\/kovo-sh\/(kovo|kovo-worker)\/manifests\/sha-([0-9a-f]{40}|[0-9a-f]{7})$/.exec(
+      path,
+    )
   if (manifest) {
-    const [, image, short] = manifest
-    const authorized = req.method === 'HEAD' && req.headers.authorization === `Bearer anon-${image}`
-    const found = git.log.some(c => c.sha.startsWith(short) && c.images.includes(image))
+    const [, image, commit] = manifest
+    // The labels of an image that has only a short name are read (`image-name-full-commit.test.mjs`); here none has one.
+    const method = commit.length === 40 ? 'HEAD' : 'GET'
+    const authorized = req.method === method && req.headers.authorization === `Bearer anon-${image}`
+    const found = git.log.some(c => c.sha === commit && c.images.includes(image))
     json({}, !authorized ? 401 : found ? 200 : 404)
     return true
   }
@@ -423,7 +428,9 @@ describe('install.sh', { skip, concurrency: true }, () => {
   const sourceRequests = (c: ReturnType<typeof newCase>) =>
     c.requests().filter(r => r.startsWith('/codeload/'))
   const manifestRequests = (c: ReturnType<typeof newCase>, image: string) =>
-    c.requests().filter(r => r.startsWith(`/ghcr/v2/kovo-sh/${image}/manifests/`))
+    c
+      .requests()
+      .filter(r => new RegExp(`^/ghcr/v2/kovo-sh/${image}/manifests/sha-[0-9a-f]{40}$`).test(r))
 
   test('KOVO_INSTALL_REF: a branch tip with both images installs that exact commit from GitHub, never the registry', async t => {
     const log = linear('exact-tip', [BOTH, BOTH])
@@ -434,7 +441,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.deepEqual(readMeta(c.home), {
       ref: 'test-branch',
       commit: tip,
-      server: { kind: 'exact', imageTag: tag7(tip) },
+      server: { kind: 'exact', imageTag: tagOf(tip) },
     })
     assert.equal(
       readFileSync(join(c.home, '.kovo', 'cli', '.install-ref'), 'utf8').trim(),
@@ -459,7 +466,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.deepEqual(readMeta(c.home), {
       ref: 'v9.9.9',
       commit: picked,
-      server: { kind: 'exact', imageTag: tag7(picked) },
+      server: { kind: 'exact', imageTag: tagOf(picked) },
       behind: { newestCommit: log[0].sha, skipped: 1 },
     })
     assert.match(
@@ -491,7 +498,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.deepEqual(readMeta(c.home), {
       ref: 'main',
       commit: p4,
-      server: { kind: 'exact', imageTag: tag7(p4) },
+      server: { kind: 'exact', imageTag: tagOf(p4) },
       behind: { newestCommit: m0, skipped: 4 },
     })
     assert.match(
@@ -519,7 +526,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.deepEqual(readMeta(c.home), {
       ref: 'feature/x',
       commit: tip,
-      server: { kind: 'nearest_image', imageTag: tag7(nearest), imageCommit: nearest },
+      server: { kind: 'nearest_image', imageTag: tagOf(nearest), imageCommit: nearest },
     })
     assert.match(
       res.stderr,
