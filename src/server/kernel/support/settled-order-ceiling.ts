@@ -48,7 +48,7 @@ export const isIdSpelling = (key: string): boolean =>
 const MONEY_TEXT =
   // @syntactic-regex: lexer a decimal, grouped or not (`1,400.00`, `1.400,00`), beside a currency sign or ISO 4217 code
   /^(?:[a-z]{0,3}\p{Sc}|[a-z]{3})?\s?(?:(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?|(\d+|\d{1,3}(?:\.\d{3})+),(\d{1,2}))\s?(?:\p{Sc}|[a-z]{3})?$/iu
-// @syntactic-regex: lexer the group separators of such a decimal
+// @syntactic-regex: lexer `[.,]` — the group separators of such a decimal
 const GROUPING = /[.,]/g
 
 /** The amount a scalar shows: a finite number, or a whole string that is one decimal amount. */
