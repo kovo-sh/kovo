@@ -69,6 +69,17 @@ export interface AppShape {
   readonly anonymousWrites?: 'refused' | 'accepts_and_ignores'
   /** `unresolved`: the host holds no login identity of alice, so the lab DB pins her to no user row. */
   readonly aliceIdentity?: 'resolved' | 'unresolved'
+  /** Tables of the app's own beside its records, seeded in every universe, and what each served write does to them. */
+  readonly beside?: Beside
+}
+
+export interface Beside {
+  /** Seeds the tables, given the row ids of the probed record and of each user. */
+  readonly seed: (at: { readonly record: string; readonly users: typeof USERS }) => string
+  /** Runs inside each write served to `by` of the record `record`. */
+  readonly onWrite: (db: DatabaseSync, record: string, by: string) => void
+  /** Whether a row beside the records grants `by` the write of `record` (whatever the guard says). */
+  readonly grants?: (db: DatabaseSync, record: string, by: string) => boolean
 }
 
 /** One write the app received: who sent which bytes, its answer, and whether it moved a row. */
@@ -92,6 +103,7 @@ export async function prove(
     carolOwnWrites = 'served',
     anonymousWrites = 'refused',
     aliceIdentity = 'resolved',
+    beside,
   }: AppShape = {},
 ) {
   const bob = plantOf('bob')
@@ -134,13 +146,15 @@ export async function prove(
           ]
         : [403, { error: 'forbidden' }]
     if (req.actor === 'carol' && carolOwnWrites === 'refused') return [403, { error: 'forbidden' }]
-    const allowed = mine || guard === 'open' || (guard === 'peer_denied' && req.actor !== 'carol')
+    const allowed = mine || guard === 'open' || (guard === 'peer_denied' && req.actor !== 'carol') ||
+      beside?.grants?.(db, id, req.actor) === true
     if (!allowed) return [403, { error: 'forbidden' }]
     if (method === 'DELETE') db.prepare('DELETE FROM records WHERE id = ?').run(id)
     if (json.note !== undefined)
       db.prepare('UPDATE records SET note = ? WHERE id = ?').run(String(json.note), id)
     if (json.exported !== undefined)
       db.prepare('UPDATE records SET exported = ? WHERE id = ?').run(Number(json.exported), id)
+    beside?.onWrite(db, id, req.actor)
     return [200, writeReply === 'echoes_write' ? { ok: true, note: json.note } : { ok: true }]
   }
 
@@ -155,6 +169,7 @@ export async function prove(
     const plant = seed.prepare('INSERT INTO records (id, owner_id, title) VALUES (?, ?, ?)')
     plant.run(bob.pk, USERS.bob, bob.plaintext)
     for (const c of carols) plant.run(c.pk, USERS.carol, c.plaintext)
+    if (beside !== undefined) seed.exec(beside.seed({ record: bob.pk, users: USERS }))
     seed.close()
     const writes: Write[] = []
     const origin = await startJsonFixture(t, personas, req => {

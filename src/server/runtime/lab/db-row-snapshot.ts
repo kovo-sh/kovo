@@ -103,7 +103,7 @@ export interface DbSnapshotReadOutcome {
   readonly ownershipDigest: string
   /** Every declared key a value of the read could link rows through (`projectLinkCatalog`; `null`: no whole read). */
   readonly linkCatalog: DbLinkCatalogFact | null
-  /** Possible undeclared links born since the bracket's first read, left out of `links` (`Classified.softLinksBorn`). */
+  /** Possible undeclared links the bracket's first read did not hold, left out of `links` (`Classified.softLinksBorn`). */
   readonly softLinksBorn: number
   readonly capture: DbRowRead
   readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
