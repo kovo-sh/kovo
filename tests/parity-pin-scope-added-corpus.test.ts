@@ -32,9 +32,8 @@ import { computeImpactedTests, type ImpactResult } from '../scripts/lib/test-imp
 import { SHARD_COUNT, shardOf } from './helpers/dj-prove-cross-oracle-parity.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-const SHARDS = 24
 const shardFile = (k: number): string => `tests/dj-prove-cross-oracle-parity-shard-${k}.test.ts`
-const ALL_SHARDS = Array.from({ length: SHARDS }, (_, k) => shardFile(k)).sort()
+const ALL_SHARDS = Array.from({ length: SHARD_COUNT }, (_, k) => shardFile(k)).sort()
 const INDEX_PIN = 'tests/dj-prove-cross-oracle-parity.test.ts'
 const GUARDS = [
   'tests/kernel-parity-pin.test.ts',
@@ -72,7 +71,7 @@ const git = (root: string, ...args: string[]): string =>
     { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   )
 
-/** Committed mini-repo: 24 shards + guards reading the corpus dir, case/oracle-naming suites, a kernel file, `extra`. */
+/** Committed mini-repo: every shard + guards reading the corpus dir, case/oracle-naming suites, a kernel file, `extra`. */
 function fixture(
   t: { after: (fn: () => void) => void },
   extra: Readonly<Record<string, string>> = {},
@@ -141,7 +140,7 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     addCase(root)
     const r = impact(root, [NEW_CASE])
     assert.equal(r.mode, 'scoped', r.reason)
-    const own = shardFile(parityShardOf('new-case-fp.json', SHARDS))
+    const own = shardFile(parityShardOf('new-case-fp.json', SHARD_COUNT))
     assert.deepEqual(shardsOf(r.selectedTests), [own], r.reason)
     for (const g of [
       ...GUARDS,
@@ -155,7 +154,7 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
       assert.ok(!r.selectedTests.includes(skip), `${skip} not selected`)
     assert.equal(r.kernelTouched, false, r.reason)
     assert.match(r.reason, /; added parity corpus: tests\/parity\/corpus\/new-case-fp\.json -> /)
-    assert.ok(r.selectedTests.length < SHARDS, `${r.selectedTests.length} selected`)
+    assert.ok(r.selectedTests.length < SHARD_COUNT, `${r.selectedTests.length} selected`)
 
     const sel = selectMergeGateTests(root, [NEW_CASE], 'HEAD')
     assert.equal(sel.kind, 'graph', sel.reason)
@@ -173,7 +172,7 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     write(root, NEW_SIG, JSON.stringify({ id: 'new-case-fp' }))
     const r = impact(root, [NEW_CASE, NEW_SIG])
     assert.equal(r.mode, 'scoped', r.reason)
-    const own = shardFile(parityShardOf('new-case-fp.json', SHARDS))
+    const own = shardFile(parityShardOf('new-case-fp.json', SHARD_COUNT))
     assert.deepEqual(shardsOf(r.selectedTests), [own], r.reason)
     for (const g of [...GUARDS, 'tests/names-case-stem.test.ts', 'tests/names-oracle.test.ts'])
       assert.ok(r.selectedTests.includes(g), `${g} selected: ${r.selectedTests.join(', ')}`)
@@ -262,7 +261,7 @@ const modifiedFixture = (t: { after: (fn: () => void) => void }): string =>
     [CASE_B]: JSON.stringify({ id: 'case-b-id', side: 'fp' }),
   })
 const own = (file: string): string =>
-  shardFile(parityShardOf(file.slice(file.lastIndexOf('/') + 1), SHARDS))
+  shardFile(parityShardOf(file.slice(file.lastIndexOf('/') + 1), SHARD_COUNT))
 
 describe('PARITY-PIN-SCOPE: a modified corpus case selects its owning shard', () => {
   test('a modified case selects its owning shard, the index pin, the guards and the walkers only', t => {
@@ -354,7 +353,6 @@ describe('PARITY-PIN-SCOPE: a modified corpus case selects its owning shard', ()
 })
 
 test('the selector shard formula agrees with the parity helper on every real corpus case', () => {
-  assert.equal(SHARD_COUNT, SHARDS)
   const shardFiles = readdirSync(join(REPO_ROOT, 'tests')).filter(f =>
     /^dj-prove-cross-oracle-parity-shard-\d+\.test\.ts$/.test(f),
   )
