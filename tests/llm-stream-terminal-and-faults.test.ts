@@ -386,19 +386,15 @@ describe('an accepted HTTP 200 fails over until the model produces output', () =
     assert.deepEqual([primary.calls(), backup.calls()], [1, 0])
   })
 
-  for (const [name, frames, calls] of [
-    ['cut without an error frame is not re-sent', [created], 1],
-    ['ended by an error frame is re-sent once', [created, overloaded], 2],
-  ] as const)
-    test(`a lone profile's accepted stream ${name}`, async t => {
-      const server = await loopback(t, res => res.end(sse(frames)))
-      const result = await drive(
-        options => provider(profile('a', server.endpoint), 'solo', options),
-        `run-solo-accepted-${calls}`,
-      )
-      assert.equal(result.stopReason, 'error')
-      assert.equal(server.calls(), calls)
-    })
+  test('a lone profile is not re-sent a prompt whose stream it already accepted', async t => {
+    const server = await loopback(t, res => res.end(sse([created, overloaded])))
+    const result = await drive(
+      options => provider(profile('a', server.endpoint), 'solo', options),
+      'run-solo-accepted',
+    )
+    assert.equal(result.stopReason, 'error')
+    assert.equal(server.calls(), 1)
+  })
 
   test('overlapping calls on one pool each surface their own failure', async () => {
     let calls = 0

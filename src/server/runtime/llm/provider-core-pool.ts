@@ -80,6 +80,8 @@ interface PoolCallState {
 
 /** Per-pool state shared by every call (built once in `openProviderPool`). */
 interface PoolCallContext {
+  /** The pool was configured with one profile (a cooling sibling still counts as a second one). */
+  readonly loneProfile: boolean
   readonly runtime: HostRuntime
   /** The pool's abort signal (a never-aborting one when the caller passed none). */
   readonly signal: AbortSignal
@@ -198,15 +200,19 @@ async function* runPoolRound(
       if (settled.kind === 'final') return true
 
       const { typed, attempt } = settled
-      const retry = planSameProfileRetry(typed, {
-        streamAccepted: attempt.streamAccepted,
-        isLastCandidate: idx === ordered.length - 1,
-        attempt: sameProfileAttempt,
-        transientAttempts: state.transientAttempts,
-        maxTransportRetries,
-        baseMs: ctx.retryBaseMs,
-        random: defaultRuntimeEnv().random,
-      })
+      // The re-send of an accepted stream only spares a cold failover: a lone profile has none, so its caller decides.
+      const retry =
+        ctx.loneProfile && attempt.streamAccepted
+          ? null
+          : planSameProfileRetry(typed, {
+              streamAccepted: attempt.streamAccepted,
+              isLastCandidate: idx === ordered.length - 1,
+              attempt: sameProfileAttempt,
+              transientAttempts: state.transientAttempts,
+              maxTransportRetries,
+              baseMs: ctx.retryBaseMs,
+              random: defaultRuntimeEnv().random,
+            })
       const retryMs = retry?.waitMs ?? null
       // A first peak-load rejection or error frame is no evidence of the profile's health yet: only its failed retry
       // opens a cooldown.
@@ -376,6 +382,7 @@ export function openProviderPool(
     return planSiblingCooldownWait({ siblings, budgetLeftMs, random })?.waitMs ?? null
   }
   const ctx: PoolCallContext = {
+    loneProfile: profiles.length === 1,
     runtime,
     signal: options.signal ?? new AbortController().signal,
     scenario,
