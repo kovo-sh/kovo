@@ -210,7 +210,7 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
   return onboardingCommand(ctx, flags, 'lab address', async plainEmit => {
     const deps = { gitTopLevel, labEngine, ...overrides }
     const home = resolveHome(ctx)
-    const { repo, ...found } = await resolveLabRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
+    const { repo, ...found } = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
     const emit = labScopedEmit(plainEmit, { repo, ...found })
     if (positionals.length === 0)
       throw new CliError('Name the address, such as `kovo lab address http://api:3001 --json`.', { exitCode: 8 })
