@@ -192,7 +192,9 @@ describe('temporal_revocation: a later denial of the replayed read (@kernel)', (
   })
 
   test('FP c60-da3d07e7d4: any later 4xx but a 429 refuses the read, whatever its wording', () => {
-    for (const status of [400, 401, 402, 403, 404, 405, 406, 409, 410, 419, 422, 440, 451, 498, 499])
+    for (const status of [
+      400, 401, 402, 403, 404, 405, 406, 409, 410, 419, 422, 440, 451, 498, 499,
+    ])
       vetoes(logout(get('/b', status, { message: 'no' })))
     vetoes(logout(get('/b', 200, PRIVATE), get('/b', 404, null)))
   })
