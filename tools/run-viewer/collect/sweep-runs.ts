@@ -22,7 +22,7 @@ import {
 } from './manifest.ts'
 
 const DAY_MS = 86_400_000
-const GIB_BYTES = 1024 ** 3
+export const GIB_BYTES = 1024 ** 3
 
 export const DEFAULT_DEST = '~/.local/share/kovo-run-viewer/runs'
 export const DEFAULT_MIN_FREE_GB = '50'
