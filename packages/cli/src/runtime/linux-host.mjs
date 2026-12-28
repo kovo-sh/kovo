@@ -43,6 +43,7 @@ export function linuxPaths(home, env) {
     bin: join(root, 'bin'),
     docker: join(root, 'bin', 'docker'),
     rootlesskit: join(root, 'bin', 'rootlesskit'),
+    dockerd: join(root, 'bin', 'dockerd'),
     dockerdRootless: join(root, 'bin', 'dockerd-rootless.sh'),
     pluginDir: join(root, 'cli-plugins'),
     compose: join(root, 'cli-plugins', 'docker-compose'),
@@ -50,6 +51,8 @@ export function linuxPaths(home, env) {
     dataRoot: join(root, 'data'),
     /** Engine data an uninstall is deleting: no engine ever starts on half of it. */
     removedData: join(root, 'removed-data'),
+    /** An empty data folder, to find out whether the engine starts without its data (`linux-engine-data.mjs`). */
+    trialData: join(root, 'trial-data'),
     downloads: join(root, 'downloads'),
     manifest: join(root, 'install.json'),
     run,

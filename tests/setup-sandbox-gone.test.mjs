@@ -333,6 +333,8 @@ test('a lab the user booted is booted again without asking, unless its files cha
 for (const [kind, folder] of [
   ['the Kovo VM', 'runtime'],
   ["Kovo's Colima VM on macOS", 'runtime'],
+  // Its data is below the same folder: only the record and the programs go.
+  ["Kovo's rootless Docker", 'runtime/docker/install.json'],
 ]) {
   test(`${kind} lost only its programs: they are installed again, and nothing else is redone`, async t => {
     const h = await finished(t, kind)
@@ -463,10 +465,13 @@ const KEPT = {
     kind: 'a reused Docker on macOS',
     says: /Start Docker, then run/,
   },
-  "the data of Kovo's rootless Docker without its programs": {
-    kind: "Kovo's rootless Docker",
-    change: h => rmSync(join(h.home, 'runtime/docker/install.json')),
-    says: /its data is still in .*runtime\/docker\/data/,
+  "older data of Kovo's own Docker beside a removed Docker that ran Kovo last": {
+    kind: 'a reused Docker on Linux',
+    change: h => {
+      h.world.docker = 'none'
+      mkdirSync(join(h.home, 'runtime/docker/data'), { recursive: true })
+    },
+    says: /still in .*runtime\/docker\/data\. .*older data, run `kovo setup --reset --json`/,
   },
   'a VM disk whose record cannot be looked at': {
     kind: 'the Kovo VM',

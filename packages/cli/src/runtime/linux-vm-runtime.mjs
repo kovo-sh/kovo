@@ -86,11 +86,12 @@ export function createVmRuntime(ports) {
   /**
    * Boot (or attach to) the VM. @param {VmHost} host
    * @param {Awaited<ReturnType<typeof ensureVmArtifacts>>} artifacts @param {number} step job step of the boot
+   * @param {{ onlyExisting?: true }} disk
    */
-  async function boot(host, artifacts, step) {
+  async function boot(host, artifacts, step, disk) {
     if (artifacts.kind === 'failed') return vmBlocked(artifacts.reason, artifacts.remediation)
     const onProgress = message => host.notice({ kind: 'progress', label: progressLabel(message), step, total: INSTALL_STEPS })
-    const started = await ports.startVm(vmCtx(host), artifacts, { ...ports.size(), onProgress })
+    const started = await ports.startVm(vmCtx(host), artifacts, { ...ports.size(), ...disk, onProgress })
     if (started.kind === 'failed') return vmBlocked(started.reason, started.remediation)
     return { ...ready(host), session: started.session }
   }
@@ -99,7 +100,7 @@ export function createVmRuntime(ports) {
     /** @param {VmHost} host @returns {Promise<VmReady | NotReady>} */
     async detect(host) {
       const status = await ports.vmStatus(vmCtx(host))
-      if (status.kind === 'absent') return { kind: 'missing', plan: INSTALL_PLAN }
+      if (status.kind === 'absent') return { kind: 'missing', plan: VM_INSTALL_PLAN }
       if (status.kind !== 'running') return { kind: 'missing', plan: 'The Kovo VM is stopped; Kovo will start it.' }
       if (!(await ports.clientsInstalled(host))) return { kind: 'missing', plan: 'Kovo will install its Docker client tools.' }
       return ready(host)
@@ -111,8 +112,8 @@ export function createVmRuntime(ports) {
      */
     async ensureRunning(host) {
       const status = await ports.vmStatus(vmCtx(host))
-      if (status.kind === 'absent' || !(await ports.clientsInstalled(host))) return { kind: 'missing', plan: INSTALL_PLAN }
-      return boot(host, await artifactsFor(host), 1)
+      if (status.kind === 'absent' || !(await ports.clientsInstalled(host))) return { kind: 'missing', plan: VM_INSTALL_PLAN }
+      return boot(host, await artifactsFor(host), 1, { onlyExisting: true })
     },
     /** First install: download + verify the VM, install the client tools, boot and provision. @param {VmHost} host */
     async install(host) {
@@ -127,7 +128,7 @@ export function createVmRuntime(ports) {
           { title: 'Check the network connection, then resume setup', command: 'kovo setup --json' },
         ])
       }
-      return boot(host, artifacts, 3)
+      return boot(host, artifacts, 3, {})
     },
     /** The VM's state, without starting it (`kovo status`). @param {VmHost} host */
     status: host => ports.vmStatus(vmCtx(host)),
@@ -147,7 +148,7 @@ export function createVmRuntime(ports) {
   }
 }
 
-const INSTALL_PLAN =
+export const VM_INSTALL_PLAN =
   'Kovo will download QEMU and an Alpine Linux guest (official Alpine packages, pinned and SHA-256 verified) into ' +
   '~/.kovo and start a small VM with Docker inside (no password needed).'
 

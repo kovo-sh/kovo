@@ -6,14 +6,15 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { activeDockerEndpoint } from './docker-socket.mjs'
-import { check, containerLimitsChecks, engineHost, FAIL, isProbeFailure, PASS, scanWorkerCheck, WARN } from './doctor-scan-checks.mjs'
+import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker } from './doctor-engine-down.mjs'
+import {
+  check, containerLimitsChecks, engineHost, FAIL, firstLine, isProbeFailure, PASS, scanWorkerCheck, WARN,
+} from './doctor-scan-checks.mjs'
+import { keptData, keptDataChecks } from './kept-data.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
-import { identity } from './runtime/linux-host.mjs'
-import { describeBlocked, hostFixes } from './runtime/linux-root-fixes.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
 import { engineInUse, reusedDockerNote } from './runtime/reused-docker.mjs'
 import { KEEPER_BY_HAND, keeperState, keepWslUp } from './runtime/wsl-guest.mjs'
-import { reusedDockerDown } from './sandbox-left.mjs'
 import { setupLogFile } from './setup-log.mjs'
 import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
 import {
@@ -32,10 +33,6 @@ const PROXY_SOCK_TARGET = '/var/run/docker.sock'
 const WSL_SOCKET_SOURCE = 'kovo WSL distro'
 
 const isDockerSock = path => /(^|\/)docker\.sock$/.test(String(path ?? ''))
-
-function firstLine(text) {
-  return String(text ?? '').trim().split('\n').filter(Boolean).at(-1)?.slice(0, 200) ?? ''
-}
 
 function parseJson(text) {
   try {
@@ -371,66 +368,6 @@ async function wslKeeperChecks(ctx, before, engineRuns) {
   }
 }
 
-/**
- * Why the engine of a set up Kovo does not answer, from the same checks as `kovo setup`: the Docker the user already had is
- * down (`reused_down`), or what Kovo's own Linux engine still needs from this computer. The Kovo VM needs none of that.
- * @param {object} ctx @param {string} home
- * @returns {Promise<{ kind: 'not_ours' } | { kind: 'nothing' } | { kind: 'unknown', detail: string }
- *   | { kind: 'reused_down', cause: string, fix: string }
- *   | { kind: 'missing', detail: string, hint: string }>}
- */
-async function hostNeeds(ctx, home) {
-  if (!existsSync(setupStatePath(home))) return { kind: 'not_ours' }
-  try {
-    const down = await reusedDockerDown(ctx, home)
-    if (down !== null) return down
-    if (ctx.platform !== 'linux') return { kind: 'not_ours' }
-    if (selectedLinuxEngine(home) !== 'native') return { kind: 'not_ours' }
-    const host = { ...engineHost(ctx), sleep: ctx.sleep }
-    const found = await hostFixes(host, await identity(host))
-    if (found.kind === 'blocked') {
-      const { reason, remediation } = describeBlocked(found)
-      const steps = remediation.map(({ title, command }) => (command === null ? title : `${title}: \`${command}\``))
-      return { kind: 'missing', detail: reason, hint: `${steps.join('. ')}.` }
-    }
-    if (found.steps.length === 0) return { kind: 'nothing' }
-    return {
-      kind: 'missing',
-      detail: `The sandbox needs a one-time system change: ${found.reasons.join('; ')}.`,
-      hint: 'Run `kovo setup --json`: it writes one script with these changes, for an administrator of this computer to run.',
-    }
-  } catch (error) {
-    return { kind: 'unknown', detail: `Kovo could not check what this computer is missing: ${error?.message ?? error}` }
-  }
-}
-
-/** The `docker` row when the engine does not answer. @param {Awaited<ReturnType<typeof hostNeeds>>} needs */
-function dockerDownCheck(info, needs) {
-  const row = (detail, hint) => check('docker', 'Docker CLI & daemon', true, FAIL, detail, hint)
-  const said = firstLine(info.stderr) || `docker info exited ${info.code}`
-  const start = 'Start the Docker daemon / Docker Desktop and make sure your user can reach it.'
-  switch (needs.kind) {
-    case 'reused_down':
-      return row(`${needs.cause}.`, needs.fix)
-    case 'missing':
-      return row(needs.detail, needs.hint)
-    case 'nothing':
-      return row(said, "Run `kovo setup --json`: it starts Kovo's Docker engine, or says why it does not start.")
-    case 'unknown':
-      return row(`${said}; ${needs.detail}`, start)
-    case 'not_ours':
-      return row(said, info.code === 127 ? 'Install Docker (https://docs.docker.com/get-docker/).' : start)
-    default:
-      throw new Error(`unhandled host needs: ${JSON.stringify(needs)}`)
-  }
-}
-
-/** Without its engine a Docker plugin row fails too: its own words would repeat the cause or name the wrong fix. */
-const behindDocker = (row, needs) =>
-  ((needs.kind === 'missing' || needs.kind === 'reused_down') && row.status === FAIL
-    ? { ...row, detail: 'not checked: the Docker engine that Kovo uses does not run', hint: 'Fix the "Docker CLI & daemon" check first.' }
-    : row)
-
 /** Whose Docker answers, for a Kovo that is on this Linux computer and not in its VM. @param {boolean} inUse */
 async function reusedNote(ctx, home, inUse, probes) {
   if (!inUse || selectedLinuxEngine(home) !== 'native') return ''
@@ -588,7 +525,7 @@ function runtimeProbes(ctx, config) {
       return await run()
     } catch (error) {
       if (!(error instanceof CliError)) throw error
-      return { code: 1, stdout: '', stderr: error.hint ? `${error.message} ${error.hint}` : error.message }
+      return { code: 1, stdout: '', refused: error.message, stderr: error.hint ? `${error.message} ${error.hint}` : error.message }
     }
   }
   const docker = (args, options = {}) => viaRuntime(() => runStackDocker(ctx, config, args, options))
@@ -616,7 +553,7 @@ export async function runDoctor(ctx, flags) {
   // Independent probes start immediately; dependent checks chain on exactly the facts they need.
   const dockerInfo = probes.docker(['info', '--format', '{{.ServerVersion}}'])
   const dockerOkP = dockerInfo.then(info => info.code === 0)
-  const hostNeedsP = dockerInfo.then(info => (info.code === 0 ? { kind: 'nothing' } : hostNeeds(ctx, home)))
+  const hostNeedsP = dockerInfo.then(info => (info.code === 0 ? { kind: 'nothing' } : hostNeeds(ctx, home, info)))
   const composeVersion = probes.composeVersion()
   const composeOkP = composeVersion.then(cv => cv.code === 0 && compareVersions(firstLine(cv.stdout).replace(/^v/, ''), '2.0.0') >= 0)
   const canComposeP = Promise.all([dockerOkP, composeOkP]).then(([d, c]) => d && c && haveCompose)
@@ -654,7 +591,7 @@ export async function runDoctor(ctx, flags) {
       return api
         ? check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, true, api.ok ? PASS : FAIL, api.detail, api.hint)
         : check('docker-api', `Docker Engine API >= ${MIN_DOCKER_API_VERSION}`, false, WARN, 'skipped (Docker daemon unavailable)',
-          'Start the Docker daemon, then re-run `kovo doctor`.')
+          dockerApiHint(await hostNeedsP))
     }),
 
     // 2c. Chromium sandbox where Kovo runs it: a sandboxed launch in the kovo container (`sandbox-userns.mjs`); a probe
@@ -757,10 +694,10 @@ export async function runDoctor(ctx, flags) {
   // After the Docker probes: resolving the runtime may just have started the engine.
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
-      ...(await wslKeeperChecks(ctx, keeper, await dockerOkP))],
+      ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...keptDataChecks(await keptData(ctx))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
-  const runtimeProfile = await runtimeProfileP
+  const runtimeProfile = profileBehindDocker(await runtimeProfileP, await hostNeedsP)
   const ok = checks.every(c => !c.required || c.status !== FAIL)
   if (flags.json) {
     emitAgentEnvelope(doctorEnvelope(ctx, started, { ok, dir: home, checks, runtimeProfile }), { write: ctx.write })

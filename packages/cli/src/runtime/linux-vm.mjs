@@ -53,7 +53,8 @@ import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
  * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,
  *   firmware: string }} VmArtifacts
  * @typedef {{ title: string, command: string }} Remediation
- * @typedef {{ cpus: number, memoryMb: number, diskGb: number, onProgress: (message: string) => void }} StartOptions
+ * @typedef {{ cpus: number, memoryMb: number, diskGb: number, onProgress: (message: string) => void, onlyExisting?: true }}
+ *   StartOptions `onlyExisting`: start the disk that is there, and never make a new one
  * @typedef {'kvm' | 'tcg'} Accel
  * @typedef {{ hostPort: number, guestPort: number }} Forward
  * @typedef {{ sshPort: number, accel: Accel, forwards: Forward[] }} RunState
@@ -183,6 +184,10 @@ async function instanceFor(ctx, p, artifacts, opts, disk) {
     case 'recorded':
       return { kind: 'ok', instance: disk.instance }
     case 'none': {
+      // It was there before this start's turn came: another command set it aside, and its user has to hear that first.
+      if (opts.onlyExisting) {
+        return { kind: 'failed', reason: "The disk of Kovo's VM is no longer in use. Run setup again to make a new one." }
+      }
       opts.onProgress('Creating the Kovo VM disk.')
       const created = await createDisk(ctx, p, artifacts, opts.diskGb)
       return created.kind === 'failed' ? created : { kind: 'ok', instance: created.instance }
@@ -190,7 +195,8 @@ async function instanceFor(ctx, p, artifacts, opts, disk) {
     case 'unrecorded': {
       opts.onProgress('Checking the Kovo VM disk that is already there.')
       const checked = await checkDisk(ctx, p, artifacts)
-      return checked.kind === 'failed' ? checked : { kind: 'ok', instance: await newInstance(ctx, p, disk.instance ?? {}) }
+      if (checked.kind !== 'ok') return { kind: 'failed', reason: checked.reason }
+      return { kind: 'ok', instance: await newInstance(ctx, p, disk.instance ?? {}) }
     }
     default:
       return assertNever(disk)
@@ -224,6 +230,9 @@ async function boot(ctx, p, artifacts, opts, disk) {
     await ctx.fs.rm(p.qmpSocket, { recursive: true, force: true })
     const launched = await ctx.exec(argv[0], argv.slice(1), { env: artifacts.qemu.env, timeoutMs: QEMU_LAUNCH_TIMEOUT_MS })
     if (launched.code !== 0) {
+      // Its files can say that the disk is fine when it is not: only reading the disk tells, whatever stopped QEMU.
+      const checked = await checkDisk(ctx, p, artifacts)
+      if (checked.kind === 'kept') return failed(checked.reason, retry())
       return failed(`QEMU did not start: ${(launched.stderr || launched.stdout).trim()}`, retry())
     }
     /** @type {RunState} */

@@ -21,6 +21,11 @@ export function check(id, title, required, status, detail, hint) {
   return { id, title, required, status, detail, ...(status === PASS ? {} : hint ? { hint } : {}) }
 }
 
+/** The last line a command printed, cut to what a row can show. */
+export function firstLine(text) {
+  return String(text ?? '').trim().split('\n').filter(Boolean).at(-1)?.slice(0, 200) ?? ''
+}
+
 /** A probe that could not run: Kovo's own `CliError` or a child process that failed to spawn (injected runners). */
 export const isProbeFailure = error => error instanceof CliError || String(error?.syscall ?? '').startsWith('spawn')
 

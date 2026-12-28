@@ -143,6 +143,7 @@ function engineHost(t, { linger, pid }) {
   const homedir = tempHome(t)
   const p = linux.linuxPaths(homedir, {})
   put(p.manifest, '{}\n')
+  for (const program of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) put(program, '')
   let service = false
   let background = false
   const exec = async (cmd, args) => {

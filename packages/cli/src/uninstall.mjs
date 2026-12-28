@@ -11,6 +11,7 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
 import { retireSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
+import { KEPT_DATA } from './runtime/linux-engine-data.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
 import { loadSetupState } from './setup-state.mjs'
@@ -322,7 +323,8 @@ async function removeTree(ctx, path, commandDir) {
 function linuxSandboxes(homedir) {
   const [engine, vm] = [linuxPaths(homedir), vmPaths(homedir)]
   return [
-    ...(existsSync(engine.manifest) ? [{ name: "Kovo's own Docker", data: engine.dataRoot }] : []),
+    // Its data can outlive its programs, and a later install starts on it.
+    ...([engine.manifest, engine.dataRoot].some(path => existsSync(path)) ? [{ name: "Kovo's own Docker", data: engine.dataRoot }] : []),
     ...(existsSync(vm.disk) ? [{ name: 'the Kovo VM', data: vm.disk }] : []),
   ]
 }
@@ -358,6 +360,12 @@ function hasOwnedRuntime(ctx) {
     default:
       return false
   }
+}
+
+/** Is there data of Kovo's Docker that was set aside as damaged? It is in the folder that the sandbox's cleanup deletes. */
+function hasKeptEngineData(ctx) {
+  const { root } = linuxPaths(ctx.homedir)
+  return ctx.platform === 'linux' && existsSync(root) && readdirSync(root).some(name => KEPT_DATA.test(name))
 }
 
 /**
@@ -446,7 +454,7 @@ export async function uninstallLocal(ctx, home, purge) {
   const config = resolveStackConfig(ctx, home)
   const runtimeDir = join(ctx.homedir, '.kovo', 'runtime')
   const ownedRuntime = hasOwnedRuntime(ctx)
-  const preserveRuntime = !purge && ownedRuntime
+  const preserveRuntime = !purge && (ownedRuntime || hasKeptEngineData(ctx))
   /** @type {import('./runtime/linux.mjs').KeptPackage[]} */
   let keptPackages = []
   /** @type {import('./runtime/linux.mjs').KvmGroupChange} */

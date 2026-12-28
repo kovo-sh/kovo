@@ -106,7 +106,7 @@ function computer(
   const home = join(homedir, '.kovo')
   const p = linuxPaths(homedir, {})
   put(p.manifest, '{}\n')
-  put(p.docker, '')
+  for (const program of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) put(program, '')
   put(p.unit, `"--data-root" "${p.dataRoot}"\n`)
   put(stackPaths(home).compose, 'services: {}\n')
   saveSetupState(home, {
@@ -181,6 +181,10 @@ function computer(
     }
     if (cmd === 'sh' && args[1] === 'command -v "$1"')
       return /\.exe$/.test(args.at(-1)) ? failed() : ok('/usr/bin/x\n')
+    if (cmd === p.rootlesskit) {
+      rmSync(args.at(-1), { recursive: true, force: true })
+      return ok()
+    }
     if ([cmd, ...args].includes(p.docker) || cmd === 'docker') {
       if (!world.running) return failed('not running')
       return args.includes('info') || args.includes('version') ? ok('29.0.0\n') : ok()

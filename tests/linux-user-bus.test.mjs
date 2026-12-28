@@ -102,6 +102,7 @@ function fakeHost({
       open: read,
       mkdir: async () => {},
       chmod: async () => {},
+      readdir: async () => [],
       writeFile: async (path, text) => void files.set(path, text),
       rm: async path => void files.delete(path),
     },
@@ -124,7 +125,9 @@ function fakeHost({
   }
   /** Kovo's engine is installed (nothing to download); `running`: it was started by an older Kovo, without cgroupfs. */
   const install = ({ running = false } = {}) => {
-    files.set(p.manifest, '{}\n').set(p.docker, '')
+    files.set(p.manifest, '{}\n')
+    for (const program of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit])
+      files.set(program, '')
     if (running) files.set(p.unit, linux.systemdUnit(p, [], {}, []))
     host.service = running
   }

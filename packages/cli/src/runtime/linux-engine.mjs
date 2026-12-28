@@ -10,12 +10,14 @@ import {
   systemPath,
 } from './linux-host.mjs'
 import { firewallTool } from './linux-root-fixes.mjs'
-import { cgroupDriverArgs, waitForUserManager } from './linux-session.mjs'
+import { cgroupDriverArgs, stopDockerd, waitForUserManager } from './linux-session.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 
 const ENGINE_START_POLLS = 60
 const ENGINE_START_POLL_MS = 1_000
+/** systemd waits for dockerd to exit; an engine that runs no container exits within seconds. */
+export const ENGINE_STOP_TIMEOUT_MS = 60_000
 /** The folders every unit searches after Kovo's own. */
 const UNIT_DIRS = Object.freeze(['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'])
 /**
@@ -204,9 +206,8 @@ async function logServiceFailed(ctx, start) {
  * folder is made first: dockerd follows the symlinks of its data root only when the folder is there, and with a symlink in
  * that path no container starts.
  */
-async function dockerdLaunch(ctx, ident) {
+async function dockerdLaunch(ctx, ident, dataRoot = linuxPaths(ctx.homedir).dataRoot) {
   const dns = await dockerdDns(ctx)
-  const { dataRoot } = linuxPaths(ctx.homedir)
   await ctx.fs.mkdir(dataRoot, { recursive: true, mode: 0o711 })
   const args = ['--data-root', realPath(dataRoot), ...dns.args]
   if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
@@ -288,7 +289,7 @@ async function spawnBackground(ctx, ident, launch) {
  * SubState `failed` or `dead` only: between two automatic restarts it has another SubState. A failed query says nothing.
  * @param {RuntimeCtx} ctx @param {string} mode how it was started ({@link startEngine})
  */
-async function engineEnded(ctx, mode) {
+export async function engineEnded(ctx, mode) {
   if (mode === 'systemd') {
     const state = await run(ctx, 'systemctl', ['--user', 'show', SERVICE_NAME, '--property=SubState', '--value'])
     return state.code === 0 && ['failed', 'dead'].includes(state.stdout.trim())
@@ -313,6 +314,35 @@ export async function waitForEngine(ctx, endpoint, mode) {
     await ctx.sleep(ENGINE_START_POLL_MS)
   }
   return false
+}
+
+/** Stop whatever Kovo started its engine as; its service stays set up. */
+async function haltEngine(ctx) {
+  const p = linuxPaths(ctx.homedir)
+  if (await exists(ctx, p.unit)) {
+    const limit = { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS }
+    const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], limit)
+    if (stop.code !== 0) throw new Error(`the service ${SERVICE_NAME} did not stop: ${stop.stderr.trim() || `exit ${stop.code}`}`)
+  }
+  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
+  if (pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))
+  for (const file of [p.pidfile, p.engineDir]) await ctx.fs.rm(file, { recursive: true, force: true })
+}
+
+/**
+ * Start the engine alone on `dataRoot`, in the background, see what becomes of it, and stop it.
+ * @param {RuntimeCtx} ctx @param {{ user: string, uid: string }} ident @param {string} dataRoot
+ * @returns {Promise<'answers' | 'ended' | 'silent'>} `silent`: it still runs at the limit, so it may only be slow
+ */
+export async function tryEngineOn(ctx, ident, dataRoot) {
+  await haltEngine(ctx)
+  try {
+    const { mode, xdg } = await spawnBackground(ctx, ident, await dockerdLaunch(ctx, ident, dataRoot))
+    if (await waitForEngine(ctx, `unix://${join(xdg, 'docker.sock')}`, mode)) return 'answers'
+    return (await engineEnded(ctx, mode)) ? 'ended' : 'silent'
+  } finally {
+    await haltEngine(ctx)
+  }
 }
 
 export async function engineLogTail(ctx, mode) {

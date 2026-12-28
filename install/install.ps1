@@ -523,6 +523,16 @@ if (picked === tip) {
     } else {
       "irm https://raw.githubusercontent.com/$GithubRepo/$reinstallRef/install/install.ps1 ^| iex"
     }
+    # The one envelope an agent reads on stdout when there is no Node.js to print it. cmd.exe prints `|` inside double quotes as
+    # it is, so no string in it may hold a double quote.
+    $setRef = if ($ref) { "`$env:KOVO_INSTALL_REF='$ref'; " } else { '' }
+    $fixRef = if ($ref) { $ref } else { $reinstallRef }
+    $fix = "`$env:KOVO_INSTALL_NO_SETUP='1'; ${setRef}irm https://raw.githubusercontent.com/$GithubRepo/$fixRef/install/install.ps1 | iex"
+    $noNode = '{"schemaVersion":"kovo.agent/v1","command":"kovo","status":"env_missing","exitCode":4,"data":{"message":' +
+      '"The Node.js that runs Kovo is missing or older than ' + $NodeMinVersion +
+      '. Re-run the Kovo installer in PowerShell: it keeps your setup and data."},"warnings":[],"remediation":[{"code":"next_step",' +
+      '"message":"Re-run the Kovo installer in PowerShell, then run the same kovo command again","command":"' + $fix +
+      '"}],"telemetry":{"durationMs":0,"runId":null}}'
     $shim = @(
       '@echo off',
       'rem Kovo CLI shim (written by install.ps1): runs the CLI in %USERPROFILE%\.kovo with the private Node runtime',
@@ -549,6 +559,14 @@ if (picked === tip) {
       '"%KOVO_ROOT%\runtime\node\node.exe" "%KOVO_ROOT%\cli\bin\kovo.mjs" %*',
       'exit /b %ERRORLEVEL%',
       ':stale',
+      'if "%~1"=="" goto plain',
+      'if "%~1"=="--json" goto json',
+      'shift /1',
+      'goto stale',
+      ':json',
+      "echo $noNode",
+      'exit /b 4',
+      ':plain',
       'if not defined SYSTEM_NODE set "SYSTEM_NODE=%KOVO_ROOT%\runtime\node\node.exe"',
       ">&2 echo kovo: Node.js %SYSTEM_NODE% is missing or older than $NodeMinVersion; re-run the Kovo installer in PowerShell: $reinstall",
       'exit /b 1'

@@ -12,9 +12,10 @@ import {
   BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, installBuildx, managedDocker, PINS,
 } from './linux-clients.mjs'
 import {
-  endLinger, engineEnv, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid, restartEngine, startEngine,
-  waitForEngine,
+  endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
+  restartEngine, startEngine, waitForEngine,
 } from './linux-engine.mjs'
+import { keptDataFolders, refusesData, removeDataCommand, setDataAside } from './linux-engine-data.mjs'
 import {
   exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
 } from './linux-host.mjs'
@@ -99,8 +100,6 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {RuntimeCtx & { notice(event: { kind: 'progress', label: string, step: number, total: number }): void }} CleanupCtx
  */
 
-/** systemd waits for dockerd to exit; an engine that runs no container exits within seconds. */
-const ENGINE_STOP_TIMEOUT_MS = 60_000
 /** How often a long removal says that it is still at work. */
 const REMOVAL_NOTICE_MS = 15_000
 /** `dev.kovo.run`: the label the server puts on every container of a scan (`LAB_LABELS.run`, `runNamespace`). */
@@ -189,8 +188,14 @@ async function probe(ctx) {
         : ready(engine, endpoint, clientArgv(p, client), pinnedCompose(p, client))
     }
   }
-  if ((await readOrNull(ctx, p.manifest)) !== null) return { kind: 'stopped' }
+  if ((await readOrNull(ctx, p.manifest)) !== null && (await programsThere(ctx, p))) return { kind: 'stopped' }
   return { kind: 'absent', podman }
+}
+
+/** Are the programs the engine starts with there? The install record alone can outlive them. */
+async function programsThere(ctx, p) {
+  for (const path of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) if (!(await exists(ctx, path))) return false
+  return true
 }
 
 /**
@@ -516,8 +521,12 @@ async function prepareEngine(ctx, pinTable) {
   if (fixes.steps.length > 0) return needsHuman(ctx, fixes.reasons, fixes.steps)
 
   if (found.kind === 'absent') {
+    const hasData = await exists(ctx, p.dataRoot)
     await installBinaries(ctx, pins, { engine: true })
     await ctx.fs.writeFile(p.manifest, `${JSON.stringify({ docker: DOCKER_VERSION, compose: COMPOSE_VERSION, buildx: BUILDX_VERSION, arch })}\n`)
+    // The engine can outlive its deleted programs: with a client again it answers, and a second one must not start on its data.
+    const again = hasData ? await probe(ctx) : found
+    if (again.kind === 'ready') return again
   }
   const { mode, xdg } = await startEngine(ctx, ident)
   const endpoint = `unix://${join(xdg, 'docker.sock')}`
@@ -557,6 +566,17 @@ async function engineDidNotStart(ctx, ident, mode) {
   if (firewall.kind === 'fixes') return needsHuman(ctx, firewall.reasons, firewall.steps)
   if (firewall.kind === 'blocked') return blockedWithScript(ctx, firewall)
   if (firewall.kind === 'restart_required') return firewall
+  if (await refusesData(ctx, ident, mode)) {
+    await endEngine(ctx, [])
+    const kept = await setDataAside(ctx)
+    return {
+      kind: 'blocked',
+      reason: `The data of Kovo's Docker is now kept as ${kept}, with any earlier runs and test accounts in it. Run setup again to ` +
+        'make a new, empty sandbox. Docker starts without that data, but not with it. If you do not need it, delete it with ' +
+        `\`${await removeDataCommand(ctx, kept)}\`. Last log lines:\n${tail.trim()}`,
+      remediation: [{ title: 'Run setup again to make a new, empty sandbox', command: RESUME_COMMAND }],
+    }
+  }
   const kvm = await kvmGroupRoute(ctx, ident.user)
   await recordKvmGroupAsk(ctx, ident.user)
   return {
@@ -611,16 +631,18 @@ export async function retireEngine(ctx) {
 }
 
 /**
- * Delete the engine's data. Its image layers belong to subordinate uids, so rootlesskit deletes them inside the user
- * namespace. Lab data can be many gigabytes: there is no time limit, and `ctx.notice` says that it goes on. The data is
- * moved aside first, so an engine that starts after a removal that was cut off starts empty, never on half of its data.
+ * Delete the engine's data, also what was set aside. Its image layers belong to subordinate uids, so rootlesskit deletes them
+ * inside the user namespace. Lab data can be many gigabytes: there is no time limit, and `ctx.notice` says that it goes on. The
+ * data is moved aside first, so an engine that starts after a removal that was cut off starts empty, never on half of its data.
  * @param {CleanupCtx} ctx
  */
 async function removeEngineData(ctx) {
   const p = linuxPaths(ctx.homedir)
-  if (await exists(ctx, p.dataRoot)) {
+  const now = Date.now()
+  for (const [i, path] of [p.dataRoot, ...(await keptDataFolders(ctx))].entries()) {
+    if (!(await exists(ctx, path))) continue
     await ctx.fs.mkdir(p.removedData, { recursive: true, mode: 0o700 })
-    await ctx.fs.rename(p.dataRoot, join(p.removedData, String(Date.now())))
+    await ctx.fs.rename(path, join(p.removedData, `${now}-${i}`))
   }
   if (!(await exists(ctx, p.removedData))) return
   const started = Date.now()

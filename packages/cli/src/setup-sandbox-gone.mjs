@@ -4,6 +4,7 @@
 // steps again (the normal install then runs), and anything it finds, or cannot find out, leaves the sandbox alone.
 import { rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
+import { keptData } from './kept-data.mjs'
 import { sessionPath } from './rpc.mjs'
 import { forgetRestart, mayAskRestart } from './runtime/linux-restart.mjs'
 import { AGAIN, kept, RUNS_WITHOUT_FILES, sandboxLeft } from './sandbox-left.mjs'
@@ -81,7 +82,8 @@ export async function recoverSandbox(ctx, home, state, deps, install, say) {
   appendSetupLog(home, `sandbox=${left.kind}`)
   switch (left.kind) {
     case 'gone': {
-      const note = goneNote(left.what, state)
+      const damaged = await keptData(ctx)
+      const note = `${goneNote(left.what, state)}${damaged.length === 0 ? '' : ' The damaged one is kept: `kovo status` says where.'}`
       say(note)
       const next = reopenLostSandbox(state, ctx.platform)
       saveSetupState(home, next)

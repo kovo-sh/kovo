@@ -250,7 +250,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
-  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home } }
+  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text) }
   /** Tell the user at once, and again in this call's final message. */
   const say = text => {
     ctx.err(`[kovo] ${text}`)
