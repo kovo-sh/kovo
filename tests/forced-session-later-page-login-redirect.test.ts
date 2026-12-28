@@ -313,11 +313,7 @@ describe('forced_session_invalidation over 127.0.0.1 with a later redirect of an
     'another Location for the live session': (res, live) =>
       redirect(res, ['Location', live ? '/dashboard' : '/login']),
     'a second raw Location line for the live session': (res, live) =>
-      redirect(
-        res,
-        ['Location', '/login'],
-        ...(live ? [['Location', '/dashboard'] as const] : []),
-      ),
+      redirect(res, ['Location', '/login'], ...(live ? [['Location', '/dashboard'] as const] : [])),
     'a Location that differs past the header ceiling': (res, live) =>
       redirect(res, ['Location', `/login?p=${PAD}${live ? 'live' : 'none'}`]),
     'the same Location beside a header cut at the ceiling': (res, live) =>
