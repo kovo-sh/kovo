@@ -48,7 +48,7 @@ import {
   preemptSilentSiblings,
 } from './live-turn-sibling-preempt.ts'
 import { awaitCoolingSibling } from './live-turn-cooldown-wait.ts'
-import { awaitPeakLoadRetry } from './live-turn-peak-load-retry.ts'
+import { awaitPeakLoadRetry, providerErrorFields } from './live-turn-peak-load-retry.ts'
 import { earliestPoolRecovery, exhaustedTurnError, TurnExhaustion } from './live-turn-exhaustion.ts'
 import {
   emitFailbackEvents, type FailbackTelemetrySink, noteFailbackDemotedLead, noteFailbackPinReleased,
@@ -216,8 +216,10 @@ interface CandidateAttemptOutcome {
   readonly preempted?: boolean
   /** The attempt's typed provider failure (status/kind), carried into the pool-exhausted throw. */
   readonly providerFailure?: ProviderFailureError | null
-  /** `providerFailure` when the provider refused the request before accepting a stream: safe to re-send as it was. */
+  /** `providerFailure` when the attempt produced no output: `awaitPeakLoadRetry` decides whether it is re-sent as it was. */
   readonly rejection?: ProviderFailureError | null
+  /** The provider answered with a stream before the attempt failed. */
+  readonly streamAccepted?: boolean
   readonly elapsedMs: number
 }
 
@@ -288,7 +290,8 @@ async function runCandidateAttempt(
       retryable: typed ? (typed.retryable || typed.kind === 'stall' || typed.kind === 'stream_drop') : true,
       status: typed?.status ?? null, retryAfterMs: typed?.retryAfterMs ?? null, hard: typed?.hard ?? false,
       providerFailure: typed, elapsedMs,
-      rejection: opened && !opened.attempt.streamAccepted && !opened.attempt.outputStarted ? typed : null,
+      rejection: opened && !opened.attempt.outputStarted ? typed : null,
+      streamAccepted: opened?.attempt.streamAccepted === true,
     }
   }
   const options = providerOptionsFor(deps.run.id, 'tactical', deps.purpose ?? 'worker', {
@@ -569,7 +572,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       tried.add(candidate.id)
       let attempt: InFlightAttempt
       let outcome: CandidateAttemptOutcome
-      // Sent once, or twice after a peak-load rejection: the first one is no health evidence and starts no failback hold.
+      // Sent once, or twice after a peak-load rejection or error frame: the first is no health evidence.
       for (let sends = 0; ; sends += 1) {
         attempt = {
           controller: new AbortController(), startedAtMs: deps.runtime.monotonicNow(), preemptible: !oneShotPlanner,
@@ -595,7 +598,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         if (outcome.terminated) return terminated()
         // A lone profile keeps its own horizon-bounded re-sends below.
         const waitedMs = single ? null : await awaitPeakLoadRetry({
-          ...deps, req, profileId: candidate.id, rejection: outcome.rejection ?? null, attempt: sends, spentRetries: peakLoadRetries,
+          ...deps, req, profileId: candidate.id, rejection: outcome.rejection ?? null,
+          streamAccepted: outcome.streamAccepted === true, attempt: sends, spentRetries: peakLoadRetries,
         })
         if (waitedMs === null) break
         peakLoadRetries += 1
@@ -704,7 +708,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             assetId: req.asset.assetId, turn: req.turn, fromProfileId: candidate.id, fromProfileName: candidate.name,
             toProfileId: nextCandidate.id, toProfileName: nextCandidate.name, failureKind: kind,
             attemptElapsedMs: outcome.elapsedMs, reason: cleanMsg,
-            failoverCause: hopCause,
+            failoverCause: hopCause, ...providerErrorFields(outcome.providerFailure, deps.secrets),
             ...(isolatePlannerFailure ? { oneShotPlannerIsolated: true } : {}),
             ...(outcome.preempted ? { preemptedBySiblingStall: true } : {}),
             ...(queuedAbort ? { abortedWhileQueued: true } : {}),

@@ -5,7 +5,6 @@ import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { stopAllJobs } from './background-job.mjs'
-import { engineHost } from './doctor-scan-checks.mjs'
 import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
 import { bootedLabs } from './lab-record.mjs'
@@ -13,7 +12,7 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
 import { retireSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
-import { keptDataFolders } from './runtime/linux-engine-data.mjs'
+import { isKeptData } from './runtime/linux-engine-data.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
 import { loadSetupState } from './setup-state.mjs'
@@ -394,8 +393,11 @@ function hasOwnedRuntime(ctx) {
   }
 }
 
-/** Is there data of Kovo's Docker that was set aside? It is in the folder that the sandbox's cleanup deletes. */
-const hasKeptEngineData = async ctx => ctx.platform === 'linux' && (await keptDataFolders(engineHost(ctx))).length > 0
+/** Is there data of Kovo's Docker that was set aside, or left by a trial? It is in the folder that the sandbox's cleanup deletes. */
+function hasKeptEngineData(ctx) {
+  const { root } = linuxPaths(ctx.homedir)
+  return ctx.platform === 'linux' && existsSync(root) && readdirSync(root).some(isKeptData)
+}
 
 /**
  * Stop the OpenRouter sign-in listener and every background job via their `<kovoHome>/run` records.
@@ -483,7 +485,7 @@ export async function uninstallLocal(ctx, home, purge) {
   const config = resolveStackConfig(ctx, home)
   const runtimeDir = join(ctx.homedir, '.kovo', 'runtime')
   const ownedRuntime = hasOwnedRuntime(ctx)
-  const preserveRuntime = !purge && (ownedRuntime || (await hasKeptEngineData(ctx)))
+  const preserveRuntime = !purge && (ownedRuntime || hasKeptEngineData(ctx))
   /** @type {import('./runtime/linux.mjs').KeptPackage[]} */
   let keptPackages = []
   /** @type {import('./runtime/linux.mjs').KvmGroupChange} */

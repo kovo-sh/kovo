@@ -28,6 +28,7 @@ import {
 } from './model-providers.ts'
 import { assertSafeCredentialId } from './model-settings-credentials.ts'
 import { normalizeModelProfilePricingInput } from './model-settings-pricing.ts'
+import { parseProviderRouting, serializeProviderRouting } from './provider-routing.ts'
 import type { Store } from '../../store.ts'
 import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../storage/repos/model-providers.ts'
@@ -52,12 +53,13 @@ let lastTest: { digest: string; expires: number } | undefined
 let latestTestAttempt = 0
 const transientFailures = new Map<string, number>()
 
-const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key'>) =>
+const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key' | 'providerRouting'>) =>
   createHash('sha256').update(JSON.stringify({
     endpoint: settings.endpoint,
     model: settings.model,
     protocol: settings.protocol,
     key: settings.key,
+    providerRouting: serializeProviderRouting(settings.providerRouting),
   })).digest('hex')
 
 function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: number): PublicModelProfile {
@@ -65,6 +67,7 @@ function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: 
     row.healthState === 'open' && row.cooldownUntil !== null && row.cooldownUntil <= now
       ? 'half_open'
       : row.healthState
+  const routing = parseProviderRouting(row.providerRouting)
   return {
     id: row.id,
     providerId: provider.id,
@@ -81,9 +84,10 @@ function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: 
     inputCostPerMtok: row.inputCostPerMtok,
     cachedInputCostPerMtok: row.cachedInputCostPerMtok,
     outputCostPerMtok: row.outputCostPerMtok,
+    providerRouting: routing.kind === 'valid' ? routing.routing : null,
     healthState,
     cooldownUntil: healthState === 'half_open' && row.healthState === 'open' ? null : row.cooldownUntil,
-    lastError: row.lastError,
+    lastError: routing.kind === 'valid' ? row.lastError : `This model is skipped: ${routing.message}.`,
     updatedAt: row.updatedAt,
   }
 }
@@ -155,6 +159,11 @@ export function inspectModelProfileLoad(
       errors.push(`profile '${row.name}': ${key.message}`)
       continue
     }
+    const routing = parseProviderRouting(row.providerRouting)
+    if (routing.kind === 'invalid') {
+      errors.push(`profile '${row.name}': ${routing.message}`)
+      continue
+    }
     let healthState = row.healthState
     let cooldownUntil = row.cooldownUntil
     if (healthState === 'open' && cooldownUntil !== null && cooldownUntil <= nowMs) {
@@ -184,6 +193,7 @@ export function inspectModelProfileLoad(
       inputCostPerMtok: resolvedPricing.inputCostPerMtok,
       cachedInputCostPerMtok: resolvedPricing.cachedInputCostPerMtok,
       outputCostPerMtok: resolvedPricing.outputCostPerMtok,
+      providerRouting: routing.routing,
       healthState,
       cooldownUntil,
       lastError: row.lastError,
@@ -370,6 +380,14 @@ function modelFieldsOf(input: ModelSaveInput): ModelOnlyFields {
   return fields
 }
 
+/** The routing a save asks for: an omitted field (the settings form never sends it) keeps the stored one. */
+function savedRouting(input: ModelSaveInput, existing: ModelProfileRow | undefined): ProviderSettings['providerRouting'] {
+  if (input.providerRouting !== undefined || !existing) return input.providerRouting
+  const stored = parseProviderRouting(existing.providerRouting)
+  if (stored.kind === 'invalid') throw new Error(`Model profile '${existing.name}': ${stored.message}.`)
+  return stored.routing
+}
+
 /** Resolve the provider (no writes) and parse the model settings against it. */
 function prepareModelSave(
   storage: Store,
@@ -381,7 +399,13 @@ function prepareModelSave(
   const target = plan.kind === 'create' ? plan : plan.provider
   const normalizedInput = preserveExistingContextWindow(
     normalizeModelProfilePricingInput(
-      { ...modelFieldsOf(input), endpoint: target.endpoint, protocol: target.protocol, key: plan.key },
+      {
+        ...modelFieldsOf(input),
+        providerRouting: savedRouting(input, existing),
+        endpoint: target.endpoint,
+        protocol: target.protocol,
+        key: plan.key,
+      },
       { existing, requireExplicitPricing },
     ),
     existing,
@@ -411,7 +435,8 @@ const sameConnection = (existing: ModelProfileRow | undefined, prepared: Prepare
     existing &&
       prepared.plan.kind === 'use' &&
       prepared.plan.provider.id === existing.providerId &&
-      existing.model === prepared.settings.model,
+      existing.model === prepared.settings.model &&
+      existing.providerRouting === serializeProviderRouting(prepared.settings.providerRouting),
   )
 
 export async function checkModelConnection(
@@ -496,6 +521,7 @@ export async function saveModelProfile(
       inputCostPerMtok: settings.inputCostPerMtok,
       cachedInputCostPerMtok: settings.cachedInputCostPerMtok,
       outputCostPerMtok: settings.outputCostPerMtok,
+      providerRouting: serializeProviderRouting(settings.providerRouting),
       healthState: 'closed' as const,
       cooldownUntil: null,
       lastError: null,

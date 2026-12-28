@@ -7,27 +7,26 @@ import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
 import { exists, linuxPaths, listDir, realPath, RESUME_COMMAND, rootRunner, shQuote } from './linux-host.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
-/** @typedef {Pick<RuntimeCtx, 'fs' | 'homedir'>} KeptCtx */
 
 /** The names of what is set aside: {@link setDataAside}, {@link keepTrial}. */
 const KEPT_DATA = /^data\.kept-/
 const TRIAL_SUFFIX = '-trial'
+/** `trialData` of `linuxPaths`: a trial that was cut off leaves it, and only the next trial gives it another name. */
+const TRIAL_DATA = 'trial-data'
+
+/** Is this name in the engine's folder one of data that Kovo keeps but does not use? @param {string} name */
+export const isKeptData = name => name === TRIAL_DATA || KEPT_DATA.test(name)
 
 /** What a folder of {@link keptDataFolders} holds, in words for the user. @param {string} path */
 export const keptDataWords = path =>
-  KEPT_DATA.test(basename(path)) && !path.endsWith(TRIAL_SUFFIX)
-    ? "data that Kovo's Docker could not start with"
-    : "a folder of Kovo's Docker from a check that was cut off, or that something was made in"
+  basename(path) === TRIAL_DATA || path.endsWith(TRIAL_SUFFIX)
+    ? "a folder of Kovo's Docker from a check that was cut off"
+    : "data that Kovo's Docker could not start with"
 
-/**
- * The folders of data that Kovo's Docker does not use and that are kept: what was set aside, and a trial folder of an older Kovo
- * that something was made in, which has no name of its own yet.
- * @param {KeptCtx} ctx @returns {Promise<string[]>}
- */
+/** The folders of data that were set aside, and what a trial left. @param {RuntimeCtx} ctx @returns {Promise<string[]>} */
 export async function keptDataFolders(ctx) {
-  const { root, trialData } = linuxPaths(ctx.homedir)
-  const kept = (await listDir(ctx, root)).filter(name => KEPT_DATA.test(name)).map(name => join(root, name))
-  return (await trialWasUsed(ctx)) ? [...kept, trialData] : kept
+  const { root } = linuxPaths(ctx.homedir)
+  return (await listDir(ctx, root)).filter(isKeptData).sort().map(name => join(root, name))
 }
 
 /**
@@ -59,21 +58,6 @@ const keptName = (ctx, suffix = '') =>
   join(linuxPaths(ctx.homedir).root, `data.kept-${new Date().toISOString().replace(/[:.]/g, '-')}${suffix}`)
 
 /**
- * Was something made in the trial folder: a container, or a volume? One that cannot be read may hold anything.
- * @param {KeptCtx} ctx @returns {Promise<boolean>}
- */
-async function trialWasUsed(ctx) {
-  const { trialData } = linuxPaths(ctx.homedir)
-  try {
-    const containers = await namesIn(ctx, join(trialData, 'containers'))
-    const volumes = (await namesIn(ctx, join(trialData, 'volumes'))).filter(name => !EMPTY_VOLUMES.includes(name))
-    return containers.length + volumes.length > 0
-  } catch {
-    return true
-  }
-}
-
-/**
  * Keep what is in the trial folder under a name like that of damaged data, so that the user is told of it and a purge deletes it.
  * @param {RuntimeCtx} ctx
  */
@@ -101,7 +85,9 @@ async function keepOldTrial(ctx) {
  */
 async function removeTrial(ctx) {
   const p = linuxPaths(ctx.homedir)
-  if ((await trialWasUsed(ctx)) || (await engineRunsOn(ctx, p.trialData))) return keepTrial(ctx)
+  const containers = await namesIn(ctx, join(p.trialData, 'containers'))
+  const volumes = (await namesIn(ctx, join(p.trialData, 'volumes'))).filter(name => !EMPTY_VOLUMES.includes(name))
+  if (containers.length + volumes.length > 0 || (await engineRunsOn(ctx, p.trialData))) return keepTrial(ctx)
   const rm = await ctx.exec(p.rootlesskit, ['rm', '-rf', p.trialData], { env: ctx.env })
   if (rm.code !== 0) ctx.log(`linux runtime: could not delete ${p.trialData}: ${rm.stderr.trim()}`)
 }

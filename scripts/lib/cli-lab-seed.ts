@@ -590,6 +590,7 @@ export async function ensureCliRuntimeModelProfiles(
         inputCostPerMtok: p.inputCostPerMtok,
         cachedInputCostPerMtok: p.cachedInputCostPerMtok,
         outputCostPerMtok: p.outputCostPerMtok,
+        providerRouting: p.providerRouting,
       },
       storage,
       { skipConnectionCheck: true },

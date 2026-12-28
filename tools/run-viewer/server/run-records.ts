@@ -105,17 +105,20 @@ export class RunRecords {
   /** The part of `Store` the timeline reader and the login loader use. Nothing here can write. */
   asStore(): Store {
     const { text } = this
-    return this.storeOver(this.transcriptRoot(), () => {
+    return this.storeOver(() => this.transcriptRoot(), () => {
       if (text.kind === 'withheld') throw new Error(text.reason)
       return text.kind === 'cleaned_copy' ? [] : this.loginIds()
     })
   }
 
-  private storeOver(directory: string, runKeyringPersonaIds: () => string[]): Store {
+  /** `directory` is asked for only when something is read from it: it may take a merged copy of the transcripts. */
+  private storeOver(directory: () => string, runKeyringPersonaIds: () => string[]): Store {
     const { db } = this.opened
     const { runId, projectId, status } = this
     const store = {
-      directory,
+      get directory() {
+        return directory()
+      },
       /** Read-only: request times and the saved endpoint list are looked up here. */
       client: db,
       run: () => ({ id: runId, projectId, status }),
@@ -148,7 +151,10 @@ export class RunRecords {
     if (!existsSync(kovoCredentialsDir(this.dataDir)))
       return { kind: 'withheld', reason: 'this copy is not marked as cleaned' }
     try {
-      const store = this.storeOver(this.dataDir, () => this.loginIds())
+      const store = this.storeOver(
+        () => this.dataDir,
+        () => this.loginIds(),
+      )
       const keyring = loadRunPersonaKeyring(store, { id: this.runId, projectId: this.projectId })
       return { kind: 'in_place', secrets: requireRedactionKeyring([keyring], 'run viewer') }
     } catch {

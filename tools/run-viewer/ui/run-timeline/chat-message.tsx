@@ -1,11 +1,13 @@
 /** One message of a side chat, and a text folded inside one. */
 import type { ReactNode } from 'react'
+import type { LongText } from '../../shared.ts'
 import { cn } from '../../../../src/components/run/tw.ts'
 import {
   Disclosure,
   DisclosureContent,
   DisclosureTrigger,
 } from '../../../../src/components/ui/disclosure.tsx'
+import { LongTextView } from './long-text.tsx'
 
 export const TEXT = 'whitespace-pre-wrap [overflow-wrap:anywhere]'
 export const SUBTLE = 'm-0 text-[11.5px] leading-[17px] text-fg-subtle'
@@ -33,16 +35,22 @@ export function Message({
   )
 }
 
-export function Folded({ title, text }: { title: string; text: string }) {
+export function Folded({
+  title,
+  text,
+  show,
+}: {
+  title: string
+  text: LongText
+  show?: (text: string) => string
+}) {
   return (
     <Disclosure>
       <DisclosureTrigger className="w-fit px-1.5 py-1 text-[12px] text-fg-muted">
         {title}
       </DisclosureTrigger>
       <DisclosureContent>
-        <p data-raw-text="" className={cn('m-0 px-1.5', TEXT)}>
-          {text}
-        </p>
+        <LongTextView text={text} show={show} className={cn('m-0 px-1.5', TEXT)} />
       </DisclosureContent>
     </Disclosure>
   )

@@ -701,7 +701,7 @@ export async function retireEngine(ctx) {
 async function removeEngineData(ctx) {
   const p = linuxPaths(ctx.homedir)
   const now = Date.now()
-  for (const [i, path] of [...new Set([p.dataRoot, p.trialData, ...(await keptDataFolders(ctx))])].entries()) {
+  for (const [i, path] of [p.dataRoot, ...(await keptDataFolders(ctx))].entries()) {
     if (!(await exists(ctx, path))) continue
     await ctx.fs.mkdir(p.removedData, { recursive: true, mode: 0o700 })
     await ctx.fs.rename(path, join(p.removedData, `${now}-${i}`))

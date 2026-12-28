@@ -9,6 +9,7 @@
  *   previous  what it ran before that
  *   fallback  what to go back to; there only while the viewer is not known to be up after a switch
  *   rejected  a release that did not come up; not tried again until something in it changes
+ * and `failure-notice.json`, there from the message about a failure until the one about the recovery.
  *
  * Exit codes: 0 up to date, updated, or another update is under way; 1 failed, as status.json says; 2 wrong usage.
  */
@@ -16,6 +17,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   renameSync,
   rmSync,
@@ -23,12 +25,14 @@ import {
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { parseArgs } from 'node:util'
+import { parseArgs, stripVTControlCharacters } from 'node:util'
+import { z } from 'zod'
 import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
 import { readRelease } from '../server/release.ts'
 import { buildRelease, run, VIEWER } from './build-release.ts'
 import { checkRelease, type Viewer, whyNotLive } from './check-viewer.ts'
 
+const DEFAULT_NOTIFY_URL = 'http://localhost:8787/api/rooms/session-visualizer-v2/chat'
 const USAGE = `Usage: node tools/run-viewer/deploy/update-devbox.mts --app <dir> --roots <dir>
          --auth <tailscale|token|none> --live <unix:path|http://host:port> --live-host <host>
   --app        folder for the releases
@@ -36,7 +40,9 @@ const USAGE = `Usage: node tools/run-viewer/deploy/update-devbox.mts --app <dir>
   --auth       how people sign in to the running viewer
   --live       where the running viewer listens
   --live-host  a host name it answers to
-  [--live-wait-seconds <n>]  how long a restarted viewer may take to answer (default: 120)`
+  [--live-wait-seconds <n>]  how long a restarted viewer may take to answer (default: 120)
+  [--notify-url <url>]       where to post that updates fail, and that they work again; '' for nowhere
+                             (default: ${DEFAULT_NOTIFY_URL})`
 const SERVICE = 'kovo-run-viewer-devbox.service'
 const REPO = resolve(import.meta.dirname, '../../..')
 /** A ref of its own, so that a fetch never gets in the way of work in the checkout. */
@@ -91,6 +97,7 @@ function readArgs() {
   const options = {
     ...{ app: string, roots: string, auth: string, live: string, 'live-host': string },
     'live-wait-seconds': { type: 'string', default: '120' },
+    'notify-url': { type: 'string', default: DEFAULT_NOTIFY_URL },
   } as const
   try {
     return parseArgs({ options }).values
@@ -107,6 +114,10 @@ const liveStatus =
 if (!/^(unix:\/|http:\/\/)./.test(args.live)) usageError('--live must be unix:<path> or http://...')
 const liveWaitMs = Number(args['live-wait-seconds']) * 1000
 if (!(liveWaitMs > 0)) usageError('--live-wait-seconds must be a number above zero.')
+/** Null: nobody is told. */
+const notifyUrl = args['notify-url'] === '' ? null : args['notify-url']
+if (notifyUrl !== null && !/^https?:$/.test(URL.parse(notifyUrl)?.protocol ?? ''))
+  usageError("--notify-url must be an http or https URL, or '' for none.")
 const app = resolve(args.app)
 const runs = resolve(args.roots)
 const live: Viewer = { address: args.live, host: args['live-host'] }
@@ -230,6 +241,76 @@ function removeUnused(main: string | null): void {
   }
 }
 
+const noticeSent = z.object({
+  notifiedAt: z.string(),
+  main: z.string().nullable(),
+  isViewerDown: z.boolean(),
+})
+const NOTICE_FILE = join(app, 'failure-notice.json')
+const NOTIFY_TIMEOUT_MS = 15_000
+/** Enough for the first lines, which name the cause; status.json has the rest. */
+const SUMMARY_CHARS = 600
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+
+function failureText(failure: Extract<Status, { state: 'failed' }>): string {
+  const { stage, running, isViewerDown, error } = failure
+  const kept = running ?? 'no release'
+  const now = isViewerDown
+    ? `THE VIEWER IS DOWN; it should be running ${kept}.`
+    : `The viewer is still running ${kept}.`
+  const chars = [...error]
+  const isCut = chars.length > SUMMARY_CHARS
+  const summary = isCut
+    ? `${chars.slice(0, SUMMARY_CHARS).join('')}… (cut; all of it is in ${join(app, 'status.json')})`
+    : error
+  const target = failure.main === null ? '' : ` to ${failure.main}`
+  return `Run viewer update${target} failed (${stage}). ${now}\n${summary}`
+}
+
+async function post(url: string, text: string): Promise<void> {
+  const response = await fetch(url, {
+    ...{ method: 'POST', headers: { 'Content-Type': 'application/json' } },
+    body: JSON.stringify({ text, route: false }),
+    // Followed, a redirect may become a GET that succeeds without delivering anything.
+    ...{ redirect: 'manual', signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS) },
+  })
+  await response.body?.cancel()
+  if (!response.ok) throw new Error(`the message was answered with HTTP ${response.status}`)
+}
+
+/**
+ * One message for each version that fails, one more when the viewer goes down with it, and one when updates work again.
+ * A message that does not get through is only reported: the next update tries again.
+ */
+async function notify(url: string, status: Status): Promise<void> {
+  try {
+    const sent = existsSync(NOTICE_FILE)
+      ? noticeSent.parse(JSON.parse(readFileSync(NOTICE_FILE, 'utf8')))
+      : null
+    if (status.state !== 'failed') {
+      if (sent === null) return
+      await post(url, `Run viewer update recovered: now running ${status.running}.`)
+      rmSync(NOTICE_FILE)
+      return
+    }
+    const { isViewerDown } = status
+    // A failed fetch names no version, so it is no new one either.
+    const version = status.main ?? sent?.main ?? null
+    if (sent?.main === version && (sent.isViewerDown || !isViewerDown)) return
+    await post(url, failureText(status))
+    const notice: z.output<typeof noticeSent> = {
+      ...{ notifiedAt: new Date().toISOString(), main: version, isViewerDown },
+    }
+    writeFileAtomic(NOTICE_FILE, `${JSON.stringify(notice, null, 2)}\n`, 0o600)
+  } catch (error) {
+    // fetch itself only says "fetch failed".
+    const cause = error instanceof Error && error.cause ? `: ${messageOf(error.cause)}` : ''
+    console.error(`Update notice not sent: ${messageOf(error)}${cause}`)
+  }
+}
+
 let main: string | null = null
 
 async function update(): Promise<Status> {
@@ -256,6 +337,9 @@ async function update(): Promise<Status> {
 }
 
 process.umask(0o077)
+// For the builds and checks, whose output ends up in status.json. FORCE_COLOR would win over it.
+process.env.NO_COLOR = '1'
+delete process.env.FORCE_COLOR
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(1))
 mkdirSync(app, { recursive: true })
 // SQLite's file lock ends with its process, so an update that was killed never blocks the next one.
@@ -271,11 +355,13 @@ const status = await update().catch((error: unknown): Status => {
   if (!(error instanceof StageError)) throw error
   return {
     ...{ state: 'failed', stage: error.stage, main, running: linked('current') },
-    ...{ isViewerDown: linked('fallback') !== null, error: error.message },
+    isViewerDown: linked('fallback') !== null,
+    error: stripVTControlCharacters(error.message),
   }
 })
 const checkedAt = new Date().toISOString()
 writeFileAtomic(join(app, 'status.json'), `${JSON.stringify({ ...status, checkedAt }, null, 2)}\n`)
+if (notifyUrl !== null) await notify(notifyUrl, status)
 removeUnused(main)
 if (status.state === 'failed') {
   const { stage, isViewerDown, running, error } = status

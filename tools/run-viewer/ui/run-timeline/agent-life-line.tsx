@@ -1,6 +1,8 @@
 /** A system line of a sub-agent's chat: how it was started, its workspace, and why it stopped. */
 import type { MouseEvent, ReactNode } from 'react'
-import type { AgentLifeStep, ChatStep } from '../../../../src/actions/run-timeline.ts'
+import type { AgentLifeStep, ChatStep } from './shown-answers.ts'
+import type { LongText } from '../../shared.ts'
+import { LongTextView } from './long-text.tsx'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { cn } from '../../../../src/components/run/tw.ts'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../../../../src/components/ui/disclosure.tsx'
@@ -184,16 +186,14 @@ function Facts({
   }
 }
 
-function Folded({ title, text }: { title: string; text: string }) {
+function Folded({ title, text }: { title: string; text: LongText }) {
   return (
     <Disclosure>
       <DisclosureTrigger className="-ml-1.5 w-fit px-1.5 py-1 text-[12px] text-fg-muted">
         {title}
       </DisclosureTrigger>
       <DisclosureContent>
-        <p data-raw-text="" className={cn(TEXT, 'text-fg')}>
-          {text}
-        </p>
+        <LongTextView text={text} className={cn(TEXT, 'text-fg')} />
       </DisclosureContent>
     </Disclosure>
   )

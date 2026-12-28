@@ -3,7 +3,7 @@
 // envelope is checked for a sentence (> 80 characters) repeated in a second field, and the "go back to your coding
 // agent" wording appears only when an agent drives setup. Hermetic: the shared setup harness (fakes, temp home).
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -47,6 +47,32 @@ test('the repeat check flags a sentence said twice and passes each fact said onc
   // Exactly 80 characters is a name or a short command, not a fact.
   const short = 'z'.repeat(80)
   assert.deepEqual(repeatedFacts({ a: short, b: short }), [])
+})
+
+test('a long temporary folder is no fact, but a repeated sentence that holds a path in it is', t => {
+  const base = mkdtempSync(join(tmpdir(), 'kovo-long-temp-'))
+  const before = process.env.TMPDIR
+  t.after(() => {
+    if (before === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = before
+    rmSync(base, { force: true, recursive: true })
+  })
+  const target = join(base, 'r'.repeat(150))
+  const given = join(base, 'g'.repeat(150))
+  mkdirSync(target)
+  symlinkSync(target, given)
+  process.env.TMPDIR = given
+  for (const folder of [given, realpathSync(given)]) {
+    const repo = join(folder, 'kovo-setup-flow-abc123', 'repo')
+    assert.deepEqual(repeatedFacts({ repo, next: `cd ${repo}` }), [])
+    const sentence = `Kovo could not start the app in ${repo}, because its compose file names no service with a port.`
+    assert.deepEqual(repeatedFacts({ message: sentence, next: { reason: `Why: ${sentence}` } }), [
+      'message repeated in next.reason',
+    ])
+  }
+  // Only the temporary folder is shortened: another long path still counts.
+  const other = `/srv/${'o'.repeat(150)}/repo`
+  assert.deepEqual(repeatedFacts({ a: other, b: `cd ${other}` }), ['a repeated in b'])
 })
 
 test('an SSH setup stopped at the key says each fact once; --full keeps every step record', async t => {

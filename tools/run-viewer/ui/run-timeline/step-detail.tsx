@@ -1,12 +1,12 @@
 /** One atomic step: when it ran, how it ended, and everything the host recorded about it. */
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { LoopStepPage, TimelineStepPage } from '../../../../src/actions/run-timeline.ts'
+import type { LoopStepPage, TimelineStepPage } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
-import { Block, Facts, NOTE, PRE, Table, type FactRow } from './detail-parts.tsx'
+import { Block, Facts, NOTE, Table, Text, type FactRow } from './detail-parts.tsx'
 import { LoopEndBody } from './loop-end-body.tsx'
 import { LoopStepBody } from './loop-step-body.tsx'
 import { PostLoopStepBody } from './post-loop-step-body.tsx'
@@ -319,9 +319,7 @@ function DetailBody({ detail, renderFile }: { detail: Detail; renderFile: Render
     case 'brief_rendered':
     case 'opening_message_assembled':
       return (
-        <Block title={`Full text, ${plural(detail.text.length, 'character')}`}>
-          <pre className={PRE}>{detail.text}</pre>
-        </Block>
+        <Text title="Full text" text={detail.text} />
       )
     default:
       return assertNever(detail)

@@ -750,8 +750,6 @@ test('a trial folder that was used is named by status, doctor and uninstall, and
   const homedir = dirname(pc.home)
   const trial = linuxPaths(homedir).trialData
   put(linuxPaths(homedir).rootlesskit)
-  // What dockerd itself makes is no use of it.
-  put(join(trial, 'volumes', 'metadata.db'))
   const named = async () => (await pc.run(1, ['status', '--json'])).envelope.warnings
   assert.deepEqual(await named(), [])
 
@@ -760,7 +758,6 @@ test('a trial folder that was used is named by status, doctor and uninstall, and
   assert.deepEqual(more, [])
   assert.equal(warning.code, 'kept_data')
   assert.ok(warning.message.includes(`${trial} (a folder of Kovo's Docker`), warning.message)
-  assert.ok(warning.message.includes('something was made in'))
   const host = createContext({ homedir, platform: 'linux', env: {}, runner: async () => no() })
   const [row] = keptDataChecks(await keptData(host))
   assert.ok(row.detail.includes(trial), JSON.stringify(row))

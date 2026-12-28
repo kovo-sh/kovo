@@ -150,6 +150,25 @@ const providerUrl = /* @__PURE__ */ z
 export const providerProtocols = ['responses', 'messages', 'chat-completions'] as const
 export type ProviderProtocol = (typeof providerProtocols)[number]
 
+const providerSlugs = /* @__PURE__ */ z
+  .array(
+    /* @__PURE__ */ z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,127}$/, 'Enter an OpenRouter provider slug.'),
+  )
+  .min(1)
+
+/** OpenRouter's `provider` request field (https://openrouter.ai/docs/features/provider-routing), names unchanged. */
+export const providerRoutingSchema = /* @__PURE__ */ z.strictObject({
+  order: /* @__PURE__ */ providerSlugs.optional(),
+  only: /* @__PURE__ */ providerSlugs.optional(),
+  ignore: /* @__PURE__ */ providerSlugs.optional(),
+  allow_fallbacks: /* @__PURE__ */ z.boolean().optional(),
+  sort: /* @__PURE__ */ z.enum(['price', 'throughput', 'latency']).optional(),
+})
+export type ProviderRouting = z.output<typeof providerRoutingSchema>
+
 const providerSettingsFields = /* @__PURE__ */ z.object({
   id: /* @__PURE__ */ id.optional(),
   name: /* @__PURE__ */ shortText.default(DEFAULT_PROVIDER.name),
@@ -179,6 +198,8 @@ const providerSettingsFields = /* @__PURE__ */ z.object({
   inputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
   cachedInputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
   outputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
+  /** Sent to OpenRouter only. On a save, absent keeps the stored routing and `null` clears it. */
+  providerRouting: /* @__PURE__ */ providerRoutingSchema.nullable().optional(),
 })
 
 function requireProviderKey(
@@ -256,6 +277,8 @@ export interface PublicModelProfile {
   inputCostPerMtok: number
   cachedInputCostPerMtok: number
   outputCostPerMtok: number
+  /** OpenRouter provider routing; `null` or absent = OpenRouter's own default routing. */
+  providerRouting?: ProviderRouting | null
   healthState: 'closed' | 'open' | 'half_open'
   cooldownUntil: number | null
   lastError: string | null

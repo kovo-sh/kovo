@@ -306,10 +306,10 @@ test('a conversation is saved once beside the loop, without a planted credential
   assert.equal(row.turns.length, 3)
   const dir = reviewTranscriptDir(s.storage.directory, s.runId)
   const turns = row.turns.map(({ file, branch, index }) => {
-    const read = createSessionQuery(dir).turn(parseSessionId(file)!, {
-      ...{ branchId: branch, branchTurn: index },
-    })
-    assert.ok(read.kind === 'read' && read.turns.length === 1)
+    const [read] = createSessionQuery(dir).turns(parseSessionId(file)!, [
+      { branchId: branch, branchTurn: index },
+    ])
+    assert.ok(read?.kind === 'read' && read.turns.length === 1)
     return read.turns[0]!
   })
   assert.match(turns[0]!.text.join(''), /^Let me read it\./)

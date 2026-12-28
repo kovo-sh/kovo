@@ -1,12 +1,14 @@
 /** What surrounds a reviewer's turns in the side chat: the case file, the verdict, its fact check, and where the lead came from. */
 import type { ReactNode } from 'react'
-import type { ChatStep, ReviewOutline } from '../../../../src/actions/run-timeline.ts'
+import type { ChatStep, ReviewOutline } from './shown-answers.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { cn } from '../../../../src/components/run/tw.ts'
+import { argumentsPreview, type LongText } from '../../shared.ts'
 import { PageLink, type AgentLinks } from './agent-life-line.tsx'
 import { Folded, Message, SUBTLE, TEXT } from './chat-message.tsx'
 import { Explained } from './detail-parts.tsx'
-import { argumentsPreview, fmtClock, fmtDuration } from './model.ts'
+import { isBlank, LongTextView } from './long-text.tsx'
+import { fmtClock, fmtDuration } from './model.ts'
 import { leadResult, leadStatus, words } from './post-loop-rows.ts'
 import { skipSentence } from './skip-reasons.ts'
 import { StatusLabel } from './timeline-table.tsx'
@@ -43,13 +45,19 @@ function Card({
   )
 }
 
-function Labelled({ label, text }: { label: string; text: string }) {
+function Labelled({
+  label,
+  text,
+  show,
+}: {
+  label: string
+  text: LongText
+  show?: (text: string) => string
+}) {
   return (
     <div className="min-w-0">
       <span className="text-[11.5px] font-medium text-fg-subtle">{label}</span>
-      <p data-raw-text="" className={PARAGRAPH}>
-        {text}
-      </p>
+      <LongTextView text={text} show={show} className={PARAGRAPH} />
     </div>
   )
 }
@@ -65,9 +73,7 @@ export function ReviewOpening({
     <div className="flex flex-col gap-2.5 py-2.5">
       {'caseFile' in opening ? (
         <Message from="kovo" speaker="Kovo, the case file">
-          <p data-raw-text="" className={PARAGRAPH}>
-            {opening.caseFile}
-          </p>
+          <LongTextView text={opening.caseFile} className={PARAGRAPH} />
           <Folded title="Instructions" text={opening.system} />
         </Message>
       ) : (
@@ -97,9 +103,7 @@ export function SecondReviewOpening({ second: { caseFile, startedAt } }: { secon
       </h3>
       <p className={cn(SUBTLE, 'tabular-nums')}>{fmtClock(startedAt)}</p>
       <Message from="kovo" speaker="Kovo, the second case file">
-        <p data-raw-text="" className={PARAGRAPH}>
-          {caseFile}
-        </p>
+        <LongTextView text={caseFile} className={PARAGRAPH} />
       </Message>
     </section>
   )
@@ -113,7 +117,7 @@ export function SentBackCard({ detail: { reason, saved } }: { detail: SentBack }
     <Card label="Verdict sent back for correction" kind="sent-back">
       <Labelled label="Kovo answered" text={reason} />
       {saved.kind === 'saved' ? (
-        <Folded title="The verdict as submitted" text={argumentsPreview(saved.value.arguments)} />
+        <Folded title="The verdict as submitted" text={saved.value.arguments} show={argumentsPreview} />
       ) : (
         <p className={SUBTLE}>{saved.reason}</p>
       )}
@@ -295,18 +299,16 @@ function FactCheckBody({ check }: { check: FactCheck }) {
             </p>
           ) : (
             <>
-              {answer.text.trim() ? (
-                <p data-raw-text="" className={PARAGRAPH}>
-                  {answer.text}
-                </p>
+              {!isBlank(answer.text) ? (
+                <LongTextView text={answer.text} className={PARAGRAPH} />
               ) : (
                 !answer.toolCalls.length && (
                   <p className="m-0 italic text-fg-subtle">(empty reply)</p>
                 )
               )}
-              {answer.thinking?.trim() && <Folded title="Reasoning" text={answer.thinking} />}
+              {answer.thinking && !isBlank(answer.thinking) && <Folded title="Reasoning" text={answer.thinking} />}
               {answer.toolCalls.map((call, at) => (
-                <Labelled key={at} label={words(call.name)} text={argumentsPreview(call.arguments)} />
+                <Labelled key={at} label={words(call.name)} text={call.arguments} show={argumentsPreview} />
               ))}
             </>
           )}

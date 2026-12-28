@@ -15,13 +15,16 @@ import {
 } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { keptData } from '../packages/cli/src/kept-data.mjs'
+import { listDir, readOrNull } from '../packages/cli/src/runtime/linux-host.mjs'
 import * as linux from '../packages/cli/src/runtime/linux.mjs'
+import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { defaultRunner } from '../packages/cli/src/util.mjs'
+import { harness } from './helpers/cli-setup-harness.ts'
 import { startForTest } from './helpers/spawn-async.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -284,4 +287,101 @@ test('the lock of a start that was killed is taken over', async t => {
   put(pc.p.engineLock, `${JSON.stringify({ pid, step: null, startedAt: '', identity: null })}\n`)
   assert.equal((await pc.ensureRunning()).kind, 'ready')
   assert.ok(!existsSync(pc.p.engineLock))
+})
+
+for (const rootDir of [true, false]) {
+  test(`/proc of other users is closed with EPERM (hidepid=1): the engine starts (rootDir: ${rootDir})`, async t => {
+    const pc = installed(t, { rootDir })
+    // A trial engine of Kovo's own is still found and stopped among the closed ones.
+    const orphan = await startEngineOn(t, pc, pc.p.trialData)
+    const foreign = '999999999'
+    const refused = []
+    const closed = path => {
+      if (!String(path).startsWith(`/proc/${foreign}`)) return
+      refused.push(path)
+      throw Object.assign(new Error(`EPERM: operation not permitted, open '${path}'`), {
+        code: 'EPERM',
+      })
+    }
+    pc.ctx.fs = {
+      ...fsp,
+      readFile: async (path, ...rest) => {
+        closed(path)
+        return fsp.readFile(path, ...rest)
+      },
+      readdir: async (path, ...rest) => {
+        closed(path)
+        const names = await fsp.readdir(path, ...rest)
+        return path === '/proc' ? [foreign, ...names] : names
+      },
+    }
+    const result = await pc.ensureRunning()
+    assert.equal(result.kind, 'ready', JSON.stringify(result))
+    assert.equal(answering(pc.xdg).folder, pc.p.dataRoot)
+    assert.ok(!running(orphan.pid), "Kovo's own processes are still read")
+    assert.ok(refused.includes(`/proc/${foreign}/cmdline`), 'the closed process was looked at')
+    assert.equal(await readOrNull(pc.ctx, `/proc/${foreign}/stat`), null)
+    assert.deepEqual(await listDir(pc.ctx, `/proc/${foreign}`), [])
+  })
+}
+
+test('an unrenamed trial folder is named with what it is, beside data that was set aside', async t => {
+  const pc = installed(t)
+  await killedDuringTrial(t, pc)
+  assert.equal((await pc.ensureRunning()).kind, 'ready')
+  const damaged = join(pc.p.root, 'data.kept-2026-01-02T03-04-05-006Z')
+  mkdirSync(damaged)
+  const named = await keptData(pc.ctx)
+  assert.deepEqual(
+    named.map(({ path, what }) => [path, what]),
+    [
+      [damaged, "data that Kovo's Docker could not start with"],
+      [pc.p.trialData, "a folder of Kovo's Docker from a check that was cut off"],
+    ],
+  )
+  assert.equal(named[1].remove, `${pc.p.rootlesskit} rm -rf ${pc.p.trialData}`)
+})
+
+test('status and a plain uninstall name an unrenamed trial folder, and keep it with rootlesskit', async t => {
+  const h = harness(t)
+  saveSetupState(h.home, {
+    ...initialSetupState(0),
+    runtime: { setting: 'native', engine: 'native' },
+  })
+  const p = linux.linuxPaths(dirname(h.home), {})
+  const work = join(p.trialData, 'volumes', 'kovo.sqlite')
+  put(work, 'work in the trial folder')
+  put(p.rootlesskit)
+  const deps = { runner: async () => fail(), sleep: async () => {} }
+
+  const status = await h.cli(['status', '--json'], deps)
+  const warning = status.envelope.warnings.find(({ code }) => code === 'kept_data')
+  assert.ok(warning?.message.includes(`${p.trialData} (a folder of Kovo's Docker from a check`))
+
+  const out = await h.cli(['uninstall', '--json'], deps)
+  assert.equal(out.envelope.status, 'ok', out.stdout)
+  assert.ok(out.data.message.includes(p.trialData), out.data.message)
+  assert.equal(readFileSync(work, 'utf8'), 'work in the trial folder')
+  assert.ok(existsSync(p.rootlesskit), 'the program that can delete it stays')
+})
+
+test('a purge deletes an unrenamed trial folder through rootlesskit, like data that was set aside', async t => {
+  const pc = installed(t)
+  const kept = join(pc.p.root, 'data.kept-2026-01-02T03-04-05-006Z')
+  for (const folder of [kept, pc.p.trialData]) put(join(folder, 'from'), basename(folder))
+  const { exec } = pc.ctx
+  const deleted = []
+  pc.ctx.exec = async (cmd, args, options) => {
+    if (cmd === pc.p.rootlesskit) {
+      assert.deepEqual(args, ['rm', '-rf', pc.p.removedData])
+      assert.ok(!existsSync(pc.p.trialData), 'it was moved aside first')
+      const froms = readdirSync(pc.p.removedData).map(name => join(pc.p.removedData, name, 'from'))
+      deleted.push(...froms.filter(existsSync).map(file => readFileSync(file, 'utf8')))
+    }
+    return exec(cmd, args, options)
+  }
+  const result = await linux.cleanup(pc.ctx, { purge: true })
+  assert.equal(result.kind, 'cleaned', JSON.stringify(result))
+  assert.deepEqual(deleted.sort(), [basename(kept), 'trial-data'])
+  assert.ok(!existsSync(pc.p.root))
 })

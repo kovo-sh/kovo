@@ -152,6 +152,22 @@ export function isPeakLoadRejection(failure: {
   return failure.kind === 'rate_limited' || (failure.kind === 'server' && failure.status === OVERLOADED_STATUS)
 }
 
+/**
+ * Whether a streamed error frame reports a fault the same request may outlive on the same profile. Read from the frame's
+ * typing alone: a stream that broke without a frame, a hard failure and a 4xx refusal other than 429 never qualify.
+ */
+export function isRetryableErrorFrame(failure: {
+  readonly kind: ProviderFailureCode
+  readonly hard: boolean
+  readonly fromErrorFrame?: boolean
+  readonly providerErrorStatus?: number
+}): boolean {
+  const { kind, hard, providerErrorStatus: status, fromErrorFrame } = failure
+  if (fromErrorFrame !== true || hard) return false
+  if (status !== undefined && status >= 400 && status < 500 && status !== 429) return false
+  return kind === 'rate_limited' || kind === 'server' || kind === 'stream_drop'
+}
+
 /** Clamp a provider `Retry-After` / burst hint into the bounded rate-limit cooldown window. */
 export function clampRateLimitCooldownMs(
   retryAfterMs: number | null | undefined,

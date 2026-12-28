@@ -1,7 +1,7 @@
 /** One agent's turns as a chat beside the timeline table: Kovo's messages, the agent's replies, and its tool calls as cards. */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import type { ChatTurn, RunTimeline } from '../../../../src/actions/run-timeline.ts'
+import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
@@ -13,12 +13,14 @@ import {
   WF_NONE,
   WF_SPIN,
 } from '../../../../src/components/run/views/workflow-inspector-parts.tsx'
+import type { ChatTurn } from './shown-answers.ts'
 import { AgentLifeLine, PageLink, RestartLine, type AgentLinks } from './agent-life-line.tsx'
-import { chatRows, unloadedTurns } from './chat-feed.ts'
+import { chatRows, turnsToPrefetch, unloadedTurns } from './chat-feed.ts'
 import { Folded, Message, SUBTLE, TEXT } from './chat-message.tsx'
+import { isBlank, KEEPS_PLACE, LongTextView } from './long-text.tsx'
 import {
-  argumentsPreview,
   atomStatus,
+  cardArguments,
   reasonOf,
   relayedCommand,
   resultLabel,
@@ -73,14 +75,15 @@ export function AgentChat({
 } & CardLinks) {
   const scroller = useRef<HTMLDivElement>(null)
   const turnNodes = useRef(new Map<number, HTMLElement>())
-  const [openingTurn] = useState(turn)
   /** While a step covers the chat, the card it was opened from: it gets the keyboard back. */
   const returnTo = useRef(coveredBy)
   const opened = useRef(false)
   /** Whether the next change keeps the newest turn in view. */
   const following = useRef(false)
   const jumping = useRef(false)
-  /** The first loaded turn and where it was, so turns added above it do not move what is being read. */
+  /** The turn to open at, until the reader scrolls: turns that load around it must not push it away. */
+  const aiming = useRef(turn)
+  /** The turn being read and where it was, so what is added above it does not move it. */
   const anchor = useRef({ position: 0, top: 0 })
   const ownScrollTop = useRef(-1)
   const reported = useRef(turn)
@@ -91,12 +94,23 @@ export function AgentChat({
     const el = scroller.current
     return el !== null && el.scrollHeight - el.clientHeight - el.scrollTop <= NEAR
   }
+  /** The turns on screen now, for what runs between two renders. */
+  const shownTurns = useRef<readonly ChatTurn[]>([])
+  const topOf = (position: number) => turnNodes.current.get(position)?.offsetTop ?? 0
+  /** The turn at the top edge. */
+  const turnInView = () => {
+    const readingAt = (scroller.current?.scrollTop ?? 0) + 1
+    const { current: all } = shownTurns
+    return all.findLast(({ position }) => topOf(position) <= readingAt) ?? all[0]
+  }
   const { state, ask } = useAgentChat({
     ...{ runId, agentId, timeline, firstTurn: turn },
     onBeforeChange: () => {
       following.current =
         returnTo.current === null &&
         (jumping.current || (opened.current && allLoaded.current && atBottom()))
+      const inView = turnInView()
+      if (inView) anchor.current = { position: inView.position, top: topOf(inView.position) }
     },
   })
   const chat = state.kind === 'ready' ? state.chat : null
@@ -116,34 +130,35 @@ export function AgentChat({
     ))
 
   const report = () => {
-    const last = chat?.turns.at(-1)
-    const el = scroller.current
-    if (!last || !el) return
-    const above = chat!.turns.findLast(
-      ({ position }) =>
-        (turnNodes.current.get(position)?.offsetTop ?? Infinity) <= el.scrollTop + 1,
-    )
-    const inView = atBottom() ? last : (above ?? chat!.turns[0]!)
-    if (inView.position === reported.current) return
+    const inView = atBottom() ? shownTurns.current.at(-1) : turnInView()
+    if (!inView || inView.position === reported.current) return
     reported.current = inView.position
     onTurnChange(inView.position)
   }
 
+  const prefetch = () => {
+    const el = scroller.current
+    if (!el || state.kind !== 'ready' || state.problem !== null) return // the reader decides when to try again
+    for (const which of turnsToPrefetch(state.chat, el)) ask(which)
+  }
+
   useLayoutEffect(() => {
     const el = scroller.current
-    const first = chat?.turns[0]
-    if (!el || !chat || !first) return
+    if (!el || !chat?.turns.length) return
     allLoaded.current = unloaded.later === 0
+    shownTurns.current = chat.turns
     const toBottom = () => void (el.scrollTop = el.scrollHeight)
     if (!opened.current) {
       opened.current = true
-      const node = openingTurn === null ? undefined : turnNodes.current.get(openingTurn)
-      if (node && openingTurn !== chat.turnCount) el.scrollTop = node.offsetTop
+      const node = aiming.current === null ? undefined : turnNodes.current.get(aiming.current)
+      if (node && aiming.current !== chat.turnCount) el.scrollTop = node.offsetTop
       else {
+        aiming.current = null
         toBottom()
         report()
       }
-    } else if (following.current) {
+    } else if (aiming.current !== null) el.scrollTop = topOf(aiming.current)
+    else if (following.current) {
       toBottom()
       report()
     } else {
@@ -153,11 +168,8 @@ export function AgentChat({
     if (unloaded.later === 0 || (state.kind === 'ready' && state.problem !== null))
       jumping.current = false
     ownScrollTop.current = el.scrollTop
-    anchor.current = {
-      position: first.position,
-      top: turnNodes.current.get(first.position)?.offsetTop ?? 0,
-    }
     setAtNewest(unloaded.later === 0 && atBottom())
+    prefetch()
   }, [state])
 
   const onOpenStep = useCallback(
@@ -189,13 +201,13 @@ export function AgentChat({
     setAtNewest(unloaded.later === 0 && atBottom())
     if (Math.abs(el.scrollTop - ownScrollTop.current) < 1) return
     ownScrollTop.current = -1
+    aiming.current = null
     clearTimeout(reportTimer.current)
     reportTimer.current = setTimeout(report, 150)
-    if (state.problem !== null) return // the reader decides when to try again
-    if (unloaded.earlier && el.scrollTop <= NEAR) ask('earlier')
-    if (unloaded.later && atBottom()) ask('later')
+    prefetch()
   }
   const jumpToNewest = () => {
+    aiming.current = null
     if (unloaded.later) {
       jumping.current = true
       ask('latest')
@@ -236,6 +248,7 @@ export function AgentChat({
       )}
       <div
         ref={scroller}
+        {...KEEPS_PLACE}
         role="region"
         aria-label={`${title} turns`}
         tabIndex={0}
@@ -401,7 +414,7 @@ function Block({
         <>
           {block.detail.texts.map((text, index) =>
             // The tag Kovo itself puts on its routine per-turn line.
-            text.startsWith('[host progress]') ? (
+            typeof text === 'string' && text.startsWith('[host progress]') ? (
               <p
                 key={index}
                 data-from="kovo"
@@ -413,9 +426,7 @@ function Block({
               </p>
             ) : (
               <Message key={index} from="kovo" speaker="Kovo">
-                <p data-raw-text="" className={cn('m-0', TEXT)}>
-                  {text}
-                </p>
+                <LongTextView text={text} className={cn('m-0', TEXT)} />
               </Message>
             ),
           )}
@@ -503,14 +514,12 @@ function Reply({
       const { reply, reasoning } = saved.value
       return (
         <Message from="agent" speaker={speaker}>
-          {reply.trim() ? (
-            <p data-raw-text="" className={cn('m-0', TEXT)}>
-              {reply}
-            </p>
+          {!isBlank(reply) ? (
+            <LongTextView text={reply} className={cn('m-0', TEXT)} />
           ) : (
             <p className="m-0 italic text-fg-subtle">(empty reply)</p>
           )}
-          {reasoning.trim() && (
+          {!isBlank(reasoning) && (
             <Folded title="Reasoning" text={reasoning} />
           )}
         </Message>
@@ -635,7 +644,7 @@ function previewOf(name: string, detail: ToolCallCard['call']['detail']) {
     return { text: relayedCommand(name, detail.argv), isCode: true }
   const { saved } = detail
   return saved.kind === 'saved'
-    ? { text: argumentsPreview(saved.value.arguments), isCode: true }
+    ? { text: cardArguments(saved.value.arguments), isCode: true }
     : { text: saved.reason, isCode: false }
 }
 

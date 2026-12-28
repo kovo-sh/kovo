@@ -27,6 +27,8 @@ export type UsageEvent = {
   costEstimated?: boolean
   /** Provenance of `costUsd` (`provider_reported`, `token_rates`, or `abort_delta_estimate`). */
   costSource?: UsageCostSource
+  /** Upstream provider the router reports as having served the call (OpenRouter `provider`, e.g. `DeepInfra`). */
+  upstreamProvider?: string
   profileId?: string
 }
 

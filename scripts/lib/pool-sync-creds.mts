@@ -146,6 +146,7 @@ export const MIRRORED_ROW_FIELDS: readonly string[] = Object.freeze([
   'inputCostPerMtok',
   'cachedInputCostPerMtok',
   'outputCostPerMtok',
+  'providerRouting',
 ])
 
 /** Local `model_profiles p JOIN model_providers v` select list: camelCase key -> SQLite column. */
@@ -155,7 +156,7 @@ const PROFILE_COLUMNS = Object.freeze({
   priority: 'p.priority', enabled: 'p.enabled', contextWindow: 'p.context_window', maxTokens: 'p.max_tokens',
   thinkingLevel: 'p.thinking_level', roleAffinity: 'p.role_affinity', inputCostPerMtok: 'p.input_cost_per_mtok',
   cachedInputCostPerMtok: 'p.cached_input_cost_per_mtok', outputCostPerMtok: 'p.output_cost_per_mtok',
-  healthState: 'p.health_state', cooldownUntil: 'p.cooldown_until',
+  providerRouting: 'p.provider_routing', healthState: 'p.health_state', cooldownUntil: 'p.cooldown_until',
 }) // prettier-ignore
 
 export type ProfileRow = { id: string; name: string; credentialId: string } & Record<
@@ -432,7 +433,12 @@ export function readLocalProfiles(dataDir: string, { home = homedir() } = {}): L
   const db = new DatabaseSync(dbPath, { readOnly: true })
   let rows: Array<Record<string, unknown>>
   try {
-    const cols = Object.entries(PROFILE_COLUMNS).map(([k, c]) => `${c} AS ${k}`)
+    const present = db.prepare("SELECT 1 FROM pragma_table_info('model_profiles') WHERE name = ?")
+    // A store the current code has not opened yet lacks the additive column: no routing is configured there.
+    const hasRouting = present.get('provider_routing') !== undefined
+    const cols = Object.entries(PROFILE_COLUMNS).map(([k, c]) =>
+      k === 'providerRouting' && !hasRouting ? `NULL AS ${k}` : `${c} AS ${k}`,
+    )
     rows = db
       .prepare(
         `SELECT ${cols.join(', ')} FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id ` +

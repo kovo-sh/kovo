@@ -1,5 +1,5 @@
 /**
- * A peak-load rejection (429 / 529) before any output is retried ONCE on the same profile. Only when that retry fails too
+ * A peak-load rejection (429 / 529) or a retryable streamed error frame before any output is retried ONCE on the same profile. Only when that retry fails too
  * does the profile lose its health (the run circuit's failback hold) and the turn move to the next one.
  *
  * Both loops that route a turn are driven on simulated time against a scripted wire: the runtime `providerPool` and the
@@ -66,6 +66,48 @@ const OUTPUT_THEN_LIMITED = sse(
   { type: 'response.output_text.delta', output_index: 0, delta: 'partial' },
   RATE_FRAME,
 )
+
+const errorFrame = (fields: Record<string, unknown>) => ({
+  type: 'error',
+  message: 'scripted',
+  ...fields,
+})
+const failedResponse = (code: string) => ({
+  type: 'response.failed',
+  response: { id: 'r', status: 'failed', error: { code, message: 'scripted' } },
+})
+/** Refusals seen live inside an accepted stream, with the raw `code` / `type` a failover event must record. */
+const RETRYABLE_FRAMES = [
+  ['error server_error', errorFrame({ code: 'server_error' }), 'server_error', 'error'],
+  ['error without a code', errorFrame({}), undefined, 'error'],
+  ['failed server_error', failedResponse('server_error'), 'server_error', 'response.failed'],
+  [
+    'failed too_many_requests',
+    failedResponse('too_many_requests'),
+    'too_many_requests',
+    'response.failed',
+  ],
+  [
+    'failed unmapped code',
+    failedResponse('capacity_burst_unmapped'),
+    'capacity_burst_unmapped',
+    'response.failed',
+  ],
+] as const
+/** Frames that refuse the account or the request itself: the same profile refuses them again. */
+const REFUSED_FRAMES = [
+  'insufficient_quota',
+  'invalid_api_key',
+  'context_length_exceeded',
+  'invalid_request_error',
+  'bad_request',
+  '400',
+].flatMap(code => [
+  [`error ${code}`, errorFrame({ code })] as const,
+  [`failed ${code}`, failedResponse(code)] as const,
+])
+/** Accepted, then cut with neither output nor an error frame. */
+const ACCEPTED_THEN_CUT = sse(CREATED)
 
 /** Two simulated profiles; the primary answers from `script` first, then serves like the fallback always does. */
 function wire(script: Reply[]) {
@@ -167,8 +209,42 @@ describe('providerPool', () => {
     })
   })
 
-  test('a rejection after the stream was accepted fails over without a retry', async () => {
-    const p = pool([ACCEPTED_THEN_LIMITED])
+  for (const [name, reply] of [
+    ['rate_limit_exceeded', ACCEPTED_THEN_LIMITED],
+    ...RETRYABLE_FRAMES.map(([label, frame]) => [label, sse(CREATED, frame)] as const),
+  ] as const) {
+    test(`an accepted stream's ${name} frame is retried once and starts no hold`, async () => {
+      const p = pool([reply])
+      await p.runtime.run(async () => {
+        const { stopReason, ids } = await p.turn()
+        assert.equal(stopReason, 'stop')
+        assert.deepEqual(ids, ['primary', 'primary'])
+        assertJittered(p.sent, 0)
+        assert.deepEqual(p.failures, [])
+        assert.equal(p.held(), false)
+      })
+    })
+
+    test(`an accepted stream's ${name} frame sent twice fails over with one failure`, async () => {
+      const p = pool([reply, reply])
+      await p.runtime.run(async () => {
+        assert.deepEqual((await p.turn()).ids, ['primary', 'primary', 'fallback'])
+        assert.deepEqual(p.failures, ['primary'])
+      })
+    })
+  }
+
+  for (const [name, frame] of REFUSED_FRAMES)
+    test(`an accepted stream's ${name} frame is never re-sent to the primary`, async () => {
+      const p = pool([sse(CREATED, frame)])
+      await p.runtime.run(async () => {
+        await p.turn().catch(() => undefined)
+        assert.equal(p.sent.filter(s => s.id === 'primary').length, 1)
+      })
+    })
+
+  test('an accepted stream cut without an error frame fails over without a retry', async () => {
+    const p = pool([ACCEPTED_THEN_CUT])
     await p.runtime.run(async () => {
       assert.deepEqual((await p.turn()).ids, ['primary', 'fallback'])
       assert.deepEqual(p.failures, ['primary'])
@@ -317,7 +393,48 @@ describe('v9 turn driver', () => {
   })
 
   for (const [name, reply] of [
-    ['an accepted stream', ACCEPTED_THEN_LIMITED],
+    ['rate_limit_exceeded', ACCEPTED_THEN_LIMITED],
+    ...RETRYABLE_FRAMES.map(([label, frame]) => [label, sse(CREATED, frame)] as const),
+  ] as const)
+    test(`an accepted stream's ${name} frame is retried once and starts no hold`, async t => {
+      const d = await driven(t, [reply])
+      await d.runtime.run(async () => {
+        assert.deepEqual((await d.turn('a')).ids, ['primary', 'primary'])
+        assertJittered(d.sent, 0)
+        assert.equal(d.failures(), 0)
+        assert.deepEqual((await d.turn('b')).ids, ['primary'])
+      })
+      assert.equal(d.events('v9.option7.provider_peak_load_retry').length, 1)
+      assert.equal(d.events('v9.option7.provider_failover').length, 0)
+    })
+
+  for (const [name, frame, code, type] of RETRYABLE_FRAMES)
+    test(`${name} sent twice fails over and records the frame's code and type`, async t => {
+      const d = await driven(t, [sse(CREATED, frame), sse(CREATED, frame)])
+      await d.runtime.run(async () => {
+        assert.deepEqual((await d.turn('a')).ids, ['primary', 'primary', 'fallback'])
+        assert.equal(d.failures(), 1)
+      })
+      const failovers = d.events('v9.option7.provider_failover')
+      assert.equal(failovers.length, 1)
+      const data = failovers[0]!.detail as Record<string, unknown>
+      assert.equal(data.providerErrorCode, code)
+      assert.equal('providerErrorCode' in data, code !== undefined)
+      assert.equal(data.providerErrorType, type)
+    })
+
+  for (const [name, frame] of REFUSED_FRAMES)
+    test(`an accepted stream's ${name} frame is never re-sent to the primary`, async t => {
+      const d = await driven(t, [sse(CREATED, frame)])
+      await d.runtime.run(async () => {
+        await d.turn('a').catch(() => undefined)
+        assert.equal(d.sent.filter(s => s.id === 'primary').length, 1)
+      })
+      assert.equal(d.events('v9.option7.provider_peak_load_retry').length, 0)
+    })
+
+  for (const [name, reply] of [
+    ['a stream cut without an error frame', ACCEPTED_THEN_CUT],
     ['started output', OUTPUT_THEN_LIMITED],
     ['401', reject(401, 'invalid_api_key')],
     ['503', reject(503, 'server_error')],

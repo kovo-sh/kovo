@@ -342,16 +342,18 @@ test('one delta walk: mirrored reasoning is redacted twice but billed once', () 
 describe('an accepted HTTP 200 fails over until the model produces output', () => {
   const created: Wire = { type: 'response.created', response: { id: 'r', status: 'in_progress' } }
   const overloaded: Wire = { type: 'error', error: { code: 'server_error', message: 'overloaded' } }
-  const faults: readonly [string, (res: ServerResponse) => void][] = [
-    ['an in-stream error frame', res => res.end(sse([created, overloaded]))],
-    ['a keepalive then a stall', res => res.write(': PROCESSING\n\n' + sse([created]))],
+  // Only an error frame earns the primary its one re-send; a stall or reset moves to the backup at once.
+  const faults: readonly [string, (res: ServerResponse) => void, number][] = [
+    ['an in-stream error frame', res => res.end(sse([created, overloaded])), 2],
+    ['a keepalive then a stall', res => res.write(': PROCESSING\n\n' + sse([created])), 1],
     [
       'a keepalive then a reset',
       res => res.write(': PROCESSING\n\n', () => setTimeout(() => res.destroy(), 20)),
+      1,
     ],
   ]
-  for (const [name, fault] of faults) {
-    test(`${name} is served by the backup after one attempt, with one start event`, async t => {
+  for (const [name, fault, attempts] of faults) {
+    test(`${name} is served by the backup after ${attempts} primary attempt(s), with one start event`, async t => {
       const primary = await loopback(t, fault)
       const backup = await loopback(t, res => res.end(sse(completedTurn)))
       const pool = [profile('a', primary.endpoint, 200), profile('b', backup.endpoint)]
@@ -363,7 +365,7 @@ describe('an accepted HTTP 200 fails over until the model produces output', () =
         type => types.push(type),
       )
       assert.equal(textOf(result.content), answer)
-      assert.deepEqual([primary.calls(), backup.calls()], [1, 1])
+      assert.deepEqual([primary.calls(), backup.calls()], [attempts, 1])
       assert.equal(types.filter(type => type === 'start').length, 1)
       assert.ok(!types.includes('error'))
     })
