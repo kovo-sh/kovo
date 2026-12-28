@@ -10,6 +10,7 @@ import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
+import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
 import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
 import {
@@ -70,6 +71,11 @@ export function composeEnv(ctx, config, dockerSock) {
     KOVO_WORKER_SCRATCH_VOLUME: config.scratchVolume,
   }
 }
+
+/** The engines Kovo installs for itself (`ReadyRuntime.engine`). */
+const OWN_ENGINES = new Set([VM_ENGINE, 'kovo-rootless-docker', 'wsl-kovo', KOVO_ENGINE_SOURCE])
+/** Kovo's own sandbox, not a Docker the user already had. @param {{ engine: string }} runtime */
+export const isOwnEngine = runtime => OWN_ENGINES.has(runtime.engine)
 
 // Share one runtime and one socket resolution across a stack operation.
 const runtimes = new WeakMap()
@@ -191,12 +197,13 @@ export async function runCompose(ctx, config, args, options = {}) {
 }
 
 /** The Kovo home as the engine's compose sees it (its path inside the `kovo` WSL distro). */
-const engineHome = async (ctx, config) => (await stackRuntime(ctx, config)).composeArgv([config.home]).at(-1)
+export const engineHome = async (ctx, config) => (await stackRuntime(ctx, config)).composeArgv([config.home]).at(-1)
 
 /**
  * A compose command on the stack. One that starts, stops or removes containers first makes sure that it reaches only Kovo's
  * own (`stack-guard.mjs`). `leftAlone`: what `up`, `stop` or `down` left because it is not Kovo's, as a sentence.
- * @returns {Promise<{ code: number, stdout: string, stderr: string, leftAlone?: string | null }>}
+ * `dataLeft`: `down --volumes` left the data volume.
+ * @returns {Promise<{ code: number, stdout: string, stderr: string, leftAlone?: string | null, dataLeft?: boolean }>}
  */
 export async function compose(ctx, config, args, options = {}) {
   const env = composeEnv(ctx, config, await stackDockerSocket(ctx, config))

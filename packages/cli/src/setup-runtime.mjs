@@ -14,7 +14,7 @@ import { dropRuntimeReady, installRuntimeJob, stepJobStatus } from './setup-jobs
 import { completed, failed, remediation, runtimeOutcome, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { cannotScan } from './container-limits.mjs'
 import { isPassed, linuxEngine, saveSetupState, selectedLinuxEngine, selectRuntime } from './setup-state.mjs'
-import { cmdDown, stackPaths } from './stack.mjs'
+import { OtherKovoError, cmdDown, stackPaths } from './stack.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -219,7 +219,14 @@ async function stopSandbox(ctx, home, engine) {
     await endWslKeeper(ctx)
     return
   }
-  if (existsSync(stackPaths(home).compose)) await cmdDown({ ...ctx, err: () => {} }, { dir: home, json: true })
+  if (existsSync(stackPaths(home).compose)) {
+    try {
+      await cmdDown({ ...ctx, err: () => {} }, { dir: home, json: true })
+    } catch (error) {
+      // Only another Kovo runs there: this one has nothing to stop.
+      if (!(error instanceof OtherKovoError)) throw error
+    }
+  }
   await stopNativeDaemon(ctx)
   await endWslKeeper(ctx)
 }

@@ -6,7 +6,7 @@
 //   stop, down    left to compose, unless it would reach something that is not Kovo's: then Kovo's own things go one by one
 //   a new stack   takes the first project name that nothing else has: `kovo`, `kovo-2`, ...
 import { SERVICE_LABEL } from './lab-network.mjs'
-import { DEFAULT_PROJECT, SERVICES } from './stack-files.mjs'
+import { DEFAULT_PROJECT, SERVICES, dataVolumeName } from './stack-files.mjs'
 import {
   isForeign, isStackContainer, leftAloneNote, nameThings, readEngine, stackFullNames, stackNetworkOwner,
   stackThings, stackVolumeOwner,
@@ -83,7 +83,8 @@ export async function prepareUp(port) {
 /**
  * `compose stop` or `compose down [--volumes]` that reaches only Kovo's own things.
  * @param {StackPort} port @param {string[]} args @param {() => Promise<RunResult>} run the compose command itself
- * @returns {Promise<RunResult & { leftAlone: string | null }>} `leftAlone`: what stays because it is not Kovo's, as a sentence
+ * @returns {Promise<RunResult & { leftAlone: string | null, dataLeft: boolean }>} `leftAlone`: what stays because it is not
+ *   Kovo's, as a sentence; `dataLeft`: `--volumes` was asked, and Kovo left the data volume there
  */
 export async function stopOrDown(port, args, run) {
   const { names, docker } = port
@@ -97,7 +98,7 @@ export async function stopOrDown(port, args, run) {
   const shared = networks.filter(n => others(c => c.networks.includes(n.name)))
   if (!things.some(thing => isForeign(thing) || isUnproven(thing)) && shared.length === 0) {
     if (down) await removeOldServices(port, state, await stackServices(port, state))
-    return { ...(await run()), leftAlone: null }
+    return { ...(await run()), leftAlone: null, dataLeft: false }
   }
 
   const removed = new Set()
@@ -119,7 +120,9 @@ export async function stopOrDown(port, args, run) {
   const left = things.filter(thing =>
     isForeign(thing) || (down && thing.what === 'network' && !removed.has(`network ${thing.name}`)) ||
     (args.includes('--volumes') && thing.owner === 'unsure'))
-  return { code: 0, stdout: '', stderr: '', leftAlone: leftAloneNote(left) }
+  const data = dataVolumeName(names.project)
+  const dataLeft = args.includes('--volumes') && state.volumes.some(v => v.name === data) && !removed.has(`volume ${data}`)
+  return { code: 0, stdout: '', stderr: '', leftAlone: leftAloneNote(left), dataLeft }
 }
 
 /**

@@ -489,6 +489,81 @@ test("a service an older Kovo had is removed, one of the user's compose.override
   }
 })
 
+/** Another Kovo with this one's project name; `services`: those of its containers that are there. */
+const otherInstall = services => ({
+  containers: stackOf('/src/kovo').filter(c => services.includes(c.labels[SERVICE])),
+  networks: [network('kovo', 'default'), network('kovo', 'docker_socket_net')],
+  volumes: stackVolumes(),
+})
+
+test('down does nothing when only another Kovo has containers under the name: it fails and names the folder', async t => {
+  for (const services of [['kovo', 'docker-proxy'], ['docker-proxy']])
+    for (const command of ['down', 'down --volumes']) {
+      const engine = fakeDocker(otherInstall(services))
+      const before = structuredClone(engine.state)
+      const pc = computer(t, engine, { project: 'kovo' })
+      const result = await pc.kovo(command)
+      const what = `${command} beside ${services}: ${result.said}`
+      assert.equal(result.code, 1, what)
+      assert.match(result.said, /stopped and deleted nothing.*from \/src\/kovo/, what)
+      assert.doesNotMatch(result.said, /all scan data deleted|Stack stopped/, what)
+      assert.deepEqual(engine.state, before, what)
+    }
+})
+
+test('an uninstall is not blocked by another Kovo under the name, and leaves it running', async t => {
+  const engine = fakeDocker(otherInstall(['kovo', 'docker-proxy']))
+  const before = structuredClone(engine.state)
+  const pc = computer(t, engine, { project: 'kovo' })
+  const result = await pc.kovo('uninstall --json')
+  assert.equal(result.code, 0, result.said)
+  assert.deepEqual(engine.state, before)
+})
+
+test('down beside a part of another Kovo removes only what this stack uses, and does not claim the rest', async t => {
+  const engine = fakeDocker(otherInstall(['docker-proxy']))
+  const before = structuredClone(engine.state)
+  const pc = computer(t, engine, { project: 'kovo' })
+  engine.state.containers.push(
+    container('kovo', 'kovo', pc.home, { volumes: ['kovo_scratch'], networks: [] }),
+  )
+  const result = await pc.kovo('down --volumes')
+  assert.equal(result.code, 1, result.said)
+  assert.match(result.said, /the volume kovo_kovo_data is still there/)
+  assert.doesNotMatch(result.said, /all scan data deleted/)
+  assert.deepEqual(engine.state, {
+    ...before,
+    volumes: before.volumes.filter(v => v.name !== 'kovo_scratch'),
+  })
+})
+
+test("down --volumes does not say that the data is deleted when the user's project holds it", async t => {
+  const { engine, pc } = besideNamesake(t)
+  engine.state.containers.find(c => c.name === 'kovo-site-1').volumes.push('kovo_kovo_data')
+  const result = await pc.kovo('down --volumes')
+  assert.equal(result.code, 1, result.said)
+  assert.ok(engine.names().includes('kovo_kovo_data'))
+  assert.doesNotMatch(result.said, /all scan data deleted/)
+})
+
+test('down --volumes of the only Kovo removes its containers, networks and volumes, also when it was stopped before', async t => {
+  for (const commands of [['down --volumes'], ['down', 'down --volumes']]) {
+    const engine = fakeDocker()
+    const pc = computer(t, engine, { project: 'kovo' })
+    engine.state.containers.push(...stackOf(pc.home))
+    engine.state.networks.push(network('kovo', 'default'), network('kovo', 'docker_socket_net'))
+    engine.state.volumes.push(...stackVolumes())
+    let said = ''
+    for (const command of commands) {
+      const result = await pc.kovo(command)
+      assert.equal(result.code, 0, result.said)
+      said = result.said
+    }
+    assert.match(said, /all scan data deleted/)
+    assert.deepEqual(engine.names(), [])
+  }
+})
+
 test('no command goes on while Docker cannot say whose the containers are', async t => {
   for (const command of [UP, 'down', 'down --volumes', PURGE]) {
     const { engine, pc } = besideNamesake(t)
