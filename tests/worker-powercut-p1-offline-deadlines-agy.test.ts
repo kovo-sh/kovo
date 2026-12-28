@@ -54,13 +54,9 @@ import {
   nodesOfflineRefusal,
   poolNodesOfflineDeadlineMs,
 } from '../scripts/lib/pool-offline-deadline.mts'
+import { offlineEligibleNodes } from '../scripts/lib/pool-headroom-limits.mts'
 import { INFRA_FAULT_EXIT } from '../scripts/lib/merge-infra-verdict.mts'
 import { spawnDisposable } from './helpers/disposable.ts'
-
-type Decision = { action: string; reason: string; rejected: { node: string; reason: string }[] }
-const { offlineEligibleNodes } = (await import('../scripts/lib/pool-headroom.mjs' as string)) as {
-  offlineEligibleNodes: (decision: Decision) => string[] | null
-}
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const RUN_BATCH = join(REPO_ROOT, 'scripts', 'run-batch.mjs')

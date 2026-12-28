@@ -12,6 +12,7 @@
  *  - the pre-enqueue floor pick (pre-enqueue-shard-run `placePreEnqueuePeers`) applies the same guard: with a fitting
  *    held shard, an overloaded remaining candidate is skipped (a `foreign_load` wait) and logged, never kept;
  *  - `selectShardFloorNode` refuses a call that omits a held-shard count (never a silent 0).
+ *  - the straggler guard (pool-headroom-straggler) skips on a known hot reading and never on a missing one.
  * Real scheduler / headroom / ranking code; the lease ledger is an in-memory stand-in whose leases start 10 minutes
  * ago (past LAUNCH_CPU_DECAY_MS).
  */
@@ -25,6 +26,7 @@ import {
   createBaseCheckClassifier,
   makeRerunChecksOnBase,
 } from '../scripts/lib/merge-batch-main-red-checks.mts'
+import { shardFloorStragglerCheck } from '../scripts/lib/pool-headroom-straggler.mts'
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
 import { shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
 import { placePreEnqueuePeers, preEnqueuePoolLibs } from '../scripts/lib/pre-enqueue-shard-run.mts'
@@ -453,5 +455,32 @@ describe('MAIN_RED base check re-run takes a merge-gate slot on a worker-saturat
     assert.match(r.verdict.detail, /no online headless pool node/)
     assert.equal(r.verdict.fault, 'unplaced', 'the pool is at fault, never a head (faultClass)')
     assert.deepEqual([r.calls, r.leases], [[], []])
+  })
+})
+
+describe('straggler verdict of a floor candidate (pool-headroom-straggler)', () => {
+  const verdict = (activeEphemeralContainers: number | null, avg10: number | null) =>
+    shardFloorStragglerCheck({
+      name: 'a',
+      activeEphemeralContainers,
+      pressure: { cpu: { avg10 } },
+    }).verdict
+
+  it('skips at either threshold, even when the other reading is missing', () => {
+    assert.equal(verdict(11, 24.9), 'clean')
+    assert.equal(verdict(12, 0), 'skip')
+    assert.equal(verdict(0, 25), 'skip')
+    assert.equal(verdict(null, 25), 'skip')
+  })
+
+  it('reports a missing reading as unknown and falls back to the unsplit container count', () => {
+    assert.equal(verdict(null, 0), 'unknown')
+    assert.equal(verdict(0, null), 'unknown')
+    assert.deepEqual(shardFloorStragglerCheck({ name: 'b', activeContainers: 40 }), {
+      node: 'b',
+      containers: 40,
+      cpuPsi: null,
+      verdict: 'skip',
+    })
   })
 })

@@ -20,6 +20,8 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { namedCriticalReason, pressureReason } from '../scripts/lib/kovo-dispatch-pressure.mts'
 import { admit } from '../scripts/lib/merge-train-pressure.mts'
+import { inflightWeight, leaseInflight } from '../scripts/lib/pool-headroom-cost.mts'
+import { LAUNCH_CPU_DECAY_MS } from '../scripts/lib/pool-headroom-limits.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import {
   memoryBoard,
@@ -35,9 +37,6 @@ const { nodeTicketFacts } = (await import(
   '../scripts/lib/kovo-dispatch-dag-lease.mjs' as string
 )) as {
   nodeTicketFacts: (job: Row) => { priority?: string; criticalReason: string | null }
-}
-const { leaseInflight } = (await import('../scripts/lib/pool-headroom.mjs' as string)) as {
-  leaseInflight: (leases: Row[], now: number) => Row
 }
 const { pickWithLeases, selectNode } = (await import(
   '../scripts/pool-scheduler.mjs' as string
@@ -95,6 +94,34 @@ const quiet = <T>(fn: () => T): T => {
     process.stderr.write = write
   }
 }
+
+describe('lease fold behind the gate-core reservation (pool-headroom-cost)', () => {
+  it('launch CPU decays to 0, RAM to its residual, gate cores fold apart from leased cores', () => {
+    const now = 1_000_000_000
+    const halfMs = LAUNCH_CPU_DECAY_MS / 2
+    const { a, b, ...rest } = leaseInflight(
+      [
+        { node: 'a', jobKind: 'merge-gate', cores: 8, ramGb: 10, startedAt: now - halfMs },
+        { node: 'a', jobKind: 'coding-worker', cores: 4, ramGb: 8, startedAt: now },
+        { node: 'b', jobKind: 'worker-gate', cores: '6', ramGb: 8, startedAt: now - 60 * MIN },
+        { jobKind: 'merge-gate', cores: 99 },
+      ],
+      now,
+    )
+    assert.deepEqual(rest, {}, 'a lease without a node folds nowhere')
+    assert.deepEqual(a, {
+      cores: 4.5,
+      ramGb: 10 * inflightWeight(halfMs) + 2,
+      jobs: 2,
+      gates: 1,
+      leasedCores: 0.5,
+      gateCoresLeased: 8,
+      gateCoresLaunch: 4,
+      cpuFloorJobs: 0,
+    })
+    assert.deepEqual([b?.cores, b?.leasedCores, b?.ramGb, b?.gates], [0, 6, 4, 1])
+  })
+})
 
 describe('critical reason defaults (kovo-dispatch)', () => {
   it('a critical merge or fleet lane defaults to p0; explicit reasons win; non-critical fabricates none', () => {

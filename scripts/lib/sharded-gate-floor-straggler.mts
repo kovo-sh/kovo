@@ -1,7 +1,7 @@
 /**
  * Straggler floor guard wiring of the sharded gate's floor picks (SCHEDULER-SURGICAL-FIXES: a; remote-sharded-gate.mts
- * `placeFloorInto`). The thresholds and the per-node verdict live in pool-headroom.mjs (`shardFloorStragglerCheck`,
- * applied inside `selectShardFloorNode`); this module counts the gate's clean held shards and logs every verdict the
+ * `placeFloorInto`). The thresholds and the per-node verdict live in pool-headroom-straggler.mts
+ * (`shardFloorStragglerCheck`, applied inside pool-headroom.mjs `selectShardFloorNode`); this module counts the gate's clean held shards and logs every verdict the
  * pick reported.
  */
 
