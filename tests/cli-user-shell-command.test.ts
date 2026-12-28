@@ -33,11 +33,14 @@ const ctxFor = (home: string, env: Record<string, string>, platform = 'linux') =
 test('bash with the PATH block in ~/.bashrc reloads it, then runs plain kovo', t => {
   const home = tempHome(t)
   write(join(home, '.bashrc'), `${BLOCK}case $- in *i*) ;; *) return;; esac\n`)
-  assert.deepEqual(userKovoCommand(ctxFor(home, { SHELL: '/bin/bash' }), ['setup', '--key-prompt']), {
-    kind: 'reload',
-    shell: 'bash',
-    command: 'source ~/.bashrc && kovo setup --key-prompt',
-  })
+  assert.deepEqual(
+    userKovoCommand(ctxFor(home, { SHELL: '/bin/bash' }), ['setup', '--key-prompt']),
+    {
+      kind: 'reload',
+      shell: 'bash',
+      command: 'source ~/.bashrc && kovo setup --key-prompt',
+    },
+  )
 })
 
 test('zsh reloads ~/.zshrc, or the ZDOTDIR .zshrc the installer wrote to', t => {
@@ -49,10 +52,10 @@ test('zsh reloads ~/.zshrc, or the ZDOTDIR .zshrc the installer wrote to', t => 
   )
   write(join(home, '.config', 'zsh', '.zshrc'), BLOCK)
   assert.deepEqual(
-    userKovoCommand(
-      ctxFor(home, { SHELL: '/bin/zsh', ZDOTDIR: join(home, '.config', 'zsh') }),
-      ['setup', '--key-prompt'],
-    ),
+    userKovoCommand(ctxFor(home, { SHELL: '/bin/zsh', ZDOTDIR: join(home, '.config', 'zsh') }), [
+      'setup',
+      '--key-prompt',
+    ]),
     {
       kind: 'reload',
       shell: 'zsh',
@@ -63,10 +66,10 @@ test('zsh reloads ~/.zshrc, or the ZDOTDIR .zshrc the installer wrote to', t => 
   const other = tempHome(t)
   write(join(other, '.zshrc'), BLOCK)
   assert.deepEqual(
-    userKovoCommand(
-      ctxFor(other, { SHELL: '/bin/zsh', ZDOTDIR: join(other, 'zdot') }),
-      ['setup', '--key-prompt'],
-    ),
+    userKovoCommand(ctxFor(other, { SHELL: '/bin/zsh', ZDOTDIR: join(other, 'zdot') }), [
+      'setup',
+      '--key-prompt',
+    ]),
     ABSOLUTE,
   )
 })
