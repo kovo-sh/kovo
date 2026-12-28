@@ -14,6 +14,7 @@ import type { ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
+import ts from 'typescript-v6'
 import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/write-held-one-predicate.mts'
 import {
@@ -259,18 +260,35 @@ describe('write-held-one-predicate static invariant', () => {
     }
   }
   const { clean, violating } = invariant.fixtures
-  it('the clean fixture passes; an unrouted, type-only or uncalled import is flagged at every site', () => {
+  const ORACLES = 'src/server/kernel/oracles'
+  const [TWO, ONE] = [`${ORACLES}/two-judges.ts`, `${ORACLES}/one-judge.ts`]
+  /** The judges the violations name, sorted. */
+  const judgesIn = (violations: readonly string[]): string[] =>
+    violations.flatMap(v => / (evaluate\w+) credits /.exec(v)?.[1] ?? []).sort()
+  it('the clean fixture passes; the second judge of a file is flagged though the first one calls writeHeld', () => {
     assert.deepEqual(flagged(clean), [])
-    assert.equal(flagged(violating).length, 1)
-    const sites = Object.keys(clean).filter(rel => rel !== PREDICATE)
-    assert.equal(sites.length, 6)
-    for (const rel of sites) {
-      const text = clean[rel]!
-      const typeOnly = text.replace('import {', 'import type {')
-      const uncalled = text.split('\n')[0]!
-      for (const bad of ['export const judge = 1\n', typeOnly, uncalled])
-        assert.equal(flagged({ ...clean, [rel]: bad }).length, 1, `${rel}: ${bad}`)
-    }
+    const found = flagged(violating)
+    assert.equal(found.length, 1, found.join('\n'))
+    assert.ok(found[0]!.startsWith(`${TWO}: evaluateSecond `), found[0])
+  })
+  it('a type-only import or an uncalled one is flagged for every judge of the file', () => {
+    const both = ['evaluateFirst', 'evaluateSecond']
+    const typeOnly = clean[TWO]!.replace('import {', 'import type {')
+    assert.deepEqual(judgesIn(flagged({ ...clean, [TWO]: typeOnly })), both)
+    const uncalled = clean[TWO]!.replaceAll('protocolStateWriteHeld(', 'Boolean(')
+    assert.deepEqual(judgesIn(flagged({ ...clean, [TWO]: uncalled })), both)
+    const helper = clean[ONE]!.replace('held(d)', 'Boolean(d)')
+    assert.deepEqual(judgesIn(flagged({ ...clean, [ONE]: helper })), ['evaluateMarker'])
+  })
+  it('a judge in a new kernel file is discovered; no judge at all is a finding', () => {
+    const added = 'src/server/kernel/causal/new-judge.ts'
+    const text =
+      'function evaluateNew(i) { return [i.beforeReadback, i.afterReadback, i.transcript] }\n' +
+      'export { evaluateNew }\n'
+    assert.deepEqual(judgesIn(flagged({ ...clean, [added]: text })), ['evaluateNew'])
+    const none = flagged({ [PREDICATE]: clean[PREDICATE]! })
+    assert.equal(none.length, 1)
+    assert.match(none[0]!, /has no write-readback judge/)
   })
   it('an entry that judges on its own, or a missing one, is flagged', () => {
     const source = clean[PREDICATE]!
@@ -281,7 +299,54 @@ describe('write-held-one-predicate static invariant', () => {
       assert.equal(flagged({ ...clean, [PREDICATE]: gone }).length, 1, name)
     }
   })
-  it('the checkout routes every write-readback credit through writeHeld', () => {
-    assert.deepEqual(invariant.check(createRepoContext(join(import.meta.dirname, '..'))), [])
+  const checkout = createRepoContext(join(import.meta.dirname, '..'))
+  /** The violations of this checkout with `edit` applied to every kernel file but the predicate. */
+  const edited = (edit: (rel: string, text: string) => string): readonly string[] =>
+    invariant.check({
+      ...checkout,
+      sourceFile: rel => {
+        const text = checkout.read(rel)
+        const next = rel === PREDICATE ? text : edit(rel, text)
+        if (next === text) return checkout.sourceFile(rel)
+        return ts.createSourceFile(rel, next, ts.ScriptTarget.Latest, true)
+      },
+    })
+  it('the checkout routes every write-readback judge through writeHeld', () => {
+    assert.deepEqual(invariant.check(checkout), [])
+  })
+  it('discovery reaches every kernel write-readback judge without its predicate call', () => {
+    const found = judgesIn(
+      edited((_, text) =>
+        text.replace(/\b(?:writeHeld|transcriptWriteHeld|protocolStateWriteHeld)\(/g, 'Boolean('),
+      ),
+    )
+    for (const judge of [
+      'evaluateAuthorityTwinMassAssign',
+      'evaluateAuthzEffectWitness',
+      'evaluateCausalProof',
+      'evaluateCsrfBypass',
+      'evaluatePrerequisiteOmission',
+      'evaluateResourceScopedRbac',
+      'evaluateSameTenantRefusedThenDone',
+    ])
+      assert.ok(found.includes(judge), `${judge} not in ${found.join(', ')}`)
+  })
+  it('dropping the call of one real protocol-state judge flags that judge alone', () => {
+    const call = 'protocolStateWriteHeld(claim)'
+    const real = checkout.read(`${ORACLES}/protocol-state.ts`)
+    const [csrf, mass] = [real.indexOf(call), real.lastIndexOf(call)]
+    assert.ok(csrf > 0 && mass > csrf)
+    for (const [at, judge] of [
+      [csrf, 'evaluateCsrfBypass'],
+      [mass, 'evaluateAuthorityTwinMassAssign'],
+    ] as const) {
+      const found = edited((rel, text) =>
+        rel === `${ORACLES}/protocol-state.ts`
+          ? `${text.slice(0, at)}Boolean(claim)${text.slice(at + call.length)}`
+          : text,
+      )
+      assert.equal(found.length, 1, found.join('\n'))
+      assert.deepEqual(judgesIn(found), [judge])
+    }
   })
 })
