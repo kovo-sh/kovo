@@ -395,9 +395,8 @@ function writesCode(e: ArmEntry, codes: readonly string[], body: string): boolea
   const parts = (hostPartFields(body) ?? []).map(part => part.value)
   const lines = isJson ? [] : body.split(LINE_BREAK)
   const values = [...slots.map(s => s.value), ...parts, ...lines]
-  // A form spells a boolean as text (`newsletter=true`): a state, as the unquoted JSON literal is.
-  const held = values.filter(v => isJson || !JSON_LITERAL_NAME.test(v))
-  const written = new Set(held.flatMap(leafReadings))
+  // A form has no quoting: its `true` may be a state or a passphrase its owner chose, so it stays a possible code.
+  const written = new Set(values.flatMap(leafReadings))
   // A body without one whole reading (a repeated key) shows no list of its values, only where one stands in the text.
   const stands = (code: string): boolean =>
     JSON_LITERAL_NAME.test(code) ? body.includes(`"${code}"`) : standsIn(body, code)

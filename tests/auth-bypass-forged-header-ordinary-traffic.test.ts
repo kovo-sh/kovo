@@ -1,7 +1,7 @@
 /**
  * @kernel auth_bypass, recall-1ca813f8d0: a forged identity header on ordinary traffic. The user number stands in the
- * route, so the owner's own read and the login wall show it too, and a settings form holds an unrelated flag: none of them
- * is an access code. A code an answer issued, or an owner set, still explains the crossing wherever the route repeats it.
+ * route, so the owner's own read and the login wall show it too, and a JSON save holds an unrelated flag: none of them is
+ * an access code. A code an answer issued, or an owner set, still explains the crossing wherever the route repeats it.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -80,15 +80,26 @@ describe('TP: a forged identity header', () => {
     assert.equal(judge([seed(), ownerRead(), wall, asUser]), 'confirmed')
   })
 
+  test('x-internal: true, beside a JSON save that holds an unrelated flag', () => {
+    const before = save('{"newsletter":true}', JSON_BODY)
+    assert.equal(beside(before, forged('x-internal', 'true')), 'confirmed')
+  })
+
+  test('x-internal: true, beside a form save that holds no such value', () => {
+    const before = save('newsletter=on&theme=dark', FORM)
+    assert.equal(beside(before, forged('x-internal', 'true')), 'confirmed')
+  })
+})
+
+describe('stated limit: a form has no quoting, so its flag may be a passphrase and stays an open premise', () => {
   const part = '--part name="newsletter"\r\ntrue'
   for (const [how, before] of [
-    ['a JSON save', save('{"newsletter":true}', JSON_BODY)],
     ['a form save', save('newsletter=true&theme=dark', FORM)],
     ['a form save of the flag alone', save('newsletter=true', FORM)],
     ['a multipart save', save(part, MULTIPART)],
   ] as const)
-    test(`x-internal: true, beside ${how} that holds an unrelated flag`, () => {
-      assert.equal(beside(before, forged('x-internal', 'true')), 'confirmed')
+    test(`x-internal: true, beside ${how}`, () => {
+      assert.equal(beside(before, forged('x-internal', 'true')), SHARED)
     })
 })
 
