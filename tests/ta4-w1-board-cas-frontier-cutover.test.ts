@@ -211,11 +211,13 @@ describe('kovo-board open', () => {
     assert.deepEqual(row, ['DIR', 'src/db/', 'open', 'readFiles=1/1', 'anchoredFiles=1'])
   })
 
-  it('a command names files by absolute path, or relative to a cd into the checkout', () => {
+  it('a command names files by absolute path, or relative to the checkout or a cd into it', () => {
     const words = 'cd /repos/src && cat api/a.ts ; cd /tmp ; cat api/b.ts /repos/src/db/d.ts'
     const named = namedSourcePathsOf(words.split(' ')).filter(p => FILES.includes(p))
     assert.deepEqual(named, ['src/api/a.ts', 'src/db/d.ts'])
-    assert.deepEqual(namedSourcePathsOf(['cat', 'src/api/a.ts', '/etc/passwd']), [])
+    // Raw words: `cat` is no indexed file, so it is never counted.
+    const noCd = namedSourcePathsOf(['cat', 'src/api/a.ts', '/etc/passwd'])
+    assert.deepEqual(noCd, ['cat', 'src/api/a.ts'])
   })
 
   it('the production Root lists real graph directories and counts what its shell named', async t => {
