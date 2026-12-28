@@ -21,6 +21,7 @@ import {
 } from '../../core/contracts/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
+import { resolveAppAsset } from '../../runtime/app-paths.ts'
 import { buildRepoSourceIndex } from '../repo-walk.ts'
 import { codeGraphFailureReason } from './failure-reason.ts'
 import { grammarForExt, GrammarExtSet } from './grammar-fields.ts'
@@ -29,7 +30,7 @@ import { CODE_GRAPH_INDEX_SQL, CODE_GRAPH_SCHEMA_SQL } from './schema.ts'
 import { WORKER_SHARD_CONSERVED } from './shard-contract.ts'
 import type { BuildStats, ExtractedFile, ShardItem, ShardMessage, SkippedPath } from './types.ts'
 
-const WORKER_ENTRY = new URL('./worker-entry.ts', import.meta.url)
+const WORKER_ENTRY = 'src/server/discovery/code-graph/worker-entry.ts'
 
 /** Shared state of one parallel parse: results, per-file failures, and the live threads (terminated on a fatal error). */
 interface ParsePool {
@@ -56,7 +57,7 @@ export function openParsePool(): ParsePool {
  */
 export function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise<number> {
   return new Promise((res, rej) => {
-    const w = new Worker(WORKER_ENTRY, { workerData: { shard } })
+    const w = new Worker(resolveAppAsset(WORKER_ENTRY, import.meta.url), { workerData: { shard } })
     pool.live.add(w)
     let phase: 'starting' | 'parsing' | 'file_failed' = 'starting'
     let settled = 0

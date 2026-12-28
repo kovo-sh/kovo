@@ -7,12 +7,12 @@
  * or `--without` answer from a partial graph names the graph's gaps (`coverage.ts`).
  */
 import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { constants, DatabaseSync } from 'node:sqlite'
 import {
   type CodeGraphSqlBudgets,
   resolveCodeGraphSqlBudgets,
 } from '../../core/budgets/run-safety-budgets-code-graph.ts'
+import { resolveAppAsset } from '../../runtime/app-paths.ts'
 import { codeGraphGaps, codeGraphSkipOf } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
@@ -456,7 +456,7 @@ const path: Cmd = (s, [fromT, toT]) => {
   return 0
 }
 
-const SQL_CHILD = fileURLToPath(new URL('./sql-child.ts', import.meta.url))
+const SQL_CHILD = 'src/server/discovery/code-graph/sql-child.ts'
 
 type SqlChildEnd =
   | { readonly kind: 'time_ceiling' | 'output_ceiling' }
@@ -475,7 +475,8 @@ async function runSqlChild(
   budgets: CodeGraphSqlBudgets,
 ): Promise<SqlChildEnd> {
   await using teardown = new AsyncDisposableStack()
-  const { child } = spawnChild(teardown, process.execPath, [SQL_CHILD], { stdio: 'pipe' })
+  const entry = resolveAppAsset(SQL_CHILD, import.meta.url)
+  const { child } = spawnChild(teardown, process.execPath, [entry], { stdio: 'pipe' })
   let crossed: 'time_ceiling' | 'output_ceiling' | null = null
   const kill = (ceiling: 'time_ceiling' | 'output_ceiling'): void => {
     crossed ??= ceiling
