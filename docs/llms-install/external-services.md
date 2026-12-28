@@ -407,6 +407,48 @@ services:
 The front is a community project that aims to match Upstash; test what the app uses of it (rate limits, pipelines). It covers Redis only:
 Upstash's other services (QStash, Vector, Workflow) are other APIs, which it does not serve.
 
+## Firebase
+
+Kovo has no Firebase fake. Run Google's [Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the
+lab. These rules come from the labs of two real apps and from Google's documents:
+
+- **Use a project id that starts with `demo-`** (such as `demo-app-a`), for the emulators and in the app's Firebase settings. Such a
+  project has nothing real behind it, so the emulators stay offline.
+- **Make every emulator listen on `0.0.0.0`** (`"host": "0.0.0.0"` for each one under `emulators` in `firebase.json`). Otherwise only
+  its own container reaches it.
+- **Load the app's own rules files**, the ones its `firebase.json` names for `firestore`, `database` and `storage`. An emulator without
+  rules lets everybody read and write everything, so a scan would test nothing of the app.
+- **The Realtime Database is named `<project>-default-rtdb`**, such as `demo-app-a-default-rtdb`. A database of any other name has no
+  rules at all. Use that name wherever the app or the seed names the database (`?ns=` in its URL).
+- **Put what the emulators download into the image** while it builds: the running lab cannot reach the internet.
+- **Give each emulator a health check** and let the app and the seed wait for all of them (`condition: service_healthy`).
+- **Save the data regularly** to a named volume (`firebase emulators:export <folder> --force`) and start with `--import=<folder>`. Do not
+  rely on `--export-on-exit` alone: a computer restart ends the emulators before they save.
+
+Point the app at the emulators with the settings it already has. The Admin SDKs read `FIREBASE_AUTH_EMULATOR_HOST`,
+`FIRESTORE_EMULATOR_HOST` and `FIREBASE_DATABASE_EMULATOR_HOST`, as host and port without `http://`. In the browser, the app's own code has
+to call `connectAuthEmulator`, `connectFirestoreEmulator` and `connectDatabaseEmulator`, with addresses Kovo's browser can open: the
+service's name in the lab file, never `localhost`.
+
+**What does not work yet:** Kovo cannot sign in to a Firebase app. The emulator also accepts tokens that nobody issued, so a test with one
+proves nothing about the real app. Do not add token accounts (`--kind bearer`) for it, and do not scan the app signed in. Tell the user that
+the scan covers only what a visitor without an account reaches.
+
+## A second address of the app
+
+An app may answer at more than one address of its lab: the pages in one container, an API or a sign-in service in another. Scans test
+only the addresses the project has. `kovo lab boot` adds a second one by itself when a setting in the lab file (`environment` or
+`build.args`) names its URL and the container is built from the app's folder, with a Dockerfile of the app or the one its main container
+uses; `data.warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). Add the address of any other container of the lab, such as a ready-made sign-in service, yourself:
+
+```sh
+kovo lab address http://auth:9000 --json
+```
+
+It starts no scan. Use the address as the app's pages call it: the service's name in the lab file and the port it listens on. Kovo takes only
+the lab's own containers, never one of its fakes and nothing outside the lab. Do not add a stand-in for another company's service: its
+flaws are not the app's.
+
 ## Vendor choice: fake, test mode or off
 
 For each vendor Kovo fakes (`github`, `stripe`, `slack`, `clerk`, `aws`, `resend`), list in `.kovo/lab.json` `"vendors"` the features

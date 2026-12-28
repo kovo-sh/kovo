@@ -2,7 +2,9 @@
 // (`subscribe` is in persona-subscribe.mjs).
 // Secrets come only from stdin (`--secret-stdin`) or a hidden TTY prompt (`--secret-prompt`): never argv, never echoed.
 import { randomUUID } from 'node:crypto'
+import { checkLabAddresses } from './lab-address.mjs'
 import { clerkTestAddress, newClerkPassword, registerLabSignIn } from './lab-clerk.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import {
   checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, mailSignInFixes, PROCESS_IO, readSecret, readStorageState, userPromptCommand,
@@ -98,7 +100,13 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const conn = connect(ctx, flags)
     const detail = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })
     const app = await labAppOrigin(ctx, resolveHome(ctx, flags.dir), project)
-    const origins = personaOrigins(detail, (flags.origin ?? []).map(o => normalizeOrigin(o)), app)
+    const named = (flags.origin ?? []).map(o => normalizeOrigin(o))
+    const lab = await personaLab(ctx, resolveHome(ctx, flags.dir), project)
+    if (lab !== null) {
+      const service = readLabRecord(resolveHome(ctx, flags.dir), lab.name)?.restore?.service ?? null
+      checkLabAddresses(ctx, { detail, origins: named, loginUrl: flags['login-url'] }, { repo: lab.repo, service })
+    }
+    const origins = personaOrigins(detail, named, app)
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
     checkLoginUrlOrigin(ctx, flags['login-url'], origins)
     if (kind === 'lab_accounts') {
