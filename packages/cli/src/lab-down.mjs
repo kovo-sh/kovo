@@ -2,6 +2,7 @@
 import { rmSync } from 'node:fs'
 import { buildCacheProjects, removeLabBuilder } from './lab-build.mjs'
 import { removeLabCa } from './lab-ca.mjs'
+import { endLabCopy } from './lab-copy.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { LAB_PROJECT_PREFIX, RELAY_LABEL } from './lab-engine.mjs'
 import { removeLabExt } from './lab-ext-state.mjs'
@@ -73,6 +74,7 @@ export async function labDown(engine, home, project, buildCache) {
     const records = await removeLabExt(engine, kovo.id, project, readLabRecord(home, project)?.projectId ?? null)
     if (records.kind === 'failed') return { kind: 'failed', project, reason: records.reason }
   }
+  endLabCopy(home, project)
   rmSync(recordPath(home, project), { force: true })
   removeLabCa(home, project)
   return { kind: 'down', project, removed }

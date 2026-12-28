@@ -15,6 +15,7 @@ import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES, lastLine, PROJECT_LABEL, SERVICE
 import { readLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
@@ -23,7 +24,7 @@ import { CliError } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
- * @typedef {{ name: string, value: string, from: string }} NamedSecret
+ * @typedef {import('./lab-secret-scrub.mjs').NamedSecret} NamedSecret
  * @typedef {{ id: string, name: string, state: string }} LabContainer `name`: its compose service; `state`: the engine's
  *   own words, such as `Exited (1) 2 minutes ago`
  * @typedef {{ kind: 'read', name: string, state: string, lines: string[] }
@@ -32,62 +33,6 @@ import { CliError } from './util.mjs'
 
 /** Containers Kovo adds to every lab; their output is Kovo's own, never the app's. */
 const KOVO_SERVICES = Object.freeze([LAB_EXT_SERVICE, EGRESS_SERVICE, TRUST_SERVICE])
-/** A shorter value also occurs by chance inside other words, so it is replaced only where it stands alone. */
-const SUBSTRING_VALUE_LENGTH = 8
-
-/** HTML's named character references for the characters a secret value may hold. */
-const HTML_NAMES = Object.freeze({ '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot', "'": 'apos', '=': 'equals', '/': 'sol', '+': 'plus' })
-
-const hex = (n, width) => n.toString(16).padStart(width, '0')
-/** Hex digits in either case. @param {string} digits */
-const anyCase = digits => digits.replace(/[a-f]/g, d => `[${d}${d.toUpperCase()}]`)
-
-/**
- * One character as a pattern source: itself, or written percent-encoded, as an HTML character reference or as a JSON
- * escape (an encoding applied twice included). Letters and digits are never escaped. @param {string} char
- */
-function charPattern(char) {
-  if (/[A-Za-z0-9]/.test(char)) return char
-  const point = /** @type {number} */ (char.codePointAt(0))
-  const literal = char.replace(/[\\^$.*+?()[\]{}|/-]/, '\\$&')
-  const named = HTML_NAMES[char]
-  const references = [`#0*${point}`, `#[xX]0*${anyCase(hex(point, 1))}`, ...(named === undefined ? [] : [named])]
-  return `(?:${[
-    [...Buffer.from(char)].map(byte => `%(?:25)*${anyCase(hex(byte, 2))}`).join(''),
-    ...(char === ' ' ? ['\\+'] : []),
-    `&(?:amp;)*(?:${references.join('|')});`,
-    Array.from({ length: char.length }, (_, i) => `\\\\+u${anyCase(hex(char.charCodeAt(i), 4))}`).join(''),
-    `\\\\*${literal}`,
-  ].join('|')})`
-}
-
-/** One value as a pattern source. @param {string} value */
-function valuePattern(value) {
-  const chars = [...value].map(charPattern).join('')
-  return value.length >= SUBSTRING_VALUE_LENGTH ? chars : `(?<![A-Za-z0-9])${chars}(?![A-Za-z0-9])`
-}
-
-/**
- * Replaces every secret in one log line with `[NAME from <where>]`, longest first. A value with `\n` in it (a PEM key on
- * one line) is also replaced line by line, as the app prints it. @param {NamedSecret[]} secrets
- * @returns {(line: string) => string}
- */
-export function labSecretScrub(secrets) {
-  const parts = secrets
-    .flatMap(secret => {
-      const lines = secret.value.split('\\n').filter(line => line.length >= SUBSTRING_VALUE_LENGTH)
-      return [secret, ...lines.map(value => ({ ...secret, value }))]
-    })
-    .filter(secret => secret.value !== '')
-    .sort((a, b) => b.value.length - a.value.length)
-  if (parts.length === 0) return line => line
-  const pattern = new RegExp(parts.map(part => `(${valuePattern(part.value)})`).join('|'), 'g')
-  return line =>
-    line.replace(pattern, (_match, ...groups) => {
-      const { name, from } = parts[groups.findIndex(group => group !== undefined)]
-      return `[${name} from ${from}]`
-    })
-}
 
 /** Every value Kovo keeps for this lab. @param {string} home @param {string} repo @returns {NamedSecret[]} */
 function labSecrets(home, repo) {

@@ -1,14 +1,15 @@
 // Labs on the Linux Kovo VM. Host file sharing stays off, so the repo is mirrored into the guest through the Docker
-// API (a tar through `docker cp`) at the SAME absolute path: compose (run on the host) resolves build contexts on the
-// host and bind mounts in the guest, and both see the same files. Ports a lab publishes in the guest are forwarded
+// API (a tar through `docker cp`, merged into the guest's copy: `lab-copy.mjs`) at the SAME absolute path: compose (run on the
+// host) resolves build contexts on the host and bind mounts in the guest, and both see the same files. Ports a lab publishes in the guest are forwarded
 // from host 127.0.0.1, so `http://127.0.0.1:<port>` opens the app on this computer as with a native engine. The lab
 // policy binds published ports to 127.0.0.1, which in the guest is the VM's own loopback that QEMU's forward (to the
 // guest NIC) cannot reach; a relay container on the guest's host network listens on the guest NIC address at the
 // same port and pipes to the guest loopback. The guest NIC is reachable only through QEMU's forwards, which bind host
 // 127.0.0.1 only, so the relay exposes the port to nothing beyond this computer's loopback.
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName, RELAY_LABEL } from './lab-boot.mjs'
+import { MERGE_NEXT, mergeContainer, mergeProgram, refreshLabCopy } from './lab-copy.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { resolveHome } from './rpc.mjs'
 import { runtimeFor } from './runtime/index.mjs'
@@ -51,26 +52,27 @@ const RELAY_SCRIPT = [
 export const onKovoVm = ctx => ctx.platform === 'linux' && selectedLinuxEngine(resolveHome(ctx)) === 'vm'
 
 /**
- * Replace the guest's copy of `repo` with a fresh snapshot (git-tracked plus untracked-but-not-ignored files) owned by
- * this user, through a never-started helper container of the Kovo server image (already in the guest).
- * @param {{ runner: Function }} ctx @param {Docker} docker @param {{ repo: string, image: string, uid: number, gid: number }} input
+ * Bring the guest's copy of `repo` up to date with a snapshot (git-tracked plus untracked-but-not-ignored files) owned by
+ * this user, through a helper container of the Kovo server image (already in the guest). What the lab wrote into the copy stays.
+ * @param {{ runner: Function }} ctx @param {Docker} docker
+ * @param {{ repo: string, image: string, uid: number, gid: number, mode: import('./lab-copy.mjs').CopyMode }} input
  * @returns {Promise<{ kind: 'mirrored', files: number } | { kind: 'failed', reason: string }>}
  */
-export async function mirrorRepo(ctx, docker, { repo, image, uid, gid }) {
+export async function mirrorRepo(ctx, docker, { repo, image, uid, gid, mode }) {
   const parent = dirname(repo)
   if (parent === repo || parent === '/') return { kind: 'failed', reason: `Kovo cannot mirror ${repo} into its VM.` }
   const listed = await listRepoFiles(repo, args => ctx.runner('git', args, {}))
   if (listed.kind === 'failed') return { kind: 'failed', reason: redactText(listed.reason) }
-  const mount = ['--network', 'none', '--user', '0:0', '-v', `${parent}:${parent}`]
-  const cleared = await docker(['run', '--rm', ...mount, '--entrypoint', 'rm', image, '-rf', '--', repo])
-  if (cleared.code !== 0) return failed('Clearing the old copy of the app in the Kovo VM', cleared)
-  const created = await docker(['create', ...mount, image])
+  const state = join(parent, `.${basename(repo)}.kovo-copy`)
+  const created = await docker(['create', ...mergeContainer({ copy: repo, state, mounts: [], image, mode })])
   const id = created.stdout.trim()
   if (created.code !== 0 || !/^[0-9a-f]{12,64}$/.test(id)) return failed('Preparing the copy into the Kovo VM', created)
   try {
-    const tar = repoTar(repo, listed.files, { prefix: basename(repo), uid, gid })
-    const copied = await docker(['cp', '-a', '-', `${id}:${parent}`], { input: tar })
+    const tar = repoTar(repo, listed.files, { prefix: MERGE_NEXT.slice(1), uid, gid })
+    const copied = await docker(['cp', '-a', '-', `${id}:/`], { input: tar })
     if (copied.code !== 0) return failed('Copying the app into the Kovo VM', copied)
+    const merged = await docker(['start', '-a', '-i', id], { input: Buffer.from(mergeProgram()) })
+    if (merged.code !== 0) return failed('Updating the copy of the app in the Kovo VM', merged)
     return { kind: 'mirrored', files: listed.files.length }
   } finally {
     await docker(['rm', '-f', id])
@@ -193,14 +195,15 @@ async function startRelay(docker, project, port, image) {
  */
 export const labVmDeps = {
   /**
-   * Once per lab boot on the Kovo VM (in its job, never per poll: the running lab bind-mounts the mirror).
+   * Once per lab boot on the Kovo VM (in its job, never per poll).
    * @returns {Promise<{ kind: 'mirrored', files: number } | { kind: 'failed', reason: string }>}
    */
   mirrorLabRepo: async (ctx, repo) => {
     const home = resolveHome(ctx)
     const engine = labEngine(ctx, home)
     const image = resolveStackConfig(ctx, home).kovoImage
-    return mirrorRepo(ctx, engine.docker, { repo, image, uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 })
+    const owner = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 }
+    return refreshLabCopy(home, labProjectName(repo), mode => mirrorRepo(ctx, engine.docker, { repo, image, ...owner, mode }))
   },
   /**
    * Forward the lab's published ports when Kovo runs on its VM; report the ones a native engine publishes on this

@@ -175,6 +175,7 @@ test('setup says nothing about line endings for an app without CRLF scripts', as
 
 // --- Import into the kovo distro ---
 
+const MERGE = { image: 'kovo:test', mode: 'merge' }
 /** A Windows host whose kovo distro is up; `git` answers `ls-files -s -z` and `chmod` is the exit code of xargs. */
 function distroHost(t, { git, chmod = 0 }) {
   const calls = []
@@ -201,12 +202,16 @@ const listing = {
 
 test('the import sets the executable bits git records on the sandbox copy, after unpacking', async t => {
   const host = distroHost(t, { git: listing })
-  const got = await windows.importRepo(host.ctx, 'C:\\Users\\a\\repo')
+  const got = await windows.importRepo(host.ctx, 'C:\\Users\\a\\repo', MERGE)
   assert.equal(got.kind, 'imported')
   const [set] = host.execBits()
-  assert.equal(host.calls.at(-1), set)
-  assert.ok(host.calls.findIndex(c => c.args.includes('-xf')) < host.calls.indexOf(set))
-  assert.equal(set.input, `${got.distroPath}/bin/run\0${got.distroPath}/bin/it's $(id)\0`)
+  // On the unpacked files, before they are merged into the copy the lab runs on.
+  const at = flag => host.calls.findIndex(c => c.args.includes(flag))
+  assert.ok(at('-xf') < host.calls.indexOf(set) && host.calls.indexOf(set) < at('docker'))
+  const next = host.calls[at('-xf')].args.at(-1)
+  assert.ok(host.calls[at('docker')].args.includes(`${next}:/kovo-next:ro`))
+  assert.ok(host.calls[at('docker')].args.includes(`${got.distroPath}:/kovo-copy`))
+  assert.equal(set.input, `${next}/bin/run\0${next}/bin/it's $(id)\0`)
 
   // The real script, on real files: awkward names work, a missing file is skipped, a symlink is not followed.
   const dir = tempDir(t, 'chmod')
@@ -226,10 +231,10 @@ test('the import sets the executable bits git records on the sandbox copy, after
 
 test('a folder without git modes imports as is; a failed chmod blocks with its reason', async t => {
   const plain = distroHost(t, { git: { code: 128, stdout: '', stderr: 'not a git repository' } })
-  assert.equal((await windows.importRepo(plain.ctx, 'C:\\Users\\a\\repo')).kind, 'imported')
+  assert.equal((await windows.importRepo(plain.ctx, 'C:\\Users\\a\\repo', MERGE)).kind, 'imported')
   assert.deepEqual(plain.execBits(), [])
   const broken = distroHost(t, { git: listing, chmod: 123 })
-  const got = await windows.importRepo(broken.ctx, 'C:\\Users\\a\\repo')
+  const got = await windows.importRepo(broken.ctx, 'C:\\Users\\a\\repo', MERGE)
   assert.equal(got.kind, 'blocked')
   assert.match(got.reason, /executable files.*123/)
 })

@@ -5,8 +5,8 @@
 //   ignore   writes `.kovo/.gitignore` with `.env` and `runs/` lines when missing (the root .gitignore is never touched),
 //            plus a negation for each file Kovo generated under `.kovo/`, so a root rule such as `package-lock.json`
 //            never hides Kovo's own files
-//   leaks    refuses the boot when a committable file under `.kovo/` contains a value of `.kovo/.env` (exact bytes, no
-//            secret-shape heuristics), or when git would commit `.kovo/.env` itself
+//   leaks    refuses the boot when a committable file under `.kovo/` contains a value of `.kovo/.env` (exact bytes, line by
+//            line for a value of several lines, no secret-shape heuristics), or when git would commit `.kovo/.env` itself
 //   services reads the real external hosts the agent listed in `.kovo/lab.json` (test mode only), surfaced in the
 //            boot envelope, and its `buildHosts` (bare host names the image builds may reach, never the running lab;
 //            absent until the first image build, which Kovo then writes them from: `lab-build-hosts.mjs`)
@@ -20,11 +20,12 @@
 // and scrubs every `.kovo/.env` value from the boot result (log tails, hint) so a secret never reaches the envelope.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
-import { parseDotenv, parseDotenvLine } from './dotenv-read.mjs'
+import { dotenvEntries, parseDotenv } from './dotenv-read.mjs'
 import { writeFileDurable, writeFileDurableDated } from './durable-write.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
+import { labSecretScrub, secretLines } from './lab-secret-scrub.mjs'
 
 /**
  * @typedef {import('./lab-repo-copy.mjs').GitRunner} GitRunner
@@ -75,7 +76,7 @@ export async function prepareLabRepo(repo, git) {
   }
   for (const rel of committable.files.filter(f => f !== LAB_ENV_FILE)) {
     const bytes = readFileSync(hostPath(repo, rel))
-    const leaked = secrets.find(s => bytes.includes(s.value))
+    const leaked = secrets.find(s => secretLines(s.value).every(line => bytes.includes(line)))
     if (leaked !== undefined) {
       return {
         kind: 'refused',
@@ -128,8 +129,7 @@ export function ensureLabGitignore(repo) {
 }
 
 /**
- * Non-empty values of `.kovo/.env` (dotenv lines `NAME=value`, optional `export`, quotes and ` #` comments as compose
- * reads them), longest first so a scrub never leaves the tail of a longer secret. Empty when the file is absent.
+ * Non-empty values of `.kovo/.env` as compose reads them (`dotenv-read.mjs`), longest first so a scrub never leaves the tail of a longer secret. Empty when the file is absent.
  * @param {string} repo @returns {LabSecret[]}
  */
 export function readLabSecrets(repo) {
@@ -263,7 +263,7 @@ export function isHostName(host) {
  */
 export function scrubLabSecrets(result, secrets, from) {
   if (secrets.length === 0 || result.kind !== 'failed') return result
-  const scrub = text => secrets.reduce((out, s) => out.replaceAll(s.value, `[${s.name} from ${from}]`), text)
+  const scrub = labSecretScrub(secrets.map(secret => ({ ...secret, from })))
   const failed = /** @type {any} */ (result)
   return /** @type {R} */ ({
     ...failed,
@@ -428,10 +428,9 @@ export async function committedVendorKeyWarnings(repo, git) {
   /** @type {LabWarning[]} */
   const warnings = []
   for (const file of listed.files.filter(isRepoEnvFile)) {
-    const lines = readFileSync(hostPath(repo, file), 'utf8').split(/\r?\n/)
-    for (const [i, line] of lines.entries()) {
-      const entry = parseDotenvLine(line)
-      if (entry === null) continue
+    const text = readFileSync(hostPath(repo, file), 'utf8')
+    for (const entry of dotenvEntries(text)) {
+      const line = text.slice(0, entry.start).split('\n').length
       const vendor = liveVendor(entry.value)
       if (vendor === null) continue
       const variable = entry.name
@@ -439,10 +438,10 @@ export async function committedVendorKeyWarnings(repo, git) {
       warnings.push({
         code: 'committed_vendor_key',
         file,
-        line: i + 1,
+        line,
         variable,
         message:
-          `${file}:${i + 1} sets ${variable} to a value shaped like a live ${vendor} credential, and the lab reads ` +
+          `${file}:${line} sets ${variable} to a value shaped like a live ${vendor} credential, and the lab reads ` +
           `${file} (compose interpolation and the code copy), so the app may call the real vendor. Override ` +
           `${variable} under ${LAB_DIR}/ with a fake that points at the lab's Emulate service (in ${LAB_ENV_FILE}, ` +
           'or the service `environment` / `build.args` of the lab compose file for a build-time value), then retry.',

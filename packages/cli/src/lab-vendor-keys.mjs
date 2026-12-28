@@ -4,6 +4,7 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { dotenvEntries } from './dotenv-read.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
@@ -52,11 +53,15 @@ export function mintFakeKeys(repo, v) {
   for (const { env, prefix } of v.spec.fakeKeys) if (!held.has(env)) saveLabSecret(repo, env, `${prefix}${randomBytes(20).toString('hex')}`)
 }
 
-/** Set `NAME=value` in `.kovo/.env` (replacing an earlier line), mode 0600, with `.kovo/.env` git-ignored. */
+/** Set `NAME=value` in `.kovo/.env` (replacing an earlier value, all its lines), mode 0600, with `.kovo/.env` git-ignored. */
 export function saveLabSecret(repo, name, value) {
   ensureLabGitignore(repo)
   const file = join(repo, ...LAB_ENV_FILE.split('/'))
-  const lines = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/).filter(l => l !== '') : []
-  const kept = lines.filter(line => line.trim().replace(/^export\s+/, '').split('=')[0].trim() !== name)
-  writeFileDurable(file, `${[...kept, `${name}=${value}`].join('\n')}\n`, 0o600)
+  let text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  // From the last one up, so the places of the others stay right.
+  for (const { start, end } of dotenvEntries(text).filter(entry => entry.name === name).reverse()) {
+    const next = text.indexOf('\n', end)
+    text = text.slice(0, start) + (next === -1 ? '' : text.slice(next + 1))
+  }
+  writeFileDurable(file, `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${name}=${value}\n`, 0o600)
 }

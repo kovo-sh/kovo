@@ -24,6 +24,8 @@ const HOSTILE = [
   '$HOME && echo; rm -rf /',
 ]
 
+const MERGE = { image: 'kovo:test', mode: 'merge' }
+
 /** A Windows host whose kovo distro exists (dockerd starts) and Docker Desktop is absent. */
 function distroHost(t, { fail } = {}) {
   const user = mkdtempSync(join(tmpdir(), 'kovo-wsl-exec-'))
@@ -93,7 +95,7 @@ test('docker arguments with $(...), quotes, newlines and backticks reach docker 
 test('no wsl call into the kovo distro hands its command to the distro login shell', async t => {
   const host = distroHost(t)
   await windows.detect(host.ctx)
-  const imported = await windows.importRepo(host.ctx, "C:\\Users\\a\\it's $(id) `x`")
+  const imported = await windows.importRepo(host.ctx, "C:\\Users\\a\\it's $(id) `x`", MERGE)
   assert.equal(imported.kind, 'imported')
   const intoDistro = host.wslCalls().filter(args => args[0] === '-d')
   assert.ok(intoDistro.length >= 4)
@@ -102,15 +104,18 @@ test('no wsl call into the kovo distro hands its command to the distro login she
     assert.ok(args.includes('--exec'), `wsl ${args.join(' ')} must run its program with --exec`)
   }
   const prep = intoDistro.filter(args => ['rm', 'mkdir'].includes(args[args.indexOf('--exec') + 1]))
+  // Only the folder the archive is unpacked in is ever deleted, never the copy a running lab may use.
+  const next = imported.distroPath.replace(/([^/]+)$/, '.$1.next')
   assert.deepEqual(prep, [
-    ['-d', 'kovo', '-u', 'root', '--exec', 'rm', '-rf', imported.distroPath],
-    ['-d', 'kovo', '-u', 'root', '--exec', 'mkdir', '-p', imported.distroPath],
+    ['-d', 'kovo', '-u', 'root', '--exec', 'rm', '-rf', next],
+    ['-d', 'kovo', '-u', 'root', '--exec', 'mkdir', '-p', next],
+    ['-d', 'kovo', '-u', 'root', '--exec', 'rm', '-rf', next],
   ])
 })
 
 test('a failed distro preparation always names a reason, even when wsl prints nothing', async t => {
   const host = distroHost(t, { fail: args => args.includes('mkdir') })
-  const imported = await windows.importRepo(host.ctx, 'C:\\Users\\a\\repo')
+  const imported = await windows.importRepo(host.ctx, 'C:\\Users\\a\\repo', MERGE)
   assert.equal(imported.kind, 'blocked')
   assert.match(
     imported.reason,

@@ -13,13 +13,14 @@ import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, t
 import { redactText } from './fix-prompt.mjs'
 import { downloadLabel, imageDownloadMb, loadPrefetchedImages, missingImages } from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
+import { refreshLabCopy } from './lab-copy.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
-import { checkHealth, describeHealth, writeSession } from './rpc.mjs'
+import { checkHealth, describeHealth, resolveHome, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
 import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
@@ -480,7 +481,12 @@ export const jobDeps = {
   checkHealth,
   sandboxUse,
   engineLimits,
-  importRepo: (ctx, repo) => windows.importRepo(/** @type {any} */ ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir }), repo),
+  importRepo: (ctx, repo) => {
+    const home = resolveHome(ctx)
+    const distro = /** @type {any} */ ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir })
+    const { kovoImage: image } = resolveStackConfig(ctx, home)
+    return refreshLabCopy(home, labProjectName(repo), mode => windows.importRepo(distro, repo, { image, mode }))
+  },
   ...labVmDeps,
   spawnJob: spawnDetachedJob,
 }
