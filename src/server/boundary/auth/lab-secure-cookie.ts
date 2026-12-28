@@ -63,7 +63,7 @@ export function keepLabSecureCookies(
 }
 
 /** Whether one `;`-separated part of a policy is the directive that sends the page's requests to `https://`. */
-const upgradesToHttps = (directive: string): boolean =>
+export const upgradesToHttps = (directive: string): boolean =>
   directive.trim().split(/\s/, 1)[0]!.toLowerCase() === 'upgrade-insecure-requests'
 
 /**

@@ -15,8 +15,9 @@ import { ownAnswerReason, type OwnAnswerReason } from '../egress/gateway-headers
 import { unansweredSignInMessage, type SignInResponder } from './login-observation.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInPageLoad } from './sign-in-observation.ts'
-import type { SignInResponse } from './sign-in-page-activity.ts'
+import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
 import { isLabCredentialOrigin, type AuthOriginPolicy } from './auth-origin-policy.ts'
+import { upgradesToHttps } from './lab-secure-cookie.ts'
 
 /** The page's own navigation that reached no app, and what was observed of it. */
 export interface UnansweredNavigation {
@@ -32,30 +33,56 @@ export interface LabAppNotRunning {
   readonly observed: 'host_unresolved' | 'no_answer'
 }
 
-/** CSP `upgrade-insecure-requests` (W3C): the browser asks for every http address of the page over https instead. */
-export function upgradesToHttps(page: Pick<SignInResponse, 'headers'>): boolean {
-  return headerCI(page.headers(), 'content-security-policy')
-    .split(',')
-    .flatMap(policy => policy.split(';'))
-    .some(directive => directive.trim().toLowerCase() === 'upgrade-insecure-requests')
+/**
+ * Asks whether a `<meta>` tag of `page` holds the CSP rule `upgrade-insecure-requests` (W3C): the browser then asks for
+ * every http address of the page over https. The rule of a header never gets here (`lab-secure-cookie.ts`). Chromium
+ * itself tells which policies it enforces and where each came from, also while a script of the page waits for its request.
+ * The one session ends with the context: `detach` would wait for that script, which waits for Kovo's answer.
+ */
+export function metaTagHttpsRule(
+  context: Pick<AuthBrowserContext, 'newCDPSession'>,
+  page: AuthBrowserPage,
+): () => Promise<boolean> {
+  let opening: ReturnType<NonNullable<AuthBrowserContext['newCDPSession']>> | null = null
+  return async () => {
+    if (context.newCDPSession === undefined) return false
+    try {
+      const session = await (opening ??= context.newCDPSession(page))
+      // The main frame of a page keeps the id of its target for good; without one Chromium tells no policy.
+      const { targetInfo } = await session.send('Target.getTargetInfo')
+      const { status } = await session.send('Network.getSecurityIsolationStatus', {
+        frameId: targetInfo.targetId,
+      })
+      return (status.csp ?? []).some(
+        ({ source, isEnforced, effectiveDirectives }) =>
+          source === 'Meta' && isEnforced && effectiveDirectives.split(';').some(upgradesToHttps),
+      )
+    } catch (err) {
+      // The refusal is still told, without naming a rule nobody saw.
+      const error = err instanceof Error ? err.name : typeof err
+      console.warn(JSON.stringify({ type: 'auth.sign_in_page_policy.unread', error }))
+      return false
+    }
+  }
 }
 
 /**
  * Why a request for `url` cannot be answered when it asks over https for one of the persona's own http lab origins, or null
- * when it is no such request. The name exists there; https does not. `upgraded`: the page's answer carried the rule.
+ * when it is no such request. The name exists there; https does not. `metaTagAsks`: {@link metaTagHttpsRule} of the
+ * page that sent it, asked only for such a request.
  */
-export function httpsAskedOfLab(
+export async function httpsAskedOfLab(
   url: URL,
   policy: AuthOriginPolicy,
-  upgraded: boolean,
-): string | null {
+  metaTagAsks: () => Promise<boolean>,
+): Promise<string | null> {
   if (url.protocol !== 'https:' || policy.isExactAllowlisted(url.origin)) return null
   // The upgrade keeps every port but 80, which becomes 443: both are the default, which `host` leaves out.
   const lab = `http://${url.host}`
   if (!whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin))(lab)) return null
-  const why = upgraded
-    ? "the app's Content-Security-Policy has the rule upgrade-insecure-requests, so the browser asked"
-    : 'the page asked, as one with the rule upgrade-insecure-requests in its Content-Security-Policy does,'
+  const why = (await metaTagAsks())
+    ? 'a <meta> tag of the page sets a Content-Security-Policy with the rule upgrade-insecure-requests, so the browser asked'
+    : 'the sign-in asked'
   return `${why} for ${url.origin}, but the lab's address ${lab} answers only http`
 }
 

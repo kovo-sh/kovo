@@ -1,7 +1,7 @@
 /**
  * Real Chromium: an app without a sign-in page of its own opens its form from a control of the home page. The production
  * driver finds that control by pressing the page's controls, each in a browser of its own, and types nothing when it finds
- * none or cannot tell which. Also a page whose controls are dead because it asks for its scripts over https.
+ * none or cannot tell which. Also a page whose policy asks for its scripts over https, where a lab does not answer.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
@@ -165,29 +165,86 @@ test('outside a local lab Kovo presses no control it does not know', async t => 
   assert.deepEqual(writes, [])
 })
 
-test('a page that asks for its scripts over https is told as that, naming the rule', async t => {
-  if (SKIP !== null) return t.skip(SKIP)
-  const { ended, origin, writes } = await signIn(
-    t,
-    `${control('in', 'Sign in')}<script src="/app.js"></script>`,
-    {
-      host: 'app-a-web',
-      routes: {
-        'GET /login': {
-          body: `${control('in', 'Sign in')}<script src="/app.js"></script>`,
-          headers: { 'content-security-policy': 'upgrade-insecure-requests' },
-        },
-        'GET /app.js': { body: SCRIPT, headers: { 'content-type': 'text/javascript' } },
-      },
-      // As on a lab network: the name exists, and one of its addresses is private.
-      drive: { resolveHost: async () => ['127.0.0.1', '10.0.0.9'] },
+/**
+ * The home page of a lab app at a name of the lab network, whose controls are dead without its script. The name exists, and
+ * one of its addresses is private.
+ */
+async function signInWithScript(
+  t: TestContext,
+  page: { head?: string; script?: (origin: string) => string; headers?: Record<string, string> },
+) {
+  const { head = '', script = () => '', headers = {} } = page
+  const home: FlowRoute = req => ({
+    headers,
+    body: `${head}${control('in', 'Sign in')}<script src="${script(String(req.headers.host))}/app.js"></script>`,
+  })
+  return await signIn(t, '', {
+    host: 'app-a-web',
+    routes: {
+      'GET /login': home,
+      // Bytes: a string would get the doctype of a page.
+      'GET /app.js': { body: Buffer.from(SCRIPT), headers: { 'content-type': 'text/javascript' } },
     },
-  )
+    drive: { resolveHost: async () => ['127.0.0.1', '10.0.0.9'] },
+  })
+}
+
+test('a page whose header asks for its scripts over https is signed in at: Kovo hands it on without that rule', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const { ended, writes } = await signInWithScript(t, {
+    headers: { 'content-security-policy': 'upgrade-insecure-requests' },
+  })
+  signedInAs(ended)
+  assert.deepEqual(writes, ['POST /api/enter'])
+})
+
+/** The sign-in failed because the page's script was asked for over https; what was said of it. */
+function refusedOverHttps({ ended, origin, writes }: Awaited<ReturnType<typeof signIn>>): string {
   const { message, observation } = failure(ended)
-  assert.match(message, /upgrade-insecure-requests/)
-  assert.ok(message.includes(`${origin} `), message)
+  const [script] = observation?.blockedRequests ?? []
+  assert.ok(message.includes(`the lab's address ${origin} answers only http`), message)
+  assert.ok(script?.reason.includes(`${origin} answers only http`), script?.reason)
+  assert.deepEqual([script?.resourceType, script?.needed], ['script', true])
   const said = JSON.stringify([message, observation?.blockedRequests])
   assert.doesNotMatch(said, /does not resolve/)
-  assert.match(observation?.blockedRequests[0]?.reason ?? '', /upgrade-insecure-requests/)
   assert.deepEqual(writes, [])
+  return said
+}
+
+const META = (policy: string) => `<meta http-equiv="Content-Security-Policy" content="${policy}">`
+
+test('a page whose <meta> tag asks for its scripts over https is told as that, naming the tag and the rule', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  for (const [head, headers] of [
+    [META('upgrade-insecure-requests'), {}],
+    // The rule of the header is taken out, the one of the tag stays.
+    [
+      META('img-src *; Upgrade-Insecure-Requests'),
+      { 'content-security-policy': 'font-src *; upgrade-insecure-requests' },
+    ],
+  ] as const) {
+    const said = refusedOverHttps(await signInWithScript(t, { head, headers }))
+    assert.match(said, /a <meta> tag of the page .* the rule upgrade-insecure-requests/)
+  }
+})
+
+test('the rule is also seen while the page waits for the request it is about', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const waits = `<script>
+    const asking = new XMLHttpRequest()
+    asking.open('GET', '/app.js', false)
+    try { asking.send() } catch {}
+  </script>`
+  const { ended } = await signInWithScript(t, { head: META('upgrade-insecure-requests') + waits })
+  const { message } = failure(ended)
+  assert.match(message, /a <meta> tag of the page .* the rule upgrade-insecure-requests/)
+})
+
+test('a page that names the https address itself is not said to have the rule', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  for (const head of ['', META('img-src *')]) {
+    const page = { head, script: (host: string) => `https://${host}` }
+    const said = refusedOverHttps(await signInWithScript(t, page))
+    assert.doesNotMatch(said, /upgrade-insecure-requests|<meta>/)
+  }
 })
