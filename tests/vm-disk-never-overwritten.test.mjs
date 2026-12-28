@@ -236,15 +236,20 @@ function rawDisk(bytes) {
 }
 const EXT4 = [0x53, 0xef]
 
-/** A Mac with Kovo's stopped Colima VM. `formats()`: Colima's own rule for running mkfs on the data disk. */
+/** A Mac with Kovo's stopped Colima VM, whose Docker answers once it is started. `formats()`: Colima's own rule for running mkfs on the data disk. */
 function mac(t, { disk, record }) {
   const home = tempHome(t)
   const started = []
   const ctx = {
     ...{ fs: fsp, homedir: () => home, env: {}, log: () => {}, interactive: false },
+    sleep: async () => assert.fail('Docker answers at once'),
+    interruptedScans: async () => assert.fail('nothing was running'),
     exec: async (cmd, args) => {
-      if (cmd !== paths.colima) return fail('Cannot connect')
-      if (args[0] === 'start') started.push(formats())
+      if (cmd !== paths.colima) return started.length > 0 ? ok() : fail('Cannot connect')
+      if (args[0] === 'start') {
+        started.push(formats())
+        put(paths.kovoSocket, '')
+      }
       return ok()
     },
   }

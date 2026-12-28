@@ -19,6 +19,7 @@ import {
 } from './linux-vm-disk.mjs'
 import { ENDS_AT_LOGOUT, outliveLogin } from './linux-vm-session.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
+import { NOT_RESTARTED, restarted } from './sick-vm.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -46,8 +47,9 @@ import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
  *   homedir: string,
  *   env: Record<string, string | undefined>,
  *   sleep(ms: number): Promise<void>,
+ *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
  *   log(line: string): void,
- * }} VmCtx
+ * }} VmCtx `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
  * @typedef {import('./vm-artifacts.mjs').VmArch} VmArch
  * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,
@@ -59,7 +61,7 @@ import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
  * @typedef {{ hostPort: number, guestPort: number }} Forward
  * @typedef {{ sshPort: number, accel: Accel, forwards: Forward[] }} RunState
  * @typedef {{ kind: 'running', dockerHost: string, qmpSocket: string, pid: number }} Running
- * @typedef {(Running & { session: import('./linux-vm-session.mjs').VmSession })
+ * @typedef {(Running & { session: import('./linux-vm-session.mjs').VmSession, restart: import('./sick-vm.mjs').Restart })
  *   | { kind: 'failed', reason: string, remediation: Remediation[] }} StartResult
  * @typedef {Running | { kind: 'degraded', pid: number, reason: string } | { kind: 'stopped' } | { kind: 'absent' }}
  *   VmStatus
@@ -133,7 +135,7 @@ function runFiles(p) {
  * Start (or attach to) the Kovo VM and forward its Docker socket. The first start creates a qcow2 overlay on the
  * base image and provisions the guest; later starts reuse the disk, also when the files that say it is provisioned are
  * gone (`linux-vm-disk.mjs`). An already-running VM gets its clock resynced (it may have slept through a host suspend)
- * and its Docker forward re-established.
+ * and its Docker forward re-established; one that stays sick is restarted ({@link restartSick}).
  * @param {VmCtx} ctx
  * @param {VmArtifacts} artifacts
  * @param {StartOptions} opts
@@ -163,15 +165,37 @@ export async function startVm(ctx, artifacts, opts) {
 async function startInTurn(ctx, p, artifacts, opts) {
   const status = await vmStatus(ctx)
   const disk = await findDisk(ctx, p)
-  if (status.kind === 'running' && disk.kind === 'recorded') return attach(ctx, p, opts)
-  if (status.kind === 'running' || status.kind === 'degraded') {
-    opts.onProgress(
-      status.kind === 'degraded' ? `Restarting the Kovo VM (${status.reason}).` : 'Restarting an unfinished VM.',
-    )
+  if (status.kind === 'degraded') return restartSick(ctx, p, artifacts, opts, disk, status.reason)
+  if (status.kind === 'running' && disk.kind === 'recorded') {
+    const attached = await attach(ctx, p, opts)
+    return attached.kind === 'sick' ? restartSick(ctx, p, artifacts, opts, disk, attached.reason) : attached
+  }
+  if (status.kind === 'running') {
+    opts.onProgress('Restarting an unfinished VM.')
     const stopped = await stopVm(ctx)
     if (stopped.kind === 'failed') return failed(stopped.reason, retry())
   }
   return boot(ctx, p, artifacts, opts, disk)
+}
+
+/**
+ * The VM runs, but Kovo cannot use it, and waiting did not help: shut it down and start it again, once. When that does not help
+ * either, {@link boot} has stopped it, so the next command starts it afresh.
+ * @param {import('./linux-vm-disk.mjs').VmDisk} disk @param {string} why @returns {Promise<StartResult>}
+ */
+async function restartSick(ctx, p, artifacts, opts, disk, why) {
+  const scans = await ctx.interruptedScans()
+  opts.onProgress(`Restarting the Kovo VM (${why}).`)
+  const stopped = await stopVm(ctx)
+  if (stopped.kind === 'failed') {
+    return failed(`Kovo's VM runs but does not work (${why}), and Kovo could not stop it: ${stopped.reason}.`, [
+      { title: 'Restart this computer, then run setup again', command: RESUME_COMMAND },
+    ])
+  }
+  const restart = restarted(ctx.homedir, { why, killed: stopped.how === 'killed', scans })
+  const again = await boot(ctx, p, artifacts, opts, disk)
+  if (again.kind === 'failed') return failed(`${restart.notice} The VM still does not work: ${again.reason}`, again.remediation)
+  return { ...again, restart }
 }
 
 /**
@@ -266,10 +290,10 @@ async function boot(ctx, p, artifacts, opts, disk) {
   return finishStart(ctx, p, sshPort, session)
 }
 
-/** @returns {Promise<StartResult>} */
+/** @returns {Promise<StartResult | { kind: 'sick', reason: string }>} `sick`: Kovo cannot reach Docker in the VM that runs */
 async function attach(ctx, p, opts) {
   const runState = await readRunState(ctx, p)
-  if (runState === null) return failed(`The Kovo VM is running but ${p.runState} is missing.`, stopFirst())
+  if (runState === null) return { kind: 'sick', reason: `${p.runState}, which says how to reach it, is missing or damaged` }
   // Also a VM that an older Kovo started, without a restart.
   const session = await leaveSession(ctx, p)
   opts.onProgress('Resyncing the Kovo VM clock.')
@@ -280,7 +304,7 @@ async function attach(ctx, p, opts) {
   }
   const attempts = READY_ATTEMPTS.attach[runState.accel]
   const ready = await waitForDocker(ctx, p, runState.sshPort, { login: attempts, docker: attempts })
-  if (ready.kind !== 'ready') return failed(`The running Kovo VM is unhealthy: ${notReadyText(ready)}`, stopFirst())
+  if (ready.kind !== 'ready') return { kind: 'sick', reason: notReadyText(ready) }
   return finishStart(ctx, p, runState.sshPort, session)
 }
 
@@ -306,7 +330,7 @@ async function finishStart(ctx, p, sshPort, session) {
   if (userns.kind === 'failed') return failed(`Kovo could not allow Chromium's sandbox in its VM: ${userns.reason}`, retry())
   const pid = await livePid(ctx, p)
   if (pid === null) return failed('The Kovo VM exited right after boot.', retry())
-  return { kind: 'running', dockerHost: `unix://${p.dockerSocket}`, qmpSocket: p.qmpSocket, pid, session }
+  return { kind: 'running', dockerHost: `unix://${p.dockerSocket}`, qmpSocket: p.qmpSocket, pid, session, restart: NOT_RESTARTED }
 }
 
 /**
@@ -357,7 +381,8 @@ export async function forwardPort(ctx, { hostPort, guestPort }) {
 }
 
 /**
- * Stop the VM: drop the Docker forward, ACPI powerdown via QMP, then SIGKILL after the grace period.
+ * Stop the VM: drop the Docker forward, ACPI powerdown via QMP (`poweroff` over ssh when QMP is dead), then SIGKILL after the
+ * grace period.
  * @param {VmCtx} ctx
  * @returns {Promise<StopResult>}
  */
@@ -370,7 +395,8 @@ export async function stopVm(ctx) {
   if (pid !== null) {
     const reply = await withQmp(ctx, p, session => session.execute('system_powerdown'))
     if (reply.kind === 'error') ctx.log(`kovo vm: system_powerdown failed: ${reply.reason}`)
-    else if (await waitForExit(ctx, p, POWERDOWN_POLLS)) how = 'powerdown'
+    const asked = reply.kind !== 'error' || (await powerOffBySsh(ctx, p))
+    if (asked && (await waitForExit(ctx, p, POWERDOWN_POLLS))) how = 'powerdown'
     if (how !== 'powerdown') {
       await ctx.exec('kill', ['-KILL', String(pid)], { timeoutMs: SSH_TIMEOUT_MS })
       if (!(await waitForExit(ctx, p, KILL_POLLS))) {
@@ -576,10 +602,6 @@ function retry() {
   return [{ title: 'Retry setup (it resumes at the sandbox step)', command: RESUME_COMMAND }]
 }
 
-function stopFirst() {
-  return [{ title: 'Re-run setup; Kovo restarts its VM if it stays unhealthy', command: RESUME_COMMAND }]
-}
-
 /** QEMU option values double every comma. */
 function optValue(value) {
   return value.replaceAll(',', ',,')
@@ -606,10 +628,24 @@ async function readOrNull(ctx, path) {
   }
 }
 
-/** @returns {Promise<RunState | null>} */
+/** @returns {Promise<RunState | null>} null also when only a part of it was written (a full disk) */
 async function readRunState(ctx, p) {
   const text = await readOrNull(ctx, p.runState)
-  return text === null ? null : JSON.parse(text)
+  try {
+    return text === null ? null : JSON.parse(text)
+  } catch (error) {
+    ctx.log(`kovo vm: ${p.runState} is damaged: ${error}`)
+    return null
+  }
+}
+
+/** @returns {Promise<boolean>} the guest took the order */
+async function powerOffBySsh(ctx, p) {
+  const runState = await readRunState(ctx, p)
+  if (runState === null) return false
+  const asked = await ssh(ctx, p, runState.sshPort, ['poweroff'])
+  if (asked.code !== 0) ctx.log(`kovo vm: poweroff over ssh failed: ${commandFailure(asked)}`)
+  return asked.code === 0
 }
 
 /** The QEMU pid from the pidfile, only while that process is alive AND is Kovo's VM (its argv names our disk). */

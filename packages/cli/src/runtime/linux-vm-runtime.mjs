@@ -18,11 +18,12 @@ const MB = 1024 * 1024
 /**
  * @typedef {import('./linux.mjs').RuntimeCtx & {
  *   notice(event: { kind: 'progress', label: string, step: number, total: number }): void,
+ *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
  * }} VmHost the runtime host context (`runtime/index.mjs`)
  * @typedef {import('./linux.mjs').ClientReady & {
  *   publish(forward: { hostPort: number, guestPort: number }): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,
  * }} VmReady
- * @typedef {VmReady & { session: import('./linux-vm-session.mjs').VmSession }} VmStarted
+ * @typedef {VmReady & { session: import('./linux-vm-session.mjs').VmSession, restart: import('./sick-vm.mjs').Restart }} VmStarted
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ kind: 'missing', plan: string } | { kind: 'blocked', reason: string, remediation: Remediation[] }} NotReady
  * @typedef {{ cpus: number, memoryMb: number, diskGb: number }} VmSize
@@ -64,6 +65,7 @@ export function createVmRuntime(ports) {
     homedir: host.homedir,
     env: host.env,
     sleep: host.sleep,
+    interruptedScans: host.interruptedScans,
     log: host.log,
   })
   /** @param {VmHost} host @returns {VmReady} */
@@ -93,7 +95,7 @@ export function createVmRuntime(ports) {
     const onProgress = message => host.notice({ kind: 'progress', label: progressLabel(message), step, total: INSTALL_STEPS })
     const started = await ports.startVm(vmCtx(host), artifacts, { ...ports.size(), ...disk, onProgress })
     if (started.kind === 'failed') return vmBlocked(started.reason, started.remediation)
-    return { ...ready(host), session: started.session }
+    return { ...ready(host), session: started.session, restart: started.restart }
   }
 
   return {
@@ -107,7 +109,7 @@ export function createVmRuntime(ports) {
     },
     /**
      * Start the installed VM when it is stopped (e.g. after a host reboot) or attach to the running one (clock resync,
-     * Docker socket forward). Every stack command resolves its engine through this, so any `kovo` command revives it.
+     * Docker socket forward), which is restarted when it stays sick. Every stack command resolves its engine through this, so any `kovo` command revives it.
      * @param {VmHost} host @returns {Promise<VmStarted | NotReady>}
      */
     async ensureRunning(host) {

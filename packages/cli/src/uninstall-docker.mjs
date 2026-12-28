@@ -4,7 +4,8 @@
 // has to stop. In a Docker the user already had, Kovo removes its things one by one:
 //
 //   stop      the stack's containers stop but stay (removing the stack first would leave the data volume behind: a lab's
-//             containers still use it, and `docker compose down --volumes` then keeps the volume and exits 0)
+//             containers still use it, and `docker compose down --volumes` then keeps the volume and exits 0). When Kovo's own
+//             engine does not work, nothing is stopped, and the sandbox is deleted all the same
 //   labs      every lab; beside another Kovo only those this one has a record of (`lab-scope.mjs`), and the rest are named
 //   data      the other containers, the stack, its networks and its volumes; then Kovo asks the engine what is left. What
 //             only has the project name of the stack (a project of the user's) stays and is named
@@ -25,6 +26,8 @@ import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { ALL_LABS, inScope, keptLabsNote, labProjectOf, labScope, labsDown } from './lab-scope.mjs'
 import { stopAndKeepLabs } from './lab-stop.mjs'
 import { systemDocker } from './runtime/index.mjs'
+import { lastEngine, sandboxLeft } from './sandbox-left.mjs'
+import { loadSetupState } from './setup-state.mjs'
 import { compose, dockerFailure, isOwnEngine, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { dataVolumeName, pulledImages, stackPaths } from './stack-files.mjs'
 import { isForeign, isKovoLabelled, isStackContainer, leftAloneNote, onlyOtherKovo, readEngine, stackThings } from './stack-owner.mjs'
@@ -103,6 +106,8 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   const report = { keptImages: [], notes: [] }
   /** Whether the stack ran in Kovo's own sandbox. */
   let own = ownedRuntime || existsSync(join(home, OWN_ENGINE_REMOVED))
+  /** Whether Kovo's own engine does not work: its stack and labs cannot be stopped, and go with the sandbox. */
+  let ownIsBroken = false
   let leftBehind = false
 
   /** @param {unknown} error @returns {StepResult} */
@@ -165,12 +170,26 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     }
   }
 
+  /**
+   * Whether the engine that does not start is Kovo's own, so that deleting the sandbox deletes everything Kovo has in it. Not when
+   * Kovo last ran in the user's Docker: its data may still be there. An install that never got as far as recording its engine
+   * counts by the sandbox it made.
+   */
+  const ranInOwnSandbox = async () => {
+    const state = loadSetupState(home, ctx.now())
+    const engine = lastEngine(home, state)
+    if (engine === null) return ownedRuntime
+    return isOwnEngine({ engine }) && (ownedRuntime || (await sandboxLeft(ctx, home, state)).kind === 'gone')
+  }
+
   /** @returns {Promise<StepResult>} */
   const stop = async () => {
     if (!hasStack) return addSystemDocker(!own)
+    let started = false
     try {
       const runtime = await stackRuntime(ctx, config)
       own = isOwnEngine(runtime)
+      started = true
       const docker = (args, options) => runStackDocker(ctx, config, args, options)
       // Before the stop: Compose goes by the project name, so it would stop the other Kovo's containers.
       const state = own ? null : await readEngine(docker)
@@ -187,7 +206,12 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
         }, state)
       }
     } catch (error) {
-      return unreachable(error)
+      // An engine that started says itself whose it is.
+      if (!(started ? own : await ranInOwnSandbox())) return unreachable(error)
+      own = ownIsBroken = true
+      await addSystemDocker(false)
+      const why = redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY })
+      return { kind: 'skipped', reason: `Kovo's own sandbox does not work, so it is deleted without stopping Kovo in it first. (${why})` }
     }
     if (own) await addSystemDocker(false)
     return { kind: 'done', detail: 'Stopped the Kovo stack.' }
@@ -249,7 +273,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   const labs = async () => {
     const results = []
     const broken = []
-    if (hasStack && own) {
+    if (hasStack && own && !ownIsBroken) {
       const down = await labsDown(labEngine(ctx, home), home, ALL_LABS)
       results.push(...down)
       broken.push(...down.flatMap(r => (r.kind === 'failed' ? [r.reason] : [])))
@@ -257,6 +281,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     // What a lab leaves in the user's Docker is found, removed or named by the next step.
     const scope = target === null ? ALL_LABS : target.names.labs
     if (target !== null) results.push(...await labsDown(target.labs, home, scope))
+    if (ownIsBroken && results.length === 0) return { kind: 'skipped', reason: "The labs go with Kovo's own sandbox." }
     return labsResult(scope, results, broken)
   }
 

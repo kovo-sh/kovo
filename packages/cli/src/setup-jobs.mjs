@@ -22,6 +22,7 @@ import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
 import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
+import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
 import * as windows from './runtime/windows.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
@@ -59,7 +60,7 @@ export {
 /**
  * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
  *   onJobRestarted?: (sentence: string) => void }} JobCtx `onJobRestarted`: this command starts a killed job again by itself, and
- *   tells the user so; without it the command reports the job
+ *   tells the user so, also that it restarted a sick VM; without it the command reports the job
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
  * @typedef {import('./background-job.mjs').SpawnJob} SpawnJob
  * @typedef {import('./lab-boot.mjs').LabBootResult} LabBootResult
@@ -340,9 +341,13 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const result = await deps.runtime(host, false).install()
       if (result.kind !== 'ready') return result
       const ready = { kind: /** @type {const} */ ('ready'), engine: result.engine, restarted }
-      // The Kovo VM says when it ends with the login, and native Docker when it is the user's own.
-      if ('session' in result && result.session.kind === 'ends_at_logout') return { ...ready, notice: result.session.notice }
-      return 'reuse' in result && result.reuse?.kind === 'reused' ? { ...ready, notice: result.reuse.notice } : ready
+      // Kovo's VM says when it was restarted or ends with the login, and native Docker when it is the user's own.
+      const notice = joinNotices([
+        restartNotice(result),
+        'session' in result && result.session.kind === 'ends_at_logout' ? result.session.notice : null,
+        'reuse' in result && result.reuse?.kind === 'reused' ? result.reuse.notice : null,
+      ])
+      return notice === undefined ? ready : { ...ready, notice }
     }
     case 'start': {
       onProgress({ label: 'starting the sandbox engine', step: 1, total: 3 })
@@ -375,7 +380,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       writeSession(home, { url: config.url, origin: config.origin, token })
       // Read again: the first start may have given the stack its name.
       recordStartedStack(home, { fingerprint: stackFingerprint(local, home), engine: runtime.engine })
-      return { kind: 'ready', origin: config.origin, note: note ?? null }
+      return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), note]) ?? null }
     }
     default:
       return assertNever(task, 'job task')

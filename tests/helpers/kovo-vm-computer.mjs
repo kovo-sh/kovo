@@ -21,6 +21,9 @@ export function tempHome(t) {
  * Like cloud-init, the guest provisions itself (packages, Kovo's ssh key) only for an instance id it has not seen.
  * `world.qemu`, `world.info`: what QEMU and `qemu-img info` answer instead, when set.
  * `world.installs`: the packages can be installed; `world.boots`: the guest gets as far as its ssh server.
+ * `world.sick`: what is dead in the VM that runs, `docker` or `ssh`, for `world.sickChecks` checks; a new start heals it when
+ * `world.heals`. `world.obeys`: the guest shuts down when it is asked to; `world.qmp`: QEMU's own socket answers.
+ * `world.events`: how the VM started and ended. `world.scans`: what the Kovo server says about its scans.
  */
 export function computer(t, home = tempHome(t)) {
   const p = vmPaths(home)
@@ -34,6 +37,14 @@ export function computer(t, home = tempHome(t)) {
     full: null,
     qemu: null,
     info: null,
+    sick: null,
+    sickChecks: Number.POSITIVE_INFINITY,
+    heals: true,
+    obeys: true,
+    qmp: true,
+    events: [],
+    progress: [],
+    scans: { kind: 'none' },
   }
   let vm = null
   let seed = null
@@ -58,6 +69,8 @@ export function computer(t, home = tempHome(t)) {
     if (!readFileSync(p.disk, 'utf8').startsWith('qcow2'))
       return fail('qemu-system-x86_64: -drive file=disk.qcow2: Image is not in qcow2 format')
     world.launches++
+    world.events.push('start')
+    if (world.heals) world.sick = null
     const guest = guests.get(statSync(p.disk).ino) ?? {}
     guests.set(statSync(p.disk).ino, guest)
     const id = JSON.parse(seed['/meta-data'])['instance-id']
@@ -70,9 +83,20 @@ export function computer(t, home = tempHome(t)) {
     writeFileSync(args[args.indexOf('-pidfile') + 1], `${vm.pid}\n`)
     return ok()
   }
+  const shutDown = how => {
+    world.events.push(how)
+    if (world.obeys) vm = null
+    return ok()
+  }
+  /** Is `part` dead at this check? */
+  const isDead = part => world.sick === part && world.sickChecks-- > 0
   const ssh = args => {
     if (args[0] === '-V') return ok()
     if (args.includes('-O')) return fail('no master')
+    if (isDead('ssh')) return fail('Connection timed out', 255)
+    if (args.at(-1) === 'poweroff') return shutDown('poweroff')
+    if (args.at(-1).startsWith('docker info') && isDead('docker'))
+      return fail('Cannot connect to the Docker daemon')
     const { guest } = vm
     const key = readFileSync(`${args[args.indexOf('-i') + 1]}.pub`, 'utf8').trim()
     if (!world.boots || guest.key !== key) return fail('Connection closed', 255)
@@ -86,7 +110,10 @@ export function computer(t, home = tempHome(t)) {
     if (cmd === 'qemu') return boot(args)
     if (cmd === 'ssh') return ssh(args)
     if (cmd === 'sh') writeFileSync(p.dockerSocket, '')
-    if (cmd === 'kill') vm = null
+    if (cmd === 'kill') {
+      world.events.push('kill')
+      vm = null
+    }
     return ok()
   }
   const qmp = () => {
@@ -95,7 +122,7 @@ export function computer(t, home = tempHome(t)) {
     say({ QMP: {} })
     const write = text => {
       const { execute, id } = JSON.parse(text)
-      if (execute === 'system_powerdown') vm = null
+      if (execute === 'system_powerdown') shutDown('powerdown')
       say({ id, return: execute === 'query-status' ? { status: 'running' } : {} })
     }
     return { write, on: (event, cb) => (on[event] = cb), destroy: () => {} }
@@ -122,7 +149,7 @@ export function computer(t, home = tempHome(t)) {
       },
     },
     net: {
-      connectUnix: async () => (vm ? qmp() : Promise.reject(new Error('refused'))),
+      connectUnix: async () => (vm && world.qmp ? qmp() : Promise.reject(new Error('refused'))),
       serveHttp: async routes => {
         seed = routes
         return { port: 1, close: async () => {} }
@@ -130,6 +157,7 @@ export function computer(t, home = tempHome(t)) {
       freeLoopbackPort: async () => 2222,
     },
     sleep,
+    interruptedScans: async () => world.scans,
     log: () => {},
   }
   const artifacts = {
@@ -138,7 +166,12 @@ export function computer(t, home = tempHome(t)) {
     qemuImg: { argv: ['qemu-img'], env: {} },
   }
   const start = () =>
-    startVm(ctx, artifacts, { cpus: 2, memoryMb: 2048, diskGb: 64, onProgress: () => {} })
+    startVm(ctx, artifacts, {
+      cpus: 2,
+      memoryMb: 2048,
+      diskGb: 64,
+      onProgress: message => world.progress.push(message),
+    })
   return {
     ...{ p, world, start, ctx, artifacts },
     powerOff: () => (vm = null),

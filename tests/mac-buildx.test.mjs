@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 const CLI = resolve(import.meta.dirname, '..', 'packages', 'cli')
@@ -21,7 +21,9 @@ const load = file => import(pathToFileURL(join(CLI, 'src', file)).href)
 const macos = await load('runtime/macos.mjs')
 const { runCli } = await load('cli.mjs')
 
-const HOME = '/Users/tester'
+// Only the lock of a VM start is a real file.
+const HOME = mkdtempSync(join(tmpdir(), 'kovo-mac-home-'))
+after(() => rmSync(HOME, { recursive: true, force: true }))
 const BUILDX_OK = 'github.com/docker/buildx v0.39.1 6a8a5d5\n'
 const NO_BUILDX = {
   code: 1,

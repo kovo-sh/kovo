@@ -6,6 +6,7 @@ import { redactText } from './fix-prompt.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
+import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
 import { SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
@@ -223,8 +224,8 @@ export function emitRuntimeIssue(emit, state, step, result) {
 export function runtimeOutcome(result) {
   switch (result.kind) {
     case 'ready': {
-      // A runtime that reused a sandbox from an earlier install, or ends at logout, says so (`details.notice`), never silently.
-      const notice = result.reuse?.kind === 'reused' ? result.reuse.notice : result.notice
+      // A runtime that reused a sandbox from an earlier install, restarted it, or ends at logout, says so (`details.notice`), never silently.
+      const notice = joinNotices([restartNotice(result), result.reuse?.kind === 'reused' ? result.reuse.notice : result.notice])
       return completed(notice === undefined ? { engine: result.engine } : { engine: result.engine, notice })
     }
     case 'blocked':

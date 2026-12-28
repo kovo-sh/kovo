@@ -49,6 +49,15 @@ export async function detectActiveScans(ctx, config, flags = {}) {
       token = undefined
     }
   }
+  return listActiveScans(ctx, conn, token)
+}
+
+/**
+ * The scans that have not finished, from a server that answers.
+ * @param {object} ctx @param {{ url: string, origin: string }} conn @param {string | undefined} token
+ * @returns {Promise<{ reachable: true, checked: boolean, reason?: string, active: { id: string, status: string }[] }>}
+ */
+export async function listActiveScans(ctx, conn, token) {
   if (!token) return { reachable: true, checked: false, reason: 'not signed in', active: [] }
   try {
     const workspace = await listWorkspace(ctx, { ...conn, token })

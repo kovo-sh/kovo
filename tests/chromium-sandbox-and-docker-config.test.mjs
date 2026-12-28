@@ -22,7 +22,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 const CLI = resolve(import.meta.dirname, '..', 'packages', 'cli')
@@ -212,7 +212,9 @@ test('native Linux keeps the host sysctl as the cause: it fails a probe that can
 
 // ---- macOS: the scoped profile inside Kovo's own Colima VM ----
 
-const HOME = '/Users/tester'
+// Only the lock of a VM start is a real file.
+const HOME = mkdtempSync(join(tmpdir(), 'kovo-mac-home-'))
+after(() => rmSync(HOME, { recursive: true, force: true }))
 
 /** A fake Mac: `present` paths exist; `colima ssh` answers `repair` (the VM's state after Kovo's root script). */
 function fakeMac({ present = [], repair = ok('kovo-chromium-userns: written\n') } = {}) {
