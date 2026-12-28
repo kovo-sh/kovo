@@ -11,6 +11,7 @@
  * `k3` readings arrive through {@link PrerequisiteDeps}, so this module imports no peer oracle code.
  */
 import type { ProtocolStateSealExchange } from '../evidence-view/types.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { bindEvidence, type EvidenceBindingRequirement } from './evidence-binding.ts'
 import { asJson, canonicalJson } from './json-leaves.ts'
 import {
@@ -33,6 +34,7 @@ import {
   timed,
 } from './protocol-state-fresh-state.ts'
 import { nonCredHeadersMatch } from './request-credentials.ts'
+import { queryValues } from './resource-identity.ts'
 import { hasOwnId } from './tenancy-record-id-keys.ts'
 import { sameBasePath, sameQueryReading } from './tenancy-visibility-helpers.ts'
 import { foldStatus } from './typed-outcome.ts'
@@ -516,7 +518,8 @@ export function evaluatePrerequisiteOmission<
     // Another host persona, or no persona and no credential: never the omission's reader.
     neverOwnerRead: x => H.principal(x) !== reader && (H.principal(x) !== '' || !credential(x)),
     stillShown: effectShown,
-    writesTarget: x => !ownObject && x.exchangeId === s0.exchangeId,
+    writesTarget: x =>
+      !ownObject && x.exchangeId === s0.exchangeId && ranAfresh(x, [...(cited as X[]), ...tr], av),
   })
   if (!held) return fail('state_not_persisted', ev)
   if (denied) {
@@ -623,6 +626,78 @@ export interface CreditedEffect<X extends ProtocolStateSealExchange> extends Cre
   /** Every cited arm, then the host transcript. */
   readonly round: readonly (X | null | undefined)[]
   readonly deps: WriteWindowDeps<X>
+}
+
+/** A header or body member whose name speaks of idempotency (`Idempotency-Key`, `idempotency_key`), name folded. */
+const namesIdempotency = (name: string): boolean => name.toLowerCase().includes('idempoten')
+/** The headers of one plane that speak of idempotency (`Idempotency-Key`, `Idempotent-Replayed`). */
+const idempotencyHeaders = (plane: ProtocolStateSealExchange['requestHeaders']): string[] =>
+  Object.entries(plane ?? {}).flatMap(([name, value]) => (namesIdempotency(name) ? [value] : []))
+/** The key(s) one header value carries, by a loose reading: list members, bare or quoted, letter case apart. */
+const keysIn = (value: string): string[] =>
+  value.split(',').map(k => k.replaceAll('"', '').trim().toLowerCase())
+
+/**
+ * Every scalar a decoded body holds at or below a member that speaks of idempotency, at any depth (`idempotency_key: k`,
+ * `idempotency: { key: k }`). `null`: the walk was cut, so an unseen member may hold one.
+ */
+function idempotencyScalars(body: unknown): string[] | null {
+  const found: string[] = []
+  let whole = true
+  const collect = leafVisitor(value => void found.push(String(value)))
+  const members = leafVisitor(() => undefined, {
+    onEntry: (name, value) => {
+      if (!namesIdempotency(name)) return 'descend'
+      if (walkJsonBounded(value, collect).kind !== 'complete') whole = false
+      return 'skip'
+    },
+  })
+  return walkJsonBounded(body, members).kind === 'complete' && whole ? found : null
+}
+
+/**
+ * Every idempotency key the request of `x` carries: in a header, a query parameter or a body member (an API may take the
+ * key as `idempotency_key`). `null`: an unrecorded header plane, or a query or body with no single whole reading, may
+ * hide one.
+ */
+function requestKeysOf<X extends ProtocolStateSealExchange>(
+  x: X,
+  av: ArmsView<X>,
+): ReadonlySet<string> | null {
+  const [body, query] = [av.requestPayload(x), queryValues(x.pathAndQuery)]
+  if (!x.requestHeaders || body === UNOBSERVED || query === null) return null
+  const sent = idempotencyScalars(body)
+  if (sent === null) return null
+  const asked = [...query].flatMap(([name, values]) => (namesIdempotency(name) ? values : []))
+  return new Set([...idempotencyHeaders(x.requestHeaders), ...asked, ...sent].flatMap(keysIn))
+}
+
+/**
+ * No idempotency replay may have answered `x`, so its acceptance is its own execution (credit polarity). A server answers
+ * a used key from its store and runs nothing. So a keyed `x` counts only when no request of the round that may have come
+ * first carried one of its keys (an unread request may have: {@link requestKeysOf}), whoever sent it and whatever it got;
+ * and no `x` counts whose own request or response body is unread, or whose response speaks of idempotency (a header or a
+ * body member) other than by an echo of its key or a plain `false`.
+ */
+function ranAfresh<X extends ProtocolStateSealExchange>(
+  x: X,
+  round: readonly X[],
+  av: ArmsView<X>,
+): boolean {
+  const own = requestKeysOf(x, av)
+  const res = av.response(x)
+  if (own === null || res.kind === 'absent') return false
+  const answered = idempotencyScalars(res.value.json)
+  if (answered === null) return false
+  const fresh = (k: string): boolean => k === 'false' || own.has(k)
+  if (![...idempotencyHeaders(x.responseHeaders), ...answered].flatMap(keysIn).every(fresh))
+    return false
+  if (own.size === 0) return true
+  return round.every(e => {
+    if (e.exchangeId === x.exchangeId || av.precedes(x, e)) return true
+    const used = requestKeysOf(e, av)
+    return used !== null && [...own].every(k => !used.has(k))
+  })
 }
 
 const sameAddress = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean =>
@@ -771,6 +846,7 @@ export function creditedWriteClaim<X extends ProtocolStateSealExchange>(
       H.principal(x) !== H.principal(readback) &&
       (H.principal(x) !== '' || H.fingerprint(x) === ''),
     stillShown: c.stillShown,
-    writesTarget: x => av !== null && writesCreditedObject(x, c, av),
+    writesTarget: x =>
+      av !== null && ranAfresh(x, transcript, av) && writesCreditedObject(x, c, av),
   }
 }
