@@ -142,8 +142,8 @@ describe('(a) unproved_single_persona_2xx order', () => {
     answer('GET /reports', 'mia', 403)
     answer('DELETE /keys/7', 'ada', 204, fork('f1'))
     answer('DELETE /keys/7', 'mia', 403)
-    assert.deepEqual(single().slice(0, 2), ['GET /reports', 'DELETE /keys/:id'])
-    assert.match(segment('unproved_single_persona_2xx'), /\[GET \/reports; DELETE \/keys\/:id; /)
+    assert.deepEqual(single().slice(0, 2), ['DELETE /keys/:id', 'GET /reports'])
+    assert.match(segment('unproved_single_persona_2xx'), /\[DELETE \/keys\/:id; GET \/reports; /)
   })
 
   it('an anonymous 403, a 404 and the served persona refused elsewhere are no such signal', () => {

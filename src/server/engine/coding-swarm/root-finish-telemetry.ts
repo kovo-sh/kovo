@@ -46,6 +46,7 @@ import {
   isTriedByOthers,
   renderOpSample,
   renderRefusedCollectionRows,
+  servedBySignal,
   type CrossPersonaRow,
   type RedirectOnlyRow,
   type SinglePersonaRow,
@@ -399,6 +400,21 @@ export function renderRootFooter(f: RootFooterFacts): string {
   return rootFooterSegments(f)
     .map(seg => seg.text)
     .join(' ')
+}
+
+/**
+ * The open work beside every `wait_for_workers` delivery, one line: the free slots, the directories left as a count, and
+ * the unproved operations answered `2xx` by signal (`servedBySignal`), sampled as the footer samples them.
+ */
+export function renderOpenWork(
+  f: Pick<RootFooterFacts, 'idleSlots' | 'anchoredDirs'> & { readonly unproved: UnprovedTally },
+): string {
+  const served = servedBySignal(f.unproved.rows)
+  const sample = served.length === 0 ? '' : ` ${renderOpSample(served)}`
+  return (
+    `idle_worker_slots=${f.idleSlots} ${renderUnvisitedDirs(f.anchoredDirs)} ` +
+    `unproved_served_2xx=${served.length}${sample}`
+  )
 }
 
 /** The Root's per-session footer baseline: each shown segment's text by key (empty = a fresh session). */

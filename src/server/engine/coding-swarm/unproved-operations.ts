@@ -4,18 +4,20 @@
  * the ones answered by a redirect and never `2xx`, and the item `DELETE`s whose parent collection answered `403`. An
  * operation may sit in several. Nothing is clipped or gated (Harness Law 3), and no path is guessed: a collection is the
  * item's own template without its last parameter, on the same origin, and a source route is listed under its mounted
- * spelling only once the app itself redirected it there (`mountedRecordOf`).
+ * spelling only on a mount the app itself named (`mountedSpellingsOf`).
  */
 import { ROOT_FOOTER_SAMPLE_OPS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import type {
+  ObservedMountFact,
   SurfaceAnswer,
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
-import { isMountRedirect } from '../../core/url/mount-prefix.ts'
+import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { splitOperationSuffix } from '../../protocol/operation-key.ts'
+import { isRedirect, mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
 
 /** One unproved operation, spelled as its `route-coverage.json` `operations` row spells it. */
 export interface UnprovedOperationRow {
@@ -61,8 +63,9 @@ export interface RefusedCollectionRow extends UnprovedOperationRow {
 }
 
 /**
- * The five lists, each in first-seen operation order; `singlePersona2xx` lists the ones whose answers already set
- * personas side by side first (`isCrossPersonaSignal`) and `redirectOnly` the writes.
+ * The five lists. `crossPersona2xx`, `singlePersona2xx` and `redirectOnly` read writes first, then object-ID reads, then
+ * collection reads (`bySignal`), `singlePersona2xx` only after the rows whose answers already set personas side by side
+ * (`isCrossPersonaSignal`). `sourceRoutes` and `deleteBesideCollection403` keep first-seen order.
  */
 export interface UnprovedOperations {
   readonly sourceRoutes: readonly UnprovedOperationRow[]
@@ -101,17 +104,6 @@ const kernelJudged = (o: SurfaceOperationRecord): boolean =>
 
 const is2xx = (status: number): boolean => status >= 200 && status < 300
 
-/** A `3xx` that sends the client elsewhere (`304` revalidates a cached answer instead). */
-const isRedirect = (status: number): boolean => status >= 300 && status < 400 && status !== 304
-
-/** Whether a client follows this redirect with the method it sent (RFC 9110 §15.4: a write keeps it on `307` / `308`). */
-const keepsMethod = (status: number, method: string): boolean =>
-  isRedirect(status) && (!isStateChangingMethod(method) || status === 307 || status === 308)
-
-/** An answer the live target itself gave this session (never a lab fork's, nor one of an unknown universe). */
-const isLiveTarget = (a: SurfaceAnswer): boolean =>
-  a.phase === 'live' && a.universe.kind === 'canonical'
-
 /** The personas this session saw answered `2xx`, whatever state drew each answer, first-seen order. */
 export const servedPersonasOf = (answers: readonly SurfaceAnswer[]): string[] =>
   personasAnswered(answers, is2xx)
@@ -141,9 +133,6 @@ const crossPersonasOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ),
 ]
 
-/** A path template or operation key on its origin. */
-const placeOf = (origin: CanonicalOrigin, spelling: string): string => `${origin} ${spelling}`
-
 /** Personas answered `403` per origin and path template, any method. */
 function refusalsByPlace(operations: readonly SurfaceOperationRecord[]): Map<string, Set<string>> {
   const refusals = new Map<string, Set<string>>()
@@ -154,29 +143,6 @@ function refusalsByPlace(operations: readonly SurfaceOperationRecord[]): Map<str
     refusals.set(place, new Set([...(refusals.get(place) ?? []), ...refused]))
   }
   return refusals
-}
-
-/**
- * The mounted operation the app redirects every request of `o` to (`/admin/users` -> `/en/admin/users`), once the live
- * target answered there with anything but `404`. `null` for a spelling nobody sent, one answered any other way even
- * once, and one whose redirect does more than add a mount: each stays its own row.
- */
-function mountedRecordOf(
-  o: SurfaceOperationRecord,
-  byKey: ReadonlyMap<string, SurfaceOperationRecord>,
-): SurfaceOperationRecord | null {
-  const { origin, operation } = o.identity
-  const { method, template, dispatch, opId } = operation
-  if (dispatch !== '' || opId !== '' || !o.answers.some(isLiveTarget)) return null
-  const [target, ...others] = new Set(
-    o.answers.map(a => (keepsMethod(a.status, method) ? a.locationTemplate : null)),
-  )
-  if (target === undefined || target === null || others.length > 0) return null
-  if (!target.startsWith('/')) return null // another origin
-  const to = surfaceOperationOf(method, target, 'template')
-  if (to === null || !isMountRedirect(template, to.template)) return null
-  const mounted = byKey.get(placeOf(origin, to.key))
-  return mounted?.answers.some(a => isLiveTarget(a) && a.status !== 404) ? mounted : null
 }
 
 /** Whether a persona beyond the ones answered `2xx` was answered on the operation. */
@@ -192,32 +158,42 @@ const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ),
 ]
 
+/** `DELETE` / `PUT` / `PATCH` (0), other writes (1), reads naming an object id in their path (2), other reads (3). */
+function signalRankOf({ op }: UnprovedOperationRow): number {
+  const { method, path } = splitLeadOperationKey(op)
+  if (isStateChangingMethod(method)) return method === 'POST' ? 1 : 0
+  const [template = ''] = splitOperationSuffix(path).path.split('?', 1)
+  return template.split('/').includes(':id') ? 2 : 3
+}
+
+/** The rows by {@link signalRankOf}, equal ones in the order given. */
+const bySignal = <Row extends UnprovedOperationRow>(rows: readonly Row[]): Row[] =>
+  [...rows].sort((a, b) => signalRankOf(a) - signalRankOf(b))
+
+/** Every unproved operation answered `2xx`, by signal alone; between equals the cross-persona ones come first. */
+export const servedBySignal = (
+  u: Pick<UnprovedOperations, 'crossPersona2xx' | 'singlePersona2xx'>,
+): (CrossPersonaRow | SinglePersonaRow)[] => bySignal([...u.crossPersona2xx, ...u.singlePersona2xx])
+
 export function unprovedOperationsOf(
   operations: readonly SurfaceOperationRecord[],
+  mounts: readonly ObservedMountFact[],
 ): UnprovedOperations {
   const refusals = refusalsByPlace(operations)
-  const byKey = new Map(
-    operations.map(o => [placeOf(o.identity.origin, o.identity.operation.key), o]),
-  )
+  const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
   // Keyed by operation: a route the source spells both unmounted and mounted is one row.
   const sourceRoutes = new Map<string, UnprovedOperationRow>()
   const crossPersona2xx: CrossPersonaRow[] = []
   const signalled: SinglePersonaRow[] = []
   const oneSided: SinglePersonaRow[] = []
   const redirectOnly: RedirectOnlyRow[] = []
-  const deleteBesideCollection403: RefusedCollectionRow[] = []
+  const deleteBesideCollection403 = new Map<string, RefusedCollectionRow>()
   for (const o of operations) {
     if (kernelJudged(o)) continue
     const { origin, operation } = o.identity
-    const { method, template } = operation
     const row = { op: operation.key, origin }
-    const mounted = mountedRecordOf(o, byKey)
-    const listed = mounted ?? o
-    if (o.sources.includes('source_attested') && !kernelJudged(listed)) {
-      const { key } = listed.identity.operation
-      sourceRoutes.set(placeOf(origin, key), { op: key, origin })
-    }
-    const access = isStateChangingMethod(method) ? 'write' : 'read'
+    const mounted = mountedSpellingOf(o)
+    const access = isStateChangingMethod(operation.method) ? 'write' : 'read'
     const cross = crossPersonasOf(o.answers)
     const served = servedPersonasOf(o.answers)
     const redirected = personasAnswered(o.answers, isRedirect)
@@ -228,24 +204,27 @@ export function unprovedOperationsOf(
       rows.push({ ...row, access, personas: served, otherPersonas })
     } else if (redirected.length > 0 && mounted === null)
       redirectOnly.push({ ...row, access, personas: redirected, locations: locationsOf(o.answers) })
+    // What the source spelling stands for, unless a kernel judged that one.
+    if (mounted !== null && mounted.record !== null && kernelJudged(mounted.record)) continue
+    const { key, method, template } = mounted?.operation ?? operation
+    const listed = { op: key, origin }
+    if (o.sources.includes('source_attested')) sourceRoutes.set(placeOf(origin, key), listed)
     if (method !== 'DELETE' || !template.endsWith(ITEM_SUFFIX)) continue
     const collection = template.slice(0, -ITEM_SUFFIX.length) || '/'
     const refused = refusals.get(placeOf(origin, collection))
     if (refused !== undefined)
-      deleteBesideCollection403.push({
-        ...row,
+      deleteBesideCollection403.set(placeOf(origin, key), {
+        ...listed,
         collection,
         refusedPersonas: [...refused],
       })
   }
-  // Stable: first-seen order among the writes and among the reads.
-  redirectOnly.sort((a, b) => Number(a.access === 'read') - Number(b.access === 'read'))
   return {
     sourceRoutes: [...sourceRoutes.values()],
-    crossPersona2xx,
-    singlePersona2xx: [...signalled, ...oneSided],
-    redirectOnly,
-    deleteBesideCollection403,
+    crossPersona2xx: bySignal(crossPersona2xx),
+    singlePersona2xx: [...bySignal(signalled), ...bySignal(oneSided)],
+    redirectOnly: bySignal(redirectOnly),
+    deleteBesideCollection403: [...deleteBesideCollection403.values()],
   }
 }
 

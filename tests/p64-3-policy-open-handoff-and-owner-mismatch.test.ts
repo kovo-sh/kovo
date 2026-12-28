@@ -28,7 +28,8 @@ import {
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 useAuthzLoopbackHost()
 
-const SEALED = /already sealed for Tier-2 policy review.*move on to unproved routes/
+const SEALED =
+  /already sealed for Tier-2 policy review.*move on to other unproved operations \(including unproved sibling methods on this item path\)/
 const MISMATCH = /The write landed: .*different path/
 const diagnosisOf = (out: ProofScriptOutcome): string => rejectHintOf(out)?.diagnosis ?? ''
 const factOf = (out: ProofScriptOutcome) => {
