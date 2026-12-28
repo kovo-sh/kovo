@@ -14,8 +14,8 @@
 # internal provider strings, drives a real `chromiumSandbox: true` "Sign in with browser" capture
 # (0 leftover Chromium / zombie processes), seeds the OpenRouter DeepSeek V4.1 Flash model profile,
 # runs one bounded live defensive scan against `--target`, inspects `kovo.sqlite` +
-# `agent-sessions/*.sqlite` ON DISK (turnsUsed > 0 => durableTranscriptTurns > 0, phase0Completed or
-# endpointsCount >= 1), checks the authenticated SSR run page `GET /runs/<runId>`, prints a structured
+# `agent-sessions/*.sqlite` ON DISK (turnsUsed > 0 => durableTranscriptTurns > 0, transcriptsMissing == 0,
+# phase0Completed or endpointsCount >= 1), checks the authenticated SSR run page `GET /runs/<runId>`, prints a structured
 # scorecard with a per-invariant breakdown, and destroys the VM on every exit path.
 #
 # Docker-ready base image (`$CACHE_DIR/ubuntu-24.04-docker-ready-<bakeHash>.qcow2`):
@@ -430,6 +430,7 @@ Steps:
        (workerCount >= 1 or workerContainersStarted >= 1) and workerImageHandshakeOk=true,
        zeroInternalProviderStrings=true, browserSandboxOk=true,
        turnsUsed == 0 or durableTranscriptTurns > 0   (HARD: turns ran => durable transcripts on disk),
+       transcriptsMissing == 0   (HARD: every assignment with turns has its transcript),
        phase0Completed=true or endpointsCount >= 1.
      Destroy the VM.
 EOF
@@ -1565,7 +1566,7 @@ print_invariants() {
       ["workers + workerImageHandshakeOk (via docker-proxy)", (((.workerCount // 0) >= 1 or (.workerContainersStarted // 0) >= 1) and .workerImageHandshakeOk == true), "workerCount=\(.workerCount) workerContainersStarted=\(.workerContainersStarted) workerImageHandshakeOk=\(.workerImageHandshakeOk)"],
       ["zeroInternalProviderStrings (/settings + JS bundles)", (.zeroInternalProviderStrings == true), "zeroInternalProviderStrings=\(.zeroInternalProviderStrings) settingsHttp=\(.providerStringScan.settingsHttp) jsBundles=\(.providerStringScan.jsBundles) hits=\(.providerStringScan.hits | length)"],
       ["browserSandboxOk (chromiumSandbox: true sign-in, 0 zombies)", (.browserSandboxOk == true), "browserSandboxOk=\(.browserSandboxOk)"],
-      ["durable transcripts (turnsUsed > 0 => durableTranscriptTurns > 0)", ((.turnsUsed // 0) == 0 or (.durableTranscriptTurns // 0) > 0), "turnsUsed=\(.turnsUsed) durableTranscriptTurns=\(.durableTranscriptTurns) transcriptsMissing=\(.transcriptsMissing)"],
+      ["durable transcripts (turnsUsed > 0 => durableTranscriptTurns > 0, transcriptsMissing == 0)", (((.turnsUsed // 0) == 0 or (.durableTranscriptTurns // 0) > 0) and ((.transcriptsMissing // 0) == 0)), "turnsUsed=\(.turnsUsed) durableTranscriptTurns=\(.durableTranscriptTurns) transcriptsMissing=\(.transcriptsMissing)"],
       ["phase0Completed or endpointsCount >= 1", (.phase0Completed == true or (.endpointsCount // 0) >= 1), "phase0Completed=\(.phase0Completed) endpointsCount=\(.endpointsCount)"],
       ["zero crashes", (.errors.workerContainerCrashes == 0 and .errors.serverRestarts == 0 and .errors.serverState == "running" and .errors.fatalLogMarkers == 0), "crashes=\(.errors.workerContainerCrashes) restarts=\(.errors.serverRestarts) state=\(.errors.serverState) fatal=\(.errors.fatalLogMarkers)"]
     ][] | "  [\(mark(.[1]))] \(.[0]): \(.[2])"'

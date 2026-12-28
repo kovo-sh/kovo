@@ -177,6 +177,41 @@ test('hard gate: requires signed-out 401, a runId and run page 200, and fails cl
   }
 })
 
+test('hard gate: any missing durable transcript fails, even when other transcripts were recorded', async t => {
+  const { prelude } = await shippedDriver(t, scratch(t))
+  const gate = (fields: Record<string, unknown>) =>
+    bash(t, [
+      '-c',
+      'set -euo pipefail; source "$1"; print_invariants <<<"$2"; invariants_hold <<<"$2"',
+      'bash',
+      prelude,
+      JSON.stringify({ ...passing, ...fields }),
+    ])
+  const recorded = { turnsUsed: 5, durableTranscriptTurns: 5 }
+
+  for (const fields of [
+    recorded,
+    { ...recorded, transcriptsMissing: 0 },
+    { ...recorded, transcriptsMissing: null },
+  ]) {
+    const r = await gate(fields)
+    assert.equal(r.status, 0, `${JSON.stringify(fields)} must pass: ${r.stdout}${r.stderr}`)
+  }
+  for (const fields of [
+    { ...recorded, transcriptsMissing: 1 },
+    { turnsUsed: 0, durableTranscriptTurns: 0, transcriptsMissing: 1 },
+  ]) {
+    const r = await gate(fields)
+    assert.notEqual(r.status, 0, `${JSON.stringify(fields)} must fail the smoke gate`)
+    const failed = r.stdout.split('\n').filter(line => line.startsWith('  [FAIL] '))
+    assert.equal(failed.length, 1, r.stdout)
+    assert.match(
+      failed[0] ?? '',
+      /durable transcripts .*transcriptsMissing == 0.*transcriptsMissing=1$/,
+    )
+  }
+})
+
 test('a child that exits without reading its input settles on its exit status, never on EPIPE', async t => {
   const r = await bash(t, ['-c', 'exec 0<&-; exit 7'], {}, 'x'.repeat(4 << 20))
   assert.equal(r.status, 7)
