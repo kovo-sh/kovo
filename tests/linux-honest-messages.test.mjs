@@ -60,7 +60,10 @@ test('a kernel package without the KVM module is named as the cause, not the fir
       files: { ...files, '/etc/os-release': 'ID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n' },
     })
     assert.match(suse, /processor supports virtualization/)
-    assert.match(suse, /no KVM module loaded.*kernel package \(6\.12\.0-default\) does not include one/)
+    assert.match(
+      suse,
+      /no KVM module loaded.*kernel package \(6\.12\.0-default\) does not include one/,
+    )
     assert.match(suse, /Optional.*full kernel package \(kernel-default\).*restart/)
     assert.doesNotMatch(suse, /BIOS/)
 
@@ -89,7 +92,10 @@ test('KVM in the running kernel, or its module files gone after an update, is sa
     { '/proc/modules': 'kvm_intel 434176 0 - Live 0x0\n' },
     { [`${MODULES}/modules.builtin`]: 'kernel/arch/x86/kvm/kvm-intel.ko\n' },
   ])
-    assert.match(await reasonOf({ files: { ...cpuinfo, ...files } }), /although the running kernel has KVM/)
+    assert.match(
+      await reasonOf({ files: { ...cpuinfo, ...files } }),
+      /although the running kernel has KVM/,
+    )
   assert.match(await reasonOf({ files: cpuinfo }), /module files are not on this computer.*restart/)
 })
 
@@ -162,7 +168,7 @@ test('an uninstall that leaves only packages is ok, writes no script and offers 
   assert.equal(envelope.status, 'ok', JSON.stringify(envelope))
   assert.deepEqual(envelope.remediation, [])
   assert.ok(!existsSync(script))
-  assert.ok(envelope.data.message.includes("Optional: "), envelope.data.message)
+  assert.ok(envelope.data.message.includes('Optional: '), envelope.data.message)
   assert.ok(envelope.data.message.includes(OFFER), envelope.data.message)
 })
 

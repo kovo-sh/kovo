@@ -228,11 +228,14 @@ test('the cgroup error of a container start names the cause and the fix, not a b
   assert.doesNotMatch(error.message, /docker-0123abcd/)
   assert.match(error.hint, /administrator.*dbus-user-session/)
   assert.equal(error.remediation[0].message, error.hint)
-  const other = await composeUpFailure({}, {
-    code: 1,
-    stdout: '',
-    stderr: 'unable to start unit "docker-1.scope": No space left',
-  })
+  const other = await composeUpFailure(
+    {},
+    {
+      code: 1,
+      stdout: '',
+      stderr: 'unable to start unit "docker-1.scope": No space left',
+    },
+  )
   assert.match(other.message, /No space left/)
 })
 
