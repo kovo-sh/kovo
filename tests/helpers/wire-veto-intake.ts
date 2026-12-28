@@ -30,9 +30,9 @@ export const CANARY_ABSENT = 'canary_absent_from_probe_data'
 const OWNER_CANARY = 'kovo-owner-canary-4f9a1c7e'
 
 /** SYNTHETIC: `round`, before whose probe the object's owner sent the very same request and was served their canary. */
-export function ownerSighted<
-  R extends Pick<KernelInputSnapshotV1, 'facts' | 'claims'>,
->(round: R): R {
+export function ownerSighted<R extends Pick<KernelInputSnapshotV1, 'facts' | 'claims'>>(
+  round: R,
+): R {
   const probe = round.facts.find(f => f.exchangeId === round.claims.probe)
   assert.ok(probe)
   const seq = probe.seq ?? 1

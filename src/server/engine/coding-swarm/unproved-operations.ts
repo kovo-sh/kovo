@@ -301,9 +301,7 @@ export const isTriedByOthers = (r: SinglePersonaRow): boolean =>
 
 /** The distinct routes the redirects among `answers` pointed at, first-seen order. */
 const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
-  ...new Set(
-    answers.filter(a => isRedirect(a.status)).flatMap(a => a.locationTemplate ?? []),
-  ),
+  ...new Set(answers.filter(a => isRedirect(a.status)).flatMap(a => a.locationTemplate ?? [])),
 ]
 
 function personaCoverageOf(answers: readonly SurfaceAnswer[]): PersonaCoverage {
