@@ -78,6 +78,7 @@ import {
   unansweredHopOf,
   type ArmEntry,
   type ContentRound,
+  type UniverseRelation,
   type RunEntry,
   type UnansweredHop,
 } from './auth-bypass-content-witness.ts'
@@ -507,35 +508,32 @@ function mayHaveWritten(p: FactEvidenceProjection, probe: ArmEntry, e: ArmEntry)
   return !outcomeIsClientRejection(foldStatus(e.step.status)) && !authBypassDenies(e, probe)
 }
 
-/** Two host-attested universes are one (`same`) or two (`other`); `unknown`: either may be any. */
+/** Two exchanges reached one host-attested universe (`same`) or two (`other`); `unknown`: either may have reached any. */
 function universeRelation(
-  a: KernelHandleUniverse,
-  b: KernelHandleUniverse,
-): 'same' | 'other' | 'unknown' {
-  const isAttested = (u: KernelHandleUniverse): boolean =>
-    u.kind === 'canonical' || (u.kind === 'fork' && u.forkId !== '')
-  if (!isAttested(a) || !isAttested(b)) return 'unknown'
-  if (a.kind === 'fork' && b.kind === 'fork') return a.forkId === b.forkId ? 'same' : 'other'
-  return a.kind === b.kind ? 'same' : 'other'
+  universes: AuthBypassScope['universes'],
+  a: Pick<RunEntry, 'exchangeId'>,
+  b: Pick<RunEntry, 'exchangeId'>,
+): UniverseRelation {
+  const [x, y] = [universes.get(a.exchangeId), universes.get(b.exchangeId)]
+  const isAttested = (u: KernelHandleUniverse | undefined): u is KernelHandleUniverse =>
+    u?.kind === 'canonical' || (u?.kind === 'fork' && u.forkId !== '')
+  if (!isAttested(x) || !isAttested(y)) return 'unknown'
+  if (x.kind === 'fork' && y.kind === 'fork') return x.forkId === y.forkId ? 'same' : 'other'
+  return x.kind === y.kind ? 'same' : 'other'
 }
 
 /**
  * Both arms met the policy of one attested universe and the hop reached another. Universes are isolated copies, so the
  * hop changed no policy the arms met. Arms of two universes, or any unattested exchange, isolate nothing.
  */
-function isOnOtherUniverse(
+const isOnOtherUniverse = (
   universes: AuthBypassScope['universes'],
   control: ArmEntry,
   probe: ArmEntry,
   e: RunEntry,
-): boolean {
-  const at = (x: RunEntry): KernelHandleUniverse =>
-    universes.get(x.exchangeId) ?? { kind: 'unattested' }
-  return (
-    universeRelation(at(control), at(probe)) === 'same' &&
-    universeRelation(at(control), at(e)) === 'other'
-  )
-}
+): boolean =>
+  universeRelation(universes, control, probe) === 'same' &&
+  universeRelation(universes, control, e) === 'other'
 
 /**
  * A write between the two arms, whoever sent it, in whichever round and whatever it names: an owner's settings change or
@@ -723,6 +721,7 @@ export function adaptAuthBypass(
           !isOnOtherUniverse(universes, denied, denied, crossed) &&
           differentialOf(denied, crossed) !== null &&
           interveningWriteMiss(p, denied, crossed, run, unanswered, universes) === null,
+        universeRelation: (a, b) => universeRelation(universes, a, b),
       }
       const pairMiss =
         controlMiss(control, probe, run) ??
