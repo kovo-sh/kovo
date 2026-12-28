@@ -153,11 +153,13 @@ function ledgerPurposeOf(kind: ProveCanaryMint['kind']): HostCanaryMintRecord['p
 /**
  * The kernel mint ledger: attributed host seed mints (a formatted one stamped with its host draw, which the kernel's seed
  * bar and pre-birth custody read) plus an explicit baseline-id binding. A mint whose secret IS the bound baseline id is
- * the baseline, never also a seed (the kernel prefers a seed record of the same value).
+ * the baseline, never also a seed (the kernel prefers a seed record of the same value). Every grant-attested persona seed
+ * rides along as `grant_seed`, whatever the round minted itself: never a server-issued handle, never a binding.
  */
 export function hostMintLedgerOf<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
   baseline: OwnerBaselineBinding<E> | null,
+  personas: PersonaCustodyMap,
 ): HostCanaryMintRecord[] {
   const minted: HostCanaryMintRecord[] = canaries
     .filter(c => Boolean(c.ownerPersona && c.ownerTenant) && c.plaintext !== baseline?.canary)
@@ -173,10 +175,8 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
         ...(draw ? { draw } : {}),
       }
     })
-  if (!baseline) return minted
-  return [
-    ...minted,
-    {
+  if (baseline)
+    minted.push({
       canary: baseline.canary,
       ownerPersona: baseline.ownerPersona,
       ownerTenant: baseline.ownerTenant,
@@ -184,8 +184,12 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
       mintedInExchangeId: baseline.anchor.exchangeId,
       mintedSeq: baseline.anchor.seq,
       ...(baseline.draw.kind === 'unattested' ? {} : { draw: baseline.draw }),
-    },
-  ]
+    })
+  for (const { id, authenticated, tenant, seedMarkers = [] } of personas.values())
+    if (authenticated && tenant)
+      for (const canary of seedMarkers)
+        minted.push({ canary, ownerPersona: id, ownerTenant: tenant, purpose: 'grant_seed' })
+  return minted
 }
 
 /** Why host custody attests no live tenant of a persona. */

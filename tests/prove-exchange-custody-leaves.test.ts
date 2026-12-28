@@ -75,7 +75,7 @@ describe('canary mint custody', () => {
       const mint = seed()
       attributeCanaryMints([mint], ['h-seed'], { ...OWNER_SEND, ...over })
       assert.equal(mint.mintedInExchangeId, undefined, JSON.stringify(over))
-      assert.deepEqual(hostMintLedgerOf([mint], null), [])
+      assert.deepEqual(hostMintLedgerOf([mint], null, new Map()), [])
     }
   })
 
@@ -95,7 +95,7 @@ describe('canary mint custody', () => {
     const mint = seed()
     attributeCanaryMints([mint], ['h-seed'], OWNER_SEND)
     assert.deepEqual(
-      hostMintLedgerOf([mint], null).map(r => [r.canary, r.purpose]),
+      hostMintLedgerOf([mint], null, new Map()).map(r => [r.canary, r.purpose]),
       [['kovo_tc_seed', 'victim_seed']],
     )
     const baseline = {
@@ -106,7 +106,7 @@ describe('canary mint custody', () => {
       draw: { kind: 'unattested' },
     } as const
     assert.deepEqual(
-      hostMintLedgerOf([mint], baseline).map(r => r.purpose),
+      hostMintLedgerOf([mint], baseline, new Map()).map(r => r.purpose),
       ['victim_baseline_id'],
     )
   })
