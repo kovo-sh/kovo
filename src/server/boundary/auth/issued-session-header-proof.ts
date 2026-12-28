@@ -35,6 +35,7 @@ import {
   type PersonaAuthStrategyDeps,
 } from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
+import { hiddenValues } from './login-observation.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 
 export type UnprovenReason =
@@ -252,7 +253,10 @@ function asker(input: SessionHeaderProofInput, signal: AbortSignal): Ask {
     if (limit !== null) {
       const request = `GET ${sanitizedOriginPath(url) ?? 'a page'}`
       throw new PersonaRateLimitedError(
-        describeRateLimit('The app', request, limit, await response.text()),
+        describeRateLimit(
+          ...(['The app', request, limit, await response.text()] as const),
+          hiddenValues([...sent.map(([, value]) => value), cookie ?? ''], [input.identifier]),
+        ),
         limit.retryAfterSec,
       )
     }

@@ -71,6 +71,7 @@ test('the longest wait counts, other origins never do, and a later accepted sign
       exchanges,
       typed: ['ada@app-a.test'],
       responderOf: origin => (origin === ORIGIN ? 'app' : null),
+      secrets: [],
     })
   const throttled = exchange(
     `${ORIGIN}/email-check?x=1`,

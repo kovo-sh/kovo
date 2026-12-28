@@ -1,50 +1,52 @@
 /**
- * What a failed browser sign-in (`persona-auth-login.ts`) reports: the error the caller sees, carrying what the
- * browser saw on the page it failed on, with every secret the sign-in handled kept out of its text.
+ * What a failed browser sign-in (`persona-auth-login.ts`) reports: it reads the record and the page into the facts, has the
+ * one cause chosen (`sign-in-cause.ts`), and gives the error the caller sees the words for that cause.
  */
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
-import type { SignInPass } from './issued-session-custody.ts'
-import type { SessionHeaderCandidates } from './issued-session-headers.ts'
 import {
+  hiddenValues,
+  hideValues,
   signInErrorResponses,
   typedSecretAnswer,
   unansweredSignInMessage,
-  unansweredSignInRequest,
-  withoutSecrets,
-  type SignInResponder,
-  type TypedSecretAnswer,
 } from './login-observation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import { controlSelectors, otherWayIn, type ProviderSearch } from './provider-control.ts'
+import { UnprovenSessionHeadersError } from './session-header-settlement.ts'
 import {
-  candidateHeaders,
-  candidateValues,
-  UnprovenSessionHeadersError,
-} from './session-header-settlement.ts'
-import {
+  blockedRequestMessage,
   blockedScriptsNote,
-  blockedSignInReason,
   failedWindowsNote,
+  type FailedWindow,
   type SignInBlockRecorder,
 } from './sign-in-blocked-requests.ts'
+import { signInCause, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
 import {
   labAppNotRunning,
   labAppNotRunningMessage,
-  unansweredPage,
-  type UnansweredNavigation,
+  unansweredPageMessage,
 } from './sign-in-lab-reachability.ts'
 import { coverMessage, type ClickCover } from './sign-in-cover.ts'
 import {
+  findsControl,
+  mayHideControls,
+  neededByPage,
   observeSignInPage,
-  refusedBeforeControl,
-  type SignInPageLoad,
-  type SignInStep,
+  pageLoadOf,
 } from './sign-in-observation.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
+import type {
+  SignInCause,
+  SignInObservation,
+  SignInResponder,
+  SignInResponderError,
+  SignInStep,
+  TypedSecretAnswer,
+} from './sign-in-seen.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** The sign-in as it stood when it failed. */
@@ -52,10 +54,6 @@ interface FailedSignIn {
   readonly error: unknown
   readonly page: AuthBrowserPage
   readonly step: SignInStep
-  readonly navStatus: number | null
-  readonly pageLoad: SignInPageLoad
-  /** The opening navigation, when Kovo's egress proxy got no address or no answer for it. */
-  readonly unanswered: UnansweredNavigation | null
   readonly policy: AuthOriginPolicy
   readonly observer: AuthWireObserver
   readonly blocks: SignInBlockRecorder
@@ -64,16 +62,15 @@ interface FailedSignIn {
   /** The password and codes among them, and the account they are for. */
   readonly typedSecrets: readonly string[]
   readonly account: string
-  /** What lay over the form when it was submitted, or null. */
+  /** What lay over the form when it was submitted, already without hidden values, or null. */
   readonly cover: ClickCover | null
   /** Kovo had a one-time code and typed it. */
   readonly codeTyped: boolean
+  /** The account's mail came. */
+  readonly mailed: boolean
   readonly responderOf: (origin: string) => SignInResponder | null
-  readonly candidatesIn: (
-    exchanges: readonly CapturedExchange[],
-  ) => ReadonlyMap<string, SessionHeaderCandidates>
-  readonly pass: SignInPass
-  readonly vendorSecrets: readonly string[]
+  /** Every secret the sign-in handled, with what `exchanges` issued: that may be a live token. */
+  readonly secretsIn: (exchanges: readonly CapturedExchange[]) => readonly string[]
   readonly providerSearch: ProviderSearch
   readonly emailField: LoginFieldSelector
   readonly passwordField: LoginFieldSelector
@@ -120,54 +117,177 @@ function unrefusedFormMessage(
   }
 }
 
+/** The app answered an error to something Kovo typed, and never got the password or code. */
+function errorBeforeSecretMessage(loginUrl: string, answer: SignInResponderError): string {
+  const who = answer.responder === 'app' ? 'the app' : "the app's identity provider"
+  return (
+    `Browser login on ${loginUrl} did not complete: ${who} answered ${answer.method} ${answer.url ?? 'a request'} with ` +
+    `HTTP ${answer.status}, and Kovo saw no answer to a request that carried the password or code.`
+  )
+}
+
+function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
+  if (error instanceof PersonaRateLimitedError) return { kind: 'rate_limited', limit: error }
+  if (error instanceof UnprovenSessionHeadersError)
+    return { kind: 'headers_unproven', message: error.message }
+  if (error instanceof PersonaAuthError)
+    return { kind: 'told', code: error.code, message: error.message }
+  // The browser's own error may quote the page.
+  const reason = error instanceof Error ? error.message : String(error)
+  return { kind: 'browser_error', message: hideValues(reason, hidden, []) }
+}
+
+/** What stands beside the cause in its message. */
+interface Beside {
+  readonly loginUrl: string
+  readonly inLab: boolean
+  readonly cover: ClickCover | null
+  readonly windows: readonly FailedWindow[]
+  readonly unansweredPage: string | null
+}
+
+/**
+ * What a sign-in that found no control on its page says first when Kovo refused requests of that page: the page may have been
+ * waiting for them. Empty when the page showed a sign-in input, could not be read, or lost nothing it may need.
+ */
+function refusedBeforeControl({ step, inputs, blockedRequests }: SignInFacts): string {
+  if (!findsControl(step)) return ''
+  if (inputs === null || Object.values(inputs).some(Boolean)) return ''
+  const refused = blockedRequests.filter(mayHideControls).length
+  if (refused === 0) return ''
+  const requests = refused === 1 ? '1 request' : `${refused} requests`
+  return `Kovo's sign-in browser refused ${requests} the page sent before it showed a sign-in control. `
+}
+
+/**
+ * The words `own` between what may explain them (first) and what else the sign-in saw (last). `refusal`: what is said of a
+ * request that Kovo refused and that stopped the sign-in, or null.
+ */
+function saidInFull(
+  facts: SignInFacts,
+  beside: Beside,
+  own: string,
+  refusal: string | null,
+): string {
+  const scripts = blockedScriptsNote(facts.blockedRequests, beside.inLab)
+  // An app that had what Kovo typed got past its scripts: they are said last then, as they may still be why it refused.
+  const appHadIt = facts.errorResponses.length > 0 || facts.secret.kind === 'secret_answered'
+  const scriptsFirst = appHadIt || scripts === '' ? '' : `${scripts} `
+  const first = refusal === null ? scriptsFirst + refusedBeforeControl(facts) : `${refusal} `
+  // An address the reason already names is said there.
+  const windows = beside.windows.filter(({ address }) => !first.includes(address))
+  const last = appHadIt ? scripts : failedWindowsNote(windows)
+  return `${first}${own}${last === '' ? '' : ` ${last}`}`
+}
+
+/** The server's message for `cause`, and the code its caller branches on. */
+export function describeCause(
+  cause: SignInCause,
+  facts: SignInFacts,
+  beside: Beside,
+): Pick<PersonaAuthError, 'code' | 'message'> {
+  const { stop, step } = facts
+  const { loginUrl } = beside
+  const code = stop.kind === 'told' ? stop.code : 'AUTH_FAILED'
+  const own =
+    stop.kind === 'rate_limited'
+      ? stop.limit.message
+      : stop.kind === 'browser_error'
+        ? `The sign-in browser failed at step ${step} on ${loginUrl}: ${stop.message}`
+        : stop.message
+  const inFull = (said: string) => saidInFull(facts, beside, said, null)
+  switch (cause.kind) {
+    case 'app_not_running':
+      return { code: 'AUTH_FAILED', message: labAppNotRunningMessage(cause.app) }
+    case 'page_unanswered':
+      return { code: 'AUTH_FAILED', message: beside.unansweredPage ?? inFull(own) }
+    case 'rate_limited':
+      return {
+        code: 'RATE_LIMITED',
+        message: stop.kind === 'rate_limited' ? own : (facts.limited?.message ?? own),
+      }
+    case 'origin_not_allowed':
+    case 'redirect_not_allowed':
+    case 'write_refused':
+    case 'refused_by_kovo': {
+      if (cause.lost === 'page_control') return { code, message: inFull(own) }
+      const said = blockedRequestMessage(cause.refused, cause.requests)
+      // The page stayed on its form, or on the code Kovo had typed, because Kovo stopped the sign-in: what a refused form or
+      // a code step may mean is no second cause.
+      const stayed = code === 'INVALID_CREDENTIALS' || (code === 'MFA_REQUIRED' && facts.codeTyped)
+      if (stayed) return { code: 'AUTH_FAILED', message: said }
+      return { code, message: saidInFull(facts, beside, own, said) }
+    }
+    case 'request_unanswered': {
+      const said = unansweredSignInMessage(cause.request)
+      // The page stayed on its form because nothing answered it, so no one refused the credentials.
+      if (code === 'INVALID_CREDENTIALS') return { code: 'AUTH_FAILED', message: said }
+      return { code, message: `${said} ${inFull(own)}` }
+    }
+    // Nobody refused the account.
+    case 'no_session_after_provider':
+      return { code: 'AUTH_FAILED', message: inFull(own) }
+    case 'secret_not_judged': {
+      const cover = beside.cover === null ? '' : ` ${coverMessage(beside.cover)}`
+      const said = unrefusedFormMessage(loginUrl, cause.answer) + cover
+      return { code: 'AUTH_FAILED', message: inFull(said) }
+    }
+    case 'sdk_outdated':
+    case 'error_answer': {
+      const { secret } = facts
+      if (code !== 'INVALID_CREDENTIALS' || secret.kind === 'secret_answered')
+        return { code, message: inFull(own) }
+      const said =
+        secret.kind === 'nothing_sent'
+          ? errorBeforeSecretMessage(loginUrl, cause.answer)
+          : unrefusedFormMessage(loginUrl, secret)
+      return { code: 'AUTH_FAILED', message: inFull(said) }
+    }
+    case 'page_unreadable':
+    case 'address_refused':
+    case 'code_step':
+    case 'headers_unproven':
+    case 'no_account_at_provider':
+    case 'other_way_in':
+    case 'credentials_refused':
+    case 'no_form':
+    case 'no_provider_control':
+    case 'no_secret_step':
+    case 'mail_not_used':
+    case 'unexplained':
+      return { code, message: inFull(own) }
+    default:
+      return assertNever(cause)
+  }
+}
+
+/** The app had the secret and refused its form: the account may be one of the lab's sign-in provider. */
+const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean =>
+  (cause.kind === 'credentials_refused' ||
+    cause.kind === 'error_answer' ||
+    cause.kind === 'sdk_outdated') &&
+  stop.kind === 'told' &&
+  stop.code === 'INVALID_CREDENTIALS' &&
+  secret.kind === 'secret_answered'
+
 /** The error to throw for a sign-in that failed on an open page. */
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
-  const { error, page, step, navStatus, unanswered, policy, observer, blocks, typed, responderOf } =
-    failed
-  const { codeTyped, pageLoad, candidatesIn, pass, vendorSecrets, providerSearch } = failed
-  const { emailField, passwordField, validatedLoginUrl } = failed
+  const { page, step, policy, observer, blocks, typed, responderOf, providerSearch } = failed
+  const { emailField, passwordField, validatedLoginUrl, cover, codeTyped, mailed } = failed
+  const opening = blocks.opening()
   // The router stops a host without an address before the proxy sees it: then no answer of any kind opened the page.
-  const neverOpened = step === 'open_sign_in' && navStatus === null
-  const notRunning = labAppNotRunning(
-    unanswered ?? (neverOpened ? blocks.unresolvedNavigation() : null),
-    policy,
-  )
-  // The app may well run: its page got Kovo's own error page, whose status is not the app's.
-  const noPage = notRunning === null ? unansweredPage(unanswered, policy, responderOf) : null
+  const navigation =
+    opening.kind === 'unanswered'
+      ? opening.navigation
+      : opening.kind === 'failed'
+        ? blocks.unresolvedNavigation()
+        : null
+  const notRunning = labAppNotRunning(navigation, policy)
   const { exchanges, sinceTyped } = await observer.settleCustody()
-  // What either sign-in of a pair was issued may be a live token: an error answer never repeats it.
-  const secrets = [
-    ...vendorSecrets,
-    ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
-    ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
-  ]
-  const errorResponses = signInErrorResponses({
-    exchanges,
-    typed,
-    responderOf,
-    secrets,
-  })
-  const blockedRequests = blocks.blockedRequests(secrets)
-  // A request Kovo itself refused is said first, and never reads as a refusal of the credentials.
-  const blocked = blockedSignInReason(blockedRequests, errorResponses)
-  // The app refused what Kovo typed into its password form: the account may be one of the lab's sign-in provider.
-  const noAnswer = unansweredSignInRequest(errorResponses)
-  const stayedOnForm =
-    blocked === null &&
-    noAnswer === null &&
-    typed.length > 0 &&
-    error instanceof PersonaAuthError &&
-    error.code === 'INVALID_CREDENTIALS'
-  const { account, typedSecrets } = failed
-  const answer = await typedSecretAnswer({
-    ...{ exchanges, sinceTyped, account, secrets: typedSecrets, responderOf },
-  })
-  const formRefused = stayedOnForm && answer.kind === 'secret_answered'
-  const observation = await observeSignInPage(
-    page,
-    step,
-    noPage === null ? navStatus : null,
-    noPage?.pageLoad ?? pageLoad,
+  const secrets = failed.secretsIn(exchanges)
+  const { everywhere } = hiddenValues(secrets, typed)
+  const seen = await observeSignInPage(
+    ...([page, step] as const),
     {
       identifier: emailField.selector,
       password: passwordField.selector,
@@ -175,76 +295,52 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       ssoLink: SSO_HANDOFF_LINK,
       controls: controlSelectors(validatedLoginUrl, providerSearch.signIn),
     },
-    errorResponses,
-    blockedRequests,
-    async () => (formRefused ? await otherWayIn(providerSearch) : null),
-    notRunning,
+    everywhere,
   )
-  // No page opened, so nothing was refused, throttled or rejected: the app is down.
-  if (notRunning !== null)
-    return new PersonaAuthError('AUTH_FAILED', labAppNotRunningMessage(notRunning), observation)
-  if (noPage !== null) return new PersonaAuthError('AUTH_FAILED', noPage.message, observation)
-  const scripts = blockedScriptsNote(blockedRequests, policy.allowLocalLab)
-  // An app that had what Kovo typed got past its scripts: they are said last then, as they may still be why it refused.
-  const appHadIt = errorResponses.length > 0 || answer.kind === 'secret_answered'
-  const scriptsLead = appHadIt || scripts === '' ? '' : `${scripts} `
-  const lead = blocked === null ? scriptsLead + refusedBeforeControl(observation) : `${blocked} `
-  const windows = blocks
-    .failedWindows([...secrets, ...typed])
-    // The sign-in page itself, and an address the reason already names, are said elsewhere.
-    .filter(({ address }) => address !== hostPath(validatedLoginUrl) && !lead.includes(address))
-  const after = appHadIt ? scripts : failedWindowsNote(windows)
-  const tail = after === '' ? '' : ` ${after}`
-  // The throttled sign-in request itself stays rate limiting, whatever else was refused beside it.
-  if (error instanceof PersonaRateLimitedError)
-    return new PersonaRateLimitedError(
-      lead + withoutSecrets(error.message, secrets),
-      error.retryAfterSec,
-      observation,
-    )
-  // A throttled request explains the failure at any step, and never reads as a refusal of the credentials. An MFA or
-  // origin-policy stop is its own verdict.
-  const limited =
-    blocked === null &&
-    !(
-      error instanceof PersonaAuthError &&
-      (error.code === 'MFA_REQUIRED' || error.code === 'ORIGIN_REFUSED')
-    )
-      ? signInRateLimit({ exchanges, typed, responderOf })
-      : null
-  if (limited !== null)
-    return new PersonaRateLimitedError(
-      withoutSecrets(limited.message, secrets),
-      limited.retryAfterSec,
-      observation,
-    )
-  if (error instanceof UnprovenSessionHeadersError)
-    return new UnprovenSessionHeadersError(`${lead}${error.message}${tail}`, observation)
-  if (error instanceof PersonaAuthError) {
-    // The page stayed on its form, or on the code Kovo had typed, because Kovo stopped the sign-in: what a refused form or
-    // a code step may mean is no second cause.
-    const stayed =
-      error.code === 'INVALID_CREDENTIALS' || (error.code === 'MFA_REQUIRED' && codeTyped)
-    if (blocked !== null && stayed) return new PersonaAuthError('AUTH_FAILED', blocked, observation)
-    // The page stayed on its form because nothing answered it, so no one refused the credentials.
-    if (noAnswer !== null && error.code === 'INVALID_CREDENTIALS')
-      return new PersonaAuthError('AUTH_FAILED', unansweredSignInMessage(noAnswer), observation)
-    // Nothing shows that the app had the password to judge: that is no refusal Kovo knows of.
-    if (stayedOnForm && answer.kind !== 'secret_answered')
-      return new PersonaAuthError(
-        'AUTH_FAILED',
-        lead +
-          unrefusedFormMessage(validatedLoginUrl, answer) +
-          (failed.cover === null ? '' : ` ${coverMessage(failed.cover)}`) +
-          tail,
-        observation,
-      )
-    return new PersonaAuthError(error.code, `${lead}${error.message}${tail}`, observation)
+  const known: SignInFacts = {
+    ...{ step, stop: stopOf(failed.error, everywhere), notRunning, opening, codeTyped, mailed },
+    ...{ inputs: seen.inputs, showedNone: seen.showedNone, provider: blocks.provider() },
+    errorResponses: signInErrorResponses({ exchanges, typed, responderOf, secrets }),
+    blockedRequests: blocks.blockedRequests(everywhere),
+    limited: signInRateLimit({ exchanges, typed, responderOf, secrets }),
+    secret: await typedSecretAnswer({
+      ...{ exchanges, sinceTyped, account: failed.account, secrets: failed.typedSecrets },
+      responderOf,
+    }),
+    otherWayIn: null,
   }
-  const reason = error instanceof Error ? error.message : String(error)
-  return new PersonaAuthError(
-    'AUTH_FAILED',
-    `${lead}The sign-in browser failed at step ${step} on ${validatedLoginUrl}: ${reason}${tail}`,
-    observation,
-  )
+  const beside: Beside = {
+    ...{ loginUrl: validatedLoginUrl, inLab: policy.allowLocalLab },
+    cover,
+    // The sign-in page itself is said elsewhere, but not that a control led back to it in a way Kovo refused.
+    windows: blocks
+      .failedWindows(everywhere)
+      .filter(
+        ({ address, why }) =>
+          address !== hostPath(validatedLoginUrl) || (why.kind === 'refused' && why.ledNowhere),
+      ),
+    unansweredPage:
+      opening.kind === 'unanswered'
+        ? unansweredPageMessage(opening.navigation, policy, responderOf, everywhere)
+        : null,
+  }
+  const first = signInCause(known)
+  // It leaves the page, so it runs once everything else of it is known.
+  const facts = refusedForm(first, known)
+    ? { ...known, otherWayIn: await otherWayIn(providerSearch) }
+    : known
+  const cause = signInCause(facts)
+  const { code, message } = describeCause(cause, facts, beside)
+  const { pageLoad, httpStatus } = pageLoadOf(opening)
+  const observation: SignInObservation = {
+    ...{ step, url: seen.url, httpStatus: notRunning === null ? httpStatus : null, pageLoad },
+    ...{ inputs: seen.inputs, errorResponses: facts.errorResponses },
+    blockedRequests: neededByPage(facts.blockedRequests, seen),
+    ...{ providerControl: facts.otherWayIn, notRunning, cause },
+  }
+  if (cause.kind === 'rate_limited')
+    return new PersonaRateLimitedError(message, cause.retryAfterSec, observation)
+  if (cause.kind === 'headers_unproven')
+    return new UnprovenSessionHeadersError(message, observation)
+  return new PersonaAuthError(code, message, observation)
 }

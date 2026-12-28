@@ -176,7 +176,7 @@ export function createSchedules(ledger, core) {
     }
     const customer = await requireCustomer(io, str(p.customer, 'customer'), 'customer')
     const at = ledger.timeOf(customer.id)
-    const start =
+    const startsAt =
       p.start_date === undefined || p.start_date === 'now' ? at : int(p.start_date, 'start_date')
     const sched = scheduleShape(
       customer.id,
@@ -185,12 +185,12 @@ export function createSchedules(ledger, core) {
       mergeMetadata({}, p.metadata),
       at,
     )
-    sched.phases = await phasesFrom(io, list(p.phases, 'phases'), start)
+    sched.phases = await phasesFrom(io, list(p.phases, 'phases'), startsAt)
     if (sched.phases.length === 0)
       throw new StripeError(400, 'Missing required param: phases.', { param: 'phases' })
     schedules.set(sched.id, sched)
     ledger.emit('subscription_schedule.created', sched)
-    if (start <= at) await start(io, sched, at)
+    if (startsAt <= at) await start(io, sched, at)
     return sched
   }
 
@@ -210,6 +210,7 @@ export function createSchedules(ledger, core) {
     const sub = await createFrom(io, {
       customer: sched.customer,
       items,
+      once: [],
       trialEnd: first.trial_end !== null && first.trial_end > at ? first.trial_end : null,
       paymentMethod: null,
       collection: 'charge_automatically',

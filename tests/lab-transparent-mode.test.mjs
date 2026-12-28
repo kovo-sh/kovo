@@ -563,7 +563,14 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
     assert.equal(svc.environment.SSL_CERT_DIR, '/etc/kovo/certs', name)
     assert.equal(svc.configs, undefined, `${name} gets no configs`)
     const volume = name === 'emulate' ? 'kovo-trust-emulate' : 'kovo-trust'
+    // The sidecar's other volume keeps its data while the lab is stopped.
+    const data = {
+      type: 'volume',
+      source: 'kovo-stand-in-data-emulate',
+      target: '/var/lib/kovo-compat',
+    }
     assert.deepEqual(svc.volumes, [
+      ...(name === 'emulate' ? [data] : []),
       { type: 'volume', source: volume, target: '/etc/kovo', read_only: true },
     ])
     assert.deepEqual(svc.depends_on, {
@@ -579,6 +586,7 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   assert.equal(trust.image, override.services['kovo-egress'].image)
   assert.deepEqual(Object.keys(override.volumes).sort(), [
     'kovo-ext-data',
+    'kovo-stand-in-data-emulate',
     'kovo-trust',
     'kovo-trust-emulate',
   ])

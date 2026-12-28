@@ -22,10 +22,11 @@ import {
 import { ensureDockerForward, notReadyText, socketAnswers, stopDockerForward, waitForDocker } from './linux-vm-docker.mjs'
 import { assertNever, cloudInitSeed, GUEST_NET_ID, livePid, qemuArgs } from './linux-vm-qemu.mjs'
 import { ENDS_AT_LOGOUT, outliveLogin } from './linux-vm-session.mjs'
-import { guestLabsCommand, powerOffFirst } from './linux-vm-shutdown.mjs'
+import { guestLabs, guestLabsCommand, guestStopLine, powerOffFirst } from './linux-vm-shutdown.mjs'
 import { commandFailure, ensureKeypair, ssh, SSH_TIMEOUT_MS } from './linux-vm-ssh.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
 import { holdRestart, NOT_RESTARTED, restarted } from './sick-vm.mjs'
+import { sayChanges, turnLine } from './stop-wait.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -56,9 +57,11 @@ import { holdRestart, NOT_RESTARTED, restarted } from './sick-vm.mjs'
  *   sleep(ms: number): Promise<void>,
  *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
  *   serverReachesDocker(): Promise<boolean>,
+ *   now(): number,
  *   log(line: string): void,
- * }} VmCtx `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine; `serverReachesDocker`: the
- *   Kovo server, which runs in the VM, says that Docker answers it
+ *   notice(event: import('./linux.mjs').RuntimeNotice): void,
+ * }} VmCtx `now`: the wall clock; `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine;
+ *   `serverReachesDocker`: the Kovo server, which runs in the VM, says that Docker answers it
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
  * @typedef {import('./vm-artifacts.mjs').VmArch} VmArch
  * @typedef {{ kind: 'ready', arch: VmArch, qemu: Launcher, qemuImg: Launcher, baseImage: string,
@@ -97,6 +100,7 @@ const READY_ATTEMPTS = Object.freeze({
   attach: Object.freeze({ kvm: 15, tcg: 30 }),
 })
 const QEMU_LAUNCH_TIMEOUT_MS = 60_000
+/** How long QEMU has to end once the guest has no lab left to stop, or never answered. */
 const POWERDOWN_POLLS = 60
 const POWERDOWN_POLL_MS = 1_000
 const KILL_POLLS = 10
@@ -152,7 +156,7 @@ export async function startVm(ctx, artifacts, opts) {
       ])
     }
     for (const dir of [p.vm, p.run, p.logs]) await ctx.fs.mkdir(dir, { recursive: true, mode: 0o700 })
-    const endTurn = await startTurn(ctx, p, opts.onProgress)
+    const endTurn = await vmTurn(ctx, p)
     try {
       return await startInTurn(ctx, p, artifacts, opts)
     } finally {
@@ -163,8 +167,26 @@ export async function startVm(ctx, artifacts, opts) {
   }
 }
 
+/** {@link startTurn}, also for a stop. The user hears which command has the turn, and what that waits for. */
+function vmTurn(ctx, p) {
+  const tell = sayChanges(ctx)
+  return startTurn(ctx, p, async owner => {
+    if (owner.pid === process.pid) return
+    const pid = await livePid(ctx, p)
+    const labs = pid === null ? null : await guestLabs(ctx, p, await sshPortOf(ctx, p))
+    const stop = labs?.kind === 'stopping' ? guestStopLine(labs, /** @type {number} */ (pid), ctx.now()) : null
+    tell(await turnLine(/** @type {any} */ (ctx), owner, "Kovo's VM", stop, ctx.now()))
+  })
+}
+
 /** @returns {Promise<StartResult>} */
 async function startInTurn(ctx, p, artifacts, opts) {
+  const found = await vmStatus(ctx)
+  if (found.kind === 'running' && (await guestLabs(ctx, p, await sshPortOf(ctx, p))).kind === 'stopping') {
+    // The command that told it to shut down was interrupted, or somebody else did: starting the labs again now would cut that off.
+    const ended = await stopInTurn(ctx, p)
+    if (ended.kind === 'failed') return failed(ended.reason, retry())
+  }
   const status = await vmStatus(ctx)
   const disk = await findDisk(ctx, p)
   if (status.kind === 'degraded') return restartSick(ctx, p, artifacts, opts, disk, status.reason)
@@ -177,7 +199,7 @@ async function startInTurn(ctx, p, artifacts, opts) {
     const held = await heldByScan(ctx, p, why, await ctx.interruptedScans())
     if (held !== null) return held
     opts.onProgress('Restarting an unfinished VM.')
-    const stopped = await stopVm(ctx)
+    const stopped = await stopInTurn(ctx, p)
     if (stopped.kind === 'failed') return failed(stopped.reason, retry())
   }
   return boot(ctx, p, artifacts, opts, disk)
@@ -200,7 +222,7 @@ async function restartSick(ctx, p, artifacts, opts, disk, why) {
   const held = await heldByScan(ctx, p, why, scans)
   if (held !== null) return held
   opts.onProgress(`Restarting the Kovo VM (${why}).`)
-  const stopped = await stopVm(ctx)
+  const stopped = await stopInTurn(ctx, p)
   if (stopped.kind === 'failed') {
     return failed(`Kovo's VM runs but does not work (${why}), and Kovo could not stop it: ${stopped.reason}.`, [
       { title: 'Restart this computer, then run setup again', command: RESUME_COMMAND },
@@ -282,7 +304,7 @@ async function boot(ctx, p, artifacts, opts, disk) {
     const ready = await waitForDocker(ctx, p, sshPort, budget)
     if (ready.kind !== 'ready') {
       const tail = await logTail(ctx, p.serialLog)
-      const stopped = await stopVm(ctx)
+      const stopped = await stopInTurn(ctx, p)
       // Access to /dev/kvm can come with a login at this computer, and go with it.
       const slow = kvm.kind === 'no_kvm' ? ` It ran without KVM, about 12x slower. ${kvm.reason}` : ''
       const why = `${notReadyText(ready)}.${slow} Serial log ${p.serialLog}:\n${tail}`
@@ -406,12 +428,36 @@ export async function forwardPort(ctx, { hostPort, guestPort }) {
 
 /**
  * Stop the VM: drop the Docker forward, ACPI powerdown via QMP (`poweroff` over ssh when QMP is dead), then SIGKILL after the
- * grace period.
+ * grace period. The guest stops its labs first, and that has no limit but their own stop times ({@link waitForGuest}).
  * @param {VmCtx} ctx
  * @returns {Promise<StopResult>}
  */
 export async function stopVm(ctx) {
+  return inTurn(ctx, p => stopInTurn(ctx, p))
+}
+
+/**
+ * A command that starts the VM waits until this one is done with it.
+ * @template R @param {VmCtx} ctx @param {(p: ReturnType<typeof vmPaths>) => Promise<R>} work
+ * @returns {Promise<R | { kind: 'failed', reason: string }>}
+ */
+async function inTurn(ctx, work) {
   const p = vmPaths(ctx.homedir)
+  let endTurn
+  try {
+    endTurn = await vmTurn(ctx, p)
+  } catch (error) {
+    return { kind: 'failed', reason: `Kovo could not write to ${p.run}: ${error?.message ?? error}` }
+  }
+  try {
+    return await work(p)
+  } finally {
+    endTurn()
+  }
+}
+
+/** {@link stopVm} for the holder of the turn. @returns {Promise<StopResult>} */
+async function stopInTurn(ctx, p) {
   await stopDockerForward(ctx, p)
   const pid = await livePid(ctx, p)
   /** @type {'powerdown' | 'killed' | 'not_running'} */
@@ -420,7 +466,7 @@ export async function stopVm(ctx) {
     const reply = await withQmp(ctx, p, session => session.execute('system_powerdown'))
     if (reply.kind === 'error') ctx.log(`kovo vm: system_powerdown failed: ${reply.reason}`)
     const asked = reply.kind !== 'error' || (await powerOffBySsh(ctx, p))
-    if (asked && (await waitForExit(ctx, p, POWERDOWN_POLLS))) how = 'powerdown'
+    if (asked && (await waitForGuest(ctx, p, pid))) how = 'powerdown'
     if (how !== 'powerdown') {
       await ctx.exec('kill', ['-KILL', String(pid)], { timeoutMs: SSH_TIMEOUT_MS })
       if (!(await waitForExit(ctx, p, KILL_POLLS))) {
@@ -439,11 +485,12 @@ export async function stopVm(ctx) {
  * @returns {Promise<{ kind: 'removed', removed: string[] } | { kind: 'failed', reason: string }>}
  */
 export async function removeVm(ctx) {
-  const stopped = await stopVm(ctx)
-  if (stopped.kind === 'failed') return stopped
-  const p = vmPaths(ctx.homedir)
-  await ctx.fs.rm(p.vm, { recursive: true, force: true })
-  return { kind: 'removed', removed: [p.vm, ...runFiles(p)] }
+  return inTurn(ctx, async p => {
+    const stopped = await stopInTurn(ctx, p)
+    if (stopped.kind === 'failed') return stopped
+    await ctx.fs.rm(p.vm, { recursive: true, force: true })
+    return { kind: /** @type {const} */ ('removed'), removed: [p.vm, ...runFiles(p)] }
+  })
 }
 
 /**
@@ -516,6 +563,40 @@ async function powerOffBySsh(ctx, p) {
   const asked = await ssh(ctx, p, runState.sshPort, ['poweroff'])
   if (asked.code !== 0) ctx.log(`kovo vm: poweroff over ssh failed: ${commandFailure(asked)}`)
   return asked.code === 0
+}
+
+/** The port of the guest's ssh, or null when Kovo's note about this run is gone. */
+const sshPortOf = async (ctx, p) => (await readRunState(ctx, p))?.sshPort ?? null
+
+/**
+ * Wait until a VM that was told to shut down has ended; false when it runs on {@link POWERDOWN_POLLS} tries after its labs. As long
+ * as the guest says that it stops them, no try counts. It is asked next to the tries: a guest that is dead costs no more time, and
+ * one that is only slow to answer is still heard.
+ * @param {VmCtx} ctx @param {number} pid QEMU
+ */
+async function waitForGuest(ctx, p, pid) {
+  const tell = sayChanges(ctx)
+  const sshPort = await sshPortOf(ctx, p)
+  /** @type {Awaited<ReturnType<typeof guestLabs>>} */
+  let labs = { kind: 'silent' }
+  let [asking, stopped] = [false, false]
+  const ask = async () => {
+    asking = true
+    labs = await guestLabs(ctx, p, sshPort)
+    asking = false
+  }
+  for (let left = POWERDOWN_POLLS; left > 0; left--) {
+    if ((await livePid(ctx, p)) === null) break
+    if (!asking) void ask()
+    await ctx.sleep(POWERDOWN_POLL_MS)
+    if (labs.kind !== 'stopping') continue
+    tell(guestStopLine(labs, pid, ctx.now()))
+    stopped = true
+    left = POWERDOWN_POLLS + 1
+  }
+  const ended = (await livePid(ctx, p)) === null
+  if (ended && stopped) tell("Kovo's VM has shut down; going on")
+  return ended
 }
 
 async function waitForExit(ctx, p, polls) {

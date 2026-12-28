@@ -30,7 +30,7 @@ import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES, submitControlsOf } from './login-affordances.ts'
-import type { SignInResponder } from './login-observation.ts'
+import { hiddenValues, hideValues } from './login-observation.ts'
 import {
   isOriginInScope,
   personaCookieRecords,
@@ -47,6 +47,7 @@ import { issuedSessionHeaders } from './issued-session-headers.ts'
 import {
   assertPersonalCredentials,
   candidateHeaders,
+  candidateValues,
   settleSessionHeaders,
   UnprovenSessionHeadersError,
   unprovenHeadersMessage,
@@ -65,18 +66,14 @@ import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
 import { createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
-import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
 import { describeSignInFailure } from './sign-in-failure.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
-import {
-  navigationStatus,
-  unfinishedPageLoad,
-  type SignInPageLoad,
-  type SignInStep,
-} from './sign-in-observation.ts'
+import { failedOpening, navigationStatus, pageOpening } from './sign-in-observation.ts'
+import type { SignInResponder, SignInStep } from './sign-in-seen.ts'
 import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
 import {
   awaitMailedSecret,
+  mailedSecrets,
   NO_LAB_MAIL,
   refusedMailMessage,
   type MailedSecret,
@@ -193,11 +190,9 @@ export async function browserLoginStrategy(
     if (at.origin !== origin || at.pathname !== pathname) return false
     return (await p.locator(emailField.selector).filter({ visible: true }).count()) > 0
   }
-  // The step a failure happens on (set as each step starts) and the sign-in page's status (`SignInObservation`).
+  // The step a failure happens on, set as each step starts.
   let step: SignInStep = 'open_sign_in'
-  let navStatus: number | null = null
-  let pageLoad: SignInPageLoad = 'finished'
-  let unanswered: UnansweredNavigation | null = null
+  let openedPage = blocks.openPage()
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
   // What stayed over the control of the step under way, after Kovo tried to close it.
@@ -231,7 +226,7 @@ export async function browserLoginStrategy(
     let choice = await chooseSubmitControl(p, controls)
     const target = choice.kind === 'click' ? choice.control : filled
     const path = await clearPath(p, target, formPressedOpen ? 'keep_open' : filled)
-    cover = path.kind === 'covered' ? path.cover : null
+    cover = path.kind === 'covered' ? { ...path.cover, element: shown(path.cover.element) } : null
     coverMs = Date.now() - startedMs
     // A window that hides the page behind it from assistive technology hid the form's button too.
     if (path.kind === 'opened') choice = await chooseSubmitControl(p, controls)
@@ -253,7 +248,10 @@ export async function browserLoginStrategy(
         await control.hover?.({ timeout }).catch(async (error: unknown) => {
           const element = await coverOf(control)
           if (element === null) throw error
-          throw coveredFormError({ element, escape: cover?.escape ?? 'not_pressed' })
+          throw coveredFormError({
+            element: shown(element),
+            escape: cover?.escape ?? 'not_pressed',
+          })
         })
         cover = null
       }
@@ -320,6 +318,18 @@ export async function browserLoginStrategy(
       issuesSessions: origin => responderOf(origin) !== null,
       receivesCredentials,
     })
+  /** Every secret the sign-in handled so far, and what `exchanges` issued. */
+  const secretsIn = (exchanges: readonly CapturedExchange[]): string[] => [
+    ...vendorSecrets,
+    ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
+    ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
+    ...(mailed === null ? [] : mailedSecrets(mailed)),
+  ]
+  /** A text of the page as Kovo may show it. */
+  const shown = (text: string): string => {
+    const { everywhere, asWords } = hiddenValues(secretsIn([]), typed)
+    return hideValues(text, everywhere, asWords)
+  }
   // The mailed link works once and is itself a credential: it is no page to ask for again.
   const signedInGets = (exchanges: readonly CapturedExchange[]): string[] =>
     signedInPageGets(exchanges, typed).filter(url => mailed?.kind !== 'link' || url !== mailed.url)
@@ -347,6 +357,8 @@ export async function browserLoginStrategy(
   const openSignInPage = async (): Promise<SignInBrowser> => {
     // A closed browser stays the one a failure is described by until the next one is open.
     await browser?.close()
+    // A page opened again answers for itself, never with the status of the one before it.
+    openedPage = blocks.openPage()
     const fresh = await openSignInBrowser({
       ...{ deps, request, vendorSecrets, blocks, signal: containment.signal },
       loginUrl: loginTarget.url,
@@ -356,17 +368,13 @@ export async function browserLoginStrategy(
       },
     })
     browser = fresh
-    // A page opened again answers for itself, never with the status of the one before it.
-    navStatus = null
     const navRes = await fresh.page
       .goto(validatedLoginUrl, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs })
       .catch((error: unknown) => {
-        pageLoad = unfinishedPageLoad(error)
+        openedPage(failedOpening(error))
         throw error
       })
-    pageLoad = 'finished'
-    navStatus = navigationStatus(navRes)
-    unanswered = unansweredNavigation(navRes)
+    openedPage(pageOpening(navRes))
     // An egress-gateway denial (`x-kovo-egress-denied`) is the login failure itself, never a page without inputs.
     const egressDenial = await detectInteractiveProxyResponseError(navRes, validatedLoginUrl)
     if (egressDenial) throw new PersonaAuthError('AUTH_FAILED', egressDenial)
@@ -457,7 +465,9 @@ export async function browserLoginStrategy(
       const account = { email, password }
       const answer = () => answerLabIdp(page, vendorRoutes, labRequest, account, deps.timeoutMs)
       const gone = { selector: LAB_IDP_FORM, state: 'hidden' } as const
+      blocks.onProvider('asked')
       await submitStep(signInBrowser, { kind: 'handoff' }, answer, [gone])
+      blocks.onProvider('accepted')
     } else if (mail !== null) {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       const emailInput = page.locator(emailSelector).first()
@@ -481,9 +491,10 @@ export async function browserLoginStrategy(
         const { url } = mailed
         const open = async ({ press }: SignInStepHandle): Promise<void> => {
           press()
-          navStatus = navigationStatus(
-            await page.goto(url, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs }),
-          )
+          const answered = await page.goto(url, {
+            ...{ waitUntil: 'domcontentloaded', timeout: deps.timeoutMs },
+          })
+          openedPage({ kind: 'answered', status: navigationStatus(answered) })
         }
         await submitStep(signInBrowser, { kind: 'mailed_link', url }, open, [])
       } else if (!(await otpVisible(page)))
@@ -605,7 +616,9 @@ export async function browserLoginStrategy(
     writes.markSignedIn()
     // A throttled sign-in request signs nobody in, whatever anonymous cookies (such as a CSRF one) the app set.
     const seen = await observer.settleCustody()
-    const limited = signInRateLimit({ exchanges: seen.exchanges, typed, responderOf })
+    const limited = signInRateLimit({
+      ...{ exchanges: seen.exchanges, typed, responderOf, secrets: secretsIn(seen.exchanges) },
+    })
     if (limited?.stoppedSignIn)
       throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec)
     // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
@@ -618,7 +631,7 @@ export async function browserLoginStrategy(
       await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
         refusedCode,
-        viaProvider
+        viaProvider || labRequest !== null
           ? `The lab's sign-in provider signed the account in, but the app came back to its sign-in page ` +
               `${validatedLoginUrl}: the app refused the provider's answer (its log says why).`
           : `Browser login on ${validatedLoginUrl} did not complete (credentials rejected or an interactive challenge ` +
@@ -738,10 +751,11 @@ export async function browserLoginStrategy(
     if (browser === undefined || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, step, navStatus, pageLoad, unanswered, blocks, typed, responderOf, candidatesIn },
-      ...{ typedSecrets: typed.filter(value => value !== email), account: email, codeTyped, cover },
+      ...{ error, step, blocks, typed, responderOf, secretsIn, codeTyped, cover },
+      ...{ typedSecrets: typed.filter(value => value !== email), account: email },
+      mailed: mailed !== null,
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
-      ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
+      ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
     })
   } finally {
     containment.release()

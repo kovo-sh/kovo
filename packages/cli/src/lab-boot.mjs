@@ -112,6 +112,7 @@ import {
   supabaseGateway, withSupabaseCallback,
 } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
+import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { toWslPath } from './runtime/windows-engine.mjs'
@@ -159,7 +160,8 @@ const REPO_OWNER_DIR = 'local'
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
- *       | import('./lab-restore.mjs').RefillWarning | import('./lab-address.mjs').AddressWarning)[], blockedHosts: BlockedHost[],
+ *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
+ *       | import('./lab-address.mjs').AddressWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
  *     buildHosts: BuildHostsReport }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[], buildHosts: BuildHostsReport }
@@ -499,7 +501,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const named = withLabNames(aliasesOverride(targets), model, s => labAlias(project, s))
-  const full = withLabSupabase(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, supabase, own)
+  const standIns = withStandInData(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, sidecars)
+  const full = withLabSupabase(standIns, model, supabase, own)
   const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
@@ -669,7 +672,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const lent = { model, root: labRoot, project, entry: { service, network: network.name, alias, origin } }
   const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
-  const warnings = [...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed]
+  const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
+  const warnings = [
+    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost,
+  ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [],

@@ -17,7 +17,8 @@ import { logBackground } from './linux-engine.mjs'
 import { run, systemPath } from './linux-host.mjs'
 import { guestLabsScript } from './linux-lab-shutdown.mjs'
 import { VM_SCOPE } from './linux-vm-session.mjs'
-import { GUEST_USER, sshOptions } from './linux-vm-ssh.mjs'
+import { GUEST_USER, ssh, sshOptions } from './linux-vm-ssh.mjs'
+import { readStopTimes, stopLine } from './stop-wait.mjs'
 
 export const VM_POWEROFF = 'kovo-vm-poweroff.service'
 const START_POLLS = 20
@@ -69,12 +70,15 @@ export async function powerOffFirst(ctx, p, pid, sshPort) {
 const LABS_SCRIPT = '/usr/local/sbin/kovo-labs'
 const LABS_SERVICE = 'kovo-labs'
 const LABS_DIR = '/var/lib/kovo'
+/** There while the guest stops its labs, and gone after a power cut: OpenRC has a tmpfs on /run. */
+const STOPPING = '/run/kovo-labs-stopping'
 
+// While the labs stop, Kovo asks over ssh how far that is: so sshd stops after them.
 // The labs' data goes to the disk at once: the limit of the host can end the VM before the guest has stopped the rest.
 const OPENRC_SERVICE = `#!/sbin/openrc-run
 description="Kovo: stops the labs in order before Docker ends"
 depend() {
-  after docker
+  after docker sshd
 }
 start() {
   return 0
@@ -83,6 +87,7 @@ stop() {
   ebegin "Stopping the labs"
   ${LABS_SCRIPT} stop
   sync
+  rm -f ${STOPPING}
   eend 0
 }`
 
@@ -91,9 +96,39 @@ export const guestLabsCommand = () =>
   asCommand([
     'set -eu',
     `mkdir -p /usr/local/sbin ${LABS_DIR}`,
-    ...writeFile(LABS_SCRIPT, '0755', guestLabsScript(`${LABS_DIR}/labs-to-start`)),
+    ...writeFile(LABS_SCRIPT, '0755', guestLabsScript(`${LABS_DIR}/labs-to-start`, STOPPING)),
     ...writeFile(`/etc/init.d/${LABS_SERVICE}`, '0755', OPENRC_SERVICE),
     `rc-update add ${LABS_SERVICE} default >/dev/null`,
     `rc-service --ifstopped ${LABS_SERVICE} start`,
     `${LABS_SCRIPT} start`,
   ].join('\n'))
+
+/**
+ * Does the guest stop its labs right now?
+ * @param {import('./linux-vm.mjs').VmCtx} ctx @param {import('./linux-vm-disk.mjs').VmPaths} p @param {number | null} sshPort null:
+ *   Kovo does not know it
+ * @returns {Promise<{ kind: 'stopping', since: number, times: import('./stop-wait.mjs').StopTimes } | { kind: 'not_stopping' }
+ *   | { kind: 'silent' }>} `since`: by the host's clock; `silent`: the guest does not answer
+ */
+export async function guestLabs(ctx, p, sshPort) {
+  if (sshPort === null) return { kind: 'silent' }
+  const { stdout } = await ssh(ctx, p, sshPort, [`date +%s; cat ${STOPPING} 2>/dev/null || echo no`])
+  // The time in the guest, then the file: when the stop began, and the stop times.
+  const said = /^(\d+)\n(?:no|(\d+)\n?([^]*))\n?$/.exec(stdout)
+  if (said === null) return { kind: 'silent' }
+  const [, now, began, times] = said
+  if (began === undefined) return { kind: 'not_stopping' }
+  return { kind: 'stopping', since: ctx.now() - (Number(now) - Number(began)) * 1_000, times: readStopTimes(times) }
+}
+
+/**
+ * One line about a guest that stops its labs. @param {Extract<Awaited<ReturnType<typeof guestLabs>>, { kind: 'stopping' }>} labs
+ * @param {number} pid QEMU @param {number} now
+ */
+export const guestStopLine = ({ since, times }, pid, now) => stopLine({
+  what: "Kovo's VM to shut down",
+  since,
+  doing: 'it first stops the labs in it, each in its own order',
+  times,
+  force: `kill -KILL ${pid}`,
+}, now)

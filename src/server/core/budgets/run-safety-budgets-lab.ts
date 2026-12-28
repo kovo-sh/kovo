@@ -39,10 +39,10 @@ export const MAX_LAB_CONTAINER_NANO_CPUS = 4_000_000_000
 // kovo-cap: physical:LAB_FORK_STANDBY_POOL_MEMORY (host RAM share held by idle warm forks)
 export const LAB_FORK_STANDBY_HOST_MEMORY_SHARE = 0.5
 
-// ---- loopback binds refused as `EADDRINUSE` (`runtime/lab/loopback-bind-fault.ts`) ----
+// ---- loopback binds refused as `EADDRINUSE` (`boundary/transport/loopback-bind-fault.ts`) ----
 /**
- * Base waits (ms, jittered) before each re-bind of a host loopback forwarder on port 0. A host whose ephemeral ports
- * stay exhausted past the last one ends the bind with its raw fields instead of spinning.
+ * Base waits (ms, jittered) before each re-bind of a host loopback forwarder or canary listener. A host whose ephemeral
+ * ports stay exhausted (or a requested canary port still held) past the last one ends the bind with its raw fields.
  */
 // kovo-cap: physical:LAB_LOOPBACK_BIND_RETRY_BACKOFF (host ephemeral-port exhaustion; the last refusal rejects)
 export const LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS: readonly number[] = [25, 100, 400]

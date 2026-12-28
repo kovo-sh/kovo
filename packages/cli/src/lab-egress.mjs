@@ -44,6 +44,7 @@ import { readFileSync } from 'node:fs'
 import { certDirNames } from './lab-ca-dir.mjs'
 import { LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
+import { standInVolumeNames } from './lab-stand-in-data.mjs'
 import { isPublicDnsShape, labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
 import { closeToHost, lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
 import { isHostName } from './lab-repo-config.mjs'
@@ -291,6 +292,14 @@ export function egressViolations(model, text) {
       problem: `uses the volume name ${LAB_EXT_VOLUME}, which Kovo gives the records of its mail catcher and sign-in provider`,
       fix: 'Rename the volume.',
       line: locateLine(text, ['volumes'], [LAB_EXT_VOLUME]),
+    })
+  for (const key of standInVolumeNames(model))
+    out.push({
+      service: null,
+      path: `volumes.${key}`,
+      problem: `uses the volume name ${key}, which Kovo gives the data of its stand-ins for outside services`,
+      fix: 'Rename the volume.',
+      line: locateLine(text, ['volumes'], [key]),
     })
   for (const key of Object.keys(model?.volumes ?? {}).filter(k => k === TRUST_SERVICE || k.startsWith(`${TRUST_SERVICE}-`)))
     out.push({

@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url'
 import type { PersonaVerifyRequest } from '../src/domain.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
+import { NOTHING_TYPED } from '../src/server/boundary/auth/login-observation.ts'
 import { describeRateLimit } from '../src/server/boundary/auth/sign-in-rate-limit.ts'
 import { compareSignedOut } from '../src/server/boundary/auth/signed-out-differential.ts'
 import type { CheckAnswer } from '../src/server/boundary/auth/signed-out-differential.ts'
@@ -234,7 +235,10 @@ test('a difference counts only where repeated signed-out answers agree', async (
 
 test('a throttled sign-in quotes the app when no header names a wait, and never claims there is none', () => {
   const said = (body: string | undefined, retryAfterSec: number | null = null) =>
-    describeRateLimit('The app', 'POST http://app-a/login', { status: 429, retryAfterSec }, body)
+    describeRateLimit(
+      ...(['The app', 'POST http://app-a/login', { status: 429, retryAfterSec }, body] as const),
+      NOTHING_TYPED,
+    )
   const words = 'Too many sign-ins, try again after 5 minutes'
   for (const body of [
     words,

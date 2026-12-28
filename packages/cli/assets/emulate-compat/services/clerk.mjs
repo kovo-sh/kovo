@@ -33,6 +33,7 @@ export const vendor = {
   accountless: true,
   webhookSecret: null,
   fakeKeys: [],
+  dataPages: 'the ones that show users or organizations, and those of users who signed in since the lab was booted',
   features: [
     { id: 'users', fake: 'works' },
     { id: 'organizations', fake: 'works' },

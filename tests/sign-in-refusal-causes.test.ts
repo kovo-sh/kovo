@@ -16,10 +16,7 @@ import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-ob
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
 import { installFormLoginRouteGuard } from '../src/server/boundary/auth/persona-auth-browser.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
-import {
-  blockedSignInReason,
-  createSignInBlockRecorder,
-} from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
+import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import { attachSignInCdpGate } from '../src/server/boundary/auth/sign-in-cdp-gate.ts'
 import { ListedHostGate } from '../src/server/boundary/auth/sign-in-listed-hosts.ts'
 import {
@@ -30,6 +27,7 @@ import { LabVendorSession } from '../src/server/boundary/egress/lab-vendor-route
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { formPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { FORM, signInAt } from './helpers/form-login-driver.ts'
+import { blockedSignInReason, withCause } from './helpers/sign-in-cause.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -133,7 +131,7 @@ async function routedBrowser(addresses: readonly string[], pinned: readonly stri
 
 /** What `kovo persona test` advises for these refusals. */
 const adviceFor = (blockedRequests: unknown): string => {
-  const seen = cli.parseSignInObservation({ step: 'completion', blockedRequests })
+  const seen = cli.parseSignInObservation(withCause({ step: 'completion', blockedRequests }))
   const update = cli.blockedByKovo(seen) ? { kind: 'current' } : null
   return cli.signInObservationFix(seen, ['ada'], 'project-1', update)[0].text
 }
@@ -146,7 +144,7 @@ test('a redirect refused for its address says so, and its advice is about that a
     blocked.map(({ url, refusedBy, reason, needed }) => ({ url, refusedBy, reason, needed })),
     [{ url: ELSEWHERE, refusedBy: 'redirect_address', reason: WHY, needed: true }],
   )
-  const said = blockedSignInReason(blocked, []) ?? ''
+  const said = blockedSignInReason(blocked) ?? ''
   assert.match(
     said,
     /^Kovo did not follow a redirect of the sign-in to https:\/\/other\.example\.test\/welcome /,
@@ -167,7 +165,7 @@ test('a redirect to the https form of the lab address is not advised to add that
     blocked.map(({ url: at, refusedBy, needed }) => ({ at, refusedBy, needed })),
     [{ at: url, refusedBy: 'kovo', needed: true }],
   )
-  const said = blockedSignInReason(blocked, []) ?? ''
+  const said = blockedSignInReason(blocked) ?? ''
   assert.match(
     said,
     /http:\/\/app-a:3000 answers only http\)\. The app has to use its http address/,

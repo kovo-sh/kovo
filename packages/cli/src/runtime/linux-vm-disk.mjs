@@ -167,9 +167,9 @@ export async function setDiskAside(ctx, p, why) {
 /**
  * One start at a time: a second one waits for the first, then finds its VM. Without this it would take a VM that is being
  * provisioned for an unfinished one and restart it. A holder that died is taken over.
- * @param {VmCtx} ctx @param {VmPaths} p @param {(message: string) => void} onProgress
+ * @param {VmCtx} ctx @param {VmPaths} p @param {(owner: import('../setup-lock.mjs').LockRecord) => unknown} onWait
  * @returns {Promise<() => void>} ends the turn
  */
-export async function startTurn(ctx, p, onProgress) {
-  return takeTurn(join(p.run, 'vm-start.lock'), ctx.sleep, () => onProgress('Waiting for another start of the Kovo VM.'))
+export async function startTurn(ctx, p, onWait) {
+  return takeTurn(join(p.run, 'vm-start.lock'), ctx.sleep, onWait)
 }

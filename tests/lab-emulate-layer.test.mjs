@@ -93,6 +93,8 @@ test('a seeded lab gets the pinned Dockerfile and a byte-identical copy of the c
     'RUN cd /opt/emulate && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=http && npm cache clean --force',
     'ENV PATH=/opt/emulate/node_modules/.bin:$PATH',
     'COPY --chmod=0755 kovo-compat/ /opt/kovo-compat/',
+    // The folder a new volume takes over: only the layer's user may read the stand-ins' data.
+    'RUN mkdir -m 0700 /var/lib/kovo-compat && chown node:node /var/lib/kovo-compat',
     'USER node',
     'WORKDIR /cfg',
     'ENTRYPOINT ["node", "/opt/kovo-compat/layer.mjs"]',

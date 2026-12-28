@@ -189,9 +189,9 @@ export async function fakeEmulateStripe(seed) {
           id: id('prod'),
           object: 'product',
           name: body.name,
-          description: null,
+          description: body.description ?? null,
           active: true,
-          metadata: {},
+          metadata: body.metadata ?? {},
           created: nowS(),
           livemode: false,
         }
@@ -201,6 +201,14 @@ export async function fakeEmulateStripe(seed) {
       case 'GET /v1/products/:id':
         return products.has(parts[3]) ? send(200, view(products.get(parts[3]))) : missing('product')
       case 'POST /v1/prices': {
+        if (!body.currency || !body.product)
+          return send(400, {
+            error: {
+              type: 'invalid_request_error',
+              message: 'Missing required param: currency and product are required.',
+              param: 'currency',
+            },
+          })
         const p = {
           id: id('price'),
           object: 'price',
@@ -208,8 +216,8 @@ export async function fakeEmulateStripe(seed) {
           currency: body.currency,
           unit_amount: body.unit_amount ?? null,
           type: body.recurring ? 'recurring' : 'one_time',
-          active: true,
-          metadata: {},
+          active: body.active ?? true,
+          metadata: body.metadata ?? {},
           created: nowS(),
           livemode: false,
         }
@@ -272,6 +280,16 @@ export async function fakeEmulateStripe(seed) {
           ),
         )
       case 'POST /v1/checkout/sessions': {
+        const refuse = (message, param) =>
+          send(400, { error: { type: 'invalid_request_error', message, param } })
+        for (const [i, li] of (body.line_items ?? []).entries()) {
+          const at = `line_items[${i}]`
+          if (typeof li?.price !== 'string')
+            return refuse(`Missing required param: ${at}[price].`, `${at}[price]`)
+          if (!prices.has(li.price)) return refuse(`No such price: '${li.price}'`, `${at}[price]`)
+          if (!(li.quantity >= 1))
+            return refuse(`Invalid ${at}[quantity]: must be a positive integer.`, `${at}[quantity]`)
+        }
         const s = {
           id: id('cs'),
           object: 'checkout.session',

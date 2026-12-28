@@ -16,6 +16,7 @@ import {
 } from '../transport/broker-response-custody.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import { stableAuthDocument } from './stable-auth-document.ts'
+import { NOTHING_TYPED } from './login-observation.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import type { RateLimitAnswer } from './sign-in-rate-limit.ts'
 
@@ -119,15 +120,20 @@ export type MadeUpDifferential =
   | { readonly kind: 'differs' }
   /** The app answers it like the account: it does not check the credential, so the account proves nobody. */
   | { readonly kind: 'same' }
-  /** The account itself is no longer answered as before, so the difference proves nothing. */
+  /** The account's own answers change, and no steady answer to nobody stands against them: the difference proves nothing. */
   | { readonly kind: 'varies' }
   | Unreadable
 
 /**
- * Whether the app tells the account from a made-up one. That request is sent once, as the same read, with a value nobody was
- * issued (`made-up-credential.ts`), so it is no failed attempt on anybody's account. The account is asked again after it: an
- * app that limits attempts may refuse everybody from then on, with or without saying so, and a page with a clock differs
- * each time. A made-up credential the app takes for nobody (the signed-out answer) needs no equal page from the account.
+ * Whether the app tells the account from a made-up one. That request is the same read, with a value nobody was issued
+ * (`made-up-credential.ts`), so it is no failed attempt on anybody's account. The account is asked again after it: an app
+ * that limits attempts may refuse everybody from then on, with or without saying so. A made-up credential the app refuses by
+ * status or redirect, or takes for nobody (the signed-out answer), settles it. When only the bodies differ, one more read
+ * does, because a page that changes by itself differs from the made-up one's too:
+ * - the account's two answers are equal: it is asked a third time, right after the second, since a page that alternates
+ *   (two servers in turn) is equal only at every other request;
+ * - they are not: another made-up credential must get the first one's answer, and the account's answer BETWEEN the two must
+ *   not be that one. An app that takes any credential shows its changing page to both, so theirs differ as well.
  */
 export async function compareMadeUp(
   signedIn: CheckAnswer,
@@ -141,11 +147,18 @@ export async function compareMadeUp(
   const by = differenceOf(signedIn, madeUp)
   if (typeof by === 'object') return by
   if (by === 'none') return { kind: 'same' }
-  const again = differenceOf(signedIn, await ask.signedIn())
+  const between = await ask.signedIn()
+  const again = differenceOf(signedIn, between)
   if (typeof again === 'object' && again.why === 'throttled') return again
   if (again === 'status' || again === 'redirect') return { kind: 'varies' }
-  if (by !== 'body' || again === 'none') return { kind: 'differs' }
-  return differenceOf(signedOut, madeUp) === 'none' ? { kind: 'differs' } : { kind: 'varies' }
+  if (by !== 'body' || differenceOf(signedOut, madeUp) === 'none') return { kind: 'differs' }
+  const steady =
+    again === 'none'
+      ? differenceOf(between, await ask.signedIn())
+      : differenceOf(madeUp, await ask.madeUp())
+  if (typeof steady === 'object') return steady
+  const told = steady === 'none' && differenceOf(between, madeUp) === 'body'
+  return { kind: told ? 'differs' : 'varies' }
 }
 
 /** What the made-up credential showed, as the check's hint; null when the app told it from the account. */
@@ -160,7 +173,10 @@ export function describeMadeUp(
     case 'same':
       return `Inconclusive: the app gave a made-up credential the same answer to ${method} ${page}, so it does not check it there`
     case 'varies':
-      return `Inconclusive: after a made-up credential ${method} ${page} no longer answered the account as before`
+      return (
+        `Inconclusive: ${method} ${page} does not answer the account the same each time, so Kovo cannot tell whether the app ` +
+        'checks the credential — test against a path that shows who is signed in, such as /api/me'
+      )
     case 'unreadable':
       return compared.why === 'truncated'
         ? 'Inconclusive: the answer to a made-up credential was truncated'
@@ -169,6 +185,7 @@ export function describeMadeUp(
             `the ${method} ${page} that compares a made-up credential`,
             compared.limit,
             compared.said,
+            NOTHING_TYPED,
           )
     default:
       return assertNever(compared)
@@ -209,6 +226,7 @@ export function describeDifferential(
             `the signed-out ${method} ${check.app.origin}${check.effectivePath}`,
             compared.limit,
             compared.said,
+            NOTHING_TYPED,
           )
     case 'differs': {
       const { by, signedOut } = compared

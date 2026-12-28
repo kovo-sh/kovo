@@ -32,7 +32,7 @@ import { assertNever, CliError } from './util.mjs'
  */
 
 /** This computer, as the Linux sandbox code asks it. @returns {any} */
-const hostOf = ctx => ({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp, homedir: ctx.homedir, sleep: ctx.sleep })
+const hostOf = ctx => ({ ...runtimeCommandContext(ctx), env: ctx.env, fs: fsp, homedir: ctx.homedir, sleep: ctx.sleep, now: ctx.now })
 
 /** Production ports (`setup-deps.mjs` spreads them into its deps; tests override them). @type {RuntimeChoiceDeps} */
 export const runtimeChoiceDeps = {

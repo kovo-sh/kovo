@@ -186,23 +186,32 @@ const hexByte = (text: string, at: number): number => {
   return Number.isInteger(byte) ? byte : -1
 }
 
-/** The view with one layer of ASCII percent-encoding read off it; `null`: it carries none. */
-function percentDecodedView(view: TextView): TextView | null {
-  if (!view.text.includes('%')) return null
-  const { text } = view
-  const chars: string[] = []
+/** The text with one layer of ASCII percent-encoding read off it; `null`: it carries none. */
+function percentDecodedText(text: string): string | null {
+  let out = ''
+  let from = 0
+  for (let i = text.indexOf('%'); i >= 0;) {
+    const byte = hexByte(text, i + 1)
+    const isEscape = byte >= 0 && byte <= 0x7f
+    if (isEscape) {
+      out += text.slice(from, i) + String.fromCharCode(byte)
+      from = i + 3
+    }
+    i = text.indexOf('%', isEscape ? i + 3 : i + 1)
+  }
+  return from === 0 ? null : out + text.slice(from)
+}
+
+/** Where each character of the decoded `text` starts (and the last one ends) in the recorded text. */
+function percentDecodedAt(text: string, outer: readonly number[] | null): readonly number[] {
   const at: number[] = []
   for (let i = 0; i < text.length; i++) {
-    chars.push(text[i]!)
-    at.push(view.at === null ? i : view.at[i]!)
+    at.push(outer === null ? i : outer[i]!)
     const byte = text[i] === '%' ? hexByte(text, i + 1) : -1
-    if (byte < 0 || byte > 0x7f) continue
-    chars[chars.length - 1] = String.fromCharCode(byte)
-    i += 2
+    if (byte >= 0 && byte <= 0x7f) i += 2
   }
-  if (chars.length === text.length) return null
-  at.push(view.at === null ? text.length : view.at[text.length]!)
-  return { text: chars.join(''), at }
+  at.push(outer === null ? text.length : outer[text.length]!)
+  return at
 }
 
 type Span = readonly [start: number, end: number]
@@ -218,28 +227,36 @@ function spellings(text: string, needle: string): Span[] {
 }
 
 /**
- * `text` with every travelling credential (`spelledIn`: the ones a text may spell) replaced by its slot seal, in whatever
- * percent-encoding depth it is spelled (a seal has one spelling at every depth). Host canaries and sealed values are
- * never cut into.
+ * `text` with every one of the travelling `credentials` (`spelledIn`: the ones a text spells) replaced by its slot seal,
+ * in whatever percent-encoding depth it is spelled (a seal has one spelling at every depth). Host canaries and sealed
+ * values are never cut into.
  */
 export function sealTravellingCredentials(
   text: string,
+  credentials: readonly string[],
   spelledIn: SpelledCandidates,
   canaries: readonly string[],
   seal: CredentialSlotSeal,
 ): string {
-  const views: { readonly view: TextView; readonly credentials: readonly string[] }[] = []
-  for (let v: TextView | null = { text, at: null }; v !== null; v = percentDecodedView(v))
-    views.push({ view: v, credentials: spelledIn(v.text) })
-  if (views.every(v => v.credentials.length === 0)) return text
+  if (credentials.length === 0) return text
+  const read: { readonly text: string; readonly spelled: readonly string[] }[] = []
+  for (let v: string | null = text; v !== null; v = percentDecodedText(v))
+    read.push({ text: v, spelled: spelledIn(v) })
+  if (read.every(v => v.spelled.length === 0)) return text
+  const views: { readonly view: TextView; readonly spelled: readonly string[] }[] = []
+  for (const { text: seen, spelled } of read) {
+    const last = views.at(-1)?.view
+    const at = last === undefined ? null : percentDecodedAt(last.text, last.at)
+    views.push({ view: { text: seen, at }, spelled })
+  }
   const kept: Span[] = [
     ...sealedSpansOf(text),
     ...canaries.filter(isShieldableMint).flatMap(c => spellings(text, c)),
   ]
   const hits: { readonly span: Span; readonly value: string }[] = []
-  for (const { view, credentials } of views) {
+  for (const { view, spelled } of views) {
     const { at } = view
-    for (const value of credentials)
+    for (const value of spelled)
       for (const [s, e] of spellings(view.text, value)) {
         const span: Span = at === null ? [s, e] : [at[s]!, at[e]!]
         if (overlaps(kept, span)) continue

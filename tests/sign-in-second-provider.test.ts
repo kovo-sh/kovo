@@ -21,12 +21,10 @@ import {
   reachSignInProvider,
   type SignInTab,
 } from '../src/server/boundary/auth/provider-control.ts'
-import {
-  createSignInBlockRecorder,
-  type SignInBlockedRequest,
-} from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
+import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
+import type { SignInBlockedRequest } from '../src/server/boundary/auth/sign-in-seen.ts'
 import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
-import { observeSignInPage } from '../src/server/boundary/auth/sign-in-observation.ts'
+import { neededByPage, observeSignInPage } from '../src/server/boundary/auth/sign-in-observation.ts'
 import type { PersonaSignIn } from '../src/server/boundary/custody/lab-sign-in-providers.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
@@ -326,7 +324,7 @@ describe('the search for the second provider', () => {
 test('a refused request is needed when the page showed no control, not when it showed one', async () => {
   const refused = (resourceType: string): SignInBlockedRequest => ({
     ...{ resourceType, url: `${APP}/api/auth.config`, code: 'scope_denied', reason: 'why' },
-    ...{ needed: false, refusedBy: 'kovo', overHttps: false },
+    ...{ needed: false, refusedBy: 'kovo', overHttps: false, ledNowhere: false },
   })
   const selectors = {
     ...{ identifier: '#user', password: '#pass', oneTimeCode: '#code', ssoLink: '#sso' },
@@ -339,11 +337,8 @@ test('a refused request is needed when the page showed no control, not when it s
     }
     const page = { url: () => `${APP}/login`, locator } as unknown as AuthBrowserPage
     const blocked = [refused('fetch'), refused('image')]
-    const none = async () => null
-    const seen = await observeSignInPage(
-      ...([page, step, 200, 'finished', selectors, [], blocked, none, null] as const),
-    )
-    return seen.blockedRequests.map(request => request.needed)
+    const seen = await observeSignInPage(page, step, selectors, [])
+    return neededByPage(blocked, seen).map(request => request.needed)
   }
   assert.deepEqual(await needed('provider_control', ''), [true, false], 'an image hides no control')
   assert.deepEqual(await needed('provider_control', 'button'), [false, false])

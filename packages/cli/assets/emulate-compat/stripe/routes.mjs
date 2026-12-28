@@ -16,6 +16,7 @@ import {
   newestFirst,
   str,
 } from './params.mjs'
+import { sessionLines } from './inline-prices.mjs'
 import { noSuch } from './ledger.mjs'
 import { ACCOUNT_ID, account } from './shapes.mjs'
 
@@ -363,6 +364,17 @@ export function billingRoutes({ ledger, subs, webhooks, portalOrigin, now }) {
         },
       ],
       ['POST', '/v1/payment_methods/:id/detach', ({ ids }) => ledger.detach(ids[0])],
+    ],
+    // Checkout: the line items (Emulate serves the rest).
+    checkout_sessions: [
+      [
+        'GET',
+        '/v1/checkout/sessions/:id/line_items',
+        async ({ io, ids, params, path }) => {
+          if ((await io.session(ids[0])) === null) throw noSuch('checkout session', ids[0], 'session')
+          return listPage(await sessionLines(ledger, io, ids[0]), params, path)
+        },
+      ],
     ],
     // Customers: search (Emulate serves the rest).
     customer_search: [

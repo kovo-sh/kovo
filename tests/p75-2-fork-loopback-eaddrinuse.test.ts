@@ -26,7 +26,7 @@ import {
   loopbackBindFaultOf,
   parseProcNetTcpStates,
   readHostTcpSocketStates,
-} from '../src/server/runtime/lab/loopback-bind-fault.ts'
+} from '../src/server/boundary/transport/loopback-bind-fault.ts'
 import { forwarderCensus } from '../src/server/runtime/sandbox/container-supervisor-forwarders.ts'
 import { checkoutFork } from '../src/server/verify/coding-prove/prove-fork-checkout.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
