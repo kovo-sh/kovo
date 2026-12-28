@@ -18,6 +18,7 @@ import {
 import { brokerCsrfSecretLabel } from '../src/server/boundary/transport/broker-csrf-attestation.ts'
 import { encodeMultipartParts } from '../src/server/boundary/transport/broker-helpers.ts'
 import {
+  BrokerDenied,
   type BrokerMultipartPart,
   stageOutboundHeaders,
 } from '../src/server/boundary/transport/broker-types.ts'
@@ -204,5 +205,57 @@ describe('CSRF same-jar echo gate: FormData carrier fill, cross-persona, omit, a
     assert.equal(bind(get).bound.body, body)
     assert.equal(get.outboundHeaders['x-csrf-token'], echoed)
     assert.equal(bind(hopOf({ ...base, contentType, crossOrigin: true })).bound.body, body)
+  })
+})
+
+describe('multipart filename admission', () => {
+  it('a double quote is sent as %22, on the first framing and after the CSRF carrier is filled', () => {
+    const parts: BrokerMultipartPart[] = [
+      { name: FIELD, contentType: 'text/plain', content: placeholder('s-owner', 'tok-owner') },
+      { name: 'f', filename: 'canary"quote.txt', contentType: 'text/plain', content: 'hello' },
+      { name: 'g', filename: 'x"; name="title', contentType: 'text/plain', content: 'world' },
+    ]
+    const encoded = encodeMultipartParts(parts)
+    const hop = hopOf({
+      ...{ jar: makeJar('s-owner', 'tok-owner'), bind: true },
+      ...{ contentType: encoded.contentType, body: encoded.body, parts },
+    })
+    const rebound = bind(hop).bound.body
+    for (const [body, token] of [
+      [encoded.body, placeholder('s-owner', 'tok-owner')],
+      [rebound, 'tok-owner'],
+    ] as const) {
+      const wire = wireText(body)
+      assert.ok(
+        wire.includes(
+          '\r\nContent-Disposition: form-data; name="f"; filename="canary%22quote.txt"\r\n',
+        ),
+      )
+      const env = decodeMultipartEnvelope(encoded.contentType, wire)
+      assert.deepEqual(
+        env?.parts.map(p => [p.name, p.filename, p.rawBody]),
+        [
+          [FIELD, undefined, token],
+          ['f', 'canary%22quote.txt', 'hello'],
+          ['g', 'x%22; name=%22title', 'world'],
+        ],
+      )
+    }
+  })
+
+  it('CR, LF and NUL in a filename still fail closed', () => {
+    for (const control of ['\r', '\n', '\0', '"\r\n'])
+      assert.throws(
+        () =>
+          encodeMultipartParts([
+            {
+              ...{ name: 'f', filename: `canary${control}x.txt` },
+              ...{ contentType: 'text/plain', content: 'hello' },
+            },
+          ]),
+        (err: unknown) =>
+          err instanceof BrokerDenied && err.message === 'Invalid multipart filename.',
+        JSON.stringify(control),
+      )
   })
 })

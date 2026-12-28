@@ -102,7 +102,8 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
     if (!part.name || /[\r\n\0"]/.test(part.name) || part.name.length > 128) {
       throw new BrokerDenied('Invalid multipart part name.')
     }
-    if (part.filename && (/[\r\n\0"]/.test(part.filename) || part.filename.length > 256)) {
+    // A `"` is a legal filename character: `encodeWireMultipart` sends it as `%22` (WHATWG form-data escaping).
+    if (part.filename && (/[\r\n\0]/.test(part.filename) || part.filename.length > 256)) {
       throw new BrokerDenied('Invalid multipart filename.')
     }
     if (!part.contentType || /[\r\n\0]/.test(part.contentType) || part.contentType.length > 128) {
