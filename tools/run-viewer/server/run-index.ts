@@ -13,7 +13,7 @@ import { id } from '../../../src/domain/primitives.ts'
 import { redact } from '../../../src/server/redact.ts'
 import { type Manifest, type ManifestEntry, readManifest } from '../collect/manifest.ts'
 import { readRegularFile } from '../collect/redact-copy.ts'
-import type { DiskReserve, RunRow, RunsList, RunState } from '../shared.ts'
+import type { DiskReserve, FoundRuns, RunRow, RunState } from '../shared.ts'
 import { databaseStamp, openUntouched } from './open-untouched.ts'
 
 const RUN_DB = 'kovo.sqlite'
@@ -265,7 +265,7 @@ export class RunIndex {
     this.workRoot = workRoot
   }
 
-  list(): RunsList {
+  list(): FoundRuns {
     const problems: string[] = []
     const machines = new Map<string, string>()
     const reserves: DiskReserve[] = []

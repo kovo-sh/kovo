@@ -2,7 +2,12 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { PlannedLead, ReviewPacket, ReviewPlan } from '../../observability/post-loop-review.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import { exclusionDetailOf, type BoardLeadPost, type ReviewIntake } from './unified-intake.ts'
+import {
+  exclusionDetailOf,
+  type BoardLeadPost,
+  type LeadSkipReason,
+  type ReviewIntake,
+} from './unified-intake.ts'
 
 /** A case that got a brief, and the intake entry it came from. */
 interface PlannedCase extends ReviewPacket {
@@ -22,7 +27,7 @@ const boardPostFacts = (post: BoardLeadPost): LeadFacts => ({
   operation: post.route,
 })
 
-const skipped = (reason: string, detail: string | null = null): Decision => ({
+const skipped = (reason: LeadSkipReason, detail: string | null = null): Decision => ({
   ...{ kind: 'skipped', reason, detail },
 })
 

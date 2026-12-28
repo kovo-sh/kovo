@@ -30,6 +30,24 @@ export function unloadedTurns({ turns, turnCount }: AgentChat) {
     : { earlier: turnCount, later: 0 }
 }
 
+type SecondReview = NonNullable<NonNullable<AgentChat['review']>['second']>
+export type ChatRow =
+  | { readonly kind: 'turn'; readonly turn: AgentChat['turns'][number] }
+  | { readonly kind: 'second_review'; readonly second: SecondReview }
+
+/** The loaded turns, with the start of a second review between the two reviews' turns once that place is loaded. */
+export function chatRows(chat: AgentChat): ChatRow[] {
+  const rows = chat.turns.map((turn): ChatRow => ({ kind: 'turn', turn }))
+  const second = chat.review?.second ?? null
+  if (second === null) return rows
+  const at = chat.turns.findIndex(({ position }) => position === second.firstTurnCount + 1)
+  const start: ChatRow = { kind: 'second_review', second }
+  if (at !== -1) return rows.toSpliced(at, 0, start)
+  // A second review without a turn of its own starts after the last one.
+  const isAtEnd = chat.turnCount === second.firstTurnCount && unloadedTurns(chat).later === 0
+  return isAtEnd ? [...rows, start] : rows
+}
+
 function merge(chat: AgentChat, page: AgentChat): AgentChat {
   const byPosition = new Map([...chat.turns, ...page.turns].map(turn => [turn.position, turn]))
   return {

@@ -1,5 +1,5 @@
 /** The page of "check every rejected proof attempt": each attempt, kept or dropped, and why in plain words. */
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import type { TimelineStepPage } from '../../../../src/actions/run-timeline.ts'
 import { fmtN } from '../../../../src/components/run/format.ts'
 import {
@@ -10,7 +10,7 @@ import {
   rejectSentence,
   type Attempt,
 } from './attempt-reasons.ts'
-import { Block, Facts, NOTE, Table } from './detail-parts.tsx'
+import { Block, Code, Explained, Facts, NOTE, Table } from './detail-parts.tsx'
 import { AgentLink } from './panel-links.tsx'
 
 type AttemptContext = Extract<TimelineStepPage, { about: unknown }>['about']
@@ -128,35 +128,6 @@ function DropReasonCell({ attempt }: { attempt: Attempt }) {
   const code = unregisteredCode === null ? dropReason : `${dropReason}: ${unregisteredCode}`
   return <Explained text={dropSentence(dropReason)} code={code} />
 }
-
-/** A plain sentence with Kovo's own code beside it, or the bare code when no sentence is known. */
-function Explained({ text, code }: { text: string | null; code: string }) {
-  if (text === null) return <Code text={code} />
-  return (
-    <>
-      {text}{' '}
-      <small data-code="" className="text-[11px] text-fg-subtle">
-        <Code text={code} />
-      </small>
-    </>
-  )
-}
-
-/** A snake_case token, wrapped only after an underscore. */
-const Code = ({ text }: { text: string }) => (
-  <span className="[overflow-wrap:normal]">
-    {text.split('_').map((part, index) => (
-      <Fragment key={index}>
-        {index > 0 && (
-          <>
-            _<wbr />
-          </>
-        )}
-        {part}
-      </Fragment>
-    ))}
-  </span>
-)
 
 /** Who sent the attempt's request, linked to its chat. */
 function AgentName({ agent }: { agent: AttemptContext['agents'][string] | undefined }) {

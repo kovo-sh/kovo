@@ -186,7 +186,7 @@ export function findPassStep(
 }
 
 /** Every packet one planned review was argued under: its own, and the one it was reopened under. */
-export const packetsOfReview = (bodies: Bodies, packetSha256: string): ReadonlySet<string> =>
+const packetsOfReview = (bodies: Bodies, packetSha256: string): ReadonlySet<string> =>
   new Set([
     packetSha256,
     ...allOf(bodies, 'review_reopened').flatMap(body =>

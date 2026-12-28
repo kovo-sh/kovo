@@ -50,6 +50,7 @@ import {
   settleWitnessEffect,
   type LiveEffectWitness,
   type SealedEffectSource,
+  type ThinWireRefusalReason,
   type ThinWireSettlement,
   type WitnessSettlement,
 } from './thin-wire-effect.ts'
@@ -90,6 +91,9 @@ export type SourceReviewExclusion =
 type ExclusionCause =
   | { readonly reason: 'state_pollution'; readonly pollution: NonEmpty<PollutionFact> }
   | { readonly reason: Exclude<SourceReviewExclusion, 'state_pollution'> }
+
+/** Every reason a lead of the plan goes to no reviewer. The run viewer has a plain sentence for each. */
+export type LeadSkipReason = SourceReviewExclusion | ThinWireRefusalReason | 'snapshot_unresolved'
 
 /** One intake decision. */
 export type ReviewIntake =

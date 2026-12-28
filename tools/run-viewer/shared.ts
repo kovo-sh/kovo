@@ -39,7 +39,13 @@ export interface DiskReserve {
   readonly checkedAt: string
 }
 
-export interface RunsList {
+export interface RunsList extends FoundRuns {
+  /** The commit the viewer was built from. Null: the build did not record it. */
+  readonly viewerCommit: string | null
+}
+
+/** What the folders hold. */
+export interface FoundRuns {
   /** Newest first; runs without a start time last. */
   readonly runs: readonly RunRow[]
   readonly machines: readonly { readonly name: string; readonly lastDeliveryAt: string }[]
