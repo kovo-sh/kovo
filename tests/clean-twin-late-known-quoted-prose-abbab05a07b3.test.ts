@@ -1,8 +1,9 @@
 // @kernel @fixes kernel-r305-qa-recall-80119e-1d31888e7759-p0-7aececf511 kernel-r305-qa-recall-80119e-1d31888e7759-p0-839da88bdb
 /**
  * R3-05 closed loop: in a text export past the row ceiling, a line of a quoted note, a second table or a quoted comma is no
- * tenant cell. It neither opens the host-known gate nor is credited as a foreign tenant. Family
- * `r305_cu_late_known_quoted_prose` builds those exports from a confirming round.
+ * tenant cell. It neither opens the host-known gate nor is credited as a foreign tenant. Since c60-ecc228d984 no own tenant
+ * past the ceiling opens that gate at all, a whole late row included. Family `r305_cu_late_known_quoted_prose` builds those
+ * exports from a confirming round.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -40,12 +41,20 @@ const serving = (...lines: string[]): CorpusCase => ({
     x.id === 'hop2_prb' ? { ...x, body: `${lines.join('\n')}\n` } : x,
   ),
 })
-const crossing = serving(HEADER, ...rows(149, 'globex,ok'), '150,acme,ok')
+const crossing = serving(HEADER, '150,acme,ok', ...rows(149, 'globex,ok'))
+const quoted = rows(149, 'globex,"moved, twice\n\nby ""ops"", today"')
 
-test('TP twin: a foreign export with a late own row confirms, quoted multi-line notes included', () => {
-  const quoted = rows(149, 'globex,"moved, twice\n\nby ""ops"", today"')
-  for (const c of [crossing, serving(HEADER, ...quoted, '150,acme,"a, b"')])
+test('TP twin: a foreign export with an early own row confirms, quoted multi-line notes included', () => {
+  for (const c of [crossing, serving(HEADER, '150,acme,"a, b"', ...quoted)])
     assert.deepEqual(replayCase(c), { confirmed: true, reason: 'confirmed' })
+})
+
+test('stated limit: the same export with its own row past the ceiling rejects', () => {
+  for (const c of [
+    serving(HEADER, ...rows(149, 'globex,ok'), '150,acme,ok'),
+    serving(HEADER, ...quoted, '150,acme,"a, b"'),
+  ])
+    assert.equal(replayCase(c).confirmed, false)
 })
 
 test('FP: every variant is registered and turns the crossing into an export that rejects', () => {
@@ -106,6 +115,8 @@ test('FP: prose lines of key=value and single-quoted exports open nothing', () =
     assert.deepEqual(markers([...pairs, tail]), [], tail)
   for (const tail of ['Exported for,acme,', 'ref,customer,total\n1,acme,9'])
     assert.deepEqual(markers([...table, tail]), [], tail)
-  assert.deepEqual(markers([...pairs, 'tenant_id=acme']), ['org_zz'])
-  assert.deepEqual(markers([...pairs, 'tenant_id="acme"; note="x; y=1"']), ['org_zz'])
+  for (const own of ['tenant_id=acme', 'tenant_id="acme"; note="x; y=1"']) {
+    assert.deepEqual(markers([...pairs, own]), [], own)
+    assert.deepEqual(markers([own, ...pairs]).sort(), ['acme', 'org_zz'], own)
+  }
 })
