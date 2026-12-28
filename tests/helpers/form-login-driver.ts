@@ -1,5 +1,5 @@
 /** One browser sign-in by the production driver on a loopback app, and the page scripts its tests are written in. */
-import type { LabPublicHeader, LabVendorRoutes } from '../../src/domain.ts'
+import type { LabPublicHeader, LabVendorRoutes, PersonaLoginConfig } from '../../src/domain.ts'
 import type { SignInMail } from '../../src/server/boundary/auth/sign-in-mail.ts'
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
@@ -29,6 +29,8 @@ export interface DriveOptions {
   readonly launchBrowser?: PersonaAuthManagerOptions['launchBrowser']
   /** The account has no password: it signs in with what the app mails it. */
   readonly mail?: SignInMail
+  /** The lab's sign-in provider the account belongs to. */
+  readonly provider?: Extract<PersonaLoginConfig['signInVia'], 'sso' | 'google' | 'oidc'>
   readonly timers?: SignInTimers
   /** What the lab's hosts resolve to (loopback unless a test says otherwise). */
   readonly resolveHost?: (hostname: string) => Promise<string[]>
@@ -42,7 +44,7 @@ export async function signInAt(
   options: DriveOptions = {},
 ): Promise<MintedPersonaSession | Error> {
   const { vendorRoutes = { kind: 'none' }, timeoutMs = 5_000, verifyPath, launchBrowser } = options
-  const { gateway, mail, timers, resolveHost = async () => ['127.0.0.1'] } = options
+  const { gateway, mail, provider, timers, resolveHost = async () => ['127.0.0.1'] } = options
   const originAllowlist = gateway === undefined ? [origin] : [origin, gateway.origin]
   const persona = {
     ...{ id: 'persona-code', handle: 'ada', roleLabel: 'User A', authKind: 'login' },
@@ -60,6 +62,7 @@ export async function signInAt(
         ...{ adapter: 'browser_session', email: ACCOUNT.email, loginUrl: `${origin}/login` },
         ...(verifyPath ? { verifyPath } : {}),
         ...(mail ? { signInVia: `mail-${mail.secret}` as const } : {}),
+        ...(provider ? { signInVia: provider } : {}),
       },
       ...{ targetOrigin: origin, plaintext: 'local_lab', afterSignIn: CLOSE_AFTER_SIGN_IN },
       signIn: {

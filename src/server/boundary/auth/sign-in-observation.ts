@@ -60,7 +60,17 @@ export interface SignInSelectors {
   readonly password: string
   readonly oneTimeCode: string
   readonly ssoLink: string
+  /** Every other control of the page a sign-in could start at (`provider-control.ts`). */
+  readonly controls: readonly string[]
 }
+
+/** Until one of these steps is over, the page may still have been waiting for something before it shows a control. */
+const findsControl = (step: SignInStep): boolean =>
+  step === 'open_sign_in' || step === 'provider_control'
+
+/** Kovo refused a request of the page that the page may have needed to show its controls. */
+const mayHideControls = ({ refusedBy, resourceType }: SignInBlockedRequest): boolean =>
+  refusedBy === 'kovo' && resourceType !== null && canStopSignIn(resourceType)
 
 /** A Playwright navigation response's status, or null when the driver gave none. */
 export function navigationStatus(response: unknown): number | null {
@@ -72,7 +82,8 @@ export function navigationStatus(response: unknown): number | null {
 
 /**
  * Read the page's current sign-in state for a failure at `step` (`inputs: null` when the page cannot be read).
- * `providerControl` may leave the page, so it runs last.
+ * `providerControl` may leave the page, so it runs last. When the page showed no control at all, a request Kovo refused is
+ * what it lacked: it is `needed`, although it was no sign-in itself.
  */
 export async function observeSignInPage(
   page: AuthBrowserPage,
@@ -103,6 +114,13 @@ export async function observeSignInPage(
     return null
   })
   const url = sanitizedOriginPath(page.url())
+  const shown = async (): Promise<boolean> => {
+    if (inputs === null || Object.values(inputs).some(Boolean)) return true
+    for (const selector of selectors.controls) if (await present(selector)) return true
+    return false
+  }
+  // A page that can no longer be read is no page without controls.
+  const showedNone = findsControl(step) && !(await shown().catch(() => true))
   return {
     step,
     url,
@@ -110,7 +128,9 @@ export async function observeSignInPage(
     httpStatus: notRunning === null ? httpStatus : null,
     inputs,
     errorResponses,
-    blockedRequests,
+    blockedRequests: blockedRequests.map(blocked =>
+      showedNone && mayHideControls(blocked) ? { ...blocked, needed: true } : blocked,
+    ),
     providerControl: await providerControl(),
     notRunning,
   }
@@ -122,12 +142,9 @@ export async function observeSignInPage(
  */
 export function refusedBeforeControl(seen: SignInObservation): string {
   const { step, inputs, blockedRequests } = seen
-  if (step !== 'open_sign_in' && step !== 'provider_control') return ''
+  if (!findsControl(step)) return ''
   if (inputs === null || Object.values(inputs).some(Boolean)) return ''
-  const refused = blockedRequests.filter(
-    ({ refusedBy, resourceType }) =>
-      refusedBy === 'kovo' && resourceType !== null && canStopSignIn(resourceType),
-  ).length
+  const refused = blockedRequests.filter(mayHideControls).length
   if (refused === 0) return ''
   const requests = refused === 1 ? '1 request' : `${refused} requests`
   return `Kovo's sign-in browser refused ${requests} the page sent before it showed a sign-in control. `

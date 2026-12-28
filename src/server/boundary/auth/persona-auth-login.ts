@@ -24,32 +24,23 @@ import {
   type SecondSignInNeeded,
   type SignedIn,
 } from './browser-login-session.ts'
-import { openAuthBrowserSession, type AuthBrowserSession } from './auth-browser-session.ts'
+import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
 import { normalizePlaywrightStorageState, type MintedPersonaSession } from '../custody/vault.ts'
 import { cookieAppliesToOrigin } from '../custody/vault-bundle.ts'
-import { LabVendorSession } from '../egress/lab-vendor-route.ts'
-import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
-import type { LabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES, submitControlsOf } from './login-affordances.ts'
 import type { SignInResponder } from './login-observation.ts'
 import {
-  allowedHostnames,
   isOriginInScope,
   personaCookieRecords,
   storageByOriginInScope,
 } from './persona-auth-cookies.ts'
 import { selectLoginWireTruthBearers, storageStateTokenCandidates } from './session-liveness.ts'
 import { readContextStorageState, unreadPlanesNote } from './context-storage-state.ts'
-import {
-  installFormContextEgressGuards,
-  installFormLoginRouteGuard,
-} from './persona-auth-browser.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
-import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import { isLabCredentialOrigin } from './auth-origin-policy.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
-import { createAuthWireObserver } from './auth-wire-observer.ts'
 import type { SignInPass } from './issued-session-custody.ts'
 import { attestIssuedSameSite } from './issued-same-site.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
@@ -146,21 +137,6 @@ export async function browserLoginStrategy(
     'Browser login URL',
     { requireResolution: false },
   )
-  // The persona's own origins carry its credentials; the host-registered lab sign-in providers are auth-only.
-  const policy = resolveAuthOriginPolicy({
-    profile: 'form_login',
-    targetUrl: loginTarget.url,
-    allowlist: persona.originAllowlist,
-    allowLocalLab: plaintext === 'local_lab',
-    idpOrigins: labSignIn.idpOrigins,
-    assetOrigins: labSignIn.assetOrigins,
-    scopePolicy: undefined,
-    custodyManifest: undefined,
-    declaredRefreshUrl: undefined,
-  })
-  const writes = policy.signInWrites
-  if (writes === null)
-    throw new Error('A form_login policy always guards the writes of its sign-in.')
   const totpSeed = typeof ext.totpSeed === 'string' ? ext.totpSeed : ''
   if (totpSeed && !parseTotpSeed(totpSeed)) {
     throw new PersonaAuthError(
@@ -170,23 +146,19 @@ export async function browserLoginStrategy(
   }
   const validatedLoginUrl = loginTarget.url.toString()
 
-  let browserSession: AuthBrowserSession | undefined
-  let page: AuthBrowserPage | undefined
-  let vendorRelay: LabVendorRelay | undefined
-  const observer = createAuthWireObserver({
-    policy,
-    exactOriginHeadersOnly: false,
-    recordCustody: true,
-    onNavigationOrigin: undefined,
-    publicHeaders: labSignIn.publicHeaders,
-    provenHeaderNames: new Set(),
-  })
+  /** The one browser of the sign-in now: the search for a provider's control opens a fresh one for each control it follows. */
+  let browser: SignInBrowser | undefined
+  const opened = (): SignInBrowser => {
+    if (browser === undefined) throw new Error('The sign-in has no browser open.')
+    return browser
+  }
   const blocks = createSignInBlockRecorder()
 
   const otpVisible = async (p: AuthBrowserPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
   // A sign-in that kept no session because the browser dropped a plain-HTTP `Secure` cookie fails with that reason.
   const assertNoDroppedSecureCookie = async (): Promise<void> => {
+    const { observer, policy } = opened()
     const { exchanges } = await observer.settleCustody()
     const reason = droppedSecureCookieReason(
       `Browser login on ${validatedLoginUrl}`,
@@ -220,14 +192,14 @@ export async function browserLoginStrategy(
   const typed: string[] = []
   const fill = async (field: AuthBrowserLocator, value: string): Promise<void> => {
     assertNotContained()
-    writes.beforeTyping()
+    opened().writes.beforeTyping()
     typed.push(value)
     await field.fill(value, { timeout: 5_000 })
   }
   // Key by key, as a person types it: a code split over one-character boxes moves the focus on after each digit.
   const typeCode = async (field: AuthBrowserLocator, code: string): Promise<void> => {
     assertNotContained()
-    writes.beforeTyping()
+    opened().writes.beforeTyping()
     typed.push(code)
     await field.fill('', { timeout: 5_000 })
     await field.pressSequentially(code, { timeout: 5_000 })
@@ -259,7 +231,7 @@ export async function browserLoginStrategy(
   // Either way it then waits for the answers still due (`withSubmit`): none may reach the page of the next step. An empty
   // `next`: the page need not show anything in particular.
   const submitStep = async (
-    { page: p, activity }: AuthBrowserSession,
+    { page: p, activity, writes }: SignInBrowser,
     intent: SignInStepIntent,
     act: (submitting: SignInStepHandle) => Promise<void>,
     next: readonly StepWait[],
@@ -275,6 +247,7 @@ export async function browserLoginStrategy(
   const responderOf = (origin: string): SignInResponder | null => {
     const normalized = normalizeScopeOrigin(origin)
     if (!normalized) return null
+    const { policy } = opened()
     if (policy.personaOrigins.has(normalized)) return 'app'
     return policy.idpOrigins.has(normalized) ? 'identity_provider' : null
   }
@@ -296,8 +269,6 @@ export async function browserLoginStrategy(
   // The mailed link works once and is itself a credential: it is no page to ask for again.
   const signedInGets = (exchanges: readonly CapturedExchange[]): string[] =>
     signedInPageGets(exchanges, typed).filter(url => mailed?.kind !== 'link' || url !== mailed.url)
-  // One vendor session per sign-in context: routed vendor requests and the relay's redirect hops share its cookies.
-  const vendorCustody = { session: new LabVendorSession(), secrets: () => vendorSecrets }
   // The account belongs to the lab's sign-in provider: a password form on the same page is never filled in.
   const provider = isMailSignIn(config.signInVia) ? undefined : config.signInVia
   const viaProvider = provider !== undefined
@@ -307,65 +278,31 @@ export async function browserLoginStrategy(
     throw new PersonaAuthError('AUTH_FAILED', NO_LAB_MAIL)
   let mailed: MailedSecret | null = null
   const refusedCode = viaProvider || mail !== null ? 'AUTH_FAILED' : 'INVALID_CREDENTIALS'
-  const providerSearch = {
-    ...{ loginUrl: validatedLoginUrl, timeoutMs: deps.timeoutMs, blocks },
-    signIn: signInThrough(labSignIn, provider),
-    assertLive: () => {
-      assertNotContained()
-      signal?.throwIfAborted()
-    },
-  }
-
   // A trip closes the browser at once and stays decisive for this sign-in, even when the switch is reset meanwhile.
   const containment = deps.killSwitch.bindSignal(new AbortController().signal, tenantId)
   const assertNotContained = (): void => {
     containment.signal.throwIfAborted()
     deps.killSwitch.assertAllowed(tenantId)
   }
-  try {
-    vendorRelay = await openLabVendorRelay(labSignIn.vendorRoutes, {
-      custody: vendorCustody,
-      // The sign-in page itself shows a refused hop (`x-kovo-egress-denied`); nothing reaches a vendor host.
-      onRefused: () => undefined,
-    })
-    const labVendorUpstreams = vendorRelay.upstreams
-    const signInSession = await openAuthBrowserSession({
-      ...{ policy, observer, resolveHost: deps.resolveHost, timers: deps.signInTimers },
-      extraHosts: [
-        loginTarget.url.hostname,
-        new URL(targetOrigin).hostname,
-        ...allowedHostnames([...persona.originAllowlist, ...labSignIn.assetOrigins]),
-      ],
-      contextOptions: {},
-      // Only a kill-switch trip closes it: `signal` ends the sign-in at its next check (`assertLive`, `settleSessionHeaders`).
-      signal: containment.signal,
-      openProxy: pinnedHosts =>
-        deps.createFormLoopbackProxy({
-          ...{ tenantId, policy, pinnedHosts, labVendorUpstreams, onDenied: blocks.onDenied },
-        }),
-      launch: deps.launchBrowser,
-      guard: async (context, pinnedHosts) => {
-        await installFormContextEgressGuards(deps, context, policy)
-        return await installFormLoginRouteGuard(deps, context, {
-          ...{ policy, pinnedHosts, observer },
-          vendor: {
-            routes: labSignIn.vendorRoutes,
-            session: vendorCustody.session,
-            secrets: vendorSecrets,
-          },
-          declaredHeaders: {
-            operator: asRawCallerHeaders(ext.headers ?? {}),
-            lab: labSignIn.publicHeaders,
-          },
-          ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
-        })
+  const assertLive = (): void => {
+    assertNotContained()
+    signal?.throwIfAborted()
+  }
+  // Only a kill-switch trip closes the browser: `signal` ends the sign-in at its next check (`assertLive`,
+  // `settleSessionHeaders`).
+  const openSignInPage = async (): Promise<SignInBrowser> => {
+    // A closed browser stays the one a failure is described by until the next one is open.
+    await browser?.close()
+    const fresh = await openSignInBrowser({
+      ...{ deps, request, vendorSecrets, blocks, signal: containment.signal },
+      loginUrl: loginTarget.url,
+      declaredHeaders: {
+        operator: asRawCallerHeaders(ext.headers ?? {}),
+        lab: labSignIn.publicHeaders,
       },
     })
-    browserSession = signInSession
-    const { context, activity } = signInSession
-    page = signInSession.page
-    blocks.attach(page)
-    const navRes = await page.goto(validatedLoginUrl, {
+    browser = fresh
+    const navRes = await fresh.page.goto(validatedLoginUrl, {
       waitUntil: 'domcontentloaded',
       timeout: deps.timeoutMs,
     })
@@ -374,27 +311,20 @@ export async function browserLoginStrategy(
     // An egress-gateway denial (`x-kovo-egress-denied`) is the login failure itself, never a page without inputs.
     const egressDenial = await detectInteractiveProxyResponseError(navRes, validatedLoginUrl)
     if (egressDenial) throw new PersonaAuthError('AUTH_FAILED', egressDenial)
+    return fresh
+  }
+  const providerSearch = {
+    ...{ loginUrl: validatedLoginUrl, timeoutMs: deps.timeoutMs, blocks },
+    ...{ signIn: signInThrough(labSignIn, provider), assertLive, openSignInPage },
+  }
+  try {
+    const landed = await openSignInPage()
 
     const emailSelector = emailField.selector
     const passwordSelector = passwordField.selector
     // Each step waits for what the page renders next (a client-rendered sign-in form appears after load), bounded by
     // the sign-in step budget (`deps.timeoutMs`); a page that never renders it fails at that step.
     const renders = (selector: string) => ({ selector, state: 'visible' as const })
-    // A declared field the page does not render fails closed (never a fallback guess or an empty credential).
-    const assertDeclaredFieldRendered = async (
-      field: LoginFieldSelector,
-      label: 'emailField' | 'passwordField',
-    ): Promise<void> => {
-      if (field.kind !== 'declared') return
-      if (await isRenderedInput(page!.locator(field.selector).first())) return
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `Declared login ${label} "${field.name}" was not found on ${page!.url()}; refusing to submit credentials.`,
-      )
-    }
-    const hasCredentialInput = async (): Promise<boolean> =>
-      (await page!.locator(emailSelector).first().count()) > 0 ||
-      (await page!.locator(passwordSelector).first().count()) > 0
     // A lab with Kovo's fake sign-in provider: its page is one more way a sign-in starts (`lab-idp-sign-in.ts`).
     const { vendorRoutes } = labSignIn
     const labIdp = hasLabIdp(vendorRoutes)
@@ -403,17 +333,34 @@ export async function browserLoginStrategy(
       renders(passwordSelector),
       ...(labIdp ? [renders(LAB_IDP_FORM)] : []),
     ]
-    const atLabIdp = () => labIdpRequest(vendorRoutes, page!.url())
+    if (viaProvider) step = 'provider_control'
+    const signInBrowser = viaProvider
+      ? await reachSignInProvider(landed, providerSearch, signInInputs)
+      : landed
+    const { context, activity, page, observer, writes } = signInBrowser
+    // A declared field the page does not render fails closed (never a fallback guess or an empty credential).
+    const assertDeclaredFieldRendered = async (
+      field: LoginFieldSelector,
+      label: 'emailField' | 'passwordField',
+    ): Promise<void> => {
+      if (field.kind !== 'declared') return
+      if (await isRenderedInput(page.locator(field.selector).first())) return
+      throw new PersonaAuthError(
+        'AUTH_FAILED',
+        `Declared login ${label} "${field.name}" was not found on ${page.url()}; refusing to submit credentials.`,
+      )
+    }
+    const hasCredentialInput = async (): Promise<boolean> =>
+      (await page.locator(emailSelector).first().count()) > 0 ||
+      (await page.locator(passwordSelector).first().count()) > 0
+    const atLabIdp = () => labIdpRequest(vendorRoutes, page.url())
     // In such a lab the hand-off may also be the page's one submit button (a "continue with the provider" form).
     const continueButton = async () => {
       if (!labIdp || (await hasCredentialInput())) return null
-      const only = await chooseSubmitControl(page!, LOGIN_AFFORDANCES.submitControls)
+      const only = await chooseSubmitControl(page, LOGIN_AFFORDANCES.submitControls)
       return only.kind === 'click' ? only.control : null
     }
-    if (viaProvider) {
-      step = 'provider_control'
-      await reachSignInProvider(page, providerSearch, signInInputs)
-    } else {
+    if (!viaProvider) {
       const reached = [...signInInputs, renders(SSO_HANDOFF_LINK)]
       const started = firstReached(page, reached, deps.timeoutMs)
       if (labIdp) {
@@ -433,7 +380,7 @@ export async function browserLoginStrategy(
             press()
             await handOff.click({ timeout: 5_000 })
           }
-          await submitStep(signInSession, { kind: 'handoff' }, go, signInInputs)
+          await submitStep(signInBrowser, { kind: 'handoff' }, go, signInInputs)
         }
       }
     }
@@ -441,10 +388,9 @@ export async function browserLoginStrategy(
     if (labRequest !== null) {
       step = 'identifier'
       const account = { email, password }
-      const idpPage = page
-      const answer = () => answerLabIdp(idpPage, vendorRoutes, labRequest, account, deps.timeoutMs)
+      const answer = () => answerLabIdp(page, vendorRoutes, labRequest, account, deps.timeoutMs)
       const gone = { selector: LAB_IDP_FORM, state: 'hidden' } as const
-      await submitStep(signInSession, { kind: 'handoff' }, answer, [gone])
+      await submitStep(signInBrowser, { kind: 'handoff' }, answer, [gone])
     } else if (mail !== null) {
       await assertDeclaredFieldRendered(emailField, 'emailField')
       const emailInput = page.locator(emailSelector).first()
@@ -459,23 +405,24 @@ export async function browserLoginStrategy(
       // Only a message that comes after the press is this sign-in's own.
       const sinceId = await mail.mailbox.newestId()
       const next = mail.secret === 'code' ? [renders(OTP_INPUT)] : []
-      await submitStep(signInSession, { kind: 'identifier', typed: email }, submit, next)
+      await submitStep(signInBrowser, { kind: 'identifier', typed: email }, submit, next)
       step = 'mail'
       mailed = await awaitMailedSecret({
         ...{ mail, email, sinceId, timeoutMs: deps.timeoutMs, timers: deps.signInTimers },
-        isLabOrigin: whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin)),
-        assertLive: providerSearch.assertLive,
+        isLabOrigin: whenCanonicalOrigin(origin =>
+          isLabCredentialOrigin(signInBrowser.policy, origin),
+        ),
+        assertLive,
       })
       if (mailed.kind === 'link') {
         const { url } = mailed
-        const mailPage = page
         const open = async ({ press }: SignInStepHandle): Promise<void> => {
           press()
           navStatus = navigationStatus(
-            await mailPage.goto(url, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs }),
+            await page.goto(url, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs }),
           )
         }
-        await submitStep(signInSession, { kind: 'mailed_link', url }, open, [])
+        await submitStep(signInBrowser, { kind: 'mailed_link', url }, open, [])
       } else if (!(await otpVisible(page)))
         throw new PersonaAuthError(
           'AUTH_FAILED',
@@ -509,7 +456,7 @@ export async function browserLoginStrategy(
           // The next step is the password page, or an email-code page for a passwordless identifier.
           const next = [renders(passwordSelector), renders(OTP_INPUT)]
           const intent = { kind: 'identifier', typed: email } as const
-          await submitStep(signInSession, intent, await submitOf(page, emailInput), next)
+          await submitStep(signInBrowser, intent, await submitOf(page, emailInput), next)
         }
       }
 
@@ -520,7 +467,7 @@ export async function browserLoginStrategy(
         await fill(passwordInput, password)
         // The password page goes away (signed in, or on to a code step) or the code step renders on it.
         const intent = { kind: 'secret', typed: password, account: email } as const
-        await submitStep(signInSession, intent, await submitOf(page, passwordInput), [
+        await submitStep(signInBrowser, intent, await submitOf(page, passwordInput), [
           renders(OTP_INPUT),
           { selector: passwordSelector, state: 'hidden' },
         ])
@@ -550,7 +497,6 @@ export async function browserLoginStrategy(
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
       const codeInput = page.locator(OTP_INPUT).first()
-      const codePage = page
       // A code field may submit itself on its last digit, so typing the code is part of this submit.
       const enterCode = async (submitting: SignInStepHandle): Promise<void> => {
         await typeCode(codeInput, code)
@@ -564,12 +510,12 @@ export async function browserLoginStrategy(
         )
         await activity.quiet(AbortSignal.any([submitting.over, left.signal]), deps.timeoutMs)
         if (activity.submitted() || !(await isRenderedInput(codeInput))) return
-        const submit = await submitOf(codePage, codeInput)
+        const submit = await submitOf(page, codeInput)
         // Asked again right before the press: a click now would send the code twice, or hit a button of the next page.
         if (!activity.submitted()) await submit(submitting)
       }
       const intent = { kind: 'mfa', typed: code } as const
-      await submitStep(signInSession, intent, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
+      await submitStep(signInBrowser, intent, enterCode, [{ selector: OTP_INPUT, state: 'hidden' }])
       // A refused code may show its field again only once the page has settled.
       await activity.quiet(signal ?? new AbortController().signal, 5_000)
       if (await otpVisible(page)) {
@@ -720,17 +666,16 @@ export async function browserLoginStrategy(
     // Every sign-in failure on an open page (Kovo's own refusal or a browser error such as a Playwright timeout)
     // carries what the browser saw: step, page, status, rendered inputs and the app's or IdP's error answers.
     // A kill-switch trip is no sign-in failure and propagates as is.
-    if (!page || error instanceof KillSwitchTrippedError) throw error
+    if (browser === undefined || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, page, step, navStatus, unanswered, policy },
-      ...{ observer, blocks, typed, responderOf, candidatesIn },
+      ...{ error, step, navStatus, unanswered, blocks, typed, responderOf, candidatesIn },
+      ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })
   } finally {
     containment.release()
-    await browserSession?.close()
-    await vendorRelay?.close()
+    await browser?.close()
   }
 }
 

@@ -24,6 +24,7 @@ export interface SignInBlockedRequest {
   /**
    * Losing it can stop the sign-in (a script or an API call), not only change how the page looks. Of what an origin limit
    * refused, only the request that handed over the secret: a page calls many outside hosts it signs in well without.
+   * On a page that then showed no control at all, every such request is needed (`observeSignInPage`).
    */
   readonly needed: boolean
   readonly refusedBy: SignInRefuser
