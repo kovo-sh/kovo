@@ -186,7 +186,11 @@ export interface KnownVuln {
   /** Null: the key names none, or its solution is not confirmed to be this flaw's. */
   readonly parameter: string | null
   readonly routes: readonly string[]
-  readonly score: { readonly kind: 'found' | 'missed' | 'not_scored'; readonly text: string }
+  /** `not_counted`: the report leaves it out for its low severity. `not_scored`: no report says anything of it. */
+  readonly score: {
+    readonly kind: 'found' | 'missed' | 'not_counted' | 'not_scored'
+    readonly text: string
+  }
   /** The furthest step with a record. */
   readonly headline: string
   /** Such as `13 requests · 2 proofs · rejected 2 times`. Null: the headline says all there is. */

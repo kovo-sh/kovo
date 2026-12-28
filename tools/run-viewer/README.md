@@ -36,8 +36,9 @@ folder, follows no links, and passes over dependencies, checkouts, logins and fo
 benchmark and app shown for a run are the first and last telling folder names on the way to it.
 
 The first sweep brings in all earlier runs; after that, a run already listed is passed over, whichever machine it came
-from. A run that cannot be copied is listed with the reason, and the sweep goes on. Runs in an older format are only
-counted (`olderFormatSkipped` with `--json`), not listed.
+from. A run that cannot be copied is listed with the reason, and the sweep goes on. Runs in an older format, which
+lack a table or column that copying or showing them needs, are only counted (`olderFormatSkipped` with `--json`), not
+listed.
 
 A sweep ends with its counts and the disk space used (`--json` for a script). Bytes per day are all the copies divided by
 the days since the first one, at least one day, so the number is high right after the first sweep.
@@ -126,7 +127,7 @@ host name is refused with a link to the first name in the list, so put the addre
 ## Known vulnerabilities
 
 Off by default. A run of an app with an answer key gets a "Known vulnerabilities" page: which known flaws the run's own
-`report.json` counts as found or missed, and what the run recorded of each: requests, proofs, kernel records, leads and
+`report.json` counts as found or missed (or leaves out for their low severity), and what the run recorded of each: requests, proofs, kernel records, leads and
 reviews. No model is asked, and every sentence is in `ui/known-vulns-wording.ts`.
 
 ```sh

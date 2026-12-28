@@ -18,28 +18,25 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { renameDurable, writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
-import { loadRunPersonaKeyring } from '../../../src/server/boundary/custody/vault.ts'
-import { kovoCredentialsDir } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
-import { requireRedactionKeyring } from '../../../src/server/core/result/stage-result.ts'
 import { type NamedSecret, redact, redactExactValues } from '../../../src/server/redact.ts'
 import { verifyStoreSchema } from '../../../src/server/storage/store-facade-schema.ts'
 import { openReadOnlySqlite } from '../../../src/server/storage/sqlite-read-only.ts'
-import { Store } from '../../../src/server/store.ts'
 import { isTerminalRunStatus } from '../../../src/shared/run-status.ts'
 import {
+  hasColumns,
   isCurrentFormat,
   type RecordedFacts,
   readRecordedFacts,
   recordedFacts,
   withFacts,
 } from '../server/run-index.ts'
+import { LOGIN_COLUMNS, loadRunLogins } from '../server/run-logins.ts'
 import {
   CollectionBusyError,
   type ManifestEntry,
@@ -181,22 +178,29 @@ function dataDirOf(source: string): string {
 }
 
 /**
- * Whether the database lacks a table or column of the current format. One that only has more than this Kovo knows comes
- * from a newer Kovo and is not older.
+ * Whether the database lacks a table or column that copying the run or showing it cannot do without. Anything else an
+ * older Kovo did not have yet is no reason to leave the run behind: the pages read it as not recorded.
  */
-export function isOlderFormat(db: DatabaseSync): boolean {
-  if (!isCurrentFormat(db)) return true
-  try {
-    verifyStoreSchema(db, 'read_only_snapshot')
-    return false
-  } catch (error) {
-    const drift = messageOf(error)
-    return drift.includes('missing table "') || drift.includes('missing column "')
-  }
-}
+export const isOlderFormat = (db: DatabaseSync): boolean =>
+  !isCurrentFormat(db) || !hasColumns(db, { ...LOGIN_COLUMNS, projects: ['id'] })
 
 const olderFormat = (): NotCopied =>
-  new NotCopied(OLDER_FORMAT, 'the run database lacks tables or columns of the current format')
+  new NotCopied(OLDER_FORMAT, 'the run database lacks tables or columns the viewer reads')
+
+/**
+ * Throws when the database has all this Kovo knows and more, or in another shape: a newer Kovo made it, and may keep its
+ * logins where this one does not look.
+ */
+function refuseNewerFormat(db: DatabaseSync): void {
+  try {
+    verifyStoreSchema(db, 'read_only_snapshot')
+  } catch (error) {
+    const drift = messageOf(error)
+    // It lacks something, so an older Kovo made it; whether it lacks too much is for `isOlderFormat` to say.
+    if (drift.includes('missing table "') || drift.includes('missing column "')) return
+    throw error
+  }
+}
 
 interface RunFacts {
   readonly runId: string
@@ -246,27 +250,17 @@ function readRunFacts(dbPath: string, wanted: string | null, source: string): Ru
 }
 
 /** The run's test logins, read in place: the work copy of the database is joined to the source's own logins folder. */
-function loadLogins(work: string, dataDir: string, run: RunFacts): NamedSecret[] {
+function loadLogins(work: string, dataDir: string, run: RunFacts): readonly NamedSecret[] {
   const db = openReadOnlySqlite(join(work, RUN_DB))
   try {
     if (isOlderFormat(db)) throw olderFormat()
-  } finally {
-    db.close()
-  }
-  symlinkSync(kovoCredentialsDir(dataDir), kovoCredentialsDir(work), 'dir')
-  const store = attemptOr(
-    'run database is damaged or from a newer Kovo version',
-    () => new Store(work, { readOnly: true }),
-  )
-  try {
+    attemptOr('run database is damaged or from a newer Kovo version', () => refuseNewerFormat(db))
+    const { runId: id, projectId } = run
     return attemptOr('logins could not be loaded', () =>
-      requireRedactionKeyring(
-        [loadRunPersonaKeyring(store, { id: run.runId, projectId: run.projectId })],
-        'run collection',
-      ),
+      loadRunLogins(db, dataDir, { id, projectId }, 'run collection'),
     )
   } finally {
-    store.close()
+    db.close()
   }
 }
 
@@ -584,7 +578,6 @@ export function collectRun(request: CollectRequest): CollectResult {
       return refusal(request.runId, error.message)
     throw error
   } finally {
-    // Removes the link to the logins folder, never what it points at.
     rmSync(work, { recursive: true, force: true })
   }
 }
