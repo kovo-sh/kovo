@@ -177,7 +177,12 @@ no('$40 back after $60', orderCents(6000), one(4000), orderCents(10_000))
 no('$80 asked after $60, clamped to $40', orderCents(6000), one(8000), orderCents(10_000))
 no('$40 back after $60, sent twice, paid once', orderCents(6000), again(4000), orderCents(10_000))
 no('$80 back after $60, no total afterwards', orderCents(6000), one(8000), paidCents)
-no('$40 back after $60, a total it does not explain', orderCents(6000), one(4000), orderCents(14_000))
+no(
+  '$40 back after $60, a total it does not explain',
+  orderCents(6000),
+  one(4000),
+  orderCents(14_000),
+)
 no('$80 back after $60 of $160, paid shown net of refunds', orderCents(6000), one(8000), {
   paid_cents: 2000,
   refunded_cents: 14_000,

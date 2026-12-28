@@ -123,7 +123,10 @@ test('TP twin: two refunds of 70.00 in cents confirm beside read labels that agr
   const rounds: Rounds = {
     'no label': [{ refunded_cents: 0 }, { refunded_cents: 14000 }],
     'rows in cents': [{ refunded_cents: 0 }, { refunded_cents: 14000, refunds: cents(7000, 7000) }],
-    'rows in both units': [{ refunded_cents: 0 }, { refunded_cents: 14000, refunds: both(7000, 7000) }],
+    'rows in both units': [
+      { refunded_cents: 0 },
+      { refunded_cents: 14000, refunds: both(7000, 7000) },
+    ],
     'newest rows first': [
       { refunded_cents: 1000, refunds: both(1000) },
       { refunded_cents: 15000, refunds: both(7000, 7000, 1000) },
