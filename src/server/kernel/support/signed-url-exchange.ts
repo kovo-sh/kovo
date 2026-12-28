@@ -16,6 +16,7 @@ import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
 import { hasAmbiguousQuerySyntax } from './shared-authz-bedrock.ts'
 import { decodeUrlencodedPlane } from './decoded-request-plane.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
+import { decodeHtmlAndNumericEntities } from './wire-carrier-primitives.ts'
 import {
   HTTPS_URL_CANDIDATE_RE,
   REDACTED_PLACEHOLDER_RE,
@@ -127,6 +128,31 @@ function canonicalSealedBody(body: SealedRequest): string | null {
  * prefilter matches either spelling (the candidate regex and `readSignedCloudUrl` already fold case).
  */
 const hasHttpsScheme = (text: string): boolean => text.toLowerCase().includes('https://')
+/** Every `https://` candidate inside `text`, in order. */
+const httpsCandidates = (text: string): string[] => text.match(HTTPS_URL_CANDIDATE_RE) ?? []
+
+/**
+ * `text` with every JSON / JS string escape resolved at every nesting depth (`\\\\/`, `\\u005cu002f`), in one linear pass
+ * from the end: the text after a backslash is already resolved, and a backslash that itself decodes applies again.
+ */
+function stringEscapesResolved(text: string): string {
+  const out: string[] = [] // resolved suffix, last element first
+  for (let i = text.length - 1; i >= 0; i--) {
+    let ch = text[i]!
+    while (ch === '\\' && out.length > 0) {
+      const next = out.pop()!
+      const width = next === 'u' ? 4 : next === 'x' ? 2 : 0
+      const digits = width === 0 ? '' : out.slice(-width).reverse().join('')
+      const code = digits.length === width && width > 0 ? Number(`0x${digits}`) : Number.NaN
+      if (Number.isInteger(code)) {
+        out.length -= width
+        ch = String.fromCharCode(code)
+      } else ch = 'bfnrt'.includes(next) ? ' ' : next
+    }
+    out.push(ch)
+  }
+  return out.reverse().join('')
+}
 
 export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedCloudUrlExtraction {
   const candidates: string[] = []
@@ -147,7 +173,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     if (!hasHttpsScheme(val)) return
     // Whole value first (key-agnostic): the regex stops at quotes/whitespace inside a storage object key.
     if (val.trimStart().toLowerCase().startsWith('https://')) pushCandidate(val)
-    for (const match of val.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
+    for (const url of httpsCandidates(val)) pushCandidate(url)
   }
 
   for (const [k, v] of Object.entries(exchange.responseHeaders ?? {})) {
@@ -200,7 +226,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     for (let i = deferred.length - 1; i >= 0; i--) pending.push(deferred[i])
   }
   if (response.text !== null && hasHttpsScheme(response.text)) {
-    for (const match of response.text.matchAll(HTTPS_URL_CANDIDATE_RE)) pushCandidate(match[0])
+    for (const url of httpsCandidates(response.text)) pushCandidate(url)
   }
 
   const urls: ParsedSignedCloudUrl[] = []
@@ -214,6 +240,19 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     seenUrls.add(rawUrl)
     if (reading.kind === 'signed') urls.push(reading.url)
     else ambiguousKeyUrls.push(rawUrl)
+  }
+  // R3-05: a signed URL only the decoded text shows (JSON held in a string, NDJSON, script or HTML text) is still in the
+  // response. Its exact spelling is a guess, so it is never evidence, but an arm holding one is never clean: fail closed.
+  const decoded = decodeHtmlAndNumericEntities(stringEscapesResolved(response.text ?? ''))
+  const signatures = new Set(urls.map(u => u.signature))
+  for (const raw of decoded === response.text ? [] : httpsCandidates(decoded)) {
+    const reading = readSignedCloudUrl(raw)
+    if (reading.kind === 'not_signed') continue
+    if (reading.kind === 'signed' && signatures.has(reading.url.signature)) continue
+    const rawUrl = reading.kind === 'signed' ? reading.url.rawUrl : reading.rawUrl
+    if (seenUrls.has(rawUrl)) continue
+    seenUrls.add(rawUrl)
+    ambiguousKeyUrls.push(rawUrl)
   }
   return { urls, ambiguousKeyUrls, hasWriteEnvelopeHint, writeHintReason }
 }

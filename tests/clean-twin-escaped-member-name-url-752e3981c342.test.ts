@@ -79,6 +79,57 @@ test('TP twin: a denied control whose member names hold no signed URL still conf
   }
 })
 
+/** One arm whose wire text is `text` as sent, with the parse a host records for whole JSON. */
+const textArm = (status: number, text: string): SignedUrlMintExchange => {
+  let parsed: { responseJson?: unknown } = {}
+  try {
+    parsed = { responseJson: JSON.parse(text) as unknown }
+  } catch {
+    // not one JSON document: no record
+  }
+  const { responseJson: _json, ...base } = exchange(status, null)
+  const responseHeaders = { 'content-length': String(Buffer.byteLength(text, 'utf8')) }
+  return { ...base, ...parsed, responseBody: text, responseHeaders }
+}
+const slashed = (value: unknown): string => JSON.stringify(value).replaceAll('/', '\\/')
+/** Response texts that hold `held` only under a second encoding. */
+const encodedTexts = (held: string): string[] => [
+  JSON.stringify({ detail: slashed({ url: held }) }),
+  slashed({ detail: slashed({ url: held }) }),
+  slashed({ detail: slashed({ inner: slashed({ url: held }) }) }),
+  JSON.stringify({ [slashed({ url: held })]: 1 }),
+  `${slashed({ error: 'unauthorized' })}\n${slashed({ url: held })}\n`,
+  `<script>window.state=${slashed({ url: held }).replaceAll('&', '\\u0026')}</script>`,
+  `<a href="${held.replaceAll('&', '&amp;')}">upload</a>`,
+]
+
+test('FP: a denied control holding a signed URL under a second encoding fails closed', () => {
+  for (const text of encodedTexts(CONTROL_URL)) {
+    const verdict = assessSignedUrlMintDifferential({
+      ...pair(null),
+      control: textArm(401, text),
+    })
+    assert.equal(verdict.rejectedBy, 'signed_url_ambiguous_key', text)
+  }
+})
+
+test('TP twin: encoded unsigned links, or a second encoding of the minted URL, still confirm', () => {
+  for (const text of encodedTexts('https://docs.example.test/errors?code=401&lang=en')) {
+    const verdict = assessSignedUrlMintDifferential({ ...pair(null), control: textArm(401, text) })
+    assert.equal(verdict.confirmed, true, `${verdict.rejectedBy} ${text}`)
+  }
+  const probe = { url: PROBE_URL, raw: slashed({ url: PROBE_URL }) }
+  assert.equal(assessSignedUrlMintDifferential(pair({ error: 'x' }, probe)).confirmed, true)
+})
+
+test('a signed URL only a second encoding shows is never probe evidence', () => {
+  for (const text of encodedTexts(PROBE_URL)) {
+    const input = { ...pair({ error: 'unauthorized' }), probe: textArm(200, text) }
+    assert.deepEqual(extractSignedCloudUrls(input.probe).urls, [])
+    assert.equal(assessSignedUrlMintDifferential(input).confirmed, false, text)
+  }
+})
+
 test('every variant is registered, and turns a confirming pair into one that rejects', () => {
   assert.deepEqual(
     points.map(p => p.variant),
