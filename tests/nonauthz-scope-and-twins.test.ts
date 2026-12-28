@@ -162,8 +162,6 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
     system: defenseAttorneySystemPromptOf(scope),
     tool: JSON.stringify(submitVerdictTool(rejected)),
     span: spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope),
-    spanSource: spanClaimSystemPromptOf({ kind: 'recorded_wire_unproved' }, scope),
-    spanClaim: spanClaimSystemPromptOf({ kind: 'source_claim' }, scope),
     requirement: submitVerdictRejectionText(
       {
         kind: 'fact_rejected',
@@ -186,7 +184,7 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
 }
 
 describe('scope-native reviewer contract', () => {
-  // None of these is still the text 0% FP was measured on: `system`, `tool` and the three claim checks changed since (the
+  // None of these is still the text 0% FP was measured on: `system`, `tool` and the claim check changed since (the
   // `WIRE_READING_GUIDE` data-scope and unexecuted-scope sentences, the probe's parties and exchange ids, the surplus 404
   // note, the no-group fallback, the second unscoped sibling, the identity-read role, the unassigned record, the filled
   // form, the probe step that refers to the top-level probe, the harness tenant label, the empty contradictions list
@@ -195,16 +193,14 @@ describe('scope-native reviewer contract', () => {
   // filter branch a cited restriction applies to, the checklist layout, the optional missing fact,
   // the same-resource owner rank, the inherited and unfiltered-option checks, and the acquittal evidence that replaced the
   // structured no-group answer, and the create that only a create rule restricts), not re-measured on held-out decoys. The inherited and unfiltered-option checks are now
-  // only in the claim checks: a replay measured their `system` paragraph costing recall, so it was deleted.
+  // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
-    const { system, tool, span, spanSource, spanClaim } = textsOf('access_control')
+    const { system, tool, span } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
-    assert.deepEqual([system, tool, span, spanSource, spanClaim].map(sha), [
+    assert.deepEqual([system, tool, span].map(sha), [
       'f84a4098f2cdd586dd8c870e1c5f6b22eab177348293c3d909a7bcf757fcec2c',
       'd0698732cde946e0a0f01fc895d9d0f5171cdd374a23cee76526cf0890ef9558',
       '214a8205c192a18e35d2362745b6798167c8c9667a22857ce648ac786c2857e6',
-      '0f7ea1a059fb7db8a488ee1645289dcb63064cdeabae1ad057c24dd063d34c02',
-      '35febfd6ae5595567d28eca8fe071fee316c082d1ce29cadc357ca0c4d7feb87',
     ])
   })
 

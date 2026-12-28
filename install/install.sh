@@ -640,6 +640,8 @@ if (picked === tip) {
   process.stdout.write(`${tip}\n${JSON.stringify({ kind: 'nearest_image', imageTag, imageCommit: picked })}\n`)
 }
 PICK_JS
+  # From here on every download is from GitHub: it gets the script's retry rule, and the script prints why one failed.
+  fetch() { NODE_USE_ENV_PROXY=1 "$NODE_BIN_DIR/node" "$STAGE/pick-commit.mjs" download "$1" "$2"; }
   say "looking up the newest commit of ${REF} with published server images"
   PICK="$(NODE_USE_ENV_PROXY=1 "$NODE_BIN_DIR/node" "$STAGE/pick-commit.mjs" pick "$REF" "$GITHUB_REPO" "$GITHUB_API_URL" \
     "$GHCR_URL" "$IMAGE_WALK_MAX_COMMITS")" || exit 1
@@ -649,8 +651,7 @@ PICK_JS
   printf '%s\n' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$' || die "could not pick a commit of ${REF} (got '${COMMIT}')."
   INSTALL_LABEL="${REF} @ $(printf '%s' "$COMMIT" | cut -c 1-12)"
   say "downloading Kovo CLI at ${INSTALL_LABEL} (about ${CLI_SOURCE_MB} MB; this can take several minutes on a slow connection)"
-  NODE_USE_ENV_PROXY=1 "$NODE_BIN_DIR/node" "$STAGE/pick-commit.mjs" download \
-    "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}" "$STAGE/kovo-src.tar.gz" || exit 1
+  fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}" "$STAGE/kovo-src.tar.gz" || exit 1
   mkdir -p "$STAGE/src-extract"
   extract_tgz "$STAGE/kovo-src.tar.gz" "$STAGE/src-extract" || die 'could not extract the Kovo source tarball.'
   SRC_ROOT=''

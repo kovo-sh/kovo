@@ -1,24 +1,85 @@
-// The installer took an older commit because the newer ones had no server images yet (`behind` in install.json). The first
+// The command that updates this install (`updateCommand`), and the words every message uses to say so (`updateKovo`).
+//
+// Also: the installer took an older commit because the newer ones had no server images yet (`behind` in install.json). The first
 // `kovo setup` or `kovo status` envelope after the install says so, since an agent never reads the installer's stderr.
 import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { commandOnPath } from './util.mjs'
 import { INSTALL_DIR, installSource } from './version.mjs'
 
 const SHOWN_MARKER = '.install-behind-shown'
 
+/** Moves the server to the newest release without installing a CLI: right for a CLI that `npx` runs. */
+export const UPGRADE_COMMAND = 'npx @kovo-sh/cli@latest upgrade'
+const GLOBAL_NPM_COMMAND = 'npm install -g @kovo-sh/cli@latest'
+const RELEASE_REF_RE = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
 /**
- * The installer line that updates a git-ref install, for this OS and with the downloader it has (curl, else wget).
- * `ref` passed the install.json ref check (no quoting).
- * @param {{ platform: string, env: Record<string, string | undefined> }} ctx @param {string} ref
+ * @typedef {{ platform: string, env: Record<string, string | undefined>, installDir?: string,
+ *   installSource?: () => import('./version.mjs').InstallSource }} InstallCtx `installDir`, `installSource`: test seams
+ * @typedef {{ kind: 'command', command: string } | { kind: 'pinned', what: string }} UpdateCommand `pinned`: the install
+ *   names one commit or release (`what`), so running its installer again installs the same Kovo
+ */
+
+/**
+ * The installer line that updates an install the installer made, for this OS and with the downloader it has (curl, else
+ * wget). `ref` passed the install.json ref check (no quoting); null: the newest npm release.
+ * @param {{ platform: string, env: Record<string, string | undefined> }} ctx @param {string | null} ref
  */
 export function reinstallCommand(ctx, ref) {
-  const base = `https://raw.githubusercontent.com/kovo-sh/kovo/${ref}/install`
+  const base = `https://raw.githubusercontent.com/kovo-sh/kovo/${ref ?? 'main'}/install`
   if (ctx.platform === 'win32') {
-    return `$env:KOVO_INSTALL_NO_SETUP='1'; $env:KOVO_INSTALL_REF='${ref}'; irm ${base}/install.ps1 | iex`
+    const from = ref === null ? '' : ` $env:KOVO_INSTALL_REF='${ref}';`
+    return `$env:KOVO_INSTALL_NO_SETUP='1';${from} irm ${base}/install.ps1 | iex`
   }
   const fetch = !commandOnPath('curl', ctx.env) && commandOnPath('wget', ctx.env) ? 'wget -qO-' : 'curl -fsSL'
-  return `${fetch} ${base}/install.sh | KOVO_INSTALL_REF=${ref} sh -s -- --no-setup`
+  return `${fetch} ${base}/install.sh | ${ref === null ? '' : `KOVO_INSTALL_REF=${ref} `}sh -s -- --no-setup`
+}
+
+/** The one commit or release a git-ref install names, or null when its ref moves. @param {import('./version.mjs').InstallSource} source */
+function pinnedTo(source) {
+  if (source.kind === 'package') return null
+  const ref = source.ref.toLowerCase()
+  const names = /^[0-9a-f]{40}$/.test(ref) || (/^[0-9a-f]{7,}$/.test(ref) && source.commit?.startsWith(ref))
+  if (names) return `commit ${ref.slice(0, 12)}`
+  // A release whose images were late got an older commit: installing it again does bring the newer one.
+  return RELEASE_REF_RE.test(source.ref) && source.behind === null ? `release ${source.ref}` : null
+}
+
+/**
+ * The command that updates this install, CLI included. `kovo upgrade` is never it: on a release it only moves the server to
+ * the release of the CLI that runs it, and on a git install it changes nothing and prints this command.
+ * The next `kovo setup` or `kovo lab boot` of the new CLI moves the server along. Asks no network whether there is a newer Kovo.
+ * @param {InstallCtx} ctx @returns {UpdateCommand}
+ */
+export function updateCommand(ctx) {
+  const source = (ctx.installSource ?? installSource)()
+  const what = pinnedTo(source)
+  if (what !== null) return { kind: 'pinned', what }
+  if (source.kind === 'installed') return { kind: 'command', command: reinstallCommand(ctx, source.ref) }
+  // The installer puts a release in ~/.kovo/cli. npm would leave that CLI as it is, and it moves the server back.
+  const dir = ctx.installDir ?? INSTALL_DIR
+  if (basename(dir) === 'cli' && basename(dirname(dir)) === '.kovo') return { kind: 'command', command: reinstallCommand(ctx, null) }
+  const segments = dir.split(/[\\/]/)
+  const global = segments.includes('node_modules') && !segments.includes('_npx')
+  return { kind: 'command', command: global ? GLOBAL_NPM_COMMAND : UPGRADE_COMMAND }
+}
+
+/** How an install that names one commit or release gets another Kovo. @param {string} what */
+export const pinnedNote = what =>
+  `this Kovo is pinned to ${what}, so no command updates it: to get another version, run the Kovo installer again with ` +
+  'KOVO_INSTALL_REF set to a branch, or unset for the newest release'
+
+/** The computer and install this process runs on, for code that is handed no CLI context. */
+export const THIS_INSTALL = Object.freeze({ platform: process.platform, env: process.env })
+
+/**
+ * The words that tell the user to update Kovo, to end a sentence with. `then`: what to do once it is updated.
+ * @param {InstallCtx} ctx @param {string} then e.g. "then retry"
+ */
+export function updateKovo(ctx, then) {
+  const update = updateCommand(ctx)
+  return update.kind === 'pinned' ? `${pinnedNote(update.what)}, ${then}` : `update Kovo with \`${update.command}\`, ${then}`
 }
 
 /**

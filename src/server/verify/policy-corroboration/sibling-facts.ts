@@ -369,8 +369,11 @@ function identityKeyOf(read: KisFact): string {
  * The draw-independent keys of every sibling fact `defenseCaseDocOf` shows for the same input, denials and identity reads
  * (host only, never projected).
  */
-export function shownDenialKeysOf(context: SiblingContext): readonly string[] {
-  const { denials, identityReads, ownerIdentity } = shownSiblingsOf(context)
+export function shownDenialKeysOf(
+  context: SiblingContext,
+  shown: ShownSiblings = shownSiblingsOf(context),
+): readonly string[] {
+  const { denials, identityReads, ownerIdentity } = shown
   return [
     ...denials.map(({ key }) => key),
     ...identityReads.map(identityKeyOf),

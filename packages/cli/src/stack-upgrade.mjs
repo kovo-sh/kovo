@@ -6,6 +6,7 @@ import {
   resolveHome,
 } from './rpc.mjs'
 import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
+import { pinnedNote } from './install-behind.mjs'
 import { installUpdate } from './install-update.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
@@ -63,7 +64,7 @@ export async function detectActiveScans(ctx, config, flags = {}) {
  * the pinned kovo + kovo-worker images the engine does not have, recreate the containers with `docker compose up -d`, and wait
  * for /health. Kovo never updates itself from inside the container. A git install (install.json pins a `sha-` image) is
  * never upgraded in place: its CLI and server move together, so upgrading means re-running the installer it came from,
- * and an install that is already the newest commit of its ref says so.
+ * and an install that is already the newest commit of its ref, or names one commit, says so.
  */
 export async function cmdUpgrade(ctx, flags) {
   if (!flags.json) return upgradeStack(ctx, flags)
@@ -104,8 +105,9 @@ async function upgradeStack(ctx, flags) {
   const log = flags.json ? () => {} : ctx.err
   if (config.pin.kind !== 'release') {
     const update = await installUpdate(ctx, { kind: 'patient', say: log })
-    if (update.kind === 'current') {
-      const message = `Nothing to upgrade: this Kovo is already the newest (${update.what}).`
+    if (update.kind === 'current' || update.kind === 'pinned') {
+      const why = update.kind === 'pinned' ? pinnedNote(update.what) : `this Kovo is already the newest (${update.what})`
+      const message = `Nothing to upgrade: ${why}.`
       if (flags.json) return { kind: 'current', message }
       ctx.out(message)
       return 0

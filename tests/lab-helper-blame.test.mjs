@@ -171,11 +171,11 @@ test("a failed build of Kovo's fake-vendor image is Kovo's: check the network, t
   blamesKovo(result)
   assert.equal(result.stage, 'build')
   assert.match(result.hint, /Kovo's own image/)
-  assert.match(result.hint, /network.*`kovo lab boot --json`.*`kovo upgrade`/)
+  assert.match(result.hint, /network.*`kovo lab boot --json`.*`npx @kovo-sh\/cli@latest upgrade`/)
   assert.ok(result.services[0].logTail.some(line => line.includes('EAI_AGAIN')))
   assert.deepEqual(
     labBootFixes(result).map(f => f.command),
-    ['kovo upgrade --json', 'kovo lab boot --json'],
+    ['npx @kovo-sh/cli@latest upgrade', 'kovo lab boot --json'],
   )
 })
 

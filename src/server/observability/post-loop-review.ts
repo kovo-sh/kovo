@@ -218,6 +218,14 @@ const bodySchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('review_opened'), ...packetFields, startedAt: z.number() }),
   z.strictObject({
+    /** A second review of the case `reopens` names, under a packet of its own. The case settles once, under the first. */
+    kind: z.literal('review_reopened'),
+    ...packetFields,
+    at: z.number(),
+    reopens: z.string(),
+    caseFile: z.string(),
+  }),
+  z.strictObject({
     kind: z.literal('review_turn'),
     ...turnFields,
     outcome: z.discriminatedUnion('kind', [servedSchema, failed]),
@@ -346,6 +354,8 @@ export interface ReviewTimeline {
   codeGraph(run: () => Promise<void>, outcomeOf: () => ReviewCodeGraph): Promise<void>
   planning<T>(run: () => T, planOf: (value: T) => ReviewPlan): T
   opened(packet: ReviewPacket): void
+  /** The open review `first` is asked again on another case file; it settles once, under `first`. */
+  reopened(first: ReviewPacket, second: ReviewPacket & { readonly caseFile: string }): void
   turn(turn: ReviewTurn): void
   /** The host error that is about to fault this review. */
   threw(packet: ReviewPacket, error: unknown): void
@@ -373,6 +383,7 @@ export const UNRECORDED_REVIEW: ReviewTimeline = {
   codeGraph: run => run(),
   planning: run => run(),
   opened: () => {},
+  reopened: () => {},
   turn: () => {},
   threw: () => {},
   verdictGiven: () => {},
@@ -393,7 +404,7 @@ interface OpenReview {
 export class PostLoopReviewRecorder implements ReviewTimeline {
   private readonly trace: CloseTrace
   private readonly failureOf: (error: unknown) => ReviewFailureKind
-  /** The reviews under way, by packet. */
+  /** The reviews under way, by packet; a reopened one is held under both of its packets. */
   private readonly open = new Map<string, OpenReview>()
 
   constructor(trace: CloseTrace, failureOf: (error: unknown) => ReviewFailureKind) {
@@ -493,6 +504,18 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
     this.write(() => ({ kind: 'review_opened', packetSha256, leadId, startedAt }))
   }
 
+  reopened(
+    first: ReviewPacket,
+    { packetSha256, leadId, caseFile }: ReviewPacket & { readonly caseFile: string },
+  ): void {
+    const review = this.open.get(first.packetSha256)
+    if (review) this.open.set(packetSha256, review)
+    this.write(() => ({
+      ...{ kind: 'review_reopened', packetSha256, leadId, at: this.now() },
+      ...{ reopens: first.packetSha256, caseFile },
+    }))
+  }
+
   turn({ outcome, hostMessages, ...turn }: ReviewTurn): void {
     this.write(() => ({
       ...{ kind: 'review_turn', ...turn, hostMessages: [...hostMessages] },
@@ -543,6 +566,7 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
   settled({ packetSha256, leadId }: ReviewPacket, end: ReviewEnd): void {
     const review = this.open.get(packetSha256)
     this.open.delete(packetSha256)
+    for (const [packet, open] of this.open) if (open === review) this.open.delete(packet)
     const ran = review?.took()
     this.write(() => ({
       ...{ kind: 'review_settled', packetSha256, leadId },

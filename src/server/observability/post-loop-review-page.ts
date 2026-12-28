@@ -6,6 +6,7 @@ import {
   allOf,
   lastOf,
   leadRows,
+  packetsOfReview,
   readReviewBodies,
   type LeadReviewRow,
 } from './post-loop-passes.ts'
@@ -123,9 +124,9 @@ export function buildReviewPage(
       lead => lead.reviewId === reviewId,
     )
     if (!row) continue
-    const own = bodies.filter(
-      body => 'packetSha256' in body && body.packetSha256 === row.packetSha256,
-    )
+    const packets =
+      row.packetSha256 === null ? new Set() : packetsOfReview(bodies, row.packetSha256)
+    const own = bodies.filter(body => 'packetSha256' in body && packets.has(body.packetSha256))
     const files = lastOf(bodies, 'case_files_written')
     const file = files?.cases.find(({ packetSha256 }) => packetSha256 === row.packetSha256)
     const system = file && files?.systems[file.system]

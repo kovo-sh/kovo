@@ -35,9 +35,11 @@ import {
   probeObjectSiblingDenied,
   routedCaseLeadOf,
   shownDenialKeysOf,
+  shownSiblingsOf,
   type CaseLead,
   type DefenseCaseDoc,
   type ObservedDenialFact,
+  type ShownSiblings,
 } from './case-file.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import type { HostDraw } from './host-draw.ts'
@@ -305,6 +307,8 @@ type WitnessChoice =
       readonly witness: SettledWitness
       readonly settled: LiveEffectSettlement
       readonly observedDenials: readonly ObservedDenialFact[]
+      /** What its case file shows beside the probe, selected once: the case file and the acquittal key both read it. */
+      readonly shown: ShownSiblings
     }
   | {
       readonly kind: 'decided'
@@ -381,8 +385,11 @@ function chooseWitness(
         : refused(thinWire)
     case 'source_only':
       return decided(excluded(lead.id, UNWITNESSED))
-    case 'live_effect':
-      return { kind: 'argued', witness, settled: thinWire, observedDenials }
+    case 'live_effect': {
+      const { caseLead, snapshot } = witness
+      const shown = shownSiblingsOf({ lead: caseLead, snapshot, observedDenials })
+      return { kind: 'argued', witness, settled: thinWire, observedDenials, shown }
+    }
     default:
       return assertNever(thinWire, 'ThinWireSettlement')
   }
@@ -390,15 +397,14 @@ function chooseWitness(
 
 const reviewRefOf = (
   lead: StoredVerificationLead,
-  { witness, observedDenials }: Extract<WitnessChoice, { readonly kind: 'argued' }>,
+  { witness, observedDenials, shown }: Extract<WitnessChoice, { readonly kind: 'argued' }>,
 ): SealedReviewRef => ({
   lead,
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
-  shownDenials: shownDenialKeysOf({
-    lead: witness.caseLead,
-    snapshot: witness.snapshot,
-    observedDenials,
-  }),
+  shownDenials: shownDenialKeysOf(
+    { lead: witness.caseLead, snapshot: witness.snapshot, observedDenials },
+    shown,
+  ),
 })
 
 function decideLead(
@@ -408,10 +414,10 @@ function decideLead(
 ): ReviewIntake {
   const { choice } = input.settledChoices.get(lead) ?? settleChoice(input, lead)
   if (choice.kind === 'decided') return choice.intake
-  const { witness, settled, observedDenials } = choice
+  const { witness, settled, observedDenials, shown } = choice
   const { snapshot, caseLead } = witness
   const { secrets } = input
-  const doc = defenseCaseDocOf({ lead: caseLead, snapshot, secrets, draw, observedDenials })
+  const doc = defenseCaseDocOf({ lead: caseLead, snapshot, secrets, draw, observedDenials }, shown)
   const scope = factScopeOf(kisOracleIdentityOf(snapshot))
   return {
     kind: 'review',

@@ -106,11 +106,15 @@ home. If you edit one of the CLI-managed stack files, it is backed up before the
 ## Upgrading
 
 ```sh
-npx @kovo-sh/cli@latest upgrade               # recommended
+npx @kovo-sh/cli@latest upgrade               # when you run Kovo with npx
+npm install -g @kovo-sh/cli@latest && kovo upgrade   # when you installed it globally
 KOVO_VERSION=<vX.Y.Z> docker compose up -d    # Compose-only installs (run in the directory with docker-compose.yml)
 ```
 
-`kovo upgrade` targets the release that matches the CLI version, so run it with `@latest`. It checks
+If you used the install script, run its line again instead, then `kovo setup`: it replaces the CLI, and setup moves
+the server along.
+
+`kovo upgrade` targets the release that matches the CLI version, so update the CLI first. It checks
 the running server for active scans first and stops with exit code 1 if any are running or queued.
 Pass `--force` to upgrade anyway, which interrupts those scans. To roll back, run
 `kovo upgrade --tag <previous tag>`.

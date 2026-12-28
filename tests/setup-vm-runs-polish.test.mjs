@@ -345,7 +345,7 @@ test('a sign-in Kovo itself blocked does not suggest upgrading the newest Kovo',
   const current = fix({ kind: 'current', what: 'commit aaaaaaaaaaaa of main' })
   assert.equal(current.command, null)
   assert.match(current.text, /already the newest.*--storage-state/)
-  assert.equal(fix({ kind: 'available', what: 'x', command: 'y' }).command, 'kovo upgrade')
+  assert.equal(fix({ kind: 'available', what: 'x', command: 'y' }).command, 'y')
 })
 
 test('setup boots a finished lab file, but asks for kovo lab boot when one changed after setup started', async t => {

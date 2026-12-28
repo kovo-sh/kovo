@@ -5,6 +5,7 @@
 // `diagnoseStoppedFake` blames it by the same rule.
 import { askEngineLimits, limitNames } from './container-limits.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { updateKovo } from './install-behind.mjs'
 import {
   diagnoseOutOfMemory,
   diagnoseRegistryFault,
@@ -29,6 +30,7 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').RunResult} RunResult
+ * @typedef {import('./install-behind.mjs').InstallCtx} InstallCtx
  * @typedef {'boot' | 'restart'} UpAttempt
  * @typedef {{ attempt: UpAttempt, home: string, repo: string, shown: string, model: { services: Record<string, any> },
  *   override: string, lab: import('./lab-egress.mjs').LabCompose, up: RunResult,
@@ -113,9 +115,9 @@ const WORDS = {
 }
 
 /**
- * @param {import('./lab-network.mjs').LabEngine} engine @param {FailedUp} failure @returns {Promise<UpDiagnosis>}
+ * @param {InstallCtx} ctx @param {import('./lab-network.mjs').LabEngine} engine @param {FailedUp} failure @returns {Promise<UpDiagnosis>}
  */
-export async function diagnoseFailedUp(engine, failure) {
+export async function diagnoseFailedUp(ctx, engine, failure) {
   const { attempt, home, repo, shown, model, override, lab, up, boot, signIn, supabase } = failure
   const { again, retry } = WORDS[attempt]
   logFailedUp(failure)
@@ -148,7 +150,7 @@ export async function diagnoseFailedUp(engine, failure) {
         `computer: publish another port there, or stop what uses this one, ${retry}.`
       return known('start', 'compose_file', down, hint)
     }
-    const own = `${said} Kovo adds ${names} to the lab, so this is not your lab file: update Kovo with \`kovo setup --json\`, ${retry}.`
+    const own = `${said} Kovo adds ${names} to the lab, so this is not your lab file. ${tryThenUpdate(ctx, retry)}`
     return known('start', 'kovo', down, own)
   }
   const states = await serviceStates(lab)
@@ -165,9 +167,9 @@ export async function diagnoseFailedUp(engine, failure) {
     const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail }]
     // All the lab file gives it is `signIn`, and the check of its settings names the value by its path.
     if (!logTail.some(line => line.includes('signIn')))
-      return known('start', 'kovo', down, kovoFault("Kovo's mail catcher and sign-in provider", `did not start${again}`, retry))
+      return known('start', 'kovo', down, kovoFault(ctx, "Kovo's mail catcher and sign-in provider", `did not start${again}`, retry))
     const hint = "Kovo's mail catcher and sign-in provider did not start. If its log tail names a value of `signIn` in " +
-      `.kovo/lab.json, fix that, ${retry}; if not, update Kovo with \`kovo setup --json\`.`
+      `.kovo/lab.json, fix that, ${retry}. If not: ${tryThenUpdate(ctx, retry)}`
     return known('start', signIn.kind === 'on' ? 'compose_file' : 'kovo', down, hint)
   }
   const unhealthy = states.some(s => s.health === 'unhealthy')
@@ -178,16 +180,16 @@ export async function diagnoseFailedUp(engine, failure) {
     const state = states.find(s => s.service === name)
     if (state === undefined || !helperFailed(state) || (await stoppedBeforeBoot(engine, boot, name))) continue
     const down = [{ name, healthy: false, logTail: await ownLogTail(name) }]
-    return known('start', 'kovo', down, kovoFault(what, `did not start${again}`, retry))
+    return known('start', 'kovo', down, kovoFault(ctx, what, `did not start${again}`, retry))
   }
   for (const state of states.filter(s => runsKovoEmulate(model.services[s.service]) && helperFailed(s))) {
     const name = state.service
     if (await stoppedBeforeBoot(engine, boot, name)) continue
     const down = services.filter(s => s.name === name)
-    const blame = blameFake(state, down.flatMap(s => s.logTail), { did: `did not start${again}`, shown, retry })
+    const blame = blameFake(ctx, state, down.flatMap(s => s.logTail), { did: `did not start${again}`, shown, retry })
     return known(stage, blame.fixBy, down, blame.hint)
   }
-  const stack = await diagnoseSupabaseStart(states, ownLogTail, () => (supabase.kind === 'on' ? skippedMigrations(repo, supabase) : []))
+  const stack = await diagnoseSupabaseStart(ctx, states, ownLogTail, () => (supabase.kind === 'on' ? skippedMigrations(repo, supabase) : []))
   if (stack.kind === 'failed')
     return known('start', stack.fixBy, [{ name: stack.service, healthy: false, logTail: stack.logTail }], stack.hint, stack.fixes)
   // Images without a `build:` are pulled by `compose up` itself.
@@ -212,20 +214,27 @@ function helperFailed(s) {
   return !(s.service === TRUST_SERVICE && s.state === 'exited' && s.exitCode === 0)
 }
 
-/** @param {string} what @param {string} did e.g. "did not start" @param {string} retry */
-const kovoFault = (what, did, retry) =>
+/**
+ * A part of Kovo's own failed and Kovo does not know why, so an update is a guess: the same command again comes first.
+ * @param {InstallCtx} ctx @param {string} retry
+ */
+const tryThenUpdate = (ctx, retry) =>
+  `Run \`kovo lab boot --json\` again first. If it fails the same way, ${updateKovo(ctx, retry)}.`
+
+/** @param {InstallCtx} ctx @param {string} what @param {string} did e.g. "did not start" @param {string} retry */
+const kovoFault = (ctx, what, did, retry) =>
   `${what} ${did}. Its log tail shows the error. This is not a mistake in the lab file: change nothing there. ` +
-  `Update Kovo with \`kovo setup --json\`, ${retry}.`
+  tryThenUpdate(ctx, retry)
 
 /**
  * Who fixes a failed container of Kovo's fake-vendor image: the lab file only when what it gave the container is wrong.
- * @param {ReturnType<typeof parseComposePs>[number]} state @param {string[]} logTail
+ * @param {InstallCtx} ctx @param {ReturnType<typeof parseComposePs>[number]} state @param {string[]} logTail
  * @param {{ did: string, shown: string, retry: string }} words @returns {{ fixBy: 'kovo' | 'compose_file', hint: string }}
  */
-function blameFake(state, logTail, { did, shown, retry }) {
+function blameFake(ctx, state, logTail, { did, shown, retry }) {
   const name = state.service
   const fault = emulateFault(state, logTail)
-  if (fault.kind === 'kovo') return { fixBy: 'kovo', hint: kovoFault(`Kovo's fake vendor container (${name})`, did, retry) }
+  if (fault.kind === 'kovo') return { fixBy: 'kovo', hint: kovoFault(ctx, `Kovo's fake vendor container (${name})`, did, retry) }
   const hint = `The fake vendor container (${name}) ${did}: ${fault.why}. Fix what the lab gives it (the seed ` +
     `.kovo/emulate.config.json, or ${name} in ${shown}), ${retry}.`
   return { fixBy: 'compose_file', hint }
@@ -237,12 +246,12 @@ const STOPPED = new Set(['exited', 'restarting', 'dead'])
 /**
  * Whether a container of Kovo's fake-vendor image stopped after `compose up` was content with it, which happens when it
  * has no healthcheck. Asked once a later step of a boot or restart failed, before that step's own diagnosis is believed.
- * @param {import('./lab-network.mjs').LabEngine} engine
+ * @param {InstallCtx} ctx @param {import('./lab-network.mjs').LabEngine} engine
  * @param {Pick<FailedUp, 'attempt' | 'home' | 'shown' | 'model' | 'lab' | 'boot'>} started
  * @returns {Promise<{ kind: 'none' } | { kind: 'stopped', fixBy: import('./lab-boot-diagnostics.mjs').LabBootFixBy,
  *   services: import('./lab-boot.mjs').FailedLabService[], hint: string }>}
  */
-export async function diagnoseStoppedFake(engine, { attempt, home, shown, model, lab, boot }) {
+export async function diagnoseStoppedFake(ctx, engine, { attempt, home, shown, model, lab, boot }) {
   const states = await serviceStates(lab)
   const state = states.find(s => STOPPED.has(s.state) && runsKovoEmulate(model.services[s.service]))
   if (state === undefined) return { kind: 'none' }
@@ -253,7 +262,7 @@ export async function diagnoseStoppedFake(engine, { attempt, home, shown, model,
   const oom = await diagnoseOutOfMemory(engine, { what, texts: [logTail.join('\n')], boot, host: sandboxHost(home) })
   if (oom.kind === 'out_of_memory') return { kind: 'stopped', fixBy: oom.fixBy, services, hint: oom.hint }
   const { again, retry } = WORDS[attempt]
-  return { kind: 'stopped', services, ...blameFake(state, logTail, { did: `stopped just after it started${again}`, shown, retry }) }
+  return { kind: 'stopped', services, ...blameFake(ctx, state, logTail, { did: `stopped just after it started${again}`, shown, retry }) }
 }
 
 /**

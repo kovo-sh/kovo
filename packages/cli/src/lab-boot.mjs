@@ -36,6 +36,7 @@ import {
 } from 'node:fs'
 import { basename, join, posix, win32 } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
+import { updateCommand, updateKovo } from './install-behind.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import {
@@ -189,7 +190,7 @@ const LAB_ENV_FILES = [['.env.example'], ['.env'], ['.kovo', '.env']]
  *   reaches Clerk when the lab runs Clerk in test mode with no keys of the user's (`lab-clerk.mjs`)
  * @typedef {import('./lab-record.mjs').LabRestoreSpec} LabRestoreSpec
  * @typedef {import('./lab-record.mjs').LabRecord} LabRecord
- * @typedef {{ cwd: string, now: () => number, sleep: (ms: number) => Promise<void>,
+ * @typedef {import('./install-behind.mjs').InstallCtx & { cwd: string, now: () => number, sleep: (ms: number) => Promise<void>,
  *   runner: (command: string, args: string[], options?: object) => Promise<RunResult> }} LabCtx
  * @typedef {import('./lab-down.mjs').LabDownResult} LabDownResult
  */
@@ -205,15 +206,18 @@ function failed(stage, fixBy, services, hint, fixes = []) {
   }
 }
 
-/** The failure of a build of Kovo's own fake-vendor image. @param {string} name @param {FailedLabService[]} services */
-function ownBuildFailed(name, services) {
+/** The failure of a build of Kovo's own fake-vendor image. @param {LabCtx} ctx @param {string} name @param {FailedLabService[]} services */
+function ownBuildFailed(ctx, name, services) {
   const hint =
     `Building ${name} failed. It is Kovo's own image for the fake vendors, not a mistake in the lab file: change nothing ` +
     'there. The log tail shows the error. The build downloads packages from the npm registry, so first check this ' +
-    "computer's network (proxy, VPN, firewall) and run `kovo lab boot --json` again. If it fails the same way, update Kovo " +
-    'with `kovo upgrade`, then boot the lab again.'
-  const update = { text: 'Update Kovo, if the network works and the build still fails', command: 'kovo upgrade --json' }
-  return failed('build', 'kovo', services, hint, [update])
+    "computer's network (proxy, VPN, firewall) and run `kovo lab boot --json` again. If it fails the same way, " +
+    `${updateKovo(ctx, 'then boot the lab again')}.`
+  const update = updateCommand(ctx)
+  const fixes = update.kind === 'pinned'
+    ? []
+    : [{ text: 'Update Kovo, if the network works and the build still fails', command: update.command }]
+  return failed('build', 'kovo', services, hint, fixes)
 }
 
 /** Join repo-relative segments onto the engine's view of the repo (POSIX unless a Windows drive path). */
@@ -451,7 +455,7 @@ async function bootLab(ctx, input, secrets, egress) {
           return failed('build', blocks.kind === 'build_hosts_blocked' ? 'build_hosts' : 'compose_file', services, blocks.hint)
         const fault = diagnoseRegistryFault(`Building ${name}`, buildkitErrors(output(built)))
         if (fault.kind === 'network') return failed('build', 'network', services, fault.hint)
-        if (own) return ownBuildFailed(name, services)
+        if (own) return ownBuildFailed(ctx, name, services)
         const hint = `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.`
         return failed('build', 'compose_file', services, hint)
       }
@@ -498,7 +502,7 @@ async function bootLab(ctx, input, secrets, egress) {
         }))
   if (started.kind === 'failed') {
     const { up } = started
-    const why = await diagnoseFailedUp(engine, {
+    const why = await diagnoseFailedUp(ctx, engine, {
       attempt: 'boot', home: input.home, repo: repoDir, shown, model, override, lab, up, boot, secrets, signIn: signInFile, supabase,
     })
     return failed(why.stage, why.fixBy, why.services, why.hint + (why.known ? '' : reusedVolumesNote(volumes)), why.fixes)
@@ -518,7 +522,7 @@ async function bootLab(ctx, input, secrets, egress) {
 
   /** Why a step after `up` failed when one of Kovo's fakes stopped, else null. @returns {Promise<LabBootResult | null>} */
   const stoppedFake = async () => {
-    const fake = await diagnoseStoppedFake(engine, { attempt: 'boot', home: input.home, shown, model, lab, boot })
+    const fake = await diagnoseStoppedFake(ctx, engine, { attempt: 'boot', home: input.home, shown, model, lab, boot })
     return fake.kind === 'none' ? null : failed('health', fake.fixBy, fake.services, fake.hint)
   }
 

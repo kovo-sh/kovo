@@ -1,6 +1,7 @@
 // `kovo upgrade` passive update hint: latest published release lookup + 1-line "newer release" notice.
 import { httpRequest } from './http.mjs'
-import { DEFAULT_IMAGE_TAG, compareVersions } from './version.mjs'
+import { updateCommand } from './install-behind.mjs'
+import { DEFAULT_IMAGE_TAG, compareVersions, installSource } from './version.mjs'
 
 export const RELEASES_LATEST_API = 'https://api.github.com/repos/kovo-sh/kovo/releases/latest'
 const COMMITS_API = 'https://api.github.com/repos/kovo-sh/kovo/commits'
@@ -8,7 +9,7 @@ const LOOKUP_TIMEOUT_MS = 1_500
 /** GitHub ends its own slow requests with HTTP 504 after about 10 s; a lookup the user waits for must see that answer. */
 const PATIENT_TIMEOUT_MS = 15_000
 const RETRY_PAUSES_MS = [2_000, 4_000, 8_000]
-export const UPGRADE_COMMAND = 'npx @kovo-sh/cli@latest upgrade'
+export { UPGRADE_COMMAND } from './install-behind.mjs'
 const RELEASE_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /** `-1 | 0 | 1` with SemVer prerelease ordering at the core-version tie (`0.0.7-rc.1 < 0.0.7`). */
@@ -129,9 +130,14 @@ function updateHintEnabled(ctx, flags) {
   return Boolean(process.stdout.isTTY) && !process.env.NODE_TEST_CONTEXT && !env.CI
 }
 
-/** 1-line non-blocking "newer release available" hint for text-mode `doctor` / `status` / `upgrade`. */
+/**
+ * 1-line non-blocking "newer release available" hint for text-mode `doctor` / `status` / `upgrade`. A git install follows its
+ * ref, not the releases, so it gets none.
+ */
 export async function maybePrintUpdateHint(ctx, flags, currentTag) {
   if (!updateHintEnabled(ctx, flags)) return null
+  const update = updateCommand(ctx)
+  if (update.kind === 'pinned' || (ctx.installSource ?? installSource)().kind !== 'package') return null
   let latest = null
   try {
     if (typeof ctx.latestRelease === 'function') latest = await ctx.latestRelease()
@@ -146,6 +152,6 @@ export async function maybePrintUpdateHint(ctx, flags, currentTag) {
   const current = RELEASE_TAG_RE.test(String(currentTag ?? '')) ? String(currentTag) : DEFAULT_IMAGE_TAG
   if (compareReleaseTags(latest, current) <= 0) return null
   const tag = latest.startsWith('v') ? latest : `v${latest}`
-  ctx.err(`[kovo] Update available: Kovo ${tag} (you have ${current.startsWith('v') ? current : `v${current}`}) — run \`${UPGRADE_COMMAND}\``)
+  ctx.err(`[kovo] Update available: Kovo ${tag} (you have ${current.startsWith('v') ? current : `v${current}`}) — run \`${update.command}\``)
   return tag
 }

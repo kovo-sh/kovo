@@ -39,6 +39,9 @@ import {
   URL_,
 } from './helpers/lab-supabase-repo.mjs'
 
+/** The install the update advice is for. */
+const INSTALL = { platform: 'linux', env: {}, installSource: () => ({ kind: 'package' }) }
+
 const ENV = {
   secret: 'KOVO_SUPABASE_JWT_SECRET',
   anon: 'KOVO_SUPABASE_ANON_KEY',
@@ -505,6 +508,7 @@ test('a stack that does not start is explained by its first broken service', asy
   ]
   const diagnose = (states, tail = []) =>
     diagnoseSupabaseStart(
+      INSTALL,
       states,
       async () => tail,
       () => [],

@@ -13,6 +13,9 @@ import {
 import { diagnoseSupabaseStart } from '../packages/cli/src/lab-supabase.mjs'
 import { block, lab, override } from './helpers/lab-supabase-repo.mjs'
 
+/** The install the update advice is for. */
+const INSTALL = { platform: 'linux', env: {}, installSource: () => ({ kind: 'package' }) }
+
 const SKIPPED = `
   -- create table public.only_a_comment (id int);
   create table if not exists public.accounts (id uuid primary key, plan text not null);
@@ -88,6 +91,8 @@ test("the app's migrations start only once Storage is healthy and its tables are
   assert.ok(script.includes(said))
   const failed = [{ service: 'supabase-migrate', state: 'exited', health: '', exitCode: 1 }]
   const tail = async () => [said]
-  const diagnosis = await diagnoseSupabaseStart(failed, tail, () => assert.fail('no SQL is read'))
+  const diagnosis = await diagnoseSupabaseStart(INSTALL, failed, tail, () =>
+    assert.fail('no SQL is read'),
+  )
   assert.equal(diagnosis.fixBy, 'kovo')
 })

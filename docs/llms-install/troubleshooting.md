@@ -37,6 +37,11 @@ a running server to the new CLI's image by itself; only a `--tag` you pass or `K
 `kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` never swaps the server alone. It says when
 the install is already the newest commit of its ref, and otherwise gives the installer line for that same ref.
 
+To update a Kovo the installer put in place, run the same installer line again, then `kovo setup --json`: `kovo upgrade`
+alone only moves the server to the release of the CLI that is already there. An install made with `KOVO_INSTALL_REF` set to
+one commit has no update; install a branch or the newest release instead. When Kovo itself says to update, it prints
+the exact command for this install.
+
 ## Setting up on a remote machine (SSH)
 
 Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
