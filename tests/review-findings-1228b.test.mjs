@@ -271,21 +271,25 @@ test('an engine that is just starting its next program has not ended', onLinux, 
   assert.deepEqual(pc.kept(), [])
 })
 
-test('the real kernel: a process that starts one program after another is alive at every look', onLinux, async t => {
-  const pc = restarted(t)
-  put(pc.p.dockerdRootless, '#!/bin/sh\nexec "$0"\n', 0o755)
-  const own = { cwd: pc.homedir, env: pc.env }
-  const { child } = startForTest(t, pc.p.dockerdRootless, [], own)
-  put(pc.p.pidfile, `${child.pid}\n`)
-  const looks = []
-  for (let i = 0; i < 1000; i++) looks.push((await engineProcess(pc.host())).kind)
-  assert.deepEqual([...new Set(looks)], ['background'])
+test(
+  'the real kernel: a process that starts one program after another is alive at every look',
+  onLinux,
+  async t => {
+    const pc = restarted(t)
+    put(pc.p.dockerdRootless, '#!/bin/sh\nexec "$0"\n', 0o755)
+    const own = { cwd: pc.homedir, env: pc.env }
+    const { child } = startForTest(t, pc.p.dockerdRootless, [], own)
+    put(pc.p.pidfile, `${child.pid}\n`)
+    const looks = []
+    for (let i = 0; i < 1000; i++) looks.push((await engineProcess(pc.host())).kind)
+    assert.deepEqual([...new Set(looks)], ['background'])
 
-  const ended = new Promise(done => child.on('close', done))
-  child.kill('SIGKILL')
-  await ended
-  assert.equal((await engineProcess(pc.host())).kind, 'not_running')
-})
+    const ended = new Promise(done => child.on('close', done))
+    child.kill('SIGKILL')
+    await ended
+    assert.equal((await engineProcess(pc.host())).kind, 'not_running')
+  },
+)
 
 test('damaged data is moved only when no live process has it open', onLinux, async t => {
   const pc = restarted(t)
