@@ -15,6 +15,7 @@ import { downloadErrorText } from './download-error.mjs'
  *   writeFile(path: string, data: Uint8Array | string): Promise<void>,
  *   readFile(path: string, encoding: 'utf8'): Promise<string>,
  *   rm(path: string, opts: { recursive: true, force: true }): Promise<void>,
+ *   access(path: string): Promise<void>,
  * }} RuntimeFs
  * @typedef {{
  *   exec: Exec, fetch: typeof fetch, fs: RuntimeFs, homedir: () => string, log: (line: string) => void,
@@ -94,6 +95,8 @@ export const PINS = {
 
 const kovoDir = ctx => join(ctx.homedir(), '.kovo')
 const distroDir = ctx => join(kovoDir(ctx), 'wsl')
+/** The disk `wsl --import` makes in {@link distroDir}. */
+const distroDisk = ctx => join(distroDir(ctx), 'ext4.vhdx')
 const downloadsDir = ctx => join(kovoDir(ctx), 'downloads', 'windows')
 const blocked = (reason, remediation = [{ title: 'Retry Kovo setup', command: RESUME_COMMAND }]) => ({ kind: 'blocked', reason, remediation })
 
@@ -390,22 +393,53 @@ async function elevate(ctx, { enableFeatures, msi }) {
   return { kind: 'exited', code: Number(m[1]) }
 }
 
+/**
+ * Windows lists its distros in the registry. When Kovo's is not listed but its disk is still there, that disk holds Kovo's
+ * data: register it again as it is. WSL leaves the file alone when that fails, and so does Kovo.
+ * @param {RuntimeCtx} ctx @returns {Promise<InstallResult>}
+ */
+async function adoptDistro(ctx) {
+  const disk = distroDisk(ctx)
+  ctx.log(`windows: registering the kovo distro again from ${disk}`)
+  const added = await run(ctx, 'wsl', ['--import-in-place', DISTRO, disk])
+  if (added.code !== 0) {
+    return blocked(`The disk of Kovo's WSL distro is still at ${disk}, but WSL could not use it: ${wslFailure(added)}. Setup left it ` +
+      'as it is and made no new one. Run setup again; if it says the same, restart Windows first. To start with a new, empty ' +
+      'sandbox instead, move that file to another folder, then run setup again.')
+  }
+  // provision.sh writes this line last. Running the script again on a distro with data changes none of the data.
+  const provisioned = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'grep', '-q', '^appendWindowsPath', '/etc/wsl.conf'])
+  if (provisioned.code !== 0) return provisionDistro(ctx, { title: 'Retry Kovo setup', command: RESUME_COMMAND })
+  return startDistro(ctx)
+}
+
 /** Import the pinned Alpine rootfs as the `kovo` distro, provision Docker, and start dockerd. */
 async function createDistro(ctx) {
+  // Only "no such file" means that there is no disk.
+  const noDisk = await ctx.fs.access(distroDisk(ctx)).then(() => false, error => error?.code === 'ENOENT')
+  if (!noDisk) return adoptDistro(ctx)
   const rootfs = await download(ctx, PINS.alpineRootfs[ctx.arch])
   if (rootfs.kind === 'failed') return blocked(rootfs.reason)
   await ctx.fs.mkdir(distroDir(ctx), { recursive: true })
   const imp = await run(ctx, 'wsl', ['--import', DISTRO, distroDir(ctx), rootfs.path, '--version', '2'])
   if (imp.code !== 0) return blocked(`wsl --import failed (code ${imp.code}): ${wslText(imp.stderr || imp.stdout).trim()}`)
+  return provisionDistro(ctx, { title: 'Remove the half-built distro, then retry setup', command: 'kovo uninstall' })
+}
+
+/** @param {RuntimeCtx} ctx @param {Remediation} fix what to do when it fails @returns {Promise<InstallResult>} */
+async function provisionDistro(ctx, fix) {
   const script = await ctx.fs.readFile(join(ASSETS, 'provision.sh'), 'utf8')
   const prov = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-s'], { input: script })
   if (prov.code !== 0 || !prov.stdout.includes('KOVO_PROVISIONED')) {
-    return blocked(`Provisioning the kovo distro failed (code ${prov.code}): ${wslText(prov.stderr).trim().slice(-400)}`, [
-      { title: 'Remove the half-built distro, then retry setup', command: 'kovo uninstall' },
-    ])
+    return blocked(`Provisioning the kovo distro failed (code ${prov.code}): ${wslText(prov.stderr).trim().slice(-400)}`, [fix])
   }
   // Restart the distro so the wsl.conf written by provisioning takes effect.
   await run(ctx, 'wsl', ['--terminate', DISTRO])
+  return startDistro(ctx)
+}
+
+/** @param {RuntimeCtx} ctx @returns {Promise<InstallResult>} */
+async function startDistro(ctx) {
   const engine = await ensureDistroDockerd(ctx)
   if (engine.kind !== 'up') return engine
   ctx.log('windows: kovo distro ready')

@@ -15,6 +15,7 @@ import { extractTarGz } from '../extract-tgz.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { mirrorRegistryLogins, userDockerConfigDir } from './docker-registry-logins.mjs'
+import { protectDataDisk } from './macos-data-disk.mjs'
 
 /** Colima profile Kovo owns; never the user's `default` profile. */
 export const COLIMA_PROFILE = 'kovo'
@@ -38,7 +39,8 @@ const SIGKILL_EXIT = 137
  * @typedef {{ id: string, version: string, url: string, sha256: string, layout: AssetLayout, dest: (p: MacPaths) => string }} PinnedAsset
  * @typedef {{ root: string, bin: string, dockerConfig: string, plugins: string, downloads: string, colima: string,
  *   limactl: string, docker: string, compose: string, buildx: string, userDockerConfig: string,
- *   colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string }} MacPaths
+ *   colimaProfileDir: string, kovoSocket: string, logFile: string, colimaLogDir: string, dataDisk: string,
+ *   colimaRecord: string }} MacPaths
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
  * @typedef {{ env: Record<string, string | undefined>, timeoutMs: number }} ExecOpts
@@ -46,7 +48,8 @@ const SIGKILL_EXIT = 137
  * @typedef {{
  *   exec: Exec,
  *   fetch: (url: string) => Promise<{ ok: boolean, status: number, arrayBuffer: () => Promise<ArrayBuffer> }>,
- *   fs: { mkdir: Function, writeFile: Function, rm: Function, chmod: Function, rename: Function, access: Function },
+ *   fs: { mkdir: Function, writeFile: Function, rm: Function, chmod: Function, rename: Function, access: Function,
+ *     open: Function, readFile: Function },
  *   homedir: () => string,
  *   log: (line: string) => void,
  *   env: Record<string, string | undefined>,
@@ -147,6 +150,8 @@ export function macPaths(ctx) {
     kovoSocket: join(home, '.colima', COLIMA_PROFILE, 'docker.sock'),
     logFile: join(home, '.kovo', 'logs', 'runtime.log'),
     colimaLogDir: join(home, '.colima', '_lima', `colima-${COLIMA_PROFILE}`),
+    dataDisk: join(home, '.colima', '_lima', '_disks', `colima-${COLIMA_PROFILE}`, 'datadisk'),
+    colimaRecord: join(home, '.colima', '_store', `colima-${COLIMA_PROFILE}.json`),
   }
 }
 
@@ -408,6 +413,8 @@ async function ensureEngine(ctx) {
   if (found.kind === 'needs_buildx') return repairBuildx(ctx, paths, PINNED_ASSETS, found)
   if (!(await exists(ctx, paths.colima))) return noEngine(ctx, paths)
   log(ctx, `ensureRunning: starting the Kovo Colima profile "${COLIMA_PROFILE}"`)
+  const disk = await protectDataDisk(ctx, paths)
+  if (disk.kind === 'unknown') return blocked(paths, disk.reason)
   const env = kovoEnv(ctx, paths)
   const start = await run(ctx, paths.colima, ['start', '--profile', COLIMA_PROFILE], { env, timeoutMs: COLIMA_START_TIMEOUT_MS })
   if (start.code !== 0) {
@@ -606,6 +613,8 @@ async function installWith(ctx, assets) {
   // `colima start` on an existing profile boots the old VM and reattaches its data disk instead of creating one.
   const reuse = (await exists(ctx, paths.colimaProfileDir)) ? reusedVm(paths, 'was stopped and is started again') : FRESH
   if (reuse.kind === 'reused') log(ctx, reuse.notice)
+  const disk = await protectDataDisk(ctx, paths)
+  if (disk.kind === 'unknown') return blocked(paths, disk.reason)
   log(ctx, `starting Colima (this downloads a VM image the first time; can take several minutes)`)
   const start = await run(ctx, paths.colima, [...COLIMA_START_ARGS], { env, timeoutMs: COLIMA_START_TIMEOUT_MS })
   if (start.stdout.trim()) log(ctx, `colima stdout:\n${start.stdout.trim()}`)

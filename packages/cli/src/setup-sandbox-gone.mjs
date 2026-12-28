@@ -74,7 +74,8 @@ function vmLeft({ homedir }) {
   const disk = look(homedir, p.disk)
   if (disk === 'unknown') return unreadable(p.vm)
   if (disk === 'absent') return stillRuns(p.pidfile, p.disk) ? RUNS_WITHOUT_FILES : GONE
-  // With both records the install boots this very disk. Without one it would create a new disk in its place.
+  // With both records the install boots this very disk. Without one the start has to find out what the disk is, and may end
+  // up keeping it under another name (`linux-vm-disk.mjs`): here the programs are gone too, so the user decides first.
   if (look(homedir, p.provisioned) === 'present' && look(homedir, p.instance) === 'present') return PROGRAMS_GONE
   return kept(`The disk of Kovo's sandbox is still in ${p.vm}, but the files that belong to it are not, so setup did not replace ` +
     `it. Put them back, or delete that folder if you do not need its data, ${AGAIN}.`)
