@@ -398,12 +398,10 @@ export class ProviderCircuitBreakerRouter {
     const state = this.providers.get(id)?.failback
     const untilMs = failbackDemotedUntilMs(state)
     if (now >= untilMs) return untilMs
-    const fallbacks = candidates
-      .slice(candidates.findIndex(c => c.id === id) + 1)
-      .filter(c => {
-        const availability = this.availability(c.id, now)
-        return availability === 'routable' || availability === 'probe'
-      })
+    const fallbacks = candidates.slice(candidates.findIndex(c => c.id === id) + 1).filter(c => {
+      const availability = this.availability(c.id, now)
+      return availability === 'routable' || availability === 'probe'
+    })
     const standIn = fallbacks.find(c => this.isHealthy(c.id, now)) ?? fallbacks[0]
     if (!standIn || this.fallbackVerdict(standIn.id, id, now) === null) return untilMs
     return effectiveFailbackDemotedUntilMs(state, this.slowFallbackHoldMs())
