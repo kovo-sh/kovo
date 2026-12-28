@@ -131,6 +131,7 @@ const SIMPLE_ESCAPES: ReadonlyMap<string, string> = new Map([
   ['n', '\n'],
   ['r', '\r'],
   ['t', '\t'],
+  ['v', '\v'],
 ])
 const LAST_CODE_POINT = 0x10ffff
 const HEX_DIGITS = '0123456789abcdef'
@@ -154,34 +155,83 @@ function hexEscapeAt(text: string, at: number): { char: string; end: number } | 
   return i - from === width ? { char: String.fromCharCode(code), end: i } : null
 }
 
-/** One left-to-right pass over the backslash escapes of a string literal; any other backslash stays as sent. */
+/** ECMA-262 LineContinuation: a backslash before a line terminator stands for nothing. */
+// @syntactic-regex: wire-grammar ECMA-262 LineTerminatorSequence
+const LINE_ENDS: readonly string[] = ['\r\n', '\n', '\r', '\u2028', '\u2029']
+
+/**
+ * What the backslash at `at` and the characters it governs name, and where they end. Past the named, hex and octal
+ * escapes, ECMA-262 has a backslash before any other character name that character (a template literal's `` \` `` and
+ * `\$`). A cut or malformed `\x` / `\u` names nothing and stays as sent, as does a backslash that ends the text.
+ */
+function escapeAt(text: string, at: number): { char: string; end: number } {
+  const next = text[at + 1],
+    simple = next === undefined ? undefined : SIMPLE_ESCAPES.get(next),
+    asSent = { char: '\\', end: at + 1 }
+  if (next === undefined) return asSent
+  if (simple !== undefined) return { char: simple, end: at + 2 }
+  if (next === 'x' || next === 'u') return hexEscapeAt(text, at) ?? asSent
+  const lineEnd = LINE_ENDS.find(end => text.startsWith(end, at + 1))
+  if (lineEnd !== undefined) return { char: '', end: at + 1 + lineEnd.length }
+  // LegacyOctalEscapeSequence, one byte at most: `\0`, `\351`.
+  let code = 0,
+    end = at + 1
+  for (; end < at + 4; end++) {
+    const digit = hexDigit(text[end])
+    if (digit < 0 || digit > 7 || code * 8 + digit > 0xff) break
+    code = code * 8 + digit
+  }
+  return end > at + 1 ? { char: String.fromCharCode(code), end } : { char: '', end: at + 1 }
+}
+
+/** One left-to-right pass over the backslash escapes of a string or template literal. */
 function decodeBackslashEscapes(text: string): string {
   let out = '',
     from = 0
   for (let at = text.indexOf('\\'); at >= 0; at = text.indexOf('\\', from)) {
-    const simple = SIMPLE_ESCAPES.get(text[at + 1] ?? ''),
-      escape = simple === undefined ? hexEscapeAt(text, at) : { char: simple, end: at + 2 }
-    out += text.slice(from, at) + (escape?.char ?? '\\')
-    from = escape?.end ?? at + 1
+    const escape = escapeAt(text, at)
+    out += text.slice(from, at) + escape.char
+    from = escape.end
   }
   return out + text.slice(from)
 }
 
+// kovo-cap: physical:OWNER_BINDING_DECODED_CHARS — characters of decoded spellings read per exchange across every escape
+// level; an exchange past it is unread (fail closed). A level can peel one escape off the whole text, so it bounds time.
+const MAX_DECODED_CHARS = 16 * MAX_WIRE_BODY_CHARS
+
+/** What reading one exchange has cost: JSON nodes (documents inside strings included) and decoded spellings of texts. */
+interface WalkBudget {
+  nodes: number
+  decodedChars: number
+}
+
+/** Every delimited run percent-decoded, `+` kept and as a space: the parts of a URL in a text are encoded once more. */
+const percentDecoded = (text: string): string[] =>
+  text.includes('%') || text.includes('+')
+    ? [text, text.replaceAll('+', ' ')].map(reading =>
+        rawTokens(reading)
+          .map(t => decodeComponentOrNull(t) ?? t)
+          .join('\n'),
+      )
+    : []
+
 /**
- * A text as sent and with its backslash escapes decoded (source code or JSON read as text), each also with every
- * delimited run percent-decoded (`+` kept, and as a space): the parts of a URL inside it are encoded once more.
+ * A text (source code, or JSON read as text) at every level of backslash and percent escapes, down to where decoding
+ * changes nothing: a JSON document in a string literal is escaped twice. Each level counts, as a value may itself hold a
+ * backslash. `false` past the budget: the escapes left may hide a value.
  */
-const addText = (out: CarriedValues, text: string): true => {
-  for (const spelling of new Set([text, decodeBackslashEscapes(text)])) {
+function addText(out: CarriedValues, text: string, budget: WalkBudget): boolean {
+  const spellings = new Set([text])
+  // A `Set` also visits what is added while it is iterated. Each decoding shortens the text or removes delimiters.
+  for (const spelling of spellings) {
     addRendered(out, spelling)
-    if (spelling.includes('%') || spelling.includes('+'))
-      for (const reading of new Set([spelling, spelling.replaceAll('+', ' ')]))
-        addRendered(
-          out,
-          rawTokens(reading)
-            .map(t => decodeComponentOrNull(t) ?? t)
-            .join('\n'),
-        )
+    for (const next of [decodeBackslashEscapes(spelling), ...percentDecoded(spelling)]) {
+      if (spellings.has(next)) continue
+      budget.decodedChars += next.length
+      if (budget.decodedChars > MAX_DECODED_CHARS) return false
+      spellings.add(next)
+    }
   }
   return true
 }
@@ -200,11 +250,6 @@ const addNumerals = (out: CarriedValues, wj: Extract<WireJson, { kind: 'unique' 
   for (const numeral of wj.exactNumerals.values()) out.exact.add(normVal(numeral))
 }
 
-/** JSON nodes visited while reading one exchange, documents inside string leaves included. */
-interface WalkBudget {
-  nodes: number
-}
-
 /**
  * Every key and leaf of a decoded value. A string counts whole, as a text (a value may stand inside a list or a URL), and
  * as the JSON document it may hold (tRPC / GraphQL over GET, a JSON form field). The stack is explicit, so depth costs
@@ -219,7 +264,7 @@ function addValue(out: CarriedValues, root: unknown, budget: WalkBudget): boolea
     if (node === null || node === undefined) continue
     if (typeof node === 'string') {
       out.exact.add(normVal(node))
-      addText(out, node)
+      if (!addText(out, node, budget)) return false
       const lead = node.trimStart()[0]
       if (lead !== '{' && lead !== '[' && lead !== '"') continue
       const wj = parseWireJsonText(node)
@@ -290,7 +335,7 @@ function addTarget(out: CarriedValues, target: string, budget: WalkBudget): bool
     const decoded = decodeComponentOrNull(raw)
     if (decoded === null) return false
     out.exact.add(normVal(raw)).add(normVal(decoded))
-    addText(out, decoded)
+    if (!addText(out, decoded, budget)) return false
   }
   return addParams(out, query, budget)
 }
@@ -304,7 +349,8 @@ function addMultipart(
   const envelope = decodeMultipartEnvelope(contentType, text)
   if (envelope === null) return false
   // The whole text holds the part headers; markup in a part may swallow the epilogue, so both ends also stand alone.
-  for (const t of [text, envelope.preamble, envelope.epilogue]) addText(out, t)
+  for (const t of [text, envelope.preamble, envelope.epilogue])
+    if (!addText(out, t, budget)) return false
   return envelope.parts.every(part => {
     for (const v of [part.name ?? '', ...part.headerValues]) out.exact.add(normVal(v))
     // RFC 7578 4.4: a part that declares no type is a plain text field.
@@ -317,8 +363,7 @@ function addMultipart(
 function addHtml(out: CarriedValues, text: string, budget: WalkBudget): boolean {
   const { values, truncated } = htmlWireValues(text)
   // An HTML reader leaves a DTD-declared entity unexpanded; an XML one would not.
-  if (truncated || text.includes('<!ENTITY')) return false
-  addText(out, text)
+  if (truncated || text.includes('<!ENTITY') || !addText(out, text, budget)) return false
   return values.every(
     v =>
       v.kind === 'markup' || // comments and dropped attributes: the text above holds their source
@@ -349,9 +394,9 @@ function addWireLeaves(
     case 'ndjson':
     case 'flight':
     case 'sse':
-      return addText(out, body)
+      return addText(out, body, budget)
     default:
-      return sniffed && addText(out, body)
+      return sniffed && addText(out, body, budget)
   }
 }
 
@@ -390,7 +435,7 @@ function addBody(
   if (type === 'text/html' || type === 'application/xhtml+xml') return addHtml(out, text, budget)
   if (isLeafCodecType(type)) return addWireLeaves(out, text, contentType, budget)
   // A DTD-declared entity stays unexpanded in a text reading.
-  const addPlain = (): boolean => !text.includes('<!ENTITY') && addText(out, text)
+  const addPlain = (): boolean => !text.includes('<!ENTITY') && addText(out, text, budget)
   if (isJsonType(type) || startsJson(t)) {
     const wj = parseWireJsonText(text)
     switch (wj.kind) {
@@ -410,13 +455,13 @@ function addBody(
     }
   }
   if (type === 'application/x-www-form-urlencoded')
-    return addText(out, text) && addParams(out, text, budget)
+    return addText(out, text, budget) && addParams(out, text, budget)
   if (type.startsWith('multipart/') || (type === '' && t.startsWith('--')))
     return level === 'message' && addMultipart(out, text, contentType, budget)
   if (type !== '') return (type.startsWith('text/') || isTextApplicationType(type)) && addPlain()
   if (t.startsWith('<')) return addHtml(out, text, budget)
   if (t.includes('=') && !t.includes('\n'))
-    return addText(out, text) && addParams(out, text, budget)
+    return addText(out, text, budget) && addParams(out, text, budget)
   // The leaf codec reads malformed JSON as cut; here it is prose.
   if (startsJson(t)) return addPlain()
   return addWireLeaves(out, text, '', budget)
@@ -494,7 +539,7 @@ function addResponse(out: CarriedValues, step: ImpactStep, budget: WalkBudget): 
 function carried(step: ImpactStep, isUnread: (step: ImpactStep) => boolean): CarriedValues | null {
   const request = wholeRequestBody(step),
     out = noValues(),
-    budget: WalkBudget = { nodes: 0 }
+    budget: WalkBudget = { nodes: 0, decodedChars: 0 }
   if (request === null || isUnread(step)) return null
   const whole =
     addTarget(out, step.pathAndQuery ?? step.route ?? '', budget) &&
