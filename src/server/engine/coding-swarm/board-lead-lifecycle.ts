@@ -38,7 +38,7 @@ import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
-import { claimNameOf, type FrontierClaim } from './board-frontier.ts'
+import { claimNameOf, leadNamesOperation, type FrontierClaim } from './board-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import {
@@ -407,11 +407,8 @@ export class BoardLeadLifecycle {
     const lease = this.frontier.get(claimNameOf(claim))
     if (lease !== undefined) return lease.workerId
     if (claim.kind === 'source_dir') return null
-    const at = { origin: claim.origin, operationKey: claim.route }
-    const holders = this.rows().flatMap(({ lead: { origin, route }, state }) =>
-      state.kind === 'claimed' && route !== null && operationMatchesLeadRoute({ origin, route }, at)
-        ? [state.workerId]
-        : [],
+    const holders = this.rows().flatMap(({ lead, state }) =>
+      state.kind === 'claimed' && leadNamesOperation(lead, claim) ? [state.workerId] : [],
     )
     return holders.find(h => h !== reader) ?? holders[0] ?? null
   }
