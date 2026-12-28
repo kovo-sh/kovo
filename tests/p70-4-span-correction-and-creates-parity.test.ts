@@ -1,7 +1,8 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): a contradicted conviction goes back to its reviewer once, like an unestablished one; a
- * check that contradicts itself and one that cannot be read settle under their own reasons; and both prompts say that a
- * create is restricted only by a create rule. Whether the live model applies that rule is a live property, not measured here:
+ * check that lists a contradiction beside another verdict counts as one; one that cannot be read has its own
+ * reason; and both prompts say that a create is restricted only by a create rule.
+ * Whether the live model applies that rule is a live property, not measured here:
  * the loopback model's reports are scripted, and the tests pin what it is told and what the host does with its answer.
  */
 import assert from 'node:assert/strict'
@@ -90,19 +91,23 @@ const abstains = (reason: string, requests: number, sentBack: number) => ({
 })
 
 describe('1. a contradicted conviction goes back once', () => {
-  test('TP: the exact finding comes back, and the corrected call passes the whole check', async t => {
-    const { bodies, end } = await reviewed(t, [WRONG, CONTRADICTED, RIGHT, CONSISTENT])
-    assert.deepEqual(end, {
-      ...{ outcomes: { judged: 1 }, persisted: 1, requests: 4, sentBack: 1, retried: 0 },
+  for (const [verdict, report] of [
+    ['contradicted', CONTRADICTED],
+    ['consistent', SELF_INCONSISTENT],
+  ] as const)
+    test(`TP, verdict ${verdict}: the exact finding comes back, and the corrected call passes the whole check`, async t => {
+      const { bodies, end } = await reviewed(t, [WRONG, report, RIGHT, CONSISTENT])
+      assert.deepEqual(end, {
+        ...{ outcomes: { judged: 1 }, persisted: 1, requests: 4, sentBack: 1, retried: 0 },
+      })
+      const [asked, , corrected, rechecked] = bodies as [string, string, string, string]
+      const rejection = 'rejected (span_claim_mismatch)'
+      assert.ok(!asked.includes(rejection) && corrected.includes(rejection))
+      assert.ok(corrected.includes(LINE) && corrected.includes('CLAIM UNDER REVIEW'))
+      assert.ok(rechecked.includes('The rotate handler has no role check.'))
+      for (const earlier of ['The list handler has no role check.', rejection, SLIP.evidence])
+        assert.ok(!rechecked.includes(earlier), earlier)
     })
-    const [asked, , corrected, rechecked] = bodies as [string, string, string, string]
-    const rejection = 'rejected (span_claim_mismatch)'
-    assert.ok(!asked.includes(rejection) && corrected.includes(rejection))
-    assert.ok(corrected.includes(LINE) && corrected.includes('CLAIM UNDER REVIEW'))
-    assert.ok(rechecked.includes('The rotate handler has no role check.'))
-    for (const earlier of ['The list handler has no role check.', rejection, SLIP.evidence])
-      assert.ok(!rechecked.includes(earlier), earlier)
-  })
 
   // Every script goes on with replies that would convict, so one more correction would show.
   const FINAL = [
@@ -120,7 +125,17 @@ describe('1. a contradicted conviction goes back once', () => {
     [
       'a self-contradicting check of the correction',
       [WRONG, CONTRADICTED, RIGHT, SELF_INCONSISTENT],
-      'span_claim_self_inconsistent',
+      'span_claim_mismatch',
+    ],
+    [
+      'a self-contradicting check, contradicted again',
+      [WRONG, SELF_INCONSISTENT, RIGHT, CONTRADICTED],
+      'span_claim_mismatch',
+    ],
+    [
+      'the same call repeated after a self-contradicting check',
+      [WRONG, SELF_INCONSISTENT, WRONG],
+      'span_claim_mismatch',
     ],
     ['the same call repeated', [WRONG, CONTRADICTED, WRONG], 'span_claim_mismatch'],
     [
@@ -146,12 +161,7 @@ describe('1. a contradicted conviction goes back once', () => {
   })
 })
 
-describe('2. a check that gives no usable report says which way it failed', () => {
-  test('CLEAN: a self-contradicting check gets no correction and no second draw', async t => {
-    const { end } = await reviewed(t, [WRONG, SELF_INCONSISTENT, RIGHT, CONSISTENT])
-    assert.deepEqual(end, abstains('span_claim_self_inconsistent', 2, 0))
-  })
-
+describe('2. a check that gives no usable report says so', () => {
   test('CLEAN: an unreadable check is asked twice more, never the reviewer', async t => {
     const unread = [UNREADABLE, UNREADABLE, UNREADABLE]
     const { end } = await reviewed(t, [WRONG, ...unread, RIGHT, CONSISTENT])

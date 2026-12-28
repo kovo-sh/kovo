@@ -114,7 +114,7 @@ describe('HostReviewFault', () => {
       ])
       assert.deepEqual([persisted, abstained], [[], []], 'nothing is settled')
       assert.deepEqual(summary.spanClaims, {
-        ...{ consistent: 0, contradicted: 0, self_inconsistent: 0 },
+        ...{ consistent: 0, contradicted: 0 },
         ...{ not_established: 0, decode_failed: 0 },
       })
     }

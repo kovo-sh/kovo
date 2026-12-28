@@ -252,7 +252,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     const said = checkOver(() => filed('contradicted', 'line 3 has no guard'))
     assert.equal((await said.verify('a', signal)).kind, 'contradicted')
     const mixed = checkOver(() => filed('consistent', 'line 3 has no guard'))
-    assert.equal((await mixed.verify('a', signal)).kind, 'self_inconsistent')
+    assert.equal((await mixed.verify('a', signal)).kind, 'contradicted')
     assert.deepEqual([said.calls(), mixed.calls()], [1, 1])
   })
 

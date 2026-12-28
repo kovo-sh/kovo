@@ -159,7 +159,6 @@ const SEAM_COUNTERS = [
   'policy.review.source_only',
   'policy.review.span_claim.consistent',
   'policy.review.span_claim.contradicted',
-  'policy.review.span_claim.self_inconsistent',
   'policy.review.span_claim.not_established',
   'policy.review.span_claim.decode_failed',
   'policy.review.span_claim.sent_back',

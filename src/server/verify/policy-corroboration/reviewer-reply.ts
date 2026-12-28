@@ -187,8 +187,6 @@ export type ConvictionGapReason =
   | 'span_claim_mismatch'
   /** It found a claim neither the cited lines nor the probe establish. */
   | 'span_claim_not_established'
-  /** That check's report contradicts itself. */
-  | 'span_claim_self_inconsistent'
   /** That check returned no readable report, or none ran. */
   | 'span_claim_decode_failed'
 
@@ -261,8 +259,6 @@ export function settleAdjudicatedConviction(
       return { kind: 'gap', reason: 'span_claim_mismatch', detail: spanClaim.detail }
     case 'not_established':
       return { kind: 'gap', reason: 'span_claim_not_established', detail: spanClaim.detail }
-    case 'self_inconsistent':
-      return { kind: 'gap', reason: 'span_claim_self_inconsistent', detail: spanClaim.detail }
     case 'decode_failed':
       return { kind: 'gap', reason: 'span_claim_decode_failed', detail: spanClaim.detail }
     default:

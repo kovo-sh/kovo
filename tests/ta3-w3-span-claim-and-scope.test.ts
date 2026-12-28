@@ -155,12 +155,12 @@ describe('2. the overturning rules stand', () => {
       assert.ok(prompt.includes(rule), rule)
   })
 
-  test('a reported contradiction overturns, and one beside a consistent verdict verifies nothing', () => {
+  test('a reported contradiction overturns, whatever verdict stands beside it', () => {
     const contradictions = [{ claim: 'restricted', evidence: 'a deliberate open override' }]
     const decoded = (verdict: string) =>
       decodeSpanClaimReport(JSON.stringify({ contradictions, verdict })).kind
     assert.equal(decoded('contradicted'), 'contradicted')
-    assert.equal(decoded('consistent'), 'self_inconsistent')
+    assert.equal(decoded('consistent'), 'contradicted')
   })
 })
 
