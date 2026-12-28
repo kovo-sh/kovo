@@ -127,6 +127,8 @@ export function classifyProviderFailure(
   return classifyUntypedProviderError(error, msg, ctx)
 }
 
+const LOCAL_HOSTS = ['127.0.0.1', 'localhost']
+
 /**
  * The `fetch` of one provider attempt: credential stamping, outbound scrubbing, egress policy, stream watchdogs, usage
  * and telemetry. It sends the turn once (re-sent only to adapt a request knob the provider rejected); retries, failover
@@ -139,7 +141,7 @@ export function makeFetch(
   internal: MakeFetchInternalOptions,
 ): typeof fetch {
   const runtime = options.runtime ?? liveHostRuntime
-  const profileId = settings.id || undefined
+  const { id: profileId, model, protocol } = { ...settings, id: settings.id || undefined }
   const { attempt, argTracker, candidatePolicy } = internal
   const emitTelemetry = createTelemetryEmitter(options, {
     ...(profileId ? { profileId } : {}),
@@ -173,9 +175,7 @@ export function makeFetch(
       ? seamFetch(url, init)
       : EgressGateway.egressFetchStream(url, init, {
           allowLocalLab: false,
-          allowedLoopbackOnlyHosts: isLocalModelEnvEnabled()
-            ? ['127.0.0.1', 'localhost']
-            : undefined,
+          ...(isLocalModelEnvEnabled() ? { allowedLoopbackOnlyHosts: LOCAL_HOSTS } : {}),
           timeoutMs: totalTimeoutMs,
           maxResponseBytes: Math.max(responseLimit * 2, 4 * 1024 * 1024),
           ...(seamResolveHost ? { resolveHost: seamResolveHost } : {}),
@@ -357,11 +357,7 @@ export function makeFetch(
           const errText = errorBody.kind === 'read' ? errorBody.text : ''
           // Self-bounding: a rejected knob is dropped, a rejected effort value replaced at most twice before that.
           const strippedWire = withoutRejectedKnob(settings, wire, response.status, errText, a =>
-            options.onReasoningAdaptation?.({
-              ...a,
-              model: settings.model,
-              protocol: settings.protocol,
-            }),
+            options.onReasoningAdaptation?.({ ...a, model, protocol }),
           )
           if (strippedWire !== null) {
             wire = strippedWire
@@ -553,8 +549,8 @@ export function makeFetch(
                   truncatedToolCalls,
                   ...signals,
                 })
-                const generationId = failed ? null : usageAccumulator.responseIdSnapshot()
-                const lookup = [endpointOrigin, settings.key, generationId, wireFetch] as const
+                const id = failed ? null : usageAccumulator.responseIdSnapshot()
+                const lookup = [endpointOrigin, settings.key, id, wireFetch] as const
                 void attributeOpenRouterUpstream(lookup, usage, recordAttempt)
               }
             }
