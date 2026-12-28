@@ -12,7 +12,10 @@ import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './r
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
-import { DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, stackPaths } from './stack-files.mjs'
+import {
+  DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, scratchVolumeName, stackPaths,
+} from './stack-files.mjs'
+import { freeProject, prepareUp, stopOrDown } from './stack-guard.mjs'
 import { CliError, parseIntOption, readState, stackConnection } from './util.mjs'
 import { IMAGE_TAG_RE, imagesForTag, installSource, serverPin } from './version.mjs'
 
@@ -46,8 +49,9 @@ export function resolveStackConfig(ctx, home, flags = {}, { forUp = false } = {}
   const workerImage = pick(ctx.env.KOVO_WORKER_IMAGE, images.workerImage)
   const project = String(pick(ctx.env.KOVO_COMPOSE_PROJECT, state.project, DEFAULT_PROJECT))
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(project)) throw new CliError('KOVO_COMPOSE_PROJECT must be a lowercase compose project name.')
+  const scratchVolume = pick(ctx.env.KOVO_WORKER_SCRATCH_VOLUME, dotenv.KOVO_WORKER_SCRATCH_VOLUME, scratchVolumeName(project))
   // Kovo only answers on loopback origins (or KOVO_PUBLIC_ORIGIN): `origin` is the Host/Origin we present.
-  return { home, port, bind, tag, pin, kovoImage, workerImage, project, ...stackConnection({ bind, port }) }
+  return { home, port, bind, tag, pin, kovoImage, workerImage, project, scratchVolume, ...stackConnection({ bind, port }) }
 }
 
 /**
@@ -63,6 +67,7 @@ export function composeEnv(ctx, config, dockerSock) {
     KOVO_PORT: String(config.port),
     KOVO_BIND_HOST: config.bind,
     KOVO_DOCKER_SOCK: dockerSock.path,
+    KOVO_WORKER_SCRATCH_VOLUME: config.scratchVolume,
   }
 }
 
@@ -185,10 +190,46 @@ export async function runCompose(ctx, config, args, options = {}) {
   return ctx.runner(command, argv, { cwd: config.home, ...options, env: runtimeEnv(runtime, options.env ?? ctx.env) })
 }
 
+/** The Kovo home as the engine's compose sees it (its path inside the `kovo` WSL distro). */
+const engineHome = async (ctx, config) => (await stackRuntime(ctx, config)).composeArgv([config.home]).at(-1)
+
+/**
+ * A compose command on the stack. One that starts, stops or removes containers first makes sure that it reaches only Kovo's
+ * own (`stack-guard.mjs`). `leftAlone`: what `up`, `stop` or `down` left because it is not Kovo's, as a sentence.
+ * @returns {Promise<{ code: number, stdout: string, stderr: string, leftAlone?: string | null }>}
+ */
 export async function compose(ctx, config, args, options = {}) {
   const env = composeEnv(ctx, config, await stackDockerSocket(ctx, config))
-  return runCompose(ctx, config, [...composeProjectArgs(config), ...args], { ...options, env })
+  const onFiles = (command, more) => runCompose(ctx, config, [...composeProjectArgs(config), ...command], { ...more, env })
+  const run = () => onFiles(args, options)
+  if (!['up', 'stop', 'down'].includes(args[0])) return run()
+  const names = { home: await engineHome(ctx, config), project: config.project }
+  const port = { names, docker: command => runStackDocker(ctx, config, command), compose: command => onFiles(command, {}) }
+  if (args[0] !== 'up') return stopOrDown(port, args, run)
+  const leftAlone = await prepareUp(port)
+  if (leftAlone !== null) ctx.err(`[kovo] ${leftAlone}`)
+  return { ...(await run()), leftAlone }
 }
+
+/**
+ * `config` with the project name this home's stack gets: the recorded one, the user's `KOVO_COMPOSE_PROJECT`, or for a new
+ * install the first that nothing of the user's has in Docker. `note`: why it is not the usual name.
+ * @returns {Promise<{ config: ReturnType<typeof resolveStackConfig>, note: string | null }>}
+ */
+export async function nameStack(ctx, config) {
+  const chosen = readState(config.home).project ?? ctx.env.KOVO_COMPOSE_PROJECT
+  if (chosen) return { config, note: null }
+  const docker = command => runStackDocker(ctx, config, command)
+  const project = await freeProject({ home: await engineHome(ctx, config), docker })
+  if (project === config.project) return { config, note: null }
+  const note = `Docker already has something under the project name \`${config.project}\` that is not Kovo's, ` +
+    `so Kovo uses the name \`${project}\`.`
+  return { config: { ...config, project, scratchVolume: renamedScratch(config, project) }, note }
+}
+
+/** A scratch volume the user named stays. @param {ReturnType<typeof resolveStackConfig>} config @param {string} project */
+const renamedScratch = ({ project: before, scratchVolume }, project) =>
+  scratchVolume === scratchVolumeName(before) ? scratchVolumeName(project) : scratchVolume
 
 export function requireStack(config) {
   const paths = stackPaths(config.home)

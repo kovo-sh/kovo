@@ -541,8 +541,8 @@ test('the only Kovo in that Docker is fully removed, whether its stack files are
     assertOnlyTheUsers(engine)
     const downs = engine.state.calls.filter(args => args[0] === 'compose' && args.includes('down'))
     assert.deepEqual(
-      downs.map(args => args.slice(-3)),
-      stack ? [['down', '--remove-orphans', '--volumes']] : [],
+      downs.map(args => args.slice(-2)),
+      stack ? [['down', '--volumes']] : [],
     )
   }
 })

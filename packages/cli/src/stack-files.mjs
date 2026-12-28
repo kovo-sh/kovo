@@ -7,7 +7,7 @@
 //   compose.kovo-local-lab.yml    local-lab consent overlay, written once by `kovo lab boot` (CLI-managed)
 //   compose.override.yml          optional user customizations (never touched; auto-included)
 //   .env                          optional user settings/secrets (never touched)
-//   kovo-cli.json                 non-secret CLI state (tag, port, bind, managed file hashes)
+//   kovo-cli.json                 non-secret CLI state (tag, port, bind, compose project, managed file hashes)
 //   pulled-images                 the images Kovo asked Docker to pull, one per line, for `kovo uninstall --purge`
 //   session.json                  owner-only (0600) session for `kovo scan` / `kovo runs`
 import { createHash } from 'node:crypto'
@@ -32,6 +32,8 @@ export const DEFAULT_PROJECT = 'kovo'
 export const SERVICES = Object.freeze(['kovo', 'docker-proxy'])
 /** The volume with Kovo's database and the saved sign-ins (`kovo_data` of the compose file). @param {string} project */
 export const dataVolumeName = project => `${project}_kovo_data`
+/** The volume the scan workers share with the server. Its name on a stack called `kovo` has no project in front. @param {string} project */
+export const scratchVolumeName = project => (project === DEFAULT_PROJECT ? 'kovo_scratch' : `${project}_kovo_scratch`)
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex')
 

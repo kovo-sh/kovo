@@ -6,8 +6,8 @@ import { existsSync } from 'node:fs'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
-  compose, composeUpFailure, dockerFailure, requireStack, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket,
-  stoppedDistroError,
+  compose, composeUpFailure, dockerFailure, nameStack, requireStack, resolveStackConfig, runCompose, runStackDocker,
+  stackDockerSocket, stoppedDistroError,
 } from './stack-engine.mjs'
 import {
   SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
@@ -31,10 +31,10 @@ export { STATE_FILE, readState }
 export {
   BUNDLED_COMPOSE, BUNDLED_SECCOMP, COMPOSE_FILE, DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, LOCAL_LAB_FILE, PIN_FILE,
   SECCOMP_FILE, SERVICES, USER_OVERRIDE_FILE, dataVolumeName, localLabConsent, materializeStack, pulledImages, readDotEnv,
-  recordPulledImage, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
+  recordPulledImage, renderLocalLabFile, renderPinFile, scratchVolumeName, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
 export {
-  compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, managedEngineError, noUserSessionError, requireStack,
+  compose, composeArgs, composeEnv, composeUpFailure, dockerFailure, managedEngineError, nameStack, noUserSessionError, requireStack,
   resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
 } from './stack-engine.mjs'
 export {
@@ -137,15 +137,17 @@ export async function recordServerPin(ctx, config, flags) {
 
 export async function startStack(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
-  const config = resolveStackConfig(ctx, home, flags, { forUp: true })
+  const resolved = resolveStackConfig(ctx, home, flags, { forUp: true })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
   const log = flags.json ? () => {} : ctx.err
 
-  const version = await runCompose(ctx, config, ['version', '--short'], { cwd: ctx.cwd })
+  const version = await runCompose(ctx, resolved, ['version', '--short'], { cwd: ctx.cwd })
   if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
   await allowWslUp(ctx)
   await keepThisWslUp(ctx)
-  await assertDockerPreflights(ctx, config)
+  await assertDockerPreflights(ctx, resolved)
+  const { config, note: renamed } = await nameStack(ctx, resolved)
+  if (renamed !== null) log(`[kovo] ${renamed}`)
 
   // Refuse a server image that is not the pin before anything starts or the stack files name it: a refused image is
   // never started, and the previous server (if any) keeps running on the pin `kovo status` last verified.
@@ -158,19 +160,21 @@ export async function startStack(ctx, flags) {
 
   const dockerSock = await stackDockerSocket(ctx, config)
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)
-  const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
+  const up = await compose(ctx, config, ['up', '-d', '--no-build'])
   if (up.code !== 0) {
     throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
   }
+  // A stack with a name of its own has nothing of the user's under it.
+  const note = renamed ?? up.leftAlone ?? null
   const server = await recordServerPin(ctx, config, flags)
   const warning = nearestImageWarning(config.pin)
   if (warning) log(`[kovo] ${warning}`)
 
   const summary = {
     dir: home, url: config.origin, tag: config.tag, kovoImage: config.kovoImage, workerImage: config.workerImage, pulled, files, server,
-    warnings: warning ? [warning] : [],
+    warnings: [note, warning].filter(line => line !== null),
   }
-  if (flags.wait === false) return { config, summary: { ...summary, healthy: null } }
+  if (flags.wait === false) return { config, note, summary: { ...summary, healthy: null } }
   log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
   const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec)
   if (health.degraded) {
@@ -190,7 +194,7 @@ export async function startStack(ctx, flags) {
     log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
     summary.warnings.push(`Chromium sandbox ${sandbox.detail}`)
   }
-  return { config, summary: { ...summary, healthy: true } }
+  return { config, note, summary: { ...summary, healthy: true } }
 }
 
 export async function cmdUp(ctx, flags) {
@@ -265,12 +269,13 @@ export async function cmdDown(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   requireStack(config)
-  const args = ['down', '--remove-orphans']
+  const args = ['down']
   if (flags.volumes === true) args.push('--volumes')
   const holders = flags.volumes === true ? await dataVolumeHolders(ctx, config) : []
   const res = await compose(ctx, config, args, { stdio: flags.json ? 'pipe' : 'inherit' })
   if (res.code !== 0) throw dockerFailure('`docker compose down`', res)
   await letThisWslStop(ctx)
+  if (res.leftAlone) ctx.err(`[kovo] ${res.leftAlone}`)
   if (holders.length > 0) {
     throw new CliError(
       `The stack was stopped, but Kovo's data is still in the volume ${dataVolumeName(config.project)}: ${holders.join(', ')} uses it.`,
@@ -320,11 +325,12 @@ export async function cmdStatus(ctx, flags) {
   }
   const conn = flags.url ? { url: flags.url, origin: flags.url } : { url: config.url, origin: config.origin }
   const health = await checkHealth(ctx, conn)
-  const result = { dir: home, url: conn.origin, tag: config.tag, services, composeError, health }
+  const result = { dir: home, project: config.project, url: conn.origin, tag: config.tag, services, composeError, health }
   if (flags.json) {
     ctx.out(JSON.stringify(result, null, 2))
   } else {
     ctx.out(`Stack dir : ${home}`)
+    ctx.out(`Project   : ${config.project}`)
     ctx.out(`Images    : ${config.kovoImage}, ${config.workerImage}`)
     if (composeError) ctx.out(`Compose   : ${composeError}`)
     for (const s of services) ctx.out(`  ${s.service.padEnd(13)} ${s.state}${s.health ? ` (${s.health})` : ''}  ${s.status}`)

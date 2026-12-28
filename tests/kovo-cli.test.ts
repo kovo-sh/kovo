@@ -373,7 +373,7 @@ test('kovo up: pulls pinned kovo + kovo-worker, starts compose with pinned env, 
   assert.ok(pin.includes(`KOVO_WORKER_IMAGE: "${version.DEFAULT_WORKER_IMAGE}"`))
 
   const up = calls.find(c => c.args.includes('up'))!
-  assert.deepEqual(up.args.slice(-4), ['up', '-d', '--no-build', '--remove-orphans'])
+  assert.deepEqual(up.args.slice(-3), ['up', '-d', '--no-build'])
   assert.ok(up.args.includes(join(home, 'compose.kovo-cli.yml')), 'compose must include the pin overlay')
   assert.equal(up.options.env.KOVO_IMAGE, version.DEFAULT_KOVO_IMAGE)
   assert.equal(up.options.env.KOVO_WORKER_IMAGE, version.DEFAULT_WORKER_IMAGE)

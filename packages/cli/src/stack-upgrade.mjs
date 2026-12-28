@@ -155,7 +155,7 @@ async function upgradeStack(ctx, flags) {
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
 
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
-  const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
+  const up = await compose(ctx, config, ['up', '-d', '--no-build'])
   if (up.code !== 0) {
     throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
   }

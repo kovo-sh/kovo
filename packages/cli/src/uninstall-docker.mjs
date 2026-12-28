@@ -4,7 +4,8 @@
 //   stop      the stack's containers stop but stay (removing the stack first would leave the data volume behind: a lab's
 //             containers still use it, and `docker compose down --volumes` then keeps the volume and exits 0)
 //   labs      every lab
-//   data      the other containers, the stack, its networks and its volumes; then Kovo asks the engine what is left
+//   data      the other containers, the stack, its networks and its volumes; then Kovo asks the engine what is left. What
+//             only has the project name of the stack (a project of the user's) stays and is named
 //   images    what Kovo built or publishes; an image that may be the user's is only named
 //
 // The Docker on this computer is also checked when the stack did not run in it, or was never started: an earlier Kovo may
@@ -12,7 +13,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  containerOwner, engineTime, imagesKovoUsed, isKovoImage, kovoSince, networkOwner, otherKovo, readEngine, readImages, volumeOwner,
+  containerOwner, engineTime, imagesKovoUsed, isKovoImage, kovoSince, networkOwner, otherKovo, readImages, volumeOwner,
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDownAll } from './lab-down.mjs'
@@ -23,6 +24,7 @@ import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
 import { compose, dockerFailure, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { dataVolumeName, pulledImages, stackPaths } from './stack-files.mjs'
+import { isForeign, isKovoLabelled, isStackContainer, leftAloneNote, readEngine, stackThings } from './stack-owner.mjs'
 import { printedCommand } from './user-command.mjs'
 import { commandOnPath } from './util.mjs'
 
@@ -91,12 +93,13 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
 
   /**
    * Another Kovo with the same names on this engine: its containers and volumes cannot be told from this one's by a compose
-   * command, so nothing there is stopped or removed. Null when there is none.
+   * command, so nothing there is stopped or removed. Null when there is none, or when this Kovo has containers there too:
+   * then every thing is judged on its own.
    * @param {import('./docker-leftovers.mjs').EngineState} state @returns {StepResult | null}
    */
   const leaveToOther = state => {
     const other = otherKovo(state, names)
-    if (other === null) return null
+    if (other === null || state.containers.some(c => isStackContainer(c, names))) return null
     report.notes.push(`Another Kovo, from ${other}, uses the Docker on this computer, so its data there was left alone.`)
     return { kind: 'skipped', reason: `Another Kovo (${other}) uses this Docker.` }
   }
@@ -151,7 +154,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
           docker,
           labs: labEngine(ctx, home),
           command: args => printedCommand('docker', [...host, ...args], ctx),
-          down: () => compose(ctx, config, ['down', '--remove-orphans', '--volumes']),
+          down: () => compose(ctx, config, ['down', '--volumes']),
         }, state)
       }
     } catch (error) {
@@ -188,7 +191,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   return {
     stop,
     labs,
-    data: () => onTarget(found => removeData(found, names)),
+    data: () => onTarget(found => removeData(found, names, report)),
     images: () => onTarget(found => removeImages(found, names, pulledImages(home), report)),
     /** Whether the runtime files have to stay: a retry drives the user's Docker through them. */
     needsRuntime: () => leftBehind && !own,
@@ -204,16 +207,17 @@ function kovoThings(state, names) {
   const pick = (rows, owner) => rows.map(row => ({ row, owner: owner(row) })).filter(({ owner: o }) => o !== 'foreign')
   return {
     containers: pick(state.containers, c => containerOwner(c, state, names)),
-    networks: pick(state.networks, n => networkOwner(n, names)),
-    volumes: pick(state.volumes, v => volumeOwner(v, names)),
+    networks: pick(state.networks, n => networkOwner(n, state, names)),
+    volumes: pick(state.volumes, v => volumeOwner(v, state, names)),
   }
 }
 
 /**
  * Remove the containers, networks and volumes that are Kovo's, then ask the engine again: what it still lists is left.
- * @param {Target} target @param {import('./docker-leftovers.mjs').KovoNames} names @returns {Promise<StepResult>}
+ * @param {Target} target @param {import('./docker-leftovers.mjs').KovoNames} names @param {DockerReport} report
+ * @returns {Promise<StepResult>}
  */
-async function removeData({ docker, command, down }, names) {
+async function removeData({ docker, command, down }, names, report) {
   /** @type {Map<string, string>} thing -> what Docker said when it did not remove it */
   const refused = new Map()
   const removed = []
@@ -225,15 +229,30 @@ async function removeData({ docker, command, down }, names) {
       else refused.set(`${what} ${row.name}`, lastLine(res))
     }
   }
-  await remove('container', ['rm', '-f', '-v'], kovoThings(await readEngine(docker), names).containers)
-  // The compose file also knows what the user added to the stack (`compose.override.yml`).
+  const first = kovoThings(await readEngine(docker), names)
+  // The stack's containers show which networks and volumes are Kovo's. They go before those, so what they showed is kept.
+  const proven = new Set([...first.networks, ...first.volumes].filter(t => t.owner === 'ours').map(t => t.row.name))
+  /** @param {import('./docker-leftovers.mjs').EngineState} state */
+  const nowThings = state => {
+    const { containers, ...rest } = kovoThings(state, names)
+    const judge = things => things.map(t => (t.owner === 'unsure' && proven.has(t.row.name) ? { ...t, owner: 'ours' } : t))
+    return { containers, networks: judge(rest.networks), volumes: judge(rest.volumes) }
+  }
+  // `down` takes the stack's own: the compose file also knows what the user added to it (`compose.override.yml`).
+  await remove('container', ['rm', '-f', '-v'], first.containers.filter(({ row }) => down === null || !isStackContainer(row, names)))
   const downed = down === null ? null : await down()
-  const rest = kovoThings(await readEngine(docker), names)
-  await remove('network', ['network', 'rm'], rest.networks)
+  const between = await readEngine(docker)
+  const rest = nowThings(between)
+  await remove('container', ['rm', '-f', '-v'], rest.containers)
+  // Docker removes a network that only stopped containers use, and those can then not start again.
+  const users = name => between.containers.filter(c => c.networks.includes(name) && containerOwner(c, between, names) !== 'ours')
+  await remove('network', ['network', 'rm'], rest.networks.filter(({ row }) => users(row.name).length === 0))
   await remove('volume', ['volume', 'rm'], rest.volumes)
 
   const state = await readEngine(docker)
-  const left = kovoThings(state, names)
+  const left = nowThings(state)
+  const note = leftAloneNote(stackThings(state, names).filter(isForeign))
+  if (note !== null) report.notes.push(note)
   /** @type {{ line: string, fix: Fix }[]} */
   const lines = []
   /**
@@ -245,7 +264,7 @@ async function removeData({ docker, command, down }, names) {
       const key = `${what} ${row.name}`
       const by = users(row.name)
       const why = owner === 'unsure'
-        ? "it carries Kovo's label, but may belong to another Kovo"
+        ? (isKovoLabelled(row.labels) ? "it carries Kovo's label, but may belong to another Kovo" : "nothing shows whether it is Kovo's")
         : by.length > 0
           ? `the container ${by.join(', ')}, which Kovo did not make, uses it`
           : (refused.get(key) ?? 'Docker still lists it')
