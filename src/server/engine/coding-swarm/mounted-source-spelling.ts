@@ -81,8 +81,8 @@ const withCollection = (template: string): string[] =>
 
 /**
  * Reads the mounted spelling of each operation: the one the app redirected it to, else, for a source spelling the app does
- * not serve as spelled, the one observed mount of its origin under which the live target answered on that same path with
- * any method. `null`: it stands as spelled (no such mount, several, or no word yet that the path is not served there).
+ * not serve as spelled, the one operation an observed mount of its origin joins it to, where the live target answered with
+ * any method. `null`: it stands as spelled (no such operation, several, or no word yet that the path is not served there).
  */
 export function mountedSpellingsOf(
   operations: readonly SurfaceOperationRecord[],
@@ -131,14 +131,17 @@ export function mountedSpellingsOf(
     if (to !== undefined) return { operation: to.identity.operation, record: to }
     if (!isUnservedSourceSpelling(o)) return null
     const { origin, operation } = o.identity
-    const [only, ...others] = [...(prefixes.get(origin) ?? [])].flatMap(prefix => {
+    // Nested mounts (`/x`, `/x/api`) can join one spelling to the same operation: that is one match, not two.
+    const matches = new Map<string, { readonly at: SurfaceOperation; readonly prefix: string }>()
+    for (const prefix of prefixes.get(origin) ?? []) {
       const variant = operation.dispatch === '' ? '' : `?${operation.dispatch}`
       const path = `${joinMountPath(prefix, operation.template)}${variant}`
       const at = surfaceOperationOf(operation.method, path, 'source')
       // A template that already spells the whole mount is no other operation.
-      if (at === null || at.template === operation.template) return []
-      return isHit(answersOn(origin, at.template)) ? [{ at, prefix }] : []
-    })
+      if (at === null || at.template === operation.template) continue
+      if (isHit(answersOn(origin, at.template))) matches.set(at.key, { at, prefix })
+    }
+    const [only, ...others] = matches.values()
     if (only === undefined || others.length > 0) return null
     if (!isOnlyUnder(origin, only.prefix, operation.template)) return null
     return { operation: only.at, record: byKey.get(placeOf(origin, only.at.key)) ?? null }
