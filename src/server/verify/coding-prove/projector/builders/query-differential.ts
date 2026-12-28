@@ -11,6 +11,7 @@
  * confirmed containment settles the round on that one request, a rejected one rides the hint ahead of the six-arm
  * windows' own verdict.
  */
+import { canonicalMethod, isStateChangingMethod } from '../../../../core/http/method-semantics.ts'
 import type { OrderEpochId } from '../../../../core/ports/kernel-host-ports.ts'
 import type {
   FirstOrderQueryDiffRound,
@@ -73,6 +74,9 @@ export interface JudgedQueryDiffRound {
   readonly falseIds: readonly string[]
   readonly verdict: ReturnType<typeof settleQueryDifferentialRound>
 }
+
+/** Fallback label of the host-randomized two-step stored schedule. */
+export const STORE_THEN_TRIGGER = 'store_then_trigger'
 
 /** One window sent after the kernel rejected the first, named in the hint as `<label> -> <code>`. */
 export type QueryDiffFallback = { readonly label: string } & (
@@ -372,6 +376,9 @@ function falseIdsOf(round: QueryDiffRound): readonly string[] {
 /** The kernel's code for a window whose baselines and true arms were served and a false arm was not. */
 const FALSE_ARM_ERROR = 'false_arm_error'
 
+/** The kernel's code for a window whose repeated baselines drift as much as its true and false arms differ. */
+const BASELINE_VOLATILE = 'ambiguous_baseline_volatile'
+
 /**
  * The recorded answers of the false arms the kernel read as no predicate result: every one whose folded outcome (the
  * kernel's own fold over the same exchange view, a `200` error envelope included) is not `ok`. `null`: none recorded.
@@ -389,6 +396,30 @@ function falseArmResponseOf(
     return [{ step: i + 1, exchangeId, status, outcome, body }]
   })
   return arms.length === 0 ? null : { kind: 'false_arm_response', arms }
+}
+
+/** Next step of a round whose false arms the target answered with an error, off those recorded answers. */
+function falseArmHint({ arms }: FalseArmResponseFacts): string {
+  const answers = [...new Set(arms.map(a => `HTTP ${a.status} (${a.outcome})`))].join(', ')
+  return (
+    `The false arm answered ${answers}. Both the true arm and the false arm must answer HTTP 2xx with no error envelope: ` +
+    'an error on the false arm is no false result, since an input check refusing the operand answers the same way. ' +
+    'Re-sending the same arms rejects again. Keep the minted handles, and put them in a list, search or filter value ' +
+    'that answers 200 with an empty or reduced result when nothing matches, or mint a booleanPair style whose false arm ' +
+    'stays valid syntax in that slot.'
+  )
+}
+
+/** Next step of a round judged on volatile answers, off its recorded baseline (`''`: a read, which has no readback). */
+function volatileBaselineHint(baseline: RecordedRoundExchange | undefined): string {
+  if (baseline === undefined || !isStateChangingMethod(baseline.method)) return ''
+  return (
+    `The judged arms are ${canonicalMethod(baseline.method)} answers, and two identical baselines already differ (e.g. a ` +
+    'fresh id or timestamp per create). If this request saves a value that a later GET runs, judge only the GET ' +
+    'readbacks: save the base, then the true arm in kovo.setup(), read the results in kovo.control(), save the false arm ' +
+    'with one plain request, then read the same results in kovo.probe(). Each readback directly follows its save; when ' +
+    'each save creates a new record, read the results of the id that save returned.'
+  )
 }
 
 /** Who sent each arm of `round`, off the host's own exchange records (an arm with no record stays unlisted). */
@@ -475,9 +506,19 @@ export const settle: ProjectorSettle<QueryDiffEvidence> = ({
   core.onCounter?.(`coding_prove.query_differential.observational_quotient.${reasonCode}`)
   const replayNote =
     notes.length > 0 ? `; host replayed untried boolean styles: ${notes.join(', ')}` : ''
-  const relay = relayed(settled, 'wire_windows', replayNote)
-  if (reasonCode === FALSE_ARM_ERROR)
-    return withRejectFacts(relay, falseArmResponseOf(settled, state))
+  const falseArms = reasonCode === FALSE_ARM_ERROR ? falseArmResponseOf(settled, state) : null
+  // Stores already replayed with their readbacks (`store_then_trigger`) are never told to add them.
+  const volatile =
+    reasonCode === BASELINE_VOLATILE && !replay.fallbacks.some(f => f.label === STORE_THEN_TRIGGER)
+  const nextStep =
+    falseArms !== null
+      ? falseArmHint(falseArms)
+      : volatile
+        ? volatileBaselineHint(state.exchanges.find(e => e.exchangeId === settled.exchangeIds[0]))
+        : ''
+  const note = nextStep === '' ? replayNote : `${replayNote}. ${nextStep}`
+  const relay = relayed(settled, 'wire_windows', note)
+  if (reasonCode === FALSE_ARM_ERROR) return withRejectFacts(relay, falseArms)
   if (relay.confirmed || reasonCode !== TRUE_ARM_ERROR) return relay
   // A retest reads this: the kernel's code says the true arms failed, only the recorded answers say how.
   const windows = [

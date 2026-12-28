@@ -125,6 +125,39 @@ export function twinHydrationUnsettledHint(
   )
 }
 
+/**
+ * Host next step for a probe whose silence nothing backs (`browser_exec_probe_hydration_unsettled`), by what the host saw:
+ * a page that called the binding with a value it refused, a live page that closed silent, or an isolated visit that never
+ * settled.
+ */
+export function probeHydrationUnsettledHint(probe: BrowserAttestationRecord): string {
+  if (probe.rejectedAttempts > 0)
+    return (
+      `The probe page called the host execution binding ${probe.rejectedAttempts} time(s), but no call carried this ` +
+      "round's armed nonce from a frame of the judged page. Plant the exact kovo.mint('browserExecNonce') handle, never " +
+      'a value the script made up or kept from an earlier round.'
+    )
+  const { hydration } = probe
+  if (hydration === undefined || hydration === null) {
+    const rendered = probe.renderedMarkupCarriesNonce
+      ? 'The nonce was in the rendered markup, so the sink rendered but had not called the binding: it may fire late, ' +
+        'need a user action, or never run the input as code. '
+      : 'The nonce was not seen in the rendered markup: the page may have closed before its client-side route or fetch ' +
+        'rendered the input, or the input is shown as text or on another page. '
+    return (
+      'The probe is a live user.newPage() page that closed before any call to the host execution binding, so its silence ' +
+      `proves nothing either way. ${rendered}Before the phase returns, await what shows the input: ` +
+      "await page.locator('<element that shows it>').waitFor({ state: 'attached' }), or the page.waitForResponse(...) " +
+      'that loads it. If the target did render and still made no call, change the input or the page, not the wait.'
+    )
+  }
+  return (
+    `The probe visit never settled (${hydration.kind} after ${Math.round(hydration.elapsedMs)}ms), so a late call to the ` +
+    'binding could have been missed and its silence proves nothing. Use a page that goes idle (no endless polling or ' +
+    'streaming request) and leave more round time.'
+  )
+}
+
 /** Host next step for a round that never armed its causal request (`browser_exec_<reason>`): one per named miss. */
 export function unarmedBrowserExecHint(
   reason: BrowserExecCausalUnarmedReason,

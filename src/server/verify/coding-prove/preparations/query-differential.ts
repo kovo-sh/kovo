@@ -36,6 +36,7 @@ import {
   sealRandomizedRound,
   sealSixArmRound,
   sealStoredRound,
+  STORE_THEN_TRIGGER,
   type JudgedQueryDiffRound,
   type QueryDiffEvidence,
   type QueryDiffFallback,
@@ -149,7 +150,7 @@ async function replayWindows(
   }
   const trigger = confirmed || proofWindowSent ? null : recordedTrigger(state, trueEx, falseEx)
   if (trigger !== null) {
-    const label = 'store_then_trigger'
+    const label = STORE_THEN_TRIGGER
     const stored = await storedRandomizedWindow(replayCtx, baselineEx, trigger)
     fallbacks.push(
       stored.kind === 'refused'
