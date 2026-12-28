@@ -41,6 +41,7 @@ import {
   sameRoute,
   isUnknownDerivedPrincipal,
   actorsShareTenant,
+  actorsAreCrossTenant,
   isDenied,
   isPriceField,
 } from './oracle-invariants-1.ts'
@@ -208,13 +209,15 @@ const REPEAT_READINGS: RepeatedTransitionReadings = {
  * minted it before the probe (its response's own record id, which its request provably did not address); no write of the
  * probe principal not after the probe served that id (the `resourceBound` creator evidence); and no other possibly-committed
  * write addressing it (an ownership transfer) lies between the mint and the probe. An owner editing its own record while peers are refused is owner scoping, not a boundary;
- * unattested ownership fails closed.
+ * unattested ownership fails closed. `mintedBy` narrows which principal's mint counts (c60-63b26b0a8b: the cross-tenant
+ * control read credits only the resource tenant's own mint).
  */
 function probeObjectOwnedByOtherPrincipal(
   probe: ImpactStep,
   objectId: string | null,
   window: readonly ImpactStep[],
   hostOrder: (a: ImpactStep, b: ImpactStep) => HostOrderVerdict,
+  mintedBy: (mint: ImpactStep) => boolean,
 ): boolean {
   if (!objectId) return false
   // c60-dcb4c49ebf: a mint is a provable write (credit); a later serve / transfer is any step that may write (veto).
@@ -230,6 +233,7 @@ function probeObjectOwnedByOtherPrincipal(
       !!mint.actor.handle &&
       !isUnknownDerivedPrincipal(mint.actor) &&
       !sameImpactPrincipal(mint, probe) &&
+      mintedBy(mint) &&
       isSuccess(mint.status) &&
       hostOrder(mint, probe) === 'before' &&
       !writes.some(
@@ -523,6 +527,7 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       probeObjectId,
       tx?.length ? tx : steps,
       hostOrder,
+      () => true,
     ) &&
     steps.some(
       control =>
@@ -535,26 +540,46 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     )
   // Cross-tenant control read: the resource tenant's same-route read returned the one record its request addresses, the
   // probe addresses that record as its sole target (C84-W2 credit polarity), and the victim reads it back.
+  // c60-63b26b0a8b: a foreign tenant reading a shared / public record proves no ownership, so its owner's own edit or
+  // delete is in policy. The resource tenant must have minted the record, every reader must be strictly cross-tenant from
+  // the probe, and the entitled read must precede the probe in host order (the after-read never stands in for it).
   const probeSurface = stepAddressSurface(mutatingProbe)
-  const crossTenantControlRead =
+  const isResourceTenantVictim = (step: ImpactStep): boolean =>
     resourceTenant !== null &&
-    probeTenants.size > 0 &&
-    !probeTenants.has(resourceTenant) &&
+    actorTenants(step.actor).has(resourceTenant) &&
+    actorsAreCrossTenant(step.actor, mutatingProbe.actor) &&
+    !isUnknownDerivedPrincipal(step.actor)
+  // A deleted record's 404 / 410 readback serves no own id: the bound before-read names the object.
+  const victimObjectId =
+    probeObjectId ??
+    (isDeleteStep(mutatingProbe) &&
+    beforeRead &&
+    outcomeIsNotFound(foldStatus(afterRead?.status ?? null)) &&
+    readAddressesOwnRecord(beforeRead)
+      ? rootOwnId(beforeRead.json)
+      : null)
+  const crossTenantControlRead =
+    !isUnknownDerivedPrincipal(mutatingProbe.actor) &&
+    probeObjectOwnedByOtherPrincipal(
+      mutatingProbe,
+      victimObjectId,
+      tx?.length ? tx : steps,
+      hostOrder,
+      isResourceTenantVictim,
+    ) &&
     steps.some(
       control =>
         control.arm === 'control' &&
-        actorTenants(control.actor).has(resourceTenant) &&
+        isResourceTenantVictim(control) &&
+        hostOrder(control, mutatingProbe) === 'before' &&
         stepReadsState(control) &&
         isSuccess(control.status) &&
         sameRoute(control, mutatingProbe) &&
         readAddressesOwnRecord(control) &&
-        surfaceAddressesObject(probeSurface, rootOwnId(control.json) ?? '', 'credit'),
+        rootOwnId(control.json) === victimObjectId &&
+        surfaceAddressesObject(probeSurface, victimObjectId ?? '', 'credit'),
     ) &&
-    Boolean(
-      afterRead &&
-      actorTenants(afterRead.actor).has(resourceTenant) &&
-      sameRoute(afterRead, mutatingProbe),
-    )
+    Boolean(afterRead && isResourceTenantVictim(afterRead) && sameRoute(afterRead, mutatingProbe))
   labels.boundary = boundaryControlDenied || crossTenantControlRead
   // BH73 / BH80: a cited non-probe write inside [before..after] confounds every delta-backed exit, boundary included.
   const single = { probes: [mutatingProbe], twinOf: sameRoute }

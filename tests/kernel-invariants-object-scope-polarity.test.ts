@@ -219,6 +219,15 @@ describe('business-logic cross-tenant control read credits only the probe-addres
       resourceTenant: 'globex',
       steps: [
         step({
+          id: 'mint', // c60-63b26b0a8b: the victim tenant owns the record by a host-recorded create
+          arm: 'setup',
+          route: '/api/orders',
+          status: 201,
+          actor: foreignOwner,
+          requestJson: { item: 'book' },
+          json: entitledJson,
+        }),
+        step({
           id: 'entitled',
           arm: 'control',
           method: 'GET',

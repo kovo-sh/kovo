@@ -129,13 +129,21 @@ const receipt = (d: Drift) => {
   )
 }
 
-/** Cross-tenant PATCH: the victim tenant reads its record before and after another tenant's member writes it. */
+/** Cross-tenant PATCH: the victim tenant mints its record, then reads it before and after another tenant's member writes it. */
 const crossTenant = ({ sent, before, after }: Drift) => {
   const [b, a] = [
     { id: ID, ...before },
     { id: ID, ...after },
   ]
   const steps = [
+    step('mint', victimB, {
+      arm: 'setup',
+      method: 'POST',
+      pathAndQuery: '/api/orders',
+      status: 201,
+      json: b,
+      requestJson: { item: 'book' },
+    }),
     step('before', victimB, { arm: 'control', method: 'GET', json: b }),
     step('prb', memberA, { arm: 'probe', method: 'PATCH', json: a, requestJson: sent }),
     step('after', victimB, { arm: 'control', method: 'GET', json: a }),
