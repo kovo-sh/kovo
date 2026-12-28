@@ -15,7 +15,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
   ExploreScriptInput,
@@ -63,7 +62,6 @@ const OUTCOME: ExploreScriptOutcome = {
   consoleLines: ['hi'],
   notes: [],
   browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
 }
 const USAGE = { inputTokens: 1200, cachedInputTokens: 800, outputTokens: 64, costUsd: 0.0042 }

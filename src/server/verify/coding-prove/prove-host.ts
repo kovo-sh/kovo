@@ -99,8 +99,6 @@ import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
-import { autoSettleOfExploreRound } from './prove-auto-settle.ts'
-import type { DiffCallRecord } from './prove-diff.ts'
 import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
 import { ownedPersonaCanariesOf, ownedPlantedCanariesOf } from './prove-explore-foreign-canary.ts'
 import {
@@ -509,7 +507,6 @@ export class CodingProveHost {
       ...(input?.caller ? { caller: input.caller } : {}),
     }
     let opened: RoundState | undefined
-    let diffCalls: readonly DiffCallRecord[] = []
     // One plaintext ledger for the round's script mints (window-disjoint draws).
     const usedPlaintexts = new Set<string>()
     // The round's jar key is released once the round has fully drained (cleanups included).
@@ -520,7 +517,7 @@ export class CodingProveHost {
           new Map<string, ProveScriptNote>(),
           [] as RecordedRoundExchange[],
         ]
-        const { state, roundAbort, vmContext, scope, cleanupWarnings, ...sandbox } =
+        const { state, roundAbort, vmContext, scope, cleanupWarnings } =
           openRoundSandbox(
             this.core,
             this.core.runLedger.nextSessionSeq(),
@@ -533,7 +530,6 @@ export class CodingProveHost {
             cancel,
           )
         opened = state
-        diffCalls = sandbox.diffCalls
         return {
           vmContext,
           clock: state.clock,
@@ -563,12 +559,7 @@ export class CodingProveHost {
       },
     )
     try {
-      const ran = await out
-      if (opened === undefined) return ran
-      // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
-      const round = { ok: ran.ok, cleanupWarnings: ran.cleanupWarnings?.length ?? 0 }
-      const autoSettle = autoSettleOfExploreRound(this.core, opened, round, diffCalls)
-      return { ...ran, autoSettle }
+      return await out
     } finally {
       if (opened !== undefined) {
         this.core.wire.endSession(opened.session)

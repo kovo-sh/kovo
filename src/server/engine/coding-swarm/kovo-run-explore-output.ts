@@ -4,12 +4,6 @@
  * exchange bodies `exchanges/r<N>-e<M>.body`, the run-shared browser wire index, the page-bundle index and the plane
  * README), or — with `kovo-run --json` — the same facts as ONE JSON document a `| jq` filter can address.
  *
- * Diff settle: the host's reading of the round's `kovo.diff` (`prove-auto-settle.ts`) renders as raw facts only — the
- * host never replays a round on its own. A cross-principal `2xx` with one registry fit cites the exact
- * `kovo-run --prove ... --from r<N>` command to run; a held fit cites it beside why a replay would re-mutate state;
- * an ambiguous reading lists its copy-paste candidate commands (none when no registry mode fits); a refused probe
- * renders its bail. With `--json` the same facts ride the `diffSettle` key.
- *
  * Prior: one `prior:` line per operation of the round the run had already drawn an answer on (JSON: `prior`), naming each
  * earlier persona, status and worker round. Raw facts of THIS new output only: no earlier output is ever rewritten.
  *
@@ -32,11 +26,6 @@ import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
 } from '../../verify/coding-prove/prove-shared-plane.ts'
-import type {
-  AutoSettleCandidate,
-  CrossPrincipalMatch,
-  ExploreAutoSettle,
-} from '../../core/ports/explore-auto-settle.ts'
 import { cleanupWarningsKey, renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
@@ -51,82 +40,6 @@ interface ExploreArtifacts {
   /** The round's DevTools HAR 1.2 (`jq '.log.entries[]'`), or the code its write failed with. */
   readonly har?: RoundHarArtifact
   readonly readme: string
-}
-
-/** ASCII letters / digits and the punctuation a POSIX shell word passes through unquoted. */
-const isShellInert = (c: string): boolean =>
-  (c >= 'a' && c <= 'z') ||
-  (c >= 'A' && c <= 'Z') ||
-  (c >= '0' && c <= '9') ||
-  '_.:=@/,+%-'.includes(c)
-
-/** One argv word as the `kovo-run` shell reads it: bare when shell-inert, else single-quoted. */
-const shellWord = (w: string): string =>
-  w !== '' && [...w].every(isShellInert) ? w : `'${w.replaceAll("'", `'\\''`)}'`
-
-/** The copy-paste proof command of one diff-settle candidate, replaying round `id`. */
-const diffSettleProveOf = (id: string, c: AutoSettleCandidate): string =>
-  `kovo-run --prove ${shellWord(c.oracle)} --mode ${shellWord(c.mode)} --op ${shellWord(c.op)} --from ${id}`
-
-const matchFactOf = (m: CrossPrincipalMatch): string =>
-  `${m.op} control=${m.control} probe=${m.probe} 2xx`
-
-/** The model-facing lines of a round's `kovo.diff` reading (`[]`: the round made no settle-relevant `kovo.diff`). */
-export function renderDiffSettle(id: string, settle: ExploreAutoSettle): readonly string[] {
-  switch (settle.kind) {
-    case 'none':
-      return []
-    case 'bail_denied': {
-      const { op, probe, status } = settle
-      return [
-        `diff_settle: bail_denied ${op} probe=${probe} status=${status} (refused: nothing to prove)`,
-      ]
-    }
-    case 'promote':
-      return [
-        `diff_settle: ${matchFactOf(settle.match)}; one registry fit, prove it: ${diffSettleProveOf(id, settle)}`,
-      ]
-    case 'held_destructive': {
-      const why =
-        settle.cause === 'cleanup_warnings'
-          ? 'an afterEach restore of this round failed'
-          : 'this round wrote state no kovo.setup created'
-      return [
-        `diff_settle: held ${matchFactOf(settle.match)}: ${why}, and a proof replays the script twice more. ` +
-          'Create the mutated object in kovo.setup (or fix the restore), ' +
-          `or replay explicitly: ${diffSettleProveOf(id, settle)}`,
-      ]
-    }
-    case 'ambiguous': {
-      const { diffCalls, matches, candidates } = settle
-      const ops = matches.map(matchFactOf).join('; ')
-      const why =
-        diffCalls > 1
-          ? `${diffCalls} kovo.probe calls in one round`
-          : `${candidates.length} registry (oracle, mode) fit`
-      const head = `diff_settle: ambiguous ${ops}: ${why}`
-      // No registry fit: no concrete proof command to cite (never a placeholder `--prove` line).
-      if (candidates.length === 0) return [head]
-      return [
-        `${head}; pass one explicitly:`,
-        ...candidates.map(c => `  ${diffSettleProveOf(id, c)}`),
-      ]
-    }
-    default:
-      return assertNever(settle, 'ExploreAutoSettle')
-  }
-}
-
-/** JSON view of a round's `kovo.diff` reading: the reading's raw facts and its proof command(s). */
-function diffSettleJson(id: string, settle: ExploreAutoSettle) {
-  const { kind: reading, ...facts } = settle
-  const prove =
-    settle.kind === 'ambiguous'
-      ? settle.candidates.map(c => diffSettleProveOf(id, c))
-      : settle.kind === 'promote' || settle.kind === 'held_destructive'
-        ? [diffSettleProveOf(id, settle)]
-        : []
-  return { reading, ...facts, prove }
 }
 
 const TARGET_LOGS_HINT =
@@ -309,7 +222,6 @@ export function renderExploreOutput(
       notes: out.notes,
       ...(out.returnValue !== undefined ? { return: out.returnValue } : {}),
       ...(out.error ? { error: out.error } : {}),
-      ...(out.autoSettle.kind !== 'none' ? { diffSettle: diffSettleJson(id, out.autoSettle) } : {}),
       ...(hint.length > 0 ? { hint: hint[0] } : {}),
       ...(out.prior ? { prior: out.prior } : {}),
       artifacts,
@@ -317,11 +229,7 @@ export function renderExploreOutput(
     return JSON.stringify(doc, null, 2)
   }
   const table = renderExploreRun(id, out)
-  const hitLines = [
-    ...renderDiffSettle(id, out.autoSettle),
-    ...hint,
-    ...renderPrior(out.prior ?? []),
-  ]
+  const hitLines = [...hint, ...renderPrior(out.prior ?? [])]
   const cleanup = (out.cleanupWarnings ?? []).map(renderCleanupWarningLine)
   return [...cleanup, table, ...hitLines, renderArtifactFooter(artifacts)].join('\n')
 }

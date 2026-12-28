@@ -621,8 +621,6 @@ class MinimalCodingWorker {
     this.observer.probeEnded(facts, id, out)
     // Run-wide differentials (`/kovo-shared/route-ledger.jsonl`) ride the round's host notes (`kovo-run-diff.ts`).
     tallyExploreExchanges(ledger, this.o.target, out.exchanges, n => this.counter(n))
-    // `kovo.diff` reading: raw facts + copy-paste `--prove` commands; the agent decides whether to prove.
-    this.counter(`kovo_run.diff_settle.${out.autoSettle.kind}`)
     // The round already ran: a failed share is a host note on its outcome, never a retryable host error.
     const projections = new RoundProjections('explore', this.swarmCounter)
     projections.run('archive_share', undefined, () =>

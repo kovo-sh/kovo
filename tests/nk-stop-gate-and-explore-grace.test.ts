@@ -7,7 +7,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { runSettleGraceMs } from '../src/server/core/budgets/run-safety-budgets-deadline.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { RunStopGate } from '../src/server/engine/coding-swarm/run-stop-gate.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
@@ -30,7 +29,6 @@ const EXPLORED: ExploreOutcome = {
   notes: [],
   exchanges: [],
   browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
 }
 const REJECTED: ProofOutcome = {
   confirmed: false,

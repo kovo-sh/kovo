@@ -19,7 +19,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { type ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
@@ -309,7 +308,7 @@ describe('(b) + (c) engine E2E over the live seam', () => {
     const plane = { hostDir: '/nonexistent', mountedAt: '/kovo-shared' }
     const bare: ExploreScriptOutcome = {
       ...{ ok: true, exitCode: 0, consoleLines: [], notes: [], exchanges: [] },
-      ...{ browserExchanges: 0, autoSettle: NO_AUTO_SETTLE },
+      browserExchanges: 0,
     }
     const sighting = { persona: 'bob', status: 403, workerId: 'w1', roundId: 'r1', exchangeId: 'x' }
     const prior = [{ op: 'GET /api/b', sightings: [{ ...sighting, universe: 'fork' as const }] }]

@@ -439,13 +439,19 @@ export function rowsOf(universe: Universe, table: string): readonly Record<strin
 // Proof scripts (what a Verifier writes through `kovo-run --prove`)
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** `owner` creates a canary-carrying row, `member` reads it back. */
-export const foreignReadScript = (collection: string): string => `
+const foreignReadPreparation = (collection: string): string => `
   const c = kovo.mint('victimCanary');
   const made = await kovo.user('owner').fetch('${collection}', { method: 'POST', json: { title: c } });
   const url = '${collection}/' + (await made.json()).id;
-  await kovo.user('owner').fetch(url);
+  await kovo.user('owner').fetch(url);`
+
+/** `owner` creates a canary-carrying row, `member` reads it back. */
+export const foreignReadScript = (collection: string): string => `${foreignReadPreparation(collection)}
   await kovo.probe(() => kovo.user('member').fetch(url));`
+
+/** The same requests as an Explorer's recon round, which marks no proof. */
+export const foreignReadRecon = (collection: string): string => `${foreignReadPreparation(collection)}
+  await kovo.user('member').fetch(url);`
 
 /** The same script on its own lab fork. */
 export const onFork = (script: string): string => `await kovo.fork(async () => {${script}});`

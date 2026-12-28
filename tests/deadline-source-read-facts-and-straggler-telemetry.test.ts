@@ -28,7 +28,6 @@ import {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
@@ -102,7 +101,6 @@ describe('P1-A: source reads are not live-probe progress', () => {
           notes: [],
           exchanges,
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
         }),
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },

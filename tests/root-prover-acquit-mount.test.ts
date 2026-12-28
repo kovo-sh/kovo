@@ -11,7 +11,6 @@ import { describe, it, type TestContext } from 'node:test'
 import type { SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { PrefixMonitor } from '../scripts/lib/synth-llm/world-tracker.ts'
 import type { ProveOutcomeEvidence } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   leadWireAnswerOf,
@@ -163,7 +162,6 @@ describe('a wire acquittal of a round the kernel left open (real kovo-run --prov
           consoleLines: [],
           notes: [],
           browserExchanges: 0,
-          autoSettle: NO_AUTO_SETTLE,
           exchanges: [
             {
               exchangeId: `e${++exchange}`,

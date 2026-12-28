@@ -17,7 +17,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
@@ -108,7 +107,6 @@ function harness(
         notes: [],
         exchanges,
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       },
       personas: PERSONAS,
       sessionWorkerId: 'w1',

@@ -36,7 +36,6 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -273,7 +272,6 @@ describe('(c) the diagnosis leads the evidence', () => {
         },
       ],
       browserExchanges: 0,
-      autoSettle: NO_AUTO_SETTLE,
     }
     const lines = renderExploreRun('r1', out).split('\n')
     assert.deepEqual(lines.slice(1, 3), ['notes:', '  host.round_facts: personas=alice'])

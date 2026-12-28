@@ -118,7 +118,12 @@ describe('prove host credential identity is broker-attested, never synthesized',
     const attested = createCodingProveHost(
       options(async () => ({ ...OK, credentialFingerprint: WIRE_FP })),
     )
-    const explore = await attested.runExploreScript({ script })
+    const proved = await attested.runProofScript({ oracle: 'tenancy_canary', script })
+    assert.notEqual(proved.reasonCode, 'credential_fingerprint_unattested', JSON.stringify(proved))
+    assert.notEqual(proved.failedStage, 'http_error', JSON.stringify(proved))
+    const explore = await attested.runExploreScript({
+      script: "await kovo.user('alice').fetch('/api/me')",
+    })
     assert.equal(explore.ok, true, JSON.stringify(explore))
   })
 })

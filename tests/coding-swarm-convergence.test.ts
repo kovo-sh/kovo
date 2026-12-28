@@ -28,7 +28,6 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const TARGET = 'http://app.test'
 
@@ -150,7 +149,6 @@ function fakeRuntime(llm: SwarmLlmPort) {
         consoleLines: [],
         notes: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
         exchanges: [
           {
             exchangeId: 'x0',

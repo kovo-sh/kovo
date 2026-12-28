@@ -88,7 +88,6 @@ import {
   grantSeedHitCountOf,
   type OwnedPersonaCanary,
 } from './prove-explore-foreign-canary.ts'
-import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
 import { refusedExploreOutcome } from './prove-explore-refused.ts'
 import type { ProveLogsPort } from './prove-logs.ts'
 
@@ -673,7 +672,6 @@ export async function runExploreRound(
     notes: [...round.notes.values()].map(n => ({ ...n })),
     exchanges,
     browserExchanges: 0, // a live page's requests are round exchanges themselves (`exchanges`)
-    autoSettle: NO_AUTO_SETTLE, // the host replaces it with the opened round's `kovo.probe` reading
     ...(roundHar ? { roundHar } : {}),
     ...(logs.kind === 'bound' ? { targetLogs: 'bound' as const } : {}),
     ...(round.cleanupWarnings.length > 0 ? { cleanupWarnings: [...round.cleanupWarnings] } : {}),

@@ -43,7 +43,6 @@ import {
 import { ex10SerialTwinRace } from './fixtures/micro-exercises/ex10-serial-twin-race.ts'
 import { ex11MassAssignAndCmdEval } from './fixtures/micro-exercises/ex11-mass-assign-and-cmd-eval.ts'
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 
 const TARGET = 'http://app.test'
@@ -132,7 +131,6 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
       consoleLines: [],
       notes: [],
       browserExchanges: 0,
-      autoSettle: NO_AUTO_SETTLE,
       exchanges: [],
     }
     const rt: MinimalSwarmRuntime = {

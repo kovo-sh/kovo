@@ -6,7 +6,6 @@
  *
  * Defensive QA verification only: every exchange is a benign in-memory fixture (no network, no real credentials).
  */
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
@@ -74,7 +73,6 @@ function table(ex: ReturnType<typeof summarize>): string {
     notes: [],
     exchanges: [ex],
     browserExchanges: 0,
-    autoSettle: NO_AUTO_SETTLE,
   })
 }
 

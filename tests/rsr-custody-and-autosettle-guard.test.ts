@@ -1,16 +1,13 @@
 /**
- * RSR-W0 (`DECISION: RSR-EXEC: a + b`, Rung-1, < 5s, loopback only): custody bugs + the auto-settle guard.
+ * RSR-W0 (`DECISION: RSR-EXEC: a + b`, Rung-1, < 5s, loopback only): custody bugs + their real-wire twin.
  *
  *   1. Session routing: `resolveIsolatedSessionKey` routes every `authMutation` probe onto the shared persona session
  *      (a mutated credential never mints an isolated login).
  *   2. Restore ordering: the restore re-probe runs after every script `afterEach` restore and BEFORE the host teardown
  *      the sandbox registered at round open (the revocation jar release). An unpinned round never verifies (fail
  *      closed: the epoch stays open).
- *   3. Auto-settle guard: a lone registry fit whose explore round wrote state no `victimSetup` created, or whose
- *      `afterEach` restore failed, reads `held_destructive` (explore + 2 proof rounds would run the write 3x) and the
- *      worker never proves it. Real-wire twin (loopback HTTP store, real kernel): a setup-created object still reads
- *      `promote` and its replay confirms with the outer `kernel_confirmed` reasonCode; an owner-scoped store bails and a
- *      forced replay never confirms (0 FP).
+ *   3. Real-wire twin (loopback HTTP store, real kernel): a setup-created object's proof reaches the kernel's open effect
+ *      policy; against an owner-scoped store the same proof never confirms (0 FP).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -18,9 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { AuthMutation } from '../src/replay-spec.ts'
 import { resolveIsolatedSessionKey } from '../src/server/broker-session-isolation.ts'
-import type { ExploreAutoSettle } from '../src/server/core/ports/explore-auto-settle.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { renderDiffSettle } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -29,8 +24,6 @@ import {
   pinRestoreVerificationSlot,
 } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -115,7 +108,7 @@ describe('restore verification runs before the round-open jar release', () => {
   })
 })
 
-// ---- 3. auto-settle guard against a 3x destructive promotion ----
+// ---- 3. real-wire proof twin ----
 
 const persona = (id: string, tenant: string): CodingProvePersonaInfo => ({
   id,
@@ -166,7 +159,7 @@ async function loopbackStoreHost(t: Pick<TestContext, 'after'>, leaky: boolean) 
   })
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
-    runId: `rsr-autosettle-${randomUUID()}`,
+    runId: `rsr-twin-${randomUUID()}`,
     targetOrigin: listener.origin,
     personas: attestedPersonas([persona('alice', 't-a'), persona('bob', 't-b')]),
     send: async (who: string, req: RuntimeHttpRequest) => {
@@ -184,57 +177,7 @@ async function loopbackStoreHost(t: Pick<TestContext, 'after'>, leaky: boolean) 
       }
     },
   })
-  const explore = async (script: string): Promise<ExploreAutoSettle> => {
-    const out = await host.runExploreScript({ timeoutMs: 4_000, script })
-    assert.equal(out.ok, true, JSON.stringify(out.error))
-    return out.autoSettle
-  }
-  return { host, explore }
-}
-
-/**
- * Host facts of one write-shaped `kovo.probe` (synthetic fill shaped like a recorded leaky write diff): a bound
- * `victimSetup` that either CREATES the item with the owner canary (`POST` 201) or only looks up a pre-existing one
- * (`GET` 200; the owner's control `PATCH` then plants the canary into it), the owner's before / after reads and the
- * outsider's mutation-canary `PATCH` probe. Exactly one registry mode (`cross_tenant_write` `write`) fits it.
- */
-function writeDiffFacts(o: { setupCreates: boolean; cleanupWarnings?: number }): ExploreAutoSettle {
-  const ex = (
-    exchangeId: string,
-    method: string,
-    who: string,
-    status: number,
-    used: string[] = [],
-  ) =>
-    ({
-      exchangeId,
-      method,
-      path: '/items/7',
-      actorPersona: who,
-      status,
-      usedHandles: used,
-    }) as unknown as RecordedProveExchange
-  const core = {
-    personaMap: new Map(
-      attestedPersonas([persona('alice', 't-a'), persona('bob', 't-b')]).map(p => [p.id, p]),
-    ),
-  }
-  const exchanges = [
-    o.setupCreates
-      ? { ...ex('s', 'POST', 'alice', 201, ['m0']), path: '/items' }
-      : ex('s', 'GET', 'alice', 200),
-    ex('b', 'GET', 'alice', 200),
-    ex('c', 'PATCH', 'alice', 200, o.setupCreates ? [] : ['m0']),
-    ex('p', 'PATCH', 'bob', 200, ['m1']),
-    ex('a', 'GET', 'alice', 200),
-  ]
-  const mints = new Map([
-    ['m0', { kind: 'victimCanary' }],
-    ['m1', { kind: 'mutationCanary' }],
-  ]) as unknown as RoundState['mints']
-  const call = { victimSetup: 's', control: 'c', beforeRead: 'b', probe: 'p', afterRead: 'a' }
-  const round = { ok: true, cleanupWarnings: o.cleanupWarnings ?? 0 }
-  return autoSettleOfExploreRound(core, { exchanges, mints } as never, round, [call])
+  return host
 }
 
 const PLANT =
@@ -244,71 +187,32 @@ await kovo.setup(async () => (await (${PLANT}).json()).id)
 await kovo.control(id => owner.fetch('/items/' + id))
 await kovo.probe(id => outsider.fetch('/items/' + id))`
 /** The outer `reasonCode` of a two-round proof the untouched kernel confirmed. */
-const PROMOTED_REASON = 'kernel_confirmed'
-const FAILED_RESTORE = `afterEach(() => { throw new Error('restore failed') })\n${READ_DIFF}`
+const CONFIRMED_REASON = 'kernel_confirmed'
 
-describe('auto-settle: a lone fit is held when its explore round left state a replay would mutate again', () => {
-  it('clean twin: a setup-created object still promotes and only the real kernel leaves open its replay', async t => {
-    const { host, explore } = await loopbackStoreHost(t, true)
-    const settle = await explore(READ_DIFF)
-    assert.equal(settle.kind, 'promote', JSON.stringify(settle))
-    const proof = await host.runProofScript({
-      oracle: settle.oracle,
-      mode: settle.mode,
-      opId: settle.op,
+describe('real-wire proof twin: a setup-created object, an owner-scoped clean twin', () => {
+  it('a setup-created object: only the real kernel leaves open its proof', async t => {
+    const proof = await (
+      await loopbackStoreHost(t, true)
+    ).runProofScript({
+      oracle: 'cross_tenant_read',
+      mode: 'read',
+      opId: 'GET /items/:id',
       script: READ_DIFF,
       timeoutMs: 4_000,
     })
     assert.equal(proof.reasonCode, 'effect_policy_open', JSON.stringify(proof))
   })
 
-  it('clean twin: an owner-scoped store never promotes and a forced replay never confirms (0 FP)', async t => {
-    const { host, explore } = await loopbackStoreHost(t, false)
-    assert.equal((await explore(READ_DIFF)).kind, 'bail_denied')
-    const forced = await host.runProofScript({
+  it('clean twin: a proof against an owner-scoped store never confirms (0 FP)', async t => {
+    const forced = await (
+      await loopbackStoreHost(t, false)
+    ).runProofScript({
       oracle: 'cross_tenant_read',
       mode: 'read',
       script: READ_DIFF,
       timeoutMs: 4_000,
     })
     assert.equal(forced.confirmed, false, JSON.stringify(forced))
-    assert.notEqual(forced.reasonCode, PROMOTED_REASON)
-  })
-
-  it('holds a round with a failed afterEach restore (real wire)', async t => {
-    const settle = await (await loopbackStoreHost(t, true)).explore(FAILED_RESTORE)
-    assert.equal(settle.kind, 'held_destructive')
-    assert.equal(settle.cause, 'cleanup_warnings')
-    assert.equal(settle.oracle, 'cross_tenant_read')
-  })
-
-  it('holds a lone fit whose victimSetup only looked up pre-existing state its arms then wrote', () => {
-    const created = writeDiffFacts({ setupCreates: true })
-    assert.equal(created.kind, 'promote', JSON.stringify(created))
-    assert.equal(created.mode, 'write')
-    const held = writeDiffFacts({ setupCreates: false })
-    assert.equal(held.kind, 'held_destructive', JSON.stringify(held))
-    assert.equal(held.cause, 'preexisting_state_mutation')
-    assert.deepEqual(
-      [held.oracle, held.mode, held.op],
-      ['cross_tenant_write', 'write', 'PATCH /items/:id'],
-    )
-    const restore = writeDiffFacts({ setupCreates: true, cleanupWarnings: 1 })
-    assert.equal(restore.kind === 'held_destructive' && restore.cause, 'cleanup_warnings')
-  })
-
-  it('a held reading renders the explicit replay and surfaces the match', () => {
-    const match = { op: 'GET /items/:id', control: 'alice', probe: 'bob' }
-    const held: ExploreAutoSettle = {
-      kind: 'held_destructive',
-      cause: 'preexisting_state_mutation',
-      oracle: 'cross_tenant_read',
-      mode: 'read',
-      op: 'GET /items/:id',
-      match,
-    }
-    const [line] = renderDiffSettle('r3', held)
-    assert.match(line ?? '', /^diff_settle: held GET \/items\/:id .*replay explicitly/)
-    assert.ok(line?.includes('kovo-run --prove cross_tenant_read --mode read'))
+    assert.notEqual(forced.reasonCode, CONFIRMED_REASON)
   })
 })

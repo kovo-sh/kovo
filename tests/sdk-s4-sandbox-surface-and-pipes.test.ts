@@ -47,7 +47,6 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 
@@ -170,7 +169,6 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
       consoleLines: [],
       notes: [],
       browserExchanges: 2,
-      autoSettle: NO_AUTO_SETTLE,
       exchanges: [
         {
           exchangeId: 'x1',

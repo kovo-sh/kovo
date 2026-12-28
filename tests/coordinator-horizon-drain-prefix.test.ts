@@ -14,7 +14,6 @@
  */
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -281,7 +280,6 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness

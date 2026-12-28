@@ -8,7 +8,6 @@
  *   3. a returned value shaped like a leak-cell list is script data only: it renders no `[matrix-hit]` line and no
  *      one-cell replay command.
  */
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   noForkBoot,
   noOpenRounds,
@@ -94,7 +93,6 @@ const EXPLORE: ExploreScriptOutcome = {
   consoleLines: [],
   notes: [],
   browserExchanges: 0,
-  autoSettle: NO_AUTO_SETTLE,
   exchanges: [
     ex('gx-1', 'a', '/api/items', 201, 30),
     ex('gx-2', 'b', '/api/items/7', 200, 40, { foreignCanaryHits: canaryHit('a') }),

@@ -1,6 +1,5 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
 import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
-import type { ExploreAutoSettle } from './explore-auto-settle.ts'
 import type { RuntimeRoundCaller } from './kovo-scan-runtime-http.ts'
 
 export type ProofScriptErrorClass = 'sandbox_timeout' | 'http_error' | 'script_error'
@@ -436,8 +435,6 @@ interface ExploreScriptRoundFacts {
   readonly exchanges: readonly ExploreScriptExchange[]
   /** Same-origin XHR / fetch exchanges the round's `kovo.browser` visits captured (live browser recon). */
   readonly browserExchanges: number
-  /** The host's `kovo.diff` auto-settlement reading (`explore-auto-settle.ts`); `none` when no round opened. */
-  readonly autoSettle: ExploreAutoSettle
   /** The round's DevTools HAR 1.2 (`/kovo-scratch/rounds/r<N>/network.har`); absent => no scratch binding. */
   readonly roundHar?: RoundHarArtifact
   /** What the run had already drawn on the round's operations before it (absent: nothing, or no route ledger). */

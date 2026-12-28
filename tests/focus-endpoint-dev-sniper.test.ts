@@ -14,7 +14,6 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { formatCliHelp, parseCliArgs } from '../scripts/lib/cli-args.ts'
 import type { KovoEngineConfig } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import {
   FOCUS_ENDPOINTS_INTAKE_EVENT,
   readFocusEndpointsIntake,
@@ -196,7 +195,6 @@ async function runEngine(cfg: Partial<KovoEngineConfig>): Promise<SwarmLlmReques
         notes: [],
         exchanges: [],
         browserExchanges: 0,
-        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: {

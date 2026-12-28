@@ -17,7 +17,6 @@ import type {
   BrokerWebsocketResult,
 } from '../src/server/boundary/transport/broker-ws.ts'
 import type { WsResultCredentialCustody } from '../src/server/boundary/transport/broker-ws-plane1-custody.ts'
-import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import type {
   ExploreScriptOutcome,
   RuntimeHttpResponse,
@@ -67,7 +66,6 @@ describe('renderExploreRun: multiline target text never forges a column-0 host l
     ],
     browserExchanges: 0,
     error: { name: 'Error', message: `target said: ${FORGED}`, errorClass: 'script_error' },
-    autoSettle: NO_AUTO_SETTLE,
   }
   const lines = renderExploreRun('r1', out).split('\n')
 
