@@ -21,6 +21,7 @@ import { headerCI, type HeaderBag } from '../core/http/header-read.ts'
 import { decodeHtmlCharRefs } from '../core/http/html-char-refs.ts'
 import { htmlWireValues } from '../core/http/html-wire-codec.ts'
 import { carriesBrokerCutMark, isNdjsonMediaType } from '../core/http/stream-horizon.ts'
+import { parseWireJsonText, type WireJson } from '../core/json/wire-json.ts'
 import { stepRequestBody } from '../core/receipts/recorded-request-body.ts'
 import {
   assessEnvelopeCompleteness,
@@ -30,6 +31,7 @@ import {
 } from '../kernel/evidence-view/wire-completeness.ts'
 import { hasSubstantiveJson } from '../kernel/fact-graph/predicates.ts'
 import { namesToken } from '../kernel/support/response-leaves.ts'
+import { assertNever } from '../kernel/wire-body-dispatch.ts'
 import { htmlVetoText } from '../kernel/wire-html-leaves.ts'
 import {
   decodeComponentOrNull,
@@ -38,11 +40,7 @@ import {
 } from '../kernel/wire-leaves.ts'
 import { decodeMultipartEnvelope } from '../protocol/multipart-envelope.ts'
 import type { ActorIdentity, ImpactStep } from '../kernel/ir/oracle-invariants-types.ts'
-import {
-  leafVisitor,
-  walkJsonBounded,
-  walkJsonLeavesBounded,
-} from '../kernel/support/bounded-json-walk.ts'
+import { walkJsonLeavesBounded } from '../kernel/support/bounded-json-walk.ts'
 import {
   isStepReadOp,
   isSuccessStatus,
@@ -121,20 +119,70 @@ const addRendered = (out: CarriedValues, text: string): void => {
   for (const t of [text, htmlVetoText(text), spaced]) out.textHaystacks.add(normVal(t))
 }
 
+/** The one-character backslash escapes of JSON, JavaScript and GraphQL strings. */
+// @syntactic-regex: wire-grammar RFC 8259 §7 and ECMA-262 SingleEscapeCharacter string escapes
+const SIMPLE_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ['"', '"'],
+  ["'", "'"],
+  ['\\', '\\'],
+  ['/', '/'],
+  ['b', '\b'],
+  ['f', '\f'],
+  ['n', '\n'],
+  ['r', '\r'],
+  ['t', '\t'],
+])
+const LAST_CODE_POINT = 0x10ffff
+const HEX_DIGITS = '0123456789abcdef'
+const hexDigit = (c: string | undefined): number =>
+  c === undefined ? -1 : HEX_DIGITS.indexOf(c.toLowerCase())
+
+/** The character a `\xHH`, `\uHHHH` or `\u{H+}` escape at `at` (its backslash) names, and where it ends; else `null`. */
+function hexEscapeAt(text: string, at: number): { char: string; end: number } | null {
+  const braced = text.startsWith('u{', at + 1),
+    from = at + (braced ? 3 : 2),
+    width = braced ? Infinity : text[at + 1] === 'u' ? 4 : text[at + 1] === 'x' ? 2 : 0
+  let i = from,
+    code = 0
+  for (; i - from < width; i++) {
+    const digit = hexDigit(text[i])
+    if (digit < 0) break
+    code = Math.min(code * 16 + digit, LAST_CODE_POINT + 1)
+  }
+  if (i === from || code > LAST_CODE_POINT) return null
+  if (braced) return text[i] === '}' ? { char: String.fromCodePoint(code), end: i + 1 } : null
+  return i - from === width ? { char: String.fromCharCode(code), end: i } : null
+}
+
+/** One left-to-right pass over the backslash escapes of a string literal; any other backslash stays as sent. */
+function decodeBackslashEscapes(text: string): string {
+  let out = '',
+    from = 0
+  for (let at = text.indexOf('\\'); at >= 0; at = text.indexOf('\\', from)) {
+    const simple = SIMPLE_ESCAPES.get(text[at + 1] ?? ''),
+      escape = simple === undefined ? hexEscapeAt(text, at) : { char: simple, end: at + 2 }
+    out += text.slice(from, at) + (escape?.char ?? '\\')
+    from = escape?.end ?? at + 1
+  }
+  return out + text.slice(from)
+}
+
 /**
- * A text as sent, and with each delimited run percent-decoded (`+` kept, and as a space): the parts of a URL inside it
- * are encoded once more.
+ * A text as sent and with its backslash escapes decoded (source code or JSON read as text), each also with every
+ * delimited run percent-decoded (`+` kept, and as a space): the parts of a URL inside it are encoded once more.
  */
 const addText = (out: CarriedValues, text: string): true => {
-  addRendered(out, text)
-  if (text.includes('%') || text.includes('+'))
-    for (const reading of new Set([text, text.replaceAll('+', ' ')]))
-      addRendered(
-        out,
-        rawTokens(reading)
-          .map(t => decodeComponentOrNull(t) ?? t)
-          .join('\n'),
-      )
+  for (const spelling of new Set([text, decodeBackslashEscapes(text)])) {
+    addRendered(out, spelling)
+    if (spelling.includes('%') || spelling.includes('+'))
+      for (const reading of new Set([spelling, spelling.replaceAll('+', ' ')]))
+        addRendered(
+          out,
+          rawTokens(reading)
+            .map(t => decodeComponentOrNull(t) ?? t)
+            .join('\n'),
+        )
+  }
   return true
 }
 
@@ -147,57 +195,88 @@ const decodeJsonText = (text: string) =>
     captureTruncated: false,
   })
 
-/** Every key and leaf of a JSON document; a string leaf is a field, so a list, a URL or a document inside it counts. */
-function addJson(out: CarriedValues, json: unknown): boolean {
-  let whole = true
-  const walk = walkJsonBounded(
-    json,
-    leafVisitor(
-      value => {
-        if (typeof value !== 'string') out.exact.add(normVal(String(value)))
-        else if (!addField(out, value)) whole = false
-      },
-      {
-        onEntry: key => {
-          out.exact.add(normVal(key))
-          return 'descend'
-        },
-      },
-    ),
-  )
-  return whole && walk.kind === 'complete'
+/** Numerals a double cannot carry, as sent: `9007199254740993` is that value, not only the double it folds to. */
+const addNumerals = (out: CarriedValues, wj: Extract<WireJson, { kind: 'unique' }>): void => {
+  for (const numeral of wj.exactNumerals.values()) out.exact.add(normVal(numeral))
+}
+
+/** JSON nodes visited while reading one exchange, documents inside string leaves included. */
+interface WalkBudget {
+  nodes: number
 }
 
 /**
- * One decoded field value: whole, as a text (a value may stand inside a list or a URL), and as the JSON document it may
- * hold (tRPC / GraphQL over GET, a JSON form field).
+ * Every key and leaf of a decoded value. A string counts whole, as a text (a value may stand inside a list or a URL), and
+ * as the JSON document it may hold (tRPC / GraphQL over GET, a JSON form field). The stack is explicit, so depth costs
+ * heap and never hides a value; a wire body has fewer nodes than characters, so its ceiling bounds the nodes too.
  */
-function addField(out: CarriedValues, value: string): boolean {
-  out.exact.add(normVal(value))
-  addText(out, value)
-  const lead = value.trimStart()[0]
-  if (lead !== '{' && lead !== '[' && lead !== '"') return true
-  const decoded = decodeJsonText(value)
-  if (decoded.ok) return addJson(out, decoded.value)
-  // Text that only looks like JSON (`[draft] plan`) is prose; a repeated key or a ceiling hides a value.
-  return decoded.reason === 'json_malformed'
+function addValue(out: CarriedValues, root: unknown, budget: WalkBudget): boolean {
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    budget.nodes += 1
+    if (budget.nodes > MAX_WIRE_BODY_CHARS) return false
+    if (node === null || node === undefined) continue
+    if (typeof node === 'string') {
+      out.exact.add(normVal(node))
+      addText(out, node)
+      const lead = node.trimStart()[0]
+      if (lead !== '{' && lead !== '[' && lead !== '"') continue
+      const wj = parseWireJsonText(node)
+      switch (wj.kind) {
+        case 'unique':
+          addNumerals(out, wj)
+          stack.push(wj.value)
+          break
+        case 'duplicate_key':
+          return false
+        case 'invalid_or_truncated':
+          // Text that only looks like JSON (`[draft] plan`) is prose, read above.
+          if (wj.reason === 'budget_exceeded') return false
+          break
+        default:
+          return assertNever(wj)
+      }
+    } else if (typeof node === 'boolean') {
+      out.exact.add(node ? 'true' : 'false')
+    } else if (typeof node === 'number') {
+      // The double, as the victim's leaves read it (`addNumerals` holds a spelling it loses), and past 2^53 in full digits.
+      out.exact.add(normVal(String(node)))
+      if (Number.isInteger(node) && !Number.isSafeInteger(node))
+        out.exact.add(BigInt(node).toString())
+    } else if (Array.isArray(node)) {
+      for (const item of node) stack.push(item)
+    } else if (typeof node === 'object') {
+      const proto: unknown = Object.getPrototypeOf(node)
+      if (proto !== Object.prototype && proto !== null) return false
+      for (const [key, value] of Object.entries(node)) {
+        out.exact.add(normVal(key))
+        stack.push(value)
+      }
+    } else return false
+  }
+  return true
 }
 
+/** One decoded field value. */
+const addField = (out: CarriedValues, value: string, budget: WalkBudget): boolean =>
+  addValue(out, value, budget)
+
 /** `k=v` pairs of a query or form: servers disagree on `+` and on `;` as a separator, so every reading counts. */
-function addParams(out: CarriedValues, raw: string): boolean {
+function addParams(out: CarriedValues, raw: string, budget: WalkBudget): boolean {
   for (const token of rawTokens(raw)) out.exact.add(normVal(token))
   for (const text of raw.includes(';') ? [raw, raw.replaceAll(';', '&')] : [raw])
     for (const plane of [parseDecodedFormUrlEncodedPlane(text), parseDecodedQueryPlane(text)]) {
       if (plane.kind === 'malformed_percent_encoding') return false
       for (const [key, value] of plane.entries) {
         out.exact.add(normVal(key))
-        if (!addField(out, value)) return false
+        if (!addField(out, value, budget)) return false
       }
     }
   return true
 }
 
-function addTarget(out: CarriedValues, target: string): boolean {
+function addTarget(out: CarriedValues, target: string, budget: WalkBudget): boolean {
   const hashAt = target.indexOf('#'),
     base = hashAt < 0 ? target : target.slice(0, hashAt),
     queryAt = base.indexOf('?'),
@@ -213,10 +292,15 @@ function addTarget(out: CarriedValues, target: string): boolean {
     out.exact.add(normVal(raw)).add(normVal(decoded))
     addText(out, decoded)
   }
-  return addParams(out, query)
+  return addParams(out, query, budget)
 }
 
-function addMultipart(out: CarriedValues, text: string, contentType: string): boolean {
+function addMultipart(
+  out: CarriedValues,
+  text: string,
+  contentType: string,
+  budget: WalkBudget,
+): boolean {
   const envelope = decodeMultipartEnvelope(contentType, text)
   if (envelope === null) return false
   // The whole text holds the part headers; markup in a part may swallow the epilogue, so both ends also stand alone.
@@ -224,13 +308,13 @@ function addMultipart(out: CarriedValues, text: string, contentType: string): bo
   return envelope.parts.every(part => {
     for (const v of [part.name ?? '', ...part.headerValues]) out.exact.add(normVal(v))
     // RFC 7578 4.4: a part that declares no type is a plain text field.
-    if (!addField(out, part.rawBody)) return false
+    if (!addField(out, part.rawBody, budget)) return false
     const type = part.partContentType
-    return type === undefined || addBody(out, part.rawBody, type, 'part')
+    return type === undefined || addBody(out, part.rawBody, type, 'part', budget)
   })
 }
 
-function addHtml(out: CarriedValues, text: string): boolean {
+function addHtml(out: CarriedValues, text: string, budget: WalkBudget): boolean {
   const { values, truncated } = htmlWireValues(text)
   // An HTML reader leaves a DTD-declared entity unexpanded; an XML one would not.
   if (truncated || text.includes('<!ENTITY')) return false
@@ -238,8 +322,8 @@ function addHtml(out: CarriedValues, text: string): boolean {
   return values.every(
     v =>
       v.kind === 'markup' || // comments and dropped attributes: the text above holds their source
-      (addField(out, decodeHtmlCharRefs(v.raw, 'attribute')) &&
-        addField(out, decodeHtmlCharRefs(v.raw, 'text'))),
+      (addField(out, decodeHtmlCharRefs(v.raw, 'attribute'), budget) &&
+        addField(out, decodeHtmlCharRefs(v.raw, 'text'), budget)),
   )
 }
 
@@ -247,21 +331,25 @@ function addHtml(out: CarriedValues, text: string): boolean {
  * XML, NDJSON, Flight and SSE through the shared wire-leaf codec. `sniffed` (no declared type): text no strict grammar
  * claims is plain text; under a declared type it is unread.
  */
-function addWireLeaves(out: CarriedValues, body: string, contentType: string): boolean {
+function addWireLeaves(
+  out: CarriedValues,
+  body: string,
+  contentType: string,
+  budget: WalkBudget,
+): boolean {
   const set = extractWireLeafSet({ body, contentType }),
     sniffed = contentType === ''
   if (set.truncated) return false
   for (const leaf of set.leaves) {
     out.exact.add(normVal(leaf.key))
-    if (!addField(out, leaf.value)) return false
+    if (!addField(out, leaf.value, budget)) return false
   }
   switch (set.bodyFormat) {
     case 'xml':
-      return addText(out, body)
     case 'ndjson':
     case 'flight':
     case 'sse':
-      return !sniffed || addText(out, body)
+      return addText(out, body)
     default:
       return sniffed && addText(out, body)
   }
@@ -279,6 +367,12 @@ const isLeafCodecType = (type: string): boolean =>
   type === 'text/event-stream' ||
   type === 'text/x-component' ||
   isNdjsonMediaType(type)
+/** The `application/*` types whose body is source text (RFC 9239 scripts, GraphQL documents). */
+const isTextApplicationType = (type: string): boolean =>
+  type === 'application/javascript' ||
+  type === 'application/x-javascript' ||
+  type === 'application/ecmascript' ||
+  type === 'application/graphql'
 const startsJson = (trimmed: string): boolean => trimmed[0] === '{' || trimmed[0] === '['
 
 /** One message body under its declared type (`''`: read by its shape). Binary and unknown types are unread. */
@@ -287,27 +381,45 @@ function addBody(
   text: string,
   contentType: string,
   level: 'message' | 'part',
+  budget: WalkBudget,
 ): boolean {
   const t = text.trim(),
     type = mediaTypeOf(contentType)
   if (t === '') return true
   if (text.length > MAX_WIRE_BODY_CHARS) return false
-  if (type === 'text/html' || type === 'application/xhtml+xml') return addHtml(out, text)
-  if (isLeafCodecType(type)) return addWireLeaves(out, text, contentType)
-  const isForm = type === 'application/x-www-form-urlencoded'
+  if (type === 'text/html' || type === 'application/xhtml+xml') return addHtml(out, text, budget)
+  if (isLeafCodecType(type)) return addWireLeaves(out, text, contentType, budget)
+  // A DTD-declared entity stays unexpanded in a text reading.
+  const addPlain = (): boolean => !text.includes('<!ENTITY') && addText(out, text)
   if (isJsonType(type) || startsJson(t)) {
-    const decoded = decodeJsonText(text)
-    if (decoded.ok) return addJson(out, decoded.value)
-    // A declared form may open with a bracketed key (`[0][title]=x`) or a redaction mark, which is no JSON array.
-    if (!isForm || t[0] !== '[' || decoded.reason !== 'json_malformed') return false
+    const wj = parseWireJsonText(text)
+    switch (wj.kind) {
+      case 'unique':
+        addNumerals(out, wj)
+        return addValue(out, wj.value, budget)
+      case 'duplicate_key':
+        return false
+      case 'invalid_or_truncated':
+        if (wj.reason !== 'malformed') return false
+        // Whole text that is no JSON: a bare `Forbidden` under a JSON type; else its own type below reads it (a GraphQL
+        // document, a form opening with `[0][title]=x`, `[draft]` prose).
+        if (isJsonType(type)) return addPlain()
+        break
+      default:
+        return assertNever(wj)
+    }
   }
-  if (isForm) return addText(out, text) && addParams(out, text)
+  if (type === 'application/x-www-form-urlencoded')
+    return addText(out, text) && addParams(out, text, budget)
   if (type.startsWith('multipart/') || (type === '' && t.startsWith('--')))
-    return level === 'message' && addMultipart(out, text, contentType)
-  if (type !== '') return type.startsWith('text/') && addText(out, text)
-  if (t.startsWith('<')) return addHtml(out, text)
-  if (t.includes('=') && !t.includes('\n')) return addText(out, text) && addParams(out, text)
-  return addWireLeaves(out, text, '')
+    return level === 'message' && addMultipart(out, text, contentType, budget)
+  if (type !== '') return (type.startsWith('text/') || isTextApplicationType(type)) && addPlain()
+  if (t.startsWith('<')) return addHtml(out, text, budget)
+  if (t.includes('=') && !t.includes('\n'))
+    return addText(out, text) && addParams(out, text, budget)
+  // The leaf codec reads malformed JSON as cut; here it is prose.
+  if (startsJson(t)) return addPlain()
+  return addWireLeaves(out, text, '', budget)
 }
 
 /**
@@ -339,9 +451,10 @@ function requestJsonValue(step: ImpactStep): unknown {
   return decoded?.ok ? decoded.value : undefined
 }
 
-function addResponse(out: CarriedValues, step: ImpactStep): boolean {
+function addResponse(out: CarriedValues, step: ImpactStep, budget: WalkBudget): boolean {
   if (carriesBrokerCutMark(step.responseHeaders)) return false
   if (step.body !== undefined) {
+    if (step.body.length > MAX_WIRE_BODY_CHARS) return false
     if (step.status !== null) {
       const framed = frameResponseWireBody(
         step.body,
@@ -359,8 +472,18 @@ function addResponse(out: CarriedValues, step: ImpactStep): boolean {
     }
     if (decodeRecordedBody(step.body).kind !== 'text') return false
   }
-  if (step.json !== undefined && step.json !== null) return addJson(out, step.json)
-  return addBody(out, step.body ?? '', headerCI(step.responseHeaders, 'content-type'), 'message')
+  if (step.json !== undefined && step.json !== null) {
+    const wj = parseWireJsonText(step.body ?? '')
+    if (wj.kind === 'unique') addNumerals(out, wj)
+    return addValue(out, step.json, budget)
+  }
+  return addBody(
+    out,
+    step.body ?? '',
+    headerCI(step.responseHeaders, 'content-type'),
+    'message',
+    budget,
+  )
 }
 
 /**
@@ -370,12 +493,13 @@ function addResponse(out: CarriedValues, step: ImpactStep): boolean {
  */
 function carried(step: ImpactStep, isUnread: (step: ImpactStep) => boolean): CarriedValues | null {
   const request = wholeRequestBody(step),
-    out = noValues()
+    out = noValues(),
+    budget: WalkBudget = { nodes: 0 }
   if (request === null || isUnread(step)) return null
   const whole =
-    addTarget(out, step.pathAndQuery ?? step.route ?? '') &&
-    addBody(out, request, headerCI(step.requestHeaders, 'content-type'), 'message') &&
-    addResponse(out, step)
+    addTarget(out, step.pathAndQuery ?? step.route ?? '', budget) &&
+    addBody(out, request, headerCI(step.requestHeaders, 'content-type'), 'message', budget) &&
+    addResponse(out, step, budget)
   return whole ? out : null
 }
 
@@ -388,6 +512,29 @@ const isOwnerReference = (step: ImpactStep, probe: ImpactStep): boolean =>
     probe.pathAndQuery === undefined ||
     step.pathAndQuery === probe.pathAndQuery) &&
   sameOperationSteps(step, probe)
+
+/**
+ * The publicness veto compares an owner reference with the probe leaf by leaf within the walk budget, and skips one with no
+ * JSON reading. So whole text is not enough here: a reference past that budget, or a JSON or script body that did not
+ * decode to JSON, may be the broadcast the veto cannot see.
+ */
+function ownerReferenceReadable(
+  step: ImpactStep,
+  isUnread: (step: ImpactStep) => boolean,
+): boolean {
+  if (carried(step, isUnread) === null) return false
+  if (step.json !== undefined && step.json !== null) return leaves(step.json).kind === 'complete'
+  const text = step.body ?? '',
+    t = text.trim(),
+    type = mediaTypeOf(headerCI(step.responseHeaders, 'content-type'))
+  if (t === '') return true
+  if (isTextApplicationType(type)) return false
+  const ownGrammar =
+    type === 'text/html' || type === 'application/xhtml+xml' || isLeafCodecType(type)
+  if (ownGrammar || !(isJsonType(type) || startsJson(t))) return true
+  const wj = parseWireJsonText(text)
+  return wj.kind === 'unique' && leaves(wj.value).kind === 'complete'
+}
 
 /**
  * Fresh victim-written values: content values a victim principal wrote (JSON request body) through a successful mutating
@@ -413,19 +560,24 @@ export function victimWrittenValues(args: {
     const seen = carried(st, isUnread)
     // C60: an unreadable body proves no value written from here on fresh; values already collected had a full `prior`.
     if (!seen) break
-    if (st !== probe && isVictim(st.actor) && isWrite(st))
-      for (const [, v] of leaves(requestJsonValue(st)).seen)
-        if (isContentValue(v) && !carries(prior, v)) out.add(v)
+    if (st !== probe && isVictim(st.actor) && isWrite(st)) {
+      // Credit needs the whole record: a write past the walk budget binds nothing.
+      const sent = leaves(requestJsonValue(st))
+      if (sent.kind === 'complete')
+        for (const [, v] of sent.seen) if (isContentValue(v) && !carries(prior, v)) out.add(v)
+    }
     for (const v of seen.exact) prior.exact.add(v)
     for (const h of seen.textHaystacks) prior.textHaystacks.add(h)
   }
   for (const st of steps) {
     if (st === probe) continue
-    const victim = isVictim(st.actor)
-    if (victim && !isOwnerReference(st, probe)) continue
+    // C60: an unreadable non-victim body or owner reference may carry any value.
+    if (isVictim(st.actor)) {
+      if (isOwnerReference(st, probe) && !ownerReferenceReadable(st, isUnread)) return new Set()
+      continue
+    }
     const seen = carried(st, isUnread)
-    if (!seen) return new Set() // C60: an unreadable non-victim body or owner reference may carry any value
-    if (victim) continue
+    if (!seen) return new Set()
     for (const v of out) if (carries(seen, v)) out.delete(v)
   }
   return out
