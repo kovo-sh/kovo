@@ -316,6 +316,7 @@ function listedEfforts(errText: string): readonly ReasoningEffort[] | null {
   const marker = 'supported values'
   const at = message.indexOf(marker)
   if (at < 0) return null
+  // @syntactic-regex: lexer `isReasoningEffort` — splits the list into whole tokens; only protocol effort labels are kept
   const tokens = message
     .slice(at + marker.length)
     .split(/[^a-z0-9_.-]+/)
@@ -355,8 +356,7 @@ function renegotiateEffort(
   // A pair that listed its efforts before may refuse the next one tersely, naming only the value.
   const listed =
     listedEfforts(errText) ?? (rejectsEffortValue(errText, from) ? known?.listed : null)
-  if (wire.effort === null || from === null || !listed)
-    return 'refused_without_alternatives'
+  if (wire.effort === null || from === null || !listed) return 'refused_without_alternatives'
   const contract = { listed, refused: new Set([...(known?.refused ?? []), from]) }
   makeRoom(effortContracts, key)
   effortContracts.set(key, contract)

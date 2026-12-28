@@ -245,7 +245,7 @@ async function runTurns(accepted: readonly string[], turns: number): Promise<Bod
       /* drain */
     }
     const result = await stream.result()
-    assert.equal(result.stopReason, 'stop', result.errorMessage)
+    assert.equal(result.stopReason, 'stop', result.errorMessage ?? '')
   }
   return bodies
 }
