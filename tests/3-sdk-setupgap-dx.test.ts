@@ -71,7 +71,7 @@ describe('the documented CSRF write', () => {
     assert.match(text, /`kovo\.user\('<id>'\)`/)
   })
 
-  it('runs verbatim on the vulnerable build: the write is left open for policy review', async t => {
+  it('runs verbatim on the vulnerable twin: the write is left open for policy review', async t => {
     const { prove, wire } = await harness(t, false)
     const out = await prove(CSRF_WRITE_RECIPE)
     assert.equal(out.confirmed, false)
