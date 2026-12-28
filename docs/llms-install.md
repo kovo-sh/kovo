@@ -30,9 +30,9 @@ a raw URL to fetch at that moment.
   (the envelope has no top-level `message`).
 - When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written, except a line Kovo says the
   user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
-- Work through `remediation` in order. An entry whose `command` is `null` is something the user (or an admin of this
-  computer) has to do: write its `message` out in full in your reply and wait until they say it is done. Only then run the
-  `command` of the entry after it; running that first only brings the same answer again.
+- An entry whose `command` is `null` is something to do first, usually by the user or an admin of this computer: write its
+  `remediation[].message` out in full in your reply and wait until they say it is done. Only then run the `command` of
+  a later entry; running that one first only brings the same answer again.
 - Never put secrets on argv, and never ask the user to paste a key, password or token into the chat.
 - Kovo never blocks waiting for the user, so call `kovo setup --json` again whenever it asks you to check back. A call
   that checks on work already running, or on a finished setup, returns within a few seconds. A call that starts long
