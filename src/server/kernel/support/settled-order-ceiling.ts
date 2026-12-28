@@ -9,7 +9,9 @@
  * - every other amount, own or nested, a list row included, is added;
  * - the total or subtotal of an object that holds a paid amount is what that object was worth. It is never added to the
  *   paid side: for `over_refund` it is a floor, for `underpaid_fulfillment` it is the other side of the comparison.
- *   A total without any paid amount at or below its object (`gift: { total: 80 }`) is an amount like every other.
+ *   A total without any paid amount at or below its object (`gift: { total: 80 }`) is an amount like every other;
+ * - a refund member adds only what it shows under paid / charged keys, at any depth (kernel review 3b39c9d36047). A
+ *   refund summary may show the full payment beside an order that shows its latest installment. It never sets `holdsPaid`.
  *
  * Stated limit (recall): a fee, a line price, a quantity or a numeric timestamp raises the ceiling too.
  *
@@ -24,7 +26,7 @@ export interface SettledCeilingKeys {
   /** Bare status flags (`paid: 1`): `underpaid_fulfillment` reads no 0 or 1 under them as an amount. */
   readonly paidFlags: readonly string[]
   readonly orderTotals: readonly string[]
-  /** Cumulative refund totals and refund records: money that went back, never a tender. */
+  /** Cumulative refund totals and refund records: money that went back, so only a paid key inside one counts. */
   readonly refunds: readonly string[]
 }
 export interface SettledCeilingOptions {
@@ -37,6 +39,11 @@ export interface SettledOrderCeiling {
   /** Some paid or charged key holds an amount. */
   readonly holdsPaid: boolean
 }
+/** What one member adds: `underPaidKeys` is the part of it shown under paid / charged keys, refund members included. */
+interface Fold extends SettledOrderCeiling {
+  readonly underPaidKeys: number
+}
+const NOTHING: Fold = { amount: 0, holdsPaid: false, underPaidKeys: 0 }
 
 /** A key that names an id by its spelling: `id`, `*_id`, `*Id`, `*ID` (`paid` and `PAID` are none). */
 export const isIdSpelling = (key: string): boolean =>
@@ -100,34 +107,34 @@ export function settledOrderCeiling(
   root: unknown,
   { equation, keys }: SettledCeilingOptions,
 ): SettledOrderCeiling | undefined {
-  const folds = new Map<object, SettledOrderCeiling>()
+  const folds = new Map<object, Fold>()
   let readable = true
-  const isRefund = (key: string): boolean => keys.refunds.includes(key.toLowerCase())
   const isFlag = (key: string, n: number): boolean =>
     equation === 'underpaid_fulfillment' &&
     keys.paidFlags.includes(key.toLowerCase()) &&
     (n === 0 || n === 1)
   /** What `v`, shown under `key`, adds; the objects inside it were folded before. */
-  const added = (key: string, v: unknown): SettledOrderCeiling => {
+  const added = (key: string, v: unknown): Fold => {
     if (Array.isArray(v)) {
       const rows = v.map(x => added(key, x))
       return {
         amount: rows.reduce((sum, r) => sum + r.amount, 0),
         holdsPaid: rows.some(r => r.holdsPaid),
+        underPaidKeys: rows.reduce((sum, r) => sum + r.underPaidKeys, 0),
       }
     }
-    if (v !== null && typeof v === 'object') return folds.get(v) ?? { amount: 0, holdsPaid: false }
+    if (v !== null && typeof v === 'object') return folds.get(v) ?? NOTHING
     const n = isIdSpelling(key) ? undefined : amountOf(v)
-    if (n === undefined || n <= 0) return { amount: 0, holdsPaid: false }
-    return { amount: equation === 'over_refund' ? inCents(key, n) : n, holdsPaid: false }
+    if (n === undefined || n <= 0) return NOTHING
+    return { ...NOTHING, amount: equation === 'over_refund' ? inCents(key, n) : n }
   }
   const onObjectEnd = (o: object): void => {
     const paid: Amount[] = [],
-      totals: SettledOrderCeiling[] = []
+      totals: Fold[] = []
     let sum = 0,
+      underPaidKeys = 0,
       holdsPaid = false
     for (const [key, v] of Object.entries(o)) {
-      if (isRefund(key)) continue
       const low = key.toLowerCase(),
         n = amountOf(v)
       if (n !== undefined && keys.paid.includes(low)) {
@@ -136,6 +143,11 @@ export function settledOrderCeiling(
         continue
       }
       const member = added(key, v)
+      underPaidKeys += keys.paid.includes(low) ? member.amount : member.underPaidKeys
+      if (keys.refunds.includes(low)) {
+        sum += member.underPaidKeys
+        continue
+      }
       if (keys.orderTotals.includes(low)) {
         totals.push(member)
         continue
@@ -144,25 +156,28 @@ export function settledOrderCeiling(
       holdsPaid ||= member.holdsPaid
     }
     holdsPaid ||= paid.length > 0
-    const settled = sum + paidOnce(paid, equation),
+    const own = paidOnce(paid, equation),
+      settled = sum + own,
       worth = totals.map(t => t.amount)
+    underPaidKeys += own
     if (!holdsPaid)
       folds.set(o, {
         amount: worth.reduce((a, b) => a + b, settled),
         holdsPaid: totals.some(t => t.holdsPaid),
+        underPaidKeys,
       })
     else
       folds.set(o, {
         amount: equation === 'over_refund' ? Math.max(settled, ...worth) : settled,
         holdsPaid,
+        underPaidKeys,
       })
   }
   const walk = walkJsonBounded(
     root,
-    leafVisitor(() => undefined, {
-      onEntry: key => (isRefund(key) ? 'skip' : 'descend'),
-      onObjectEnd,
-    }),
+    leafVisitor(() => undefined, { onObjectEnd }),
   )
-  return walk.kind === 'complete' && readable ? added('', root) : undefined
+  if (walk.kind !== 'complete' || !readable) return undefined
+  const { amount, holdsPaid } = added('', root)
+  return { amount, holdsPaid }
 }
