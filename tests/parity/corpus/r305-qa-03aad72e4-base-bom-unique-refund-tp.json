@@ -5,6 +5,9 @@
   "description": "QA-03AAD72E4 Ask 4 clean twin: the same BH61 over-refund with a byte-order-mark prefixed, unique-key refund body (RFC 8259 lets a parser ignore the mark): its one decoded reading still binds, and 60 + 60 against a paid 100 confirms.",
   "covers": {
     "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/kernel/support/refund-mint.ts",
+      "src/server/kernel/support/request-target-canon.ts",
       "src/server/kernel/support/transcript-host-view.ts"
     ],
     "classes": [
@@ -73,7 +76,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"amount\":60}",
+      "body": "{\"id\":\"re_1\",\"amount\":60}",
       "requestJson": {
         "amount": 60
       }
@@ -90,7 +93,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"amount\":60}",
+      "body": "{\"id\":\"re_2\",\"amount\":60}",
       "requestJson": "\ufeff{\"amount\":60}",
       "requestHeaders": {
         "content-type": "application/json"

@@ -1,11 +1,11 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
-import { sha256Hex } from '../invariants/crypto-forgery.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { rbPair, refundOn } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
-import { baselineSettlement } from './observed-baseline.ts'
+import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
+import { windowRefunds } from './refund-mint.ts'
+import { canonicalNonAuthQuery, cleanExactPath } from './request-target-canon.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { observedFiniteNonNeg } from './typed-baseline.ts'
 import { isReadMethod, stepReadsState } from '../../oracle-invariants.ts'
 import { foldStatus } from '../../protocol/wire-outcome.ts'
@@ -117,6 +117,11 @@ import {
   type ClockArm,
 } from './host-order.ts'
 export { collectUrlParamTokens }
+export {
+  canonicalNonAuthQuery,
+  cleanExactPath,
+  matchesNormalizedDotSegmentPath,
+} from './request-target-canon.ts'
 
 /** Strict host clock order of an untimed pair (an equal millisecond is no order). */
 const clockStrictlyBefore = (a: ClockArm, b: ClockArm): boolean =>
@@ -351,28 +356,12 @@ export function hydrateV8OracleInput(
   return out
 }
 
-/**
- * c60-3f2f61a5d5: the baseline read's own discount, the observed `before` of `ineligible_discount`: the largest
- * discount-keyed number on a complete walk (an over-read only shrinks the delta), `0` when the walk proves none.
- * A non-object read, a non-numeric / negative discount value or a walk past its ceiling is unobserved (fail closed).
- * A baseline number that persists unchanged in the final read still counts: persistence cannot tell an offer that was
- * only advertised from a discount that was already applied (r305 cdff187ad312: a final-read summary mirror ahead of it).
- */
-function baselineDiscountOf(root: unknown, keys: readonly string[]): number | undefined {
-  if (root === null || typeof root !== 'object') return undefined
-  let max = 0,
-    ok = true
-  const onEntry = (k: string, v: unknown): 'descend' => {
-    if (!keys.includes(k.toLowerCase()) || v === null) return 'descend'
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) max = Math.max(max, v)
-    else ok = false
-    return 'descend'
-  }
-  const walk = walkJsonBounded(
-    root,
-    leafVisitor(() => undefined, { onEntry }),
-  )
-  return ok && walk.kind === 'complete' ? max : undefined
+/** Every token a request sent, its path segments included; `null` when it has no complete reading. */
+const sentTokensOf = (e: HEntry | undefined): ReadonlySet<string> | null => {
+  const rr = e && reflectedRequestTokensOf(e)
+  return e && rr?.kind === 'complete'
+    ? new Set([...rr.tokens, ...stripQHash(entryUrl(e).trim()).split('/').map(cleanPathSeg)])
+    : null
 }
 
 function hydrateEconomicOperands(
@@ -400,19 +389,16 @@ function hydrateEconomicOperands(
     // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
     const refActs = c.actRecs.filter(a => is2xx(a.status) && !isReadMethod(a.method)),
       actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
-    const actRefs = refActs
-      .map(a => refundOn(c, a, findNumericField(parseRecJson(a), K.actRefund)))
-      .filter((n): n is number => n !== undefined && n >= 0)
-    const derived =
-      actRefs.length > 0
-        ? hostFinRef !== undefined && hostFinRef < sumNums(actRefs)
-          ? finTotal === undefined
-            ? undefined
-            : [Math.max(0, finTotal)]
-          : actRefs
-        : finTotal !== undefined && finTotal >= 0
-          ? [finTotal]
-          : undefined
+    const responses = refActs.map(a => {
+      const response = parseRecJson(a)
+      return {
+        amount: refundOn(c, a, findNumericField(response, K.actRefund)),
+        response,
+        sent: sentTokensOf(c.idx.entriesById.get(a.id)),
+      }
+    })
+    // c60-6d2c7e45e1: without an observed refund total, several responses sum only as distinct server-minted refunds
+    const derived = windowRefunds(responses, { hostFinRef, finTotal }, baseJson, K)
     if (hostPaid !== undefined) out.paidAmount = harder('paidAmount', hostPaid, false)
     if (baseRef.kind === 'observed')
       out.baselineRefunded = harder('baselineRefunded', baseRef.value, false)
@@ -741,9 +727,6 @@ export const resolveTerminalContract = (cls: string): TerminalContractKind | nul
 const CORR_HEADER_KEYS: ReadonlySet<string> = wordSet(
   'x-kovo-correlation x-correlation-id x-request-id',
 )
-const AUTH_QUERY_KEYS: ReadonlySet<string> = wordSet(
-  'sig signature hmac mac token access_token code state nonce ts timestamp expires exp',
-)
 export const isValidCid = (s: OptStr): s is string => {
   const t = s?.trim() ?? ''
   return t.length >= 6 && new Set(t).size >= 4 && !t.includes('[redacted')
@@ -787,103 +770,6 @@ export function entryCarriesRequestToken(entry: HEntry, token: string): boolean 
   for (const v of Object.values(entry.step.requestHeaders ?? {}))
     if (typeof v === 'string' && v.includes(tok)) return true
   return [...leavesOf(reqPlane(entry).readings)].some(l => l === tok || l.includes(tok))
-}
-export const cleanExactPath = (p: OptStr): string =>
-  stripQHash(p ?? '')
-    .replace(/\/+$/, '')
-    .toLowerCase()
-export function matchesNormalizedDotSegmentPath(cRaw: OptStr, rRaw: OptStr): boolean {
-  const norm = (s: string) => {
-    const st: string[] = []
-    for (const seg of cleanExactPath(s).split('/')) {
-      if (!seg || seg === '.') continue
-      if (seg === '..') st.pop()
-      else st.push(seg)
-    }
-    return '/' + st.join('/')
-  }
-  const cp = cleanExactPath(cRaw),
-    rp = cleanExactPath(rRaw)
-  return Boolean(
-    cp &&
-    rp &&
-    (rp.includes('/..') || rp.includes('/.') || cp.includes('/..') || cp.includes('/.')) &&
-    norm(cp) === norm(rp),
-  )
-}
-const canonQueryPart = (
-  raw: string,
-): { ok: true; decoded: string; encoded: string } | { ok: false } => {
-  const decPlus: string[] = [],
-    encPlus: string[] = []
-  for (const pp of raw.split('+')) {
-    const decSemi: string[] = [],
-      encSemi: string[] = []
-    for (const sp of pp.split(';')) {
-      try {
-        const d = decodeURIComponent(sp)
-        decSemi.push(d)
-        encSemi.push(encodeURIComponent(d))
-      } catch {
-        return { ok: false }
-      }
-    }
-    decPlus.push(decSemi.join(';'))
-    encPlus.push(encSemi.join(';'))
-  }
-  return { ok: true, decoded: decPlus.join('+'), encoded: encPlus.join('+') }
-}
-export function canonicalNonAuthQuery(p: OptStr): string {
-  const qIdx = (p ?? '').indexOf('?')
-  if (qIdx < 0) return ''
-  const rawQs = (p ?? '').slice(qIdx + 1).split('#', 1)[0]!
-  if (!rawQs) return ''
-  // QA-8E3EA2A05-DUP-QUERY-KEY-ORDER + R3-05 + PMR-0454806F3D17: parse wire segments directly without `URLSearchParams`
-  // so leading `?`, key case, whitespace, bare-key `=`, `+`/`%20`/`%2B`, `;`/`%3B`, and malformed `%` never alias.
-  // Valid queries stably sort by case-folded (+-normalized) key while emitting original wire key case (BH79 form).
-  // Any malformed `%` (or `;` inside an auth value) disables cross-pair sorting so wire order stays exact for
-  // bail-on-error and lenient parsers, while valid auth keys still drop and malformed/semicolon auth values redact
-  // behind a `%sig=` digest marker (never leaking raw auth values into `reqView`, never aliasing a clean query).
-  const pairs: [string, string][] = []
-  let hasMalformed = false
-  const segs = rawQs.split('&')
-  for (let idx = 0; idx < segs.length; idx += 1) {
-    const seg = segs[idx]!
-    if (!seg) continue
-    const eqIdx = seg.indexOf('='),
-      hasEq = eqIdx >= 0
-    const rawK = hasEq ? seg.slice(0, eqIdx) : seg,
-      rawV = hasEq ? seg.slice(eqIdx + 1) : ''
-    let leadQ = '',
-      keyBody = rawK
-    if (idx === 0 && rawK.startsWith('?')) {
-      let i = 0
-      while (i < rawK.length && rawK[i] === '?') i += 1
-      leadQ = rawK.slice(0, i)
-      keyBody = rawK.slice(i)
-    }
-    const kp = canonQueryPart(keyBody)
-    if (!kp.ok) {
-      hasMalformed = true
-      const wireSeg = idx > 0 && pairs.length === 0 && rawK.startsWith('?') ? `&${seg}` : seg
-      pairs.push([(leadQ + keyBody).toLowerCase(), wireSeg])
-      continue
-    }
-    const lk = (leadQ + kp.decoded).toLowerCase()
-    const encK = leadQ + kp.encoded
-    const vp = hasEq ? canonQueryPart(rawV) : { ok: true as const, decoded: '', encoded: '' }
-    if (!vp.ok) hasMalformed = true
-    if (AUTH_QUERY_KEYS.has(lk)) {
-      if (!vp.ok || rawV.includes(';')) {
-        hasMalformed = true
-        pairs.push([lk, `%sig=${encK}:${sha256Hex(rawV).slice(0, 16)}`])
-      }
-      continue
-    }
-    pairs.push([lk.replaceAll('+', ' '), hasEq ? `${encK}=${vp.ok ? vp.encoded : rawV}` : encK])
-  }
-  const ordered = hasMalformed ? pairs : pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return ordered.map(([, kv]) => kv).join('&')
 }
 export function sanitizeEmbeddedProofReceipt(pr: ProofReceipt): ProofReceipt {
   const { resourceTenant: _t, oracleEvents: _e, conservedBalance, ...rest } = pr
