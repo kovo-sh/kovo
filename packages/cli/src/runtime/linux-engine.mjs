@@ -99,7 +99,8 @@ export function systemdUnit(paths, dockerdArgs, env, extraDirs) {
 /**
  * Say once in `~/.kovo/logs/setup.log` why systemd does not keep it running (setup re-runs repeat the refusal).
  * @param {RuntimeCtx} ctx @param {Kept} kept
- * @param {'linger=denied' | 'user_manager=unreachable' | 'service=failed' | 'scope=failed'} what @param {string} reason
+ * @param {'linger=denied' | 'user_manager=unreachable' | 'service=failed' | 'scope=failed' | 'power_off=failed'} what
+ * @param {string} reason
  */
 export async function logBackground(ctx, kept, what, reason) {
   const line = `step=runtime ${what} ${kept}=background reason=${JSON.stringify(reason)}`
