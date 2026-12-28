@@ -105,6 +105,8 @@ const HELD: Record<string, [value: string, page: string]> = {
   'a value ending in a backslash before a quote': ['é C:\\dir\\', 'a = "\\u00e9 C:\\dir\\"'],
   'a value after an escaped line break': ['C:\\qux é', 'a = "x\\nC:\\qux \\u00e9"'],
   'a share name with a run of backslashes': ['\\\\srv\\new é', 'open \\\\srv\\new \\u00e9'],
+  'a value beside an escaped backtick': ['a `b` C:\\qux', 's = `a \\`b\\` C:\\qux`'],
+  'a dot folder beside an escaped comma': ['.ssh, C:\\qux', 'dir\\.ssh\\, C:\\qux'],
   'a backslash sent as a unicode escape': ['C:\\vault é', 'C:\\u005cvault \\u00e9'],
 }
 for (const [name, [value, page]] of Object.entries(HELD))
@@ -117,3 +119,5 @@ test('TP: a longer word or another folder holds neither value', () =>
     ),
     2,
   ))
+test('TP: another amount beside the same escaped marks and folder is not the value', () =>
+  assert.equal(kept(['Fee $5 C:\\qux 77'], 's = `Fee \\$6 C:\\qux 77, Fee \\$5 C:\\quxx 77`'), 1))

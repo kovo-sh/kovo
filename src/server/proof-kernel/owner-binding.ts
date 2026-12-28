@@ -102,11 +102,13 @@ interface CarriedValues {
 }
 const noValues = (): CarriedValues => ({ exact: new Set(), textHaystacks: new Set() })
 
+// @syntactic-regex: wire-grammar Unicode letter / digit, the word boundary of `namesToken`
+const wordAt = (text: string, at: number): boolean => /^[\p{L}\p{N}]/u.test(text.slice(at, at + 2))
+
 /** Whether `text` holds `token` ending where a word ends. Its left edge is free: `token` opens with an escape. */
 function endsAsToken(text: string, token: string): boolean {
   for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1))
-    // @syntactic-regex: wire-grammar Unicode letter / digit, the word boundary of `namesToken`
-    if (!/^[\p{L}\p{N}]/u.test(text.slice(at + token.length, at + token.length + 2))) return true
+    if (!wordAt(text, at + token.length)) return true
   return false
 }
 
@@ -228,9 +230,10 @@ function lenientEscapeAt(text: string, at: number): { char: string; end: number 
 /**
  * The same with no grammar assumed. Writers disagree on which escapes exist and on whether a lone backslash is escaped
  * (`C:\vault` beside a `\u00e9`), so a run of backslashes of any length, `\u005c` included, folds with what follows it: to
- * the character a named or hex escape names, else to one backslash (none at the end of the text, where a value may stop
- * before a quote). Letter case is ignored, as `normVal` drops it. A value and a text that spells it at any escape level
- * fold alike ({@link carries}).
+ * the character a named or hex escape names, else to one backslash before a letter or digit (`C:\qux`) and none before
+ * anything else: a writer may escape a `$` or a backtick and no backslash, and a value may stop before a quote. Letter
+ * case is ignored, as `normVal` drops it. A value and a text that spells it at any escape level fold alike
+ * ({@link carries}).
  */
 function foldedEscapeAt(text: string, at: number): { char: string; end: number } {
   for (let last = at; ;) {
@@ -239,7 +242,7 @@ function foldedEscapeAt(text: string, at: number): { char: string; end: number }
       simple = letter === undefined ? undefined : SIMPLE_ESCAPES.get(letter)
     if (simple !== undefined) return { char: simple, end: last + 2 }
     const hex = hexEscapeAt(text, last, letter)
-    if (hex === null) return { char: letter === undefined ? '' : '\\', end: last + 1 }
+    if (hex === null) return { char: wordAt(text, last + 1) ? '\\' : '', end: last + 1 }
     if (hex.char !== '\\') return { char: last > at ? `\\${hex.char}` : hex.char, end: hex.end }
     last = hex.end - 1
   }

@@ -7,6 +7,7 @@
  * `cross_tenant_read` corpus case and swaps in a record with such backslashes. The variant is what follows them:
  *   - `vertical_tab`, `named`, `hex`, `octal`, `upper_case`, `unknown`: an escape some grammar has and another lacks;
  *   - `escaped_quote`: a named escape letter, beside quotes the writer did escape;
+ *   - `escaped_mark`: an unknown escape letter, beside a `$` the writer did escape (a template literal's `\$`);
  *   - `nested_literal`: the same text once more inside a script's string literal (the path of P0 pmr-37a2b57c3196).
  * Every mutant must reject.
  *
@@ -36,6 +37,7 @@ export const R305_DK_VARIANTS = {
     'upper_case',
     'unknown',
     'escaped_quote',
+    'escaped_mark',
     'nested_literal',
   ],
 } as const
@@ -50,12 +52,16 @@ export const R305_DK_RECORD: { readonly [K in V]: Note } = {
   upper_case: { title: 'Zéphyr C:\\New\\vault 7731', note: 'Café D:\\Users\\Temp 5512' },
   unknown: { title: 'Zéphyr C:\\qux 7731', note: 'Café D:\\work\\ 5512' },
   escaped_quote: { title: 'Zéphyr "C:\\temp" 7731', note: 'Café "D:\\vendor" 5512' },
+  escaped_mark: { title: 'Zéphyr $40 C:\\qux 7731', note: 'Café $25 D:\\work 5512' },
   nested_literal: { title: 'Zéphyr "C:\\vault" 7731', note: 'Café D:\\temp\\qux 5512' },
 }
 
-/** A string as a writer that escapes quotes and non-ASCII letters, and no backslash, sends it. */
+/** A string as a writer that escapes quotes, `$` and non-ASCII letters, and no backslash, sends it. */
 const loneString = (value: string): string =>
-  `"${value.replaceAll('"', '\\"').replaceAll('é', '\\u00e9')}"`
+  `"${value
+    .replaceAll('"', '\\"')
+    .replaceAll('$', () => '\\$')
+    .replaceAll('é', '\\u00e9')}"`
 const loneRecord = (n: Note): string =>
   `{"title":${loneString(n.title)},"note":${loneString(n.note)},}`
 /** The parts of the reader's own page that hold `n` the way variant `v` does. */
