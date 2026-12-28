@@ -177,6 +177,8 @@ const KERNEL = {
   control_not_alive_before: 'flash_suppliable',
   victim_session_not_ended: 'inconclusive',
   control_session_ended: 'inconclusive',
+  // The bystander page was served after the probe, but not with the values it had before: a moving page or an ended session.
+  control_response_changed: 'inconclusive',
   foreign_window_exchange: 'flash_suppliable',
   // W2A P0-6: an unattributed / bystander re-mint before the bystander read leaves its session age unproven.
   bystander_not_older: 'inconclusive',

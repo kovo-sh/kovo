@@ -82,7 +82,7 @@ describe('FP: the expired read keeps the skeleton of the live one and only its s
     test(label, () => {
       const v = verdict(before, after)
       assert.equal(v.confirmed, false, v.reason)
-      assert.equal(v.rejectedBy, 'forced_session_invalidation_control_session_ended')
+      assert.equal(v.rejectedBy, 'forced_session_invalidation_control_response_changed')
     })
 })
 

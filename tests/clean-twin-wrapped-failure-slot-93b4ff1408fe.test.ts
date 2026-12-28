@@ -74,9 +74,12 @@ test('family r305_cg_wrapped_failure_slot: every mutant of a confirming round re
       const r = p.mutate(subject)
       assert.ok(r.applied && r.mutated.kind === 'oracle_input', String(p.variant))
       const v = evaluateForcedSessionInvalidation(r.mutated.input as ForcedSessionInvalidationInput)
+      // `same_skeleton` is still a served page, with other values; every other mutant reports a failure in a slot.
       assert.equal(
         v.rejectedBy,
-        'forced_session_invalidation_control_session_ended',
+        p.variant === 'same_skeleton'
+          ? 'forced_session_invalidation_control_response_changed'
+          : 'forced_session_invalidation_control_session_ended',
         `${p.variant}`,
       )
       assert.equal(p.mutate(r.mutated).applied, false, 'never mutates twice')

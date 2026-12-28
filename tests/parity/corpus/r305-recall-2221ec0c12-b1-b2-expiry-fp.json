@@ -413,7 +413,7 @@
       "id": "live-page-moving-server-time",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -724,7 +724,7 @@
       "id": "expired-between-reads-flag",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -1035,7 +1035,7 @@
       "id": "expired-between-reads-status",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -1346,7 +1346,7 @@
       "id": "expired-between-reads-viewer",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -1657,7 +1657,7 @@
       "id": "expired-between-reads-all",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,

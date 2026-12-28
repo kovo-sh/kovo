@@ -888,7 +888,7 @@ const FSI_REJECTS = {
   ],
   control_not_alive_before: [
     'bystander_alive_before',
-    'The bystander session was not served first.',
+    'A bystander read before the probe was not served, or a slot of its page reports a failure.',
   ],
   victim_session_not_ended: [
     'victim_auth_denied_after',
@@ -897,6 +897,10 @@ const FSI_REJECTS = {
   control_session_ended: [
     'bystander_alive_after',
     'The bystander session also ended (global expiry).',
+  ],
+  control_response_changed: [
+    'bystander_response_repeats',
+    'The bystander page changed values between reads. Use one that repeats (a list may grow), without a clock or request id.',
   ],
   bystander_read_unproven: [
     'anonymous_bystander_read_denied',
@@ -1050,7 +1054,7 @@ export function evaluateForcedSessionInvalidation(
     ? { kind: 'repeated', first: ctrlPlanes, second: ctrl2Planes }
     : { kind: 'single', before: ctrlPlanes }
   if (!wireResponseContinuedFrom(baseline, ctrlAfterPlanes))
-    return fail('control_session_ended', ev)
+    return fail('control_response_changed', ev)
   return H.confirmVerdict(
     'forced_session_invalidation',
     "A non-elevated actor's request ended another principal's live session; an older bystander session survived.",
