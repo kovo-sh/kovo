@@ -182,6 +182,12 @@ test('a memo answers a text it holds and works one it has no room for', () => {
   assert.deepEqual(full.keptRuns(text), holds.keptRuns(text))
 })
 
+/** The longest list searched credential by credential, and one long enough to be searched in one pass over the text. */
+const SHORT_LIST = 300
+const LONG_LIST = 305
+/** Never spelled by a text here; they only make a list long. */
+const FILLER = Array.from({ length: LONG_LIST }, (_, i) => `shr_unspelled_${i}_`)
+
 test('the credential index never misses a spelled credential, and keeps list order', () => {
   // A small alphabet makes shared heads, overlaps and repeats common.
   let state = 7
@@ -204,6 +210,7 @@ test('the credential index never misses a spelled credential, and keeps list ord
       found,
       credentials.filter(c => found.includes(c)),
     )
+    assert.deepEqual(spelledCandidatesOf([...credentials, ...FILLER])(text), spelled, 'one pass')
   }
   assert.deepEqual(spelledCandidatesOf([])('any'), [])
 })
@@ -220,11 +227,9 @@ const encodedOf = (value: string, depth: number): string =>
       )
 /** Dense escapes: ASCII, a double-encoded one, a non-ASCII byte pair, malformed ones. */
 const ESCAPES = 'row%20a%2Fb%25done%2520x%C3%A9%ZZ%+1%2'.repeat(500)
-/** A list this long is searched in one pass over the text; a short one credential by credential. */
-const LONG_LIST = 200
 
 describe('a text full of percent signs', () => {
-  for (const n of [1, LONG_LIST]) {
+  for (const n of [1, SHORT_LIST, LONG_LIST]) {
     const credentials = tokensOf(n)
     const seal = credentialSlotSeal([], credentials)
     const sealed = (text: string): string =>
@@ -267,10 +272,7 @@ test('no credential: a text is never searched or decoded', () => {
 })
 
 describe('a short and a long credential list', () => {
-  /** Never spelled below; they only make the list long. */
-  const filler = Array.from({ length: LONG_LIST }, (_, i) => `shr_unspelled_${i}_`)
-
-  for (const n of [0, 1, 8, 40, LONG_LIST])
+  for (const n of [0, 1, 8, 40, 200, SHORT_LIST, LONG_LIST])
     test(`find the same ${n} credentials in the same order`, () => {
       // Shared heads, one credential inside another, and a repeated entry.
       const listed = tokensOf(n).map((t, i) => (i % 4 === 1 ? shareTokenOf(i - 1).slice(0, 20) : t))
@@ -280,11 +282,11 @@ describe('a short and a long credential list', () => {
       const expected = listed.filter(c => text.includes(c))
       assert.ok(expected.length >= spelled.length)
       assert.deepEqual(spelledCandidatesOf(listed)(text), expected)
-      assert.deepEqual(spelledCandidatesOf([...listed, ...filler])(text), expected)
-      assert.deepEqual(spelledCandidatesOf([...filler, ...listed])(text), expected)
+      assert.deepEqual(spelledCandidatesOf([...listed, ...FILLER])(text), expected)
+      assert.deepEqual(spelledCandidatesOf([...FILLER, ...listed])(text), expected)
     })
 
-  for (const n of [0, 1, 8, 40, LONG_LIST])
+  for (const n of [0, 1, 8, 40, 200, SHORT_LIST, LONG_LIST])
     test(`save the same bytes for a body that spells ${n} credentials`, () => {
       const base = proofCapsuleOf(0, 1, 1)
       const exchange = (id: string, responseBody: string): KisFact => ({
