@@ -55,7 +55,9 @@ export {
 } from './setup-revival.mjs'
 
 /**
- * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime }} JobCtx
+ * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
+ *   onJobRestarted?: (sentence: string) => void }} JobCtx `onJobRestarted`: this command starts a killed job again by itself, and
+ *   tells the user so; without it the command reports the job
  * @typedef {import('./background-job.mjs').JobProgress} JobProgress
  * @typedef {import('./background-job.mjs').SpawnJob} SpawnJob
  * @typedef {import('./lab-boot.mjs').LabBootResult} LabBootResult
@@ -64,10 +66,11 @@ export {
  *   `deadline` bounds its wait by the calling command's budget
  * @typedef {import('./setup-windows.mjs').LabCopy | { kind: 'not_copied' }} BootSource where a boot's engine reads the repo;
  *   `not_copied` until the boot has made the copy
- * @typedef {{ kind: 'lab_boot', repo: string, source: BootSource, composeFile: string, service: string | null,
+ * @typedef {({ kind: 'lab_boot', repo: string, source: BootSource, composeFile: string, service: string | null,
  *   port: number | null, projectId: string | null, learnBuildHosts: boolean }
  *   | { kind: 'lab_restore', repo: string }
- *   | { kind: 'start' } | { kind: 'runtime' }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL)
+ *   | { kind: 'start' } | { kind: 'runtime' }) & { again?: true }} JobTask `runtime`: the Windows sandbox install (UAC dialog, WSL).
+ *   `again`: setup started this job again after one that was killed
  * @typedef {{ kind: 'ready', origin: string, note: string | null }
  *   | { kind: 'runtime_issue', result: import('./setup-recovery.mjs').RuntimeIssue }
  *   | JobError} StartResult `note`: a sentence about this start that the user has to know

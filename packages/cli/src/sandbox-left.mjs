@@ -91,10 +91,8 @@ function rootlessLeft({ homedir }) {
   if (manifest === 'unknown' || data === 'unknown') return unreadable(p.root)
   // Installed, and "missing" all the same: its engine answers, and only a client program (compose, buildx) is not there.
   if (manifest === 'present') return readable(p.manifest) ? PROGRAMS_GONE : unreadable(p.root)
-  if (data === 'present') {
-    return kept(`Kovo's Docker is no longer installed, but its data is still in ${p.dataRoot}, so setup installed nothing over it. ` +
-      `If you do not need that data, delete the folder (this may need administrator rights), ${AGAIN}.`)
-  }
+  // The install puts the programs back and starts the engine on the data that is there (`runtime/linux.mjs`).
+  if (data === 'present') return PROGRAMS_GONE
   return stillRuns(p.pidfile, p.root) ? RUNS_WITHOUT_FILES : GONE
 }
 
@@ -179,6 +177,20 @@ async function posixReusedLeft(ctx) {
   return reusedLeft(ctx, answer(probe, 'KOVO_DOCKER'))
 }
 
+/**
+ * Kovo ran in a Docker it did not install, and that does not answer.
+ * @param {object} ctx @param {SandboxLeft} own what is left of Kovo's own Docker @returns {Promise<SandboxLeft>}
+ */
+async function reusedOrOwn(ctx, own) {
+  const { manifest, dataRoot } = linuxPaths(ctx.homedir)
+  if (own.kind !== 'gone' && (own.kind !== 'programs_gone' || look(ctx.homedir, manifest) === 'present')) return own
+  const left = await posixReusedLeft(ctx)
+  if (own.kind === 'gone' || left.kind !== 'gone') return left
+  // This data is from before Kovo moved to the other Docker: using it is the user's choice.
+  return kept(`${left.what}. Kovo's own Docker, which it used before that, is no longer installed, but its data is still in ${dataRoot}. ` +
+    'To set Kovo up from the start on that older data, run `kovo setup --reset --json`.')
+}
+
 /** Kovo's Colima VM: `colima start` attaches whatever is left of the profile, so only its programs are ever new. */
 function colimaLeft(ctx) {
   const p = macPaths({ .../** @type {any} */ (ctx), homedir: () => ctx.homedir })
@@ -210,7 +222,7 @@ export async function sandboxLeft(ctx, home, state) {
       // The reused Docker answers: only its compose is missing, which the install adds.
       const info = await runtimeCommandContext(ctx).exec('docker', ['info'], { timeoutMs: PROBE_TIMEOUT_MS })
       if (info.code === 0) return PROGRAMS_GONE
-      return own.kind === 'gone' ? posixReusedLeft(ctx) : own
+      return reusedOrOwn(ctx, own)
     }
     case 'darwin':
       return engine === KOVO_ENGINE_SOURCE ? colimaLeft(ctx) : posixReusedLeft(ctx)

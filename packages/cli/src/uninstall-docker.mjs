@@ -49,7 +49,7 @@ export const isFailure = result => result.kind === 'failed' || result.kind === '
 export const OWN_ENGINE_REMOVED = 'own-engine-removed'
 
 /** @param {number} bytes */
-const sizeText = bytes => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`)
+export const sizeText = bytes => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`)
 /** What `docker image rm` takes: the names, else the short id. @param {Image} image */
 const imageRefs = image => (image.tags.length > 0 ? image.tags : [image.id.replace(/^sha256:/, '').slice(0, 12)])
 /** @param {Image} image */

@@ -90,6 +90,13 @@ function fakeHost(t, { bin = [], sbin = [], files = {}, engineLog = '' } = {}) {
   return { ctx, p, contents, spawned }
 }
 
+/** Kovo's Docker is installed: its record and its programs. */
+function installed({ p, contents }) {
+  contents.set(p.manifest, '{}\n')
+  for (const program of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit])
+    contents.set(program, '')
+}
+
 const ident = { user: 'ana', uid: '1000' }
 
 for (const [manager, install] of [
@@ -138,7 +145,7 @@ test('iptables alone, or nft only in /usr/sbin outside the user PATH, needs no s
       reasons: [],
       steps: [],
     })
-    contents.set(p.manifest, '{}\n')
+    installed({ p, contents })
     await linux.install(ctx)
     assert.equal(spawned.length, 1)
     assert.equal(spawned[0].args.includes('--firewall-backend=nftables'), nftables)
@@ -160,7 +167,7 @@ test('no firewall tool and an unknown package manager: blocked with a plain reas
 
 test('an installed engine that stops for lack of nft points at the root script', async t => {
   const { ctx, p, contents } = fakeHost(t, { bin: [...UIDMAP, 'dnf'], engineLog: NO_NFT })
-  contents.set(p.manifest, '{}\n')
+  installed({ p, contents })
   const result = await linux.ensureRunning(ctx)
   assert.equal(result.kind, 'needs_human', JSON.stringify(result))
   assert.match(contents.get(p.enableScript), /^dnf install -y nftables$/m)
@@ -169,7 +176,7 @@ test('an installed engine that stops for lack of nft points at the root script',
 test('a firewall error with nft installed: the script loads the missing kernel module, else the envelope names the cause', async t => {
   const tools = { bin: [...UIDMAP, 'dnf'], sbin: ['nft'], engineLog: NFT_REFUSED }
   const host = fakeHost(t, tools)
-  host.contents.set(host.p.manifest, '{}\n')
+  installed(host)
   const first = await linux.install(host.ctx)
   assert.equal(first.kind, 'needs_human', JSON.stringify(first))
   assert.match(
@@ -183,7 +190,7 @@ test('a firewall error with nft installed: the script loads the missing kernel m
     { '/lib/modules/6.12.0/modules.builtin': 'kernel/net/netfilter/nf_tables.ko\n' },
   ]) {
     const loaded = fakeHost(t, { ...tools, files })
-    loaded.contents.set(loaded.p.manifest, '{}\n')
+    installed(loaded)
     const result = await linux.install(loaded.ctx)
     assert.equal(result.kind, 'blocked')
     assert.match(result.reason, /could not set up the firewall.*Operation not supported/)
@@ -193,7 +200,7 @@ test('a firewall error with nft installed: the script loads the missing kernel m
 test('an engine that stops for another reason is not blamed on the firewall', async t => {
   const log = `${NO_NFT}failed to start daemon: error while opening volume store metadata database: timeout\n`
   const { ctx, p, contents } = fakeHost(t, { bin: UIDMAP, sbin: ['nft'], engineLog: log })
-  contents.set(p.manifest, '{}\n')
+  installed({ p, contents })
   const result = await linux.install(ctx)
   assert.equal(result.kind, 'blocked')
   assert.match(result.reason, /did not start \(background\).*volume store/s)

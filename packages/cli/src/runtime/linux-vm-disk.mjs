@@ -17,6 +17,8 @@ import { acquireLockFile, lockRecord } from '../setup-lock.mjs'
  */
 
 const QEMU_IMG_TIMEOUT_MS = 60_000
+/** The names {@link setDiskAside} gives. */
+export const KEPT_DISK = /^disk\.kept-.+\.qcow2$/
 const TURN_POLL_MS = 1_000
 
 /** @param {VmCtx} ctx @param {string} path */
@@ -114,23 +116,34 @@ export async function recordProvisioned(ctx, p, { firstStart: _, ...instance }) 
 }
 
 /**
- * Is the disk that is there a VM disk at all? One that is not is set aside. `-U` reads it without a lock, so a disk that a
- * running QEMU holds is not taken for a broken one.
- * @returns {Promise<{ kind: 'ok' } | Failed>}
+ * Can the disk that is there be used at all? Only what reading it says counts: one that is no VM disk, or that QEMU marked as
+ * corrupt (it never starts from such a disk again), is set aside. A disk this user may not open, or a qemu-img that does not
+ * run or was ended before it said anything, proves nothing. `-U` reads without a lock, so a disk that a running QEMU holds is
+ * not taken for a broken one.
+ * @param {VmCtx} ctx @param {VmPaths} p @param {import('./linux-vm.mjs').VmArtifacts} artifacts
+ * @returns {Promise<{ kind: 'ok' } | { kind: 'kept' | 'unchecked', reason: string }>} `kept`: damaged, and set aside
  */
 export async function checkDisk(ctx, p, artifacts) {
-  const info = await qemuImg(ctx, artifacts, ['info', '-U', '-f', 'qcow2', p.disk])
-  if (info.code === 0) return { kind: 'ok' }
-  const version = await qemuImg(ctx, artifacts, ['--version'])
-  if (version.code !== 0) {
-    return { kind: 'failed', reason: `Kovo could not check its VM disk ${p.disk}: qemu-img does not run (${output(version)}).` }
+  const unchecked = why => ({ kind: /** @type {const} */ ('unchecked'), reason: `Kovo could not check its VM disk ${p.disk}: ${why}.` })
+  try {
+    await (await ctx.fs.open(p.disk, 'r')).close()
+  } catch (error) {
+    return unchecked(`it cannot be opened (${error?.code ?? error})`)
   }
+  const info = await qemuImg(ctx, artifacts, ['info', '-U', '-f', 'qcow2', p.disk])
+  if (info.code === 0) {
+    if (!/^\s*corrupt: true\s*$/m.test(info.stdout)) return { kind: 'ok' }
+    return setDiskAside(ctx, p, 'The disk of its VM is marked as corrupt, and QEMU does not start from such a disk.')
+  }
+  const version = await qemuImg(ctx, artifacts, ['--version'])
+  if (version.code !== 0) return unchecked(`qemu-img does not run (${output(version)})`)
+  if (info.stderr.trim() === '') return unchecked(`qemu-img ended without an answer (${output(info)})`)
   return setDiskAside(ctx, p, `Kovo could not read the disk of its VM (${output(info)}).`)
 }
 
 /**
  * Keep a disk Kovo cannot use under a new name. The next start makes a new one, and only then: the user is told first.
- * @param {VmCtx} ctx @param {VmPaths} p @param {string} why @returns {Promise<Failed>}
+ * @param {VmCtx} ctx @param {VmPaths} p @param {string} why @returns {Promise<{ kind: 'kept', reason: string }>}
  */
 export async function setDiskAside(ctx, p, why) {
   const kept = join(p.vm, `disk.kept-${new Date().toISOString().replace(/[:.]/g, '-')}.qcow2`)
@@ -138,7 +151,7 @@ export async function setDiskAside(ctx, p, why) {
   ctx.log(`kovo vm: disk kept as ${kept}: ${why}`)
   const reason = `The disk of Kovo's VM is now kept as ${kept}, with any earlier runs and test accounts on it. ` +
     `Run setup again to make a new, empty one. ${why}`
-  return { kind: 'failed', reason }
+  return { kind: 'kept', reason }
 }
 
 /**

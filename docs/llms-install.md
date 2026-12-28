@@ -107,6 +107,7 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 | `0`  | `ok`              | `data.complete` is `true`: setup is done, go to step 5. Otherwise: still working (below). |
 | `3`  | `needs_human`     | Tell the user the one action in plain words. Re-run `kovo setup --json` (below).          |
 | `4`  | `env_missing`     | Run `remediation[].command`. An entry without one comes first: the user does it. Re-run.  |
+|      |                   | An installer line there means that Kovo's Node.js is gone: run it, then the same command. |
 | `5`  | `lab_boot_failed` | Fix the lab file (step 4). Re-run `kovo lab boot --json`, then `kovo setup --json`.       |
 | `10` | `lab_file_needed` | Not a failure: the lab file is not written yet. Write it (step 4), then boot the lab.     |
 | `11` | `rate_limited`    | Not a failure: the app is throttling sign-ins (step 5). Wait, then test again.            |

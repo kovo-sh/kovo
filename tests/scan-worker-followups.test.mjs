@@ -184,7 +184,7 @@ function fakeHost(t, { session = 'memory pids\n' } = {}) {
     [`${RUN_DIR}/bus`, ''],
     [SLICE, ''],
     [p.manifest, '{}\n'],
-    [p.docker, ''],
+    ...[p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit].map(program => [program, '']),
     [p.unit, linux.systemdUnit(p, [], {}, [])],
   ])
   const host = {

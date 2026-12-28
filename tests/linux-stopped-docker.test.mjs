@@ -274,7 +274,7 @@ function installed(t, engine, { stops = true } = {}) {
 
 function installEngine({ p }) {
   put(p.manifest, '{}\n')
-  put(p.docker, '')
+  for (const program of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) put(program, '')
   put(join(p.dataRoot, 'volumes', 'scans'), 'findings')
 }
 

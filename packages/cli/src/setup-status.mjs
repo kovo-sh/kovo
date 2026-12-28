@@ -2,6 +2,7 @@
 import { withInstallBehind } from './install-behind.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
+import { keptData, withKeptData } from './kept-data.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -22,7 +23,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'status', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx, flags.dir)
-    const emit = withCreditWarning(withInstallBehind(plainEmit, ctx), home, () => ctx.now())
+    const emit = withCreditWarning(withInstallBehind(withKeptData(plainEmit, await keptData(ctx)), ctx), home, () => ctx.now())
     const run = activeSetupRun(home)
     // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.
     const onDisk = loadSetupState(home, ctx.now())

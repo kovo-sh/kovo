@@ -721,6 +721,17 @@ for node in "$SYSTEM_NODE" "$(command -v node 2>/dev/null)"; do
 done
 FETCH='curl -fsSL'
 if ! command -v curl >/dev/null 2>&1 && command -v wget >/dev/null 2>&1; then FETCH='wget -qO-'; fi
+# Without Node.js nothing else can answer an agent: the one envelope it reads on stdout. No path is in it, so no value in
+# it needs escaping (REINSTALL holds a checked repo and ref).
+for arg in "$@"; do
+  [ "$arg" = '--json' ] || continue
+  message="The Node.js that runs Kovo is missing or older than $NODE_MIN. Re-run the Kovo installer: it keeps your setup and data."
+  printf '{"schemaVersion":"kovo.agent/v1","command":"kovo","status":"env_missing","exitCode":4,"data":{"message":"%s"},' "$message"
+  printf '"warnings":[],"remediation":[{"code":"next_step","message":"%s","command":"%s"}],' \
+    'Re-run the Kovo installer, then run the same kovo command again' "$FETCH $REINSTALL -s -- --no-setup"
+  printf '"telemetry":{"durationMs":0,"runId":null}}\n'
+  exit 4
+done
 printf 'kovo: Node.js %s is missing or older than %s; re-run the Kovo installer: %s %s\n' \
   "${SYSTEM_NODE:-$KOVO_ROOT/runtime/node/bin/node}" "$NODE_MIN" "$FETCH" "$REINSTALL" >&2
 exit 1

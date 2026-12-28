@@ -54,7 +54,7 @@ function fakeHost(t, { computer = ALL, session = 'memory pids\n', bus = true, to
     [RUN_DIR, ''],
     [SLICE, ''],
     [p.manifest, '{}\n'],
-    [p.docker, ''],
+    ...[p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit].map(program => [program, '']),
   ])
   if (computer !== null) files.set(COMPUTER, computer)
   if (session !== null) files.set(SESSION, session)

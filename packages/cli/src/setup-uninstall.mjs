@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { pendingKeyFile } from './openrouter-signin.mjs'
+import { keptData } from './kept-data.mjs'
 import { forgetLabFolders } from './lab-folders.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -26,10 +27,12 @@ function kvmGroupNote(change) {
  * @param {{ wsl: 'kept' | 'none', labFolders: { path: string, env: boolean }[] }} kept `wsl`: `kept` only when no other distro
  *   is registered, because `wsl --uninstall` would take that one along
  * @param {string | null} dataFolder Kovo's own folder when it was kept
+ * @param {import('./kept-data.mjs').KeptData[]} damaged
  */
-function stillHereNote({ wsl, labFolders }, dataFolder) {
+function stillHereNote({ wsl, labFolders }, dataFolder, damaged) {
   const things = [
     ...(dataFolder === null ? [] : [`${dataFolder} (Kovo's settings and scan data, for a later install)`]),
+    ...damaged.map(({ path, what, remove }) => `${path} (${what}, which no later install uses; to delete it: \`${remove}\`)`),
     ...labFolders.map(({ path, env }) =>
       `${path} (the lab files of your app${env ? ', with the lab\'s secrets in its .env' : ''}: they are part of your ` +
         'project, so only you can decide to delete them)'),
@@ -63,7 +66,8 @@ export async function cmdUninstall(ctx, flags) {
     const data = { ...result, keptSandboxes, keptPackages, kvmGroup, keptImages: docker.keptImages, ...kept }
     const dataFolder = !flags.purge && existsSync(home) ? home : null
     const dockerNotes = docker.notes.map(text => ` ${text}`).join('')
-    const note = `${dockerNotes}${stillHereNote(kept, dataFolder)}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
+    const stillHere = stillHereNote(kept, dataFolder, await keptData(ctx))
+    const note = `${dockerNotes}${stillHere}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     // This answer names them. A purge has deleted the list with the rest.
     if (result.kind === 'uninstalled' || result.kind === 'needs_root') forgetLabFolders(home)
     if (result.kind === 'uninstalled') {
