@@ -495,14 +495,17 @@ describe('the recorded pins of both sides replay on the production sealer', () =
     readonly request: CrossTenantDeltaRequest & { readonly dbRowDiff: DbRowBracket }
     readonly expected: { readonly confirmed: boolean; readonly reason?: string }
   }
+  // A confirming pin needs that seal, so the TP file keeps its pins under a key no raw-JSON replay reads.
+  const PINS = { fp: 'causalSealerPins', tp: 'dbRowActorLinkPins' } as const
   for (const side of ['fp', 'tp'] as const)
     test(side, () => {
       const file = `./parity/corpus/dbown-w1-link-catalog-actor-link-${side}.json`
-      const { causalSealerPins } = JSON.parse(
-        readFileSync(new URL(file, import.meta.url), 'utf8'),
-      ) as { readonly causalSealerPins: readonly Pin[] }
-      assert.ok(causalSealerPins.length > 0)
-      for (const { id, request, expected } of causalSealerPins) {
+      const doc = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as Readonly<
+        Record<string, readonly Pin[] | undefined>
+      >
+      const pins = doc[PINS[side]] ?? []
+      assert.ok(pins.length > 0)
+      for (const { id, request, expected } of pins) {
         assert.equal(expected.confirmed, side === 'tp', id)
         // The host's custody of the judged row is a live seal no JSON carries: the replay mints it again.
         const grantPremise = hostPlantedRowCustodyOf({ ...REMINT, table: 'records', pk: '4' })
