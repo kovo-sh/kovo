@@ -47,6 +47,7 @@ const lint = (script: string) =>
       personas: UNBOUND_PERSONAS,
       peerPairTenantCount: 0,
     },
+    undefined,
   )
 
 describe('kovo-run --dry-run without a script and the --oracle alias', () => {
@@ -97,8 +98,8 @@ describe('kovo-run --dry-run without a script and the --oracle alias', () => {
 })
 
 describe('script preflight: only facts the runtime is certain to throw on', () => {
-  it('refuses a script V8 cannot compile with its script line, before any send', () => {
-    const out = lint(`const r = await kovo.user('alice').fetch('/a')\nconst = r\nreturn r`)
+  it('refuses a script V8 cannot compile with its script line, before any send', async () => {
+    const out = await lint(`const r = await kovo.user('alice').fetch('/a')\nconst = r\nreturn r`)
     assert.equal(out?.diagnostic.code, 'script_error')
     assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
@@ -107,7 +108,7 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
 
   it('refuses an unguarded call of a name the realm does not define, before any send', async () => {
     const script = `const r = await kovo.user('alice').fetch('/a')\nsetTimeout(() => r, 10)\nawait ko.http('alice', 'GET /b')`
-    const out = lint(script)
+    const out = await lint(script)
     assert.equal(out?.kind, 'script_error')
     assert.equal(out?.diagnostic.errorLine, 2)
     assert.match(out!.diagnostic.observed, /'setTimeout' is not defined in the proof-script realm/)
@@ -120,10 +121,10 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
     assert.deepEqual(sent, [])
   })
 
-  it('refuses an option typo, never an implicit global or a computed init (no static guess)', () => {
+  it('refuses an option typo, never an implicit global or a computed init (no static guess)', async () => {
     for (const key of ['data', 'followRedirects'])
       assert.equal(
-        lint(`await kovo.user('alice').fetch('/x', { ${key}: true })`)?.kind,
+        (await lint(`await kovo.user('alice').fetch('/x', { ${key}: true })`))?.kind,
         'sandbox_api_misuse',
         key,
       )
@@ -131,6 +132,6 @@ describe('script preflight: only facts the runtime is certain to throw on', () =
       `const init = { data: { a: 1 } }; await kovo.user('alice').fetch('/x', { ...init })`,
       `tmp = 1; return tmp`,
     ])
-      assert.equal(lint(script), null, script)
+      assert.equal(await lint(script), null, script)
   })
 })

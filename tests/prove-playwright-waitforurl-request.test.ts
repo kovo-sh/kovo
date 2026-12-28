@@ -106,9 +106,9 @@ describe('07-browser-playwright.md: standard Playwright response.request() / jso
     )
   })
 
-  it('every example passes the static --prove preflight', () => {
+  it('every example passes the static --prove preflight', async () => {
     for (const script of FENCES) {
-      const refused = lintProofScriptBeforeRun(
+      const refused = await lintProofScriptBeforeRun(
         { oracle: 'cross_tenant_read', mode: 'read', script: USERS + script },
         {
           routesOracle: o => resolveOracleRoute(o) !== null,
@@ -117,6 +117,7 @@ describe('07-browser-playwright.md: standard Playwright response.request() / jso
           personas: UNBOUND_PERSONAS,
           peerPairTenantCount: 1,
         },
+        undefined,
       )
       assert.equal(refused, null, `${script}\n${JSON.stringify(refused)}`)
     }

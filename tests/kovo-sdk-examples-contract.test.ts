@@ -95,7 +95,7 @@ describe('/kovo-sdk/examples proof scripts', () => {
   it('every example passes the --prove preflight and is dry-run ready with its contract fully literal', async () => {
     for (const e of examples) {
       const input = { oracle: e.oracle, mode: e.mode, script: e.script }
-      const refused = lintProofScriptBeforeRun(input, ORACLES)
+      const refused = await lintProofScriptBeforeRun(input, ORACLES, undefined)
       assert.equal(refused, null, `${e.name}: ${JSON.stringify(refused?.diagnostic)}`)
       const dry = await dryRunContract(input)
       assert.equal(dry.ready, true, `${e.name}: ${dry.lines.join(' | ')}`)
@@ -105,7 +105,7 @@ describe('/kovo-sdk/examples proof scripts', () => {
     }
   })
 
-  it('every example type-checks under --strict against the generated kovo.d.ts', () => {
+  it('every example type-checks under --strict against the generated kovo.d.ts', async () => {
     const files: Record<string, string> = { '/kovo-sdk/kovo.d.ts': renderKovoSdkDts() }
     for (const e of examples) files[`/work/${e.name}`] = asRound(e.script)
     assert.deepEqual(strictDiagnostics(files), [])
@@ -118,12 +118,13 @@ describe('/kovo-sdk/examples proof scripts', () => {
       typo.some(d => d.includes("'gett' does not exist")),
       typo.join('\n'),
     )
-    const annotated = lintProofScriptBeforeRun(
+    const annotated = await lintProofScriptBeforeRun(
       {
         oracle: 'auth_bypass',
         script: "const route: string = '/x'\nawait kovo.users.anon.fetch(route)",
       },
       ORACLES,
+      undefined,
     )
     assert.equal(annotated, null)
   })

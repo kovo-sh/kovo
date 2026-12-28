@@ -61,6 +61,7 @@ const lint = (personas: Persona[], oracle: string, mode?: string) =>
       personas: UNBOUND_PERSONAS,
       peerPairTenantCount: peerPairTenantCountOf(personas),
     },
+    undefined,
   )
 
 describe('S-N1: single-tenant equal-rank peer topology at the preflight', () => {
@@ -73,14 +74,14 @@ describe('S-N1: single-tenant equal-rank peer topology at the preflight', () => 
     assert.equal(peerPairTenantCountOf([member('a'), { ...member('b'), role: null }]), 0)
   })
 
-  test('2 same-tenant members: write / delete / secondary_fk_write are admitted', () => {
+  test('2 same-tenant members: write / delete / secondary_fk_write are admitted', async () => {
     for (const [oracle, mode] of WRITE_MODES)
-      assert.equal(lint(MEMBER_PAIR, oracle, mode), null, `${oracle}/${mode}`)
+      assert.equal(await lint(MEMBER_PAIR, oracle, mode), null, `${oracle}/${mode}`)
   })
 
-  test('admin + member only (0 FP): still refused, naming the peer alternative', () => {
+  test('admin + member only (0 FP): still refused, naming the peer alternative', async () => {
     for (const [oracle, mode] of WRITE_MODES) {
-      const out = lint(ADMIN_MEMBER, oracle, mode)
+      const out = await lint(ADMIN_MEMBER, oracle, mode)
       assert.equal(out?.diagnostic.code, 'topology_incompatible_oracle', `${oracle}/${mode}`)
       assert.match(out.diagnostic.observed, /no equal-rank peer pair; no request sent/)
       assert.match(out.diagnostic.expected, /same non-elevated role rank \(<= member\)/)

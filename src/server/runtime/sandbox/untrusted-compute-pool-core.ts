@@ -32,7 +32,7 @@ interface PendingTask {
   kind: string
   payload: unknown
   timeoutMs: number
-  signal?: AbortSignal
+  signal: AbortSignal | undefined
   resolve: (value: unknown) => void
   reject: (reason: unknown) => void
   onAbortQueued?: () => void

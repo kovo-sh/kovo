@@ -14,7 +14,8 @@ import {
   renderKovoSdkDts,
   renderRunKovoSdkDts,
 } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-surface.ts'
 import {
   type KovoPersonaBinding,
   UNBOUND_PERSONAS,
@@ -121,7 +122,7 @@ describe('2. only SDK misuse reads sandbox_api_misuse', () => {
 
 describe('3. persona ids are bound per run', () => {
   const refused = (script: string, personas: KovoPersonaBinding): boolean =>
-    !preflightProofTypeScript(script, 'body', personas).ok
+    !checkProofTypeScript(script, 'body', personas, proveTypeSurface()).ok
 
   it('the same script is judged by each run roster, and by none when unbound', () => {
     const script = `await kovo.user('carol').fetch('/x')`
@@ -163,7 +164,7 @@ describe('4. what the runtime accepts is never refused', () => {
       `const body = await (await kovo.user('alice').fetch('/x')).json(); console.log(body.data.items)`,
       `const init = { method: 'POST', redirect: 'follow' }; await kovo.user('alice').fetch('/x', init)`,
     ]) {
-      const out = preflightProofTypeScript(script, 'body', ROSTER)
+      const out = checkProofTypeScript(script, 'body', ROSTER, proveTypeSurface())
       assert.deepEqual(out.hardErrors, [], script)
     }
   })

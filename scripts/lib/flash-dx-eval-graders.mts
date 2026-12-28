@@ -14,7 +14,8 @@ import {
   lintProofScriptBeforeRun,
   type ProvePreflightOracles,
 } from '../../src/server/verify/coding-prove/prove-script-preflight.ts'
-import { preflightProofTypeScript } from '../../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../../src/server/verify/coding-prove/prove-ts-check.ts'
+import { proveTypeSurface } from '../../src/server/verify/coding-prove/prove-type-surface.ts'
 import {
   type CheckSpec,
   type CustomGrader,
@@ -297,12 +298,17 @@ export function sdkDeclarationDiagnostics(text: string): readonly string[] {
 
 /**
  * Every `tsc --strict` diagnostic of `script` (wrapped like the round's async IIFE, against the run's `kovo.d.ts`): the
- * host's own SDK-surface preflight (`preflightProofTypeScript`), hard errors and advisory warnings alike, as
+ * host's own SDK-surface preflight (`checkProofTypeScript`), hard errors and advisory warnings alike, as
  * `script:<line> <message>` (script-relative 1-based lines), after every lib-checked diagnostic of `kovo.d.ts` itself
  * and every global diagnostic (`sdkDeclarationDiagnostics`; the preflight's `skipLibCheck` never sees those).
  */
 export function strictTypeDiagnostics(script: string): string[] {
-  const { hardErrors, warnings } = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+  const { hardErrors, warnings } = checkProofTypeScript(
+    script,
+    'body',
+    UNBOUND_PERSONAS,
+    proveTypeSurface(),
+  )
   return [
     ...sdkDeclarationDiagnostics(renderKovoSdkDts()),
     ...[...hardErrors, ...warnings]
@@ -311,17 +317,17 @@ export function strictTypeDiagnostics(script: string): string[] {
   ]
 }
 
-function tsTypecheckFailures(
+async function tsTypecheckFailures(
   code: string,
   check: Extract<CheckSpec, { kind: 'ts-typecheck' }>,
-): CheckFailure[] {
+): Promise<CheckFailure[]> {
   if (check.oracle !== null) {
     const input = {
       oracle: check.oracle,
       script: code,
       ...(check.mode !== null ? { mode: check.mode } : {}),
     }
-    const refused = lintProofScriptBeforeRun(input, PREFLIGHT_ORACLES)
+    const refused = await lintProofScriptBeforeRun(input, PREFLIGHT_ORACLES, undefined)
     if (refused !== null)
       return [
         {
@@ -383,12 +389,12 @@ export const codeLineCount = (code: string): number =>
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4)
 
 /** Run every check of one scenario on one well-formed reply. */
-export function runChecks(
+export async function runChecks(
   checks: readonly CheckSpec[],
   text: string,
   code: string,
-): CheckFailure[] {
-  return checks.flatMap((check): CheckFailure[] => {
+): Promise<CheckFailure[]> {
+  const failuresOf = async (check: CheckSpec): Promise<CheckFailure[]> => {
     switch (check.kind) {
       case 'ts-typecheck':
         return tsTypecheckFailures(code, check)
@@ -414,7 +420,8 @@ export function runChecks(
       default:
         return assertNever(check)
     }
-  })
+  }
+  return (await Promise.all(checks.map(failuresOf))).flat()
 }
 
 function assertNever(x: never): never {

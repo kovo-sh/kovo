@@ -105,7 +105,7 @@ async function failuresOf(scenarioId: string, code: string): Promise<string> {
   const text = `\`\`\`ts\n${code}\n\`\`\``
   const input = { armId: 'prover', scenarioId, text, code }
   return [
-    ...runChecks(checks, text, code),
+    ...(await runChecks(checks, text, code)),
     ...(await customGraderFailures(decisionPoints.grader, input)),
   ]
     .map(f => `${f.failureClass}: ${f.detail}`)

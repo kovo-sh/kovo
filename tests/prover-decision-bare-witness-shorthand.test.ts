@@ -37,7 +37,7 @@ describe('prover decision grader: witness forms', () => {
       const text = reply(line)
       const parsed = parseSpec(spec, handleSquat.grade).scenarios.find(s => s.id === handleSquat.id)
       assert.ok(parsed !== undefined)
-      assert.deepEqual(runChecks(parsed.checks, text, scriptOf(text)), [])
+      assert.deepEqual(await runChecks(parsed.checks, text, scriptOf(text)), [])
       assert.deepEqual(await gradeOf(handleSquat, text), { pass: true })
     })
   }

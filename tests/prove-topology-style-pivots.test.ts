@@ -37,6 +37,7 @@ const lint = (oracle: string, tenantCount: number, mode?: string) =>
       ...(mode ? { mode } : {}),
     },
     { ...ROUTES, tenantCount },
+    undefined,
   )
 
 describe('(a) 1-tenant topology preflight refusal', () => {
@@ -52,7 +53,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
     assert.equal(tenantCountOf([]), 0)
   })
 
-  test('write / delete / secondary_fk_write / derived_copy are refused below 2 tenants', () => {
+  test('write / delete / secondary_fk_write / derived_copy are refused below 2 tenants', async () => {
     for (const [oracle, mode] of [
       ['cross_tenant_write', undefined],
       ['cross_tenant_write', 'delete'],
@@ -61,7 +62,7 @@ describe('(a) 1-tenant topology preflight refusal', () => {
       ['tenancy_canary', 'derived_copy'],
     ] as const) {
       for (const tenants of [0, 1]) {
-        const out = lint(oracle, tenants, mode)
+        const out = await lint(oracle, tenants, mode)
         assert.ok(out, `${oracle}/${mode} at ${tenants} tenants`)
         assert.equal(out.kind, 'call_shape')
         assert.equal(out.diagnostic.code, 'topology_incompatible_oracle')
@@ -77,18 +78,18 @@ describe('(a) 1-tenant topology preflight refusal', () => {
     }
   })
 
-  test('c49_fp_single_tenant_unauth_vs_same_tenant: cross_tenant_read stays open on 1 tenant', () => {
-    assert.equal(lint('cross_tenant_read', 1), null)
-    assert.equal(lint('tenancy_canary', 1, 'read'), null)
-    assert.equal(lint('cross_tenant_read', 0), null)
+  test('c49_fp_single_tenant_unauth_vs_same_tenant: cross_tenant_read stays open on 1 tenant', async () => {
+    assert.equal(await lint('cross_tenant_read', 1), null)
+    assert.equal(await lint('tenancy_canary', 1, 'read'), null)
+    assert.equal(await lint('cross_tenant_read', 0), null)
   })
 
-  test('2 tenants (and non-tenancy oracles) are never refused on topology', () => {
-    assert.equal(lint('cross_tenant_write', 2), null)
-    assert.equal(lint('cross_tenant_write', 2, 'delete'), null)
-    assert.equal(lint('tenancy_canary', 2, 'derived_copy'), null) // pmr-bc7858561b15: a registered mode
-    assert.equal(lint('intra_tenant_rbac', 1), null)
-    assert.equal(lint('missing_authentication', 1), null)
+  test('2 tenants (and non-tenancy oracles) are never refused on topology', async () => {
+    assert.equal(await lint('cross_tenant_write', 2), null)
+    assert.equal(await lint('cross_tenant_write', 2, 'delete'), null)
+    assert.equal(await lint('tenancy_canary', 2, 'derived_copy'), null) // pmr-bc7858561b15: a registered mode
+    assert.equal(await lint('intra_tenant_rbac', 1), null)
+    assert.equal(await lint('missing_authentication', 1), null)
   })
 
   test('the host refuses a 1-tenant cross_tenant_write before any send', async () => {

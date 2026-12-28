@@ -718,3 +718,12 @@ export function resolveMaxPooledBrowserContexts(
     env,
   )
 }
+
+// ---- `--prove` TypeScript preflight verdict cache (`verify/coding-prove/prove-ts-preflight.ts`) ----
+/**
+ * Physical host-memory ceiling (bytes) on the cached scripts and verdicts of the preflight, shared by every run of the
+ * process. Past it the least recently used verdicts are evicted, counted `coding_prove.preflight.cache_evicted` and
+ * `coding_prove.preflight.cache_evicted_bytes`; an evicted script is only checked again.
+ */
+// kovo-cap: physical:TS_PREFLIGHT_CACHE_MAX_BYTES (host memory held by cached scripts; eviction never drops a verdict)
+export const TS_PREFLIGHT_CACHE_MAX_BYTES = 16 * 1024 * 1024

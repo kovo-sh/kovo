@@ -10,7 +10,7 @@
  *   - SDK surface: `kovo.d.ts` misuse `tsc --strict` proves (`sandbox_api_misuse`: an unknown member or option key, a
  *     refused string literal such as an unknown persona id, a missing required argument) and an unguarded call
  *     of a name the sandbox realm does not define (`setTimeout`, `new AbortController()`),
- *     `prove-ts-preflight.ts`; every other strict diagnostic is an advisory line of the refusal, or of the round's own
+ *     `prove-ts-check.ts`; every other strict diagnostic is an advisory line of the refusal, or of the round's own
  *     later `script_error` ({@link preflightAdvisoriesOf}).
  * An explore round's script passes the same compile + SDK surface check ({@link preflightExploreScript}).
  * Everything else (strictness, missing arms) is the round's own runtime error or the kernel's
@@ -35,13 +35,13 @@ import {
 } from './prove-oracle-routing.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import {
-  preflightProofTypeScript,
   type ScriptForm,
   type TsPreflightFinding,
   type TsPreflightHardError,
   type TsPreflightResult,
   tsPreflightLineOf,
-} from './prove-ts-preflight.ts'
+} from './prove-ts-check.ts'
+import { type PreflightCounter, preflightProofTypeScript } from './prove-ts-preflight.ts'
 import type { KovoPersonaBinding } from './sdk-persona-ids.ts'
 
 const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
@@ -227,14 +227,15 @@ const advisoryLineOf = (w: TsPreflightFinding): string =>
  * The preflight's advisory warnings as rejection detail lines of a round whose script threw (`script_error`): the static
  * check admitted the script, but its warnings often name the line that threw. `[]` for any other rejection.
  */
-export function preflightAdvisoriesOf(
+export async function preflightAdvisoriesOf(
   script: string,
   reasonCode: string,
   personas: KovoPersonaBinding,
-): readonly string[] {
-  return reasonCode === 'script_error'
-    ? preflightProofTypeScript(script, 'body', personas).warnings.map(advisoryLineOf)
-    : []
+  onCounter: PreflightCounter,
+): Promise<readonly string[]> {
+  if (reasonCode !== 'script_error') return []
+  const { warnings } = await preflightProofTypeScript(script, 'body', personas, onCounter)
+  return warnings.map(advisoryLineOf)
 }
 
 /** The code, headline, contract and repair of the first hard error. */
@@ -299,10 +300,11 @@ function sdkMisuseDiagnostic(
  * target, the broker, the mint oracle or a route-family lease (the caller has validated `oracle` / `script` are
  * strings).
  */
-export function lintProofScriptBeforeRun(
+export async function lintProofScriptBeforeRun(
   input: ProofScriptInput,
   oracles: ProvePreflightOracles,
-): ProvePreflightRejection | null {
+  onCounter: PreflightCounter,
+): Promise<ProvePreflightRejection | null> {
   const callShape = callShapeRejection(input, oracles)
   if (callShape) return { kind: 'call_shape', diagnostic: callShape }
   try {
@@ -311,7 +313,7 @@ export function lintProofScriptBeforeRun(
     if (err instanceof SyntaxError) return scriptFault(syntaxDiagnostic(input, err))
     throw err
   }
-  const checked = preflightProofTypeScript(input.script, 'body', oracles.personas)
+  const checked = await preflightProofTypeScript(input.script, 'body', oracles.personas, onCounter)
   return checked.ok ? null : scriptFault(sdkMisuseDiagnostic(input, checked))
 }
 
@@ -325,10 +327,11 @@ const scriptFault = (diagnostic: ScriptFaultDiagnostic): ProvePreflightRejection
  * round's), before a sandbox, a fork or a broker session opens: the refused round's error, or `null` to run it. An empty
  * or non-string script is `runExploreRound`'s own refusal.
  */
-export function preflightExploreScript(
+export async function preflightExploreScript(
   script: unknown,
   personas: KovoPersonaBinding,
-): ExploreScriptErrorInfo | null {
+  onCounter: PreflightCounter,
+): Promise<ExploreScriptErrorInfo | null> {
   if (typeof script !== 'string' || script.trim().length === 0) return null
   let form: ScriptForm
   try {
@@ -338,7 +341,7 @@ export function preflightExploreScript(
       return describeProveScriptError(err, COMPILE_FILENAME, 'script_error')
     throw err
   }
-  const checked = preflightProofTypeScript(script, form, personas)
+  const checked = await preflightProofTypeScript(script, form, personas, onCounter)
   if (checked.ok) return null
   const [first, ...rest] = checked.hardErrors
   const { code, lead, repair } = hardErrorTextOf(first)
