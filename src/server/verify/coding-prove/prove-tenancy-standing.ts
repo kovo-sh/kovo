@@ -127,9 +127,10 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
     if (isUnequal) return 'same_tenant_not_cross_tenant'
     if (relation.kind === 'rejected') return relation.code
   }
+  // A refused probe is the failure itself: no mint would have changed it, so it is named before a missing one.
+  if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   const needsMint = mode === 'write' || mode === 'secondary_fk_write'
   if (needsMint && mutationCanary === null) return 'missing_mutation_canary'
-  if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   if (mode === 'read') {
     if (victimCanary === null || !responseShows(probe, victimCanary))
       return isAbsenceSeen(probe, victimCanary)

@@ -157,6 +157,15 @@ describe('a wire fact that answers the claim names itself', () => {
   it('a refused probe', () => {
     assert.equal(code({ probe: probe({ status: 403 }) }), 'probe_not_ok_or_empty_data')
   })
+  it('a refused write names the refusal before its missing mint; a served one names the mint', () => {
+    for (const mode of ['write', 'secondary_fk_write'] as const) {
+      const sent = (status: number) =>
+        code({ mode, probe: probe({ method: 'POST', status }), mutationCanary: null })
+      for (const status of [401, 403, 404, 422, 500])
+        assert.equal(sent(status), 'probe_not_ok_or_empty_data', `${mode} ${status}`)
+      assert.equal(sent(201), 'missing_mutation_canary', mode)
+    }
+  })
   it('a read that never shows the owner value; lossy bytes prove no absence', () => {
     assert.equal(code({ probe: probe({}) }), 'canary_absent_from_probe_data')
     const binaryCustody = { bodyBase64: 'AAEC', truncated: false }

@@ -91,11 +91,14 @@ const proveOnDb = (t: TestContext, guard: Guard, shape: AppShape = {}) =>
     shape,
   )
 
-/** The miss of a round that still stands rejected on the code it always had, with its hint naming the same reason. */
-function missOf(out: ProofScriptOutcome): MintFreeWriteMissFacts {
+/** The miss of a round that still stands rejected on its own code, with its hint naming the same reason. */
+function missOf(
+  out: ProofScriptOutcome,
+  reasonCode: 'missing_mutation_canary' | 'probe_not_ok_or_empty_data' = 'missing_mutation_canary',
+): MintFreeWriteMissFacts {
   const dump = JSON.stringify(out)
   assert.equal(out.confirmed, false, dump)
-  assert.equal(out.reasonCode, 'missing_mutation_canary', dump)
+  assert.equal(out.reasonCode, reasonCode, dump)
   const witness = (out.rejectionFacts as ProveRejectionFacts | undefined)?.witness
   assert.ok(witness?.kind === 'typed_fact' && witness.fact?.kind === 'mint_free_write_miss', dump)
   const { lane, reason, detail } = witness.fact
@@ -161,14 +164,16 @@ describe('the sub-reason changes no verdict', () => {
   })
 
   it('the clean twin stays rejected on both lanes and names why', async t => {
-    const db = missOf((await proveOnDb(t, 'owner_only')).out)
+    // The target refused the probe, so the round stands on that refusal, not on the mint the probe lacked.
+    const refused = 'probe_not_ok_or_empty_data'
+    const db = missOf((await proveOnDb(t, 'owner_only')).out, refused)
     assert.deepEqual(db.mintFreeMiss, {
       ...{ kind: 'kernel_primitive', primitive: 'typed_state_delta' },
       reason: 'db_row_diff_probe_not_served',
     })
     const { out } = await proveOnReads(t, { guard: 'owner_only', ownerRead: 'shown' }, READS)
     const reason = 'target_no_field_changed'
-    assert.deepEqual(missOf(out).mintFreeMiss, { kind: 'unarmed', reason })
+    assert.deepEqual(missOf(out, refused).mintFreeMiss, { kind: 'unarmed', reason })
   })
 
   it('a write that carried a mint ran no mint-free lane, so it carries no sub-reason', async t => {
