@@ -2,7 +2,7 @@
 // looks for an interpreter named e.g. `ruby\r`, so a container that runs such a script directly fails.
 import { closeSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
-import { userShellQuote } from './user-command.mjs'
+import { printedCommand } from './user-command.mjs'
 
 /** git options that make a checkout write the repository's own bytes, whatever the user's git config says. */
 export const REPO_BYTES = Object.freeze(['-c', 'core.autocrlf=false', '-c', 'core.eol=lf'])
@@ -47,9 +47,9 @@ export async function crlfScripts(ctx, folder) {
  */
 export function withCrlfWarning(emit, ctx, folder, scripts) {
   if (scripts.length === 0) return emit
-  const repo = userShellQuote(ctx, ctx.platform === 'win32' ? folder.replaceAll('\\', '/') : folder)
-  const files = scripts.map(path => userShellQuote(ctx, path)).join(' ')
-  const fix = `git -C ${repo} rm --cached -q -- ${files}; git -C ${repo} ${REPO_BYTES.join(' ')} checkout HEAD -- ${files}`
+  const repo = ctx.platform === 'win32' ? folder.replaceAll('\\', '/') : folder
+  const git = (/** @type {string[]} */ ...args) => printedCommand('git', ['-C', repo, ...args, '--', ...scripts], ctx)
+  const fix = `${git('rm', '--cached', '-q')}; ${git(...REPO_BYTES, 'checkout', 'HEAD')}`
   const warning = {
     code: 'crlf_scripts',
     message: `${scripts.length} script(s) in the app folder have Windows (CRLF) line endings that the repository does not `

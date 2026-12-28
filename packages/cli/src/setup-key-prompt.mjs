@@ -84,6 +84,6 @@ export function emitTypedKeyIssue(ctx, emit, flags, state, outcome) {
   const again = outcome.kind === 'needs_human'
     ? 'OpenRouter did not accept that key. Run this line again with a valid key:'
     : `${outcome.reason} Run this line again:`
-  const back = agentDriven(state) ? ' Or go back to your coding agent and tell it the key did not work.' : ''
-  return emit(status, `${again} ${keyPromptCommand(ctx)}${back}`, { ...data, signInUrl: null }, [])
+  const back = agentDriven(state) ? '\nOr go back to your coding agent and tell it the key did not work.' : ''
+  return emit(status, `${again}\n  ${keyPromptCommand(ctx)}${back}`, { ...data, signInUrl: null }, [])
 }

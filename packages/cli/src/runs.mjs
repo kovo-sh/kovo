@@ -17,6 +17,7 @@ import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, run
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { onboardingCommand } from './setup.mjs'
 import { readState } from './stack.mjs'
+import { isLeftOut, kovoCommand } from './user-command.mjs'
 import { CliError, parseIntOption, parseNumberOption, table } from './util.mjs'
 
 export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'])
@@ -113,6 +114,12 @@ export function requireRunId(raw) {
   return String(raw)
 }
 
+/** Refuse a placeholder of a printed command (`userShellQuote`) passed back as it is. @param {Record<string, unknown>} flags */
+function checkFilledIn(flags) {
+  const left = Object.keys(flags).find(name => [flags[name]].flat().some(isLeftOut))
+  if (left !== undefined) throw usage(`Replace the <placeholder> of --${left} with the value itself.`, 'Kovo prints it for a value a shell could misread.')
+}
+
 /**
  * Run an agent-facing command. With `--json` it prints exactly one `kovo.agent/v1` envelope, also on failure
  * (`usage` for exit-8 errors, else `error`); without it `body` prints for humans and errors reach the CLI's handler.
@@ -120,10 +127,14 @@ export function requireRunId(raw) {
  * @param {(emit: ((status: string, message: string, data?: object, fixes?: {text: string, command: string|null}[]) => number) | null)
  *   => Promise<number>} body
  */
-export function agentCommand(ctx, flags, command, body) {
-  if (!flags.json) return body(null)
+export async function agentCommand(ctx, flags, command, body) {
+  if (!flags.json) {
+    checkFilledIn(flags)
+    return body(null)
+  }
   return onboardingCommand(ctx, flags, command, async emit => {
     try {
+      checkFilledIn(flags)
       return await body(emit)
     } catch (error) {
       // A hint that is a `kovo …` command becomes the remediation command (onboardingCommand keeps hints as text).
@@ -283,7 +294,7 @@ async function exportReport(ctx, conn, runId, format, data) {
     const res = await rpcCall(ctx, conn, 'downloadReportMarkdown', { runId, reportId: latest.id })
     return { filename: res.filename, content: res.content }
   }
-  throw usage(`--format must be sarif, markdown, or json (got "${format}").`, `kovo runs export ${runId} --format sarif`)
+  throw usage(`--format must be sarif, markdown, or json (got "${format}").`, kovoCommand(['runs', 'export', runId, '--format', 'sarif']))
 }
 
 /**
@@ -328,7 +339,7 @@ export function cmdRunsExport(ctx, flags, positionals) {
     const result = await exportToRepo(ctx, flags, conn, data, sarif.content, null)
     if (!emit) {
       if (result.kind === 'failed') {
-        throw new CliError(`Export of run ${runId} failed: ${result.reason}`, { hint: `kovo runs export ${runId}` })
+        throw new CliError(`Export of run ${runId} failed: ${result.reason}`, { hint: kovoCommand(['runs', 'export', runId]) })
       }
       ctx.out(result.kind === 'written'
         ? `Wrote run ${runId} to ${result.dir}. Report: ${result.report}`
@@ -340,7 +351,7 @@ export function cmdRunsExport(ctx, flags, positionals) {
     }
     if (result.kind === 'skipped') return emit('ok', `Run ${runId} was not written to a repo: ${result.reason}`, { runId, export: result })
     return emit('error', `Export of run ${runId} failed: ${result.reason}`, { runId, export: result }, [
-      { text: 'Retry the export', command: `kovo runs export ${runId}` },
+      { text: 'Retry the export', command: kovoCommand(['runs', 'export', runId]) },
     ])
   })
 }
@@ -348,10 +359,11 @@ export function cmdRunsExport(ctx, flags, positionals) {
 /** `runs export --format/--out`: one SARIF, Markdown or JSON summary report, on stdout or into --out. */
 async function exportOneReport(ctx, flags, emit, runId) {
   const format = flags.format ?? 'sarif'
-  const fix = `kovo runs export ${runId} --format sarif --out kovo-${runId.slice(0, 8)}.sarif`
+  const fix = kovoCommand(['runs', 'export', runId, '--format', 'sarif', '--out', `kovo-${runId.slice(0, 8)}.sarif`])
   if (!['sarif', 'markdown', 'json'].includes(format)) throw usage(`--format must be sarif, markdown, or json (got "${format}").`, fix)
   if (flags.repo !== undefined) {
-    throw usage('--repo writes the readable copy into a repo; drop --format/--out to use it.', `kovo runs export ${runId} --repo ${flags.repo}`)
+    throw usage('--repo writes the readable copy into a repo; drop --format/--out to use it.',
+      kovoCommand(['runs', 'export', runId, '--repo', flags.repo], ctx))
   }
   // With --json stdout carries the one envelope, so the report itself has to go to a file.
   if (emit && flags.out === undefined) throw usage('With --json, pass --out <path> for the report file.', fix)
@@ -380,7 +392,7 @@ function hostLabel(origin) {
  */
 function needsConfirmation(ctx, emit, target, limits) {
   const question = confirmationQuestion(target.origin, limits)
-  const remediation = confirmationRemediation(target.origin)
+  const remediation = confirmationRemediation(ctx, target.origin)
   const message =
     `${target.origin} is a live app, not Kovo's local lab. ` +
     'Ask the user this question word for word and wait for their own answer to every part (never pick review or auto ' +
@@ -429,7 +441,8 @@ async function scan(ctx, flags, emit) {
   const projectOrigins = (givenDetail?.assets ?? []).filter(a => !a.thirdParty).map(a => a.origin)
   const target = gateScanTarget(home, { origins, projectAssets: projectOrigins, projectId: given })
   if (target.kind === 'too_many_live') {
-    throw usage(`Scan one live app at a time (got ${target.origins.join(', ')}).`, `kovo scan --origin ${target.origins[0]} --json`)
+    throw usage(`Scan one live app at a time (got ${target.origins.join(', ')}).`,
+      kovoCommand(['scan', '--origin', target.origins[0], '--json'], ctx))
   }
   if (target.kind === 'unscannable_live') throw usage(unscannableLiveMessage(target.origin), 'kovo lab boot --json')
   const live = target.kind !== 'local_lab'
@@ -446,7 +459,7 @@ async function scan(ctx, flags, emit) {
   let projectId = target.kind === 'local_lab' ? target.projectId : given
   const detail = projectId === given ? givenDetail : await rpcCall(ctx, conn, 'projectData', { projectId })
   // Personas (test accounts) to sign in as: handles/ids of this project's personas; they raise an unset tier to 2.
-  const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier: tierRaw })
+  const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier: tierRaw }, ctx)
   if (personaPlan.kind === 'usage') throw usage(personaPlan.message, personaPlan.hint)
   const tier = personaPlan.tier
   const personas = personaPlan.summary
@@ -541,7 +554,7 @@ async function scan(ctx, flags, emit) {
     const url = `${conn.origin}/runs/${runId}`
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
-        + `Follow it with \`kovo runs inspect ${runId} --json\`.${personaHint(personas)}`
+        + `Follow it with \`${kovoCommand(['runs', 'inspect', runId, '--json'])}\`.${personaHint(personas)}`
       return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, url })
     }
     ctx.out(runId)
@@ -568,9 +581,9 @@ async function scan(ctx, flags, emit) {
         await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
       } catch (error) {
         const reason = `stopping run ${runId} failed (${error.message}); it may still be running`
-        throw new CliError(`Scan timed out after ${timeoutSec}s, but ${reason}.`, { hint: `kovo runs stop ${runId}` })
+        throw new CliError(`Scan timed out after ${timeoutSec}s, but ${reason}.`, { hint: kovoCommand(['runs', 'stop', runId]) })
       }
-      throw new CliError(`Scan timed out after ${timeoutSec}s; run ${runId} was stopped.`, { hint: `kovo runs inspect ${runId} --json` })
+      throw new CliError(`Scan timed out after ${timeoutSec}s; run ${runId} was stopped.`, { hint: kovoCommand(['runs', 'inspect', runId, '--json']) })
     }
     await ctx.sleep(pollMs)
     data = await rpcCall(ctx, conn, 'runData', { runId })

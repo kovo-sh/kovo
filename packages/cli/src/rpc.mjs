@@ -13,7 +13,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import { httpRequest } from './http.mjs'
 import { SKIPPABLE_STEPS, STEP_COMMANDS, setupStatePath } from './setup-state.mjs'
-import { redactText, shellQuote } from './fix-prompt.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { kovoCommand, printedCommand } from './user-command.mjs'
 import { CliError, isLoopbackHostname, readState, stackConnection } from './util.mjs'
 import { SERVER_FNS, decodeNode, encodePayload, serverFnId } from './wire.mjs'
 
@@ -40,7 +41,7 @@ export function readSession(ctx, home) {
     const mode = statSync(file).mode & 0o777
     if ((mode & 0o077) !== 0) {
       throw new CliError(`${file} has insecure permissions (${mode.toString(8).padStart(4, '0')}); it holds a Kovo session secret.`, {
-        hint: `chmod 600 ${file}`,
+        hint: printedCommand('chmod', ['600', file], ctx),
       })
     }
   }
@@ -153,10 +154,9 @@ export const DEGRADED_DOCKER_HINT = "Kovo's docker-proxy cannot reach the Docker
  * `docker compose up -d` recreates docker-proxy whenever its socket mount changed.
  */
 export function degradedDockerRemediation(dir) {
-  const quoted = dir && (/^[\w./~-]+$/.test(dir) ? dir : shellQuote(dir))
   return {
     title: 'Re-detect the Docker engine socket and recreate docker-proxy',
-    command: quoted ? `kovo up --dir ${quoted}` : 'kovo up',
+    command: kovoCommand(['up', ...(dir ? ['--dir', dir] : [])]),
   }
 }
 

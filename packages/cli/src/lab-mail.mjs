@@ -9,7 +9,7 @@ import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { loadSetupState } from './setup-state.mjs'
-import { userShellQuote } from './user-command.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {{ id: number, from: string, to: string[], subject: string, receivedAt: string, links: string[] }} LabMessage
@@ -62,7 +62,7 @@ export async function cmdLabMail(ctx, flags, overrides = {}) {
         }
         const head = `The lab's app sent ${messages.length} message(s)${whose}, newest first.${older}`
         return emit('ok', shown(head, messages.flatMap(messageLines)), { messages, dropped }, [
-          remediation('Read the text of the newest one', `kovo lab mail${to === null ? '' : ` --to ${userShellQuote(ctx, to)}`} --latest`),
+          remediation('Read the text of the newest one', kovoCommand(['lab', 'mail', ...(to === null ? [] : ['--to', to]), '--latest'], ctx)),
         ])
       }
       default:

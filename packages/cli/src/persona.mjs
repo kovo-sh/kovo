@@ -6,6 +6,7 @@ import { clerkTestAddress, newClerkPassword, registerLabSignIn } from './lab-cle
 import { normalizeOrigin } from './live-target.mjs'
 import {
   checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, mailSignInFixes, PROCESS_IO, readSecret, readStorageState, userPromptCommand,
+  withPipedBody,
 } from './persona-add-input.mjs'
 import { clerkUserNote, createClerkUserForPersona, labClerk, scrub, viaSignInProvider } from './persona-add-provider.mjs'
 import {
@@ -18,6 +19,7 @@ import { personaTestReport } from './persona-test-output.mjs'
 import { verifyTarget } from './persona-verify-request.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand } from './runs.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, table } from './util.mjs'
 
 /**
@@ -56,7 +58,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
     noPositionals(positionals)
     const project = await personaProject(ctx, flags)
     const personas = personaViews(await rpcCall(ctx, connect(ctx, flags), 'projectData', { projectId: project.projectId }))
-    const coverage = personaCoverage(personas, project.projectId)
+    const coverage = personaCoverage(personas, project.projectId, {}, ctx)
     const data = { projectId: project.projectId, projectSource: project.source, personas, coverage }
     if (emit) {
       if (!personas.length) {
@@ -66,7 +68,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
       const thin = coverage.hint ? ` Coverage is ${coverage.kind}: read data.coverage.hint.` : ''
       const message = `Project ${project.projectId} has ${personas.length} test account(s): `
         + `${personas.map(describe).join(', ')}. Scan signed in with kovo scan --persona <handle>.${thin}`
-      return emit('ok', message, data, coverageFixes(coverage, project.projectId))
+      return emit('ok', message, data, coverageFixes(coverage, project.projectId, ctx))
     }
     if (!personas.length) {
       ctx.out(`No test accounts yet in project ${project.projectId}. Add one with \`kovo persona add\`.`)
@@ -94,7 +96,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const app = await labAppOrigin(ctx, resolveHome(ctx, flags.dir), project)
     const origins = personaOrigins(detail, (flags.origin ?? []).map(o => normalizeOrigin(o)), app)
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
-    checkLoginUrlOrigin(flags['login-url'], origins)
+    checkLoginUrlOrigin(ctx, flags['login-url'], origins)
     const clerk = await labClerk(ctx, resolveHome(ctx, flags.dir), project)
     if (flags['create-in-clerk'] && clerk.kind === 'none') {
       throw usage('--create-in-clerk needs a lab that runs Clerk in test mode (`kovo lab vendor clerk --use test`, then '
@@ -171,9 +173,9 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const duplicate = duplicateOf(personas, persona.id, sent)
     const data = {
       projectId: project.projectId, persona, duplicateOf: duplicateHandles(duplicate),
-      coverage: personaCoverage(personas, project.projectId, sent),
+      coverage: personaCoverage(personas, project.projectId, sent, ctx),
     }
-    const test = `kovo persona test ${persona.handle} --project ${project.projectId}`
+    const test = kovoCommand(['persona', 'test', persona.handle, '--project', project.projectId], ctx)
     const clerkUser = clerk.kind === 'clerk' && flags['create-in-clerk'] ? clerkUserNote(clerk, email) : ''
     const noRole = roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
     const provider = viaProvider.kind === 'listed'
@@ -209,12 +211,13 @@ export function cmdPersonaRemove(ctx, flags, positionals) {
  * The answer groups the personas that share an outcome and its advice (persona-test-output.mjs), with the wait of a
  * rate-limited one in its entry's `rateLimit`. A persona whose sign-in email or username another one has is reported as its
  * duplicate without a sign-in.
+ * @param {SecretIo} [io]
  */
-export function cmdPersonaTest(ctx, flags, positionals) {
+export function cmdPersonaTest(ctx, flags, positionals, io = PROCESS_IO) {
   return agentCommand(ctx, flags, 'persona test', async agentEmit => {
     const emit = agentEmit ?? textEmit(ctx)
     personaRef(positionals, 'test')
-    const target = verifyTarget(flags)
+    const target = verifyTarget(await withPipedBody(flags, io))
     const project = await personaProject(ctx, flags)
     const conn = connect(ctx, flags)
     const detail = await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId })

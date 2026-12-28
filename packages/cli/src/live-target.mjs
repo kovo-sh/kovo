@@ -10,6 +10,7 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { readLabRecord } from './lab-boot.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { resolveHome } from './rpc.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, isLoopbackHostname } from './util.mjs'
 
 const LIVE_TARGET_FILE = 'live-target.json'
@@ -201,23 +202,23 @@ export function confirmationQuestion(origin, limits) {
 
 /**
  * Remediation for a `needs_confirmation` gate: the exact staging command, and the production one, which needs the
- * user's own reason. @param {string} origin
+ * user's own reason. @param {{ platform: string }} ctx @param {string} origin
  */
-export function confirmationRemediation(origin) {
+export function confirmationRemediation(ctx, origin) {
   const said = { review: 'review all', auto: 'auto' }
   return APPROVAL_MODES.flatMap(mode => [
     {
       text:
         'Only after the user says it is staging, that they own it or have written permission to test it, ' +
         `and chose ${said[mode]}:`,
-      command: `kovo target confirm ${origin} --environment staging --owner-confirmed --approvals ${mode} --json`,
+      command: kovoCommand(['target', 'confirm', origin, '--environment', 'staging', '--owner-confirmed', '--approvals', mode, '--json'], ctx),
     },
     {
       text:
         'Only after the user says it is production, that they own it or have written permission, why staging is ' +
         `not available, and chose ${said[mode]}. Replace the placeholder with their reason, in their words:`,
       command:
-        `kovo target confirm ${origin} --environment production --owner-confirmed --approvals ${mode} ` +
+        `${kovoCommand(['target', 'confirm', origin, '--environment', 'production', '--owner-confirmed', '--approvals', mode], ctx)} ` +
         `--staging-unavailable "${REASON_PLACEHOLDER}" --json`,
     },
   ])
@@ -285,7 +286,7 @@ function parseConfirm(flags, positionals, nowMs) {
     throw usage(
       `Production needs the user's reason why staging is not available: --staging-unavailable "<reason>" ` +
         `(1-${MAX_REASON_CHARS} characters).`,
-      `kovo target confirm ${origin} --environment production --owner-confirmed --approvals ${approvals} ` +
+      `${kovoCommand(['target', 'confirm', origin, '--environment', 'production', '--owner-confirmed', '--approvals', approvals])} ` +
         '--staging-unavailable "<reason>"',
     )
   }
@@ -327,7 +328,7 @@ export async function cmdTargetConfirm(ctx, flags, positionals) {
     command: 'target confirm', target: confirmation, approvalPolicy: liveApprovalPolicy(confirmation), defaults: liveDefaults(), message,
   }
   return targetEnvelope(ctx, flags, started, 'ok', data, [
-    { text: 'Start the scan', command: `kovo scan --origin ${confirmation.origin} --json` },
+    { text: 'Start the scan', command: kovoCommand(['scan', '--origin', confirmation.origin, '--json'], ctx) },
   ])
 }
 

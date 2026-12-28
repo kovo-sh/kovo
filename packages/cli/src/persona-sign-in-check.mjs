@@ -7,8 +7,8 @@ import { blockedByKovo, describeSignInObservation, parseSignInObservation, signI
 import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
-import { userShellQuote } from './user-command.mjs'
-import { verifyFixes, verifyFlags, verifyInput } from './persona-verify-request.mjs'
+import { kovoCommand } from './user-command.mjs'
+import { verifyArgs, verifyFixes, verifyInput } from './persona-verify-request.mjs'
 
 /** @typedef {import('./persona-scan.mjs').PersonaView} PersonaView */
 
@@ -145,12 +145,12 @@ const SIGN_IN_CHECK_RPC_TIMEOUT_MS = 180_000
  * @returns {Promise<SignInVerdict>}
  */
 export async function checkSignIn(ctx, conn, flags, target, project, persona, words) {
-  const quote = (/** @type {string} */ value) => userShellQuote(ctx, value)
-  const testAgain = (/** @type {string[]} */ handles) => `kovo persona test ${handles.join(' ')} --project ${project.projectId}`
+  const testArgs = (/** @type {string[]} */ handles) => ['persona', 'test', ...handles, '--project', project.projectId]
   // The same check once more; a request this test named is saved only when it passes.
-  const retry = (/** @type {string[]} */ handles) => `${testAgain(handles)}${verifyFlags(target, quote)}${flags.fresh ? ' --fresh' : ''}`
+  const retry = (/** @type {string[]} */ handles) =>
+    kovoCommand([...testArgs(handles), ...verifyArgs(target), ...(flags.fresh ? ['--fresh'] : [])], ctx)
   const nameOther = (/** @type {string[]} */ handles, /** @type {string} */ pageText, /** @type {string | undefined} */ postPath) =>
-    verifyFixes(testAgain(handles), quote, pageText, postPath)
+    verifyFixes(ctx, testArgs(handles), pageText, postPath)
   const signedInPage = 'Retry with a page only signed-in users can open'
   let result
   try {
@@ -213,7 +213,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
       message: `Kovo refused to send the credentials of ${handles.join(', ')} to ${check.origin ?? 'the origin'}; `
         + `the secret was never sent and is not the problem. ${hint ?? ''}`.trimEnd(),
       fixes: [{ text: 'Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, '
-        + 'then retry', command: testAgain(handles) }],
+        + 'then retry', command: kovoCommand(testArgs(handles), ctx) }],
       facts: null,
     }) }
   }
@@ -233,10 +233,10 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   // Only a refusal of Kovo's own asks GitHub whether a newer Kovo exists.
   /** @type {import('./install-update.mjs').InstallUpdate} */
   const update = signIn !== null && blockedByKovo(signIn) ? await installUpdate(ctx) : { kind: 'unknown', command: 'kovo upgrade' }
-  if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId, update) !== null) {
+  if (signIn !== null && signInObservationFix(signIn, [persona.handle], project.projectId, update, ctx) !== null) {
     return { status: 'error', check, say: handles => ({
       message: `${subject(handles)} did not sign in (${check.outcome}).${observed}${saw}`,
-      fixes: signInObservationFix(signIn, handles, project.projectId, update) ?? [], facts: null,
+      fixes: signInObservationFix(signIn, handles, project.projectId, update, ctx) ?? [], facts: null,
     }) }
   }
   if (check.outcome === 'failed' && (check.httpStatus === 404 || check.httpStatus === 405)) {

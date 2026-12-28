@@ -12,6 +12,7 @@ import { lowCreditNotice, OPENROUTER_CREDITS_URL, OPENROUTER_DEFAULT_PROFILE } f
 import { rpcCall } from './rpc.mjs'
 import { localConnection } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState } from './setup-state.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 const LOW_CAUSES = Object.freeze(['balance', 'key_limit', 'free_tier'])
@@ -127,7 +128,7 @@ export function creditBelowCap(state, capUsd, lowerCommand) {
 
 /** The below-cap warning for the first (lab) scan's default cap, if any. @param {SetupState} state */
 function firstScanWarnings(state) {
-  const credit = creditBelowCap(state, BUDGET_PRESETS[LAB_DEFAULT_BUDGET_PRESET], usd => `kovo scan --budget-usd ${usd}`)
+  const credit = creditBelowCap(state, BUDGET_PRESETS[LAB_DEFAULT_BUDGET_PRESET], usd => kovoCommand(['scan', '--budget-usd', usd]))
   return credit.kind === 'below_cap' ? [credit.warning] : []
 }
 
@@ -139,5 +140,5 @@ function firstScanWarnings(state) {
  */
 export function scanCreditBelowCap(ctx, home, conn, capUsd) {
   if (localConnection(ctx, home).url !== conn.url) return { kind: 'none' }
-  return creditBelowCap(loadSetupState(home, ctx.now()), capUsd, usd => `kovo scan --budget-usd ${usd}`)
+  return creditBelowCap(loadSetupState(home, ctx.now()), capUsd, usd => kovoCommand(['scan', '--budget-usd', usd]))
 }

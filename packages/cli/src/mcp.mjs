@@ -17,6 +17,7 @@ import {
   retestHistory,
   summarizeFinding,
 } from './fix-prompt.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 import { CLI_VERSION } from './version.mjs'
 
@@ -167,7 +168,7 @@ async function resolveRunId(ctx, conn, { runId, projectId }) {
     const project = ws.projects.find(p => p?.id === projectId)
     if (!project) throw new ToolError(`Project ${projectId} was not found in this Kovo workspace.`)
     const latest = project.latestRun?.id ?? ws.recentRuns.find(r => r?.projectId === projectId)?.id
-    if (!latest) throw new ToolError(`Project ${projectId} has no runs yet. Start one with \`kovo scan --project ${projectId}\`.`)
+    if (!latest) throw new ToolError(`Project ${projectId} has no runs yet. Start one with \`${kovoCommand(['scan', '--project', projectId])}\`.`)
     return latest
   }
   const latest = ws.recentRuns[0]?.id

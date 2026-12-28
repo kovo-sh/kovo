@@ -19,6 +19,7 @@ import {
   maybePrintUpdateHint, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackPaths,
 } from './stack.mjs'
 import { checkServer, describePin, describeRunning, nearestImageWarning, runningFromLabels, serverFixCommand } from './server-pin.mjs'
+import { printedCommand } from './user-command.mjs'
 import { CliError, table } from './util.mjs'
 import { MIN_NODE_VERSION, compareVersions, nodeRuntimeLabel } from './version.mjs'
 
@@ -689,7 +690,7 @@ export async function runDoctor(ctx, flags) {
         : { code: 1 }
       return check('worker-image', 'kovo-worker image', false, worker.code === 0 ? PASS : WARN,
         `${config.workerImage}${worker.code === 0 ? ' present' : ' not pulled yet'}`,
-        `Run \`kovo up --pull\` (or \`docker pull ${config.workerImage}\`).`)
+        `Run \`kovo up --pull\` (or \`${printedCommand('docker', ['pull', config.workerImage])}\`).`)
     }),
 
     // 8. Local-lab consent (informational: the server refuses lab origins until the user chooses an app in a lab)

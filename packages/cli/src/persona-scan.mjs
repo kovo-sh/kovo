@@ -2,7 +2,7 @@
 // handle/id resolution shared by `kovo persona …` and `kovo scan --persona`. Leaf module: no I/O.
 import { createHash } from 'node:crypto'
 import { verifyFixes } from './persona-verify-request.mjs'
-import { shellQuote } from './user-command.mjs'
+import { THIS_COMPUTER, canPrint, kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {{ price: string, status: string, customer: string, subscription: string,
@@ -220,13 +220,13 @@ const PAIR_ORDER = ['cross_tenant', 'privilege', 'entitlement']
  * only a repeated account's tenant or privilege label formed is missing too: that label has no account of its own.
  * Advisory: it never blocks a scan.
  * @param {PersonaView[]} personas @param {string | null} [projectId] the project the check commands name
- * @param {SentKeys} [sent]
+ * @param {SentKeys} [sent] @param {{ platform: string }} [ctx] the shell those commands are for
  * @returns {PersonaCoverage}
  */
-export function personaCoverage(personas, projectId = null, sent = {}) {
+export function personaCoverage(personas, projectId = null, sent = {}, ctx = THIS_COMPUTER) {
   const { duplicates, unconfirmed, distinct, repeated, unconfirmedNote } = distinctAccounts(personas, sent)
   const lost = lostLabels(personas, distinct)
-  const notWorking = distinct.flatMap(p => notWorkingOf(p, projectId))
+  const notWorking = distinct.flatMap(p => notWorkingOf(p, projectId, ctx))
   const accounts = { duplicates, unconfirmed, notWorking }
   const counted = pairsOf(distinct.filter(p => p.signIn.state === 'working'))
   // What the set covers once every account signs in: the pairs only a sign-in check, not another account, can add.
@@ -289,12 +289,13 @@ const roleKey = p => JSON.stringify([p.tenantRef, p.privilege])
 
 /**
  * The entry of a persona coverage does not count (empty when it signs in).
- * @param {PersonaView} p @param {string | null} projectId @returns {NotWorking[]}
+ * @param {PersonaView} p @param {string | null} projectId @param {{ platform: string }} ctx @returns {NotWorking[]}
  */
-function notWorkingOf(p, projectId) {
-  // The server sends a saved POST by itself; a path named here would replace it.
-  const command = testCommand([p.handle], projectId)
-    + (p.verifyPath === null || p.verifyPost !== null ? '' : ` --verify-path ${shellQuote(p.verifyPath)}`)
+function notWorkingOf(p, projectId, ctx) {
+  // The server sends a saved POST by itself; a path named here would replace it. It sends a saved path by itself too, so one
+  // this shell could misread (the tested app may have chosen it) is not named.
+  const named = p.verifyPath === null || p.verifyPost !== null || !canPrint(p.verifyPath, ctx) ? [] : ['--verify-path', p.verifyPath]
+  const command = kovoCommand([...testArgs([p.handle], projectId), ...named], ctx)
   switch (p.signIn.state) {
     case 'working':
       return []
@@ -308,8 +309,7 @@ function notWorkingOf(p, projectId) {
 }
 
 /** @param {string[]} handles @param {string | null} projectId */
-const testCommand = (handles, projectId) =>
-  `kovo persona test ${handles.join(' ')}${projectId === null ? '' : ` --project ${projectId}`}`
+const testArgs = (handles, projectId) => ['persona', 'test', ...handles, ...(projectId === null ? [] : ['--project', projectId])]
 
 /**
  * Whether a plain check would only repeat a failing one: it asked a page that looks alike signed out, or that does not
@@ -328,16 +328,16 @@ const stuckHandles = notWorking => notWorking.filter(p => p.command === null).ma
 /**
  * The commands behind a coverage hint, for the accounts it names: test the ones a check can still settle, and name a
  * better request for the ones it cannot.
- * @param {PersonaCoverage} coverage @param {string} projectId
+ * @param {PersonaCoverage} coverage @param {string} projectId @param {{ platform: string }} [ctx]
  */
-export function coverageFixes({ accounts: { notWorking, unconfirmed } }, projectId) {
+export function coverageFixes({ accounts: { notWorking, unconfirmed } }, projectId, ctx = THIS_COMPUTER) {
   const toRun = notWorking.filter(p => p.command !== null).map(p => p.handle)
   const stuck = stuckHandles(notWorking)
   const unnamed = unconfirmed.filter(handle => !toRun.includes(handle) && !stuck.includes(handle))
   return [
-    ...(toRun.length ? [{ text: 'Check that these accounts sign in', command: testCommand(toRun, projectId) }] : []),
-    ...(stuck.length ? verifyFixes(testCommand(stuck, projectId), shellQuote, 'Check with a page only signed-in users can open') : []),
-    ...(unnamed.length ? verifyFixes(testCommand(unnamed, projectId), shellQuote, 'Check that these are different users, on a path that '
+    ...(toRun.length ? [{ text: 'Check that these accounts sign in', command: kovoCommand(testArgs(toRun, projectId), ctx) }] : []),
+    ...(stuck.length ? verifyFixes(ctx, testArgs(stuck, projectId), 'Check with a page only signed-in users can open') : []),
+    ...(unnamed.length ? verifyFixes(ctx, testArgs(unnamed, projectId), 'Check that these are different users, on a path that '
       + 'returns the user\'s own JSON record') : []),
   ]
 }
@@ -417,13 +417,14 @@ function distinctAccounts(personas, sent) {
  * (the server drops personas below tier 2), so personas raise an unset tier to 2 like the dashboard does, and an
  * explicit `--tier 0|1` with personas is refused instead of silently scanning signed out.
  * @param {{ projectId: string | null, detail: any, refs: string[], tier: number | undefined }} input
+ * @param {{ platform: string }} [ctx] the shell its commands are for
  * @returns {ScanPersonaPlan}
  */
-export function planScanPersonas({ projectId, detail, refs, tier }) {
+export function planScanPersonas({ projectId, detail, refs, tier }, ctx = THIS_COMPUTER) {
   const available = personaViews(detail)
   const asTier = /** @type {0 | 1 | 2 | 3 | undefined} */ (tier)
   if (!refs.length) {
-    return { kind: 'planned', approvedIds: [], tier: asTier, summary: { approved: [], available, coverage: personaCoverage([], projectId) } }
+    return { kind: 'planned', approvedIds: [], tier: asTier, summary: { approved: [], available, coverage: personaCoverage([], projectId, {}, ctx) } }
   }
   if (projectId === null) {
     return {
@@ -439,20 +440,20 @@ export function planScanPersonas({ projectId, detail, refs, tier }) {
     return {
       kind: 'usage',
       message: `Unknown persona ${resolved.refs.join(', ')} in project ${projectId} (its personas: ${known}).`,
-      hint: `kovo persona list --project ${projectId} --json`,
+      hint: kovoCommand(['persona', 'list', '--project', projectId, '--json'], ctx),
     }
   }
   if (tier === 0 || tier === 1) {
     return {
       kind: 'usage',
       message: `--persona signs in, which needs --tier 2 or 3 (got --tier ${tier}). Drop --tier, or pass --tier 2.`,
-      hint: `kovo scan --project ${projectId} ${refs.map(r => `--persona ${r}`).join(' ')} --json`,
+      hint: kovoCommand(['scan', '--project', projectId, ...refs.flatMap(r => ['--persona', r]), '--json'], ctx),
     }
   }
   return {
     kind: 'planned',
     approvedIds: resolved.personas.map(p => p.id),
     tier: asTier ?? 2,
-    summary: { approved: resolved.personas.map(p => p.handle), available, coverage: personaCoverage(resolved.personas, projectId) },
+    summary: { approved: resolved.personas.map(p => p.handle), available, coverage: personaCoverage(resolved.personas, projectId, {}, ctx) },
   }
 }

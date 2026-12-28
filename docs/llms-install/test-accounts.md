@@ -39,6 +39,19 @@ printf '%s' '<lab password>' | kovo persona add --handle ada --tenant org-a --pr
   --email ada@app-a.test --secret-stdin --json
 ```
 
+PowerShell has no `printf`. There, on one line (Kovo ignores the line ending PowerShell adds; keep a made-up password to
+ASCII letters, digits and punctuation, because Windows PowerShell 5.1 changes other characters in a pipe):
+
+```powershell
+'<lab password>' | & "$HOME\.kovo\bin\kovo.cmd" persona add --handle ada --tenant org-a --privilege admin --kind login --email ada@app-a.test --secret-stdin --json
+```
+
+Write the other `printf` examples on this page the same way there. **Quoting on Windows:** `kovo` is a batch file, so
+PowerShell drops the quotes around a value and `cmd.exe` then runs what follows a `&`. Put double quotes inside the single
+ones: `--login-url '"<data.origin>/login?next=/inbox&tab=1"'`. The commands Kovo prints are already quoted: use them as they
+are. Never pass a value that holds a `"` or a `%` this way: pick another path or URL. Kovo prints a `<placeholder>` for such
+a value; replace it before you run the line.
+
 Some apps make the first user who ever signs in the admin or owner, whatever the seed or the identity provider says. Look
 for that in the sign-up or sign-in code. In such an app, add and test the admin account first, alone, and only then the
 others: the first `kovo persona test` is the first sign-in.
@@ -305,7 +318,13 @@ kovo persona test ada bob carol --verify 'POST /api/auth.info' --verify-body '{}
 
 Kovo sends the same POST signed in and signed out, more than once, and compares the answers. It cannot see whether a POST
 changes data, so read the handler first: `--verify-read-only` is your word that it only reads, and Kovo records it with the
-check. Without it Kovo sends nothing. `--verify-body` is `{}` when you leave it out; never put a secret in it. A POST that passes
+check. Without it Kovo sends nothing. In PowerShell the quotes inside a JSON body get lost, so pipe the body and pass `-`:
+
+```powershell
+'{"id":1}' | & "$HOME\.kovo\bin\kovo.cmd" persona test ada bob carol --verify '"POST /api/auth.info"' --verify-body - --verify-read-only --json
+```
+
+`--verify-body` is `{}` when you leave it out; never put a secret in it. A POST that passes
 is saved, so later tests of the account need no flags. Kovo sends one only to an app in a local lab.
 
 ## Scan signed in

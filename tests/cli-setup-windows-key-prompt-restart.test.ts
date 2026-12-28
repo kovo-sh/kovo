@@ -87,7 +87,7 @@ test('agent-driven, restart pending: a refused typed key stops at once in plain 
   assert.equal(result.code, 3, result.stderr)
   assert.match(
     result.stderr,
-    /^OpenRouter did not accept that key\. Run this line again with a valid key: .*setup --key-prompt/m,
+    /^OpenRouter did not accept that key\. Run this line again with a valid key:\n  .*setup --key-prompt$/m,
   )
   assert.match(result.stderr, /Or go back to your coding agent and tell it the key did not work\./)
   assert.doesNotMatch(result.stderr, /undefined/)
@@ -164,7 +164,7 @@ test('no agent, restart pending: a refused typed key asks to run the line again,
   assert.equal(result.code, 3, result.stderr)
   assert.match(
     result.stderr,
-    /^OpenRouter did not accept that key\. Run this line again with a valid key: /m,
+    /^OpenRouter did not accept that key\. Run this line again with a valid key:\n  \S/m,
   )
   assert.doesNotMatch(result.stderr, /coding agent|undefined/)
 })
@@ -227,7 +227,7 @@ test('without a restart, a typed key OpenRouter refuses reads as plain words in 
   assert.equal(result.code, 3, result.stderr)
   assert.match(
     result.stderr,
-    /^OpenRouter did not accept that key\. Run this line again with a valid key: ~\/\.kovo\/bin\/kovo setup --key-prompt/m,
+    /^OpenRouter did not accept that key\. Run this line again with a valid key:\n  ~\/\.kovo\/bin\/kovo setup --key-prompt$/m,
   )
   assert.match(result.stderr, /Or go back to your coding agent/)
   assert.doesNotMatch(

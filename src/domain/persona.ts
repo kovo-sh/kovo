@@ -69,6 +69,9 @@ export const personaLoginUrl = z
     }
   })
 
+/** A path Kovo prints later in a command: never one with a line break or another control character. */
+export const isPrintablePath = (path: string): boolean => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(path)
+
 /** The app path a sign-in check opens: one only a signed-in user gets, so it tells the account from a signed-out one. */
 const personaVerifyPathSchema = z
   .string()
@@ -78,6 +81,7 @@ const personaVerifyPathSchema = z
     value => !value || (value.startsWith('/') && !value.startsWith('//')),
     'Verify path must start with "/".',
   )
+  .refine(isPrintablePath, 'Verify path must not hold a line break or another control character.')
   .optional()
 
 /**

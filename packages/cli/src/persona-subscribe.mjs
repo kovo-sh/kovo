@@ -21,7 +21,8 @@ import { labVendorDecision } from './lab-vendors.mjs'
 import { connect, personaLab, personaProject, personaRef, pickPersona, textEmit, usage } from './persona-context.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand } from './runs.mjs'
-import { userShellQuote } from './user-command.mjs'
+import { checkPrintable } from './persona-verify-request.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, parseIntOption } from './util.mjs'
 
 /**
@@ -97,6 +98,7 @@ function subscribeMode(flags) {
   }
   if (!path.startsWith('/') || path.startsWith('//'))
     throw usage('--checkout-path must be a path on the app that starts with "/" (for example /api/checkout?plan=pro).', EXAMPLE)
+  checkPrintable('--checkout-path', path, EXAMPLE)
   return /** @type {SubscribeMode} */ ({ kind: 'checkout', path })
 }
 
@@ -314,7 +316,7 @@ async function subscribeByCheckout(stripe, { path, email, price, handle, recorde
       throw new CliError(`${stripe.scrub(paid.reason)} Use the api mode (without --checkout-path) instead.`, { hint: apiMode })
     case 'sign_in_failed':
       throw new CliError(`Persona ${handle} did not sign in, so Kovo did not open the checkout: ${stripe.scrub(paid.reason)}`,
-        { hint: `kovo persona test ${handle} --json` })
+        { hint: kovoCommand(['persona', 'test', handle, '--json']) })
     case 'no_checkout':
       throw new CliError(`Opening ${path} as ${handle} did not lead to the lab's fake Stripe Checkout: the browser ended on ${where}. `
         + `${stripe.scrub(paid.reason)} ${noCheckoutCause(path, handle, paid.httpStatus ?? null)} Kovo opens the path with a plain `
@@ -436,15 +438,14 @@ function accountEmail(detail, persona, flags) {
 
 /** The command that repeats this call. */
 function againCommand(ctx, flags, mode, handle, projectId) {
-  const parts = ['kovo persona subscribe', handle, '--project', projectId, '--price', flags.price]
-  const quoted = value => userShellQuote(ctx, value)
-  if (mode.kind === 'checkout') parts.push('--checkout-path', quoted(mode.path))
+  const args = ['persona', 'subscribe', handle, '--project', projectId, '--price', flags.price]
+  if (mode.kind === 'checkout') args.push('--checkout-path', mode.path)
   else {
     for (const name of ['customer-metadata', 'subscription-metadata'])
-      for (const entry of flags[name] ?? []) parts.push(`--${name}`, quoted(entry))
-    for (const name of ['trial-days', 'email']) if (flags[name] !== undefined) parts.push(`--${name}`, quoted(flags[name]))
+      for (const entry of flags[name] ?? []) args.push(`--${name}`, entry)
+    for (const name of ['trial-days', 'email']) if (flags[name] !== undefined) args.push(`--${name}`, String(flags[name]))
   }
-  return parts.join(' ')
+  return kovoCommand(args, ctx)
 }
 
 /** `kovo persona subscribe <handle|id> --price <price id> [--checkout-path /... | linking fields]`. */
@@ -488,8 +489,8 @@ export function cmdPersonaSubscribe(ctx, flags, positionals) {
       case 'checkout':
         done = await subscribeByCheckout(stripe, {
           path: mode.path, email, price, handle: persona.handle, recorded: persona.entitlement,
-          apiMode: `kovo persona subscribe ${persona.handle} --project ${projectId} --price ${price} `
-            + `${email === null ? "--email '<email>' " : ''}--customer-metadata '<field>=<value>'`,
+          apiMode: kovoCommand(['persona', 'subscribe', persona.handle, '--project', projectId, '--price', price,
+            ...(email === null ? ['--email', '<email>'] : []), '--customer-metadata', '<field>=<value>'], ctx),
           pay: path => rpcCall(ctx, conn, 'payPersonaCheckout', { projectId, personaId: persona.id, path }, { timeoutMs: CHECKOUT_RPC_TIMEOUT_MS }),
         })
         break
@@ -518,7 +519,7 @@ export function cmdPersonaSubscribe(ctx, flags, positionals) {
         data, [])
     }
     const result = verdict(webhooks, done.checkout, {
-      handle: persona.handle, again, test: `kovo persona test ${persona.handle} --project ${projectId}`,
+      handle: persona.handle, again, test: kovoCommand(['persona', 'test', persona.handle, '--project', projectId], ctx),
     })
     const head = `${persona.handle} ${done.created ? 'is now' : 'was already'} subscribed to ${price} (${entitlement.status}) in the lab's fake Stripe.`
     return emit(result.status, `${head} ${result.message}`, data, result.fixes)
