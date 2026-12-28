@@ -256,13 +256,14 @@ function refusal(origin, owner, { model, entry }) {
  */
 export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
   return onboardingCommand(ctx, flags, 'lab address', async plainEmit => {
-    const deps = { gitTopLevel, labEngine, ...overrides }
-    const home = resolveHome(ctx)
-    const { repo, ...found } = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
-    const emit = labScopedEmit(plainEmit, { repo, ...found })
     if (positionals.length === 0)
       throw new CliError('Name the address, such as `kovo lab address http://api:3001 --json`.', { exitCode: 8 })
     const origins = [...new Set(positionals.map(url => normalizeOrigin(url, '<url>')))]
+    const deps = { gitTopLevel, labEngine, ...overrides }
+    const home = resolveHome(ctx)
+    const labRepo = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
+    const { repo } = labRepo
+    const emit = labScopedEmit(plainEmit, labRepo)
     const project = labProjectName(repo)
     const record = readLabRecord(home, project)
     const boot = [remediation('Boot the lab', 'kovo lab boot --json')]
@@ -270,6 +271,9 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
       return emit('error', 'Kovo has booted no lab for this app, so it has no project to add an address to.', {}, boot)
     const { restore, projectId } = record
     const engine = deps.labEngine(ctx, home)
+    // Before the lab file, which the same engine reads: an engine that is down is no fault of that file.
+    const kovo = await kovoContainer(engine)
+    if (kovo.kind === 'failed') return emit('error', kovo.reason, {}, kovo.fixes)
     const config = await engine.compose([...restore.args, 'config', '--format', 'json'])
     if (config.code !== 0) return emit('error', `Kovo could not read the lab file: ${lastLine(config)}`, {}, boot)
     /** @type {Lab} */
@@ -280,8 +284,6 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
       return owner.kind === 'container' || owner.kind === 'app' ? [] : [refusal(origin, owner, lab)]
     })
     if (refused.length > 0) return emit('usage', `${refused.join(' ')} Nothing was added.`)
-    const kovo = await kovoContainer(engine)
-    if (kovo.kind === 'failed') return emit('error', kovo.reason, {}, kovo.fixes)
     const addresses = origins.flatMap(origin => {
       const owner = ownerOf(lab, origin)
       return owner.kind === 'container' ? [owner.address] : []
