@@ -203,6 +203,8 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
 }
 
 export const SPAN_CLAIM_TOOL_NAME = 'report_span_check'
+const VERDICTS = ['consistent', 'contradicted', 'not_established'] as const
+type SpanClaimVerdict = (typeof VERDICTS)[number]
 
 /** `items` of a list that is never empty: a variant that lists nothing is another variant. */
 const listOf = (description: string, fields: Readonly<Record<string, string>>) => ({
@@ -230,8 +232,6 @@ const variantOf = (
   additionalProperties: false,
 })
 
-type SpanClaimVerdict = 'consistent' | 'contradicted' | 'not_established'
-
 /**
  * Provider-neutral tool schema (the `{ name, description, parameters }` shape the attorney's tools use). The arguments are
  * one union tagged by `verdict`: only `contradicted` can list contradictions, and it lists at least one.
@@ -243,6 +243,9 @@ export const SPAN_CLAIM_TOOL = Object.freeze({
     'report carries: consistent carries nothing else, contradicted its contradictions, not_established the claims left open.',
   parameters: {
     type: 'object',
+    // The root names the tag as well: without it the live model sometimes filed an empty object.
+    properties: { verdict: { type: 'string', enum: [...VERDICTS] } },
+    required: ['verdict'],
     anyOf: [
       variantOf('consistent', {}),
       variantOf('contradicted', {

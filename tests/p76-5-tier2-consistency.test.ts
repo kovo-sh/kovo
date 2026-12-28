@@ -280,7 +280,12 @@ describe('3. one report union tagged by its verdict', () => {
 
   test('only the contradicted variant can list contradictions, and it lists at least one', () => {
     const { anyOf, ...root } = SPAN_CLAIM_TOOL.parameters
-    assert.deepEqual(root, { type: 'object' })
+    assert.deepEqual(root, {
+      ...{ type: 'object', required: ['verdict'] },
+      properties: {
+        verdict: { type: 'string', enum: ['consistent', 'contradicted', 'not_established'] },
+      },
+    })
     const shapes = anyOf.map(({ properties, required, additionalProperties }) => ({
       ...{ verdict: properties.verdict.enum, required, additionalProperties },
       carries: Object.keys(properties).filter(k => k !== 'verdict'),
