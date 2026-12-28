@@ -12,7 +12,7 @@ import { CLERK_ENV, KOVO_CLERK_KEYS, personaClerk } from './lab-clerk.mjs'
 import { EGRESS_SERVICE, TRUST_SERVICE } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
-import { readLabSecrets } from './lab-repo-config.mjs'
+import { labSecretsToHide } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
@@ -42,7 +42,7 @@ function labSecrets(home, repo) {
     { name: CLERK_ENV.secret, value: clerk.secretKey, from },
     ...(clerk.signIn === null ? [] : [{ name: CLERK_ENV.publishable, value: clerk.signIn.publishableKey, from }]),
   ]
-  return [...readLabSecrets(repo).map(secret => ({ ...secret, from: LAB_ENV_FILE })), ...keys]
+  return [...labSecretsToHide(repo).map(secret => ({ ...secret, from: LAB_ENV_FILE })), ...keys]
 }
 
 /**

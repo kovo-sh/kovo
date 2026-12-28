@@ -14,7 +14,7 @@ import { labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
 import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
 import { rememberLabFolder } from './lab-folders.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
-import { prepareLabRepo } from './lab-repo-config.mjs'
+import { labEnvProblem, labSecretsToHide, prepareLabRepo } from './lab-repo-config.mjs'
 import { mintLabSupabase, SUPABASE_NAME } from './lab-supabase.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
@@ -97,6 +97,8 @@ export async function writeLabFiles(ctx, input, secrets) {
   if (!statSync(composePath).isFile())
     return refused('compose_file', `${composePath} is not a file. Write the lab compose file there, then retry.`)
   const git = args => ctx.runner('git', args, {})
+  const envProblem = labEnvProblem(repoDir)
+  if (envProblem !== null) return refused('compose_file', envProblem)
   // Before the lab file and `.kovo/.env` are read: the app's sign-in client id and secret must be in there.
   const signInFile = readLabSignIn(repoDir)
   if (signInFile.kind === 'invalid') return refused('compose_file', signInFile.reason)
@@ -108,7 +110,7 @@ export async function writeLabFiles(ctx, input, secrets) {
   mintLabSupabase(repoDir, supabase, ctx.now())
   const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return refused(prepared.fixBy, redactText(prepared.hint))
-  secrets.lab.push(...prepared.secrets)
+  secrets.lab.push(...labSecretsToHide(repoDir))
   const settled = await settleLabVendors(repoDir)
   if (settled.kind === 'invalid') return refused('compose_file', settled.reason)
   if (settled.kind === 'ask') return { kind: 'vendor_choice', reason: settled.reason, questions: settled.questions }

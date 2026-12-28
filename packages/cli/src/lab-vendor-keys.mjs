@@ -4,10 +4,11 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { dotenvEntries } from './dotenv-read.mjs'
+import { dotenvProblemText, withDotenvValue } from './dotenv-read.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { ensureLabGitignore, liveVendor, readLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { CliError } from './util.mjs'
 
 /**
  * @typedef {import('./lab-vendor-catalog.mjs').LabVendor} LabVendor
@@ -53,15 +54,41 @@ export function mintFakeKeys(repo, v) {
   for (const { env, prefix } of v.spec.fakeKeys) if (!held.has(env)) saveLabSecret(repo, env, `${prefix}${randomBytes(20).toString('hex')}`)
 }
 
-/** Set `NAME=value` in `.kovo/.env` (replacing an earlier value, all its lines), mode 0600, with `.kovo/.env` git-ignored. */
-export function saveLabSecret(repo, name, value) {
-  ensureLabGitignore(repo)
+/**
+ * Set variables in `.kovo/.env`, mode 0600 and git-ignored: the one way Kovo writes that file. Every other line stays as it is
+ * (`withDotenvValue` checks that before the file is replaced), and the file is replaced once, with all of them or none. When
+ * compose would refuse the file, or an earlier value took in other settings, nothing is written.
+ * @param {string} repo @param {import('./lab-repo-config.mjs').LabSecret[]} values
+ * @returns {{ kind: 'saved' } | { kind: 'refused', reason: string }} `reason`: names lines, never a value
+ */
+export function saveLabSecrets(repo, values) {
+  if (values.length === 0) return { kind: 'saved' }
   const file = join(repo, ...LAB_ENV_FILE.split('/'))
-  let text = existsSync(file) ? readFileSync(file, 'utf8') : ''
-  // From the last one up, so the places of the others stay right.
-  for (const { start, end } of dotenvEntries(text).filter(entry => entry.name === name).reverse()) {
-    const next = text.indexOf('\n', end)
-    text = text.slice(0, start) + (next === -1 ? '' : text.slice(next + 1))
+  try {
+    const bytes = existsSync(file) ? readFileSync(file) : Buffer.alloc(0)
+    let text = bytes.toString('utf8')
+    if (!Buffer.from(text).equals(bytes)) return { kind: 'refused', reason: `${LAB_ENV_FILE} is not UTF-8 text. Save it as UTF-8, then retry.` }
+    for (const { name, value } of values) {
+      const next = withDotenvValue(text, name, value)
+      if (next.kind === 'refused') {
+        const { problem } = next
+        if (problem.why === 'reads_back_differently')
+          return { kind: 'refused', reason: `Kovo cannot set ${name} in ${LAB_ENV_FILE} without changing what else the file says. Set it there yourself, then retry.` }
+        return { kind: 'refused', reason: `${dotenvProblemText(problem, LAB_ENV_FILE)}, then retry.` }
+      }
+      text = next.text
+    }
+    ensureLabGitignore(repo)
+    writeFileDurable(file, text, 0o600)
+    return { kind: 'saved' }
+  } catch (error) {
+    if (typeof error?.code !== 'string') throw error
+    return { kind: 'refused', reason: `Kovo could not write ${LAB_ENV_FILE} (${error.code}). Make the file and its folder writable, then retry.` }
   }
-  writeFileDurable(file, `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${name}=${value}\n`, 0o600)
+}
+
+/** {@link saveLabSecrets} for a value Kovo makes up itself, which the lab cannot start without. */
+export function saveLabSecret(repo, name, value) {
+  const saved = saveLabSecrets(repo, [{ name, value }])
+  if (saved.kind === 'refused') throw new CliError(`Kovo did not save ${name}: ${saved.reason}`)
 }

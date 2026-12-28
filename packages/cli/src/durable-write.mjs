@@ -2,7 +2,7 @@
 // then fsync the directory so the rename itself survives a power loss. A lost or torn write would otherwise leave a
 // state file that reads as something it is not (e.g. a lab record that vanished while the lab still runs).
 import { randomUUID } from 'node:crypto'
-import { closeSync, fsyncSync, mkdirSync, openSync, rmSync, utimesSync, writeSync } from 'node:fs'
+import { closeSync, fsyncSync, mkdirSync, openSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { replaceFile } from './private-file.mjs'
 
@@ -30,7 +30,8 @@ function writeDurable(path, text, mode, mtimeMs) {
   try {
     const fd = openSync(tmp, 'w', mode)
     try {
-      writeSync(fd, text)
+      // Not `writeSync`, which may write only a part (a disk that is almost full) without an error.
+      writeFileSync(fd, text)
       fsyncSync(fd)
     } finally {
       closeSync(fd)
