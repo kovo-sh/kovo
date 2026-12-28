@@ -1,5 +1,6 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
+import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { rbPair, refundOn } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
@@ -61,6 +62,7 @@ import {
   pickFiniteNonNeg,
   hydrateRecordArrayField,
   toOracleRecord,
+  isPlainRec,
   isRecObj,
   hasEntryBody,
   lookupOracleRecord,
@@ -367,6 +369,53 @@ const sentTokensOf = (e: HEntry | undefined): ReadonlySet<string> | null => {
     : null
 }
 
+/**
+ * R3-05 review of pmr-9801cf717d1d: both reads show the same values under every paid key, in any order. `paidCeiling` folds
+ * numbers to the largest, so a steady `latest_payment: { paid_cents }` would hide an order's own paid amount that moved,
+ * also one it cannot read (`'100.00 USD'`, `{ amount_cents }`). A boolean `paid` flag is no amount.
+ */
+const samePaidShown = (a: unknown, b: unknown): boolean => {
+  const shownIn = (root: unknown): readonly string[] | null => {
+    const shown: string[] = []
+    let whole = true
+    const onEntry = (k: string, v: unknown): 'descend' => {
+      if (typeof v !== 'boolean' && ECON_KEYS.paid.includes(k.toLowerCase())) {
+        const value = boundedCanonicalJson(v)
+        if (value.kind === 'ok') shown.push(value.value)
+        else whole = false
+      }
+      return 'descend'
+    }
+    const walk = walkJsonBounded(
+      root,
+      leafVisitor(() => undefined, { onEntry }),
+    )
+    return whole && walk.kind === 'complete' ? shown.sort() : null
+  }
+  const [x, y] = [shownIn(a), shownIn(b)]
+  return x !== null && y !== null && x.length === y.length && x.every((v, i) => v === y[i])
+}
+
+/**
+ * R3-05 review of pmr-9801cf717d1d: the record showing the cumulative refund `total` shows the paid ceiling itself, or as its
+ * tender rows. The paid amount of one nested payment need not be all the order was paid, so it never bounds that total.
+ */
+const ownsPaidCeiling = (root: unknown, total: number | undefined, paid: number): boolean => {
+  let owned = false
+  const onObjectEnd = (o: StrRec): void => {
+    const entries = Object.entries(o)
+    if (!entries.some(([k, v]) => v === total && ECON_KEYS.refundedCents.includes(k.toLowerCase())))
+      return
+    const own = entries.filter(([, v]) => !isPlainRec(v))
+    if (paidCeiling([Object.fromEntries(own)], ECON_KEYS.paid) === paid) owned = true
+  }
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, { onObjectEnd }),
+  )
+  return owned && walk.kind === 'complete'
+}
+
 function hydrateEconomicOperands(
   out: StrRec,
   rawInput: StrRec,
@@ -388,9 +437,18 @@ function hydrateEconomicOperands(
     // R3-05: a negative baseline refund or a repeated-key baseline/final read (parser-ambiguous) fails closed
     const repeated = [c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))
     if (!totals || repeated || (totals.baseline ?? 0) < 0) return
-    const hostFinRef = totals.final,
+    // pmr-9801cf717d1d: a cumulative total meets the paid ceiling only when both reads show the same paid amount. One
+    // that moved may be net of refunds, so the ceiling already lacks what was refunded before the window.
+    const paidSteady =
+        hostPaid !== undefined &&
+        ownsPaidCeiling(baseJson, totals.baseline, hostPaid) &&
+        ownsPaidCeiling(finJson, totals.final, hostPaid) &&
+        paidCeiling([baseJson], K.paid) === hostPaid &&
+        paidCeiling([finJson], K.paid) === hostPaid &&
+        samePaidShown(baseJson, finJson),
+      hostFinRef = totals.final,
       baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved'),
-      finTotal = baseRef.kind === 'observed' ? hostFinRef : undefined
+      finTotal = baseRef.kind === 'observed' && paidSteady ? hostFinRef : undefined
     // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
     const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
     const answers = refActs.map(parseRecJson),
@@ -412,21 +470,15 @@ function hydrateEconomicOperands(
         ? (rr as number[])
         : undefined
     // c60-23d9a73d48: when the window's refunds are exactly the growth of the order's own total in cents, that total also
-    // counts what was refunded before the window. A paid amount that moved may be net of refunds, so it is no ceiling.
-    const paidSteady =
-        paidCeiling([baseJson], K.paid) === hostPaid && paidCeiling([finJson], K.paid) === hostPaid,
-      explained =
-        derived !== undefined &&
-        baseRef.kind === 'observed' &&
-        finTotal !== undefined &&
-        sumNums(derived) === finTotal - baseRef.value
+    // counts what was refunded before the window.
+    const explained =
+      derived !== undefined &&
+      baseRef.kind === 'observed' &&
+      finTotal !== undefined &&
+      sumNums(derived) === finTotal - baseRef.value
     if (derived?.length && actsSealed)
       out.refundedAmounts =
-        rawRefs && sumNums(rawRefs) < sumNums(derived)
-          ? rawRefs
-          : explained && paidSteady
-            ? [finTotal]
-            : derived
+        rawRefs && sumNums(rawRefs) < sumNums(derived) ? rawRefs : explained ? [finTotal] : derived
   } else if (eq === 'balance_minting') {
     // c60-7b2d4de90b: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance)
     if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))) return
