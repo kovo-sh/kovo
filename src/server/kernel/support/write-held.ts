@@ -760,18 +760,49 @@ const argLeavesOf = (f: FactExchange): readonly JsonLeaf[] => {
 }
 
 /**
+ * `before` already held the record `row` at every place where the `readback` names it by own id (list positions apart), so
+ * the probe changed that record and did not create it. An unread or server-rendered read shows no such place.
+ */
+const heldRowBefore = (before: FactExchange, readback: FactExchange, row: string): boolean => {
+  const placesIn = (root: unknown): ReadonlySet<string> => {
+    const leaves = collectJsonLeavesBounded(root)
+    const named = leaves.kind === 'ok' ? leaves.value : []
+    return new Set(
+      named.flatMap(l =>
+        // @syntactic-regex: wire-grammar the `[0]` list positions of a `JsonLeaf` path.
+        isRecordIdKey(l.key) && String(l.value) === row ? [l.path.replace(/\[\d+\]/g, '[]')] : [],
+      ),
+    )
+  }
+  const [was, now] = [before, readback].map(f => jsonReadingsOf(f)?.map(placesIn) ?? [])
+  const shown = [...new Set(now!.flatMap(places => [...places]))]
+  return (
+    shown.length > 0 &&
+    was!.length > 0 &&
+    was!.every(places => shown.every(place => places.has(place)))
+  )
+}
+
+/** The cited arms that say which record a later write changed. */
+type ShownRowArms = Pick<RecordedRound, 'probe' | 'before' | 'readback'>
+
+/**
  * `w` is an accepted write to the very record the probe wrote and the readback shows as `row`, whatever path reads it back
  * (`recall-3cb592a9af`: `PATCH /users/7` beside `GET /me`): both went to one resource whose path ends in `row`, or whose
- * same operation takes `row` in the same own-id argument.
+ * same operation takes `row` in the same own-id argument. Where the probe may have created the record, `w` may be that
+ * create sent again (a redelivery under one event id), which never explains why the record is gone: the read before the
+ * probe must hold the record ({@link heldRowBefore}), unless both are a `PATCH` of its own path.
  */
 const rewritesShownRow = (
   w: FactExchange,
-  readback: FactExchange,
-  probe: FactExchange,
+  { probe, before, readback }: ShownRowArms,
   row: string,
 ): boolean => {
   if (!acceptedBesideReadback(w, readback, probe) || !sameResource(w, probe)) return false
-  if (segmentsOf(probe).at(-1) === row) return true
+  const byPath = segmentsOf(probe).at(-1) === row
+  const patches = byPath && [w, probe].every(f => f.method === 'PATCH')
+  if (!patches && (before === null || !heldRowBefore(before, readback, row))) return false
+  if (byPath) return true
   if (!bindEvidence([operationRequirement(probe, w)]).bound) return false
   const named = (f: FactExchange): readonly string[] =>
     argLeavesOf(f).flatMap(l => (isRecordIdKey(l.key) && String(l.value) === row ? [l.path] : []))
@@ -779,13 +810,9 @@ const rewritesShownRow = (
   return named(w).some(path => own.includes(path))
 }
 
-/** `w` cleans up the row `row` the readback shows: it deletes it, or writes it again where the probe did. */
-const changesShownRow = (
-  w: FactExchange,
-  readback: FactExchange,
-  probe: FactExchange,
-  row: string,
-): boolean => deletesLeakedRow(w, readback, probe, row) || rewritesShownRow(w, readback, probe, row)
+/** `w` cleans up the row `row` the readback shows: it deletes it, or writes it again where the probe changed it. */
+const changesShownRow = (w: FactExchange, arms: ShownRowArms, row: string): boolean =>
+  deletesLeakedRow(w, arms.readback, arms.probe, row) || rewritesShownRow(w, arms, row)
 
 /**
  * The path prefix, strictly below the readback's own path, that names the item `target`: where the probe's path carries
@@ -997,11 +1024,10 @@ export function sealedEffect(
   })
   if (claim === null) return null
   const { leakedRowId: row } = c
+  const arms = { probe: c.probe.fact, before: c.before.fact, readback: c.read.fact }
   const ends = committedAfter(
     claim,
-    x =>
-      claim.writesTarget(x) ||
-      (row !== null && changesShownRow(x.fact, c.read.fact, c.probe.fact, row)),
+    x => claim.writesTarget(x) || (row !== null && changesShownRow(x.fact, arms, row)),
   )
   return {
     read: claim.readback,
@@ -1152,7 +1178,7 @@ export const writesCreditedTarget = (w: FactExchange, r: RecordedRound): boolean
   commitsWrite(w) &&
   (((r.before !== null || w.method !== 'POST') &&
     writesReadbackTarget(w, r.readback, r.probe, r.before ?? r.readback, r.targetId)) ||
-    (r.leakedRowId !== null && changesShownRow(w, r.readback, r.probe, r.leakedRowId)))
+    (r.leakedRowId !== null && changesShownRow(w, r, r.leakedRowId)))
 
 /** `f` is an action directly below the readback's own path (`/wallets/7/credit` of `/wallets/7`). */
 const actsOn = (f: FactExchange, readback: FactExchange): boolean => {
