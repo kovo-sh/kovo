@@ -466,12 +466,27 @@ const sameJson = (a: unknown, b: unknown): boolean => {
   return x.kind === 'ok' && y.kind === 'ok' && x.value === y.value
 }
 
-/** An envelope member that reports no error (`error: false`, `errors: []`, `code: 0`): it counts no rows. */
-const reportsNoError = (key: string, value: unknown): boolean => {
+/** An envelope member that states success by itself: `ok` / `success: true`, or an `error` that is `false` or zero. */
+const statesSuccess = (key: string, value: unknown): boolean => {
+  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
+  if (slot === 'ok' || slot === 'success') return value === true
+  return slot === 'error' && (value === false || value === 0 || value === '0')
+}
+
+/**
+ * A member of `envelope` that reports no error, so it counts no rows: `error: false`, `errors: []`, or a zero `code`
+ * beside a member that {@link statesSuccess}. Alone, a zero `code` may be the failure value (`1` for success).
+ */
+const reportsNoError = (
+  envelope: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): boolean => {
   const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
   if (slot === 'errors') return Array.isArray(value) && value.length === 0
-  if (slot === 'error' && value === false) return true
-  return (slot === 'error' || slot === 'code') && (value === 0 || value === '0')
+  if (slot === 'error') return statesSuccess(key, value)
+  if (slot !== 'code' || (value !== 0 && value !== '0')) return false
+  return Object.entries(envelope).some(([k, v]) => statesSuccess(k, v))
 }
 
 /**
@@ -511,7 +526,9 @@ function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
         {
           onEntry: (key, value) => {
             if (isRowData(key, value)) return 'skip'
-            if (enclosing.at(-1) === root && reportsNoError(key, value)) return 'skip'
+            const envelope = enclosing.at(-1)
+            if (envelope !== undefined && envelope === root && reportsNoError(envelope, key, value))
+              return 'skip'
             if (Array.isArray(value) && value.length === 0) none = true
             return 'descend'
           },
