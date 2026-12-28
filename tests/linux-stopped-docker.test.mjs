@@ -3,7 +3,6 @@
 // uses the same data; and a computer where Docker cannot work is not told that Kovo uses Docker.
 // Commands are stubs over temp homes; the engine and VM processes are harmless `sleep`s: no Docker, systemd, VM or network.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -23,6 +22,7 @@ import { vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import * as linux from '../packages/cli/src/runtime/linux.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const failed = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -82,11 +82,14 @@ function noSystemd(
       },
     },
     exec: async (cmd, args) => {
-      if (cmd === 'id') return ok(`${args[0] === '-u' ? '1000' : args[0] === '-nG' ? groups : 'ana'}\n`)
+      if (cmd === 'id')
+        return ok(`${args[0] === '-u' ? '1000' : args[0] === '-nG' ? groups : 'ana'}\n`)
       if (cmd === 'uname') return ok('x86_64\n')
       if (cmd === 'docker' && args[0] === '--version') return ok('Docker version 29.0.0\n')
       if (cmd === 'sh' && args[1] === 'command -v "$1"')
-        return programs.includes(args.at(-1)) ? ok(`${dir.replace('~', homedir)}/${args.at(-1)}\n`) : failed()
+        return programs.includes(args.at(-1))
+          ? ok(`${dir.replace('~', homedir)}/${args.at(-1)}\n`)
+          : failed()
       return failed('Cannot connect to the Docker daemon')
     },
   }
@@ -136,7 +139,10 @@ test('a Docker that runs but is closed to this user: the group, or a new login w
   const closed = { sockets: LISTENING, socket: 'EACCES' }
   const outside = await answer(t, closed)
   assert.match(outside.reason, /installed and running.*the user ana may not use it/)
-  assert.match(outside.title, /^Have an administrator add the user ana to the group docker, then log in again/)
+  assert.match(
+    outside.title,
+    /^Have an administrator add the user ana to the group docker, then log in again/,
+  )
   assert.doesNotMatch(outside.all, /not running|install Docker/)
   const inside = await answer(t, { ...closed, groups: 'ana docker' })
   assert.match(inside.title, /^Log out and log in again/)
@@ -173,18 +179,13 @@ test('the refusal does not first say that Kovo uses Docker, and still says why t
   assert.match(stopped.data.message, /^No usable KVM, so Kovo uses Docker.*it is not running/s)
 })
 
-/** A real process whose command line names `path`, like the engine's or QEMU's. */
+/** A real process whose command line names `path`, like the engine's or QEMU's; the test's end kills its group. */
 function namedProcess(t, path) {
-  const child = spawn('sh', ['-c', 'sleep 60 & wait', path], { stdio: 'ignore', detached: true })
-  const end = () => {
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch (err) {
-      if (err.code !== 'ESRCH') throw err
-    }
-  }
-  t.after(end)
-  return { pid: child.pid, end, runs: () => child.exitCode === null && child.signalCode === null }
+  const { child } = startForTest(t, 'sh', ['-c', 'sleep 60 & wait', path], {
+    cwd: tmpdir(),
+    env: process.env,
+  })
+  return { pid: child.pid, runs: () => child.exitCode === null && child.signalCode === null }
 }
 
 /** An installed Kovo. `service`: a fake systemd keeps the engine (`stops`: does it obey?). */
@@ -193,7 +194,8 @@ function installed(t, engine, { stops = true } = {}) {
   const home = join(homedir, '.kovo')
   const p = linux.linuxPaths(homedir, {})
   const service = { running: false, enabled: false, dataRoot: null, calls: [] }
-  for (const file of ['runtime/node/bin/node', 'cli/src/cli.mjs', 'bin/kovo']) put(join(home, file), '')
+  for (const file of ['runtime/node/bin/node', 'cli/src/cli.mjs', 'bin/kovo'])
+    put(join(home, file), '')
   const state = initialSetupState(0)
   saveSetupState(home, { ...state, runtime: { setting: engine, engine } })
   const start = () => {
@@ -220,7 +222,8 @@ function installed(t, engine, { stops = true } = {}) {
       return ok()
     }
     if (cmd === 'sh') return ok('/usr/bin/x\n')
-    if (args.includes(p.docker)) return service.running || args.includes('version') ? ok('29.0.0\n') : failed()
+    if (args.includes(p.docker))
+      return service.running || args.includes('version') ? ok('29.0.0\n') : failed()
     return failed()
   }
   const uninstall = async () => {
@@ -257,7 +260,10 @@ test("an uninstall stops and turns off Kovo's Docker service, names the data, an
   assert.equal(status, 'ok', JSON.stringify(data))
   assert.deepEqual([service.running, service.enabled], [false, false])
   assert.deepEqual(data.keptSandboxes, [{ name: "Kovo's own Docker", data: p.dataRoot }])
-  assert.match(data.message, /Stopped and turned off: Kovo's own Docker, which is not started again when this computer starts/)
+  assert.match(
+    data.message,
+    /Stopped and turned off: Kovo's own Docker, which is not started again when this computer starts/,
+  )
   assert.ok(data.message.includes(p.dataRoot), data.message)
   assert.ok(!existsSync(join(kovo.home, 'cli')))
   const volume = join(p.dataRoot, 'volumes', 'scans')
@@ -281,7 +287,12 @@ test("an uninstall stops and turns off Kovo's Docker service, names the data, an
     ...noSystemd(t),
     homedir: kovo.homedir,
     exec: kovo.exec,
-    fs: { ...fsp, readFile, access: async path => (path.startsWith(kovo.homedir) ? fsp.access(path) : void (await readFile(path))) },
+    fs: {
+      ...fsp,
+      readFile,
+      access: async path =>
+        path.startsWith(kovo.homedir) ? fsp.access(path) : void (await readFile(path)),
+    },
   })
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   assert.deepEqual([service.running, service.enabled, service.dataRoot], [true, true, p.dataRoot])
