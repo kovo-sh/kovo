@@ -50,7 +50,7 @@ export {
   markFailureShown, progressText, runningJobData, setupJobStatus, setupRunStatus, stepJobStatus, UAC_THEN,
 } from './setup-job-report.mjs'
 export {
-  dropReadyOfDownLab, labLiveness, labWarnings, reviveLab, reviveStack, setupLabBoot, startRevival, takeRestoreWarnings,
+  dropReadyOfDownLab, labLiveness, labWarnings, reviveLab, reviveStack, setupLabTask, startRevival, takeRestoreWarnings,
   unreadRestoreWarnings,
 } from './setup-revival.mjs'
 

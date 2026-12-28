@@ -1,5 +1,5 @@
-// A plain `kovo uninstall` in a Docker that only another Kovo uses leaves that Kovo's labs alone, and the only Kovo still
-// removes its own labs and keeps its data volume. When both use it, only the labs this one has a record of go. The real
+// A plain `kovo uninstall` in a Docker that only another Kovo uses leaves that Kovo's labs alone, and the only Kovo stops its
+// own labs, which stay with its data volume. When both use it, only the labs this one has a record of stop. The real
 // CLI over a temp home and an in-memory Docker that, like the real one, removes whatever it is told to.
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,7 +18,13 @@ const LAB = 'kovo-lab-shop-0123abcd'
 const OTHER = '/src/kovo'
 const STACK_VOLUMES = ['kovo_kovo_data', 'kovo_scratch']
 
-const container = (name, labels, volumes, networks) => ({ name, labels, volumes, networks })
+const container = (name, labels, volumes, networks) => ({
+  name,
+  labels,
+  volumes,
+  networks,
+  running: true,
+})
 
 /** The running stack of the Kovo in `home`, and a lab it booted. */
 function kovoWithLab(home) {
@@ -115,6 +121,10 @@ function fakeDocker(state, refuse = () => null) {
       drop('container', named)
       return ok()
     }
+    if (group === 'stop') {
+      for (const c of state.container.filter(named)) c.running = false
+      return ok()
+    }
     assert.ok(group in shown, `unexpected docker ${args.join(' ')}`)
     if (verb === 'ls') return list(group, args)
     if (verb === 'inspect')
@@ -209,16 +219,20 @@ test('when Docker cannot say whose the containers are, no lab is removed and the
   assert.deepEqual(engine.state, before)
 })
 
-test('the only Kovo removes its own stack and labs, and keeps its data volume', async t => {
+test('the only Kovo removes its own stack, stops its labs, and keeps them and its data volume', async t => {
   const pc = computer(t)
   const engine = fakeDocker(kovoWithLab(pc.home))
+  const lab = namesOf(engine.state, LAB)
   const { kind, steps } = await pc.uninstall(engine)
   assert.equal(kind, 'uninstalled', JSON.stringify(steps))
-  assert.deepEqual(steps.stop_labs, { kind: 'done', detail: 'Removed 1 lab(s).' })
-  assert.deepEqual(engine.state.container, [])
-  assert.deepEqual(engine.state.network, [])
+  assert.deepEqual(steps.stop_labs, { kind: 'done', detail: 'Stopped and kept 1 lab(s).' })
+  assert.deepEqual(runningOf(engine.state), [])
+  assert.deepEqual(namesOf(engine.state, LAB), lab)
   assert.deepEqual(
-    engine.state.volume.map(v => v.name),
+    Object.values(engine.state)
+      .flat()
+      .filter(row => !row.name.includes(LAB))
+      .map(row => row.name),
     STACK_VOLUMES,
   )
 })
@@ -254,6 +268,7 @@ function recordLab(home, lab) {
   const record = { projectId: 'p1', origin: 'http://web:3000', restore: null, hostPorts: [] }
   writeFileSync(join(home, 'labs', `${lab}.json`), JSON.stringify(record), { mode: 0o600 })
 }
+const runningOf = state => state.container.filter(c => c.running).map(c => c.name)
 const namesOf = (state, lab) =>
   Object.values(state)
     .flat()
@@ -262,35 +277,40 @@ const namesOf = (state, lab) =>
     .sort()
 
 for (const [how, other] of Object.entries(BESIDE)) {
-  test(`two Kovos in one Docker, the other under ${how}: only the recorded lab goes, the other is named`, async t => {
+  test(`two Kovos in one Docker, the other under ${how}: only the recorded lab stops, the other is named`, async t => {
     const pc = computer(t)
     recordLab(pc.home, LAB)
     const state = kovoWithLab(pc.home)
     state.container = [...state.container.filter(c => c.name !== other.name), other]
     addLab(state)
     const engine = fakeDocker(state)
-    const theirs = namesOf(engine.state, OTHER_LAB)
+    const [ours, theirs] = [LAB, OTHER_LAB].map(lab => namesOf(engine.state, lab))
     const answer = await pc.cli(engine)
     assert.equal(answer.status, 'ok', JSON.stringify(answer))
-    assert.deepEqual(namesOf(engine.state, LAB), [])
+    assert.deepEqual(namesOf(engine.state, LAB), ours)
     assert.deepEqual(namesOf(engine.state, OTHER_LAB), theirs)
-    assert.ok(engine.state.container.some(c => c.name === other.name))
+    assert.deepEqual(runningOf(engine.state).sort(), [other.name, `${OTHER_LAB}-web-1`].sort())
+    // The command that deletes the kept lab does not reach the other Kovo's.
+    assert.ok(answer.data.message.includes(`docker compose -p ${LAB} down --volumes`))
+    assert.doesNotMatch(answer.data.message, new RegExp(`\`[^\`]*${OTHER_LAB}[^\`]*\``))
     const note =
       `Another Kovo, from ${OTHER}, uses this Docker too, so the labs that this Kovo has no record of ` +
       `were left alone: ${OTHER_LAB}.`
     assert.ok(answer.data.message.includes(note), answer.data.message)
     const { result } = answer.data.steps.find(s => s.step === 'stop_labs')
-    assert.deepEqual(result, { kind: 'done', detail: `Removed 1 lab(s). ${note}` })
+    assert.deepEqual(result, { kind: 'done', detail: `Stopped and kept 1 lab(s). ${note}` })
   })
 }
 
-test('the only Kovo removes a lab with a record and one without', async t => {
+test('the only Kovo stops and keeps a lab with a record and one without', async t => {
   const pc = computer(t)
   recordLab(pc.home, LAB)
   const engine = fakeDocker(kovoWithLab(pc.home))
   addLab(engine.state)
+  const labs = namesOf(engine.state, 'kovo-lab-')
   const answer = await pc.cli(engine)
   assert.equal(answer.status, 'ok', JSON.stringify(answer))
-  assert.deepEqual(namesOf(engine.state, 'kovo-lab-'), [])
+  assert.deepEqual(namesOf(engine.state, 'kovo-lab-'), labs)
+  assert.deepEqual(runningOf(engine.state), [])
   assert.doesNotMatch(answer.data.message, /Another Kovo/)
 })

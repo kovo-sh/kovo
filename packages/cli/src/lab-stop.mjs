@@ -1,9 +1,11 @@
-// Stop a lab and keep it: `kovo down` does it to every running lab, and `kovo setup` to the lab of an app the user moved on
-// from. The containers and their data stay, so the normal restore (`lab-restore.mjs`) starts the lab again, as it does after a
-// computer restart. (`kovo lab down` is the one that removes a lab.)
+// Stop a lab and keep it: `kovo down` does it to every running lab, `kovo uninstall` without `--purge` to every lab, and
+// `kovo setup` to the lab of an app the user moved on from. The containers and their data stay, so the normal restore
+// (`lab-restore.mjs`) starts the lab again, as it does after a computer restart. (`kovo lab down` and
+// `kovo uninstall --purge` are the ones that remove a lab.)
 import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
+import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL } from './lab-engine.mjs'
-import { labsToBringBack, markStoppedByDown, rememberedLabFolders } from './lab-folders.mjs'
+import { labsToBringBack, markKeptByUninstall, markStoppedByDown, rememberedLabFolders } from './lab-folders.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
@@ -15,6 +17,7 @@ import { loadSetupState } from './setup-state.mjs'
  * @typedef {{ kind: 'stopped' } | { kind: 'not_running' } | { kind: 'failed', reason: string }} LabStop
  * @typedef {{ name: string, stop: LabStop, returns: boolean }} StoppedLab `name`: its app folder, else its compose project;
  *   `returns`: the next start of Kovo brings it back
+ * @typedef {{ project: string, repo: string | null, stop: LabStop }} KeptLab `repo`: its app folder, when Kovo knows it
  */
 
 const JOB_PREFIX = 'lab-'
@@ -34,28 +37,35 @@ export async function stopLab(ctx, docker, home, project) {
   // It was stopped on purpose: nobody has to read how it ended.
   if (ended.kind === 'ended') forgetEnded(home, job, ended.record, ctx.now())
   const ids = []
-  for (const label of [PROJECT_LABEL, RELAY_LABEL]) {
-    const listed = await docker(['ps', '-q', '--filter', `label=${label}=${project}`])
+  // The last two run only when a build ended halfway: its gate, and its builder, which has a name and no label.
+  const parts = [PROJECT_LABEL, RELAY_LABEL, BUILD_LABEL].map(label => `label=${label}=${project}`)
+  for (const part of [...parts, `name=buildx_buildkit_${project}-build`]) {
+    const listed = await docker(['ps', '-q', '--filter', part])
     if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
     ids.push(...listed.stdout.split(/\s+/).filter(Boolean))
   }
   if (ids.length === 0) return { kind: ended.kind === 'ended' ? 'stopped' : 'not_running' }
-  const stopped = await docker(['stop', ...ids])
+  const stopped = await docker(['stop', ...new Set(ids)])
   return stopped.code === 0 ? { kind: 'stopped' } : { kind: 'failed', reason: lastLine(stopped) }
 }
 
+/** @type {Record<'running' | 'all', string[][]>} `all`: also a stopped lab, and one of which only the data is left */
+const LISTINGS = { running: [['ps']], all: [['ps', '-a'], ['volume', 'ls']] }
+
 /**
- * The labs that run now or are being started.
- * @param {Clock} ctx @param {Docker} docker @param {string} home
+ * The labs on the engine, and those that are being started.
+ * @param {Clock} ctx @param {Docker} docker @param {string} home @param {'running' | 'all'} which
  * @returns {Promise<{ kind: 'read', projects: string[] } | { kind: 'failed', reason: string }>}
  */
-async function runningLabs(ctx, docker, home) {
+async function findLabs(ctx, docker, home, which) {
   const jobs = runningJobs(home, ctx.now()).filter(name => name.startsWith(JOB_PREFIX))
   const projects = new Set(jobs.map(name => `${LAB_PROJECT_PREFIX}${name.slice(JOB_PREFIX.length)}`))
-  for (const label of [PROJECT_LABEL, RELAY_LABEL]) {
-    const listed = await docker(['ps', '--filter', `label=${label}`, '--format', `{{.Label "${label}"}}`])
-    if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
-    for (const name of listed.stdout.split(/\s+/)) if (name.startsWith(LAB_PROJECT_PREFIX)) projects.add(name)
+  for (const list of LISTINGS[which]) {
+    for (const label of [PROJECT_LABEL, RELAY_LABEL]) {
+      const listed = await docker([...list, '--filter', `label=${label}`, '--format', `{{.Label "${label}"}}`])
+      if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
+      for (const name of listed.stdout.split(/\s+/)) if (name.startsWith(LAB_PROJECT_PREFIX)) projects.add(name)
+    }
   }
   return { kind: 'read', projects: [...projects].sort() }
 }
@@ -77,7 +87,7 @@ function labFolder(ctx, home, project) {
  * @returns {Promise<{ kind: 'done', labs: StoppedLab[] } | { kind: 'failed', reason: string }>}
  */
 export async function stopRunningLabs(ctx, docker, home, ownEngine) {
-  const running = await runningLabs(ctx, docker, home)
+  const running = await findLabs(ctx, docker, home, 'running')
   if (running.kind === 'failed') return running
   /** @type {StoppedLab[]} */
   const labs = []
@@ -88,6 +98,23 @@ export async function stopRunningLabs(ctx, docker, home, ownEngine) {
     if (readLabRecord(home, project) !== null) markStoppedByDown(home, project, repo)
     const stop = await stopLab(ctx, docker, home, project)
     labs.push({ name: repo ?? project, stop, returns: labsToBringBack(home).some(lab => lab.project === project) })
+  }
+  return { kind: 'done', labs }
+}
+
+/**
+ * Stop every lab of this Kovo and keep it for a later install (`kovo uninstall` without `--purge`).
+ * @param {Clock} ctx @param {Docker} docker @param {string} home @param {(project: string) => boolean} isOurs
+ * @returns {Promise<{ kind: 'done', labs: KeptLab[] } | { kind: 'failed', reason: string }>}
+ */
+export async function stopAndKeepLabs(ctx, docker, home, isOurs) {
+  const found = await findLabs(ctx, docker, home, 'all')
+  if (found.kind === 'failed') return found
+  /** @type {KeptLab[]} */
+  const labs = []
+  for (const project of found.projects.filter(isOurs)) {
+    markKeptByUninstall(home, project)
+    labs.push({ project, repo: labFolder(ctx, home, project), stop: await stopLab(ctx, docker, home, project) })
   }
   return { kind: 'done', labs }
 }

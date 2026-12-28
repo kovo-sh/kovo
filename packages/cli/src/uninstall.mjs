@@ -68,8 +68,9 @@ const POSIX_RC_FILES = Object.freeze([
  *   `kovoHome` is `~/.kovo` (resolve it with `resolveHome`), `userHome` is `os.homedir()` (rc files live there).
  *   `stopBackground` stops every Kovo background process through its `<kovoHome>/run` pid record (the OpenRouter
  *   sign-in listener, start / lab boot jobs) first, so none restarts a lab or outlives the uninstall.
- *   `stopLabs` removes the labs `kovo lab boot` started, right after the stack stops: all of them, beside another Kovo only
- *   those of this one (`lab-scope.mjs`), and none when the stack step found that only another Kovo uses this Docker.
+ *   `stopLabs` comes right after the stack stops. For a `purge` it removes the labs `kovo lab boot` started, else it stops them
+ *   and keeps them with their data. That is all of them, beside another Kovo only those of this one (`lab-scope.mjs`), and
+ *   none when the stack step found that only another Kovo uses this Docker.
  *   `stopStack` removes the stack's containers and keeps its volumes; for a `purge` it only stops them, because a lab may
  *   still use the volumes. `removeDockerData` then removes what Kovo has left in the user's Docker, volumes included, and
  *   checks that it is gone; `removeImages` does the same for images (both purge only). `removeWindowsUserPath` drops `binDir`
@@ -89,8 +90,8 @@ const POSIX_RC_FILES = Object.freeze([
  */
 
 /**
- * Remove Kovo: stop the stack, remove the labs, run runtime cleanup hooks, delete `~/.kovo/runtime`, `~/.kovo/cli`, `~/.kovo/bin`
- * and the PATH entries. With `purge`, the stack's volumes and Kovo's images are removed after the labs, and the whole
+ * Remove Kovo: stop the stack and the labs (they stay, with their data), run runtime cleanup hooks, delete `~/.kovo/runtime`, `~/.kovo/cli`, `~/.kovo/bin`
+ * and the PATH entries. With `purge`, the labs, the stack's volumes and Kovo's images are removed too, and the whole
  * `~/.kovo` (stack files, settings, data, setup state) is deleted. A failed step keeps the `kovo` command and all it runs on
  * (Node, the CLI, its PATH entry), so the user can run the uninstall again.
  *
@@ -396,7 +397,7 @@ export function purgeTarget(target, userHome, platform) {
 }
 
 /**
- * The apps Kovo ran in a lab, as host paths: those it wrote lab files into since the last uninstall, the one setup chose, and,
+ * The apps Kovo ran in a lab, as host paths: those it wrote lab files into since the last purge, the one setup chose, and,
  * from an older Kovo, those whose lab record names a path of this computer (a sandbox that copies the app records its own
  * path). A record that cannot be read is said on stderr and never stops an
  * uninstall.
@@ -470,14 +471,14 @@ export async function uninstallLocal(ctx, home, purge) {
         if (leftToOther !== null) return leftToOther
         if (!existsSync(stackPaths(home).compose))
           return { kind: 'skipped', reason: 'No stack files found.' }
-        return docker.labsAfterDown()
+        return docker.keepLabs()
       },
       stopStack: async () => {
         if (purge) return docker.stop()
         if (!existsSync(stackPaths(home).compose))
           return { kind: 'skipped', reason: 'No stack files found.' }
         try {
-          // The labs go in the next step.
+          // The labs stop in the next step.
           await downStack({ ...ctx, err: () => {} }, { dir: home, json: true }, async () => {})
           return { kind: 'done', detail: 'Stopped the Kovo stack.' }
         } catch (error) {
