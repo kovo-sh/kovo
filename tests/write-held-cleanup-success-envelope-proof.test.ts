@@ -1,0 +1,86 @@
+/**
+ * @kernel
+ * `recall-ffb5ea0728`: a cleanup `DELETE` answered with a plain success envelope (`{"success":true,"error":false}`,
+ * `{"code":0}`) read as a zero-row receipt, so the peer's cleanup of a leaked row looked like the app dropping it. A
+ * root envelope member that reports no error counts no rows; every zero, `false` or empty receipt still vetoes.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import { transcriptWriteHeld } from '../src/server/kernel/support/write-held.ts'
+
+const ROW = { id: 'n-2', title: 'kovo-mut-7f3a9c2e51d4b8a6' }
+
+/** Whether the created row's readback still holds once its `DELETE` answered `answer` and the list lost the row. */
+function heldAfter(answer: unknown, headers: Readonly<Record<string, string>> = {}): boolean {
+  const ex = (method: string, path: string, body: unknown, extra = {}) => ({
+    origin: 'http://127.0.0.1:4520',
+    method,
+    pathAndQuery: path,
+    actorPersona: 'owner',
+    status: 200,
+    requestHeaders: { cookie: 'sid=owner' },
+    attestedAuthHeaders: ['cookie'],
+    responseHeaders: { 'content-type': 'application/json', ...extra },
+    responseBody: JSON.stringify(body),
+    responseJson: body,
+  })
+  const { exchanges } = buildEvidenceFactGraph({
+    exchanges: [
+      ex('GET', '/notes', [{ id: 'n-1' }]),
+      ex('POST', '/notes', ROW),
+      ex('GET', '/notes', [{ id: 'n-1' }, ROW]),
+      ex('DELETE', '/notes/n-2', answer, headers),
+      ex('GET', '/notes', [{ id: 'n-1' }]),
+    ].map((x, i) => ({ ...x, exchangeId: `x${i}`, seq: i + 1 })),
+  })
+  const [before, probe, readback] = exchanges
+  return transcriptWriteHeld({
+    exchanges,
+    probe: probe!,
+    before: before!,
+    readback: readback!,
+    targetId: null,
+    controls: [],
+    stillShown: later => JSON.stringify(later.responseJson).includes(ROW.title),
+  })
+}
+
+test('@kernel TP: a cleanup answered with a root success envelope ends the window', () => {
+  for (const body of [
+    { success: true, error: false },
+    { success: true, errors: [] },
+    { code: 0, message: 'deleted' },
+    { code: '0', error: 0 },
+    { ok: true, error: '0' },
+    { Success: true, Error: false, Errors: [], Code: 0 },
+    { code: 0, deleted: 1 },
+  ])
+    assert.equal(heldAfter(body), true, JSON.stringify(body))
+})
+
+test('@kernel clean twin: a zero-row or failed delete ends no window, whatever envelope wraps it', () => {
+  for (const body of [
+    { deleted: 0 },
+    { ok: true, deleted: [] },
+    { success: false, error: false },
+    { ok: false, code: 0 },
+    { code: 0, deleted: 0 },
+    { error: false, errors: [], data: [] },
+    { data: { code: 0 } },
+    { data: { error: false } },
+    { data: { errors: [] } },
+    [{ code: 0 }],
+    { id: 'n-2', deleted: false },
+    // Only the exact no-error value of each member is one.
+    { code: false },
+    { code: [] },
+    { error: [] },
+    { errors: 0 },
+    { errors: [0] },
+    { status: 0 },
+    { data: 0 },
+  ])
+    assert.equal(heldAfter(body), false, JSON.stringify(body))
+  assert.equal(heldAfter({ code: 0 }, { 'content-range': '*/0' }), false)
+})
