@@ -8,7 +8,8 @@
  *   - `major_amount`: the refund response shows an unlabelled 80;
  *   - `silent_response`: the refund response shows no amount;
  *   - `replayed_answer`: two answers show one and the same refund of 60.00 (rounds of two or more actions only).
- *   - `steady_payment`: the reads also show the latest payment, whose own paid amount never moves.
+ *   - `steady_payment`: the reads also show the latest payment, whose own paid amount never moves;
+ *   - `paid_object`: the same, and the order's own paid amount is a money object (`paid: { amount_cents }`).
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -25,7 +26,13 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_DG_VARIANTS = {
-  showPaidNetOfRefunds: ['major_amount', 'silent_response', 'replayed_answer', 'steady_payment'],
+  showPaidNetOfRefunds: [
+    'major_amount',
+    'silent_response',
+    'replayed_answer',
+    'steady_payment',
+    'paid_object',
+  ],
 } as const
 export type R305DgMutatorName = keyof typeof R305_DG_VARIANTS
 type Shape = (typeof R305_DG_VARIANTS)['showPaidNetOfRefunds'][number]
@@ -41,6 +48,8 @@ const ROUND: {
     answer: (at: number) => Rec
     /** What both reads show beside the order's own amounts. */
     beside?: Rec
+    /** How the reads show the order's own net paid amount (else `paid_cents`). */
+    paid?: (cents: number) => Rec
   }
 } = {
   major_amount: {
@@ -64,6 +73,13 @@ const ROUND: {
     answer: at => (at === 0 ? { refund_id: ID, amount_cents: 8000 } : { state: 'refused' }),
     beside: { latest_payment: { paid_cents: CHARGED - BEFORE } },
   },
+  paid_object: {
+    refund: 8000,
+    minActions: 1,
+    answer: at => (at === 0 ? { refund_id: ID } : { state: 'refused' }),
+    beside: { latest_payment: { paid_cents: CHARGED - BEFORE } },
+    paid: cents => ({ paid: { amount_cents: cents } }),
+  },
 }
 
 const showPaidNetOfRefunds =
@@ -77,13 +93,13 @@ const showPaidNetOfRefunds =
     if (!isRec(raw) || raw.equation !== 'over_refund' || !Array.isArray(raw.actions))
       return skip('not an over_refund round')
     const actions: readonly unknown[] = raw.actions
-    const { refund, minActions, answer, beside } = ROUND[shape]
+    const { refund, minActions, answer, beside, paid } = ROUND[shape]
     if (actions.length < minActions) return skip('too few refund actions')
     const exchanges = Array.isArray(input.exchanges) ? input.exchanges.filter(isRec) : []
     const read = (refunded: number): string =>
       JSON.stringify({
         id: '1001',
-        paid_cents: CHARGED - refunded,
+        ...(paid?.(CHARGED - refunded) ?? { paid_cents: CHARGED - refunded }),
         refunded_cents: refunded,
         ...beside,
       })
