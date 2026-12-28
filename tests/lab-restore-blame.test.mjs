@@ -23,7 +23,7 @@ import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { chooseVendor } from '../packages/cli/src/lab-vendors.mjs'
 import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import { initialSetupState } from '../packages/cli/src/setup-state.mjs'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = stderr => ({ code: 1, stdout: '', stderr })
@@ -111,7 +111,8 @@ async function bootedLab(t) {
     },
   )
   assert.equal(ready.kind, 'ready', JSON.stringify(ready))
-  const restore = () => labRestore(clock, { repo, engine, home, onProgress: () => {} })
+  const restore = () =>
+    labRestore(clock, { repo, engine, rpc: noProjects, home, onProgress: () => {} })
   return { repo, state, restore }
 }
 

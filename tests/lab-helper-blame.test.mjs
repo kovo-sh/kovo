@@ -12,7 +12,7 @@ import test from 'node:test'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
-import { blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { noProjects, blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = stderr => ({ code: 1, stdout: '', stderr })
@@ -132,7 +132,14 @@ function lab(t, emulate = {}, build = {}, egress = {}) {
     const ready = await boot()
     assert.equal(ready.kind, 'ready', JSON.stringify(ready))
     Object.assign(state, change)
-    return labRestore(clock, { repo, labSource, engine, home, onProgress: () => {} })
+    return labRestore(clock, {
+      repo,
+      labSource,
+      engine,
+      rpc: noProjects,
+      home,
+      onProgress: () => {},
+    })
   }
   return { state, boot, restart }
 }

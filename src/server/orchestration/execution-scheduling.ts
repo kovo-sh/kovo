@@ -19,6 +19,7 @@ import { findings } from '../storage/schema.ts'
 import { and, eq } from 'drizzle-orm'
 import { redact } from '../redact.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
+import { AddressRefusedError, requireOwnAddresses } from './run-own-addresses.ts'
 
 type Active = ExecActiveJob
 
@@ -244,6 +245,7 @@ function claimAndDispatchWorker(
   ctx.active.set(claimed.id, job)
   const runWork = async () => {
     try {
+      await requireOwnAddresses(ctx, run.id, job.controller.signal)
       await work(job)
     } catch (error) {
       if (job.controller.signal.aborted) {
@@ -259,7 +261,11 @@ function claimAndDispatchWorker(
         return
       }
       if (skipIfUnauthorized && !authorize(ctx, job)) return
-      const msg = redact(error instanceof Error ? error.message : String(error)).slice(0, 400)
+      const refused = error instanceof AddressRefusedError
+      // The run is paused, and nothing was tried: `claim.release()` below queues the verification again.
+      if (refused && eventPrefix === 'worker') return
+      const reason = error instanceof Error ? error.message : String(error)
+      const msg = refused ? reason : redact(reason).slice(0, 400)
       recordVerificationOrRetestFailure(ctx.storage, run, claimed, eventPrefix, failureLabel, msg)
     } finally {
       ctx.active.delete(claimed.id)

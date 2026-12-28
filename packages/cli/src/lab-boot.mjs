@@ -101,7 +101,7 @@ import {
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
-import { mayStartLab } from './lab-shared-names.mjs'
+import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
@@ -548,6 +548,8 @@ async function bootLab(ctx, input, secrets, egress) {
     const joined = await joinNetwork(engine, kovo.id, network, alias)
     if (joined.kind === 'failed') return failed('register', 'kovo', [], joined.reason)
   }
+  const kept = await mayKeepLab(engine, kovo.id, project, beside, stop)
+  if (kept.kind === 'refused') return failed('start', 'kovo', [], kept.reason, kept.fixes)
 
   /** Why a step after `up` failed when one of Kovo's fakes stopped, else null. @returns {Promise<LabBootResult | null>} */
   const stoppedFake = async () => {

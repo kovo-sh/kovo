@@ -55,6 +55,7 @@ export const EVENT_KIND_LABELS: Readonly<Record<string, string>> = {
   'phase0.completed': 'Recon completed',
   'phase0.declared_surface': 'Declared API ingested',
   'phase0.truncation': 'Discovery cap reached',
+  'lab.address_refused': 'Address may lead to another lab',
   'threat_model.saved': 'Threat model saved',
   'threat_model.failed': 'Threat model failed',
   'report.partial': 'Partial report saved',

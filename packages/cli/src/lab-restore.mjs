@@ -34,7 +34,7 @@ import { recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
-import { prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
+import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { labEnvProblem, labSecretsToHide, readLabManifest, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
@@ -43,7 +43,7 @@ import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots
 import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
-import { mayStartLab } from './lab-shared-names.mjs'
+import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
@@ -277,16 +277,22 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     return { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
   }
   input.onProgress({ label: 'reconnecting Kovo to the lab', step: 2, total })
-  // Another lab may have started meanwhile: `kovo up` brings all of them back at once.
+  // Another lab may have started meanwhile: `kovo up` brings all of them back at once. Asked before Kovo joins, so that this
+  // lab takes no name from a scan of one that is up already.
   const still = await beside()
   if (still.kind === 'refused') return { ...fail('start', 'kovo', [], still.reason + (await stop())), fixes: still.fixes }
   const kovo = await kovoContainer(engine)
   if (kovo.kind === 'failed') return fail('register', 'kovo', [], kovo.reason)
+  // A lab of an older Kovo has no link yet, and without it the server takes this lab's containers for another app's.
+  const linked = await linkLabExt(engine, kovo.id, project, record.projectId)
+  if (linked.kind === 'failed') return fail('register', 'kovo', [], linked.reason)
   // A move took Kovo off every network it was on, those of the lab's fakes too.
   for (const network of new Set([spec.network, ...(moved?.kovoOn ?? [])])) {
     const joined = await joinNetwork(engine, kovo.id, network, spec.alias)
     if (joined.kind === 'failed') return fail('register', 'kovo', [], joined.reason)
   }
+  const kept = await mayKeepLab(engine, kovo.id, project, beside, stop)
+  if (kept.kind === 'refused') return { ...fail('start', 'kovo', [], kept.reason), fixes: kept.fixes }
   const stoppedFake = () =>
     diagnoseStoppedFake(ctx, engine, { attempt: 'restart', home: input.home, shown: spec.composeFile, model, lab, boot })
   input.onProgress({ label: 'waiting for the app to answer', step: 3, total })

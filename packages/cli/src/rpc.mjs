@@ -360,16 +360,20 @@ function sanitizeMessage(message) {
 /** A leading server error code (`MODEL_REQUIRED: `): internal, the agent-facing text starts at the sentence. */
 const SERVER_CODE_PREFIX = /^[A-Z][A-Z0-9_]*: /
 
+/** The command that a server message ends with (a refused scan start: `src/server/orchestration/run-own-addresses.ts`). */
+const LAST_COMMAND = /`(kovo [^`]+)`$/
+
 /**
  * A server function's thrown error -> the agent-facing CliError: the user-facing sentence without the RPC name or
- * the server's error-code prefix, and for a missing model the exact command setup itself offers to add the key.
+ * the server's error-code prefix, and as its hint the command the message ends with, or for a missing model the exact
+ * command setup itself offers to add the key.
  * @param {unknown} raw the server error message
  */
 function serverError(raw) {
   const text = String(raw ?? '')
   const code = SERVER_CODE_PREFIX.exec(text)?.[0].slice(0, -2) ?? null
   const message = sanitizeMessage(code === null ? text : text.slice(code.length + 2)) || sanitizeMessage(text)
-  return new RpcServerError(message, code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : undefined)
+  return new RpcServerError(message, code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : LAST_COMMAND.exec(text)?.[1])
 }
 
 // --- Findings Web-RPC helpers (used by `kovo mcp`) ------------------------------------------------
