@@ -1,4 +1,5 @@
 /** Per-provider state the circuit breaker router (`provider-circuit.ts`) keeps, one record per profile. */
+import type { ProviderCircuitConfig } from './provider-circuit-config.ts'
 import {
   createFailbackDemotionState,
   type FailbackDemotionState,
@@ -32,6 +33,8 @@ export interface ProviderCircuitRecord {
   kindStreak: { kind: ProviderCircuitFailureKind; count: number; lastAtMs: number } | null
   /** Rolling successful-turn latency samples (newest last, bounded by `maxWindowSamples`) behind `rollingLatencyP99Ms`. */
   latencySamples: number[]
+  /** When a turn was routed here to collect the first latency sample (`null`: none in flight; leased like a probe). */
+  firstSampleClaimedAtMs: number | null
   /** Failback demotion state (`failback` policy only). */
   failback: FailbackDemotionState
   /** Flapping state of the profile's streams (`failback` policy only). */
@@ -70,6 +73,16 @@ export function isFlapping(rec: ProviderCircuitRecord | undefined, now: number):
   return until !== null && now < until
 }
 
+/** Whether a turn is already collecting the profile's first latency sample; an unreported claim lapses after `leaseMs`. */
+export function isFirstSampleInFlight(
+  rec: ProviderCircuitRecord | undefined,
+  leaseMs: number,
+  now: number,
+): boolean {
+  const claimedAtMs = rec?.firstSampleClaimedAtMs ?? null
+  return claimedAtMs !== null && now - claimedAtMs < leaseMs
+}
+
 export function emptyRecord(): ProviderCircuitRecord {
   return {
     state: 'CLOSED',
@@ -86,7 +99,52 @@ export function emptyRecord(): ProviderCircuitRecord {
     lastCountedFailureAtMs: null,
     kindStreak: null,
     latencySamples: [],
+    firstSampleClaimedAtMs: null,
     failback: createFailbackDemotionState(),
     flapping: { faultsAtMs: [], untilMs: null },
   }
+}
+
+/** Whether the failure streak or the window's error rate trips the circuit. */
+export function shouldTrip(rec: ProviderCircuitRecord, c: ProviderCircuitConfig): boolean {
+  if (rec.consecutiveFailures >= c.consecutiveFailureThreshold) return true
+  const windowCalls = rec.outcomes.length
+  if (windowCalls < c.minCallsForErrorRate) return false
+  const windowErrors = rec.outcomes.reduce((n, o) => n + (o.ok ? 0 : 1), 0)
+  return windowErrors / windowCalls >= c.errorRateThreshold
+}
+
+/** Whether a same-kind streak trips the circuit at that kind's own threshold. */
+export function kindStreakTrips(
+  kind: ProviderCircuitFailureKind,
+  streak: number,
+  c: ProviderCircuitConfig,
+): boolean {
+  if (kind === 'rate_limited') return streak >= c.rateLimitTripThreshold
+  if (kind === 'server') return streak >= c.serverErrorTripThreshold
+  return false
+}
+
+/** The `OPEN` cooldown of a trip, before any `Retry-After`; a stall trip also counts one more stall strike on `rec`. */
+export function tripBackoffMs(
+  rec: ProviderCircuitRecord,
+  now: number,
+  cause: ProviderCircuitFailureKind | 'stall',
+  c: ProviderCircuitConfig,
+): number {
+  if (cause === 'stall' || cause === 'stall_timeout') {
+    if (
+      c.stallStrikeDecayMs > 0 &&
+      rec.lastStallAtMs !== null &&
+      now - rec.lastStallAtMs > c.stallStrikeDecayMs
+    )
+      rec.stallStrikes = 0
+    rec.stallStrikes++
+    rec.lastStallAtMs = now
+    // Legacy parity: with default options strikes <= consecutiveOpens, so the curve is unchanged.
+    const exponent = Math.max(rec.consecutiveOpens, rec.stallStrikes) - 1
+    return Math.min(c.maxStallCooldownMs, c.stallCooldownMs * 2 ** exponent)
+  }
+  const base = cause === 'rate_limited' ? c.rateLimitCooldownMs : c.cooldownMs
+  return Math.min(c.maxCooldownMs, base * 2 ** (rec.consecutiveOpens - 1))
 }

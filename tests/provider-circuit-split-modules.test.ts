@@ -138,6 +138,7 @@ test('emptyRecord: a closed circuit with no history, never shared between provid
     lastCountedFailureAtMs: null,
     kindStreak: null,
     latencySamples: [],
+    firstSampleClaimedAtMs: null,
     failback: { demotion: null },
     flapping: { faultsAtMs: [], untilMs: null },
   })

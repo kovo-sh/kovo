@@ -100,6 +100,7 @@ interface PoolCallContext {
   readonly noteCandidateSuccess: (
     candidateId: string,
     session: string | null,
+    latencyMs: number,
     burstCooldownUntilMs?: number,
   ) => void
 }
@@ -263,6 +264,8 @@ async function* runPoolAttempt(
     box.thrown = error // the run limit or an abort while queued for the permit: no request was sent
     throw error
   }
+  // Stamped once the permit is held: time queued in our own governor is not the provider's latency.
+  const attemptStartMs = ctx.runtime.monotonicNow()
   const { stream, attempt, release } = opened
   ctx.noteAttempt(attempt)
   try {
@@ -293,6 +296,7 @@ async function* runPoolAttempt(
       ctx.noteCandidateSuccess(
         candidate.id,
         session,
+        Math.round(ctx.runtime.monotonicNow() - attemptStartMs),
         settleServedAttempt(opened, candidate.id, options),
       )
       return { kind: 'final' }
@@ -407,10 +411,10 @@ export function openProviderPool(
       if (!hard && cooldownUntilMs !== null) observedCooldowns.set(candidate.id, cooldownUntilMs)
       hardFailed.note(candidate.id, hard)
     },
-    noteCandidateSuccess: (candidateId, session, burstCooldownUntilMs) => {
+    noteCandidateSuccess: (candidateId, session, latencyMs, burstCooldownUntilMs) => {
       affinity = { ...affinity, pinnedId: candidateId }
       observedCooldowns.set(candidateId, burstCooldownUntilMs ?? null)
-      circuitRouter.recordSuccess(candidateId, session)
+      circuitRouter.recordSuccess(candidateId, session, { latencyMs })
       hardFailed.clear(candidateId)
     },
   }

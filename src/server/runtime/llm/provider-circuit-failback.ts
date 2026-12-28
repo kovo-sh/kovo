@@ -10,6 +10,7 @@
  */
 import type { PROVIDER_FAILBACK_BACKOFF_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-failure.ts'
+import type { FallbackLatencyVerdict } from './provider-latency.ts'
 
 /** Transient, circuit-tripping provider-health faults that open a failback demotion episode. */
 export type ProviderFailbackFaultKind = 'stall_timeout' | 'rate_limited' | 'server' | 'stream_drop'
@@ -42,11 +43,25 @@ export interface ProviderFailbackDemotedLead {
   readonly toProfileId: string
 }
 
+/** A session's fallback pin released at a turn boundary in favor of its higher-priority lead. */
+export type ProviderFailbackRelease = FallbackLatencyVerdict & {
+  readonly sessionKey: string
+  readonly fromProfileId: string
+  readonly toProfileId: string
+  readonly pinAgeMs: number
+}
+
 /** One failback demotion episode (`sticky`: the bounded window of a flapping profile; `cooling`: exponential). */
 interface FailbackDemotion {
   readonly kind: 'cooling' | 'sticky'
   readonly consecutiveFaults: number
+  /** The fault that opened this window; a fault inside an active sticky window does not move it. */
   readonly lastFaultAtMs: number
+  /**
+   * Start of the capped hold behind a slow fallback: `lastFaultAtMs`, until a fault arrives after that hold ran out (the
+   * profile was retried and failed again), which starts a new hold without extending the sticky window.
+   */
+  readonly holdFromMs: number
   readonly cooldownMs: number
   readonly recoveredAtMs: number | null
 }
@@ -109,7 +124,8 @@ function settle(
 
 /**
  * Escalate the demotion for ONE independent fault episode (the circuit already deduplicated overlapping evidence).
- * Returns the transitions for telemetry; a non-failback kind or a `null` policy is a no-op.
+ * Returns the transitions for telemetry; a non-failback kind or a `null` policy is a no-op. A fault inside an active sticky
+ * window never slides that window; `holdMs` is the capped hold (`effectiveFailbackDemotedUntilMs`) it may restart.
  */
 export function noteFailbackFaultEpisode(
   policy: ProviderFailbackPolicy | null,
@@ -117,6 +133,7 @@ export function noteFailbackFaultEpisode(
   state: FailbackDemotionState,
   kind: ProviderCircuitFailureKind,
   now: number,
+  holdMs: number = policy?.floorMs ?? 0,
 ): ProviderFailbackEvent[] {
   const fault = failbackFaultKind(kind)
   if (policy === null || fault === null) return []
@@ -127,10 +144,13 @@ export function noteFailbackFaultEpisode(
   const cooldownMs = sticky
     ? policy.stickyCooldownMs
     : Math.min(policy.ceilingMs, policy.floorMs * 2 ** (consecutiveFaults - 1))
+  const active =
+    prior?.kind === 'sticky' && now < prior.lastFaultAtMs + prior.cooldownMs ? prior : null
   state.demotion = {
     kind: sticky ? 'sticky' : 'cooling',
     consecutiveFaults,
-    lastFaultAtMs: now,
+    lastFaultAtMs: active?.lastFaultAtMs ?? now,
+    holdFromMs: active !== null && now < active.holdFromMs + holdMs ? active.holdFromMs : now,
     cooldownMs,
     recoveredAtMs: null,
   }
@@ -169,20 +189,35 @@ export function failbackDemotedUntilMs(state: FailbackDemotionState | undefined)
 }
 
 /**
+ * When the demotion stops holding the profile back: its full expiry, or `capCooldownMs` after the hold started when that
+ * is sooner (the only alternative is a slow fallback, so waiting out the whole window costs more than one retry).
+ */
+export function effectiveFailbackDemotedUntilMs(
+  state: FailbackDemotionState | undefined,
+  capCooldownMs?: number,
+): number {
+  const untilMs = failbackDemotedUntilMs(state)
+  const d = state?.demotion
+  return d && capCooldownMs !== undefined ? Math.min(untilMs, d.holdFromMs + capCooldownMs) : untilMs
+}
+
+/**
  * Stable failback partition: non-demoted candidates first, demoted ones after them (never dropped), the earliest-
  * expiring demotion leading the tail (and the whole list when every candidate is demoted: fail-available).
+ * `demotedUntilOf` overrides when a demotion ends (the router's latency-aware cap).
  */
 export function rankFailbackCandidates<T extends { readonly id: string }>(
   policy: ProviderFailbackPolicy | null,
   candidates: readonly T[],
   stateOf: (id: string) => FailbackDemotionState | undefined,
   now: number,
+  demotedUntilOf: (id: string) => number = id => failbackDemotedUntilMs(stateOf(id)),
 ): { readonly ranked: readonly T[]; readonly failbackDemoted: ProviderFailbackDemotedLead | null } {
   if (policy === null || candidates.length < 2) return { ranked: candidates, failbackDemoted: null }
   const lead: T[] = []
   const demoted: { readonly c: T; readonly until: number }[] = []
   for (const c of candidates) {
-    const until = failbackDemotedUntilMs(stateOf(c.id))
+    const until = demotedUntilOf(c.id)
     if (now < until) demoted.push({ c, until })
     else lead.push(c)
   }
