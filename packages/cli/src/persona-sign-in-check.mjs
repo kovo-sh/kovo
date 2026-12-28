@@ -3,7 +3,9 @@
 import { duplicateFix, duplicateHandles, duplicateOf, duplicateSentence, repeatsSignInName } from './persona-duplicates.mjs'
 import { installUpdate } from './install-update.mjs'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
-import { blockedByKovo, describeSignInObservation, parseSignInObservation, signInObservationFix } from './persona-sign-in-observed.mjs'
+import {
+  blockedByKovo, describeSignInObservation, parseSignInObservation, shownObservation, signInObservationFix,
+} from './persona-sign-in-observed.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
@@ -96,7 +98,7 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
 /**
  * @typedef {{ outcome: string, origin: string | null, path: string | null, method: 'GET' | 'POST' | null, httpStatus: number | null,
  *   retryAfterSec: number | null, session: 'reused' | 'signed_in' | null,
- *   signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null, stillGoodAt: string | null }} SignInCheck
+ *   signIn: import('./persona-sign-in-observed.mjs').ShownObservation | null, stillGoodAt: string | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
  *   has its page and status in `signIn`); `outcome` is the server's, `page_refused`
  *   ({@link refusedAfterSignIn} `account`) or `page_missing` (404 or 405); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none;
@@ -205,13 +207,14 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
       facts: `${subject(handles)} did not sign in.`,
     }) }
   }
+  const signIn = parseSignInObservation(result?.signIn)
   const check = {
     outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
     method: result?.method === 'POST' ? /** @type {const} */ ('POST') : /** @type {const} */ ('GET'),
     httpStatus: typeof result?.status === 'number' ? result.status : null,
     retryAfterSec: typeof result?.retryAfterSec === 'number' ? result.retryAfterSec : null,
     session: result?.session === 'reused' || result?.session === 'signed_in' ? result.session : null,
-    signIn: parseSignInObservation(result?.signIn),
+    signIn: shownObservation(signIn),
     stillGoodAt: typeof result?.stillGoodAt === 'string' ? result.stillGoodAt : null,
   }
   // The server's observation (`authHint`) is said once, in the message.
@@ -267,7 +270,6 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   }
   // A browser sign-in that stopped on a step says where, and its fix names that step's next move. An agent envelope
   // already carries the provider's own message in data.check.signIn, so only a human line quotes it.
-  const signIn = check.signIn
   const saw = signIn === null ? '' : ` ${describeSignInObservation(signIn, words)}`
   // Only a refusal of Kovo's own asks GitHub whether a newer Kovo exists.
   /** @type {import('./install-update.mjs').InstallUpdate | null} */

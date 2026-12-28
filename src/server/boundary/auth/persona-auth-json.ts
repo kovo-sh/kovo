@@ -22,6 +22,7 @@ import {
   readSourcedToken,
   rotateJsonSession,
 } from './persona-auth-json-bundle.ts'
+import { hiddenValues } from './login-observation.ts'
 import { rejectRateLimitedResponse } from './sign-in-rate-limit.ts'
 import { redirectTargetOf } from './sign-in-write-surface.ts'
 import { toLosslessHeaderList } from '../../core/http/header-planes.ts'
@@ -254,7 +255,8 @@ function jsonSessionRefresh(
         rejectUnexpectedRedirect(rr, 'JSON refresh')
         if (!rr.ok) {
           const secrets = [currentRefreshToken ?? '', password]
-          rejectRateLimitedResponse(rr, sanitizeErrorText(rt, secrets), 'POST', refreshUrl)
+          const said = sanitizeErrorText(rt, secrets)
+          rejectRateLimitedResponse(rr, said, 'POST', refreshUrl, hiddenValues(secrets, []))
           // kovo-cap: render:refresh-failure-detail-excerpt
           throw new PersonaAuthError(
             'AUTH_FAILED',
@@ -390,6 +392,7 @@ export async function jsonLoginStrategy(
   const loginUrl = config.loginUrl || `${targetOrigin}/api/auth/login`
   const emailField = config.emailField || 'email'
   const passwordField = config.passwordField || 'password'
+  const hidden = hiddenValues([password], [email])
   const contentType =
     Object.entries(config.headers ?? {}).find(
       ([name]) => name.toLowerCase() === 'content-type',
@@ -434,7 +437,7 @@ export async function jsonLoginStrategy(
       tenantId,
     )
     const csrfText = await csrfRes.text()
-    rejectRateLimitedResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl)
+    rejectRateLimitedResponse(csrfRes, csrfText, 'GET', config.csrfPrefetchUrl, hidden)
     rejectBlockedCredentialResponse(
       csrfRes.status,
       csrfText,
@@ -489,7 +492,7 @@ export async function jsonLoginStrategy(
 
   const rawText = await res.text()
   rejectUnexpectedRedirect(res, 'JSON login')
-  rejectRateLimitedResponse(res, rawText, 'POST', loginUrl)
+  rejectRateLimitedResponse(res, rawText, 'POST', loginUrl, hidden)
   rejectBlockedCredentialResponse(res.status, rawText, loginUrl, email, deps.mfaAbortMessage)
 
   let body: unknown = null

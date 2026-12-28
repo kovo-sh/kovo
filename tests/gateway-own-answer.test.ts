@@ -17,6 +17,7 @@ import { createLoopbackProxy } from '../src/server/boundary/egress/gateway.ts'
 import { OWN_ANSWER_HEADER } from '../src/server/boundary/egress/gateway-headers.ts'
 import { CANONICAL_TARGET_DIAL } from '../src/server/core/ports/universe-dial.ts'
 import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const cli = await import(
   pathToFileURL(resolve(import.meta.dirname, '../packages/cli/src/persona-sign-in-observed.mjs'))
@@ -91,19 +92,19 @@ async function failedSignIn(exchange: CapturedExchange) {
   const sinceTyped = { exchanges: [exchange], whole: true }
   const failed = {
     error: new PersonaAuthError('INVALID_CREDENTIALS', 'The app refused the credentials.'),
-    ...{ page, step: 'completion', navStatus: 200, pageLoad: 'finished', unanswered: null },
+    ...{ page, step: 'completion', codeTyped: false, mailed: false, cover: null },
     policy: {},
     observer: {
       settleCustody: async () => ({ exchanges: [exchange], truncated: false, sinceTyped }),
     },
     blocks: {
-      unresolvedNavigation: () => null,
+      opening: () => ({ kind: 'answered', status: 200 }),
+      provider: () => 'not_asked',
       blockedRequests: () => [],
       failedWindows: () => [],
     },
     ...{ typedSecrets: [], account: EMAIL },
-    ...{ typed: [EMAIL], responderOf: () => 'app', candidatesIn: () => new Map() },
-    ...{ pass: { kind: 'first' }, vendorSecrets: [] },
+    ...{ typed: [EMAIL], responderOf: () => 'app', secretsIn: () => [] },
     // A lab with a sign-in provider: nothing may look for that way in after an unanswered request.
     providerSearch: {
       signIn: { vendorRoutes: { kind: 'none' }, idpOrigins: ['http://idp.test'] },
@@ -199,7 +200,9 @@ describe("a 502 of the app stays the app's", () => {
     const [answer, ...more] = answersTo(exchange)
     assert.deepEqual(more, [])
     assert.equal(answer?.responder, 'app')
-    const seen = cli.parseSignInObservation({ step: 'completion', errorResponses: [answer] })
+    const seen = cli.parseSignInObservation(
+      withCause({ step: 'completion', errorResponses: [answer] }),
+    )
     assert.match(
       cli.describeSignInObservation(seen, 'refer'),
       /the app answered POST \/api\/auth\/login with HTTP 502 \(db_down\)/,

@@ -1,8 +1,10 @@
+// @ts-check
 // What the server's sign-in browser saw when a `kovo persona test` sign-in failed (`testPersonaAuth` `signIn`, see
 // `src/server/boundary/auth/sign-in-observation.ts`): the step, the page (`origin + pathname`), the sign-in page's HTTP
-// status, the sign-in inputs the page rendered and the error answers the app or its identity provider gave to what the
-// browser typed (`login-observation.ts`). This module reads it off the wire, says it in one sentence and names the
-// concrete next step, owned by whoever answered: an error answer is the app's or the provider's, never the secret's.
+// status, the sign-in inputs the page rendered, the error answers the app or its identity provider gave to what the
+// browser typed, and the one cause the server chose from all that (`sign-in-cause.ts`). This module reads it off the wire,
+// says it in one sentence and names the next step for that cause. It never chooses a cause itself: the type of the cause is
+// the server's own, so a kind without a reader and an advice here does not compile.
 
 import { pinnedNote } from './install-behind.mjs'
 import { removeEach } from './persona-test-output.mjs'
@@ -10,29 +12,18 @@ import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
 import { assertNever } from './util.mjs'
 
 /**
- * @typedef {'open_sign_in' | 'provider_control' | 'identifier' | 'password' | 'mail' | 'one_time_code' | 'completion'} SignInStep
- * @typedef {{ identifier: boolean, password: boolean, oneTimeCode: boolean, ssoLink: boolean }} SignInInputs
- * @typedef {{ responder: 'app' | 'identity_provider', method: string, url: string | null, status: number,
- *   codes: string[], message: string | null }} SignInResponderError
- * @typedef {'time_limit' | 'connection_refused' | 'connection_reset' | 'unreadable_answer' | 'failed'} NoAnswerReason
- * @typedef {{ responder: 'kovo_proxy', askedOf: 'app' | 'identity_provider', method: string, url: string | null,
- *   status: number, why: NoAnswerReason }} SignInUnansweredRequest the app or its provider gave no answer, so Kovo's own
- *   proxy made one; `status` is that page's, never the app's
- * @typedef {SignInResponderError | SignInUnansweredRequest} SignInErrorResponse
- * @typedef {{ resourceType: string | null, url: string | null, code: string, reason: string,
- *   needed: boolean, refusedBy: 'kovo' | 'write_gate' | 'redirect_address' | 'origin_limit', overHttps: boolean }} SignInBlockedRequest a request of the sign-in browser that Kovo
- *   itself refused; the server's message leads with it when it is `needed` (its loss can stop the sign-in). `origin_limit`:
- *   it went to an origin the persona was not added with; `write_gate`: Kovo's rule for what a sign-in page may send;
- *   `redirect_address`: a redirect led to an address the sign-in may not go to (`reason` says why); `overHttps`: the app
- *   asked over https for a lab address that answers only http
- * @typedef {{ reason: 'lab_app_not_running', origin: string, observed: 'host_unresolved' | 'no_answer' }} LabAppNotRunning
- *   the sign-in page never opened because the lab app at `origin` is down
- * @typedef {'finished' | 'timed_out' | 'failed'} SignInPageLoad how opening the sign-in page went, whichever step asked for it
- * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, pageLoad: SignInPageLoad | null, inputs: SignInInputs | null,
- *   errorResponses: SignInErrorResponse[], blockedRequests: SignInBlockedRequest[],
- *   providerControl: string | null, notRunning: LabAppNotRunning | null }} SignInObservation `pageLoad`: null from a
- *   server that predates it; `inputs`: null when the page could no longer be read;
- *   `providerControl`: after a refused password form, the lab's sign-in provider another control of the page leads to
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInStep} SignInStep
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInInputs} SignInInputs
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInResponderError} SignInResponderError
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInUnansweredRequest} SignInUnansweredRequest
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInErrorResponse} SignInErrorResponse
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInBlockedRequest} SignInBlockedRequest
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').LabAppNotRunning} LabAppNotRunning
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInPageLoad} SignInPageLoad
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInCause} SignInCause
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInObservation} ServerObservation
+ * @typedef {Omit<ServerObservation, 'pageLoad' | 'cause'> & { pageLoad: SignInPageLoad | null, cause: SignInCause | null }} SignInObservation
+ *   what this CLI could read: `pageLoad` is null from a server that predates it, `cause` from one older or newer than this CLI
  * @typedef {{ text: string, command: string | null }} Fix
  */
 
@@ -71,7 +62,7 @@ function parseErrorResponse(raw) {
   }
 }
 
-/** One refused request off the wire, or null when this CLI cannot read it. @param {unknown} raw */
+/** One refused request off the wire, or null when this CLI cannot read it. @param {unknown} raw @returns {SignInBlockedRequest | null} */
 function parseBlockedRequest(raw) {
   if (typeof raw !== 'object' || raw === null) return null
   const r = /** @type {Record<string, unknown>} */ (raw)
@@ -82,6 +73,7 @@ function parseBlockedRequest(raw) {
     needed: r.needed === true,
     refusedBy: REFUSERS.find(who => who === r.refusedBy) ?? 'kovo',
     overHttps: r.overHttps === true,
+    ledNowhere: r.ledNowhere === true,
   }
 }
 
@@ -91,6 +83,70 @@ function parseNotRunning(raw) {
   const { reason, origin, observed } = /** @type {Record<string, unknown>} */ (raw)
   if (reason !== 'lab_app_not_running' || typeof origin !== 'string') return null
   return observed === 'host_unresolved' || observed === 'no_answer' ? { reason, origin, observed } : null
+}
+
+/** @param {Record<string, unknown>} raw */
+const readScripts = ({ scriptHosts }) =>
+  (Array.isArray(scriptHosts) ? { scriptHosts: scriptHosts.filter(host => typeof host === 'string') } : null)
+/** @type {(raw: Record<string, unknown>) => {}} */
+const readNothing = () => ({})
+/** @param {Record<string, unknown>} raw */
+function readAnswer({ answer }) {
+  const read = parseErrorResponse(answer)
+  return read === null || read.responder === 'kovo_proxy' ? null : { answer: read }
+}
+/** @param {Record<string, unknown>} raw */
+function readRefused({ refused, requests, lost }) {
+  const read = parseBlockedRequest(refused)
+  if (read === null || typeof requests !== 'number') return null
+  return { refused: read, requests, lost: lost === 'sign_in' ? /** @type {const} */ ('sign_in') : /** @type {const} */ ('page_control') }
+}
+
+/**
+ * How what each kind of cause holds is read off the wire: null when this CLI cannot read it.
+ * @type {{ [Kind in SignInCause['kind']]: (raw: Record<string, unknown>) => Omit<Extract<SignInCause, { kind: Kind }>, 'kind'> | null }}
+ */
+const CAUSE_READERS = {
+  app_not_running: raw => {
+    const app = parseNotRunning(raw.app)
+    return app === null ? null : { app }
+  },
+  page_unanswered: ({ pageLoad }) => ({ pageLoad: pageLoad === 'timed_out' ? 'timed_out' : 'failed' }),
+  page_unreadable: readNothing,
+  address_refused: readNothing,
+  rate_limited: ({ retryAfterSec }) => ({ retryAfterSec: typeof retryAfterSec === 'number' ? retryAfterSec : null }),
+  origin_not_allowed: readRefused,
+  redirect_not_allowed: readRefused,
+  write_refused: readRefused,
+  refused_by_kovo: readRefused,
+  code_step: readNothing,
+  headers_unproven: readNothing,
+  request_unanswered: raw => {
+    const request = parseErrorResponse(raw.request)
+    return request?.responder === 'kovo_proxy' ? { request } : null
+  },
+  no_session_after_provider: readNothing,
+  no_account_at_provider: readNothing,
+  other_way_in: ({ provider }) => (typeof provider === 'string' && URL.canParse(provider) ? { provider } : null),
+  sdk_outdated: readAnswer,
+  error_answer: readAnswer,
+  secret_not_judged: ({ answer }) => (typeof answer === 'object' && answer !== null ? { answer: /** @type {any} */ (answer) } : null),
+  credentials_refused: readNothing,
+  no_form: readScripts,
+  no_provider_control: readScripts,
+  no_secret_step: readScripts,
+  mail_not_used: readNothing,
+  unexplained: readNothing,
+}
+
+/** The cause the server chose, or null when this CLI cannot read it. @param {unknown} raw @returns {SignInCause | null} */
+function parseCause(raw) {
+  if (typeof raw !== 'object' || raw === null) return null
+  const cause = /** @type {Record<string, unknown>} */ (raw)
+  const kind = String(cause.kind)
+  if (!Object.hasOwn(CAUSE_READERS, kind)) return null
+  const held = CAUSE_READERS[/** @type {SignInCause['kind']} */ (kind)](cause)
+  return held === null ? null : /** @type {SignInCause} */ ({ kind, ...held })
 }
 
 /**
@@ -122,11 +178,19 @@ export function parseSignInObservation(raw) {
     .filter(/** @returns {r is SignInBlockedRequest} */ r => r !== null)
   const providerControl = typeof o.providerControl === 'string' && URL.canParse(o.providerControl) ? o.providerControl : null
   const notRunning = parseNotRunning(o.notRunning)
+  const cause = parseCause(o.cause)
   return {
     step: /** @type {SignInStep} */ (o.step), url, httpStatus, pageLoad, inputs, errorResponses, blockedRequests,
-    providerControl, notRunning,
+    providerControl, notRunning, cause,
   }
 }
+
+/**
+ * The observation as an envelope shows it, each fact once: of the cause its kind, for what the cause holds is in the other fields.
+ * @typedef {Omit<SignInObservation, 'cause'> & { cause: SignInCause['kind'] | null }} ShownObservation
+ * @param {SignInObservation | null} o @returns {ShownObservation | null}
+ */
+export const shownObservation = o => (o === null ? null : { ...o, cause: o.cause?.kind ?? null })
 
 /** @param {SignInInputs | null} inputs */
 function foundInputs(inputs) {
@@ -212,22 +276,10 @@ export function describeSignInObservation(o, words) {
 }
 
 /**
- * The fix for an error answer, owned by whoever answered. Clerk's refusal of an outdated clerk-js (a new Clerk app
- * enforces a newer SDK than the app ships) is the app's SDK, fixed in the app or by using the user's own Clerk keys.
- * @param {SignInErrorResponse} r @param {string} again @returns {Fix[]}
+ * The fix for an error answer, owned by whoever answered.
+ * @param {SignInResponderError} r @param {string} again @returns {Fix[]}
  */
 function errorResponseFix(r, again) {
-  if (r.responder === 'kovo_proxy') {
-    const said = describeNoAnswer(r)
-    return loadAgain(`${said[0].toUpperCase()}${said.slice(1)}`, again)
-  }
-  if (r.codes.includes('clerk_js_outdated')) {
-    return [{
-      text: "The app's Clerk SDK is too old for a new Clerk app: upgrade the app's @clerk/* packages and boot again, "
-        + 'or use your existing Clerk development keys (the user types them in their own terminal)',
-      command: 'kovo lab vendor clerk --use test',
-    }]
-  }
   const [whose, where] = r.responder === 'app'
     ? ["the app's", 'the app']
     : ["the identity provider's", "the app's identity provider settings"]
@@ -248,15 +300,8 @@ const loadAgain = (what, again) => [{
   command: again,
 }]
 
-/** The refused request that stopped the sign-in: the first needed one, which the server's message names. @param {SignInObservation} o */
-const stoppedBy = o => o.blockedRequests.find(blocked => blocked.needed)
-
 /** Kovo's own fault stopped the sign-in, not an address the persona may not sign in at. @param {SignInObservation} o */
-export const blockedByKovo = o => {
-  if (o.notRunning) return false
-  const stopped = stoppedBy(o)
-  return stopped !== undefined && stopped.refusedBy !== 'origin_limit' && stopped.refusedBy !== 'redirect_address'
-}
+export const blockedByKovo = o => o.cause?.kind === 'write_refused' || o.cause?.kind === 'refused_by_kovo'
 
 /**
  * What to do about a refusal of Kovo's own before using another way to sign in, and the command that does it.
@@ -296,16 +341,12 @@ function addAnotherWay(handles, projectId, update) {
 /**
  * Scripts of the page that Kovo blocked because no one allowed their host: its controls may do nothing without them, whatever
  * page it is. Only a lab has a file to list a host in, and only https is ever loaded.
- * @param {SignInObservation} o @returns {Fix[]}
+ * @param {readonly string[]} hosts @returns {Fix[]}
  */
-function listScriptHosts(o) {
-  const hosts = o.blockedRequests.flatMap(b => {
-    const url = b.resourceType === 'script' && b.refusedBy === 'origin_limit' && b.url !== null ? URL.parse(b.url) : null
-    return url?.protocol === 'https:' ? [url.host] : []
-  })
+function listScriptHosts(hosts) {
   if (hosts.length === 0) return []
   return [{
-    text: `The page asks for scripts from ${[...new Set(hosts)].join(', ')}, which Kovo's sign-in browser blocked. In a lab, list each `
+    text: `The page asks for scripts from ${hosts.join(', ')}, which Kovo's sign-in browser blocked. In a lab, list each `
       + 'host the sign-in needs under `externalServices` in .kovo/lab.json (`{ "name": ..., "host": ..., "mode": "test" }`; leave '
       + 'out analytics and ads), boot the lab again, then test again',
     command: 'kovo lab boot --json',
@@ -313,104 +354,136 @@ function listScriptHosts(o) {
 }
 
 /**
- * The concrete next step for a sign-in that failed at the observed step, or for the app's or identity provider's error
- * answer when there was one. `null`: the outcome's own remediation applies (the completion check is a refusal of the
- * credentials, which `rejected` already handles).
+ * The origin that `url` is at, in words and as the flag that allows it. The tested app chose it, and a host may hold `&` or `;`.
+ * @param {string | null} url @param {{ platform: string }} ctx
+ */
+function originToAllow(url, ctx) {
+  const origin = url !== null && URL.canParse(url) ? new URL(url).origin : null
+  return { at: origin ?? 'that origin', flag: `--origin ${origin === null ? '<that origin>' : userShellQuote(ctx, origin, '--origin')}` }
+}
+
+/**
+ * The concrete next step for the cause of a failed sign-in. `null`: the outcome's own remediation applies (a refusal of the
+ * credentials is what `rejected` already handles, and a cause this CLI cannot read has only the server's message).
  * @param {SignInObservation} o @param {string[]} handles every persona that stopped this way @param {string} projectId
  * @param {import('./install-update.mjs').InstallUpdate | null} update whether a newer Kovo exists; null unless {@link blockedByKovo}
  * @param {{ platform: string }} [ctx] the shell its commands are for
  * @returns {Fix[] | null}
  */
 export function signInObservationFix(o, handles, projectId, update, ctx = THIS_COMPUTER) {
-  if (o.notRunning) {
-    return [{
-      text: `Restore the lab app at ${o.notRunning.origin}, then test again. The persona, its secret and --login-url are not the problem`,
-      command: 'kovo setup',
-    }]
+  const { cause } = o
+  if (cause === null) return null
+  const again = kovoCommand(['persona', 'test', ...handles, '--project', projectId], ctx)
+  const remove = (/** @type {string} */ text) => removeEach(handles, projectId, text)
+  const known = () => {
+    if (update === null) throw new Error('a sign-in that Kovo itself refused needs the answer of installUpdate')
+    return update
   }
-  // The password form was the wrong way in for an account of the provider, whatever the app answered it.
-  if (o.providerControl !== null) {
-    return removeEach(handles, projectId,
-      'If the account signs in through the provider, its secret is not the problem: make sure `signIn.accounts` in '
+  switch (cause.kind) {
+    case 'app_not_running':
+      return [{
+        text: `Restore the lab app at ${cause.app.origin}, then test again. The persona, its secret and --login-url are not the problem`,
+        command: 'kovo setup',
+      }]
+    case 'page_unanswered':
+      return loadAgain(cause.pageLoad === 'timed_out'
+        ? 'The sign-in page did not finish loading in time'
+        : 'The sign-in page did not load: Kovo got no HTTP answer for it', again)
+    case 'page_unreadable':
+      return [{ text: 'The sign-in browser closed before Kovo could read the page: check the Kovo server', command: 'kovo doctor' }]
+    case 'other_way_in':
+      return remove('If the account signs in through the provider, its secret is not the problem: make sure `signIn.accounts` in '
         + '.kovo/lab.json lists it with the same password (boot the lab again after a change), then remove the persona and '
         + "add it again in the app's repo, and Kovo uses the provider instead of the password form. If it does sign in with "
         + 'the password form, remove the persona and add it again with the right secret')
-  }
-  // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
-  const again = kovoCommand(['persona', 'test', ...handles, '--project', projectId], ctx)
-  const answer = o.errorResponses.at(-1)
-  if (answer !== undefined) return errorResponseFix(answer, again)
-  const stopped = stoppedBy(o)
-  if (stopped?.refusedBy === 'origin_limit' || stopped?.refusedBy === 'redirect_address') {
-    // The tested app chose this origin, and a host may hold `&` or `;`.
-    const origin = stopped.url !== null && URL.canParse(stopped.url) ? new URL(stopped.url).origin : null
-    const at = origin ?? 'that origin'
-    const flag = `--origin ${origin === null ? '<that origin>' : userShellQuote(ctx, origin, '--origin')}`
-    if (stopped.refusedBy === 'redirect_address') {
-      return removeEach(handles, projectId,
-        `A redirect of the sign-in page led to ${at}, where Kovo does not let this persona go; its reason is in `
-          + 'data.check.signIn.blockedRequests. Do not change the secret or --login-url for that. If the app should not lead '
-          + 'there, or that address does not resolve, correct the app and test again. If the sign-in needs that address, remove '
-          + `the persona, then add it again with --origin for the app first and another ${flag}`)
+    case 'request_unanswered': {
+      const said = describeNoAnswer(cause.request)
+      return loadAgain(`${said[0].toUpperCase()}${said.slice(1)}`, again)
     }
-    return removeEach(handles, projectId,
-      `The secret is not the problem: the persona was added without ${at}, where the app sends it. Remove the persona, then add `
+    case 'sdk_outdated':
+      return [{
+        text: "The app's Clerk SDK is too old for a new Clerk app: upgrade the app's @clerk/* packages and boot again, "
+          + 'or use your existing Clerk development keys (the user types them in their own terminal)',
+        command: 'kovo lab vendor clerk --use test',
+      }]
+    case 'error_answer':
+      return errorResponseFix(cause.answer, again)
+    case 'redirect_not_allowed': {
+      const { at, flag } = originToAllow(cause.refused.url, ctx)
+      return remove(`A redirect of the sign-in page led to ${at}, where Kovo does not let this persona go; its reason is in `
+        + 'data.check.signIn.blockedRequests. Do not change the secret or --login-url for that. If the app should not lead '
+        + 'there, or that address does not resolve, correct the app and test again. If the sign-in needs that address, remove '
+        + `the persona, then add it again with --origin for the app first and another ${flag}`)
+    }
+    case 'origin_not_allowed': {
+      const { at, flag } = originToAllow(cause.refused.url, ctx)
+      return remove(`The secret is not the problem: the persona was added without ${at}, where the app sends it. Remove the persona, then add `
         + 'it again without --origin (Kovo then uses every origin of the project), or with --origin for the app first and another '
         + flag)
-  }
-  // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
-  if (blockedByKovo(o)) {
-    if (update === null) throw new Error('a sign-in that Kovo itself refused needs the answer of installUpdate')
-    if (stopped?.refusedBy === 'write_gate') return addAnotherWay(handles, projectId, update)
-    const [next, command] = updateFirst(update)
-    return [{
-      text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '
-        + "If its reason says that the lab's address answers only http, the app leads to https: make the app use its http address in "
-        + 'the lab, boot it and test again. If it says that an address does not resolve, correct that address in the app or start '
-        + `its service in the lab, and test again. For any other reason: ${next} add the account with --storage-state <file> or --kind cookie`,
-      command,
-    }]
-  }
-  if (o.pageLoad === 'timed_out') return loadAgain('The sign-in page did not finish loading in time', again)
-  switch (o.step) {
-    case 'open_sign_in': {
-      if (o.inputs === null) return [{ text: 'The sign-in browser closed before Kovo could read the page: check the Kovo server', command: 'kovo doctor' }]
-      if (o.pageLoad === 'failed') return loadAgain('The sign-in page did not load: Kovo got no HTTP answer for it', again)
+    }
+    case 'write_refused':
+      return addAnotherWay(handles, projectId, known())
+    case 'refused_by_kovo': {
+      // Nothing in the persona can fix that.
+      const [next, command] = updateFirst(known())
+      return [{
+        text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '
+          + "If its reason says that the lab's address answers only http, the app leads to https: make the app use its http address in "
+          + 'the lab, boot it and test again. If it says that an address does not resolve, correct that address in the app or start '
+          + `its service in the lab, and test again. For any other reason: ${next} add the account with --storage-state <file> or --kind cookie`,
+        command,
+      }]
+    }
+    case 'no_session_after_provider':
+      return [{
+        text: "The lab's sign-in provider accepted the account, so the account and its secret are not the problem: the app kept no "
+          + "session after it. Do what the message says; the app's log (`kovo lab logs`) may say why. Then test again",
+        command: again,
+      }]
+    case 'no_account_at_provider':
+      return remove("The lab's sign-in provider does not have this account with this password: add it under `signIn.accounts` in "
+        + '.kovo/lab.json and boot the lab again, then remove the persona and add it again with the same password')
+    case 'no_form': {
       const lead = o.httpStatus !== null && o.httpStatus >= 400
         ? `The sign-in page answered HTTP ${o.httpStatus}`
         : `No email/username or password field appeared on ${o.url ?? 'the sign-in page'} within the sign-in step timeout`
-      return [...listScriptHosts(o), ...removeEach(handles, projectId,
+      return [...listScriptHosts(cause.scriptHosts), ...remove(
         `${lead}: open the app's sign-in page (the one with the email/username or password field), then remove `
           + 'the persona and add it again with --login-url <absolute URL of that page>. If the app has no such page (its form '
           + 'opens from a button), do what the message says instead')]
     }
-    case 'provider_control':
-      return [...listScriptHosts(o), ...removeEach(handles, projectId,
+    case 'no_provider_control':
+      return [...listScriptHosts(cause.scriptHosts), ...remove(
         "The sign-in page does not lead to the lab's sign-in provider: remove the persona and add it again with "
           + "--login-url set to the app's page or URL that starts that sign-in. An account that signs in with the app's own "
           + 'password form does not belong in `signIn.accounts` of .kovo/lab.json')]
-    case 'identifier':
-      return [...listScriptHosts(o), ...removeEach(handles, projectId,
+    case 'no_secret_step':
+      return [...listScriptHosts(cause.scriptHosts), ...remove(
         'Kovo submitted the email/username, but no password or one-time-code field followed: make sure the user '
           + 'exists in the app and signs in with a password (in a lab running Clerk in test mode, remove the persona and '
           + 'add it again with --create-in-clerk). If the app mails a sign-in link or code instead of asking for a password, '
           + 'remove the persona and add it again with --sign-in-via mail-link or --sign-in-via mail-code')]
-    case 'mail':
+    case 'mail_not_used':
       return [{
         text: 'See what the app mailed. With no new message, check that the user exists in the app and what its log says about '
           + 'mail; with one Kovo could not use, do what the message says. A changed `signIn.mail` in .kovo/lab.json counts once '
           + 'the persona is removed and added again',
         command: 'kovo lab mail --json',
       }]
-    case 'one_time_code':
-      return removeEach(handles, projectId,
-        'The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '
-          + 'mode, remove the persona and add it again with --create-in-clerk (a +clerk_test address Kovo answers with '
-          + "Clerk's development code); otherwise turn the code step off for this test user in the app")
-    case 'password':
-    case 'completion':
+    case 'code_step':
+      return remove('The app asked for a one-time code Kovo cannot answer for this persona: in a lab running Clerk in test '
+        + 'mode, remove the persona and add it again with --create-in-clerk (a +clerk_test address Kovo answers with '
+        + "Clerk's development code); otherwise turn the code step off for this test user in the app")
+    // The outcome's own remediation: a refused secret, a wait, or an address Kovo's policy kept the credentials from.
+    case 'credentials_refused':
+    case 'rate_limited':
+    case 'address_refused':
+    // The message says all there is.
+    case 'headers_unproven':
+    case 'secret_not_judged':
+    case 'unexplained':
       return null
     default:
-      throw new Error(`unexpected sign-in step ${JSON.stringify(o.step)}`)
+      return assertNever(cause, 'cause of a failed sign-in')
   }
 }

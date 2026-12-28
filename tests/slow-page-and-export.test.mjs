@@ -10,6 +10,7 @@ import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { signInAt } from './helpers/form-login-driver.ts'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -22,12 +23,13 @@ const { buildFollower, withBuildHeartbeat } = await load('lab-build-progress.mjs
 
 const APP = 'http://app-a-web:3000'
 const AGAIN = 'kovo persona test ada --project project-1'
-const wire = over => ({
-  ...{ step: 'open_sign_in', url: `${APP}/login`, httpStatus: 200, pageLoad: 'finished' },
-  inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
-  ...{ errorResponses: [], blockedRequests: [], providerControl: null, notRunning: null },
-  ...over,
-})
+const wire = over =>
+  withCause({
+    ...{ step: 'open_sign_in', url: `${APP}/login`, httpStatus: 200, pageLoad: 'finished' },
+    inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
+    ...{ errorResponses: [], blockedRequests: [], providerControl: null, notRunning: null },
+    ...over,
+  })
 const fixOf = raw => {
   const fixes = signInObservationFix(parseSignInObservation(raw), ['ada'], 'project-1', {
     kind: 'unknown',

@@ -8,6 +8,7 @@ import type { LabMail } from '../../core/ports/lab-mail.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SignInEmailCode } from '../custody/lab-sign-in-providers.ts'
+import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
@@ -20,6 +21,17 @@ export type MailedSecret =
   | { readonly kind: 'code'; readonly code: string }
 
 type MailReading = MailedSecret | { readonly kind: 'refused'; readonly reason: string }
+
+/** What of a mailed secret no text may show: the code, or the link and each part of it that is a token. */
+export function mailedSecrets(mailed: MailedSecret): string[] {
+  if (mailed.kind === 'code') return [mailed.code]
+  const { pathname, searchParams } = new URL(mailed.url)
+  const tokens = [...pathname.split('/'), ...searchParams.values()].filter(part => {
+    const value = bearerCredentialValue(part)
+    return value !== null && isTokenLike(value)
+  })
+  return [mailed.url, ...tokens]
+}
 
 export const NO_LAB_MAIL =
   'This account signs in by a mailed link or code, which Kovo reads from the mail catcher of a lab it booted: it cannot ' +

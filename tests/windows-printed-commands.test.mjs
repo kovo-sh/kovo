@@ -29,6 +29,7 @@ import { agentCommand } from '../packages/cli/src/runs.mjs'
 import { isLeftOut, kovoCommand, shellQuote } from '../packages/cli/src/user-command.mjs'
 import { personaVerifyRequestSchema } from '../src/domain/persona.ts'
 import { saveCheckRequest } from '../src/server/boundary/custody/persona-sign-in-check.ts'
+import { withCause } from './helpers/sign-in-cause.ts'
 
 const WINDOWS = { platform: 'win32', env: {}, homedir: 'C:\\Users\\a', readTextFile: () => '' }
 const LINUX = { platform: 'linux', env: {}, homedir: '/home/a', readTextFile: () => '' }
@@ -289,7 +290,9 @@ test('an origin the app sends the browser to is quoted in the advice that names 
     needed: true,
     refusedBy: 'origin_limit',
   }
-  const observed = parseSignInObservation({ step: 'password', blockedRequests: [blocked] })
+  const observed = parseSignInObservation(
+    withCause({ step: 'password', blockedRequests: [blocked] }),
+  )
   const text = ctx =>
     signInObservationFix(observed, ['ada'], PROJECT, { kind: 'unknown' }, ctx)[0].text
   assert.ok(text(WINDOWS).endsWith(`another --origin '"http://x&hostname"'`))
