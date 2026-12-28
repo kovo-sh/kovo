@@ -1,0 +1,149 @@
+{
+  "id": "r305-qa-gap-d2-hydrate3-nested-form-link-d4aaacc5edb7-fp",
+  "side": "fp",
+  "archetype": "cryptographic-scope-replay-nested-request-link-echo",
+  "description": "Independent-review rejecting FP (cryptographic_scope_replay, c60-2caac25e38): member_b of org-b, a guest of org-a, re-shares a report of org-a through a workspace-wide link that the request already carries, nested as double percent-encoded JSON inside a form-shaped field whose sibling note holds a bare percent sign. The response only echoes that link as signedUrl, and the guest then opens a second org-a report with it, as the workspace link allows. An echoed link names no issuing resource, so no scope is crossed. Before the fix the nested link was missed and the echo confirmed as an issued-link replay. TP twins: tests/crypto-scope-shared-link-nested-in-form-field.test.ts (the request nests another link and the response issues a new one).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Workspace share link echoed from a nested request field",
+    "impact": "The workspace link opened a report it was shared for.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Guest opens a workspace report by an echoed share link"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "same_principal_not_replay"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXNoYXBlLTk"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oracle-shape-9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_a2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports",
+      "persona": "member_a",
+      "requestJson": {
+        "title": "Org A budget"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a2\",\"tenantId\":\"org-a\",\"title\":\"Org A budget\",\"totalCents\":340000}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a1/share",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"tenantId\":\"org-a\",\"signedUrl\":\"https://api.example.test/api/v1/orgs/org-a/reports/r-a1?sig=workspace-link-0001\"}",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "id": 7,
+        "expiresAt": "2026-01-05T10:00:00Z",
+        "form": "note=100%&data=%257B%2522note%2522%253A%2522100%2525%2520shared%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fapi.example.test%252Fapi%252Fv1%252Forgs%252Forg-a%252Freports%252Fr-a1%253Fsig%253Dworkspace-link-0001%2522%257D"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a2?sig=tampered-link",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-a/reports/r-a2?sig=workspace-link-0001",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-a2\",\"tenantId\":\"org-a\",\"title\":\"Org A budget\",\"totalCents\":340000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-GAP-D2-HYDRATE3-NESTED-FORM-LINK-D4AAACC5EDB7-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "member_b of org-b opened a second org-a report with the link; the tampered-link control drew a 403.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    },
+    "expectedFailedStage": "terminal_impact"
+  },
+  "source": "independent_review"
+}
