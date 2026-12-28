@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FAKE_TLS_ENV, readFrontConfig, serviceHosts, startHttpsFront } from './https-front.mjs'
-import { createProxy } from './proxy.mjs'
+import { accepts, createProxy } from './proxy.mjs'
 
 /**
  * @typedef {import('./proxy.mjs').Fix} Fix
@@ -37,6 +37,8 @@ const PORT_ATTEMPTS = 5
 const INTERNAL_PORTS = { from: 10_000, to: 20_000 }
 /** Linux: the lowest and highest port given to outgoing connections. */
 const EPHEMERAL_RANGE_FILE = '/proc/sys/net/ipv4/ip_local_port_range'
+/** Pause between checks that a trial Emulate listens. */
+const PORT_POLL_PAUSE_MS = 100
 /** The IPC message Emulate sends its parent once it listens on every port and serves. */
 const EMULATE_READY = 'emulate:ready'
 /** A service name is also a file name under services/: lower-case letters, digits and dashes only. */
@@ -199,13 +201,15 @@ async function onFreePorts({ count, reserved, log }, start) {
 }
 
 /**
- * Run Emulate until it serves or exits. Only its own message says that it serves: another process may be the one that
- * answers on a port. The same IPC channel stops Emulate when the layer dies without stopping it.
- * @param {string[]} emulateCommand @param {string[]} args @param {{ kind: 'log', log: (line: string) => void } | { kind: 'quiet' }} output
+ * Run Emulate until it serves or exits. For the lab, only its own message says that it serves: another process may be
+ * the one that answers on a port. A trial asks only whether Emulate runs here at all, so it ends once `port` answers. The
+ * same IPC channel stops Emulate when the layer dies without stopping it.
+ * @param {string[]} emulateCommand @param {string[]} args
+ * @param {{ kind: 'lab', log: (line: string) => void } | { kind: 'trial', port: number }} run
  * @returns {Promise<EmulateStart>}
  */
-async function startEmulate([command, ...prefix], args, output) {
-  const quiet = output.kind === 'quiet'
+async function startEmulate([command, ...prefix], args, run) {
+  const quiet = run.kind === 'trial'
   const child = spawn(command, [...prefix, 'start', ...args], { stdio: ['ignore', quiet ? 'ignore' : 'inherit', 'pipe', 'ipc'] })
   let starting = true
   let stderr = ''
@@ -219,21 +223,26 @@ async function startEmulate([command, ...prefix], args, output) {
     child.once('close', (code, signal) => resolve({ code, signal }))
     child.on('error', error => {
       if (child.pid !== undefined) return
-      if (!quiet) output.log(`kovo-compat emulate=failed-to-start ${error.message}`)
+      if (run.kind === 'lab') run.log(`kovo-compat emulate=failed-to-start ${error.message}`)
       resolve({ code: 1, signal: null })
     })
   }).then(exit => {
     done = true
     return exit
   })
-  const ready = new Promise(resolve => {
-    child.on('message', message => {
-      if (message?.type !== EMULATE_READY) return
-      if (!quiet && typeof message.text === 'string') output.log(message.text)
-      resolve(true)
+  const ready = log =>
+    new Promise(resolve => {
+      child.on('message', message => {
+        if (message?.type !== EMULATE_READY) return
+        if (typeof message.text === 'string') log(message.text)
+        resolve(true)
+      })
     })
-  })
-  const serves = await Promise.race([ready, exited.then(() => false)])
+  const listens = async port => {
+    while (!done && !(await accepts(port))) await new Promise(resolve => setTimeout(resolve, PORT_POLL_PAUSE_MS))
+    return !done
+  }
+  const serves = await Promise.race([run.kind === 'lab' ? ready(run.log) : listens(run.port), exited.then(() => false)])
   starting = false
   if (serves) {
     const stop = async () => {
@@ -248,13 +257,13 @@ async function startEmulate([command, ...prefix], args, output) {
 
 /**
  * Whether Emulate starts here without the lab's seed: then the seed is why it exited, else this image is. Each service
- * starts alone, on loopback, and is stopped as soon as it serves.
+ * starts alone, on loopback, and is stopped as soon as it listens.
  * @param {string[]} emulateCommand @param {string[]} services @param {(line: string) => void} log
  */
 async function startsWithoutSeed(emulateCommand, services, log) {
   for (const service of services) {
     const { started } = await onFreePorts({ count: 1, reserved: [], log }, ([port]) =>
-      startEmulate(emulateCommand, ['--host', '127.0.0.1', '--port', String(port), '--service', service], { kind: 'quiet' }),
+      startEmulate(emulateCommand, ['--host', '127.0.0.1', '--port', String(port), '--service', service], { kind: 'trial', port }),
     )
     if (started.kind === 'exited') return false
     await started.emulate.stop()
@@ -354,7 +363,7 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log }) {
       for (const [i, service] of args.services.entries()) derived[service] = { ...ownSeeds.get(service), port: internal[i] }
       writeFileSync(derivedPath, JSON.stringify(derived), { mode: 0o600 })
       const emulateArgs = ['--host', '127.0.0.1', '--seed', derivedPath, '--service', args.services.join(',')]
-      return startEmulate(emulateCommand, emulateArgs, { kind: 'log', log })
+      return startEmulate(emulateCommand, emulateArgs, { kind: 'lab', log })
     })
     if (started.kind === 'exited') {
       const why = `Emulate exited before it listened on its internal port ${internalPorts.join(', ')}`
