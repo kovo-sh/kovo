@@ -16,7 +16,7 @@ import { applyOutcome, isPassed, loadSetupState, nextStep, saveSetupState } from
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
  */
 
-/** @type {Record<SignInStage, string>} */
+/** @type {Record<Exclude<SignInStage, 'link_ended'>, string>} */
 const STAGE_TEXT = {
   key_input: 'reading the key',
   callback: 'waiting for the browser',
@@ -34,6 +34,8 @@ const SIGN_IN_RETRY = Object.freeze([
 
 /** One plain sentence, reason first. @param {SignInFailure} failure */
 export function signInFailureMessage(failure) {
+  // Nothing went wrong: the user read first, or was away.
+  if (failure.stage === 'link_ended') return `${failure.reason} The next \`kovo setup --json\` gives a fresh one.`
   return `The OpenRouter sign-in failed while ${STAGE_TEXT[failure.stage]}: ${failure.reason}`
 }
 

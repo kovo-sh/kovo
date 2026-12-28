@@ -179,9 +179,7 @@ test('a rejected OPENROUTER_API_KEY over SSH on Windows names the PowerShell key
     platform: 'win32',
     request: async () => ({ status: 401, headers: {}, text: '{}' }),
   })
-  const result = await auth.prepareOpenRouter(ctx, {
-    openUrl: async () => assert.fail('no browser'),
-  })
+  const result = await auth.prepareOpenRouter(ctx, {})
   assert.equal(result.kind, 'remote')
   assert.equal(result.command, '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt')
   assert.match(result.reason, /set an OPENROUTER_API_KEY user environment variable/)

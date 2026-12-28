@@ -125,8 +125,8 @@ case not listed here.
 
 - **Admin dialog (Windows).** "Windows will ask for admin permission once, to turn on WSL. Please click Yes within
   about 2 minutes; the dialog closes by itself after that." Then keep checking every 30 seconds.
-- **OpenRouter sign-in.** Always write the link in your reply: "Sign in to OpenRouter and approve Kovo:
-  <data.signInUrl> (a browser tab may already be open)." Never say only that a browser opened. Wait about 20 seconds
+- **OpenRouter sign-in.** Explain first, then the link: relay `data.message` word for word, with the full
+  `data.signInUrl` in it. Kovo opens no browser; never open the link for the user unless they ask. Wait about 20 seconds
   and run `kovo setup --json` again until the sign-in is approved; you do not need to ask the user to tell you. If a
   later run returns a fresh `data.signInUrl`, write that new link out in full again.
 - **Remote session (`data.remote` is `true`).** The user creates a key and runs one line in their own terminal: relay
@@ -156,7 +156,7 @@ case not listed here.
 - **Sandbox notice.** If `data.runtimeNotice` is set (an earlier macOS install left its VM in `~/.colima`, Kovo uses the
   Docker the user already has, or Kovo stops when the user logs out of Linux), tell the user that sentence.
 
-**What the user will see:** at most one admin dialog (Windows only), one browser sign-in page, and maybe a restart
+**What the user will see:** at most one admin dialog (Windows only), one OpenRouter link to click, and maybe a restart
 prompt. On Linux without KVM access, maybe one admin command to run. Nothing else asks them for input.
 
 ## Step 3: after a restart, or in a new session
