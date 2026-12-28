@@ -38,21 +38,23 @@ export function tpPrecheckHarness() {
 
 /**
  * The real CLI over the real corpus with an evaluator that confirms the clean twins `confirms` selects. Its callers assert
- * on untransformed and singly transformed twins, so it skips the cross-axis pairs.
+ * on untransformed and singly transformed twins, so it skips the cross-axis pairs. `confirms` reads the case `c` and the
+ * untransformed `fixtures`; the wire fixtures replay on the CLI's own thread, where the evaluator is replaced.
  */
 const confirmingFuzzer = (confirms: string): string => `import { registerHooks } from 'node:module'
-const call = 'runFuzz(source.fixtures, source.evaluate,'
-const broken = \`runFuzz(source.fixtures, c =>
+const call = 'source.fuzz(opts)'
+const broken = \`(fixtures => runFuzz(fixtures, c =>
   c.side === 'fp' && ${confirms}
     ? { confirmed: true, reason: 'confirmed' }
-    : source.evaluate(c),\`
+    : kernelEvaluate(c), opts))(discoverFixtures(loadCorpus(ROOT)))\`
+const evaluator = "\\nimport { kernelEvaluate } from './lib/tp-invariance-engine.mts'\\n"
 registerHooks({
   load(url, context, nextLoad) {
     const loaded = nextLoad(url, context)
     if (url !== ${JSON.stringify(REAL_TP_FUZZER)}) return loaded
     const source = String(loaded.source)
     if (!source.includes(call)) throw new Error('injection point moved: ' + call)
-    return { ...loaded, source: source.replace(call, () => broken) }
+    return { ...loaded, source: source.replace(call, () => broken) + evaluator }
   },
 })
 process.argv.push('--no-combos')

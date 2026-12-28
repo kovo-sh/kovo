@@ -150,7 +150,7 @@ test('real process: corpus replay exits 0 with zero new mirror-decoy FP, zero re
   assert.deepEqual(report.identityMisses, [], 'every fixture replays to its corpus label')
   assert.equal(report.fpIdentityMisses, 0)
   assert.deepEqual(report.baseline.regressions, [])
-  // `<5s` compute budget: whole-process CPU time (wall time is reported); asserted only in the perf lane.
+  // `<5s` compute budget: whole-process CPU time, pool threads included; asserted only in the perf lane.
   checkPerfBudget({
     file: import.meta.filename,
     name: 'tp-invariance-replay-cpu',

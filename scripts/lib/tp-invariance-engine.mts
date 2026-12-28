@@ -5,7 +5,7 @@
  * Fixtures: every replayable parity corpus TP (`side: tp`, identity replay confirms) and every mirror decoy: a rejecting
  * `side: fp` clean twin sharing an `archetype` with a TP case (identity replay rejects). Auto-discovered from the corpus.
  *
- * Sampler (deterministic, `<5s`): a composite replay costs ~3 ms in the kernel, so the exhaustive
+ * Sampler (deterministic): a composite replay costs ~3 ms in the kernel, so the exhaustive
  * fixtures x transforms x pairs matrix (> 15k replays) cannot run on the merge train. Each single transform instead runs on
  * the first {@link SAMPLER}.perTransformTp TPs and perTransformFp decoys it applies to, ranked by a stable hash of
  * `transformId|fixtureId` (rendezvous ranking: adding a corpus case never reshuffles the others), and each of the
@@ -18,6 +18,7 @@
  *
  * The benign-noise lane over recorded capsules is `clean-twin-noise-lane.mts`; its cells join the same baseline.
  */
+import type { CleanTwinPool } from './clean-twin-worker-pool.mts'
 import {
   type CellResult,
   type FixtureSide,
@@ -128,11 +129,17 @@ export interface FuzzRun {
   readonly unreadable: readonly UnreadableSeed[]
 }
 
+export interface FuzzOptions {
+  readonly combos: boolean
+  readonly exhaustive: boolean
+  readonly seed: number
+}
+
 /** Runs every single transform, the deterministic pairwise matrix and the top-10 stacks over the fixtures. */
 export function runFuzz(
   fixtures: readonly Fixture[],
   evaluate: Evaluate,
-  opts: { readonly combos: boolean; readonly exhaustive: boolean; readonly seed: number },
+  opts: FuzzOptions,
 ): FuzzRun {
   // The identity gate covers every fixture up front: gating only unexpected transformed verdicts would hide a confirming
   // clean twin whose transformed replays all reject, or that the sampler never draws.
@@ -225,6 +232,33 @@ export function runFuzz(
     inapplicablePairs,
     identityMisses,
     unreadable: [], // a wire replay always settles; only the noise lane's capsules can go unread
+  }
+}
+
+/**
+ * {@link runFuzz} through the untouched kernel on `pool`, one job per side: a side draws only from its own fixtures, so the
+ * two runs are the whole run split in half. Each half also reports the other side's pairs as inapplicable (it holds none
+ * of their fixtures), so only its own are kept.
+ */
+export async function runFuzzOnPool(
+  pool: CleanTwinPool,
+  fixtures: readonly Fixture[],
+  opts: FuzzOptions,
+): Promise<FuzzRun> {
+  const half = async (side: FixtureSide): Promise<FuzzRun> => {
+    const own = fixtures.filter(f => f.side === side)
+    const run = await pool.submit({ kind: 'tp_invariance', fixtures: own, opts })
+    const inapplicablePairs = run.inapplicablePairs.filter(p => p.startsWith(`${side}:`))
+    return { ...run, inapplicablePairs }
+  }
+  const [tp, fp] = await Promise.all([half('tp'), half('fp')])
+  return {
+    ...tp,
+    fixtures: { tp: tp.fixtures.tp, fp: fp.fixtures.fp },
+    cells: [...tp.cells, ...fp.cells],
+    inapplicablePairs: [...tp.inapplicablePairs, ...fp.inapplicablePairs],
+    identityMisses: [...tp.identityMisses, ...fp.identityMisses],
+    unreadable: [...tp.unreadable, ...fp.unreadable],
   }
 }
 
