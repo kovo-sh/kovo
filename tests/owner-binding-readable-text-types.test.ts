@@ -229,3 +229,64 @@ for (const [place, other] of Object.entries(NUMERAL_CARRIERS))
     assert.equal(kept(other, LONG), 0))
 test('TP: other long numerals keep the values', () =>
   assert.equal(kept(send('application/json', '{"a":9007199254740995,"b":2e21}'), LONG), 2))
+
+/** A document in a string literal is escaped once per literal around it; only the innermost level spells the values. */
+const LITERAL = { title: 'Zéphyr rollout 7731', note: 'Path C:\\new "Kestrel"' }
+const OTHER_LITERAL = { title: 'Autre idée 9', note: 'Path C:\\old "Heron"' }
+const asciiJson = (value: unknown): string =>
+  JSON.stringify(value).replaceAll(/[é]/g, () => '\\u00e9')
+const literalAt = (note: unknown, levels: number): string =>
+  Array.from({ length: levels }).reduce<string>(text => asciiJson(text), asciiJson(note))
+const LITERAL_CARRIERS: Record<string, (text: string) => Partial<ImpactStep>> = {
+  'a script': text => answer(JS, `const a = JSON.parse(${text})`),
+  'malformed JSON': text => answer('application/json', `{"state":${text},}`),
+  'a link in a script': text => answer(JS, `go("/new?state=${encodeURIComponent(text)}")`),
+}
+for (const [place, carrier] of Object.entries(LITERAL_CARRIERS))
+  for (const levels of [1, 2, 4]) {
+    test(`clean twin: a document ${levels} literals deep in ${place} removes both values`, () =>
+      assert.equal(kept(carrier(literalAt(LITERAL, levels)), LITERAL), 0))
+    test(`TP: another document ${levels} literals deep in ${place} keeps both`, () =>
+      assert.equal(kept(carrier(literalAt(OTHER_LITERAL, levels)), LITERAL), 2))
+  }
+test('fail closed: a text with more escape levels than the budget reads removes both', () =>
+  assert.equal(kept(answer(JS, `\\${'u005c'.repeat(200_000)}`)), 0))
+test('TP: a large script with nested escapes stays within the budget', () =>
+  assert.equal(kept(answer(JS, 'a("\\\\\\\\x \\\\n %20 /\\\\d+/" + b / 2);\n'.repeat(12_000))), 2))
+
+/** ECMA-262 escapes JSON has no spelling for: each names a character of the value. */
+const TICKED = { title: 'Zéphyr `rollout` 7731', note: 'Costs $5512 `net`' }
+const JS_ESCAPES: Record<string, (text: string) => string> = {
+  'identity escapes': text => text.replace(/[`$]/g, c => `\\${c}`),
+  'line continuations': text => text.replaceAll(' ', ' \\\r\n').replaceAll('5', '\\\n5'),
+  'octal escapes': text => text.replaceAll('é', '\\351').replaceAll('$', '\\44'),
+}
+for (const [name, escape] of Object.entries(JS_ESCAPES)) {
+  const script = (note: Record<string, string>) =>
+    answer(JS, `a = \`${escape(note.title!)}\`; b = \`${escape(note.note!)}\``)
+  test(`clean twin: a script holding the values with ${name} removes both`, () =>
+    assert.equal(kept(script(TICKED), TICKED), 0))
+  test(`TP: a script holding other values with ${name} keeps both`, () =>
+    assert.equal(kept(script({ title: 'Autre `idée` 9', note: 'Costs $12' }), TICKED), 2))
+}
+
+/** Spellings no ECMA-262 or `encodeURIComponent` reading gives back: a kept lone backslash, a raw delimiter, a stray `%`. */
+const LONE = { title: 'Zéphyr C:\\qux 7731', note: 'Café 2024\\12 plan' }
+const DELIMITED = { title: 'Zephyr Q3/Q4 7731', note: 'Kestrel a=b 5512' }
+const escapedAscii = (v: string): string => v.replace(/é/g, '\\u00e9')
+const MIXED: Record<string, [Record<string, string>, (v: string) => string]> = {
+  'a lone backslash beside unicode escapes': [LONE, v => `x = "${escapedAscii(v)}"\n`],
+  'encodeURI and a stray percent sign': [
+    DELIMITED,
+    v => `go("/new?q=${encodeURI(v)}", "50% off")\n`,
+  ],
+}
+for (const [name, [record, spell]] of Object.entries(MIXED))
+  for (const type of ['text/plain', JS]) {
+    const page = (note: Record<string, string>) =>
+      answer(type, Object.values(note).map(spell).join(''))
+    test(`clean twin: ${type} holding the values with ${name} removes both`, () =>
+      assert.equal(kept(page(record), record), 0))
+    test(`TP: ${type} holding other values with ${name} keeps both`, () =>
+      assert.equal(kept(page(OTHER_LITERAL), record), 2))
+  }
