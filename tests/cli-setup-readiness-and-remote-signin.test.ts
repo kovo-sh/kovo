@@ -205,6 +205,9 @@ test('--app-url registers a project, and a different --app-url after setup chang
   assert.equal(same.code, 0, JSON.stringify(same.data))
   const other = await h.cli(['setup', '--json', '--app-url', 'http://127.0.0.1:5000'])
   assert.equal(other.code, 0, JSON.stringify(other.data))
-  assert.match(other.data.message, /now tests http:\/\/127\.0\.0\.1:5000 instead of http:\/\/127\.0\.0\.1:4000/)
+  assert.match(
+    other.data.message,
+    /now tests http:\/\/127\.0\.0\.1:5000 instead of http:\/\/127\.0\.0\.1:4000/,
+  )
   assert.deepEqual(registered, ['http://127.0.0.1:4000', 'http://127.0.0.1:5000'])
 })
