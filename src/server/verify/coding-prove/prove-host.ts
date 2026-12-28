@@ -517,18 +517,17 @@ export class CodingProveHost {
           new Map<string, ProveScriptNote>(),
           [] as RecordedRoundExchange[],
         ]
-        const { state, roundAbort, vmContext, scope, cleanupWarnings } =
-          openRoundSandbox(
-            this.core,
-            this.core.runLedger.nextSessionSeq(),
-            0,
-            roundInput,
-            usedPlaintexts,
-            notes,
-            exchanges,
-            io,
-            cancel,
-          )
+        const { state, roundAbort, vmContext, scope, cleanupWarnings } = openRoundSandbox(
+          this.core,
+          this.core.runLedger.nextSessionSeq(),
+          0,
+          roundInput,
+          usedPlaintexts,
+          notes,
+          exchanges,
+          io,
+          cancel,
+        )
         opened = state
         return {
           vmContext,

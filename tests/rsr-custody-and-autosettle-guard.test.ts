@@ -190,7 +190,7 @@ await kovo.probe(id => outsider.fetch('/items/' + id))`
 const CONFIRMED_REASON = 'kernel_confirmed'
 
 describe('real-wire proof twin: a setup-created object, an owner-scoped clean twin', () => {
-  it('a setup-created object: only the real kernel leaves open its proof', async t => {
+  it('vulnerable twin: a setup-created object read cross-tenant is left open by the real kernel', async t => {
     const proof = await (
       await loopbackStoreHost(t, true)
     ).runProofScript({

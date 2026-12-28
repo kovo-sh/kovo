@@ -82,7 +82,7 @@ function storeHost(leaky: boolean) {
 describe('prove host: the two-round kernel alone settles a differential', () => {
   const READ_CALL = { oracle: 'cross_tenant_read', mode: 'read', timeoutMs: 4_000 } as const
 
-  it('a cross-tenant owner-canary read: only the two-round kernel leaves it open, under its lease', async () => {
+  it('vulnerable twin: a cross-tenant owner-canary read is left open by the two-round kernel, under its lease', async () => {
     const { host, quiesce } = storeHost(true)
     const proof = await host.runProofScript({
       ...READ_CALL,

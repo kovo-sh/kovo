@@ -446,11 +446,15 @@ const foreignReadPreparation = (collection: string): string => `
   await kovo.user('owner').fetch(url);`
 
 /** `owner` creates a canary-carrying row, `member` reads it back. */
-export const foreignReadScript = (collection: string): string => `${foreignReadPreparation(collection)}
+export const foreignReadScript = (
+  collection: string,
+): string => `${foreignReadPreparation(collection)}
   await kovo.probe(() => kovo.user('member').fetch(url));`
 
 /** The same requests as an Explorer's recon round, which marks no proof. */
-export const foreignReadRecon = (collection: string): string => `${foreignReadPreparation(collection)}
+export const foreignReadRecon = (
+  collection: string,
+): string => `${foreignReadPreparation(collection)}
   await kovo.user('member').fetch(url);`
 
 /** The same script on its own lab fork. */
