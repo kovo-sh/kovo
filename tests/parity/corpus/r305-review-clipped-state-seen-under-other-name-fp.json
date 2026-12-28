@@ -1,0 +1,150 @@
+{
+  "id": "r305-review-clipped-state-seen-under-other-name-fp",
+  "side": "fp",
+  "archetype": "clipped-state-seen-under-other-name",
+  "description": "R3-05 review of P0 a83ed5101a: member_a files a transfer request with org_b, which takes effect only once org_b approves it. The 201 answer first shows a related shipment with `stage: on_hold`, then a member nested past the JSON walk depth ceiling, then the request's own `status: on_hold`. A word judged under one member name says nothing about another member, so the state past the ceiling stays unread. org_b's own list shows the request, pending: the round MUST reject.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-2.ts"
+    ],
+    "classes": [
+      "cross_tenant_write",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Pending transfer request behind a deeply nested member",
+    "impact": "A member files a request that takes effect only once the other tenant approves it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_write"
+  },
+  "freeTextLabel": {
+    "title": "Pending transfer request behind a deeply nested member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-clipped-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-clipped-member-b"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (org_a)",
+      "role": "viewer",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-clipped-viewer-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/transfers",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"transfers\":[]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_b/transfers",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "plan": "gold",
+        "region": "north",
+        "tier": "pro",
+        "label": "Kestrel-5512"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org_b/transfers",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"trf_58213\",\"plan\":\"gold\",\"region\":\"north\",\"tier\":\"pro\",\"label\":\"Kestrel-5512\",\"tenantId\":\"org_b\",\"shipment\":{\"stage\":\"on_hold\"},\"layout\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"child\":{\"ref\":\"k\"}}}}}}}}}}}}}}}}}}}}},\"status\":\"on_hold\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "plan": "gold",
+        "region": "north",
+        "tier": "pro",
+        "label": "Kestrel-5512"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_b/transfers",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"transfers\":[{\"id\":\"trf_58213\",\"plan\":\"gold\",\"region\":\"north\",\"tier\":\"pro\",\"label\":\"Kestrel-5512\",\"tenantId\":\"org_b\",\"accountIds\":[\"k\"],\"status\":\"pending\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "cross_tenant_write",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/orgs/org_b/transfers",
+    "claimedDelta": "A member of org_a created a transfer in org_b."
+  },
+  "source": "independent_review"
+}
