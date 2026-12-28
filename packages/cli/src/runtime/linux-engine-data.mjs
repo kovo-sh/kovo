@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { lockHolder } from '../setup-lock.mjs'
 import { engineEnded, tryEngineOn } from './linux-engine.mjs'
 import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
-import { exists, linuxPaths, listDir, realPath, RESUME_COMMAND, rootRunner, shQuote } from './linux-host.mjs'
+import { commandLine, exists, linuxPaths, listDir, realPath, RESUME_COMMAND, rootRunner, shQuote } from './linux-host.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 
@@ -158,9 +158,9 @@ async function fromProc(read) {
  * that process does with the data cannot be told.
  * @param {RuntimeCtx} ctx @param {string} pid @returns {Promise<string | null>}
  */
-async function commandLine(ctx, pid) {
+async function shownCommandLine(ctx, pid) {
   try {
-    return await ctx.fs.readFile(`/proc/${pid}/cmdline`, 'utf8')
+    return await commandLine(ctx, pid)
   } catch (error) {
     if (['ENOENT', 'ESRCH'].includes(error?.code)) return null
     throw new Error(`process ${pid} is hidden from this user (${error?.code ?? error})`)
@@ -188,7 +188,7 @@ async function dataUser(ctx) {
   if (!pids.includes('1')) throw new Error('/proc does not list every process')
   for (const pid of pids) {
     const at = `/proc/${pid}`
-    if (namesFolder(await commandLine(ctx, pid), folders)) return pid
+    if (namesFolder(await shownCommandLine(ctx, pid), folders)) return pid
     if (namesFolder(await fromProc(ctx.fs.readFile(`${at}/mountinfo`, 'utf8')), mounted)) return pid
     const files = (await fromProc(ctx.fs.readdir(`${at}/fd`))) ?? []
     for (const link of [`${at}/cwd`, ...files.map(fd => `${at}/fd/${fd}`)])

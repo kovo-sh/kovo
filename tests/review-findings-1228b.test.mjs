@@ -3,6 +3,7 @@
 // Mac, and `kovo status` names the command that setup named after a failure.
 // Hermetic: temp homes, and shell scripts as Kovo's Docker programs. The two starts are real processes.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -15,6 +16,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -24,7 +26,7 @@ import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
 import { markKeptByUninstall } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
-import { linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
+import { engineProcess, ensureRunning, linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import * as macos from '../packages/cli/src/runtime/macos.mjs'
 import { sandboxOnDisk } from '../packages/cli/src/sandbox-disk.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
@@ -66,9 +68,12 @@ const toolPath = name =>
 
 /**
  * An engine as a script. Like the real one it runs once per runtime folder: a second one ends. The first is slow with much data:
- * it answers after two seconds, or once Kovo tries an empty folder, the worst moment. It ends at once on a damaged folder.
+ * it answers after two seconds, or once Kovo's engine on an empty folder has started, the worst moment. It ends at once on a
+ * damaged folder. `WAITS_FOR_EVENT`: no time makes it answer, only that start or the file `answer`, however long Kovo needs.
+ * A second one on the empty folder ends when the first, which the test started, has answered, or with `TRIAL_ENDS_LATE` not by
+ * itself. Once it has said that it started, it starts no process: a child of it would look like an engine that still runs.
  */
-const engineScript = p => `#!/bin/sh
+const ENGINE = `#!/bin/sh
 root=$ENGINE_ROOT
 while [ $# -gt 0 ]; do
   [ "$1" = --data-root ] && root=$2
@@ -77,14 +82,22 @@ done
 echo "$root" >>"$XDG_RUNTIME_DIR/starts"
 [ -e "$root/damaged" ] && exit 1
 sock=$XDG_RUNTIME_DIR/docker.sock
-if ! mkdir "$XDG_RUNTIME_DIR/engine"; then
-  case $root in */trial-data*) until [ -e "$sock" ]; do sleep 0.05; done ;; esac
-  exit 1
-fi
+second=
+mkdir "$XDG_RUNTIME_DIR/engine" || second=1
+case $root in */trial-data*)
+  : >"$XDG_RUNTIME_DIR/trial-started"
+  [ -n "$second" ] && read -r _ <"$XDG_RUNTIME_DIR/answered" ;;
+esac
+[ -n "$second" ] && exit 1
 trap 'rm -rf "$sock" "$XDG_RUNTIME_DIR/engine"; exit 0' TERM
 i=0
-while [ $i -lt 40 ] && [ ! -d '${p.trialData}' ]; do sleep 0.05; i=$((i + 1)); done
+until [ -e "$XDG_RUNTIME_DIR/trial-started" ] || [ -e "$XDG_RUNTIME_DIR/answer" ]; do
+  [ -z "$WAITS_FOR_EVENT" ] && [ $i -ge 40 ] && break
+  sleep 0.05
+  i=$((i + 1))
+done
 printf %s "$root" >"$sock"
+if [ -n "$ENGINE_ROOT" ] && [ -z "$TRIAL_ENDS_LATE" ]; then : >"$XDG_RUNTIME_DIR/answered" & fi
 while [ -d "$XDG_RUNTIME_DIR" ]; do sleep 0.05; done
 `
 
@@ -112,21 +125,23 @@ function killEngine(homedir) {
 }
 
 /** A computer that was restarted: Kovo's Docker is installed with data, and nothing runs. */
-function restarted(t) {
+function restarted(t, engineEnv = {}) {
   const homedir = tempHome(t, killEngine)
   const p = linuxPaths(homedir, {})
   const xdg = join(homedir, 'xdg')
   const tools = join(homedir, 'tools')
   for (const dir of [xdg, tools]) mkdirSync(dir)
   for (const name of TOOLS) symlinkSync(toolPath(name), join(tools, name))
-  put(p.dockerdRootless, engineScript(p), 0o755)
+  // A pipe: who reads it waits, without a process, until the other end is opened and closed.
+  execFileSync('mkfifo', [join(xdg, 'answered')])
+  put(p.dockerdRootless, ENGINE, 0o755)
   put(p.docker, CLIENT, 0o755)
   put(p.rootlesskit, '#!/bin/sh\nexec "$@"\n', 0o755)
   for (const file of [p.dockerd, p.compose, p.buildx]) put(file, '', 0o755)
   put(p.manifest, '{}\n')
   const database = join(p.dataRoot, 'volumes', 'kovo.sqlite')
   put(database, 'the database')
-  const env = { PATH: tools, XDG_RUNTIME_DIR: xdg }
+  const env = { PATH: tools, XDG_RUNTIME_DIR: xdg, ...engineEnv }
   const runtime = { setting: 'native', engine: 'native' }
   saveSetupState(join(homedir, '.kovo'), { ...initialSetupState(0), runtime })
   const log = []
@@ -134,17 +149,25 @@ function restarted(t) {
     ...{ homedir, p, env, database, log },
     starts: () => readFileSync(join(xdg, 'starts'), 'utf8').trim().split('\n'),
     kept: () => readdirSync(p.root).filter(name => name.startsWith('data.kept-')),
+    letAnswer: () => put(join(xdg, 'answer')),
     engineRuns: () => existsSync(join(xdg, 'docker.sock')),
-    /** An engine Kovo has no pidfile of. Its command line does not name the data. */
+    /** An engine Kovo has no pidfile of. Its command line does not name the data. It answers once the trial has started. */
     async foreignEngine() {
-      const own = { cwd: homedir, env: { ...env, ENGINE_ROOT: p.dataRoot } }
+      const own = { cwd: homedir, env: { ...env, ENGINE_ROOT: p.dataRoot, WAITS_FOR_EVENT: '1' } }
       startForTest(t, p.dockerdRootless, [], own)
       while (!existsSync(join(xdg, 'engine'))) await sleep(10)
     },
-    ensureRunning: () => {
+    /** What the runtime gets from the CLI, with these file functions in place of the real ones. */
+    host: (fs = {}) => ({
+      ...{ homedir, env, sleep, interactive: false, fs: { ...fsp, ...fs } },
+      exec: (command, args, options) =>
+        defaultRunner(command, args, { ...options, env: { ...env, ...options?.env } }),
+      log: line => log.push(line),
+    }),
+    ensureRunning: (runner = defaultRunner) => {
       const wait = ms => sleep(Math.min(ms, 20))
       const ctx = createContext({
-        ...{ homedir, env: { ...env, KOVO_DEBUG: '1' }, platform: 'linux', sleep: wait },
+        ...{ homedir, env: { ...env, KOVO_DEBUG: '1' }, platform: 'linux', sleep: wait, runner },
         stderr: text => log.push(text),
       })
       return runtimeFor(ctx, false).ensureRunning()
@@ -202,6 +225,69 @@ test(
     assert.deepEqual(pc.kept(), [])
     assert.equal(readFileSync(pc.database, 'utf8'), 'the database')
     assert.ok(pc.engineRuns(), 'the other engine still runs')
+  },
+)
+
+test(
+  "another engine's answer is not taken for the trial's when the next question to it fails",
+  onLinux,
+  async t => {
+    const pc = restarted(t, { TRIAL_ENDS_LATE: '1' })
+    await pc.foreignEngine()
+    const said = []
+    // A busy computer: the engine says once which folder it serves, and every later question runs into its time limit.
+    const told = await pc.ensureRunning(async (command, args, options) => {
+      const asksFolder = args.includes('{{.DockerRootDir}}')
+      if (asksFolder && said.length > 0) return no('timeout')
+      const answer = await defaultRunner(command, args, options)
+      if (asksFolder && answer.code === 0) said.push(answer.stdout.trim())
+      return answer
+    })
+    assert.deepEqual(said, [pc.p.dataRoot], 'the other engine answered during the trial')
+    assert.deepEqual(pc.kept(), [], told.reason)
+    assert.equal(readFileSync(pc.database, 'utf8'), 'the database')
+    assert.match(told.reason, /rootless Docker did not start/)
+    assert.ok(pc.engineRuns(), 'the other engine still runs')
+  },
+)
+
+test('an engine that is just starting its next program has not ended', onLinux, async t => {
+  const pc = restarted(t, { WAITS_FOR_EVENT: '1' })
+  // The kernel shows an empty command line while a process starts a program: here at the first look at each engine, which
+  // answers only after that.
+  const inExec = new Set()
+  const readFile = async (path, ...rest) => {
+    const text = await fsp.readFile(path, ...rest)
+    if (!/^\/proc\/\d+\/cmdline$/.test(path) || !text.includes(pc.p.root) || inExec.has(path))
+      return text
+    inExec.add(path)
+    pc.letAnswer()
+    return ''
+  }
+  const told = await ensureRunning(pc.host({ readFile }))
+  assert.ok(inExec.size > 0, 'Kovo looked at its engine')
+  assert.equal(told.kind, 'ready', told.reason)
+  assert.deepEqual(pc.starts(), [pc.p.dataRoot])
+  assert.deepEqual(pc.kept(), [])
+})
+
+test(
+  'the real kernel: a process that starts one program after another is alive at every look',
+  onLinux,
+  async t => {
+    const pc = restarted(t)
+    put(pc.p.dockerdRootless, '#!/bin/sh\nexec "$0"\n', 0o755)
+    const own = { cwd: pc.homedir, env: pc.env }
+    const { child } = startForTest(t, pc.p.dockerdRootless, [], own)
+    put(pc.p.pidfile, `${child.pid}\n`)
+    const looks = []
+    for (let i = 0; i < 1000; i++) looks.push((await engineProcess(pc.host())).kind)
+    assert.deepEqual([...new Set(looks)], ['background'])
+
+    const ended = new Promise(done => child.on('close', done))
+    child.kill('SIGKILL')
+    await ended
+    assert.equal((await engineProcess(pc.host())).kind, 'not_running')
   },
 )
 
