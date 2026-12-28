@@ -157,7 +157,9 @@ function check(ctx: RepoInvariantContext): string[] {
       if (!routed && !CREDITS.some(row => row.every(term => terms.has(term)))) continue
       discovered += 1
       if (!routed)
-        out.push(`${rel}: ${judge} credits a write readback without calling writeHeld (${PREDICATE})`)
+        out.push(
+          `${rel}: ${judge} credits a write readback without calling writeHeld (${PREDICATE})`,
+        )
     }
   }
   if (discovered === 0)
