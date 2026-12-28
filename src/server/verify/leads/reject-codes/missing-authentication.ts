@@ -25,6 +25,10 @@ const MISSING_AUTHENTICATION_KERNEL = {
   existing_entity_mutation: 'inconclusive',
 } as const satisfies Record<MissingAuthenticationRejectCode, NonRefutedRejectClass>
 
+/** The code of an anonymous write that left no resource: its hint adds the non-AuthZ pivot (`prove-host-gap.ts`). */
+export const MISSING_AUTHENTICATION_PIVOT_CODE =
+  'no_persisted_resource' satisfies MissingAuthenticationRejectCode
+
 export const MISSING_AUTHENTICATION_REJECT_CODES: OracleRejectCodes = {
   registry: 'missing-authentication',
   kernel: MISSING_AUTHENTICATION_KERNEL,

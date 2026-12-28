@@ -339,6 +339,9 @@ const KERNEL = {
 > &
   Record<string, NonRefutedRejectClass>
 
+/** The code of a round whose personas carry no tenant pair to judge: its hint adds the non-AuthZ pivot (`prove-host-gap.ts`). */
+export const TENANCY_PIVOT_CODE = 'invalid_tenant_attribution' satisfies keyof typeof KERNEL
+
 /** Tenancy oracle reject codes (`kernel/oracles/tenancy-*.ts`, `flow-canary.ts`, `field-scope-rls.ts`; `dual_tenant_abac_`). */
 export const TENANCY_REJECT_CODES: OracleRejectCodes = {
   registry: 'tenancy',

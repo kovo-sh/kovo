@@ -12,6 +12,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { NON_AUTHZ_PIVOT } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
@@ -219,7 +220,7 @@ describe('a) an owner setup answered by a non-2xx', () => {
 })
 
 describe('b) no victimCanary is the reason code plus the read-only pivot', () => {
-  it('a mutation-only mint or a GET-tagged setup adds only the read-only pivot', () => {
+  it('a mutation-only mint or a GET-tagged setup adds the read-only pivot, and the non-AuthZ one when nothing was planted', () => {
     const getSetup = [ex({ method: 'GET', roleTag: 'victimSetup', status: 200 })]
     for (const mints of [mutationOnly, [], [...seed, ...mutationOnly]]) {
       for (const exchanges of [[ex({ usedHandles: ['h1'] })], getSetup]) {
@@ -228,7 +229,7 @@ describe('b) no victimCanary is the reason code plus the read-only pivot', () =>
         const code = unsent ? 'victim_canary_handle_not_transmitted' : 'missing_host_victim_canary'
         assert.deepEqual(
           { reasonCode, hint },
-          { reasonCode: code, hint: `${code}: ${READ_ONLY_PIVOT}` },
+          { reasonCode: code, hint: `${code}: ${READ_ONLY_PIVOT}${unsent ? '' : `\n${NON_AUTHZ_PIVOT}`}` },
         )
       }
     }

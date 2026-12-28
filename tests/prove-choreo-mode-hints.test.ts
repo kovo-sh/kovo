@@ -13,6 +13,7 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { shapeCanaryFormat } from '../src/server/verify/coding-prove/prove-mint-formats.ts'
+import { NON_AUTHZ_PIVOT } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { missingOwnerCanaryDiagnostic } from '../src/server/verify/coding-prove/prove-missing-owner-diagnostic.ts'
 import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/prove-exchange-custody-leaves.ts'
 
@@ -117,7 +118,7 @@ describe('a) no-anchor hints are the reason code plus recorded steps', () => {
       const sent = [ex({ roleTag: 'victimSetup', usedHandles: [handle] })]
       assert.deepEqual(missingOwnerCanaryDiagnostic(mint, sent), {
         reasonCode: 'missing_host_victim_canary',
-        hint: `missing_host_victim_canary: ${READ_ONLY_PIVOT}`,
+        hint: `missing_host_victim_canary: ${READ_ONLY_PIVOT}\n${NON_AUTHZ_PIVOT}`,
       })
     }
     const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'kovo_tc_1' }]
