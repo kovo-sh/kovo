@@ -288,12 +288,9 @@ describe('wait_for_workers hostSummary.openWork', () => {
 describe('the sealed-effect reject hint', () => {
   it('closes this operation only and names its unproved sibling methods', () => {
     const hint = plainRejectHintOf({ kind: 'policy_effect_sealed', effect: 'disclosure' })
-    assert.ok(
-      hint?.diagnosis.endsWith(
-        'Do not prove this operation again: move on to other unproved operations ' +
-          '(including unproved sibling methods on this item path).',
-      ),
-      hint?.diagnosis,
+    assert.match(
+      hint?.diagnosis ?? '',
+      /Do not prove this operation again: move on to other unproved operations \(including unproved sibling methods on this item path\)\.$/,
     )
   })
 })
