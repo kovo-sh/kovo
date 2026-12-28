@@ -475,18 +475,20 @@ const statesSuccess = (key: string, value: unknown): boolean => {
 
 /**
  * A member of `envelope` that reports no error, so it counts no rows: `error: false`, `errors: []`, or a zero `code`
- * beside a member that {@link statesSuccess}. Alone, a zero `code` may be the failure value (`1` for success).
+ * beside a member that {@link statesSuccess}. Alone, a zero `code` may be the failure value (`1` for success). A member
+ * that only `echoesRow` data (the `success` column of the row the answer names) states nothing of the write.
  */
 const reportsNoError = (
   envelope: Record<string, unknown>,
   key: string,
   value: unknown,
+  echoesRow: (key: string, value: unknown) => boolean,
 ): boolean => {
   const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
   if (slot === 'errors') return Array.isArray(value) && value.length === 0
   if (slot === 'error') return statesSuccess(key, value)
   if (slot !== 'code' || (value !== 0 && value !== '0')) return false
-  return Object.entries(envelope).some(([k, v]) => statesSuccess(k, v))
+  return Object.entries(envelope).some(([k, v]) => statesSuccess(k, v) && !echoesRow(k, v))
 }
 
 /**
@@ -507,14 +509,16 @@ function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
   return sealed.readings.some(root => {
     const enclosing: Record<string, unknown>[] = []
     let none = false
+    /** The shown records of the innermost answered object's own ids that hold this very member. */
+    const rowsShowing = (key: string, value: unknown): readonly Record<string, unknown>[] =>
+      ownIdsOf(enclosing.at(-1) ?? {}).flatMap(id =>
+        (shown.get(id) ?? []).filter(row => Object.hasOwn(row, key) && sameJson(row[key], value)),
+      )
+    const echoesRow = (key: string, value: unknown): boolean => rowsShowing(key, value).length > 0
     const isRowData = (key: string, value: unknown): boolean => {
       const answered = enclosing.at(-1) ?? {}
-      const returnsWhole = (row: Record<string, unknown>): boolean =>
-        Object.keys(row).every(k => Object.hasOwn(answered, k))
-      return ownIdsOf(answered).some(id =>
-        shown
-          .get(id)
-          ?.some(row => Object.hasOwn(row, key) && returnsWhole(row) && sameJson(row[key], value)),
+      return rowsShowing(key, value).some(row =>
+        Object.keys(row).every(k => Object.hasOwn(answered, k)),
       )
     }
     const walked = walkJsonBounded(
@@ -527,7 +531,11 @@ function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
           onEntry: (key, value) => {
             if (isRowData(key, value)) return 'skip'
             const envelope = enclosing.at(-1)
-            if (envelope !== undefined && envelope === root && reportsNoError(envelope, key, value))
+            if (
+              envelope !== undefined &&
+              envelope === root &&
+              reportsNoError(envelope, key, value, echoesRow)
+            )
               return 'skip'
             if (Array.isArray(value) && value.length === 0) none = true
             return 'descend'

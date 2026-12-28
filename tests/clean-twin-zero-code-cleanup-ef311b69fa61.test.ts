@@ -25,21 +25,27 @@ const pinsOf = (id: string): Pinned['refusedThenDonePins'] => {
   const file = new URL(`./parity/corpus/${id}.json`, import.meta.url)
   return (JSON.parse(readFileSync(file, 'utf8')) as Pinned).refusedThenDonePins
 }
-const PINS = pinsOf('r305-write-held-zero-code-cleanup-ef311b69fa61-fp')
+const CASES = [
+  'r305-write-held-zero-code-cleanup-ef311b69fa61-fp',
+  // The answer names the row, whose own `success` / `ok` / `error` column states nothing of the delete.
+  'r305-write-held-row-echo-success-zero-code-e01ba86523ef-fp',
+]
 const subjectOf = (input: unknown): FuzzSubject => ({
   kind: 'oracle_input',
   oracle: 'same_tenant_refused_then_done',
   input,
 })
 
-test('@kernel every pin of the case reaches its verdict', () => {
-  assert.deepEqual([...new Set(PINS.map(p => p.side))], ['tp', 'fp'])
-  for (const p of PINS) {
-    const v = evaluateFuzzSubject(subjectOf(p.input))
-    assert.equal(v.confirmed, p.side === 'tp', p.id)
-    assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
-  }
-})
+for (const id of CASES)
+  test(`@kernel every pin of ${id} reaches its verdict`, () => {
+    const pins = pinsOf(id)
+    assert.deepEqual([...new Set(pins.map(p => p.side))], ['tp', 'fp'])
+    for (const p of pins) {
+      const v = evaluateFuzzSubject(subjectOf(p.input))
+      assert.equal(v.confirmed, p.side === 'tp', p.id)
+      assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
+    }
+  })
 
 test('@kernel clean twin: registered Family CS rejects in every variant', () => {
   const committed = pinsOf('r305-write-held-zero-effect-cleanup-bc83dd129acb-fp').find(
