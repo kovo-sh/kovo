@@ -304,15 +304,8 @@ test('invalid values and flag mixes are refused before the protocol change commi
     [['--list', '--priority', '1'], /cannot be combined with --list/],
     [['--priority', '1'], /requires a target/],
   ]
-  await Promise.all(
-    cases.map(async ([args, message]) => {
-      const result = await run(t, dir, args)
-      assert.equal(result.status, 1, args.join(' '))
-      assert.match(result.stderr, message)
-    }),
-  )
-  const { profiles } = await snapshot(dir)
-  assert.deepEqual([profiles[0].protocol, profiles[0].priority], ['responses', 120])
+  // One at a time: each process takes the data dir's exclusive lock.
+  for (const [args, message] of cases) await assertRefused(t, dir, args, message)
 
   const override = join(dir, 'override-credentials')
   mkdirSync(override, { mode: 0o700 })
@@ -323,6 +316,21 @@ test('invalid values and flag mixes are refused before the protocol change commi
   assert.equal(missing.status, 1)
   assert.match(missing.stderr, /no kovo\.sqlite/)
   assert.ok(!existsSync(absent), 'a mistyped data dir is not created')
+})
+
+test('a data dir held by a running server is refused, and the update works once it is free', async t => {
+  const dir = tempDir(t)
+  const [id] = await seed(dir, ['Pool Model'])
+  const args = ['--profile-id', id, '--protocol', 'chat-completions']
+  await withStore(dir, async storage => {
+    const held = await run(t, dir, args)
+    assert.equal(held.status, 1)
+    assert.match(held.stderr, /Another Kovo server is using this data directory/)
+    assert.equal(only(listModelProfiles(storage), id).protocol, 'responses')
+  })
+  const freed = await run(t, dir, args)
+  assert.equal(freed.status, 0, freed.stderr)
+  assert.equal(only((await snapshot(dir)).profiles, id).protocol, 'chat-completions')
 })
 
 test('--verify dials the new protocol first; a rejection keeps the old one and hides the key', async t => {
