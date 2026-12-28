@@ -6,8 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { connect, createServer, Server } from 'node:net'
-import type { AddressInfo, Socket } from 'node:net'
+import { connect, Server } from 'node:net'
+import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
@@ -18,6 +18,7 @@ import {
   FORK_CHECKOUT_BIND_RETRY_BACKOFF_MS,
   LAB_LOOPBACK_BIND_RETRY_BACKOFF_MS,
 } from '../src/server/run-safety-budgets.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import { createForkLoopbackForwarder } from '../src/server/runtime/lab/lab-proxy-relay.ts'
@@ -27,6 +28,7 @@ import { checkoutFork } from '../src/server/verify/coding-prove/prove-fork-check
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 
@@ -44,28 +46,23 @@ async function until(what: string, done: () => boolean): Promise<void> {
 async function silentForkSocket(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kfea-'))
   const open = new Set<Socket>()
-  const server = createServer({ allowHalfOpen: true }, socket => {
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const onConnection = (socket: Socket): void => {
+    socket.allowHalfOpen = true
     open.add(socket)
     socket.resume()
     socket.on('error', () => undefined)
     socket.on('close', () => open.delete(socket))
-  })
-  await new Promise<void>(resolve => server.listen(join(dir, 'fork.sock'), resolve))
-  t.after(() => {
-    for (const socket of open) socket.destroy()
-    server.close()
-    rmSync(dir, { recursive: true, force: true })
-  })
+  }
+  await listenDisposableStream(fromTest(t), onConnection, { socketPath: join(dir, 'fork.sock') })
   return { dir, open }
 }
 
 /** Send the first `refusals` port-0 binds to a held port; `onBind` runs as each one starts. */
 async function refuseBinds(t: TestContext, refusals: number, onBind: () => void = () => {}) {
   t.mock.method(console, 'warn', () => {})
-  const holder = createServer()
-  await new Promise<void>(resolve => holder.listen(0, '127.0.0.1', resolve))
-  t.after(() => void holder.close())
-  const held = (holder.address() as AddressInfo).port
+  const holder = await listenDisposableStream(fromTest(t), s => s.destroy(), { host: '127.0.0.1' })
+  const held = holder.kind === 'tcp' ? holder.port : assert.fail('tcp listener expected')
   const real = Server.prototype.listen as (this: Server, ...args: unknown[]) => Server
   const servers: Server[] = []
   t.mock.method(Server.prototype, 'listen', function (this: Server, ...args: unknown[]) {

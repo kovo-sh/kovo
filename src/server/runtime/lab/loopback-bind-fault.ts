@@ -5,8 +5,10 @@
 import { randomInt } from 'node:crypto'
 
 /** The raw fields Node puts on a refused bind; one it left out reads `undefined`. */
-export type LoopbackBindFault = Pick<NodeJS.ErrnoException, 'errno' | 'syscall'> & {
+export interface LoopbackBindFault {
   readonly code: 'EADDRINUSE'
+  readonly errno: number | undefined
+  readonly syscall: string | undefined
   readonly address: string | undefined
   readonly port: number | undefined
 }
