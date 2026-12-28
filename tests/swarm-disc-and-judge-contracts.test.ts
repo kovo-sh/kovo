@@ -41,6 +41,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED, boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const enforce = () => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
 const tripsOf = (scope: ContractScope) => scope.trips().map(t => [t.first.id, t.count])
@@ -271,6 +272,7 @@ describe('worker sessions', () => {
       admitTurn: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 64_000,
       toolOutputMaxBytes: 16_384,
       scratchRoot: tmp(),

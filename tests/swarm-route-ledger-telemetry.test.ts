@@ -45,6 +45,7 @@ import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const TARGET = 'http://app-a.test'
 const dirs: string[] = []
@@ -300,6 +301,7 @@ describe('(f) a child re-reads the board before it exits', () => {
       admitTurn: () => true,
       budgetUsd: 1,
       deadlineMs: () => null,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: tempDir(),

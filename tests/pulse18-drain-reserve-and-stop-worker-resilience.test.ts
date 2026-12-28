@@ -52,6 +52,7 @@ import {
 } from './helpers/kernel-port-test-factory.ts'
 import { noHostSummary } from './helpers/host-summary.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const DRAIN_MS = 8_000
 const T0 = 1_700_000_000_000
@@ -315,6 +316,7 @@ function settlementPool(deadlineMs: () => number | null) {
     admitTurn: () => !run.signal.aborted,
     budgetUsd: 5,
     deadlineMs,
+    outage: UNMETERED_OUTAGE,
     contextWindow: 200_000,
     toolOutputMaxBytes: 64_000,
     scratchRoot,

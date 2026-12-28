@@ -35,6 +35,7 @@ import {
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { HOST_ONLY_TEST_WORKSPACES, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -170,6 +171,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       admitTurn: () => !controller.signal.aborted,
       budgetUsd: 1,
       deadlineMs: () => null,
+      outage: UNMETERED_OUTAGE,
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,

@@ -29,6 +29,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-prelude.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { HOST_ONLY_TEST_WORKSPACES, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -85,6 +86,7 @@ function poolHarness(scratchRoot: string) {
     admitTurn: () => true,
     budgetUsd: 1,
     deadlineMs: () => null,
+    outage: UNMETERED_OUTAGE,
     contextWindow: 200_000,
     toolOutputMaxBytes: 64_000,
     scratchRoot,

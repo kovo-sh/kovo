@@ -18,6 +18,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
+import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
 /** An idle pool (no running child: every `wait()` returns at once) over a fresh board. */
 function idlePool() {
@@ -47,6 +48,7 @@ function idlePool() {
     admitTurn: () => !controller.signal.aborted,
     budgetUsd: 1,
     deadlineMs: () => null,
+    outage: UNMETERED_OUTAGE,
     contextWindow: 200_000,
     toolOutputMaxBytes: 64_000,
     scratchRoot: '/nonexistent',
