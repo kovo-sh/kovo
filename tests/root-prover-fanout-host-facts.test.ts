@@ -84,7 +84,12 @@ function surface() {
     },
     prove: (method: string, path: string, persona = 'alice') => {
       const verdict = judgedVerdictOf('open')
-      const by = { oracle: 'intra_tenant_rbac', persona, verdict, reasonCode: 'public_operation_veto' }
+      const by = {
+        oracle: 'intra_tenant_rbac',
+        persona,
+        verdict,
+        reasonCode: 'public_operation_veto',
+      }
       assert.equal(ledger.recordProve({ origin: TARGET, method, path, ...by }).kind, 'recorded')
     },
   }

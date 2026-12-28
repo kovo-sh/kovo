@@ -390,7 +390,8 @@ export function unprovedOperationsOf(
     } else if (redirected.length > 0 && mounted === null)
       redirectOnly.push({ ...row, access, personas: redirected, locations: locationsOf(o.answers) })
     // What the source spelling stands for, unless that one is settled.
-    if (mounted?.record && !settledCoverageOf(mounted.record).outstanding.includes('authz')) continue
+    if (mounted?.record && !settledCoverageOf(mounted.record).outstanding.includes('authz'))
+      continue
     const { key, method, template } = mounted?.operation ?? operation
     const listed = { op: key, origin }
     if (o.sources.includes('source_attested')) sourceRoutes.set(placeOf(origin, key), listed)

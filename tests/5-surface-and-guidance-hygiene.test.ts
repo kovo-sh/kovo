@@ -47,7 +47,11 @@ function surface() {
     )
   const prove = (op: string, verdict: ProofSettlementState) => {
     const [method = '', path = ''] = op.split(' ')
-    const by = { oracle: 'intra_tenant_rbac', persona: 'principal_b', reasonCode: 'public_operation_veto' }
+    const by = {
+      oracle: 'intra_tenant_rbac',
+      persona: 'principal_b',
+      reasonCode: 'public_operation_veto',
+    }
     assert.equal(ledger.recordProve({ origin: A, method, path, verdict, ...by }).kind, 'recorded')
   }
   /** Three live shapes: the least the mount inference reads a prefix from. */
