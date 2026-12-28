@@ -124,6 +124,8 @@ Kovo checks the file before it starts anything, and refuses:
 - any mount of the Docker socket (`docker.sock`);
 - bind mounts, build contexts and env files outside the repo;
 - `external` volumes or networks (the lab gets its own);
+- network settings that Kovo makes itself: a `driver` other than `bridge`, any `driver_opts` (such as a bridge name or
+  `enable_icc`), `enable_ipv6`, and a fixed `ipv4_address` for a service. Several networks and aliases are fine;
 - a lab network that sets its own subnet in `ipam.config`, a service or volume named `kovo-trust`, and a service named
   `kovo-ext`, `mock-idp` or `mock-smtp` (Kovo's own mail catcher and sign-in provider, in every lab);
 - a service, alias or volume named `supabase` or `supabase-…`: Kovo runs Supabase itself (see
