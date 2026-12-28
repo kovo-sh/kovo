@@ -82,57 +82,59 @@ function harness(t: TestContext) {
     routeLedger: adapter,
     spillRouteCoverage: () => root.spillRouteCoverage(),
   })
-  root.spillRouteCoverage()
   return {
     adapter,
     footer: () => root.hostFacts(),
-    spilled: (): RouteCoverageFacts =>
-      JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8')),
-    respill: () => root.spillRouteCoverage(),
+    spilled: async (): Promise<RouteCoverageFacts> => {
+      await root.flushRouteCoverage()
+      return JSON.parse(readFileSync(join(hostDir, 'route-coverage.json'), 'utf8'))
+    },
     register: (batch: string) => sink.registerRoutes('w1', batch),
   }
 }
 
 describe('declared_spec_ops', () => {
-  it('is an explicit 0 without a spec, source routes included', t => {
+  it('is an explicit 0 without a spec, source routes included', async t => {
     const h = harness(t)
-    assert.equal(h.spilled().declared_spec_ops, 0)
+    assert.equal((await h.spilled()).declared_spec_ops, 0)
     assert.match(h.footer(), / declared_spec_ops=0 /)
     assert.equal(h.register('GET /orders src/orders/a.x:1').kind, 'registered')
-    assert.equal(h.spilled().declared_spec_ops, 0)
+    assert.equal((await h.spilled()).declared_spec_ops, 0)
     assert.match(h.footer(), / declared_spec_ops=0 /)
   })
 
-  it('is the exact number of distinct spec operations', t => {
+  it('is the exact number of distinct spec operations', async t => {
     const h = harness(t)
     h.adapter.seedDeclaredRoutes([
       { method: 'GET', pathTemplate: '/orders/{id}' },
       { method: 'GET', pathTemplate: '/orders/{orderId}' },
       { method: 'POST', pathTemplate: '/orders' },
     ])
-    h.respill()
-    assert.equal(h.spilled().declared_spec_ops, 2)
+    assert.equal((await h.spilled()).declared_spec_ops, 2)
     assert.match(h.footer(), / declared_spec_ops=2 /)
   })
 })
 
 describe('unanchored sibling files', () => {
-  it('lists the direct siblings of a route file and drops one once a route names it', t => {
+  it('lists the direct siblings of a route file and drops one once a route names it', async t => {
     const h = harness(t)
-    assert.deepEqual(h.spilled().unanchored_sibling_files, [])
+    assert.deepEqual((await h.spilled()).unanchored_sibling_files, [])
     assert.doesNotMatch(h.footer(), /unanchored_sibling_files/)
 
     h.register('GET /orders src/orders/a.x:1')
     // Not the nested or unanchored directories, the symlink or the secret file.
-    assert.deepEqual(h.spilled().unanchored_sibling_files, ['src/orders/b.y', 'src/orders/c'])
+    assert.deepEqual((await h.spilled()).unanchored_sibling_files, [
+      'src/orders/b.y',
+      'src/orders/c',
+    ])
     assert.match(h.footer(), / unanchored_sibling_files=2 /)
 
     h.register('POST /orders src/orders/b.y:1')
-    assert.deepEqual(h.spilled().unanchored_sibling_files, ['src/orders/c'])
+    assert.deepEqual((await h.spilled()).unanchored_sibling_files, ['src/orders/c'])
     assert.match(h.footer(), / unanchored_sibling_files=1 /)
 
     h.register('DELETE /orders src/orders/c:1')
-    assert.deepEqual(h.spilled().unanchored_sibling_files, [])
+    assert.deepEqual((await h.spilled()).unanchored_sibling_files, [])
     assert.doesNotMatch(h.footer(), /unanchored_sibling_files/)
   })
 

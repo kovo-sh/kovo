@@ -57,7 +57,6 @@ import {
   rootFooterSegments,
   splitTotal,
   writeFinishFacts,
-  writeRouteCoverage,
   type FinishFacts,
   type RejectClassCount,
   type RootFooterFacts,
@@ -100,7 +99,7 @@ import {
 import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
-import { UnownedQueueFeed } from './unowned-queue.ts'
+import { RouteCoverageSpill } from './route-coverage-spill.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
@@ -247,12 +246,10 @@ export class RootOrchestrator {
   private finished: TerminalDisposition | null = null
   /** Results appended since the last served turn that read them (`acknowledgeDeliveries`). */
   private unread: UnreadDelivery = NOTHING_UNREAD
-  /** What `wait_for_workers` already told the Root's live context of the unowned queue. */
-  private readonly queueFeed = new UnownedQueueFeed()
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
   private plane: RunSharedPlane | null = null
-  /** Path of the latest `route-coverage.json` spill (`null` until the first one). */
-  private routeCoverageFile: string | null = null
+  /** The `route-coverage.json` writer, bound with the plane. */
+  private coverage: RouteCoverageSpill | null = null
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
@@ -285,7 +282,13 @@ export class RootOrchestrator {
 
   /** Bind the run-shared plane (known once the Root's workspace opens) every later `finish_scan` spills into. */
   bindSharedPlane(plane: RunSharedPlane): void {
+    const { host } = this.o
     this.plane = plane
+    this.coverage = new RouteCoverageSpill(
+      plane,
+      () => host.routeCoverage(),
+      name => host.counter(name),
+    )
   }
 
   /** One non-control tool result (`bash`) was appended to the Root's current turn: unread until its next turn. */
@@ -293,10 +296,25 @@ export class RootOrchestrator {
     this.unread = { ...this.unread, toolResults: this.unread.toolResults + 1 }
   }
 
-  /** (Re)write `/kovo-shared/route-coverage.json` (each round fold and `finish_scan`); counted while unbound. */
+  /** Ask for a rewrite of `/kovo-shared/route-coverage.json` in the background (`kovo-board route`). */
   spillRouteCoverage(): void {
-    if (this.plane === null) return this.o.host.counter('root.route_coverage.plane_unbound')
-    this.routeCoverageFile = writeRouteCoverage(this.plane, this.o.host.routeCoverage())
+    this.boundCoverage()?.request()
+  }
+
+  /** The same, settled once every fact recorded so far is on disk (boot, each round fold and `finish_scan`). */
+  async flushRouteCoverage(): Promise<void> {
+    await this.boundCoverage()?.flush()
+  }
+
+  /** The run's last coverage write; later requests write nothing. */
+  async closeRouteCoverage(): Promise<void> {
+    await this.boundCoverage()?.close()
+  }
+
+  /** The bound writer; a call before a run plane exists is counted. */
+  private boundCoverage(): RouteCoverageSpill | null {
+    if (this.coverage === null) this.o.host.counter('root.route_coverage.plane_unbound')
+    return this.coverage
   }
 
   /**
@@ -305,11 +323,6 @@ export class RootOrchestrator {
    */
   acknowledgeDeliveries(): void {
     this.unread = NOTHING_UNREAD
-  }
-
-  /** A checkpoint reset opened a fresh context: the next `wait_for_workers` states the whole unowned queue again. */
-  noteFreshContext(): void {
-    this.queueFeed.restart()
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -401,7 +414,7 @@ export class RootOrchestrator {
       budgetUsd: cfg.budgetUsd,
       maxChildren: this.liveMaxChildren().maxChildren,
       secondsLeft: this.secondsLeft(),
-      routeCoverageFile: this.routeCoverageFile,
+      routeCoverageFile: this.coverage?.file ?? null,
     }
   }
 
@@ -508,7 +521,7 @@ export class RootOrchestrator {
     if (waitSec !== undefined && (typeof waitSec !== 'number' || !(waitSec > 0)))
       return refusal('wait_for_workers: waitSec must be a positive number')
     const delivery = await this.o.host.waitForWorkers(waitSec, () =>
-      rootHostSummaryOf(this.surface(), this.queueFeed),
+      rootHostSummaryOf(this.surface()),
     )
     const { reports, openLeads } = this.unread
     this.unread = {
@@ -587,7 +600,7 @@ export class RootOrchestrator {
     const held = inFlight === null ? null : await this.joinChildrenInFlight(inFlight)
     const unread = spent || held !== null ? null : this.unreadDelivery()
     if (unread !== null) return output(unread)
-    const spill = this.spillFinishFacts(
+    const spill = await this.spillFinishFacts(
       disposition,
       held === null ? 'accepted' : 'held_children_in_flight',
     )
@@ -606,16 +619,16 @@ export class RootOrchestrator {
   }
 
   /** Write `finish-facts.json` (full lists); `null` (counted) while no run plane is bound. */
-  private spillFinishFacts(
+  private async spillFinishFacts(
     disposition: TerminalDisposition,
     status: FinishFacts['status'],
-  ): string | null {
+  ): Promise<string | null> {
     const { host, board } = this.o
     if (this.plane === null) {
       host.counter('root.finish.facts_plane_unbound')
       return null
     }
-    this.spillRouteCoverage()
+    await this.flushRouteCoverage()
     const events = board.readDeltaSince(0).events
     const footer = this.footerFacts(events)
     const path = writeFinishFacts(this.plane, {

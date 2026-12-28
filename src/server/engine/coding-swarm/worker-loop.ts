@@ -461,7 +461,7 @@ class MinimalCodingWorker {
   private async appendResumeFacts(): Promise<void> {
     this.seenResets = this.session.checkpointResets
     const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
-    this.roleProgress = role.restartRoleProgress(this.o.role)
+    this.roleProgress = role.FRESH_ROLE_PROGRESS // the fresh context was shown no footer
     const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
     await this.session.append(
       { role: 'user', content },
@@ -521,11 +521,14 @@ class MinimalCodingWorker {
     if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.servesHostSide(p)))) {
       const r = await this.shellExec.exec(sandbox, command, stdin, timeout)
       this.observer.shellAnswered(facts, r)
+      if (r.kind === 'answered' && r.output.exitCode === 0)
+        this.o.ledger.sourceRoutes.noteShellCommand(argv)
       // A shell command is never live-probe progress: only `kovo-run` explores advance `explores_since_prove`.
       return r.output
     }
     this.counter('tool.read_only')
     const served = await this.scratch.readOnly(argv, rt.repo)
+    if (served?.exitCode === 0) this.o.ledger.sourceRoutes.noteShellCommand(argv)
     return (
       served ?? {
         exitCode: 127,

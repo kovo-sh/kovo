@@ -110,10 +110,10 @@ describe('board leads', () => {
       kind: 'model_authored',
     }).event
     board.leads.claim(seq, 'w2', boardLeadHost())
-    const check = () => stoppedWorkerHoldsNoClaim(board.leads.rows(), 'w2')
+    const check = () => stoppedWorkerHoldsNoClaim(board.leads, 'w2')
     const scope = assertTrips('engine.board.lead_claim_conservation', check)
     assert.deepEqual(scope.trips()[0]?.first.facts, { held: 1, first: seq })
-    stoppedWorkerHoldsNoClaim(board.leads.rows(), 'w3')
+    stoppedWorkerHoldsNoClaim(board.leads, 'w3')
     board.recordWorkerLifecycle('w2', { phase: 'stopped', cause: FINISHED })
     check()
   })

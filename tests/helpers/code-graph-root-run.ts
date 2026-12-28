@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   UNRECORDED_TURN0,
   type Turn0Timeline,
@@ -66,6 +67,8 @@ export async function runRootOverCorpus(
   })
   let planeDir = ''
   let summary = ''
+  /** `route-coverage.json` as the engine left it, read when it releases the Root's workspace. */
+  const closed: RouteCoverageFacts[] = []
   const seen: SwarmLlmRequest['messages'][] = []
   const coverage: RouteCoverageFacts[] = []
   const llm: SwarmLlmPort = {
@@ -76,6 +79,7 @@ export async function runRootOverCorpus(
     complete: async req => {
       const call = turns[seen.length] ?? assert.fail(`unscripted turn ${seen.length}`)
       seen.push(structuredClone(req.messages))
+      await sleep(100) // the coverage file is written behind the turn that changed it
       coverage.push(JSON.parse(readFileSync(join(planeDir, 'route-coverage.json'), 'utf8')))
       const [name, args] = call
       const fn = { name, arguments: JSON.stringify(args) }
@@ -112,7 +116,11 @@ export async function runRootOverCorpus(
         const ws = await sandbox.openWorkspace(id, signal)
         planeDir = ws.shared.hostDir
         summary = readFileSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE), 'utf8').trimEnd()
-        return ws
+        const release = async () => {
+          closed.push(JSON.parse(readFileSync(join(planeDir, 'route-coverage.json'), 'utf8')))
+          await ws.release()
+        }
+        return { ...ws, release }
       },
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },
@@ -132,7 +140,7 @@ export async function runRootOverCorpus(
       deadlineMs: undefined,
       signal: undefined,
     })
-    return { seen, coverage, summary, result }
+    return { seen, coverage, closed, summary, result }
   } finally {
     await surface.drainCodeGraph()
     await sandbox.dispose()

@@ -1,6 +1,7 @@
 /**
  * The `kovo-board` host builtin: `note` / `fact` / `lead` posts on the run's one `SwarmBoard`, the lead lifecycle verbs
- * `leads` / `claim` / `attach` / `acquit` (`board-lead-lifecycle.ts`), and `route` rows for the run's `SourceRouteSink` (never a
+ * `leads` / `claim` / `attach` / `acquit` (`board-lead-lifecycle.ts`), the open work `open` lists and `claim` also takes
+ * (`board-frontier.ts`), and `route` rows for the run's `SourceRouteSink` (never a
  * board post). `source-leads.ts` serves it to every session; `tool-surface.ts` renders
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
@@ -21,6 +22,13 @@ import {
   type BoardLeadRow,
   type LeadWireRow,
 } from './board-lead-lifecycle.ts'
+import {
+  claimNameOf,
+  claimOf,
+  frontierItemNamed,
+  renderFrontierItem,
+  type FrontierItem,
+} from './board-frontier.ts'
 import {
   APP_PRELUDE_FILE,
   KOVO_SHARED_DIR,
@@ -45,7 +53,8 @@ import type { CodingSwarmToolOutput } from './tool-surface.ts'
 export const KOVO_BOARD_USAGE =
   "kovo-board note <text> | kovo-board fact [--prelude | --route 'METHOD /path' --oracle <id>] <text> | " +
   "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] <text> " +
-  '(--route, --at or both) | kovo-board leads [--open] | kovo-board claim <lead#> | ' +
+  '(--route, --at or both) | kovo-board leads [--open] | kovo-board open | ' +
+  "kovo-board claim (<lead#> | 'METHOD /path' | <dir>/) | " +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] | " +
   'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> [guard] ' +
@@ -74,7 +83,8 @@ const LEAD_ROUTE_HINT =
  * A lead with neither is refused. `route` registers one line of source-declared routes, or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method).
  *
  * `leads` lists the whole run's leads with their state (`--open`: the open ones and those this worker holds),
- * `claim` takes one for this worker, and `acquit` rules a held lead out on a basis the host checks, for the live board only.
+ * `open` lists the operations and source directories nobody else holds, `claim` takes a lead or one of those rows for
+ * this worker until it stops, and `acquit` rules a held lead out on a basis the host checks, for the live board only.
  * Every post is a team coordination note: only a sealed prove round enters Tier 1 confirmation or Tier 2 policy review.
  * A refused verb exits 2 and changes nothing.
  */
@@ -88,7 +98,8 @@ export function runKovoBoardCommand(
 ): CodingSwarmToolOutput {
   const [kind, ...rest] = argv
   if (kind === 'leads') return listBoardLeads(board, workerId, rest, host)
-  if (kind === 'claim') return claimBoardLead(board, workerId, rest, sources, host)
+  if (kind === 'open') return listOpenWork(board, workerId, rest, sources)
+  if (kind === 'claim') return claimBoardRow(board, workerId, rest, sources, host)
   if (kind === 'attach') return attachLeadRoute(board, workerId, rest, sources)
   if (kind === 'acquit') return acquitBoardLead(board, workerId, rest, stdin, sources, host)
   if (kind === 'route') return registerSourceRoutes(sources, workerId, boardTextOf(rest, stdin))
@@ -309,6 +320,60 @@ function observedWireOf(rows: readonly LeadWireRow[]): string {
   return [...first.values()].join(', ') || 'unprobed'
 }
 
+/** Who holds a frontier row, as its reader sees it. */
+function frontierStateOf(
+  board: SwarmBoard,
+  workerId: string,
+  item: FrontierItem,
+): 'open' | 'held_by_you' | 'held_by_other' {
+  const holder = board.leads.frontierHolderOf(claimOf(item), workerId)
+  if (holder === null) return 'open'
+  return holder === workerId ? 'held_by_you' : 'held_by_other'
+}
+
+/** `kovo-board open`: one tab-separated `OP` / `DIR` row per piece of open work no other worker holds. */
+function listOpenWork(
+  board: SwarmBoard,
+  workerId: string,
+  rest: readonly string[],
+  sources: SourceRouteSink,
+): CodingSwarmToolOutput {
+  if (rest.length > 0)
+    return boardUsageError('kovo-board open: takes no arguments; pipe its rows to rg')
+  const frontier = sources.frontier()
+  if (frontier.kind === 'refused') return boardUsageError(`kovo-board open: ${frontier.reason}`)
+  const lines = frontier.items.flatMap(item => {
+    const state = frontierStateOf(board, workerId, item)
+    return state === 'held_by_other' ? [] : [renderFrontierItem(item, state)]
+  })
+  return { exitCode: 0, text: lines.join('\n') || 'no open work' }
+}
+
+/** `kovo-board claim`: a lead by its number, else an operation or a source directory by the name `open` prints. */
+function claimBoardRow(
+  board: SwarmBoard,
+  workerId: string,
+  rest: readonly string[],
+  sources: SourceRouteSink,
+  host: BoardLeadHost,
+): CodingSwarmToolOutput {
+  const name = rest.join(' ').trim()
+  if (name === '' || leadSeqOf(rest[0]) !== null)
+    return claimBoardLead(board, workerId, rest, sources, host)
+  const frontier = sources.frontier()
+  if (frontier.kind === 'refused') return boardUsageError(`kovo-board claim: ${frontier.reason}`)
+  const target = frontierItemNamed(frontier.items, name)
+  if (target.kind === 'refused') return boardUsageError(`kovo-board claim: ${target.reason}`)
+  const claim = claimOf(target.item)
+  const out = board.leads.claimFrontier(claim, workerId, host)
+  if (out.kind === 'refused') return boardUsageError(`kovo-board claim: ${out.reason}`)
+  const observed = claim.kind === 'operation' ? ` observed_wire=${observedWireOf(out.wire)}` : ''
+  return {
+    exitCode: 0,
+    text: `claimed ${claimNameOf(claim)}${observed}\n${renderFrontierItem(target.item, 'held_by_you')}`,
+  }
+}
+
 /** `kovo-board claim <lead#>`: the lead, what the wire already answered on its route, and its anchored source lines. */
 function claimBoardLead(
   board: SwarmBoard,
@@ -320,7 +385,8 @@ function claimBoardLead(
   const seq = leadSeqOf(rest[0])
   if (seq === null || rest.length !== 1)
     return boardUsageError(
-      `kovo-board claim: name one lead number (kovo-board leads --open); ${COMPOUND_NUMBER_HINT}`,
+      `kovo-board claim: name one lead number (kovo-board leads --open) or one row of kovo-board open; ` +
+        COMPOUND_NUMBER_HINT,
     )
   const claim = board.leads.claim(seq, workerId, host)
   if (claim.kind === 'refused') return boardUsageError(`kovo-board claim: ${claim.reason}`)

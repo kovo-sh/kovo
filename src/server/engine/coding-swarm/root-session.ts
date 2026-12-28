@@ -6,7 +6,8 @@
  *
  *   - tools: the Root's list is `bash` + the run-constant Root control tools (`spawn_worker` stays offered even when
  *     `max_children === 0`: KV-prefix invariance); a child gets exactly `[bash]`;
- *   - board delivery: the Root reads every foreign board event; a child reads its O(N) scoped view
+ *   - board delivery: the Root reads every foreign board event no other channel already gives it (`isRootDelta`:
+ *     never a worker's lifecycle or an area lead); a child reads its O(N) scoped view
  *     (`SwarmBoard.readScopedDeltaFor`: confirmations, notes addressed to it, overlapping-area lifecycle), counted as
  *     `coding_swarm.board.scoped_delivery`;
  *   - control dispatch: Root control calls go to the run's `RootOrchestrator`; `spawn_worker` / `message_worker` /
@@ -37,7 +38,12 @@ import {
   type RootFooterDeltaState,
 } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
-import type { SwarmBoard, SwarmBoardDelta } from './swarm-board.ts'
+import {
+  ROOT_ONLY_LEAD_AREA,
+  type SwarmBoard,
+  type SwarmBoardDelta,
+  type SwarmBoardEvent,
+} from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
 import {
   CODING_SWARM_TOOLS,
@@ -95,20 +101,76 @@ export function sessionTools(role: SwarmSessionRole): readonly SwarmLlmToolDef[]
   }
 }
 
+/** The session a board view is read for. */
+interface BoardReader {
+  readonly board: SwarmBoard
+  readonly role: SwarmSessionRole
+  readonly workerId: string
+}
+
 /**
- * Board events after `cursor` the session has not seen: the Root reads every event another session posted; a child
- * reads its scoped view (each delivered event counted). The returned cursor is always the board head.
+ * Whether a board event reaches the running Root as a board line. Two kinds would only repeat another channel: a
+ * worker's lifecycle (the `spawn_worker` answer, then its `wait_for_workers` report; `active_children` in between) and a
+ * lead on a worker's area (its poster proves it; `openLeads` hands over every one still open, and the footer counts them).
+ */
+function isRootDelta(e: SwarmBoardEvent): boolean {
+  switch (e.kind) {
+    case 'confirmed':
+      return true
+    case 'lifecycle':
+      return false
+    case 'note':
+      switch (e.audience) {
+        case 'board':
+        case 'worker':
+        case 'fact':
+        case 'all_workers':
+        case 'attempt_group':
+          return true
+        case 'lead':
+          return e.targetArea === ROOT_ONLY_LEAD_AREA
+        default:
+          return assertNever(e, 'SwarmNoteAudience')
+      }
+    default:
+      return assertNever(e, 'SwarmBoardEvent')
+  }
+}
+
+const foreignEventsOf = ({ board, workerId }: BoardReader, cursor: number): SwarmBoardDelta => {
+  const delta = board.readDeltaSince(cursor)
+  return { cursor: delta.cursor, events: delta.events.filter(e => e.workerId !== workerId) }
+}
+
+/**
+ * The board a session opens on. A checkpointed Root's fresh context holds none of its earlier turns, so nothing is
+ * redundant there: it reads every event another session posted.
+ */
+export function openingBoardEvents(s: BoardReader, counter: SwarmCounter): SwarmBoardDelta {
+  switch (s.role.kind) {
+    case 'root':
+      return foreignEventsOf(s, 0)
+    case 'subworker':
+      return unseenBoardEvents(s, 0, counter)
+    default:
+      return assertNever(s.role, 'SwarmSessionRole')
+  }
+}
+
+/**
+ * Board events after `cursor` the running session has not seen: the Root reads another session's by `isRootDelta`; a
+ * child reads its scoped view (each delivered event counted). The returned cursor is always the board head.
  */
 export function unseenBoardEvents(
-  s: { readonly board: SwarmBoard; readonly role: SwarmSessionRole; readonly workerId: string },
+  s: BoardReader,
   cursor: number,
   counter: SwarmCounter,
 ): SwarmBoardDelta {
   const { board, role, workerId } = s
   switch (role.kind) {
     case 'root': {
-      const delta = board.readDeltaSince(cursor)
-      return { cursor: delta.cursor, events: delta.events.filter(e => e.workerId !== workerId) }
+      const delta = foreignEventsOf(s, cursor)
+      return { cursor: delta.cursor, events: delta.events.filter(isRootDelta) }
     }
     case 'subworker': {
       const delta = board.readScopedDeltaFor(workerId, cursor)
@@ -205,12 +267,6 @@ export interface RoleProgressState {
 
 /** A fresh session's baseline: its first `[host progress]` line carries every fact. */
 export const FRESH_ROLE_PROGRESS: RoleProgressState = { footer: FRESH_ROOT_FOOTER }
-
-/** The baseline after a checkpoint reset: the fresh context was shown neither the footer nor the unowned queue. */
-export function restartRoleProgress(role: SwarmSessionRole): RoleProgressState {
-  if (role.kind === 'root') role.orchestrator.noteFreshContext()
-  return FRESH_ROLE_PROGRESS
-}
 
 /**
  * Role facts appended to the `[host progress]` line, against what the session was already shown (`state`) and returned

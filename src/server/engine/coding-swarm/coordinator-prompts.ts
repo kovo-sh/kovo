@@ -7,7 +7,7 @@
  *     run-shared wire index. The Root owns the full loop (read, explore, prove) and is
  *     told to fan out over disjoint unvisited areas before its own deep-dives; how many workers and which areas stay
  *     its judgment (no lens, lane, class cue or worker count), beside the timing fact that initial spawns made before
- *     the first `kovo-run` overlap the host's fork prewarm, and the unproved served routes idle slots can prove now.
+ *     the first `kovo-run` overlap the host's fork prewarm, and the open work every session pulls from itself.
  *     On a `--focus-report` run 2 factual lines name the staged report doc; on a dev-only `--focus-endpoint` run 1 line
  *     naming the operator endpoints to explore and verify first.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
@@ -114,26 +114,18 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
       'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
       'to add facts for a running worker, message_worker it.',
-    'Unowned queue: every wait_for_workers result carries unownedOperations, all operations with an outstanding proof ' +
-      'family that no worker claimed a lead on: answered 2xx or 3xx, or named by source or a spec, sent or not. Each row ' +
-      'has method, pathTemplate, origin, answeringPersonas (statuses per persona; {}: never sent), personaCoverage ' +
-      '(cross_persona_2xx, single_persona_2xx, redirect_only or unserved; a single_persona_2xx row only needs the same ' +
-      'request replayed as another persona), proveAttempts and outstandingProofFamilies. A later result ' +
-      'lists only new or changed rows and the removed ones; every other earlier row still stands. ' +
-      'With no worker running, wait_for_workers returns at once.',
-    'Prove fan-out: while the queue has rows, idle_worker_slots > 0 and budget is left, keep spawning parallel prove ' +
-      'workers on small named batches of related rows, beside the area workers still reading and ' +
-      'without waiting for every directory to be explored. Put each exact operation, origin, answering personas and ' +
-      'outstanding families in the brief. The host does not read briefs: a row you briefed stays listed until its worker ' +
-      'claims a lead on it or the kernel judges it, so do not brief it twice.',
-    'Unowned rows: no worker is assigned to an unproved_* row, unproved_delete_beside_collection_403 and the writes ' +
-      'included, until you spawn one on it. The served_2xx leads beside open_leads are unclaimed too: each names a ' +
-      'verified source line and a route the wire already answered 2xx.',
+    'Open work: kovo-board open lists every row nobody else holds, one per line for rg. OP: an operation with an ' +
+      'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx only needs the same ' +
+      'request replayed as another persona), or a method its server declared that nobody sent. DIR: an indexed source ' +
+      'directory with readFiles/indexedFiles and anchoredFiles: raw counts, never proof that it was reviewed. ' +
+      "kovo-board claim 'METHOD /path' or kovo-board claim <dir>/ takes a row for one session; a stopped worker's rows " +
+      'reopen by themselves.',
+    'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
+      'out. Spawn into an idle slot for an independent area, and claim a row yourself before you work on it.',
     'Negative notes: a "dead" or "skip" note counts only for the exact fixtures / object instances it lists. It never ' +
       'rules out an unsent_mutating_ops row while another fixture or instance is untested; ask for the list in each brief.',
     'Worker briefs: give each worker one cohesive module or directory (not a bundle of several) and concrete starting ' +
-      'points, taken from the unvisited_graph_dirs and unsent operations of route-coverage.json. As workers exit, spawn ' +
-      'replacements for the disjoint unvisited_graph_dirs left while idle_worker_slots > 0.',
+      'points, taken from kovo-board open.',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')

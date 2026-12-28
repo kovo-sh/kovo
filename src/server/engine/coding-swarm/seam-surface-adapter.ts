@@ -55,6 +55,7 @@ import {
   declaredMultiplexOf,
   multiplexSuffixOf,
 } from '../../discovery/route-ir/declared-spec-routes.ts'
+import { frontierItemsOf, type FrontierItem, type SourceDirRow } from './board-frontier.ts'
 import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
 import { DeclaredGraphqlSurface, type DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import {
@@ -88,6 +89,7 @@ import {
   unprovedOperationsOf,
   unprovedTallyOf,
   type CrossPersonaRow,
+  type OpenOperationRow,
   type PartlyJudgedRow,
   type RedirectOnlyRow,
   type RefusedCollectionRow,
@@ -133,6 +135,8 @@ export interface SurfaceCoverage {
   readonly unproved_redirect_only: readonly RedirectOnlyRow[]
   readonly unproved_delete_beside_collection_403: readonly RefusedCollectionRow[]
   readonly partly_judged: readonly PartlyJudgedRow[]
+  /** Every operation with a proof family still open: the `OP` rows of `kovo-board open`, claimed ones included. */
+  readonly open_operations: readonly OpenOperationRow[]
   /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
   readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
   readonly get_only_paths: readonly GetOnlyPathRow[]
@@ -147,6 +151,8 @@ export interface SurfaceCoverage {
   readonly unvisited_graph_dirs: readonly string[] | null
   /** Source files the code graph indexed, or has no grammar for, that no verified anchor names (`null`: no graph). */
   readonly unvisited_graph_files: readonly string[] | null
+  /** Every indexed directory with its raw file counts: the `DIR` rows of `kovo-board open` (`null`: no graph). */
+  readonly source_dirs: readonly SourceDirRow[] | null
 }
 
 /** Raw surface counts (the footer's `unproved_*`, `siblings`, and `route_ledger` through `unvisited_graph_files`). */
@@ -377,6 +383,11 @@ export class RunSurfaceAdapter {
     this.ledger.recordLeadFile(file)
   }
 
+  /** Keep the repo-relative paths a successful shell command of a session named (`source_dirs[].readFiles`). */
+  noteNamedSource(paths: readonly string[]): void {
+    this.codeGraph.noteNamed(paths)
+  }
+
   /** Bind the reader of the plane's code graph, whose indexed files the unvisited lists start from. */
   bindCodeGraph(read: () => GraphAvailability): void {
     this.codeGraph.bind(read)
@@ -552,7 +563,8 @@ export class RunSurfaceAdapter {
   /** Every raw operation row, mount sighting and spec / file fact in one read (the `route-coverage.json` spill). */
   coverage(): SurfaceCoverage {
     const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = this.ledger.snapshot()
-    const graph = this.codeGraph.unvisited(this.ledger.anchoredFiles())
+    const anchored = this.ledger.anchoredFiles()
+    const graph = this.codeGraph.unvisited(anchored)
     const unproved = unprovedOperationsOf(operations, mounts)
     const unplaced = this.graphql.unplaced()
     const { unsentMutating, getOnlyPaths, unsentAllowed } = this.siblings.read(operations, mounts)
@@ -573,6 +585,7 @@ export class RunSurfaceAdapter {
       unproved_redirect_only: unproved.redirectOnly,
       unproved_delete_beside_collection_403: unproved.deleteBesideCollection403,
       partly_judged: unproved.partlyJudged,
+      open_operations: unproved.open,
       unsent_mutating_ops: unsentMutating,
       get_only_paths: getOnlyPaths,
       unsent_allowed_methods: unsentAllowed,
@@ -581,7 +594,18 @@ export class RunSurfaceAdapter {
       unanchored_sibling_files: unanchoredSiblingFiles,
       unvisited_graph_dirs: graph?.dirs ?? null,
       unvisited_graph_files: graph?.files ?? null,
+      source_dirs: this.codeGraph.dirRows(anchored),
     }
+  }
+
+  /** The run's open work, one typed row each (`kovo-board open`). */
+  frontier(): readonly FrontierItem[] {
+    const { operations, mounts } = this.ledger.snapshot()
+    return frontierItemsOf({
+      open: unprovedOperationsOf(operations, mounts).open,
+      unsentAllowed: this.siblings.read(operations, mounts).unsentAllowed,
+      dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
+    })
   }
 
   foldExplore(fold: RouteLedgerFold): RouteLedgerDelta {

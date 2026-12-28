@@ -13,7 +13,6 @@ import { describe, it, type TestContext } from 'node:test'
 import {
   anchoredDirShareOf,
   readLiveSourceDirs,
-  renderUnvisitedDirs,
   type LiveSourceDirs,
 } from '../src/server/engine/coding-swarm/live-source-dirs.ts'
 import {
@@ -78,29 +77,24 @@ describe('unvisited source directories: counted in the footer, named in route-co
   it('lists the live directories no anchor names, sorted; an anchor outside them hides none', () => {
     const share = anchoredDirShareOf(['src/b/', 'docs/'], listed('src/c/', 'src/b/', './', 'lib/'))
     assert.deepEqual(share, { anchored: 1, total: 4, unvisited: ['./', 'lib/', 'src/c/'] })
-    assert.equal(renderUnvisitedDirs(share), 'unvisited_dirs=3')
   })
 
   it('a large checkout keeps every name in the share and none in the footer', () => {
     const dirs = Array.from({ length: 2000 }, (_, i) => `pkg/m${1000 + i}/src/`)
     const share = anchoredDirShareOf([], listed(...dirs.toReversed()))
     assert.deepEqual(share.unvisited, dirs)
-    assert.equal(renderUnvisitedDirs(share), 'unvisited_dirs=2000')
     const footer = renderRootFooter(footerOf([], listed(...dirs)))
-    assert.ok(footer.includes(' anchored_dirs=0/2000 unvisited_dirs=2000 route_ledger='), footer)
+    assert.ok(footer.includes(' anchored_dirs=0/2000 route_ledger='), footer)
     assert.equal(footer.includes('pkg/'), false, 'the footer carries no directory path')
   })
 
-  it('reads 0 once every directory is anchored or on a black-box run, unknown without a file', () => {
+  it('is empty once every directory is anchored or on a black-box run, null without a file', () => {
     const done = anchoredDirShareOf(['lib/', 'src/'], listed('lib/', 'src/'))
     assert.deepEqual(done, { anchored: 2, total: 2, unvisited: [] })
-    assert.equal(renderUnvisitedDirs(done), 'unvisited_dirs=0')
     const blackBox = anchoredDirShareOf([], { kind: 'black_box' })
     assert.deepEqual(blackBox, { anchored: 0, total: 0, unvisited: [] })
-    assert.equal(renderUnvisitedDirs(blackBox), 'unvisited_dirs=0')
     const untracked = anchoredDirShareOf(['./'], { kind: 'untracked' })
     assert.deepEqual(untracked, { anchored: 1, total: null, unvisited: null })
-    assert.equal(renderUnvisitedDirs(untracked), 'unvisited_dirs=unknown')
   })
 
   it('rides the full footer, and a delta only when it changed', t => {
@@ -108,16 +102,13 @@ describe('unvisited source directories: counted in the footer, named in route-co
       assert.fail(name),
     )
     const before = footerOf(['src/a/'], live)
-    const text = 'anchored_dirs=1/3 unvisited_dirs=2'
+    const text = 'anchored_dirs=1/3'
     assert.ok(renderRootFooter(before).includes(` ${text} route_ledger=`))
     const { state } = renderRootFooterDelta(rootFooterSegments(before), FRESH_ROOT_FOOTER)
     const left = 'left=$10.00 (100%) / 300s'
     assert.equal(renderRootFooterDelta(rootFooterSegments(before), state).text, left)
     const after = rootFooterSegments(footerOf(['src/a/', 'src/c/'], live))
-    assert.equal(
-      renderRootFooterDelta(after, state).text,
-      `${left} anchored_dirs=2/3 unvisited_dirs=1`,
-    )
+    assert.equal(renderRootFooterDelta(after, state).text, `${left} anchored_dirs=2/3`)
   })
 
   it('a real engine run counts them in the footer and names them all in route-coverage.json, shrinking as anchors land', async t => {
@@ -137,7 +128,7 @@ describe('unvisited source directories: counted in the footer, named in route-co
         [['app/'], ['lib/', 'web/']],
       ],
     )
-    assert.match(progressOf(seen[1]!), / anchored_dirs=1\/3 unvisited_dirs=2 route_ledger=/)
+    assert.match(progressOf(seen[1]!), / anchored_dirs=1\/3 route_ledger=/)
   })
 })
 

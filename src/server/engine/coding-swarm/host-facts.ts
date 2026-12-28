@@ -32,7 +32,6 @@ export type RootFooterKey =
   | 'board_leads'
   | 'refused_writes'
   | 'anchored_dirs'
-  | 'unvisited_dirs'
   | 'route_ledger'
   | 'unsent_operations'
   | 'live_routes'
@@ -59,8 +58,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'untried_by_others: no other persona was answered there',
   unproved_redirect_only: 'the same answered by a redirect and never 2xx',
   unproved_delete_beside_collection_403:
-    'unowned: unproved item DELETEs whose collection answered some persona 403; no worker is assigned to any ' +
-    'unproved_* row until you spawn one',
+    'unproved item DELETEs whose collection answered some persona 403; kovo-board open shows which rows nobody holds',
   unsent_mutating_ops:
     'discovered state-changing operations no request has reached (source-spelled first, resource families in turns); ' +
     'sibling_2xx: the path answered a persona not declared admin 2xx',
@@ -84,7 +82,6 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   anchored_dirs:
     'source directories a verified file:line names (kovo-board route, lead --at) / all checkout directories with ' +
     'live code',
-  unvisited_dirs: 'the rest of those directories: no verified file:line names one yet',
   route_ledger: 'operations discovered / wire-sent (0d/0s: none known yet)',
   unsent_operations: 'discovered operations no request has reached',
   live_routes: 'distinct METHOD /template operations the wire answered 2xx or 3xx',

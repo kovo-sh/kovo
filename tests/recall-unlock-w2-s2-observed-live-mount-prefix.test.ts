@@ -116,6 +116,7 @@ describe('dynamic surfacing', () => {
       'unproved_redirect_only',
       'unproved_delete_beside_collection_403',
       'partly_judged',
+      'open_operations',
       'unsent_mutating_ops',
       'get_only_paths',
       'unsent_allowed_methods',
@@ -124,6 +125,7 @@ describe('dynamic surfacing', () => {
       'unanchored_sibling_files',
       'unvisited_graph_dirs',
       'unvisited_graph_files',
+      'source_dirs',
     ])
   })
 })

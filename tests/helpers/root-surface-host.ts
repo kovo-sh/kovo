@@ -45,6 +45,7 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   unproved_redirect_only: [],
   unproved_delete_beside_collection_403: [],
   partly_judged: [],
+  open_operations: [],
   unsent_mutating_ops: [],
   get_only_paths: [],
   unsent_allowed_methods: [],
@@ -53,6 +54,7 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   unanchored_sibling_files: [],
   unvisited_graph_dirs: null,
   unvisited_graph_files: null,
+  source_dirs: null,
   anchoredDirs: [],
   unvisitedDirs: [],
 }

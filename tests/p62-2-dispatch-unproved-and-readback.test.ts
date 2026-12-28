@@ -1,6 +1,6 @@
 /**
  * Recorded host facts name the next prove (< 10s, `$0`, no internal mocks):
- *   (a) the Root's footer names every unproved item `DELETE` whose collection answered `403`; `unvisited_dirs` stays a
+ *   (a) the Root's footer names every unproved item `DELETE` whose collection answered `403`; `anchored_dirs` stays a
  *       number and `finish_scan` is never held for either;
  *   (b) a refused `intra_tenant_rbac` probe names the other personas the host saw answered `2xx` on the operation;
  *   (c) a served same-tenant write nobody else read around carries the SDK script that witnesses it, and that script,
@@ -99,7 +99,7 @@ function rootOver(dirs: readonly string[]) {
 describe('(a) the Root footer names each unproved DELETE beside a refused collection', () => {
   const KEY = 'unproved_delete_beside_collection_403'
 
-  it('lists every operation, however many, beside a scalar unvisited_dirs', () => {
+  it('lists every operation, however many, beside a scalar anchored_dirs', () => {
     const dirs = Array.from({ length: 30 }, (_, i) => `src/area${'x'.repeat(i)}/`)
     const { adapter, refuse, root } = rootOver(dirs)
     assert.ok(!root.hostFacts().includes(KEY), root.hostFacts())
@@ -109,7 +109,7 @@ describe('(a) the Root footer names each unproved DELETE beside a refused collec
     const footer = root.hostFacts()
     const ops = sets.map(s => `DELETE ${s}/:id`).join('; ')
     assert.ok(footer.includes(` ${KEY}=40 [${ops}] `), footer)
-    assert.match(footer, / unvisited_dirs=30 /)
+    assert.match(footer, / anchored_dirs=0\/30 /)
     assert.ok(!footer.includes('src/area'), footer)
   })
 

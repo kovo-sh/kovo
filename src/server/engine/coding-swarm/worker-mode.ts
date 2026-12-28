@@ -46,5 +46,8 @@ export const AREA_WORKER_LINE =
   'Board posts are team coordination notes only: only sealed prove rounds enter Tier 1 confirmation or Tier 2 ' +
   'policy review. ' +
   'With the lead settled, read on until your area is covered. ' +
+  'Area covered and budget left: stay in this session and pull the next row yourself. `kovo-board open` lists the ' +
+  "operations and source directories nobody else holds; `kovo-board claim 'METHOD /path'` or " +
+  '`kovo-board claim <dir>/` takes one (a refusal names its holder: take another). ' +
   'Close with what you read, what is still unread, and each lead: confirmed, ruled out by an observed differential, or ' +
   'open and what blocked it (with the guard file:line you read).'

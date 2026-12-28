@@ -8,6 +8,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  frontierItemsOf,
+  renderFrontierItem,
+} from '../src/server/engine/coding-swarm/board-frontier.ts'
+import {
   resolveBurnBoundMaxSubWorkers,
   resolveMaxSubWorkers,
   resolveSwarmAgentHostCeiling,
@@ -147,38 +151,41 @@ describe('Root prove fan-out onto unproved served routes', () => {
       wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     }).split('\n')
   const lineOf = (targetMode: (typeof modes)[number]): string => {
-    const lines = briefOf(targetMode).filter(line => line.startsWith('Prove fan-out: '))
+    const lines = briefOf(targetMode).filter(line => line.startsWith('Open work: '))
     assert.equal(lines.length, 1)
     return lines[0]!
   }
 
-  it('spawns on the named routes while slots are idle, without waiting for every directory', () => {
+  it('names the open rows and how a session takes one, with no worker count and no gate', () => {
     for (const mode of modes) {
       const line = lineOf(mode)
+      assert.match(line, /kovo-board open lists every row nobody else holds/)
       assert.match(
         line,
-        /queue has rows, idle_worker_slots > 0 and budget is left, keep spawning parallel prove workers/,
+        /operation with an outstanding proof family \(answering personas and statuses, coverage;/,
       )
-      assert.match(line, /without waiting for every directory to be explored/)
-      assert.match(line, /exact operation, origin, answering personas and outstanding families/)
-      // The model picks how many: no worker count, and no gate on finishing.
-      assert.doesNotMatch(line.replace('idle_worker_slots > 0', '').replace(/[23]xx/g, ''), /\d/)
+      assert.match(line, /a stopped worker's rows reopen by themselves/)
+      assert.doesNotMatch(line.replace(/[23]xx/g, ''), /\d/)
       assert.doesNotMatch(line, /finish_scan/)
     }
   })
 
-  it('the queue line names every key a queue row has', () => {
+  it('an OP row prints every fact the operation row has', () => {
     const row: OpenOperationRow = {
       method: 'GET',
       pathTemplate: '/reports',
       origin: toCanonicalOrigin(TARGET)!,
-      answeringPersonas: {},
-      personaCoverage: 'unserved',
-      proveAttempts: 0,
+      answeringPersonas: { ada: [200, 403] },
+      personaCoverage: 'single_persona_2xx',
+      proveAttempts: 2,
       outstandingProofFamilies: ['authz'],
     }
-    const line = briefOf(modes[0]).find(l => l.startsWith('Unowned queue: ')) ?? ''
-    for (const key of ['unownedOperations', ...Object.keys(row)]) assert.ok(line.includes(key), key)
+    const [item] = frontierItemsOf({ open: [row], unsentAllowed: [], dirs: null })
+    assert.equal(
+      renderFrontierItem(item!, 'open'),
+      `OP\tGET /reports @${TARGET}\topen\tanswered=ada:200/403\tcoverage=single_persona_2xx\t` +
+        'proveAttempts=2\toutstanding=authz',
+    )
   })
 
   it('stays out of every prompt a child reads', () => {
@@ -194,6 +201,6 @@ describe('Root prove fan-out onto unproved served routes', () => {
       'child_verify',
     )
     for (const text of [child, SESSION_OPENING_TAIL.child_verify])
-      assert.doesNotMatch(text, /Prove fan-out|idle_worker_slots/)
+      assert.doesNotMatch(text, /^Open work: |idle_worker_slots/m)
   })
 })

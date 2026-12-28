@@ -292,7 +292,7 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
     assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
     assert.match(
       brief,
-      /As workers exit, spawn replacements for the disjoint unvisited_graph_dirs left while idle_worker_slots > 0/,
+      /Warm workers pull their own next row from it once their area is covered: keep them running/,
     )
     // Conditional timing only: the model still decides whether to delegate.
     assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
@@ -427,7 +427,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '7ec7d165f02c0ee794215b85669e36ea65dfd36561fad62b1260334e1625a77b',
+    root: 'cddd665470b940aaf0e9b429ca40d74aa0a0c3bbfb1199f887c9c3d4ae6f0d33',
     child_verify: 'fdc2d092f9249050454c84793a225db11faa284f4473c660d1cbdcabc09d8654',
   }
   const split = (prompt: string) => {

@@ -2,12 +2,14 @@
  * The code-graph half of the run's raw surface facts: which source files the Tree-sitter graph indexed, or has no
  * grammar for (`coverage_gaps` `no_grammar`), that no verified `file:line` anchor on the run's `RunSurfaceLedger` names
  * yet, and the directories none of whose files is anchored. A set difference over the graph's own file lists: no name
- * is judged, nothing is ranked or clipped, and nothing gates.
+ * is judged, nothing is ranked or clipped, and nothing gates. `dirRows` counts the same files per directory, beside the
+ * ones a session's command named (`noteNamed`): raw counts, never a claim that a directory was audited.
  *
  * The published graph is immutable and anchors only accumulate, so both lists only shrink. A graph still building when
  * the run binds it is asked for again on the next read, until it is ready or known never to come.
  */
 import { assertNever } from './seam-contracts.ts'
+import type { SourceDirRow } from './board-frontier.ts'
 import { dirOf } from './live-source-dirs.ts'
 
 /** What the published graph holds that the frontier starts from: every source file it indexed or has no grammar for. */
@@ -66,9 +68,17 @@ type FrontierState =
       readonly dirs: ReadonlySet<string>
     }
 
+const countByDir = (files: Iterable<string>): Map<string, number> => {
+  const counts = new Map<string, number>()
+  for (const file of files) counts.set(dirOf(file), (counts.get(dirOf(file)) ?? 0) + 1)
+  return counts
+}
+
 export class CodeGraphFrontier {
   private state: FrontierState = { kind: 'unbound' }
   private readonly counter: (name: string) => void
+  /** Every path a successful command named; only the ones the graph indexed are ever counted. */
+  private readonly named = new Set<string>()
 
   constructor(counter: (name: string) => void) {
     this.counter = counter
@@ -76,6 +86,26 @@ export class CodeGraphFrontier {
 
   bind(read: () => GraphAvailability): void {
     this.state = { kind: 'unread', read, pendingRecorded: false }
+  }
+
+  /** Keep the repo-relative paths a successful shell command named (any that is no indexed file counts nowhere). */
+  noteNamed(paths: readonly string[]): void {
+    for (const path of paths) this.named.add(path)
+  }
+
+  /** Every indexed directory with its raw file counts, sorted; `null` while the run has no ready graph. */
+  dirRows(anchored: ReadonlySet<string>): SourceDirRow[] | null {
+    const state = this.settled()
+    if (state.kind !== 'indexed') return null
+    const indexed = countByDir(state.files)
+    const read = countByDir(state.files.filter(f => this.named.has(f)))
+    const cited = countByDir(state.files.filter(f => anchored.has(f)))
+    return [...state.dirs].map(dir => ({
+      dir,
+      readFiles: read.get(dir) ?? 0,
+      indexedFiles: indexed.get(dir) ?? 0,
+      anchoredFiles: cited.get(dir) ?? 0,
+    }))
   }
 
   /** What `anchored` (repo-relative files) leaves unvisited; `null` while the run has no ready graph. */

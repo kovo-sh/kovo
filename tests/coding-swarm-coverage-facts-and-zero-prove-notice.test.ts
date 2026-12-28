@@ -85,7 +85,7 @@ describe('Root untouched-surface raw facts', () => {
     const footer = root.hostFacts()
     assert.match(
       footer,
-      / anchored_dirs=2\/5 unvisited_dirs=3 route_ledger=9d\/4s unsent_operations=6 live_routes=3 /,
+      / anchored_dirs=2\/5 route_ledger=9d\/4s unsent_operations=6 live_routes=3 /,
     )
   })
 
@@ -105,8 +105,7 @@ describe('Root untouched-surface raw facts', () => {
           spendUsd: 0.25,
           budgetUsd: 2,
           secondsLeft: 600,
-          openWork: `idle_worker_slots=${2 - active} unvisited_dirs=3 unproved_served_2xx=0`,
-          unownedOperations: { total: 0, unchanged: 0, removed: [], rows: [] },
+          openWork: `idle_worker_slots=${2 - active} unproved_served_2xx=0`,
         },
       ])
     }

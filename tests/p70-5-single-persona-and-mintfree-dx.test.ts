@@ -1,7 +1,7 @@
 /**
  * Raw facts that save an agent a round (Rung 1, hermetic, `$0`, <5s):
  *   1. every open operation says how far personas got on it, and answers of two state universes never count as one;
- *   2. the unowned queue names each query variant in its own row, so one declared later is always announced;
+ *   2. the open work names each query variant in its own row, so one declared later is always listed;
  *   3. a write whose canary the owner never reads back stays rejected and spells out the mint-free recipe, and that recipe,
  *      followed step by step on a real app, confirms on the vulnerable build and never on its clean twins.
  */
@@ -13,10 +13,7 @@ import type { SurfaceSighting } from '../src/server/core/coverage/surface-ledger
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import {
-  unownedOperationsOf,
-  UnownedQueueFeed,
-} from '../src/server/engine/coding-swarm/unowned-queue.ts'
+import { claimOf, type FrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -40,17 +37,21 @@ function surface() {
     personas: ['mia', 'max'].map(id => ({ id, authenticated: true })),
   })
   const { board } = factBoundBoard()
-  const feed = new UnownedQueueFeed()
   let n = 0
   const spelled = (op: string) => {
     const [method = '', path = ''] = op.split(' ')
     return { origin: ORIGIN, method, path }
   }
   const open = () => adapter.tally().unproved.rows.open
-  const queue = () => unownedOperationsOf(open(), board.leads.rows())
+  /** The operation rows no other worker holds, as `kovo-board open` lists them to `w1`. */
+  const queue = () =>
+    adapter
+      .frontier()
+      .filter((i): i is Extract<FrontierItem, { kind: 'operation' }> => i.kind === 'operation')
+      .filter(i => board.leads.frontierHolderOf(claimOf(i), 'w1') === null)
+      .map(i => i.row)
   return {
     ...{ board, open, queue },
-    deliver: () => feed.deliver(queue()),
     source: (...ops: string[]) =>
       adapter.declareSource(
         ops.map(op => ({ method: spelled(op).method, pathTemplate: spelled(op).path })),
@@ -99,7 +100,7 @@ describe('personaCoverage', () => {
   })
 })
 
-describe('the unowned queue keeps one row per operation', () => {
+describe('the open work keeps one row per operation', () => {
   const APPROVE = 'POST /orders/:id?command=approve'
   const CANCEL = 'POST /orders/:id?command=cancel'
 
@@ -125,26 +126,24 @@ describe('the unowned queue keeps one row per operation', () => {
   })
 
   for (const stated of ['POST /orders/:id', APPROVE])
-    it(`announces a never-sent variant declared after ${stated} was stated`, () => {
+    it(`lists a never-sent variant declared after ${stated} was stated`, () => {
       const s = surface()
       s.source(stated)
       s.answer(stated.replace(':id', '7'), 'mia', 200)
-      assert.deepEqual(names(s.deliver().rows), [stated])
+      assert.deepEqual(names(s.queue()), [stated])
       s.source(CANCEL)
-      const d = s.deliver()
-      assert.deepEqual(names(d.rows), [CANCEL])
-      assert.deepEqual([d.total, d.unchanged, d.removed], [2, 1, []])
-      assert.deepEqual(d.rows[0]?.answeringPersonas, {}, 'no request reached it')
+      const rows = s.queue()
+      assert.deepEqual(names(rows), [stated, CANCEL])
+      assert.deepEqual(rows[1]?.answeringPersonas, {}, 'no request reached it')
     })
 
   it('a variant judged in every family leaves under its own spelling, and its sibling stands', () => {
     const s = surface()
     s.source(APPROVE, CANCEL)
-    assert.deepEqual(names(s.deliver().rows), [APPROVE, CANCEL])
+    assert.deepEqual(names(s.queue()), [APPROVE, CANCEL])
     for (const oracle of ['intra_tenant_rbac', 'header_contract', 'xss_stored'])
       s.judge(APPROVE, 'mia', oracle)
-    const removed = [`${APPROVE} @${ORIGIN}`]
-    assert.deepEqual(s.deliver(), { total: 1, unchanged: 1, removed, rows: [] })
+    assert.deepEqual(names(s.queue()), [CANCEL])
   })
 
   it('a claimed lead on the bare path takes its variants out', () => {

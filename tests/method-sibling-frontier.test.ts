@@ -15,7 +15,7 @@ import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { allowedMethodsOf } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
 import {
-  writeRouteCoverage,
+  writeRouteCoverageAsync,
   type RouteCoverageFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SeamCodingSwarmRuntime } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
@@ -79,8 +79,9 @@ function harness(t: TestContext) {
       return hop
     },
     states: () => adapter.coverage().operations.map(o => `${o.op} ${o.state}`),
-    spilled: (): RouteCoverageFacts => {
-      writeRouteCoverage(plane, { ...adapter.coverage(), anchoredDirs: [], unvisitedDirs: [] })
+    spilled: async (): Promise<RouteCoverageFacts> => {
+      const facts = { ...adapter.coverage(), anchoredDirs: [], unvisitedDirs: [] }
+      await writeRouteCoverageAsync(plane, facts)
       return JSON.parse(readFileSync(join(plane.hostDir, 'route-coverage.json'), 'utf8'))
     },
     /** The two path counts the Root's wait summary reads (its delivery is asserted on the real engine below). */
@@ -156,21 +157,25 @@ describe('coverage is per method', () => {
 })
 
 describe('get_only_paths', () => {
-  it('lists a path until any state-changing method is sent there', t => {
+  it('lists a path until any state-changing method is sent there', async t => {
     const h = harness(t)
     h.route(`GET,POST /items/:id --at ${AT}`)
-    assert.deepEqual(h.spilled().get_only_paths, [], 'a registered but unsent GET is not observed')
+    assert.deepEqual(
+      (await h.spilled()).get_only_paths,
+      [],
+      'a registered but unsent GET is not observed',
+    )
     h.hop('GET', '/items/7', 200)
     h.hop('GET', '/items/8', 404)
     h.hop('GET', '/orders', 200)
     h.hop('HEAD', '/orders', 200)
     const items = { path: '/items/:id', origin: TARGET, statuses: [200, 404] }
     const orders = { path: '/orders', origin: TARGET, statuses: [200] }
-    assert.deepEqual(h.spilled().get_only_paths, [items, orders])
-    assert.equal(h.spilled().declared_spec_ops, 0)
+    assert.deepEqual((await h.spilled()).get_only_paths, [items, orders])
+    assert.equal((await h.spilled()).declared_spec_ops, 0)
     assert.deepEqual(h.counts(), { getOnlyPaths: 2, unsentAllowedPaths: 0 })
     h.hop('PATCH', '/items/9', 403)
-    assert.deepEqual(h.spilled().get_only_paths, [orders])
+    assert.deepEqual((await h.spilled()).get_only_paths, [orders])
     assert.deepEqual(h.counts(), { getOnlyPaths: 1, unsentAllowedPaths: 0 })
   })
 })
@@ -195,28 +200,28 @@ describe('server-declared Allow methods', () => {
     ['PUT', 405],
     ['OPTIONS', 204],
   ] as const)
-    it(`a ${method} answered ${status} lists each declared method until it is sent`, t => {
+    it(`a ${method} answered ${status} lists each declared method until it is sent`, async t => {
       const h = harness(t)
       const { allowedMethods, exchangeId } = h.hop(method, '/items/7', status, { allow })
       assert.deepEqual(allowedMethods, methods)
       const row = { path: '/items/:id', origin: TARGET, exchangeId }
-      assert.deepEqual(h.spilled().unsent_allowed_methods, [{ ...row, methods }])
+      assert.deepEqual((await h.spilled()).unsent_allowed_methods, [{ ...row, methods }])
       assert.deepEqual(h.counts(), { getOnlyPaths: 0, unsentAllowedPaths: 1 })
       h.hop('GET', '/items/8', 200)
-      assert.deepEqual(h.spilled().unsent_allowed_methods, [
+      assert.deepEqual((await h.spilled()).unsent_allowed_methods, [
         { ...row, methods: ['POST', 'DELETE'] },
       ])
       h.hop('POST', '/items/8', 403)
       h.hop('DELETE', '/items/8', 403)
-      assert.deepEqual(h.spilled().unsent_allowed_methods, [])
+      assert.deepEqual((await h.spilled()).unsent_allowed_methods, [])
       assert.equal(h.counts().unsentAllowedPaths, 0)
     })
 
-  it('an answer that declares nothing lists nothing', t => {
+  it('an answer that declares nothing lists nothing', async t => {
     const h = harness(t)
     h.hop('GET', '/a', 200, { allow })
     h.hop('PUT', '/b', 405)
-    assert.deepEqual(h.spilled().unsent_allowed_methods, [])
+    assert.deepEqual((await h.spilled()).unsent_allowed_methods, [])
   })
 })
 

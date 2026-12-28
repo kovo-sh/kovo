@@ -64,7 +64,6 @@ import { messagesPast } from './board-read-cursors.ts'
 import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type { RootHostSummary } from './root-surface-facts.ts'
-import { renderWaitResult } from './unowned-queue.ts'
 import type {
   RootStopWorkerOutcome,
   RootWaitDelivery,
@@ -127,8 +126,8 @@ function settledWithin(
 export type SwarmWakeReason = 'worker_exit' | 'board_post' | 'confirmed' | 'heartbeat'
 
 /**
- * The `wait()` wake a board event raises: notes and confirmations wake. A lead does not (its poster proves it
- * and the Root reads it on its next turn), and lifecycle events are the pool's own.
+ * The `wait()` wake a board event raises: notes and confirmations wake. A lead does not (its poster proves it, and
+ * the next return lists it in `openLeads` while it is open), and lifecycle events are the pool's own.
  */
 function boardWake(e: SwarmBoardEvent): 'board_post' | 'confirmed' | null {
   if (isRootConversationId(e.workerId)) return null // the Root's (any outer wave's) own posts never wake its wait
@@ -170,7 +169,7 @@ export interface SwarmWaitResult {
   readonly workers: readonly SwarmWorkerFacts[]
   /** Board leads open right now: not claimed, acquitted or confirmed. */
   readonly openLeadCount: number
-  /** The open leads posted or given back since the previous `wait()` that no Root turn has read, board order. */
+  /** The open leads posted or given back since the previous `wait()` that no Root turn has read, board order (`openSnapshot`). */
   readonly openLeads: readonly OpenBoardLead[]
   readonly hostSummary: RootHostSummary
 }
@@ -359,7 +358,7 @@ export class SwarmWorkerPool {
       if (err instanceof RangeError) return { text: err.message, reports: 0, openLeads: 0 }
       throw err
     }
-    const text = renderWaitResult(result)
+    const text = JSON.stringify(result, null, 1)
     return { text, reports: result.reports.length, openLeads: result.openLeads.length }
   }
 
@@ -616,7 +615,7 @@ export class SwarmWorkerPool {
     this.unreported.push(this.report(w))
     this.notify('worker_exit', Number.POSITIVE_INFINITY)
     try {
-      stoppedWorkerHoldsNoClaim(o.board.leads.rows(), workerId)
+      stoppedWorkerHoldsNoClaim(o.board.leads, workerId)
     } catch (err) {
       o.failRun(err) // the child is already settled: nothing awaits this step's throw
     }
