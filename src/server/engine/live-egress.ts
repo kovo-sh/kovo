@@ -689,6 +689,9 @@ function recordV9Exchange(
         exchangeId: saved.id,
         headers: res.respHeaders,
         bodyText: stripNamedSecrets(res.body, secrets),
+        ...((res.redirectPaths?.length ?? 0) > 0 && res.finalPathAndQuery !== undefined
+          ? { landedUrl: `${res.finalOrigin}${res.finalPathAndQuery}` }
+          : {}),
         bodyTruncated: res.bodyTruncated,
         ...responseBinaryCustodyOf(res),
         ...responseTrailersOf(res),

@@ -37,6 +37,7 @@ import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budg
 import {
   expandMountPrefixAncestors,
   inferSpecProbeMountPrefixes,
+  joinMountPath,
 } from '../../core/url/mount-prefix.ts'
 import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
 import { extractRuntimeSpecRoutesDelta } from './code-routes.ts'
@@ -84,14 +85,6 @@ export interface MountedSpecProbePlan {
   readonly linksetPaths: readonly string[]
 }
 
-/** `prefix + path`, or `null` when the prefix's last segment repeats the path's first (`/x/api` + `/api/...`). */
-function mountedPath(prefix: string, path: string): string | null {
-  if (prefix === '') return path
-  const last = prefix.slice(prefix.lastIndexOf('/') + 1)
-  const first = path.split('/')[1]
-  return first === last ? null : `${prefix}${path}`
-}
-
 /**
  * The spec probe plan for observed mount prefixes: every ancestor of each prefix (shallowest first), then the origin
  * root. Per prefix `P`: each conventional spec location under `P`. Deduplicated in plan order. The RFC 9727 well-known API catalog is a root location only.
@@ -99,10 +92,7 @@ function mountedPath(prefix: string, path: string): string | null {
 export function buildMountedSpecProbePlan(prefixes: readonly string[]): MountedSpecProbePlan {
   const direct = new Set<string>()
   for (const prefix of [...expandMountPrefixAncestors(prefixes), '']) {
-    for (const path of RUNTIME_DECLARED_SPEC_PATHS) {
-      const mounted = mountedPath(prefix, path)
-      if (mounted !== null) direct.add(mounted)
-    }
+    for (const path of RUNTIME_DECLARED_SPEC_PATHS) direct.add(joinMountPath(prefix, path))
   }
   return { directPaths: [...direct], linksetPaths: [API_CATALOG_WELL_KNOWN_PATH] }
 }

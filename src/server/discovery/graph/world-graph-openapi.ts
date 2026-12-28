@@ -5,6 +5,7 @@
 import type { ParamLocation } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isHttpOperationMethodKey } from '../../core/http/openapi-document.ts'
+import { joinMountPath } from '../../core/url/mount-prefix.ts'
 import { bodyMayMissKeys, type DeclaredOperationBodyMedia, declaredOperationBodies } from './world-graph-openapi-body.ts'
 import { asRecord, type Located, RefResolver, type SpecDocumentSource, wireName } from './world-graph-openapi-refs.ts'
 // Structural spec test lives in core so remediation can share it without a discovery/graph import.
@@ -183,7 +184,7 @@ export function placeDeclaredRoute(
 ): { readonly routes: readonly PlacedDeclaredRoute[]; readonly rebound: boolean } {
   const { placed, rebound } = placeServerMounts(op.mounts, targets, inScope)
   const routes = new Map(placed.map(({ origin, basePrefix }) => {
-    const routePath = joinOpenApiBasePrefix(basePrefix, op.rawPath)
+    const routePath = joinMountPath(basePrefix, op.rawPath)
     return [`${origin} ${routePath}`, { origin, routePath } as PlacedDeclaredRoute]
   }))
   return { routes: [...routes.values()], rebound }
@@ -206,13 +207,6 @@ function redactedServerPrefix(url: string): string | null {
   const suffix = url.slice(close + 1)
   if (!suffix.startsWith('/') || suffix.startsWith('//') || !URL.canParse(suffix, ORIGINLESS_SERVER_BASE)) return null
   return trimBasePrefix(new URL(suffix, ORIGINLESS_SERVER_BASE).pathname)
-}
-
-/** Mount a declared `paths` key under `basePrefix` (single slash; keys already carrying the prefix are kept). */
-export function joinOpenApiBasePrefix(basePrefix: string, rawPath: string): string {
-  const leading = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
-  if (!basePrefix || leading === basePrefix || leading.startsWith(`${basePrefix}/`)) return leading
-  return `${basePrefix}${leading}`
 }
 
 /**
@@ -374,7 +368,7 @@ export function readDeclaredSpecDocument(
       const op = at.node
       const { mounts, gaps } = serverMountsOf(op, path.mounts)
       for (const gap of gaps) serverMountGaps.add(gap)
-      const routePath = joinOpenApiBasePrefix(mounts[0]?.basePrefix ?? '', rawPath)
+      const routePath = joinMountPath(mounts[0]?.basePrefix ?? '', rawPath)
       const parameters = effectiveParameters(refs, item, at)
       const params = parameters.flatMap(({ node }): DeclaredSpecParam[] => {
         const name = typeof node.name === 'string' ? wireName(node.name) : ''

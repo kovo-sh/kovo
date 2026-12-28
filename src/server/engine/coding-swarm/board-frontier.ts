@@ -1,7 +1,8 @@
 /**
  * The run's open work as `kovo-board open` prints it and `kovo-board claim` takes it: one typed list of raw host facts
  * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods` and
- * `source_dirs`. The order reads only what the wire answered and what was sent ({@link frontierItemsOf}), never a route's
+ * `source_dirs`, plus the unsent operations a page's `<form>` declared, which only this list names.
+ * The order reads only what the wire answered and what was sent ({@link frontierItemsOf}), never a route's
  * words. Nothing is clipped, assigned or gated, and a directory row carries counts only: no row and no agent ever says a
  * directory is done.
  *
@@ -19,7 +20,11 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import type { UnsentAllowedRow, UnsentMutatingRow } from './method-sibling-frontier.ts'
+import type {
+  UnsentAllowedRow,
+  UnsentFormRow,
+  UnsentMutatingRow,
+} from './method-sibling-frontier.ts'
 import { canonicalLeaseArea, operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
 import type { OpenOperationRow } from './unproved-operations.ts'
 
@@ -41,6 +46,13 @@ export interface SourceDirRow {
   readonly anchoredFiles: number
 }
 
+/** What on the wire declared an operation nothing else named, and the exchange that shows it. */
+type SiblingBasis =
+  /** The `Allow` header of a `405` / `OPTIONS` answer. */
+  | { readonly kind: 'allow_header'; readonly exchangeId: string }
+  /** A `<form>` of an answered HTML page. */
+  | { readonly kind: 'html_form_action'; readonly exchangeId: string }
+
 /** One row of open work. */
 export type FrontierItem =
   /** An operation with a proof family still open. */
@@ -51,12 +63,11 @@ export type FrontierItem =
       /** {@link UnsentMutatingRow.sibling2xxPersonas} of an unsent write (`[]`: nobody, or the row is no unsent write). */
       readonly sibling2xxPersonas: readonly string[]
     }
-  /** A method the server declared on a path, which nothing else named and no request used. */
+  /** An operation the server's own answer declared, which nothing else named and no request used. */
   | {
       readonly kind: 'unsent_sibling'
       readonly op: FrontierOperation
-      /** The exchange whose `Allow` header declared it. */
-      readonly basis: { readonly kind: 'allow_header'; readonly exchangeId: string }
+      readonly basis: SiblingBasis
     }
   | ({ readonly kind: 'source_dir' } & SourceDirRow)
 
@@ -76,9 +87,10 @@ type WireState =
   | 'single_persona_read_unproved'
   | 'unsent_write'
   | 'unsent_read'
+  | 'redirected_read_unproved'
   | 'other'
 
-function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
+export function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
   const isWrite = isStateChangingMethod(row.method)
   switch (row.personaCoverage) {
     case 'cross_persona_2xx':
@@ -86,7 +98,7 @@ function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
     case 'single_persona_2xx':
       return isWrite ? 'single_persona_write_unproved' : 'single_persona_read_unproved'
     case 'redirect_only':
-      return isWrite ? 'redirected_write_unproved' : 'other'
+      return isWrite ? 'redirected_write_unproved' : 'redirected_read_unproved'
     case 'unserved':
       if (Object.keys(row.answeringPersonas).length > 0) return 'other'
       if (!isWrite) return 'unsent_read'
@@ -99,14 +111,16 @@ function wireStateOf({ row, sibling2xxPersonas }: OperationItem): WireState {
 /**
  * The run's one work list over one read of the surface (`dirs` is `null` while the run has no ready code graph), by wire
  * state: operations served `2xx` across personas; unsent writes on a path another method served; writes served to a single
- * persona, then ones answered only by a redirect, then reads served to a single persona; every other unsent operation, the
- * methods an `Allow` header declared included; every other open one; directories. A prove attempt that left a family open
- * moves no row. Unsent writes keep the order of `unsentMutating`, the rest theirs.
+ * persona, then ones answered only by a redirect, then reads served to a single persona; every other unsent operation,
+ * the ones an `Allow` header or a `<form>` declared included; reads answered only by a redirect; every other open one;
+ * directories. A prove attempt that left a family open moves no row. Unsent writes keep the order of `unsentMutating`,
+ * the rest theirs.
  */
 export function frontierItemsOf(f: {
   readonly open: readonly OpenOperationRow[]
   readonly unsentMutating: readonly UnsentMutatingRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
+  readonly unsentForms: readonly UnsentFormRow[]
   readonly dirs: readonly SourceDirRow[] | null
 }): FrontierItem[] {
   const unsentWrites = new Map(
@@ -130,14 +144,26 @@ export function frontierItemsOf(f: {
       return route === null ? [] : [nameOf({ origin, route })]
     }),
   )
-  const siblings = f.unsentAllowed.flatMap(({ origin, path, methods, exchangeId }) =>
-    methods.flatMap((method): FrontierItem[] => {
-      const route = parseCanonicalOperationKey(`${method} ${path}`)
-      if (route === null || listed.has(nameOf({ origin, route }))) return []
-      const basis = { kind: 'allow_header', exchangeId } as const
-      return [{ kind: 'unsent_sibling', op: { origin, route }, basis }]
-    }),
-  )
+  /** The row of an operation no earlier row names (a header and a form may both declare one). */
+  const siblingOf = (op: FrontierOperation, basis: SiblingBasis): FrontierItem[] => {
+    const name = nameOf(op)
+    if (listed.has(name)) return []
+    listed.add(name)
+    return [{ kind: 'unsent_sibling', op, basis }]
+  }
+  const siblings = [
+    ...f.unsentAllowed.flatMap(({ origin, path, methods, exchangeId }) =>
+      methods.flatMap(method => {
+        const route = parseCanonicalOperationKey(`${method} ${path}`)
+        return route === null
+          ? []
+          : siblingOf({ origin, route }, { kind: 'allow_header', exchangeId })
+      }),
+    ),
+    ...f.unsentForms.flatMap(({ origin, op, exchangeId }) =>
+      siblingOf({ origin, route: op }, { kind: 'html_form_action', exchangeId }),
+    ),
+  ]
   const dirs = (f.dirs ?? []).map((row): FrontierItem => ({ kind: 'source_dir', ...row }))
   return [
     ...operationsIn('cross_persona_unproved', 'unsent_write_beside_2xx'),
@@ -145,7 +171,7 @@ export function frontierItemsOf(f: {
     ...operationsIn('single_persona_read_unproved'),
     ...operationsIn('unsent_write', 'unsent_read'),
     ...siblings,
-    ...operationsIn('other'),
+    ...operationsIn('redirected_read_unproved', 'other'),
     ...dirs,
   ]
 }
@@ -211,6 +237,17 @@ const answeredOf = (answers: OpenOperationRow['answeringPersonas']): string =>
 const pairsOf = (pairs: OpenOperationRow['proberOwnerPairs']): string =>
   pairs.map(({ prober, attestedOwner }) => `(${prober},${attestedOwner})`).join(',')
 
+function declarerOf(basis: SiblingBasis): string {
+  switch (basis.kind) {
+    case 'allow_header':
+      return `Allow:${basis.exchangeId}`
+    case 'html_form_action':
+      return `form:${basis.exchangeId}`
+    default:
+      return assertNever(basis, 'SiblingBasis')
+  }
+}
+
 /** One row as tab-separated cells: `OP` or `DIR`, the name `claim` takes, whose it is, then its raw facts. */
 export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_you'): string {
   const name = claimNameOf(claimOf(item))
@@ -234,13 +271,9 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
       return ['OP', name, state, ...facts].join('\t')
     }
     case 'unsent_sibling':
-      return [
-        'OP',
-        name,
-        state,
-        'answered=none',
-        `declared_by=Allow:${item.basis.exchangeId}`,
-      ].join('\t')
+      return ['OP', name, state, 'answered=none', `declared_by=${declarerOf(item.basis)}`].join(
+        '\t',
+      )
     case 'source_dir': {
       const { readFiles, indexedFiles, anchoredFiles } = item
       const facts = [`readFiles=${readFiles}/${indexedFiles}`, `anchoredFiles=${anchoredFiles}`]

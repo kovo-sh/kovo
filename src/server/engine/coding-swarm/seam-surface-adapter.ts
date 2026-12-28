@@ -601,11 +601,9 @@ export class RunSurfaceAdapter {
   /** The run's open work, one typed row each (`kovo-board open`). */
   frontier(): readonly FrontierItem[] {
     const { operations, mounts } = this.ledger.snapshot()
-    const { unsentMutating, unsentAllowed } = this.siblings.read(operations, mounts)
     return frontierItemsOf({
+      ...this.siblings.read(operations, mounts),
       open: unprovedOperationsOf(operations, mounts).open,
-      unsentMutating,
-      unsentAllowed,
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
     })
   }
@@ -728,7 +726,7 @@ export class RunSurfaceAdapter {
     })
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
-    else this.siblings.observe(identity, hop.allowedMethods, hop.exchangeId)
+    else this.siblings.observe(identity, hop, action => this.ledger.identityOf(action))
     this.placeGraphql(identity, s.status)
   }
 

@@ -28,6 +28,10 @@ export interface HopSpec {
   readonly location?: string
   /** The answer's `Allow` header (default: none). */
   readonly allow?: string
+  /** The HTML page it answered with (default: no body). */
+  readonly html?: string
+  /** The URL that answered after a followed redirect (default: `url`). */
+  readonly landedUrl?: string
   readonly req?: Partial<RuntimeHttpRequest>
   /** `false`: a `broker.send` hop (floor, direct send), not a prove-host one (default: `true`). */
   readonly proveHop?: boolean
@@ -56,7 +60,10 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
       responseHeaders: {
         ...(h.location === undefined ? {} : { location: h.location }),
         ...(h.allow === undefined ? {} : { Allow: h.allow }),
+        ...(h.html === undefined ? {} : { 'content-type': 'text/html; charset=utf-8' }),
       },
+      pageUrl: h.landedUrl ?? h.url,
+      responseBody: h.html ?? '',
       exchangeId,
       operationKeyOf: () => h.operationKey ?? null,
     },
