@@ -150,13 +150,20 @@ test('F-12: contradictions are a list; any entry beside consistent, or a malform
     decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }))
   const entry = { claim: 'line 3 has no guard', evidence: '#[IsGranted]' }
   assert.deepEqual(decode([], 'consistent'), { kind: 'consistent' })
-  assert.equal(decode([entry], 'consistent').kind, 'unverifiable')
+  assert.equal(decode([entry], 'consistent').kind, 'self_inconsistent')
   assert.deepEqual(decode([entry], 'contradicted'), {
     kind: 'contradicted',
     detail: 'line 3 has no guard -> #[IsGranted]',
   })
-  for (const malformed of ['', 'None', null, ['x'], [{ claim: 'x' }], [{ ...entry, extra: 1 }]])
-    assert.equal(decode(malformed, 'consistent').kind, 'unverifiable', JSON.stringify(malformed))
+  for (const malformed of ['', 'None', null])
+    assert.equal(decode(malformed, 'consistent').kind, 'decode_failed', JSON.stringify(malformed))
+  // An entry of any shape is still an entry: never re-asked.
+  for (const malformed of [['x'], [{ claim: 'x' }], [{ ...entry, extra: 1 }]])
+    assert.equal(
+      decode(malformed, 'consistent').kind,
+      'self_inconsistent',
+      JSON.stringify(malformed),
+    )
 })
 
 test('NA-02: one mount prefix is dropped; every escape still fails closed', async t => {

@@ -200,9 +200,9 @@ describe('scope-native reviewer contract', () => {
     assert.deepEqual([system, tool, span, spanSource, spanClaim].map(sha), [
       '0b07b5f7cf6d79c4bf23045249d7527fee460c7682beadb44b36ed481d2bd144',
       'e92c132295cc02415293eb42c33e09914a65e67cba09e1181044f5f43074d0ef',
-      'd337767167e6893a053f06975d3dda8c36160397084b6e92b1fe5bb26e28e808',
-      'b48c9b02560d5b976d25b8fabc84946db0975a079871171650b999c42dc4b5c1',
-      '3cf97f1112cb68b5ef48f123cd3a187c831fd4d0d56b9a2f3e1493f7802fa61c',
+      '11bd35ca56360a1b602ee037c5c4d67e5da309f1db5e088f76fcfaa442031ffc',
+      'c10536af1f6f30b1f6338161f793e262df931c5e0c356940bb5518acc6d52194',
+      '93626ecc9dfb0de8fcd1f13ed8c5ef872f1453c21caa567b3eb81bba3e74a532',
     ])
   })
 

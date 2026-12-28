@@ -276,6 +276,11 @@ function factCheckText(outcome: FactCheck['outcome']): string {
       return 'The cited lines support the claims.'
     case 'contradicted':
       return `The cited lines contradict the claims: ${outcome.detail}`
+    case 'self_inconsistent':
+      return `The check contradicted itself: ${outcome.detail}`
+    case 'not_established':
+      return `The evidence does not establish the claims: ${outcome.detail}`
+    case 'decode_failed':
     case 'unverifiable':
       return `The claims could not be checked: ${outcome.detail}`
     case 'failed':

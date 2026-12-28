@@ -87,6 +87,7 @@ import {
   type CaseObservedExchange,
   type CaseParty,
 } from './case-denial-lines.ts'
+import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
 import type { OwnerReference, PreWriteRecord } from './pre-write-owner.ts'
 import {
   shownSiblingsOf,
@@ -314,6 +315,8 @@ export const defenseAttorneySystemPromptOf = (scope: FactScope): ReviewPrompt<'s
 export type CaseExchangeRow = {
   readonly step: number
   readonly party: CaseParty
+  /** The state it ran on, for the span-claim check. */
+  readonly fork: CaseForkLabel
   readonly status: number
   readonly request: CaseBody
   readonly response: CaseBody
@@ -331,6 +334,7 @@ export type CaseExchangeRow = {
 /** What the application answered the probe's own actor on a read that names no object: raw application bytes only. */
 export type CaseIdentityRead = {
   readonly operation: string
+  readonly fork: CaseForkLabel
   readonly status: number
   readonly request: CaseBody
   readonly response: CaseBody
@@ -548,10 +552,12 @@ function caseDocOf(
     const fact = factOfHandle.get(p.handle)
     return fact === undefined ? partyFor(p.handle, tenantOfPersona(p)) : partyOf(fact)
   }
+  const forkOf = forkLabelsOf()
   const observedOf = (x: ObservedExchangeFact): CaseObservedExchange => ({
     party: partyOfPersona(x.persona),
     path: redact(x.path, secrets),
     status: x.status,
+    fork: forkOf(x.universe),
   })
   const grants = new Set(reviewed.priorRunGrants)
   const slotOf = (id: string): CaseSlot =>
@@ -580,6 +586,7 @@ function caseDocOf(
     const recorded = {
       step: i + 1,
       party: partyOf(f),
+      fork: forkOf(f.universe),
       status: f.status,
       request: redactedBodyOf(f.request, secrets, canaries),
       response: redactedBodyOf(f.response, secrets, canaries),
@@ -591,6 +598,7 @@ function caseDocOf(
   })
   const identityReadOf = (r: ReviewerIdentityRead): CaseIdentityRead => ({
     operation: `${r.method.toUpperCase()} ${redact(r.path, secrets)}`,
+    fork: forkOf(r.universe),
     status: r.status,
     request: redactedBodyOf(r.request, secrets, canaries),
     response: redactedBodyOf(r.response, secrets, canaries),

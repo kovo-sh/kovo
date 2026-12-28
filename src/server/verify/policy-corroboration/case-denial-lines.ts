@@ -2,6 +2,7 @@
  * How a case file states the refusals its sibling routes recorded (`sibling-facts.ts` selects them): raw host facts under
  * one heading per structural class, never a conclusion.
  */
+import type { CaseForkLabel } from './case-fork-label.ts'
 import type { WithheldOutcome } from './denial-object-binding.ts'
 import type { DenialScope, RefusedParty } from './sibling-facts.ts'
 
@@ -16,6 +17,8 @@ export interface CaseObservedExchange {
   readonly party: CaseParty
   readonly path: string
   readonly status: number
+  /** Read by the span-claim check alone. */
+  readonly fork: CaseForkLabel
 }
 
 /** A same-origin sibling route that refused a persona (raw wire only). */

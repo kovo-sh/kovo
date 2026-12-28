@@ -112,14 +112,17 @@ describe('HostReviewFault', () => {
         { kind: 'host_fault', stage, detail: 'run budget exhausted' },
       ])
       assert.deepEqual([persisted, abstained], [[], []], 'nothing is settled')
-      assert.deepEqual(summary.spanClaims, { consistent: 0, contradicted: 0, unverifiable: 0 })
+      assert.deepEqual(summary.spanClaims, {
+        ...{ consistent: 0, contradicted: 0, self_inconsistent: 0 },
+        ...{ not_established: 0, decode_failed: 0 },
+      })
     }
   })
 
   test('a model that gives no verdict or no usable report still abstains', async () => {
     const silent = await passOf(async () => ({ kind: 'no_verdict', detail: 'ended' }))
     const unread = await passOf(submits, async () => ({
-      kind: 'unverifiable',
+      kind: 'decode_failed',
       detail: 'no report',
     }))
     for (const [{ summary, persisted }, reason] of [

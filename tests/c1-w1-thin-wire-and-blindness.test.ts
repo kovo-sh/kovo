@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
+import type { SpanClaimFinding } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
@@ -611,7 +612,7 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
   const lead = leadOf(violation.id, snapshot)
   const repo = await stageAppRepo(violation.app, scratch)
   const citations = violation.truthCitations.flatMap(bothRoles)
-  const attorney = (finding: 'consistent' | 'contradicted' | 'unverifiable'): AttorneyPort => ({
+  const attorney = (finding: SpanClaimFinding['kind']): AttorneyPort => ({
     argue: async () => ({ kind: 'submitted', args: conviction({ citations }) }),
     spanClaims: { verify: async () => ({ kind: finding, detail: 'why' }) },
   })
@@ -633,7 +634,9 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
 
   for (const [finding, reason] of [
     ['contradicted', 'span_claim_mismatch'],
-    ['unverifiable', 'span_claim_check_failed'],
+    ['self_inconsistent', 'span_claim_check_failed'],
+    ['not_established', 'span_claim_not_established'],
+    ['decode_failed', 'span_claim_check_failed'],
   ] as const) {
     const { summary, recorded } = await passOver(repo, [lead], snapshot, attorney(finding), {
       effects,

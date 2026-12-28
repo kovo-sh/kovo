@@ -1,6 +1,6 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): a fact check whose lone report is cut or malformed JSON settled nothing, so the same
- * claims are asked once more in a fresh context. The second reply is final, and no readable report is ever re-asked.
+ * claims are asked once more in a fresh context. The second reply is final, and no report that states a finding is ever re-asked.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -85,25 +85,26 @@ describe('a report that is no JSON is asked for once more', () => {
       [CUT],
       [PROSE],
       [],
-      [SELF_CONTRADICTING],
       [JSON.stringify({ contradictions: [], verdict: 'maybe' })],
       [CONSISTENT, CONSISTENT],
     ]) {
       const { finding, requests } = await checkOver([[CUT], second])
-      assert.equal(finding.kind, 'unverifiable', JSON.stringify(second))
+      assert.equal(finding.kind, 'decode_failed', JSON.stringify(second))
       assert.equal(requests.length, 2, JSON.stringify(second))
     }
+    const { finding, requests } = await checkOver([[CUT], [SELF_CONTRADICTING]])
+    assert.deepEqual([finding.kind, requests.length], ['self_inconsistent', 2])
   })
 
   test('CLEAN: silence and a garbled report share the one retry', async () => {
     const { finding, requests } = await checkOver([[], [CUT]])
-    assert.equal(finding.kind, 'unverifiable')
+    assert.equal(finding.kind, 'decode_failed')
     assert.equal(requests.length, 2)
   })
 
   test('CLEAN: an aborted check is not asked again', async () => {
     const { finding, requests } = await checkOver([[CUT], [CONSISTENT]], { afterCall: 1 })
-    assert.equal(finding.kind, 'unverifiable')
+    assert.equal(finding.kind, 'decode_failed')
     assert.equal(requests.length, 1)
   })
 })
@@ -111,8 +112,9 @@ describe('a report that is no JSON is asked for once more', () => {
 test('CLEAN: a readable verdict, or a garbled report beside another, is never re-asked', async () => {
   for (const [reports, kind] of [
     [[CONTRADICTED], 'contradicted'],
-    [[JSON.stringify({ contradictions: ['x'], verdict: 'contradicted' })], 'unverifiable'],
-    [[CUT, CONTRADICTED], 'unverifiable'],
+    [[JSON.stringify({ contradictions: ['x'], verdict: 'contradicted' })], 'contradicted'],
+    [[CUT, CONTRADICTED], 'contradicted'],
+    [[SELF_CONTRADICTING], 'self_inconsistent'],
   ] as const) {
     const { finding, requests } = await checkOver([reports, [CONSISTENT]])
     assert.equal(finding.kind, kind, JSON.stringify(reports))

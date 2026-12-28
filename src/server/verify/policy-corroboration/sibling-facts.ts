@@ -59,7 +59,7 @@ export interface ObservedExchangeFact {
   readonly persona: ReviewerPersona
   readonly path: string
   readonly status: number
-  /** Where the broker recorded it; read by the host only, never projected. */
+  /** Where the broker recorded it; a reader is shown its neutral label alone (`case-fork-label.ts`). */
   readonly universe: StateUniverse
 }
 

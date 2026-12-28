@@ -733,11 +733,8 @@ describe('Wave-0 falsification cases through the production close', () => {
       1,
       'only the sealed effect is reviewed',
     )
-    // Its reviewer is asked once more, with the contradiction; the refuted verdict repeated is not checked again.
-    assert.deepEqual(
-      run.tier2.map(request => JSON.stringify(request).includes('rejected (span_claim_mismatch)')),
-      [false, true],
-    )
+    // A contradiction is final: its reviewer is not asked again.
+    assert.equal(run.tier2.length, 1)
     const [settled] = run.detailOf(TIER2_JUDGED_EVENT.settled)
     const outcomes = settled!['outcomes'] as Record<string, number>
     assert.equal(outcomes['abstain.span_claim_mismatch'], 1)

@@ -1,7 +1,6 @@
 /**
- * Rung 1 (<5s, `$0`, loopback only): a fact check that says `consistent` and still lists contradictions is answered once,
- * in the same conversation, and the model itself decides which half it meant. Nothing is ever stripped for it, a
- * contradicted report is final at once, and the second report is final whatever it says.
+ * Rung 1 (<5s, `$0`, loopback only): a fact check that says `consistent` and still lists contradictions is final at once. It is
+ * never asked to correct itself, because a corrected report could launder the contradiction it named.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -15,7 +14,6 @@ import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judg
 import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import {
   decodeSpanClaimReport,
-  SELF_CONTRADICTING_REPORT_NUDGE,
   SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
   spanClaimSystemPromptOf,
@@ -75,76 +73,25 @@ async function checkOver(...replies: readonly (readonly Report[])[]) {
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
-test('the decoder still fails closed on a consistent report that lists contradictions', () => {
+test('the decoder never reads such a report as consistent, whatever the shape of its entries', () => {
   for (const report of [NOTED, NOTED_ENTRY])
-    assert.equal(decodeSpanClaimReport(JSON.stringify(report)).kind, 'unverifiable')
+    assert.equal(decodeSpanClaimReport(JSON.stringify(report)).kind, 'self_inconsistent')
   assert.deepEqual(decodeSpanClaimReport(JSON.stringify(CONSISTENT)), { kind: 'consistent' })
 })
 
-describe('a self-contradicting report is answered once', () => {
-  for (const [shape, first] of [
-    ['a bare note', NOTED],
-    ['a well-formed entry', NOTED_ENTRY],
-  ] as const) {
-    test(`TP, ${shape}: corrected to consistent with [], the conviction is kept`, async () => {
-      const { finding, requests, prompts } = await checkOver([first], [CONSISTENT])
-      assert.deepEqual(finding, { kind: 'consistent' })
-      assert.equal(requests.length, 2)
-      const [asked, corrected] = requests
-      const calls = [
-        {
-          ...{ id: 'c1_0', type: 'function' },
-          function: { name: SPAN_CLAIM_TOOL_NAME, arguments: JSON.stringify(first) },
-        },
-      ]
-      // The same conversation, extended: the first prompt, the model's own turn verbatim, then the answer to its call.
-      assert.deepEqual(corrected!.messages, [
-        ...asked!.messages,
-        { role: 'assistant', content: 'Checked.', tool_calls: calls, reasoning: REASONING },
-        { role: 'tool', tool_call_id: 'c1_0', content: SELF_CONTRADICTING_REPORT_NUDGE },
-      ])
-      assert.deepEqual(
-        prompts.map(p => p.user),
-        ['claims', SELF_CONTRADICTING_REPORT_NUDGE],
-      )
-    })
-
-    test(`CLEAN, ${shape}: revised to contradicted, the conviction is overturned`, async () => {
-      const { finding, requests } = await checkOver([first], [CONTRADICTED])
-      assert.deepEqual(finding, {
-        kind: 'contradicted',
-        detail: `${REAL.claim} -> ${REAL.evidence}`,
-      })
-      assert.equal(requests.length, 2)
-    })
-
-    test(`CLEAN, ${shape}: repeated, it is unverifiable and never asked a third time`, async () => {
-      const { finding, requests } = await checkOver([first], [first])
-      assert.equal(finding.kind, 'unverifiable')
-      assert.equal(requests.length, 2)
-    })
-  }
-
-  test('CLEAN: a correction that files no report, or two, is unverifiable', async () => {
-    for (const second of [[], [CONSISTENT, CONSISTENT]]) {
-      const { finding, requests } = await checkOver([NOTED], second)
-      assert.equal(finding.kind, 'unverifiable')
-      assert.equal(requests.length, 2)
-    }
-  })
-})
-
-test('every other filed report is final after one model call', async () => {
+test('CLEAN: every report that states a finding is final after one model call', async () => {
   for (const [reports, kind] of [
+    [[NOTED], 'self_inconsistent'],
+    [[NOTED_ENTRY], 'self_inconsistent'],
+    [[NOTED, NOTED], 'self_inconsistent'],
+    [[NOTED, CONTRADICTED], 'contradicted'],
     [[CONTRADICTED], 'contradicted'],
     [[{ contradictions: [], verdict: 'contradicted' }], 'contradicted'],
-    [[{ contradictions: [NOTE], verdict: 'contradicted' }], 'unverifiable'],
-    [[{ contradictions: 'none', verdict: 'consistent' }], 'unverifiable'],
-    [[NOTED, NOTED], 'unverifiable'],
-    [[NOTED, CONTRADICTED], 'unverifiable'],
+    [[{ contradictions: [NOTE], verdict: 'contradicted' }], 'contradicted'],
     [[CONSISTENT], 'consistent'],
   ] as const) {
-    const { finding, requests } = await checkOver(reports)
+    // A second call would file a consistent report.
+    const { finding, requests } = await checkOver(reports, [CONSISTENT])
     assert.equal(finding.kind, kind, JSON.stringify(reports))
     assert.equal(requests.length, 1, JSON.stringify(reports))
   }
@@ -195,23 +142,9 @@ describe('a scan closed for real over the provider transport', () => {
     return { bodies, outcomes: end?.detail['outcomes'] as Record<string, number> }
   }
 
-  test('TP: the corrected report judges the lead, and the nudge reached the provider', async t => {
+  test('CLEAN: it abstains after one check call, and nothing goes back to the reviewer', async t => {
     const { bodies, outcomes } = await settledOver(t, NOTED_ENTRY, CONSISTENT)
-    assert.deepEqual(outcomes, { judged: 1 })
-    assert.equal(bodies.length, 3)
-    assert.ok(!bodies[1]!.includes('Report not accepted'))
-    assert.ok(bodies[2]!.includes('Report not accepted'))
-  })
-
-  test('CLEAN: a revised or a repeated report judges nothing', async t => {
-    // A contradicted verdict goes back to its reviewer once; the same verdict again is not checked again.
-    for (const [second, requests] of [
-      [CONTRADICTED, 4],
-      [NOTED_ENTRY, 3],
-    ] as const) {
-      const { bodies, outcomes } = await settledOver(t, NOTED_ENTRY, second)
-      assert.equal(outcomes['judged'], undefined)
-      assert.equal(bodies.length, requests)
-    }
+    assert.deepEqual(outcomes, { 'abstain.span_claim_check_failed': 1 })
+    assert.equal(bodies.length, 2)
   })
 })

@@ -14,7 +14,7 @@ import { isWellCitedInsufficient, MISSING_FACT_QUESTION } from './insufficient-e
 import { convictionBeforeSpanClaimOf, type AdjudicatedOutcome } from './reviewer-reply.ts'
 import { verifyCitedSpans } from './span-attestor.ts'
 import type { SpanClaimOutcome } from './span-claim-check.ts'
-import { checkSpanClaims, contradictionCorrectionOf, verdictCardOf } from './span-claim-review.ts'
+import { checkSpanClaims, unestablishedCorrectionOf, verdictCardOf } from './span-claim-review.ts'
 import { decodeSubmitVerdict } from './submit-verdict.ts'
 
 export type CountSpanClaim = (outcome: SpanClaimOutcome) => void
@@ -58,9 +58,9 @@ async function assess(
   pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks))
   const intakeCommitSha = pass.repo.intakeHeadSha
   const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
-  // The mint reports this same gap first; nothing is left to check.
+  // The mint reports this same gap first, so no check ran and there is no report to read.
   if (argued.kind === 'gap')
-    return { ...outcome, spanClaim: { kind: 'unverifiable', detail: argued.reason } }
+    return { ...outcome, spanClaim: { kind: 'decode_failed', detail: argued.reason } }
   const claim = { packet, review, scope: brief.scope, reply, verified: argued.spans }
   const spanClaim = await checkSpanClaims(pass, claim)
   switch (spanClaim.kind) {
@@ -69,7 +69,9 @@ async function assess(
       return spanClaim
     case 'consistent':
     case 'contradicted':
-    case 'unverifiable':
+    case 'self_inconsistent':
+    case 'not_established':
+    case 'decode_failed':
       count(spanClaim)
       return { ...outcome, spanClaim }
     default:
@@ -77,18 +79,19 @@ async function assess(
   }
 }
 
-/** How one conversation ended; `refuted`: the span-claim check contradicted a conviction in it. */
+/** How one conversation ended; `challenged`: the span-claim check refuted a conviction in it, or sent one back. */
 interface ConversationEnd {
   readonly end: Adjudication
-  readonly refuted: boolean
+  readonly challenged: boolean
 }
 
 /**
- * One conversation and what it settles with. A verdict is checked while the conversation is open: a conviction the check
- * contradicts goes back once with the exact finding, and the call that follows is assessed whole, from scratch. A reviewer
+ * One conversation and what it settles with. A verdict is checked while the conversation is open: a conviction with a claim
+ * the check found not established goes back once with the exact finding, and the call that follows is assessed whole, from
+ * scratch. One it contradicted, or whose check contradicted itself, settles the conversation whatever follows. A reviewer
  * that repeats an assessed call, or ends without another, keeps what that call settled: the same claims are never checked
  * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing, unless a
- * conviction was refuted before it.
+ * conviction was sent back before it.
  */
 async function converse(
   pass: Tier2JudgedPass,
@@ -97,21 +100,34 @@ async function converse(
 ): Promise<ConversationEnd> {
   /** The submissions assessed inside the conversation, in order. */
   const assessed: { readonly args: string; readonly end: Adjudication }[] = []
-  let refuted = false
+  /** The conviction the check refuted: nothing submitted later replaces it. */
+  let refuted: Adjudication | null = null
+  let sentBack = false
   let clarified = false
   const endOf = (args: unknown): Adjudication | undefined => {
     const text = JSON.stringify(args)
     return assessed.find(a => a.args === text)?.end
   }
   const correctionOf: VerdictCorrection = async args => {
-    if (refuted || endOf(args) !== undefined) return null
+    if (refuted !== null || sentBack || endOf(args) !== undefined) return null
     const end = await assess(pass, sealed, args, tally.checked)
     assessed.push({ args: JSON.stringify(args), end })
     if (end.kind !== 'replied') return null
-    if (end.spanClaim.kind === 'contradicted') {
-      refuted = true
-      tally.sentBack()
-      return contradictionCorrectionOf(end.spanClaim.detail)
+    const { spanClaim } = end
+    switch (spanClaim.kind) {
+      case 'contradicted':
+      case 'self_inconsistent':
+        refuted = end
+        return null
+      case 'not_established':
+        sentBack = true
+        tally.sentBack()
+        return unestablishedCorrectionOf(spanClaim.detail)
+      case 'consistent':
+      case 'decode_failed':
+        break
+      default:
+        return assertNever(spanClaim, 'SpanClaimFinding')
     }
     if (clarified || !isWellCitedInsufficient(end.reply, end.checks)) return null
     clarified = true
@@ -134,14 +150,16 @@ async function converse(
         return assessed.at(-1)?.end ?? { kind: 'failed', detail: invocation.detail }
       case 'submitted':
         return (
-          endOf(invocation.args) ?? (await assess(pass, sealed, invocation.args, tally.checked))
+          refuted ??
+          endOf(invocation.args) ??
+          (await assess(pass, sealed, invocation.args, tally.checked))
         )
       default:
         return assertNever(invocation, 'AttorneyInvocation')
     }
   }
   const end = await settled()
-  return { end, refuted }
+  return { end, challenged: refuted !== null || sentBack }
 }
 
 /** The review of one case: its conversation, and the one fresh retry a well-cited `INSUFFICIENT_EVIDENCE` earns. */
@@ -153,7 +171,7 @@ export async function adjudicate(
   const first = await converse(pass, sealed, tally)
   const { end } = first
   const undecided = end.kind === 'replied' && isWellCitedInsufficient(end.reply, end.checks)
-  if (!undecided || first.refuted || pass.signal.aborted) return end
+  if (!undecided || first.challenged || pass.signal.aborted) return end
   tally.retried()
   const retry = await converse(pass, sealed, tally)
   switch (retry.end.kind) {

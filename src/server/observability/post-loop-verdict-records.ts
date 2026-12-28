@@ -78,6 +78,10 @@ export type SentBackVerdict = z.infer<typeof sentBackSchema>
 export const factCheckSchema = z.discriminatedUnion('kind', [
   bare('consistent'),
   z.strictObject({ kind: z.literal('contradicted'), detail: z.string() }),
+  z.strictObject({ kind: z.literal('self_inconsistent'), detail: z.string() }),
+  z.strictObject({ kind: z.literal('not_established'), detail: z.string() }),
+  z.strictObject({ kind: z.literal('decode_failed'), detail: z.string() }),
+  /** Never written any more: how runs recorded before the three kinds above still read. */
   z.strictObject({ kind: z.literal('unverifiable'), detail: z.string() }),
 ])
 export type FactCheck = z.infer<typeof factCheckSchema>
