@@ -442,6 +442,8 @@ export async function startGate(config, log, resolvePublic = publicAddress, cloc
     } catch (error) {
       return unreachable(error)
     }
+    // The client left during the lookup, and its answer's `close` with it: nothing would end what is counted from here on.
+    if (res.destroyed) return
     if (address === null) {
       res.writeHead(403, { 'content-type': 'text/plain' })
       res.end(refusal(host))
@@ -493,6 +495,9 @@ export async function startGate(config, log, resolvePublic = publicAddress, cloc
       if (socket.writable) socket.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n')
       socket.destroy()
     }
+    // An HTTP server keeps a socket whose client ended its side. Before the tunnel stands, one that sent nothing for it is gone.
+    const left = () => socket.destroy()
+    if (head.length === 0) socket.on('end', left)
     let address
     try {
       address = fake === null ? await dialAddress(target.host, target.port, null, 'proxy') : fake.host
@@ -507,6 +512,7 @@ export async function startGate(config, log, resolvePublic = publicAddress, cloc
     const upstream = net.connect(fake === null ? target.port : fake.port, address)
     upstream.on('close', connecting(target.host))
     upstream.on('connect', () => {
+      socket.off('end', left)
       upstream.on('data', received)
       if (fake === null) reached(target.host, 'proxy')
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')

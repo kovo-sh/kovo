@@ -331,7 +331,8 @@ new lab boot or `--fresh` makes it sign in again. If the app's API does not read
 in Kovo: do not change `--login-url` or the secret. Follow `remediation`: when Kovo's rule for what a sign-in page may send refused
 it (`refusedBy` `write_gate` in `data.check.signIn.blockedRequests`), an update may not help, so add the account another way: remove
 it, then add it again with `--storage-state <file>` or `--kind cookie` (see "Add each missing account" above). When it says Kovo did not let the page send the credentials to an origin, the account
-was added without that origin: remove it and add it again without `--origin`. When it says the account signed in but the page refused the session,
+was added without that origin: remove it and add it again without `--origin`. When it says Kovo did not follow a redirect of the
+sign-in (`refusedBy` `redirect_address`), the app led to an address this account may not go to: follow `remediation`. When it says the account signed in but the page refused the session,
 the API may read only a token: see "Token accounts for an API that ignores cookies" above. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
 to that address, so the secret is fine: do not remove the account. Status `rate_limited` (exit 11) is not an
 `error`: the app is throttling sign-ins, so the account and its secret are fine. Wait `data.check.retryAfterSec` seconds, then test
