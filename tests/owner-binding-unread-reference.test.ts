@@ -13,6 +13,8 @@ import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
 } from '../src/server/kernel/support/bounded-json-walk.ts'
+import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+import { victimWrittenValues } from '../src/server/proof-kernel/owner-binding.ts'
 
 type Exchange = CorpusCase['exchanges'][number]
 
@@ -71,3 +73,38 @@ for (const [shape, over] of Object.entries(UNREAD)) {
     assert.equal(verdict([write, readback, entitled, denied, probe]), true)
   })
 }
+
+/** The values the owner's write leaves to bind when its unreadable read of `path` follows. */
+const writtenAfterUnreadRead = (path: string): string[] => {
+  const step = (id: string, handle: string, over: Partial<ImpactStep>): ImpactStep => ({
+    id,
+    arm: 'control',
+    method: 'GET',
+    pathAndQuery: '/api/dashboard',
+    status: 200,
+    actor: { handle, role: 'member', tenant: null, auth: 'header', sameSite: null },
+    ...over,
+  })
+  const prb = step('prb', 'member_b', { arm: 'probe', json: RECORD })
+  const wrote = { method: 'POST', pathAndQuery: '/api/broadcasts', requestJson: RECORD }
+  const unread = { pathAndQuery: path, json: { filler: nested(KERNEL_JSON_WALK_MAX_DEPTH) } }
+  return [
+    ...victimWrittenValues({
+      probe: prb,
+      steps: [step('write', 'owner_a', wrote), step('read', 'owner_a', unread), prb],
+      isVictim: a => a.handle === 'owner_a',
+      isWrite: s => s.method === 'POST',
+      isUnread: () => false,
+    }),
+  ]
+}
+
+test('TP twin: an unread owner read of another route or target leaves the written values', () => {
+  const values = Object.values(RECORD).map(v => v.toLowerCase())
+  assert.deepEqual(writtenAfterUnreadRead('/api/notes'), values)
+  assert.deepEqual(writtenAfterUnreadRead('/api/dashboard?view=archive'), values)
+})
+
+test('FP: an unread owner read of the probed target leaves none', () => {
+  assert.deepEqual(writtenAfterUnreadRead('/api/dashboard'), [])
+})
