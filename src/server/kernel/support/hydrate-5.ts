@@ -1,5 +1,6 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { rbPair, refundOn } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineDiscountOf, baselineSettlement } from './observed-baseline.ts'
@@ -367,6 +368,23 @@ const sentTokensOf = (e: HEntry | undefined): ReadonlySet<string> | null => {
     : null
 }
 
+/**
+ * R3-05 review of pmr-9801cf717d1d: every paid amount a read shows, in one order. `paidCeiling` folds them to the largest,
+ * so a steady `latest_payment: { paid_cents }` would hide an order's own paid amount that moved. A `paid` flag is none.
+ */
+const paidShown = (root: unknown): string => {
+  const shown: number[] = []
+  walkJsonBounded(
+    root,
+    leafVisitor((v, k) => {
+      const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v
+      if (typeof n === 'number' && Number.isFinite(n) && ECON_KEYS.paid.includes(k.toLowerCase()))
+        shown.push(n)
+    }),
+  )
+  return shown.sort((a, b) => a - b).join()
+}
+
 function hydrateEconomicOperands(
   out: StrRec,
   rawInput: StrRec,
@@ -391,7 +409,9 @@ function hydrateEconomicOperands(
     // pmr-9801cf717d1d: a cumulative total meets the paid ceiling only when both reads show the same paid amount. One
     // that moved may be net of refunds, so the ceiling already lacks what was refunded before the window.
     const paidSteady =
-        paidCeiling([baseJson], K.paid) === hostPaid && paidCeiling([finJson], K.paid) === hostPaid,
+        paidCeiling([baseJson], K.paid) === hostPaid &&
+        paidCeiling([finJson], K.paid) === hostPaid &&
+        paidShown(baseJson) === paidShown(finJson),
       hostFinRef = totals.final,
       baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved'),
       finTotal = baseRef.kind === 'observed' && paidSteady ? hostFinRef : undefined

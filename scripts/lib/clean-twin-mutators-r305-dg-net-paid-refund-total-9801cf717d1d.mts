@@ -8,6 +8,7 @@
  *   - `major_amount`: the refund response shows an unlabelled 80;
  *   - `silent_response`: the refund response shows no amount;
  *   - `replayed_answer`: two answers show one and the same refund of 60.00 (rounds of two or more actions only).
+ *   - `steady_payment`: the reads also show the latest payment, whose own paid amount never moves.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -24,7 +25,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_DG_VARIANTS = {
-  showPaidNetOfRefunds: ['major_amount', 'silent_response', 'replayed_answer'],
+  showPaidNetOfRefunds: ['major_amount', 'silent_response', 'replayed_answer', 'steady_payment'],
 } as const
 export type R305DgMutatorName = keyof typeof R305_DG_VARIANTS
 type Shape = (typeof R305_DG_VARIANTS)['showPaidNetOfRefunds'][number]
@@ -34,7 +35,13 @@ const BEFORE = 6000
 const ID = 'clean_twin_dg_1'
 /** What the window refunds in cents, and the answer of each action (`at` counts them from 0). */
 const ROUND: {
-  readonly [K in Shape]: { refund: number; minActions: number; answer: (at: number) => Rec }
+  readonly [K in Shape]: {
+    refund: number
+    minActions: number
+    answer: (at: number) => Rec
+    /** What both reads show beside the order's own amounts. */
+    beside?: Rec
+  }
 } = {
   major_amount: {
     refund: 8000,
@@ -51,6 +58,12 @@ const ROUND: {
     minActions: 2,
     answer: at => (at < 2 ? { refund_id: ID, amount_cents: 6000 } : { state: 'refused' }),
   },
+  steady_payment: {
+    refund: 8000,
+    minActions: 1,
+    answer: at => (at === 0 ? { refund_id: ID, amount_cents: 8000 } : { state: 'refused' }),
+    beside: { latest_payment: { paid_cents: CHARGED - BEFORE } },
+  },
 }
 
 const showPaidNetOfRefunds =
@@ -64,11 +77,16 @@ const showPaidNetOfRefunds =
     if (!isRec(raw) || raw.equation !== 'over_refund' || !Array.isArray(raw.actions))
       return skip('not an over_refund round')
     const actions: readonly unknown[] = raw.actions
-    const { refund, minActions, answer } = ROUND[shape]
+    const { refund, minActions, answer, beside } = ROUND[shape]
     if (actions.length < minActions) return skip('too few refund actions')
     const exchanges = Array.isArray(input.exchanges) ? input.exchanges.filter(isRec) : []
     const read = (refunded: number): string =>
-      JSON.stringify({ id: '1001', paid_cents: CHARGED - refunded, refunded_cents: refunded })
+      JSON.stringify({
+        id: '1001',
+        paid_cents: CHARGED - refunded,
+        refunded_cents: refunded,
+        ...beside,
+      })
     const bodyOf = (x: Rec): unknown => {
       if (x.id === raw.baselineReadback) return read(BEFORE)
       if (x.id === raw.finalReadback) return read(BEFORE + refund)
