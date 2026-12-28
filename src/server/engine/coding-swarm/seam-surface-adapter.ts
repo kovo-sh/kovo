@@ -814,6 +814,7 @@ export function recordProveVerdict(
     origin: fact.origin,
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
     persona: fact.actor ?? ANONYMOUS_PERSONA,
+    attestedOwners: outcome.attestedOwners ?? [],
     verdict,
     reasonCode: classifyProveSettlement(outcome).reasonCode,
   })

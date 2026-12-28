@@ -54,7 +54,10 @@ function rootOver(dirs: readonly string[] = []) {
     const [method, path] = op.split(' ') as [string, string]
     const verdict = { kind: 'kernel_judged', outcome: 'open' } as const
     const by = { oracle: 'intra_tenant_rbac', persona, verdict, reasonCode }
-    assert.equal(ledger.recordProve({ origin: A, method, path, ...by }).kind, 'recorded')
+    assert.equal(
+      ledger.recordProve({ attestedOwners: [], origin: A, method, path, ...by }).kind,
+      'recorded',
+    )
   }
   const declare = (...ops: string[]): void =>
     adapter.seedDeclaredRoutes(

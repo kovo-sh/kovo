@@ -92,6 +92,7 @@ const proofSlot = (p: SurfaceProof): string =>
     p.phase,
     p.oracle,
     p.persona,
+    p.attestedOwners.toSorted(),
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,

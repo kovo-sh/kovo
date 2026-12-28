@@ -52,7 +52,10 @@ function surface() {
       persona: 'principal_b',
       reasonCode: 'public_operation_veto',
     }
-    assert.equal(ledger.recordProve({ origin: A, method, path, verdict, ...by }).kind, 'recorded')
+    assert.equal(
+      ledger.recordProve({ attestedOwners: [], origin: A, method, path, verdict, ...by }).kind,
+      'recorded',
+    )
   }
   /** Three live shapes: the least the mount inference reads a prefix from. */
   const liveMount = () => {

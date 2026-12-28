@@ -70,7 +70,13 @@ export const surfaceOutcomeOf = (v: ProofSettlementState): ObligationOutcome =>
 /** One settled kernel prove round on one operation, as the host classified its verdict. */
 export interface SurfaceProve extends OperationSpelling {
   readonly oracle: string
+  /** The prober: who sent the decisive probe. */
   readonly persona: string
+  /**
+   * The other personas the host recorded as owners of the round's object (`[]`: it attested none). Never the script's
+   * word, and no proof that the probe selected their object: it settles nothing.
+   */
+  readonly attestedOwners: readonly string[]
   readonly verdict: ProofSettlementState
   readonly reasonCode: string | null
 }

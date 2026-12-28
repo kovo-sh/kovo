@@ -72,7 +72,10 @@ function surface() {
     },
     judge: (op: string, persona: string, oracle: string, verdict = REJECTED) => {
       const by = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
-      assert.equal(ledger.recordProve({ origin: ORIGIN, ...splitOp(op), ...by }).kind, 'recorded')
+      assert.equal(
+        ledger.recordProve({ attestedOwners: [], origin: ORIGIN, ...splitOp(op), ...by }).kind,
+        'recorded',
+      )
     },
     source: (...ops: string[]) =>
       adapter.declareSource(
@@ -115,6 +118,7 @@ describe('the open operations', () => {
       personaCoverage: 'redirect_only',
       redirectLocations: ['/orders/:id'],
       proveAttempts: 0,
+      proberOwnerPairs: [],
       outstandingProofFamilies: ALL,
     })
     assert.deepEqual(rows.at(201)?.answeringPersonas, {}, 'no request reached it')
