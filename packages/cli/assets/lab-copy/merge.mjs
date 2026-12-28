@@ -7,6 +7,7 @@
 // Only the app's own changes are applied. A file is replaced when the app's version of it changed since the last refresh
 // (or when it is gone), and deleted when the app dropped it and the lab did not write to it. Everything else in the copy is
 // the lab's. A copy an older Kovo made has no <state>: the app's files replace the ones that differ, and nothing is deleted.
+// The app's files and folders have the owner they have in <next>, as with an engine that reads the app folder itself.
 // `fresh` (after `kovo lab down`, when no container is left) starts from an empty copy instead.
 import { createHash } from 'node:crypto'
 import {
@@ -17,6 +18,7 @@ import { basename, dirname, join } from 'node:path'
 
 const [mode, next, copy, state] = process.argv.slice(-4)
 const seenFile = join(state, 'files.json')
+const ownersFile = join(state, 'owners-set')
 const piece = Buffer.alloc(1024 * 1024)
 
 /** What is at `path` itself (a link is not followed), or null. */
@@ -89,6 +91,19 @@ function makeDir(rel) {
   chmodSync(target, lstatSync(join(next, rel)).mode & 0o7777)
 }
 
+/**
+ * An older Kovo gave everything it copied to root. Once per copy, and only the owner of what is the app's: what the lab gives to
+ * root later stays root's.
+ */
+function giveFromRoot(app) {
+  if (at(ownersFile) !== null) return
+  for (const rel of ['', ...app.dirs, ...app.files.keys()]) {
+    const { uid, gid } = lstatSync(join(copy, rel))
+    if (uid === 0 && gid === 0) sameOwner(join(next, rel), join(copy, rel))
+  }
+  writeFileSync(ownersFile, '')
+}
+
 /** Removes a folder that holds no file. */
 function dropEmpty(rel) {
   for (const entry of readdirSync(join(copy, rel), { withFileTypes: true })) {
@@ -131,6 +146,7 @@ function merge() {
     if (there?.isDirectory()) dropEmpty(rel)
     putFile(rel)
   }
+  giveFromRoot(app)
   // Last: a refresh that stopped halfway is done again.
   writeFileSync(`${seenFile}.new`, JSON.stringify([...app.files]), { flush: true })
   renameSync(`${seenFile}.new`, seenFile)

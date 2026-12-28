@@ -251,6 +251,7 @@ function installed(t, engine, { stops = true } = {}) {
       return ok()
     }
     if (cmd === 'sh') return ok('/usr/bin/x\n')
+    if (args.includes(p.docker) && args.includes('--version')) return ok('Docker version 29.0.0\n')
     if (args.includes(p.docker))
       return service.running || args.includes('version') ? ok('29.0.0\n') : failed()
     return failed()

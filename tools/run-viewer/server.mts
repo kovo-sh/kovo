@@ -17,6 +17,8 @@ const USAGE = `Usage: node tools/run-viewer/server.mts --roots <dir1,dir2,...> [
   --auth tailscale        the account \`tailscale serve\` names, on a Unix socket only; at least one domain or account
   --auth none             no sign-in, on a Unix socket only; answers only to these host names (host or host:port)
   [--pages <dir>]  the built pages (default: tools/run-viewer/dist)
+  [--keys-dir <dir>]  answer keys, for the "Known vulnerabilities" page; apart from the runs and this checkout
+  [--allowed-client-ips-file <path>]  who may open that page; without it, nobody
   Environment: KOVO_RUN_VIEWER_PORT, KOVO_RUN_VIEWER_TOKEN (32 characters or more; made up and printed when unset),
   KOVO_RUN_VIEWER_ALLOWED_DOMAINS, KOVO_RUN_VIEWER_ALLOWED_ACCOUNTS, KOVO_RUN_VIEWER_ALLOWED_HOSTS`
 const DEFAULT_PORT = '4180'
@@ -34,7 +36,7 @@ function readArgs() {
       options: {
         ...{ roots: string, port: string, host: string, pages: string, auth: string },
         ...{ socket: string, 'allowed-domains': string, 'allowed-accounts': string },
-        'allowed-hosts': string,
+        ...{ 'allowed-hosts': string, 'keys-dir': string, 'allowed-client-ips-file': string },
       },
     }).values
   } catch (error) {
@@ -118,11 +120,18 @@ const pagesDir = args.pages ?? join(import.meta.dirname, 'dist')
 if (!existsSync(join(pagesDir, 'index.html')))
   usageError('Build the pages first: npx vite build tools/run-viewer')
 
+const { 'keys-dir': keysDir, 'allowed-client-ips-file': file } = args
+if (keysDir === undefined && file !== undefined)
+  usageError('--allowed-client-ips-file needs --keys-dir.')
+const callers =
+  file === undefined ? ({ kind: 'nobody' } as const) : ({ kind: 'listed_in', file } as const)
+const knownVulns = keysDir === undefined ? {} : { knownVulns: { keysDir, callers } }
+
 const workRoot = mkdtempSync(join(resolveKovoTmpDir(), 'run-viewer-'))
 process.once('exit', () => rmSync(workRoot, { recursive: true, force: true }))
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(0))
 
-const viewer = new RunViewer({ roots, auth: plan.auth, pagesDir, workRoot })
+const viewer = new RunViewer({ roots, auth: plan.auth, pagesDir, workRoot, ...knownVulns })
 if (plan.kind === 'socket') {
   await viewer.listenSocket(plan.path)
   process.once('exit', () => rmSync(plan.path, { force: true }))

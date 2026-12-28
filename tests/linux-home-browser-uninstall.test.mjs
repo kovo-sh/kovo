@@ -103,7 +103,8 @@ function engineHost(home, { containers = '' } = {}) {
     return ok()
   }
   const docker = args => {
-    if (args.includes('version')) return ok()
+    if (args.includes('version')) return ok('v1\n')
+    if (args.includes('--version')) return ok('Docker version 29.0.0\n')
     if (!host.running) return failed('Cannot connect to the Docker daemon')
     if (args.includes('ps')) return ok(host.containers)
     if (args.includes('{{.DockerRootDir}}')) return ok(`${host.dataRoot}\n`)

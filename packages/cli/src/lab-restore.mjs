@@ -19,6 +19,7 @@ import {
 } from './lab-network.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
+  engineJoin,
   labAlias,
   LAB_BOOT_WAIT_MS,
   labProjectName,
@@ -195,8 +196,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (record === null || record.restore === null)
     return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
   const spec = record.restore
-  if (!recordsSupabase(spec.override, supabase, record.origin))
-    return fail('validate', 'compose_file', [], `\`supabase\` in .kovo/lab.json changed since this lab was booted. ${REBOOT}.`)
+  const inRepo = path => engineJoin(spec.root, path.split('/'))
+  const stack = recordsSupabase(spec.override, supabase, { origin: record.origin, inRepo })
+  if (stack.kind === 'changed') return fail('validate', 'compose_file', [], `${stack.what} ${REBOOT}.`)
   if (copyDue) {
     const source = await input.labSource()
     if (source.kind === 'blocked')

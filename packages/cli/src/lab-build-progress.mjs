@@ -1,8 +1,10 @@
 // What a lab image build is doing. A first build can take an hour (native extensions), so while `docker compose build`
 // runs the boot job republishes its progress every BUILD_HEARTBEAT_MS and whenever BuildKit starts another step: the
 // image being built (not just the first service that uses it), the time spent so far, the build step and the last line
-// it printed. When the build has printed nothing new for a minute or more, it says for how long, that waiting is
-// right (a healthy `npm ci` can be silent for minutes) and, as the last resort, how to start over. An Emulate sidecar's
+// it printed. When the build has printed nothing new for a minute or more, it says for how long and what the build's
+// egress gate saw meanwhile: data that arrives or no open connection (waiting is right), or open connections that receive
+// nothing (how to start over). Kovo only tells: it never stops or repeats a build by itself. Without the gate's word it says
+// that waiting is right (a healthy `npm ci` can be silent for minutes) and, as the last resort, how to start over. An Emulate sidecar's
 // build also says what it waits on (its npm install from the registry). Progress only: the build keeps the boot's own
 // wall clock.
 //
@@ -14,7 +16,8 @@
 // no brackets (`exporting to oci image format`, `importing to docker`) and print nothing while they copy the layers.
 // A step without brackets before that is a pull (`FROM nginx:1.29` of a `COPY --from=nginx:1.29`).
 // The header holds the instruction with build args EXPANDED, so only its bracketed name is ever shown. A command can
-// print any value it was given, so its lines are shown with the lab's build arg and env values masked.
+// print any value it was given, so its lines are shown with the lab's build arg and env values masked, except the few that
+// cannot be secrets (`NODE_ENV: production`). A value of `.kovo/.env` is always masked.
 import { posix, win32 } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { ANSI_ESCAPES } from './lab-network.mjs'
@@ -24,6 +27,12 @@ export const BUILD_HEARTBEAT_MS = 30_000
 
 /** The step shown while the finished image is exported and loaded; a Dockerfile step always reads `builder 2/9`. */
 const SAVING_STEP = 'saving the image'
+
+/**
+ * How long open connections may receive nothing before the progress calls the download stopped. Words only: a server that
+ * makes an archive on request can take a minute or two for its first byte.
+ */
+const STOPPED_MINUTES = 3
 
 /** What a masked build arg or env value reads as. */
 const MASK = '[hidden value]'
@@ -40,8 +49,14 @@ const SUBSTRING_VALUE_LENGTH = 8
  *   {@link SAVING_STEP}) and
  *   the last line it printed, masked
  * @typedef {BuildSubject & BuildActivity} BuildStatus
+ * @typedef {{ kind: 'unread' } | { kind: 'arriving' } | { kind: 'none' }
+ *   | { kind: 'silent', open: number, hosts: string[], ms: number }} Downloads what the build's egress gate saw: it could not
+ *   be read; data came just now; no connection is open; or `open` connections to `hosts` have received nothing for `ms`
  * @typedef {(ms: number, tick: () => void) => () => void} Every runs `tick` every `ms` until the returned stop is called
  */
+
+/** @type {Downloads} */
+const UNREAD = { kind: 'unread' }
 
 /** @type {Every} */
 const realEvery = (ms, tick) => {
@@ -78,12 +93,25 @@ export function buildLabel({ image, dockerfile, services }) {
   return `building ${what} for ${services.join(', ')}`
 }
 
-/** Every build arg and env value of the lab's services. @param {any} model @returns {string[]} */
+/** The fixed values of `NODE_ENV`. */
+const NODE_ENVS = ['production', 'development', 'test']
+/** Whether a value cannot be a secret. Any doubt is a no: the same word under another name may be a password. */
+const isPlain = (name, value) => value === 'true' || value === 'false' || (name === 'NODE_ENV' && NODE_ENVS.includes(value))
+
+/**
+ * Every build arg and env value of the lab's services that may be a secret. It cannot tell a value that came from
+ * `.kovo/.env`: the caller masks those on top.
+ * @param {any} model @returns {string[]}
+ */
 export function labModelValues(model) {
-  const values = Object.values(model.services ?? {}).flatMap(svc =>
-    [svc?.build?.args, svc?.environment].flatMap(given => Object.values(given ?? {})),
+  const given = Object.values(model.services ?? {}).flatMap(svc =>
+    [svc?.build?.args, svc?.environment].flatMap(values => Object.entries(values ?? {})),
   )
-  return values.filter(value => value !== null && value !== undefined).map(String)
+  return given
+    .filter(([, value]) => value !== null && value !== undefined)
+    .map(([name, value]) => [name, String(value)])
+    .filter(([name, value]) => !isPlain(name, value))
+    .map(([, value]) => value)
 }
 
 /** One value as a pattern source. @param {string} value */
@@ -159,13 +187,46 @@ export function buildFollower(mask) {
 }
 
 /**
+ * What a build step that prints nothing is doing, as far as its downloads tell.
+ * @param {Downloads} downloads @returns {string}
+ */
+function quietReason(downloads) {
+  switch (downloads.kind) {
+    case 'unread':
+      return ': installs can print nothing for several minutes, so waiting is right; ' +
+        'only as a last resort, run `kovo lab down --json`, then boot again ' +
+        '(the build cache is kept, so finished steps are not repeated)'
+    case 'arriving':
+      return ', but downloaded data arrived within the last minute, so waiting is right'
+    case 'none':
+      return ' and no download is open: the step is computing, so waiting is right'
+    case 'silent': {
+      const { open, hosts, ms } = downloads
+      const minutes = Math.floor(ms / 60_000)
+      const to = `${open} connection${open === 1 ? '' : 's'} to ${hosts.join(', ')}`
+      if (minutes < STOPPED_MINUTES) {
+        const time = minutes < 1 ? 'under a minute' : `${minutes} min`
+        return `; ${to} ${open === 1 ? 'has' : 'have'} received nothing for ${time}, which a slow server can cause, so waiting is right`
+      }
+      const silent = open === 1 ? 'is open and has received nothing' : 'are open and none has received anything'
+      // A client may keep an idle connection after its last download, and inside TLS the gate cannot tell the two apart.
+      return `; ${to} ${silent} for ${minutes} min: the download has stopped, unless this step is past its downloads and ` +
+        'compiles now. If it has stopped, waiting does not help: run `kovo lab down --json`, then `kovo lab boot --json` ' +
+        '(finished steps are kept, only the running one starts over)'
+    }
+    default:
+      throw new Error(`unexpected downloads ${JSON.stringify(downloads)}`)
+  }
+}
+
+/**
  * The progress of a build step `elapsedMs` in.
  * @param {StageProgress} base @param {number} elapsedMs @param {boolean} emulate whether the service is an Emulate
  *   sidecar (`EmulateProbe.composeService`) @param {BuildSubject} subject @param {BuildActivity} activity
- * @param {number} quietMs how long the build has printed nothing
+ * @param {number} quietMs how long the build has printed nothing @param {Downloads} [downloads] its host names masked
  * @returns {JobProgress}
  */
-export function buildProgress(base, elapsedMs, emulate, subject, { step, output }, quietMs) {
+export function buildProgress(base, elapsedMs, emulate, subject, { step, output }, quietMs, downloads = UNREAD) {
   const minutes = Math.floor(elapsedMs / 60_000)
   const spent = minutes < 1 ? 'under a minute so far' : `${minutes} min so far`
   const waits = emulate
@@ -178,9 +239,7 @@ export function buildProgress(base, elapsedMs, emulate, subject, { step, output 
     : step === SAVING_STEP
       ? `; no new build output for ${quietMinutes} min: the build steps are done and a large image takes minutes to save, ` +
         'so let it finish'
-      : `; no new build output for ${quietMinutes} min: installs can print nothing for several minutes, so waiting is right; ` +
-        'only as a last resort, run `kovo lab down --json`, then boot again ' +
-        '(the build cache is kept, so finished steps are not repeated)'
+      : `; no new build output for ${quietMinutes} min${quietReason(downloads)}`
   const at = step === null ? '' : `; build step: ${step}`
   const printed = output === null ? '' : `; last output: ${output}`
   return { ...base, label: `${base.label} (${spent}${waits}${at}${printed}${quiet})`, build: { ...subject, step, output } }
@@ -188,24 +247,43 @@ export function buildProgress(base, elapsedMs, emulate, subject, { step, output 
 
 /**
  * Run one build step, republishing its progress every {@link BUILD_HEARTBEAT_MS}, and as BuildKit starts each step,
- * until it ends.
+ * until it ends. A heartbeat of a quiet build asks for its downloads first; one that finds the read before still running does
+ * not wait for it.
  * @template T
  * @param {{ report: (progress: JobProgress) => void, base: StageProgress, emulate: boolean, now: () => number,
- *   subject: BuildSubject, mask: (line: string) => string, every?: Every }} opts
+ *   subject: BuildSubject, mask: (line: string) => string, every?: Every,
+ *   readDownloads?: (() => Promise<Downloads>) | null }} opts `readDownloads`: null when no gate serves the build
  * @param {(onLine: (line: string) => void) => Promise<T>} run hands each output line to `onLine` @returns {Promise<T>}
  */
-export async function withBuildHeartbeat({ report, base, emulate, now, subject, mask, every = realEvery }, run) {
+export async function withBuildHeartbeat(opts, run) {
+  const { report, base, emulate, now, subject, mask, every = realEvery, readDownloads = null } = opts
   const started = now()
   const follower = buildFollower(mask)
   let printedAt = started
-  const publish = () => report(buildProgress(base, now() - started, emulate, subject, follower.activity(), now() - printedAt))
-  const stop = every(BUILD_HEARTBEAT_MS, publish)
+  let reading = false
+  let ended = false
+  /** @param {Downloads} [downloads] */
+  const publish = downloads =>
+    report(buildProgress(base, now() - started, emulate, subject, follower.activity(), now() - printedAt, downloads))
+  /** @param {Downloads} read */
+  const publishRead = read => {
+    reading = false
+    // The boot is at its next step by now.
+    if (ended) return
+    publish(read.kind === 'silent' ? { ...read, hosts: read.hosts.map(host => redactText(mask(host))) } : read)
+  }
+  const stop = every(BUILD_HEARTBEAT_MS, () => {
+    if (readDownloads === null || reading || now() - printedAt < 60_000) return publish()
+    reading = true
+    readDownloads().then(publishRead, () => publishRead(UNREAD))
+  })
   try {
     return await run(line => {
       printedAt = now()
       if (follower.read(line)) publish()
     })
   } finally {
+    ended = true
     stop()
   }
 }

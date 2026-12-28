@@ -76,6 +76,8 @@ const leadDoc: DefenseCaseDoc = {
       response: { kind: 'full', text: '{"id":5}' },
       requestContentType: null,
       responseContentType: null,
+      requestReplayHeaders: [],
+      responseReplayHeaders: [],
     },
     {
       step: 2,
@@ -87,6 +89,8 @@ const leadDoc: DefenseCaseDoc = {
       response: { kind: 'full', text: '{"error":1}' },
       requestContentType: null,
       responseContentType: null,
+      requestReplayHeaders: [],
+      responseReplayHeaders: [],
     },
     {
       step: 1,
@@ -98,6 +102,8 @@ const leadDoc: DefenseCaseDoc = {
       response: { kind: 'full', text: '{"id":5}' },
       requestContentType: null,
       responseContentType: null,
+      requestReplayHeaders: [],
+      responseReplayHeaders: [],
     },
     {
       step: 3,
@@ -109,6 +115,8 @@ const leadDoc: DefenseCaseDoc = {
       response: { kind: 'full', text: '{"items":[],"totalCount":0}' },
       requestContentType: null,
       responseContentType: null,
+      requestReplayHeaders: [],
+      responseReplayHeaders: [],
     },
   ],
   observedDenials: [

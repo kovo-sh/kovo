@@ -144,6 +144,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-07 [core] Read the external-services page before pointing the app at any third-party service. «https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md»
 - S4-08 [ref:lab-file] Read the repo's own build files to write the lab file. «Read the repo's README, Dockerfile and existing compose files to write it.»
 - S4-22 [ref:lab-file] List every env var the app reads first; leave those of vendors set to off unset, in one pass. «list every environment variable the app reads» «Give one a made-up placeholder (such as `lab-placeholder`) only when the app refuses to build or start without it.»
+- S4-27 [ref:lab-file] Turn on the parts of the app that are off by default and that the user uses. «switched off by default» «a scan never sees a part that is off»
+- S4-28 [ref:lab-file] No Dockerfile: write one in `.kovo/`; a build that reads the database runs when the app starts. «Write one in `.kovo/`» «no lab service runs during a build»
+- S4-29 [ref:lab-file] What of `.kovo/` reaches an image: only files whose path is named, so mount test data. «Changing any other file there does not build the app again»
 - S4-09 [ref:lab-file] Relative paths are relative to `.kovo/`. «Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
 - S4-11 [ref:lab-file] A seed that waits for the app carries the one-shot label. «`sh.kovo.one-shot: 'true'`»
@@ -245,6 +248,7 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - BT-02 [ref:lab-file] Published ports only on `127.0.0.1`; forwarded ports. «write `"127.0.0.1:3000:3000"`, not `"3000:3000"`» «`data.hostPorts`»
 - BT-03 [core] Boot the lab. «kovo lab boot --json»
 - BT-04 [ref:lab-file] What a boot does (name, project, code copy, local-lab consent). «`KOVO_ALLOW_LOCAL_LAB=1`» «never `.git` or ignored build output»
+- BT-19 [ref:lab-file] A healthy, unchanged lab is not started again without `--force`. «only answers that it is healthy» «add `--force` to start it again anyway»
 - BT-05 [core] Do not edit the lab file during a boot. «Do not edit the lab file while a boot is running.»
 - BT-06 [core] On failure read stage, fixBy, message and logs. «read `data.stage`, `data.fixBy`, `data.message` and `data.logs`»
 - BT-07 [ref:lab-file] What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»

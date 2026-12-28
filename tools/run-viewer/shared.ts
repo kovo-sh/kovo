@@ -89,6 +89,8 @@ export interface RunHeader {
   /** ID of the newest recorded event. */
   readonly cursor: number
   readonly text: TextState
+  /** Whether there is a "Known vulnerabilities" page for this reader. */
+  readonly hasKnownVulnerabilities: boolean
 }
 export type RunPage =
   | ({ readonly kind: 'open' } & RunHeader)
@@ -110,6 +112,109 @@ export type FileContent =
   | { readonly kind: 'not_text' }
   | { readonly kind: 'not_copied'; readonly reason: string }
   | { readonly kind: 'withheld'; readonly reason: string }
+
+/** Kovo's own code with what it means, or with "unclassified". */
+export interface ReasonText {
+  readonly code: string
+  readonly text: string
+}
+/** How the review of a lead ended: `LeadReviewRow['result']['kind']`. */
+export type ReviewResultKind =
+  | 'flaw_seen_live'
+  | 'flaw_source_only'
+  | 'no_violation'
+  | 'not_enough_evidence'
+  | 'verdict_dropped'
+  | 'skipped'
+  | 'merged'
+  | 'failed_unusable_reply'
+  | 'failed_budget'
+  | 'failed_model'
+  | 'failed_request_size'
+  | 'failed_host'
+  | 'failed_timeout'
+  | 'interrupted'
+  | 'not_reached'
+  | 'running'
+  | 'did_not_finish'
+/** One request of the exact route. Its body is asked for on its own. */
+export interface KnownVulnRequest {
+  /** The exchange ID. */
+  readonly id: string
+  /** Epoch milliseconds at which it was saved. */
+  readonly at: number
+  readonly agent: { readonly id: string | null; readonly name: string }
+  /** What kernel records that cite this request say. */
+  readonly kernel: readonly string[]
+}
+/** Requests by the same persona to the same path with the same status, oldest first. */
+export interface KnownVulnRequestGroup {
+  readonly persona: string
+  readonly route: string
+  readonly status: number
+  readonly requests: readonly KnownVulnRequest[]
+}
+export interface KnownVulnFact {
+  readonly text: string
+  readonly reason: ReasonText | null
+  /** Said besides, such as that a lead was reviewed twice. */
+  readonly note: string | null
+  /** The request it rests on, when that one is listed. */
+  readonly requestId: string | null
+  /** The review's chat. */
+  readonly reviewId: string | null
+}
+/** One line of a flaw's records: how many there are, or that there is no record. */
+export interface KnownVulnFacts {
+  readonly text: string
+  readonly items: readonly KnownVulnFact[]
+}
+export interface KnownVuln {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly severity: string
+  readonly vulnClass: string
+  readonly expectedCheck: string
+  /** Null: the key names none, or its solution is not confirmed to be this flaw's. */
+  readonly parameter: string | null
+  readonly routes: readonly string[]
+  readonly score: { readonly kind: 'found' | 'missed' | 'not_scored'; readonly text: string }
+  /** The furthest step with a record. */
+  readonly headline: string
+  readonly notices: readonly string[]
+  /** Null: the records cannot be matched to this flaw. */
+  readonly records: {
+    readonly requests: string
+    readonly groups: readonly KnownVulnRequestGroup[]
+    readonly proofs: KnownVulnFacts
+    readonly kernel: KnownVulnFacts
+    readonly leads: KnownVulnFacts
+  } | null
+  /** Routes that are close but not the same. They count for nothing. */
+  readonly similarRoutes: readonly string[]
+}
+export interface KnownVulns {
+  /** Such as `Known vulnerabilities (3)`, `1 found`, `2 missed`. */
+  readonly summary: readonly string[]
+  readonly notices: readonly string[]
+  readonly cases: readonly KnownVuln[]
+}
+export type SavedBody =
+  | { readonly kind: 'text'; readonly text: string; readonly note: string | null }
+  | { readonly kind: 'none'; readonly reason: string }
+export interface KnownVulnExchange {
+  readonly route: string
+  readonly status: number
+  readonly request: SavedBody
+  readonly response: SavedBody
+}
+/** `note`: how sure it is that the solution is this flaw's, or why there is no text. */
+export interface KnownVulnAnswer {
+  readonly note: string | null
+  readonly ref: string | null
+  readonly text: string | null
+}
 
 /** A long text's first lines. `bytes`: how long the whole of it is; `href`: where that is served, as `WholeText`. */
 export interface FoldedText {

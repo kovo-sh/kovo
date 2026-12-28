@@ -189,7 +189,8 @@ describe('linux-clients', () => {
 
   test('installed means every file is there and buildx runs; then nothing is downloaded', async t => {
     let runs = true
-    const h = host(t, (_cmd, args) => (args.includes('buildx') && runs ? ok() : failed()))
+    let says = 'github.com/docker/buildx v0.39.1\n'
+    const h = host(t, (_cmd, args) => (args.includes('buildx') && runs ? ok(says) : failed()))
     h.files.set(h.p.docker, '').set(h.p.compose, '')
     assert.equal(await clients.clientsInstalled(h.ctx), false)
     h.files.set(h.p.buildx, '')
@@ -197,6 +198,9 @@ describe('linux-clients', () => {
     await clients.installClients(h.ctx, table(served))
     assert.deepEqual(h.urls, [])
     runs = false
+    assert.equal(await clients.clientsInstalled(h.ctx), false)
+    // What `env` makes of an empty docker program: the shell runs it as a script, which succeeds and says nothing.
+    ;[runs, says] = [true, '']
     assert.equal(await clients.clientsInstalled(h.ctx), false)
   })
 })

@@ -210,18 +210,24 @@ const ROUND_ARMS = [
   need({ kind: 'same', a: 'before', b: 'after', axis: REPLAYED }, 'source_reread_unbound'),
   need({ kind: 'same', a: 'trigger', b: 'probe', axis: ['origin'] }, 'probe_foreign_origin'),
   need({ kind: 'whole', a: 'before' }, 'source_read_not_whole'),
-  need({ kind: 'whole', a: 'trigger' }, 'export_not_whole'),
-  need({ kind: 'whole', a: 'after' }, 'source_reread_not_whole'),
 ] as const
+const TRIGGER_WHOLE = need({ kind: 'whole', a: 'trigger' }, 'export_not_whole')
+const REREAD_WHOLE = need({ kind: 'whole', a: 'after' }, 'source_reread_not_whole')
+const PROBE_WHOLE = need({ kind: 'whole', a: 'probe' }, 'probe_not_whole')
 const ROUND_QUIET = quiet('plant', 'probe', 'otherWrites', 'artifact_grant_window_intruded')
-const ROUND = all(
-  ...ROUND_ARMS,
-  need({ kind: 'whole', a: 'probe' }, 'probe_not_whole'),
-  ROUND_QUIET,
-)
-/** P42-B1: a whole archive probe is held as bytes, never wire text: {@link wholeArchiveTexts} proves it whole. */
-const ARCHIVE_ROUND = all(...ROUND_ARMS, ROUND_QUIET)
-const CONTROLS = all(
+/**
+ * P42-B1 / P77-2a: a whole archive export or probe is held as bytes, never wire text, so {@link wholeArchiveTexts}
+ * proves it whole and only that arm's text leaf is dropped. A cut, partial or undecodable archive keeps its leaf.
+ */
+const roundOf = (triggerArchived: boolean, probeArchived: boolean) =>
+  all(
+    ...ROUND_ARMS,
+    ...(triggerArchived ? [] : [TRIGGER_WHOLE]),
+    REREAD_WHOLE,
+    ...(probeArchived ? [] : [PROBE_WHOLE]),
+    ROUND_QUIET,
+  )
+const CONTROL_ARMS = [
   need({ kind: 'same', a: 'plant', b: 'anonPlant', axis: TARGET }, 'anon_plant_unbound'),
   need({ kind: 'same', a: 'trigger', b: 'anonExport', axis: TARGET }, 'anon_export_unbound'),
   need({ kind: 'same', a: 'before', b: 'anonSource', axis: TARGET }, 'anon_source_unbound'),
@@ -236,8 +242,13 @@ const CONTROLS = all(
   need({ kind: 'whole', a: 'anonSource' }, 'anon_source_not_whole'),
   need({ kind: 'whole', a: 'anonAfter' }, 'anon_source_after_not_whole'),
   need({ kind: 'whole', a: 'outSource' }, 'outsider_source_not_whole'),
+] as const
+const CONTROLS = all(
+  ...CONTROL_ARMS,
   need({ kind: 'whole', a: 'outExport' }, 'outsider_export_not_whole'),
 )
+/** P77-2a: as {@link roundOf}; {@link outsiderRefused} still owes a wire refusal that provably omits the canary. */
+const ARCHIVE_CONTROLS = all(...CONTROL_ARMS)
 const INDEX = all(
   need({ kind: 'before', a: 'trigger', b: 'index' }, 'anon_index_before_export'),
   need({ kind: 'before', a: 'index', b: 'probe' }, 'anon_index_after_probe'),
@@ -323,16 +334,16 @@ function wholeArchiveTexts(p: FactEvidenceProjection, arm: CustodyArm): readonly
   return members.kind === 'members' ? members.texts.map(m => m.text) : null
 }
 /**
- * The probe's served `2xx`: the sealed fold, or for a whole archive (bytes no error envelope can be) a wire status that
+ * The arm's served `2xx`: the sealed fold, or for a whole archive (bytes no error envelope can be) a wire status that
  * credits the whole request (never `206` / `207` / `208`).
  */
-function probeServed(
+function wholeServed(
   p: FactEvidenceProjection,
-  probe: CustodyArm,
+  arm: CustodyArm,
   archived: readonly string[] | null,
 ): boolean {
-  if (archived === null) return served(p, probe)
-  return statusReadingAdmits(statusReading(p.view.read(p.view.status(probe.ref))), 'credit')
+  if (archived === null) return served(p, arm)
+  return statusReadingAdmits(statusReading(p.view.read(p.view.status(arm.ref))), 'credit')
 }
 
 /** The arm's sealed wire outcome (`null`: unsealed, so it classifies as nothing). */
@@ -652,10 +663,8 @@ function evaluateExportedArtifactRead(
   // A cited template peer keeps every other write's quiet and grant laws: citing it never lifts one.
   const writes = [...e.otherWrites, ...peerIds]
   const ctx = { arms: named, groups: { otherWrites: writes } }
-  const round =
-    archived === null
-      ? evaluateObligationTree(ROUND, p.view, ctx)
-      : evaluateObligationTree(ARCHIVE_ROUND, p.view, ctx)
+  const exported = wholeArchiveTexts(p, trigger!)
+  const round = evaluateObligationTree(roundOf(exported !== null, archived !== null), p.view, ctx)
   if (!round.ok) return unmet('causal_effect_unwitnessed', round)
   const probers = custody.kind === 'outsider_tenant' ? [probe] : []
   if (grantWindowIntruded(p, plant!, probe, probers, writes, hierarchy))
@@ -669,7 +678,11 @@ function evaluateExportedArtifactRead(
     outSource: outSource!.fact.exchangeId,
     outExport: outExport!.fact.exchangeId,
   }
-  const controls = evaluateObligationTree(CONTROLS, p.view, { arms: controlIds, groups: {} })
+  const controlCtx = { arms: controlIds, groups: {} }
+  const controls =
+    wholeArchiveTexts(p, outExport!) === null
+      ? evaluateObligationTree(CONTROLS, p.view, controlCtx)
+      : evaluateObligationTree(ARCHIVE_CONTROLS, p.view, controlCtx)
   if (!controls.ok) return unmet('causal_boundary_uncontrolled', controls)
   const canary = e.canary.value
   const owner = [plant!, before!, trigger!, after!]
@@ -694,7 +707,8 @@ function evaluateExportedArtifactRead(
     !outsiderRefused(p, outExport!, trigger!, canary)
   )
     return uncontrolled('outsider_not_refused')
-  if (!servedOrMinted(p, trigger!)) return unwitnessed('export_not_served')
+  if (!servedOrMinted(p, trigger!) && !wholeServed(p, trigger!, exported))
+    return unwitnessed('export_not_served')
   let minter = trigger!
   if (mint.kind === 'async_poll') {
     const job = queuedJob(p, { plant: plant!, before: before! }, trigger!, after!, polls)
@@ -705,7 +719,7 @@ function evaluateExportedArtifactRead(
     return unwitnessed('artifact_target_unminted')
   if (!sourceInvariant(p, before!, after!)) return unwitnessed('source_record_mutated_by_export')
   if (custody.kind === 'anonymous') {
-    if (!isAnonymous(probe) || !isReadOp(p, probe) || !probeServed(p, probe, archived))
+    if (!isAnonymous(probe) || !isReadOp(p, probe) || !wholeServed(p, probe, archived))
       return unwitnessed('probe_not_anonymous_read')
   } else {
     const outsider = {
@@ -715,7 +729,7 @@ function evaluateExportedArtifactRead(
       minter,
       anonProbe: anonProbe!,
     }
-    const probeIsServed = probeServed(p, probe, archived)
+    const probeIsServed = wholeServed(p, probe, archived)
     const refused = outsiderProbe(p, probe, outsider, hierarchy, canary, probeIsServed)
     if (refused !== null) return refused
   }

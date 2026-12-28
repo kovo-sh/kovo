@@ -19,6 +19,12 @@ export function saveLabEntry(home, project, { service, port }) {
   writeFileDurable(entryPath(home, project), `${JSON.stringify({ service, port }, null, 2)}\n`, 0o600)
 }
 
+/** The saved choice as it was written; null without one. @param {string} home @param {string} project */
+export function savedLabEntry(home, project) {
+  const file = entryPath(home, project)
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
+}
+
 /**
  * The entry a boot should test: the given flags, else the saved choice while it still fits the lab file (its service is
  * there and declares that port, or declares none), else no preference.
@@ -26,9 +32,8 @@ export function saveLabEntry(home, project, { service, port }) {
  * @returns {WantedEntry}
  */
 export function wantedLabEntry(home, project, model, flags) {
-  const file = entryPath(home, project)
-  if (flags.service !== null || flags.port !== null || !existsSync(file)) return flags
-  const { service, port } = JSON.parse(readFileSync(file, 'utf8')) ?? {}
+  if (flags.service !== null || flags.port !== null) return flags
+  const { service, port } = savedLabEntry(home, project) ?? {}
   if (typeof service !== 'string' || !Number.isInteger(port) || !Object.hasOwn(model?.services ?? {}, service)) return flags
   const declared = labEntryCandidates(model).filter(c => c.service === service)
   return declared.length === 0 || declared.some(c => c.port === port) ? { service, port } : flags

@@ -13,7 +13,8 @@
  * fires late (a blocked event loop) spends its grace instead of moving the settle past the hard stop. A run whose fork
  * checkouts wait on slow boots gets a grace as long as its latest measured wait: the gate closes admission that much
  * earlier (`runDeadlineReserveMs`), so the settle still ends at the same instant. Every other
- * trip (operator cancel, failure) aborts the controller at once, also inside that grace.
+ * trip (operator cancel, failure) aborts the controller at once, also inside that grace. An upstream abort that lands at
+ * or after the deadline, before the timer callback ran, still aborts at once but is recorded as the `deadline` it is.
  *
  * Teardown is `dispose()`: it clears the timer and aborts the controller WITHOUT a trip, so a run that ended on its own
  * records no spurious `coding_swarm.stop_gate.*` counter (the retired `run_end` trip).
@@ -126,12 +127,16 @@ export class RunStopGate {
   }
   /**
    * Trip the gate: the first trip is counted (`coding_swarm.stop_gate.<trip>`) and is the run's stop reason. A later
-   * aborting trip (the deadline behind a spent budget) still cancels what the first one left draining.
+   * aborting trip (the deadline behind a spent budget) still cancels what the first one left draining. An upstream
+   * abort racing the timer of a deadline already reached records `deadline`; what it does to running work is unchanged.
    */
   stop(reason: RunStopTrip): false {
     if (this.first === null) {
-      this.first = reason
-      this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${reason}`)
+      const lateAbort = reason === 'upstream_aborted' && this.deadlineReached()
+      if (lateAbort) this.deadlinePassed = true
+      const trip = lateAbort ? 'deadline' : reason
+      this.first = trip
+      this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${trip}`)
       this.firstTripSeen?.()
     }
     const effect = tripEffect(reason)
@@ -183,8 +188,7 @@ export class RunStopGate {
     }
   }
   private assertRoundAdmitted(): void {
-    const deadline = this.deadlineMs()
-    if (deadline !== null && this.runtime.wallNow() >= deadline) this.stop('deadline')
+    if (this.deadlineReached()) this.stop('deadline')
     if (!this.deadlinePassed) return
     this.rt.telemetry.recordCounter('coding_swarm.deadline_settle.round_refused')
     throw new Error('the run deadline passed: no new round may start')
@@ -248,8 +252,12 @@ export class RunStopGate {
   private refusal(): 'closed' | 'usd_budget' | 'deadline' | null {
     if (this.first !== null || this.signal.aborted) return 'closed'
     if (!this.withinBudget()) return 'usd_budget'
+    return this.deadlineReached() ? 'deadline' : null
+  }
+  /** The live admission deadline is now or past (`false` without one), whether or not its timer fired yet. */
+  private deadlineReached(): boolean {
     const deadline = this.deadlineMs()
-    return deadline !== null && this.runtime.wallNow() >= deadline ? 'deadline' : null
+    return deadline !== null && this.runtime.wallNow() >= deadline
   }
   /** The live admission deadline: the run's own, less what a slow fork boot adds to the reserve; `null` without one. */
   private deadlineMs(): number | null {

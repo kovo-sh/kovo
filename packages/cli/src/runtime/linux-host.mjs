@@ -99,10 +99,13 @@ export async function exists(ctx, path) {
   }
 }
 
-/** The text of `path`; null when it is missing or closed to this user, or is the /proc file of a process that just ended. */
-export async function readOrNull(ctx, path) {
+/**
+ * What `read` finds; null when it is missing or closed to this user, or is in the /proc of a process that just ended.
+ * @template T @param {() => Promise<T>} read @returns {Promise<T | null>}
+ */
+async function orNull(read) {
   try {
-    return await ctx.fs.readFile(path, 'utf8')
+    return await read()
   } catch (err) {
     // ESRCH: the process ended between the open and the read of its /proc file. EPERM: a /proc mounted with `hidepid=1` closes
     // the files of other users' processes this way.
@@ -110,6 +113,42 @@ export async function readOrNull(ctx, path) {
     throw err
   }
 }
+
+/** The text of `path`, or null ({@link orNull}). */
+export const readOrNull = (ctx, path) => orNull(() => ctx.fs.readFile(path, 'utf8'))
+
+/**
+ * Where the environment of the program in process `pid` ends in memory: '0' while the kernel still sets the program up. Null when
+ * the process shows this user no program: it has ended, or it is the kernel's or another user's.
+ * @param {Pick<RuntimeCtx, 'fs'>} ctx @param {string} pid @returns {Promise<string | null>}
+ */
+async function programSetUp(ctx, pid) {
+  if ((await orNull(() => ctx.fs.readlink(`/proc/${pid}/exe`))) === null) return null
+  const stat = await readOrNull(ctx, `/proc/${pid}/stat`)
+  // `env_end` is field 51. `comm` (field 2) may hold spaces and parentheses, so count from its last `)`.
+  return stat?.slice(stat.lastIndexOf(')') + 2).split(' ')[48] ?? null
+}
+
+/**
+ * The command line of process `pid`, '' when it has ended and is not collected yet. A live process has an empty one too while it
+ * starts a program (`exec`), and on a busy computer that takes long: it is read again until the program is set up, because
+ * "empty" must never pass for "ended". Fails as the read of the file does.
+ * @param {Pick<RuntimeCtx, 'fs'>} ctx @param {string} pid @returns {Promise<string>}
+ */
+export async function commandLine(ctx, pid) {
+  let before = '0'
+  for (;;) {
+    const cmdline = await ctx.fs.readFile(`/proc/${pid}/cmdline`, 'utf8')
+    if (cmdline !== '') return cmdline
+    const now = await programSetUp(ctx, pid)
+    // The same program before and after an empty read: it was started without any argument.
+    if (now === null || (now !== '0' && now === before)) return cmdline
+    before = now
+  }
+}
+
+/** {@link commandLine}; null when the process is gone or closed to this user. @param {Pick<RuntimeCtx, 'fs'>} ctx @param {string} pid */
+export const commandLineOrNull = (ctx, pid) => orNull(() => commandLine(ctx, pid))
 
 /** The names in directory `path`; none when it is missing or unreadable. @param {RuntimeCtx} ctx @param {string} path */
 export async function listDir(ctx, path) {

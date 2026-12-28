@@ -1,0 +1,201 @@
+/**
+ * What one review pass argues, prepared before any conversation opens (`attorney-runner.ts`): every witness read back, the
+ * `$0` decisions of the intake, and one blinded brief per sealed effect. Pure over its ports. A first review started while
+ * the scan still runs (`first-review.ts`) is prepared here too, so both see a case the same way.
+ */
+import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../../lead.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { withoutAcquitted } from './acquittal-cache.ts'
+import type { LeadJudgedOutcome } from './attorney-outcomes.ts'
+import type { AttorneyBrief, BriefedCase, Tier2JudgedPass } from './attorney-runner.ts'
+import { defenseAttorneySystemPromptOf, projectDefenseCaseFile } from './case-file.ts'
+import { shuffled, type HostDraw } from './host-draw.ts'
+import { priorExchangeBodiesOf } from './prior-exchange-bodies.ts'
+import { packetOf, sha256Of } from './review-packet.ts'
+import { DEFENSE_ATTORNEY_LABELS, type LabelPermutation } from './reviewer-reply.ts'
+import { spanClaimProbeOf } from './span-claim-check.ts'
+import { submitVerdictTool, type VerdictOffer } from './submit-verdict.ts'
+import type { ThinWireSettlement } from './thin-wire-effect.ts'
+import {
+  exclusionDetailOf,
+  selectUnifiedReviewCandidates,
+  type LeadWitness,
+  type LeadWitnesses,
+  type ReviewIntake,
+  type SealedEffectCase,
+} from './unified-intake.ts'
+import { thinWireGapOf, type AbstainAssessment } from './verdict.ts'
+
+/** What preparing a pass reads. */
+export type IntakePass = Pick<
+  Tier2JudgedPass,
+  | 'repo'
+  | 'leads'
+  | 'snapshotOf'
+  | 'observedDenialsOf'
+  | 'settledChoices'
+  | 'source'
+  | 'effects'
+  | 'authority'
+  | 'secrets'
+>
+
+export const operationOf = (lead: StoredVerificationLead): string =>
+  `${lead.method.toUpperCase()} ${lead.pathTemplate}`
+
+const labelsOf = (draw: HostDraw): LabelPermutation => {
+  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
+  return [a!, b!, c!]
+}
+
+/** Every witness of a lead, read back; malformed evidence names no witness set that can be trusted. */
+export function witnessesOf(
+  { snapshotOf }: Pick<Tier2JudgedPass, 'snapshotOf'>,
+  lead: StoredVerificationLead,
+): LeadWitnesses {
+  const read = (ref: StoredWitnessRef): LeadWitness | null => {
+    const snapshot = snapshotOf(lead, ref)
+    return snapshot === null ? null : { ref, snapshot }
+  }
+  const ownRef = ownWitnessRefOf(lead)
+  const own = ownRef === null ? null : read(ownRef)
+  const refs = alternateWitnessRefsOf(lead)
+  if (own === null || refs === null) return { kind: 'unreadable' }
+  const alternates = refs.map(ref => ({ ref, witness: read(ref) }))
+  const witnesses = [own, ...alternates.flatMap(({ witness }) => witness ?? [])] as const
+  const [lost, ...others] = alternates.flatMap(({ ref, witness }) =>
+    witness === null ? [ref] : [],
+  )
+  return lost === undefined
+    ? { kind: 'complete', witnesses }
+    : { kind: 'partial', witnesses, unreadable: [lost, ...others] }
+}
+
+/** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
+export function briefOfCase(
+  { doc, premise }: SealedEffectCase,
+  call: {
+    readonly leadId: string
+    readonly labels: LabelPermutation
+  },
+): AttorneyBrief {
+  const offer: VerdictOffer = { labels: call.labels, ...premise }
+  return {
+    leadId: call.leadId,
+    system: defenseAttorneySystemPromptOf(offer.scope),
+    caseFile: projectDefenseCaseFile(doc),
+    priorBodies: priorExchangeBodiesOf(doc),
+    verdictTool: submitVerdictTool(offer),
+    ...offer,
+  }
+}
+
+export interface PreparedPass {
+  readonly intake: readonly ReviewIntake[]
+  /** Settled at `$0`, no conversation. */
+  readonly decided: readonly LeadJudgedOutcome[]
+  /** In intake order. */
+  readonly briefed: readonly BriefedCase[]
+  /** The label order of each case's second review, should it earn one (index-aligned with `briefed`). */
+  readonly reopenLabels: readonly LabelPermutation[]
+  readonly witnessesSettled: number
+}
+
+/** The `$0` abstain of a vetoed lead (no brief exists, so the packet hash covers the refusal itself). */
+function refusedOutcome(
+  lead: StoredVerificationLead,
+  refusal: Extract<ThinWireSettlement, { readonly kind: 'refused' }>,
+): LeadJudgedOutcome {
+  const { reason, detail } = thinWireGapOf(refusal)
+  const assessment: AbstainAssessment = {
+    tier: 'abstain',
+    ciExitPolicy: 0,
+    operation: operationOf(lead),
+    reason,
+    detail,
+    packetSha256: sha256Of([lead.id, reason, detail]),
+  }
+  return {
+    kind: 'abstain',
+    abstention: { lead, assessment, reply: null, observedDenialCount: null, acquittalKey: null },
+  }
+}
+
+/** A case over recorded exchanges whose capsule holds no probe exchange: nothing a reviewer or its check could read. */
+const PROBE_UNRESOLVED: LeadJudgedOutcome = { kind: 'suspected', reason: 'snapshot_unresolved' }
+
+/** Build every brief BEFORE any call (one draw sequence: a seeded replay is exact). */
+export function prepare(pass: IntakePass, draw: HostDraw): PreparedPass {
+  const { secrets, settledChoices } = pass
+  let witnessesSettled = pass.leads.reduce(
+    (n, lead) => n + (settledChoices.get(lead)?.witnessesRead ?? 0),
+    0,
+  )
+  const candidates = selectUnifiedReviewCandidates(
+    {
+      leads: pass.leads,
+      witnessesOf: lead => {
+        const witnesses = witnessesOf(pass, lead)
+        witnessesSettled += witnesses.kind === 'unreadable' ? 0 : witnesses.witnesses.length
+        return witnesses
+      },
+      observedDenialsOf: pass.observedDenialsOf,
+      effects: pass.effects,
+      authority: pass.authority,
+      secrets,
+      source: pass.source,
+      settledChoices,
+    },
+    draw,
+  )
+  const intake = withoutAcquitted(candidates, pass.repo.intakeHeadSha, pass.source)
+  const decided: LeadJudgedOutcome[] = []
+  const briefed: BriefedCase[] = []
+  for (const entry of intake) {
+    switch (entry.kind) {
+      case 'snapshot_unresolved':
+        decided.push({ kind: 'suspected', reason: 'snapshot_unresolved' })
+        break
+      case 'refused':
+        decided.push(refusedOutcome(entry.lead, entry.refusal))
+        break
+      case 'excluded':
+        decided.push({
+          ...{ kind: 'source_excluded', reason: entry.reason, detail: exclusionDetailOf(entry) },
+        })
+        break
+      case 'review': {
+        const { lead, case: sealedCase, question, shownDenials } = entry
+        const probe = spanClaimProbeOf(sealedCase.doc)
+        if (probe === null) {
+          decided.push(PROBE_UNRESOLVED)
+          break
+        }
+        const brief = briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) })
+        briefed.push({
+          ...packetOf(brief),
+          entry,
+          lead,
+          question,
+          shownDenials,
+          shown: {
+            denials: sealedCase.doc.observedDenials.length,
+            identityReads: sealedCase.doc.actorIdentity.length,
+            ownerReads: sealedCase.doc.ownerIdentity.length,
+          },
+          brief,
+          review: { kind: 'sealed_effect', probe },
+          effect: sealedCase.effect,
+          bearing: sealedCase.bearing,
+        })
+        break
+      }
+      default:
+        return assertNever(entry, 'ReviewIntake')
+    }
+  }
+  // Drawn after every first brief, so a second review never moves the draw of a first one.
+  const reopenLabels = briefed.map(() => labelsOf(draw))
+  return { intake, decided, briefed, reopenLabels, witnessesSettled }
+}

@@ -4,8 +4,8 @@
  *   - `/repos` is an export of the pinned intake commit, never the live checkout (`intake-pin.ts`), and `/kovo-shared` is
  *     the pass's own plane, so the scan's scratch and wire index stay unseen. Both are read-only: the reviews share a
  *     warm container pool, one lease per command, wiped before the next (`judged-attorney-sandbox.ts`);
- *   - it is offline: the scan's live targets are already released (`run-session-close.ts`), and the prompt and tool text
- *     say `There is no network.`;
+ *   - it is offline, also while the scan still runs (`streaming-tier2-coordinator.ts`): its containers reach no network, and
+ *     the prompt and tool text say `There is no network.`;
  *   - its one host builtin is the read-only `kovo-graph` (`judged-attorney-shell.ts`) over a code graph built from that
  *     same export onto the pass's own plane; a graph that cannot be built fails open to `rg`;
  *   - the conversation ends when the caller's `ReviewSubmissions` accept a verdict call (or on a second text-only
@@ -144,6 +144,7 @@ export interface ReviewPassWindow {
   readonly repo: PinnedRepo
   readonly leadCount: number
   readonly signal: Phase2AbortSignal
+  /** Read at every use, like `maxWallMs`: the close moves both once for a reviewer bound during the scan. */
   readonly deadlineMs: number
   /** The wall's own `expireIfDue`. */
   readonly expireWallIfDue: () => void
@@ -296,9 +297,16 @@ function builtGraphOf(planeDir: string, counts: ReadonlyMap<string, number>): Re
   }
 }
 
+/**
+ * Whose provider health a reviewer starts on: a `fresh` circuit (Phase 1 is over), or the one the scan is `shared_with_scan`
+ * on right now, which must never be dropped under it.
+ */
+export type ReviewerProviderHealth = 'fresh' | 'shared_with_scan'
+
 /** Bind one pass's reviewer over the pinned intake commit. */
 export function bindPinnedRepoReviewer(
   input: PinnedRepoReviewerInput,
+  providerHealth: ReviewerProviderHealth = 'fresh',
 ): BoundPinnedRepoReviewer | ReviewerUnavailable {
   const { session, config, signal, reviewerId } = input
   const { graph, run } = session
@@ -315,7 +323,7 @@ export function bindPinnedRepoReviewer(
     }
   // Phase 1 is over: its cooled profiles are not the attorney's health evidence. The turn drivers below lazily open a
   // fresh run circuit that the attorneys share among themselves.
-  releaseRunProviderCircuit(run.id)
+  if (providerHealth === 'fresh') releaseRunProviderCircuit(run.id)
   const [lead] = pool
   const runtime = resolveProviderRuntimePolicy(lead, {
     role: 'tactical',
@@ -378,7 +386,7 @@ export function bindPinnedRepoReviewer(
   })
   const { runtime: hostRuntime, storage } = graph
   const limits = { signal, storage, runtime: hostRuntime }
-  const deadline = (): number => horizon.deadlineMs
+  const deadline = (): number => Math.min(horizon.deadlineMs, input.deadlineMs)
   /** The pass's limits; a passed deadline aborts the shared wall on the same tick, so every sibling settles with it. */
   const checkLimit = (): ReturnType<typeof checkRunLimit> => {
     const reason = checkRunLimit(limits, run.id, metrics, deadline)

@@ -41,5 +41,19 @@ export async function interruptedScans(ctx, home) {
   }
 }
 
+/**
+ * Does the Kovo server, which runs in the sandbox, reach Docker there? True only when it says so: its `/health` asks Docker.
+ * @param {object} ctx @param {string} home @returns {Promise<boolean>}
+ */
+export async function serverReachesDocker(ctx, home) {
+  try {
+    const { url, origin } = resolveStackConfig(ctx, home)
+    return (await checkHealth(ctx, { url, origin }, { timeoutMs: HEALTH_TIMEOUT_MS })).ok
+  } catch {
+    // Settings that cannot be read: nobody says that Docker answers.
+    return false
+  }
+}
+
 /** The container limits the engine Kovo drives reports now. @param {object} ctx @param {string} home */
 export const engineLimits = (ctx, home) => askEngineLimits(labEngine(ctx, home).docker)

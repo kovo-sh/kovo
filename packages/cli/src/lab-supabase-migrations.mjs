@@ -17,6 +17,22 @@ export function skippedMigrations(repo, supabase) {
   return skipped.map(({ file }) => ({ file, sql: readFileSync(join(repo, folder.dir, 'migrations', file), 'utf8') }))
 }
 
+/**
+ * The versions a mistyped one may stand for: those with the same number (`002` for `2`), else its neighbours by number and in
+ * the order migrations run, which is by text.
+ * @param {string} version digits @param {string[]} versions in the order they run @returns {string[]}
+ */
+export function nearestVersions(version, versions) {
+  const number = BigInt(version)
+  const same = versions.filter(v => BigInt(v) === number)
+  const byNumber = [...versions].sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1))
+  const around = [
+    byNumber.findLast(v => BigInt(v) < number), byNumber.find(v => BigInt(v) > number),
+    versions.findLast(v => v < version), versions.find(v => v > version),
+  ].filter(v => v !== undefined)
+  return [...new Set(same.length > 0 ? same : around)]
+}
+
 /** `ERROR:  42P01: relation "public.a" does not exist`, as psql prints it with VERBOSITY=verbose. */
 const ERROR_LINE = /ERROR:\s+([0-9A-Z]{5}):\s+(.*)$/
 /** What each SQLSTATE says is not there (PostgreSQL appendix A). */

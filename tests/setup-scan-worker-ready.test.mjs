@@ -82,6 +82,7 @@ function fakeHost(t, { computer = ALL, session = 'memory pids\n', bus = true, to
     return ok()
   }
   const docker = args => {
+    if (args.includes('--version')) return ok('Docker version 29.0.0\n')
     if (host.engine === null) return failed('Cannot connect to the Docker daemon')
     if (args.includes('ps')) return ok(host.containers)
     if (args.some(arg => arg.includes('.CgroupDriver')))

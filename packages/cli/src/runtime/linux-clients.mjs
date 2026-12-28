@@ -58,14 +58,28 @@ export const managedDocker = p => {
 }
 
 /**
- * `docker buildx version` through Kovo's managed client (client-only: no engine needed). True only when the plugin
- * file is present AND runs, so a truncated or wrong-arch plugin counts as missing.
+ * Does Kovo's managed client say a version? No engine is needed for that. An empty program says nothing and still succeeds, because
+ * the shell that `env` falls back to runs it as a script.
+ * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p @param {string[]} args
+ */
+async function saysVersion(ctx, p, args) {
+  const [cmd, ...base] = managedDocker(p)
+  const res = await run(ctx, cmd, [...base, ...args])
+  return res.code === 0 && res.stdout.trim() !== ''
+}
+
+/**
+ * Kovo's docker program is there AND runs: a damaged one counts as missing.
  * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p
  */
-export async function buildxWorks(ctx, p) {
-  const [cmd, ...base] = managedDocker(p)
-  return (await run(ctx, cmd, [...base, 'buildx', 'version'])).code === 0
-}
+export const dockerWorks = (ctx, p) => saysVersion(ctx, p, ['--version'])
+
+/**
+ * `docker buildx version` through Kovo's managed client. True only when the plugin file is present AND runs, so a truncated or
+ * wrong-arch plugin counts as missing.
+ * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p
+ */
+export const buildxWorks = (ctx, p) => saysVersion(ctx, p, ['buildx', 'version'])
 
 async function download(ctx, url, sha256) {
   const unreachable = error => {

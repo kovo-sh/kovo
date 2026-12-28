@@ -7,7 +7,12 @@ import {
 } from '../domain.ts'
 import type { RoleAffinity, ThinkingLevel } from '../domain.ts'
 import type { HostRuntime } from './core/fx/host-runtime.ts'
-import { PROVIDER_FAILOVER_WINDOW_BOUNDS, type ProviderFailoverTier } from './core/budgets/run-safety-budgets-llm.ts'
+import {
+  PROVIDER_FAILOVER_WINDOW_BOUNDS,
+  type ProviderFailoverTier,
+  SPAN_CLAIM_OUTPUT_FLOOR_TOKENS,
+  SPAN_CLAIM_OUTPUT_WINDOW_SHARE,
+} from './core/budgets/run-safety-budgets-llm.ts'
 import type {
   CallRecorder,
   ProviderConfig,
@@ -391,6 +396,21 @@ function clampMaxTokens(value?: number): number {
   return Math.max(512, Math.min(393_216, Math.floor(raw)))
 }
 
+/**
+ * The output ceiling one call asks for: the profile's own, except that the span-claim check (`dedupe-judge`) never asks
+ * for less than its registered floor. Its reasoning shares the ceiling with its one report, so a cut reply is no report.
+ */
+function resolveMaxTokens(
+  purpose: ProviderCallPurpose,
+  profileMaxTokens: number | undefined,
+  contextWindow: number,
+): number {
+  const own = clampMaxTokens(profileMaxTokens)
+  if (purpose !== 'dedupe-judge') return own
+  const windowShare = Math.floor(contextWindow * SPAN_CLAIM_OUTPUT_WINDOW_SHARE)
+  return Math.max(own, Math.min(SPAN_CLAIM_OUTPUT_FLOOR_TOKENS, windowShare))
+}
+
 function resolveTierTimeouts(
   tier: ProviderTimeoutTier,
   purpose: ProviderCallPurpose,
@@ -456,7 +476,7 @@ export function resolveProviderRuntimePolicy(
   const env = opts.env ?? process.env
   const purpose: ProviderCallPurpose = opts.purpose ?? 'worker'
   const contextWindow = resolveProfileContextWindow(profile)
-  const maxTokens = clampMaxTokens(profile?.maxTokens)
+  const maxTokens = resolveMaxTokens(purpose, profile?.maxTokens, contextWindow)
   const roleAffinity: RoleAffinity = opts.role ?? profile?.roleAffinity ?? DEFAULT_PROVIDER.roleAffinity
   // Unset thinking stays `off` for every role (callers opt into reasoning explicitly).
   const thinkingLevel: ThinkingLevel = purpose === 'connection'

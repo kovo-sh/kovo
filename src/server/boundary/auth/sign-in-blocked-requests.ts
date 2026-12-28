@@ -31,15 +31,18 @@ export interface SignInBlockedRequest {
   readonly refusedBy: SignInRefuser
 }
 
-/** `origin_limit`: the request went to no origin this account may use, which its owner can change. */
-export type SignInRefuser = 'kovo' | 'origin_limit'
+/**
+ * `origin_limit`: the request went to no origin this account may use, which its owner can change. `write_gate`: the judge of
+ * the page's writes refused it, by a rule that a newer Kovo need not change. `kovo`: anything else of Kovo's own.
+ */
+export type SignInRefuser = 'kovo' | 'write_gate' | 'origin_limit'
 
 /** A request the sign-in browser's own router stopped before it reached the proxy. */
 export interface RefusedHop {
   readonly url: URL
   readonly resourceType: string
   readonly reason: string
-  readonly refusedBy: SignInRefuser
+  readonly refusedBy: Exclude<SignInRefuser, 'write_gate'>
   /** It carried the password or the code Kovo had just typed. */
   readonly carriesSecret: boolean
   /** It was the sign-in page's own navigation, and its host resolved to no address at all. */
@@ -185,8 +188,10 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
         }
       })
       const refused = [
-        ...[...denials.values()].map(denial => ({ ...denial, lostSignIn: true })),
-        ...writes.values(),
+        ...[...denials.values()].map(denial => ({
+          ...{ ...denial, lostSignIn: true, refusedBy: 'kovo' as const },
+        })),
+        ...[...writes.values()].map(write => ({ ...write, refusedBy: 'write_gate' as const })),
       ]
       const denied = refused.map((denial): SignInBlockedRequest => {
         // Fail closed: only a request the page announced can attest that the refusal took something it needed.
@@ -198,7 +203,7 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
           code: denial.code,
           reason: redacted(denial.reason),
           needed: denial.lostSignIn && resourceType !== null && canStopSignIn(resourceType),
-          refusedBy: 'kovo',
+          refusedBy: denial.refusedBy,
         }
       })
       // The request that handed over the secret is the sign-in itself, so it is said first.
@@ -239,7 +244,8 @@ export function blockedSignInReason(
         `Kovo did not let the sign-in page send the credentials to ${first.url ?? 'an unknown address'} because this ` +
         'account may not sign in at that origin. The app never got them.'
       )
-    case 'kovo': {
+    case 'kovo':
+    case 'write_gate': {
       const what = first.resourceType === 'script' ? 'a script' : 'a request'
       const path = first.url === null ? 'an unknown address' : new URL(first.url).pathname
       const more = needed.length > 1 ? `, and ${needed.length - 1} more` : ''

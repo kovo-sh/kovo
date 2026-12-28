@@ -22,7 +22,8 @@
  *      `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and neither erases a
  *      sibling's already persisted verdict. An acquittal alone waits, holding no lane, for the first reviews of its
  *      resource's other cases: when they cited lines it did not, it earns one second review that is shown what all of them
- *      cited, and only then is it recorded and sealed (`sibling-policy-reopen.ts`);
+ *      cited, and only then is it recorded and sealed (`sibling-policy-reopen.ts`). A case reviewed while the scan still
+ *      ran takes that answer as its first review (`first-review.ts`);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness);
  *   5. before a conviction settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
@@ -37,55 +38,42 @@
  */
 import type { NamedSecret } from '../../redact.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../../lead.ts'
+import type { StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ReviewPacket, ReviewTimeline } from '../../observability/post-loop-review.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
-import {
-  defenseAttorneySystemPromptOf,
-  projectDefenseCaseFile,
-  type ObservedDenialFact,
-} from './case-file.ts'
+import type { ObservedDenialFact } from './case-file.ts'
 import type { HostReviewFault, ReviewWallEnd } from './host-review-fault.ts'
-import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
+import { hostDrawOf, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
-import {
-  spanClaimProbeOf,
-  type SpanClaimCheck,
-  type SpanClaimFinding,
-  type SpanClaimOutcome,
-  type SpanClaimReview,
+import type {
+  SpanClaimCheck,
+  SpanClaimFinding,
+  SpanClaimOutcome,
+  SpanClaimReview,
 } from './span-claim-check.ts'
 import {
   decodeSubmitVerdict,
   SUBMIT_VERDICT_TOOL_NAME,
   submitVerdictRejectionText,
-  submitVerdictTool,
   type SubmitVerdictToolSchema,
   type VerdictOffer,
 } from './submit-verdict.ts'
-import { DEFENSE_ATTORNEY_LABELS, type LabelPermutation } from './reviewer-reply.ts'
+import type { LabelPermutation } from './reviewer-reply.ts'
 import type {
   CommittedSpanCoord,
   SymmetricSiblingSpanPool,
   WithholdsPriorJudgment,
 } from './blindness.ts'
-import { sealAcquittal, withoutAcquitted } from './acquittal-cache.ts'
-import {
-  settleTier2Assessment,
-  thinWireGapOf,
-  type AbstainAssessment,
-  type JudgedAssessment,
-} from './verdict.ts'
+import { sealAcquittal } from './acquittal-cache.ts'
+import type { JudgedAssessment } from './verdict.ts'
 import type { RunAuthority } from './state-pollution.ts'
-import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
+import type { SealedEffectSource } from './thin-wire-effect.ts'
 import {
-  inspectedSpansOf,
   isAcquittal,
   sameResourceSiblingsOf,
   settleWaveOne,
   settleWaveTwo,
-  type AssessedReview,
   type SettledTier2Outcome,
   type WaveOneReviewOutcome,
 } from './sibling-policy-reopen.ts'
@@ -106,26 +94,26 @@ import {
   type LeadFault,
   type LeadJudgedOutcome,
 } from './attorney-outcomes.ts'
+import { adjudicate, adjudicateReopened, type ReviewTally } from './attorney-conversation.ts'
 import {
-  adjudicate,
-  adjudicateReopened,
-  type Adjudication,
-  type ReviewTally,
-} from './attorney-conversation.ts'
-import { priorExchangeBodiesOf, type PriorExchangeBody } from './prior-exchange-bodies.ts'
-import { packetOf, sha256Of } from './review-packet.ts'
+  assessedReviewOf,
+  NO_FIRST_REVIEWS,
+  resumeFirstReview,
+  type EarlyFirstReview,
+  type FirstReviews,
+} from './first-review.ts'
+import { briefOfCase, prepare } from './prepared-pass.ts'
+import type { PriorExchangeBody } from './prior-exchange-bodies.ts'
+import { packetOf } from './review-packet.ts'
 import { reviewPlanOf } from './review-plan.ts'
-import {
-  exclusionDetailOf,
-  selectUnifiedReviewCandidates,
-  type LeadWitness,
-  type LeadWitnesses,
-  type SealedEffectCase,
-  type SettledChoices,
-  type ReviewIntake,
-  type SourceReviewFactsOfRun,
+import type {
+  ReviewIntake,
+  SealedEffectCase,
+  SettledChoices,
+  SourceReviewFactsOfRun,
 } from './unified-intake.ts'
 
+export { briefOfCase, witnessesOf } from './prepared-pass.ts'
 export type { AbstainedOutcome, LeadAbstention, LeadJudgedOutcome } from './attorney-outcomes.ts'
 
 /**
@@ -307,53 +295,6 @@ export interface Tier2JudgedSummary {
   }
 }
 
-const labelsOf = (draw: HostDraw): LabelPermutation => {
-  const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
-  return [a!, b!, c!]
-}
-
-/** Every witness of a lead, read back; malformed evidence names no witness set that can be trusted. */
-export function witnessesOf(
-  { snapshotOf }: Pick<Tier2JudgedPass, 'snapshotOf'>,
-  lead: StoredVerificationLead,
-): LeadWitnesses {
-  const read = (ref: StoredWitnessRef): LeadWitness | null => {
-    const snapshot = snapshotOf(lead, ref)
-    return snapshot === null ? null : { ref, snapshot }
-  }
-  const ownRef = ownWitnessRefOf(lead)
-  const own = ownRef === null ? null : read(ownRef)
-  const refs = alternateWitnessRefsOf(lead)
-  if (own === null || refs === null) return { kind: 'unreadable' }
-  const alternates = refs.map(ref => ({ ref, witness: read(ref) }))
-  const witnesses = [own, ...alternates.flatMap(({ witness }) => witness ?? [])] as const
-  const [lost, ...others] = alternates.flatMap(({ ref, witness }) =>
-    witness === null ? [ref] : [],
-  )
-  return lost === undefined
-    ? { kind: 'complete', witnesses }
-    : { kind: 'partial', witnesses, unreadable: [lost, ...others] }
-}
-
-/** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
-export function briefOfCase(
-  { doc, premise }: SealedEffectCase,
-  call: {
-    readonly leadId: string
-    readonly labels: LabelPermutation
-  },
-): AttorneyBrief {
-  const offer: VerdictOffer = { labels: call.labels, ...premise }
-  return {
-    leadId: call.leadId,
-    system: defenseAttorneySystemPromptOf(offer.scope),
-    caseFile: projectDefenseCaseFile(doc),
-    priorBodies: priorExchangeBodiesOf(doc),
-    verdictTool: submitVerdictTool(offer),
-    ...offer,
-  }
-}
-
 /** One sealed effect with its brief built, ready for its conversation. */
 export type BriefedCase = ReviewPacket & {
   readonly brief: AttorneyBrief
@@ -373,161 +314,6 @@ export type BriefedCase = ReviewPacket & {
   }
   readonly effect: SealedEffectCase['effect']
   readonly bearing: SealedEffectCase['bearing']
-}
-
-interface PreparedPass {
-  readonly intake: readonly ReviewIntake[]
-  /** Settled at `$0`, no conversation. */
-  readonly decided: readonly LeadJudgedOutcome[]
-  /** In intake order. */
-  readonly briefed: readonly BriefedCase[]
-  /** The label order of each case's second review, should it earn one (index-aligned with `briefed`). */
-  readonly reopenLabels: readonly LabelPermutation[]
-  readonly witnessesSettled: number
-}
-
-/** The `$0` abstain of a vetoed lead (no brief exists, so the packet hash covers the refusal itself). */
-function refusedOutcome(
-  lead: StoredVerificationLead,
-  refusal: Extract<ThinWireSettlement, { readonly kind: 'refused' }>,
-): LeadJudgedOutcome {
-  const { reason, detail } = thinWireGapOf(refusal)
-  const assessment: AbstainAssessment = {
-    tier: 'abstain',
-    ciExitPolicy: 0,
-    operation: operationOf(lead),
-    reason,
-    detail,
-    packetSha256: sha256Of([lead.id, reason, detail]),
-  }
-  return {
-    kind: 'abstain',
-    abstention: { lead, assessment, reply: null, observedDenialCount: null, acquittalKey: null },
-  }
-}
-
-const operationOf = (lead: StoredVerificationLead): string =>
-  `${lead.method.toUpperCase()} ${lead.pathTemplate}`
-
-/** A case over recorded exchanges whose capsule holds no probe exchange: nothing a reviewer or its check could read. */
-const PROBE_UNRESOLVED: LeadJudgedOutcome = { kind: 'suspected', reason: 'snapshot_unresolved' }
-
-/** Build every brief BEFORE any call (one draw sequence: a seeded replay is exact). */
-function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
-  const { secrets, settledChoices } = pass
-  let witnessesSettled = pass.leads.reduce(
-    (n, lead) => n + (settledChoices.get(lead)?.witnessesRead ?? 0),
-    0,
-  )
-  const candidates = selectUnifiedReviewCandidates(
-    {
-      leads: pass.leads,
-      witnessesOf: lead => {
-        const witnesses = witnessesOf(pass, lead)
-        witnessesSettled += witnesses.kind === 'unreadable' ? 0 : witnesses.witnesses.length
-        return witnesses
-      },
-      observedDenialsOf: pass.observedDenialsOf,
-      effects: pass.effects,
-      authority: pass.authority,
-      secrets,
-      source: pass.source,
-      settledChoices,
-    },
-    draw,
-  )
-  const intake = withoutAcquitted(candidates, pass.repo.intakeHeadSha, pass.source)
-  const decided: LeadJudgedOutcome[] = []
-  const briefed: BriefedCase[] = []
-  for (const entry of intake) {
-    switch (entry.kind) {
-      case 'snapshot_unresolved':
-        decided.push({ kind: 'suspected', reason: 'snapshot_unresolved' })
-        break
-      case 'refused':
-        decided.push(refusedOutcome(entry.lead, entry.refusal))
-        break
-      case 'excluded':
-        decided.push({
-          ...{ kind: 'source_excluded', reason: entry.reason, detail: exclusionDetailOf(entry) },
-        })
-        break
-      case 'review': {
-        const { lead, case: sealedCase, question, shownDenials } = entry
-        const probe = spanClaimProbeOf(sealedCase.doc)
-        if (probe === null) {
-          decided.push(PROBE_UNRESOLVED)
-          break
-        }
-        const brief = briefOfCase(sealedCase, { leadId: lead.id, labels: labelsOf(draw) })
-        briefed.push({
-          ...packetOf(brief),
-          entry,
-          lead,
-          question,
-          shownDenials,
-          shown: {
-            denials: sealedCase.doc.observedDenials.length,
-            identityReads: sealedCase.doc.actorIdentity.length,
-            ownerReads: sealedCase.doc.ownerIdentity.length,
-          },
-          brief,
-          review: { kind: 'sealed_effect', probe },
-          effect: sealedCase.effect,
-          bearing: sealedCase.bearing,
-        })
-        break
-      }
-      default:
-        return assertNever(entry, 'ReviewIntake')
-    }
-  }
-  // Drawn after every first brief, so a second review never moves the draw of a first one.
-  const reopenLabels = briefed.map(() => labelsOf(draw))
-  return { intake, decided, briefed, reopenLabels, witnessesSettled }
-}
-
-/** A review that ended without an assessment: what its case settles as. */
-interface UnassessedReview {
-  readonly kind: 'unassessed'
-  readonly outcome: LeadJudgedOutcome
-}
-
-/** What the host makes of one finished conversation. Nothing is recorded here. */
-function assessedReviewOf(
-  pass: Tier2JudgedPass,
-  { lead, brief, packetSha256, effect, bearing, entry }: BriefedCase,
-  outcome: Adjudication,
-  { checked }: ReviewTally,
-): AssessedReview | UnassessedReview {
-  const unassessed = (end: LeadJudgedOutcome): UnassessedReview => ({
-    kind: 'unassessed',
-    outcome: end,
-  })
-  // The lead was already reported unsettled at the abort: a late verdict is never persisted behind the summary.
-  if (pass.signal.aborted || outcome.kind === 'wall_exhausted') return unassessed(WALL_EXHAUSTED)
-  if (outcome.kind === 'host_fault') {
-    checked(outcome)
-    const { stage, detail } = outcome
-    return unassessed(leadFaulted({ leadId: lead.id, stage, detail }))
-  }
-  const verdict = settleTier2Assessment({
-    operation: operationOf(lead),
-    packetSha256,
-    outcome,
-    premise: brief,
-    intakeCommitSha: pass.repo.intakeHeadSha,
-    thinWire: { kind: 'live_effect', effect, bearing },
-    preWriteOwner: entry.case.doc.preWriteOwner,
-  })
-  return outcome.kind === 'replied'
-    ? {
-        kind: 'assessed',
-        verdict,
-        reply: outcome.reply,
-        inspected: inspectedSpansOf(outcome.checks),
-      }
-    : { kind: 'assessed', verdict, reply: null, inspected: [] }
 }
 
 /** Record what a case settled on: the one caller of `record`, and of `onAbstain` for an argued case. */
@@ -562,16 +348,43 @@ function settle(
   }
 }
 
+/** An acquittal waiting for its siblings' first reviews. */
+interface HeldAcquittal {
+  readonly kind: 'held'
+  readonly first: WaveOneReviewOutcome
+  /** The case as its reviewer was shown it: what the acquittal is recorded and sealed on. */
+  readonly reviewed: BriefedCase
+  /** The case shows a sibling fact now that its reviewer never saw. */
+  readonly factsAdded: boolean
+}
+
 /** A first review as its siblings see it: the lines it cited, and its case settled or still held. */
 type WaveOneEnd = { readonly inspected: readonly CommittedSpanCoord[] } & (
   | { readonly kind: 'settled'; readonly outcome: LeadJudgedOutcome }
-  | { readonly kind: 'held'; readonly first: WaveOneReviewOutcome }
+  | HeldAcquittal
 )
 
 /** The run's wall ended the review first. */
 const CUT: WaveOneEnd = { kind: 'settled', outcome: WALL_EXHAUSTED, inspected: [] }
 
-/** The first review of one case. Only an acquittal with siblings is held; every other end settles at once. */
+/** What an answered first review leaves. Only an acquittal its resource may still reopen is held; every other settles at once. */
+function waveOneEndOf(
+  pass: Tier2JudgedPass,
+  reviewed: BriefedCase,
+  review: WaveOneReviewOutcome['review'],
+  { hasSiblings, factsAdded }: { readonly hasSiblings: boolean; readonly factsAdded: boolean },
+): WaveOneEnd {
+  const { inspected } = review
+  const first: WaveOneReviewOutcome = { kind: 'wave_one', review }
+  if ((hasSiblings || factsAdded) && isAcquittal(first))
+    return { kind: 'held', first, reviewed, factsAdded, inspected }
+  const alone = settleWaveOne(first, [])
+  // Alone, a review read all there is to pool.
+  if (alone.kind === 'reopen') throw new Error('A review without siblings was reopened.')
+  return { kind: 'settled', outcome: settle(pass, reviewed, alone), inspected }
+}
+
+/** The first review of one case. */
 async function waveOneOf(
   pass: Tier2JudgedPass,
   sealed: BriefedCase,
@@ -579,15 +392,9 @@ async function waveOneOf(
   tally: ReviewTally,
 ): Promise<WaveOneEnd> {
   const review = assessedReviewOf(pass, sealed, await adjudicate(pass, sealed, tally), tally)
-  if (review.kind === 'unassessed')
-    return { kind: 'settled', outcome: review.outcome, inspected: [] }
-  const { inspected } = review
-  const first: WaveOneReviewOutcome = { kind: 'wave_one', review }
-  if (hasSiblings && isAcquittal(first)) return { kind: 'held', first, inspected }
-  const alone = settleWaveOne(first, [])
-  // Alone, a review read all there is to pool.
-  if (alone.kind === 'reopen') throw new Error('A review without siblings was reopened.')
-  return { kind: 'settled', outcome: settle(pass, sealed, alone), inspected }
+  return review.kind === 'unassessed'
+    ? { kind: 'settled', outcome: review.outcome, inspected: [] }
+    : waveOneEndOf(pass, sealed, review, { hasSiblings, factsAdded: false })
 }
 
 /** The case of a second review: the same evidence on a fresh label order, beside the pooled locations. */
@@ -627,13 +434,35 @@ function unwitnessedLeadsOf(
   )
 }
 
-/** Argue every case, paced within `lanes`, each settling on its own. */
-export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
+/**
+ * Argue every case, paced within `lanes`, each settling on its own. A case `firstReviews` already answered on the same
+ * evidence takes that answer as its first review and opens no conversation for it.
+ */
+export async function runTier2JudgedPass(
+  pass: Tier2JudgedPass,
+  firstReviews: FirstReviews = NO_FIRST_REVIEWS,
+): Promise<Tier2JudgedSummary> {
   const { timeline } = pass
+  const early = new Map<BriefedCase, EarlyFirstReview>()
+  /** The packet the timeline knows a case by: the one its first reviewer read. */
+  const shownAs = (c: BriefedCase): BriefedCase => early.get(c)?.sealed ?? c
   const { intake, decided, briefed, reopenLabels, witnessesSettled } = timeline.planning(
-    () => prepare(pass, hostDrawOf(pass.random)),
-    prepared => reviewPlanOf(pass, prepared.intake, prepared.briefed),
+    () => {
+      const prepared = prepare(pass, hostDrawOf(pass.random))
+      for (const c of prepared.briefed) {
+        const claimed = firstReviews.claim(c)
+        if (claimed !== null) early.set(c, claimed)
+      }
+      return prepared
+    },
+    prepared =>
+      reviewPlanOf(
+        pass,
+        prepared.intake,
+        prepared.briefed.map(c => ({ ...shownAs(c), entry: c.entry })),
+      ),
   )
+  firstReviews.releaseUnclaimed()
   for (const o of decided) if (o.kind === 'abstain') pass.onAbstain(o)
   const siblings = sameResourceSiblingsOf(briefed)
   let onAbort = (): void => undefined
@@ -680,36 +509,66 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     }
     return end
   }
-  const waveOne = (c: BriefedCase, position: number): Promise<WaveOneEnd> =>
+  const hasSiblings = (c: BriefedCase): boolean => (siblings.get(c) ?? []).length > 0
+  const argue = (c: BriefedCase, position: number, open: () => void): Promise<WaveOneEnd> =>
     inSandbox(c, position, () => {
-      timeline.opened(c)
+      open()
       argued += 1
-      return waveOneOf(pass, c, (siblings.get(c) ?? []).length > 0, tally)
+      return waveOneOf(pass, c, hasSiblings(c), tally)
     })
+  /** The first review of a case, or the early one it already had. An early one still open keeps the lane it has. */
+  const waveOne = async (c: BriefedCase, position: number): Promise<WaveOneEnd> => {
+    const known = early.get(c)
+    if (known === undefined) return argue(c, position, () => timeline.opened(c))
+    const { sealed } = known
+    const ended = await Promise.race([known.ended, aborted])
+    if (ended !== null && 'kind' in ended) return ended
+    if (ended !== null) {
+      const resumed = resumeFirstReview(pass, c, sealed, ended, tally)
+      if (resumed.kind === 'stands') {
+        argued += 1
+        ended.countInto(tally)
+        const { review, factsAdded } = resumed
+        try {
+          return waveOneEndOf(pass, sealed, review, { hasSiblings: hasSiblings(c), factsAdded })
+        } catch (error) {
+          timeline.threw(sealed, error)
+          return { kind: 'settled', outcome: settlementFaulted(c.leadId, error), inspected: [] }
+        }
+      }
+    }
+    return argue(c, position, () =>
+      timeline.reopened(sealed, { ...packetOf(c.brief), caseFile: c.brief.caseFile }),
+    )
+  }
   /** Settle a held acquittal once every first review of its resource ended; a second review queues behind all first ones. */
   const resolveHeld = async (
     c: BriefedCase,
     position: number,
-    first: WaveOneReviewOutcome,
+    { first, reviewed, factsAdded }: HeldAcquittal,
     firstEnds: ReadonlyMap<BriefedCase, Promise<WaveOneEnd>>,
   ): Promise<LeadJudgedOutcome> => {
     const ends = await Promise.all((siblings.get(c) ?? []).flatMap(s => firstEnds.get(s) ?? []))
     const settled = settleWaveOne(
       first,
       ends.map(({ inspected }) => inspected),
+      factsAdded,
     )
     if (settled.kind === 'settled') {
       try {
-        return settle(pass, c, settled)
+        return settle(pass, reviewed, settled)
       } catch (error) {
-        timeline.threw(c, error)
+        timeline.threw(shownAs(c), error)
         return settlementFaulted(c.leadId, error)
       }
     }
     const reopened = reopenedCaseOf(c, reopenLabels[position]!, settled.pool)
     const end = await inSandbox(reopened, briefed.length + position, async () => {
       siblingReopened += 1
-      timeline.reopened(c, { ...packetOf(reopened.brief), caseFile: reopened.brief.caseFile })
+      timeline.reopened(shownAs(c), {
+        ...packetOf(reopened.brief),
+        caseFile: reopened.brief.caseFile,
+      })
       const outcome = await waveTwoOf(pass, reopened, first, tally)
       return { kind: 'settled', outcome, inspected: [] }
     })
@@ -723,8 +582,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     const settleCase = async (c: BriefedCase, position: number): Promise<LeadJudgedOutcome> => {
       const end = await firstEnds.get(c)!
       const outcome =
-        end.kind === 'held' ? await resolveHeld(c, position, end.first, firstEnds) : end.outcome
-      timeline.settled(c, reviewEndOf(outcome, pass.signal))
+        end.kind === 'held' ? await resolveHeld(c, position, end, firstEnds) : end.outcome
+      timeline.settled(shownAs(c), reviewEndOf(outcome, pass.signal))
       return outcome
     }
     settled = [...decided, ...(await Promise.all(briefed.map(settleCase)))]

@@ -78,6 +78,7 @@ function computer(homedir, { rootDir = true, onAnswer = () => {} } = {}) {
     if (cmd === 'sh' || cmd === 'kill') return defaultRunner(cmd, args, options)
     if (cmd === p.rootlesskit) return defaultRunner(args[0], args.slice(1), options)
     if (!args.includes(p.docker)) return fail()
+    if (args.includes('--version')) return ok('Docker version 29.0.0\n')
     // A real client is a process; by the time it has answered, the engine's launch has become the engine.
     await delay(40)
     if (args.includes('buildx') || args.includes('compose')) return ok('v1\n')

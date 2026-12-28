@@ -11,11 +11,12 @@ import * as fsp from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, takeJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { downloadLabel, imageDownloadMb, loadPrefetchedImages, missingImages } from './image-prefetch.mjs'
+import { downloadLabel, imageDownloadMb, loadPrefetchedImages, missingImages, pullFollower } from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
 import { refreshLabCopy } from './lab-copy.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
+import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
 import { removeOlderImages } from './older-images.mjs'
@@ -146,7 +147,7 @@ export async function imageDownloads(local, home) {
 }
 
 /**
- * `ctx` that says when a command it runs downloads one of `downloads`, and when the last of them is there. The pull stays
+ * `ctx` that says when a command it runs downloads one of `downloads`, how many of its parts are here, and when the last of them is there. The pull stays
  * where it is, after the checks of `startStack` that can refuse this Docker.
  * @param {JobCtx} ctx @param {ImageDownload[]} downloads @param {(label: string) => void} onDownload
  * @param {() => void} onDone @returns {JobCtx} `ctx` itself when there is nothing to download
@@ -158,8 +159,16 @@ function tellDownloads(ctx, downloads, onDownload, onDone) {
   /** @type {JobCtx['runner']} */
   const runner = async (command, args, options) => {
     const index = args.at(-2) === 'pull' ? downloads.findIndex(({ image }) => image === args.at(-1)) : -1
-    if (index >= 0) tell(index)
-    const result = await ctx.runner(command, args, options)
+    if (index < 0) return ctx.runner(command, args, options)
+    tell(index)
+    const follow = pullFollower()
+    let told = ''
+    const onLine = line => {
+      const label = downloadLabel("Kovo's images", downloads, index, follow(line))
+      if (label !== told) onDownload(label)
+      told = label
+    }
+    const result = await ctx.runner(command, args, { ...options, onLine })
     if (index === downloads.length - 1) onDone()
     return result
   }
@@ -292,6 +301,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   if (task.kind === 'lab_boot') clearKeptByUninstall(home, labProjectName(task.repo))
   switch (task.kind) {
     case 'lab_boot': {
+      forgetStanding(home, task.repo)
       if (serverOutdated(ctx, home)) {
         const say = label => onProgress({ label, step: 0, total: null })
         const moving = () => say('moving Kovo to the server image this CLI pins')
@@ -300,11 +310,17 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         const moved = await enableLocalLabAnswering(local, home, deps)
         if (moved.kind === 'failed') return { kind: 'error', reason: moved.reason, fixes: moved.fixes }
       }
-      return withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
+      /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, source: import('./setup-windows.mjs').LabCopy }[]} */
+      const read = []
+      const booted = await withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
         labSource: async () => {
+          const madeOf = labMadeOf(ctx, task)
           const source = await copyForEngine(ctx, deps, task.repo, onProgress)
-          if (source.kind !== 'blocked') onSource(source)
+          if (source.kind !== 'blocked') {
+            onSource(source)
+            read.push({ madeOf, source })
+          }
           return source
         },
         composeFile: task.composeFile,
@@ -319,6 +335,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         learnBuildHosts: task.learnBuildHosts,
         fetch: (url, init) => fetch(url, init),
       }))
+      if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
+      return booted
     }
     case 'lab_restore': {
       const restored = await deps.labRestore(ctx, {

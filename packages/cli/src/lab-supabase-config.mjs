@@ -14,6 +14,7 @@ import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readManifestObject } from './lab-repo-config.mjs'
 import { readEmailTemplates } from './lab-supabase-mail.mjs'
+import { nearestVersions } from './lab-supabase-migrations.mjs'
 import { containment, repoFile } from './path-containment.mjs'
 
 /**
@@ -23,14 +24,16 @@ import { containment, repoFile } from './path-containment.mjs'
  * @typedef {{ version: string, file: string }} Migration `file`: its name in `<dir>/migrations`
  * @typedef {{ email: string, password: string, id: string | null, appMetadata: Record<string, unknown> }} SupabaseAccount
  * @typedef {{ kind: 'none' | 'folder', dir: string }} SupabaseFolder the app's `supabase` folder, repo-relative; `none`: it does not exist
- * @typedef {{ kind: 'on', url: string, alias: string, postgres: 15 | 17, folder: SupabaseFolder,
+ * @typedef {{ kind: 'on', block: Record<string, unknown>, url: string, alias: string, postgres: 15 | 17, folder: SupabaseFolder,
  *   schemaFiles: string[], migrations: Migration[], skipped: Migration[], templates: import('./lab-supabase-mail.mjs').EmailTemplate[],
  *   seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
  *   adminEmail: string, external: ExternalProvider[], hooks: { env: string, uri: string }[], accounts: SupabaseAccount[],
- *   buckets: StorageBucket[], untested: string[] }} SupabaseOn `env`: the settings as each service reads them; `hooks`: `env`, the prefix
+ *   buckets: StorageBucket[], untested: string[], notes: string[] }} SupabaseOn `block`: as the lab file has it; `env`: the
+ *   settings as each service reads them; `hooks`: `env`, the prefix
  *   of its variables; `seeds`: relative to `folder`, so one in the repo's `.kovo` folder starts with `../`; `schemaFiles`:
  *   repo-relative, run before `migrations`; `skipped`:
- *   the migrations `skipMigrations` leaves out; `untested`: what the lab leaves out
+ *   the migrations `skipMigrations` leaves out; `untested`: what the lab leaves out; `notes`: sentences on
+ *   what it leaves out and still has
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | SupabaseOn} LabSupabase
  * @typedef {'auth' | 'rest' | 'migrate' | 'storage'} SettingTarget
  * @typedef {{ kind: 'sign_in_fake', name: keyof typeof SUPABASE_PROVIDERS }
@@ -276,10 +279,10 @@ export function readLabSupabase(repo, signIn, alias) {
   /** @type {SupabaseFolder} */
   const folder = { kind: isFolder(root) ? 'folder' : 'none', dir: inRepo }
   return {
-    kind: 'on', url: supabaseOrigin(alias), alias, postgres, folder, schemaFiles: sql.schemaFiles, migrations: sql.migrations,
+    kind: 'on', block, url: supabaseOrigin(alias), alias, postgres, folder, schemaFiles: sql.schemaFiles, migrations: sql.migrations,
     skipped: sql.skipped, seeds: sql.seeds, templates: mails.templates,
     settings, env, redirectPaths, adminEmail, external, hooks, accounts: accounts.accounts, buckets: buckets.buckets,
-    untested: [...new Set([...NOT_RUN, ...unmapped, ...sql.untested])],
+    untested: [...new Set([...NOT_RUN, ...unmapped, ...sql.untested])], notes: sql.notes,
   }
 }
 
@@ -419,7 +422,7 @@ function readSchemaFiles(repo, dir, raw) {
  * @param {{ schemaFiles?: unknown, migrationsAfter?: unknown, seed?: unknown, skipMigrations: unknown }} block the lab file's
  *   `supabase`; no `seed`: the CLI's default
  * @returns {{ kind: 'sql', schemaFiles: string[], migrations: Migration[], skipped: Migration[], seeds: string[],
- *   settings: SettingReport[], untested: string[] } | { kind: 'invalid', why: string }}
+ *   settings: SettingReport[], untested: string[], notes: string[] } | { kind: 'invalid', why: string }}
  */
 function readSql(repo, dir, { schemaFiles, migrationsAfter, seed, skipMigrations: skip }) {
   const root = join(repo, dir)
@@ -441,8 +444,22 @@ function readSql(repo, dir, { schemaFiles, migrationsAfter, seed, skipMigrations
     return version === undefined ? [] : [{ version, file }]
   })
   all.sort((a, b) => (a.version < b.version ? -1 : a.version > b.version ? 1 : 0))
+  const nearest = version => {
+    const near = nearestVersions(version, all.map(m => m.version))
+    return near.length === 0 ? '' : ` (nearest: ${near.join(', ')})`
+  }
   const missing = skip.find(v => !all.some(m => m.version === v))
-  if (missing !== undefined) return invalid(`.skipMigrations has ${missing}, and no migration has that version`)
+  if (missing !== undefined) return invalid(`.skipMigrations has ${missing}, and no migration has that version${nearest(missing)}`)
+  const held = migrationsAfter === undefined ? [] : all.filter(m => m.version <= migrationsAfter)
+  const lastHeld = held.at(-1)
+  // A version older than every migration, as text and as a number, leaves none out: it needs no file of its own.
+  const older = v => migrationsAfter < v && BigInt(migrationsAfter) < BigInt(v)
+  if (migrationsAfter !== undefined && lastHeld?.version !== migrationsAfter && !all.every(m => older(m.version)))
+    return invalid(
+      `.migrationsAfter is ${migrationsAfter}, and no migration has that version${nearest(migrationsAfter)}: it would leave out ` +
+        `${held.length} of ${all.length} migrations. Set the last version in the migrations folder that the schema files hold, or "0" ` +
+        'when they hold none of those there',
+    )
   const unrun = fromFiles && migrationsAfter === undefined
   const due = unrun ? [] : all.filter(m => migrationsAfter === undefined || m.version > migrationsAfter)
   const twice = due.find((m, i) => due[i + 1]?.version === m.version)
@@ -464,13 +481,19 @@ function readSql(repo, dir, { schemaFiles, migrationsAfter, seed, skipMigrations
     ...(unrun ? [] : files.filter(f => !MIGRATION_FILE.test(f)).map(f => `migration ${f} (its name is not <digits>_<name>.sql)`)),
     ...(isFile(join(root, 'roles.sql')) ? ['roles.sql'] : []),
   ]
+  const notes = migrationsAfter === undefined ? [] : [
+    lastHeld === undefined
+      ? `No migration was left out: none of the ${all.length} in the folder is as old as supabase.migrationsAfter (${migrationsAfter})`
+      : `Left out ${held.length} of ${all.length} migrations, up to ${lastHeld.file}: supabase.migrationsAfter says the schema files ` +
+        'hold them',
+  ]
   /** @type {SettingReport[]} */
   const settings = [
     ...(fromFiles ? [{ name: 'schemaFiles', value: schema.files, from: /** @type {const} */ ('app') }] : []),
     ...(migrationsAfter === undefined ? [] : [{ name: 'migrationsAfter', value: migrationsAfter, from: /** @type {const} */ ('app') }]),
   ]
   const makesTables = fromFiles || migrations.length > 0
-  const sql = { kind: /** @type {const} */ ('sql'), schemaFiles: schema.files, migrations, skipped, settings, untested }
+  const sql = { kind: /** @type {const} */ ('sql'), schemaFiles: schema.files, migrations, skipped, settings, untested, notes }
   if (seed === undefined) return { ...sql, seeds: makesTables && isFile(join(root, 'seed.sql')) ? ['seed.sql'] : [] }
   if (!isTextList(seed)) return invalid(`.seed must list SQL files in ${SEED_FOLDERS}`)
   const seeds = seed.map(s => posix.normalize(s))

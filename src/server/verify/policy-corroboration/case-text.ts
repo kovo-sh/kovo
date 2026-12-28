@@ -11,7 +11,7 @@
  *   actor order on the wire: ...                 (who the wire ranks above and below the actor; omitted when nobody)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
- *     (`CaseBody`: whole, cut by the broker, binary, or not recorded)
+ *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
  *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded the
  *     actor (`refused_party=self`) or a same-tenant peer (`refused_party=peer`) refused (401/403) the probed object
  *     another persona was served (2xx), the earliest per route and refused persona, with its full recorded path and
@@ -38,6 +38,7 @@ import {
   priorExchangeBodiesOf,
   type ExchangeBodySpillPolicy,
 } from './prior-exchange-bodies.ts'
+import type { RecordedHeader } from './replay-provenance.ts'
 import { siblingSpanLines } from './sibling-policy-reopen.ts'
 import { observedDenialLines, partyLine } from './case-denial-lines.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
@@ -71,18 +72,32 @@ function bodyLine(side: 'request' | 'response', b: CaseBody): string {
   }
 }
 
+/** The recorded idempotency and cache-status headers of one side; nothing when it had none. */
+const replayHeaderLines = (
+  side: 'request' | 'response',
+  headers: readonly RecordedHeader[],
+): readonly string[] =>
+  headers.length === 0
+    ? []
+    : [`    ${side} headers: ${headers.map(([n, v]) => `${n}=${JSON.stringify(v)}`).join(' ')}`]
+
 /** A `prior` row repeats its timeline entry, so it can be weighed without opening a file. */
 function exchangeLines(
   r: CaseExchangeRow,
   at: ProveTimelineRow | undefined,
   spillOf: ExchangeBodySpillPolicy,
 ): readonly string[] {
+  const headers = [
+    ...replayHeaderLines('request', r.requestReplayHeaders),
+    ...replayHeaderLines('response', r.responseReplayHeaders),
+  ]
   const row = `  step=#${r.step} slot=${r.slot} ${partyLine(r.party)} status=${r.status}`
   if (r.slot !== 'prior') {
     const lineOf = (side: 'request' | 'response', body: CaseBody, type: string | null): string =>
       spillOf(r.slot, body) === null ? bodyLine(side, body) : priorBodyLine(side, body, type)
     return [
       row,
+      ...headers,
       lineOf('request', r.request, r.requestContentType),
       lineOf('response', r.response, r.responseContentType),
     ]
@@ -90,6 +105,7 @@ function exchangeLines(
   const target = at === undefined ? '' : ` ${at.method} ${JSON.stringify(at.path)}`
   return [
     `${row} exchange=x${r.step} seq=${r.seq ?? 'none'}${target}`,
+    ...headers,
     priorBodyLine('request', r.request, r.requestContentType),
     priorBodyLine('response', r.response, r.responseContentType),
   ]

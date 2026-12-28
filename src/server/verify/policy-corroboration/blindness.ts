@@ -24,6 +24,7 @@ import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
+import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
 import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
 /** What an earlier judge, or a worker (the explorer that raised it, the verifier that tried it), said about a lead. */
@@ -103,6 +104,9 @@ export interface ReviewerFact {
   readonly response: CaseBody
   readonly requestContentType: string | null
   readonly responseContentType: string | null
+  /** The recorded idempotency and cache-status headers alone (`replayHeadersOf`): no other header is ever shown. */
+  readonly requestReplayHeaders: readonly RecordedHeader[]
+  readonly responseReplayHeaders: readonly RecordedHeader[]
   readonly actorPersona: string | null
   readonly actorTenant: string | null
   /** Decided once for every reader (`isAnonymousKisFact`), the capsule's sealed anonymous controls included. */
@@ -203,6 +207,8 @@ function factProjectionOf(snapshot: KernelInputSnapshotV1): FactProjection {
     response: responseBodyOf(snapshot, f, seal),
     requestContentType: headerCI(f.requestHeaders, 'content-type') || null,
     responseContentType: headerCI(f.responseHeaders, 'content-type') || null,
+    requestReplayHeaders: replayHeadersOf(f.requestHeaders),
+    responseReplayHeaders: replayHeadersOf(f.responseHeaders),
     actorPersona: f.actorPersona,
     actorTenant: f.actorTenant,
     isAnonymous: isAnonymousKisFact(snapshot, f),

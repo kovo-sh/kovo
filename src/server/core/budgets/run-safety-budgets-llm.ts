@@ -159,6 +159,18 @@ export const LLM_REQUEST_DEFAULT_MAX_BYTES = 4 * 1024 * 1024
  */
 export const SPAN_CLAIM_REQUEST_MAX_BYTES = LLM_REQUEST_DEFAULT_MAX_BYTES / 2
 
+/**
+ * The least output room a span-claim check asks the provider for (reasoning and its one `report_span_check` call share
+ * it), whatever lower `maxTokens` its profile row stores. At a stored 16,384, half of one recorded run's checks were cut
+ * mid-reasoning at exactly that count and reported nothing, while served ones already took up to 14,034. It is a floor:
+ * a profile that allows more keeps its own ceiling. `SPAN_CLAIM_OUTPUT_WINDOW_SHARE` bounds it on a small window.
+ */
+// kovo-cap: physical:SPAN_CLAIM_OUTPUT_FLOOR_TOKENS
+export const SPAN_CLAIM_OUTPUT_FLOOR_TOKENS = 65_536
+
+/** The most of a profile's context window that floor may take, so the prompt still fits a small local model. */
+export const SPAN_CLAIM_OUTPUT_WINDOW_SHARE = 0.25
+
 /** Longest wait for OpenRouter's record of a finished generation; past it the turn keeps no upstream name. */
 // kovo-cap: physical:OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS
 export const OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS = 3_000
