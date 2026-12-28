@@ -439,13 +439,18 @@ the scan covers only what a visitor without an account reaches.
 An app may answer at more than one address of its lab: the pages in one container, an API or a sign-in service in another. Scans test
 only the addresses the project has. `kovo lab boot` adds a second one by itself when a setting in the lab file (`environment` or
 `build.args`) names its URL and the container is built from the app's folder, with a Dockerfile of the app or the one its main container
-uses; `data.warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). Add the address of any other container of the lab, such as a ready-made sign-in service, yourself:
+uses. It adds the container under a name that only this lab has (`http://shop-0123abcd-api:4000` for `http://api:4000`).
+`data.warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). When a page calls the plain name from the
+browser, write the added address in the lab file instead, or that call fails in a scan. Add the address of any other container of the
+lab, such as a ready-made sign-in service, yourself:
 
 ```sh
 kovo lab address http://auth:9000 --json
 ```
 
-It starts no scan. Use the address as the app's pages call it: the service's name in the lab file and the port it listens on. Kovo takes only
+It starts no scan. Use the service's name in the lab file and the port it listens on, or better the name that only this lab has, which the
+answer gives. Take the plain name only when the app's own code has it fixed: another lab can have it too, and Kovo then runs only one of the
+two labs, and starts no scan while the name could lead to the other. The message names the lab to stop. Kovo takes only
 the lab's own containers, never one of its fakes and nothing outside the lab. Do not add a stand-in for another company's service: its
 flaws are not the app's.
 

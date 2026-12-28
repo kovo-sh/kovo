@@ -325,13 +325,17 @@ export async function cmdDown(ctx, flags, emit = null) {
       running = await stopLabsToo(teller, config)
     })
   } catch (error) {
-    if (!(error instanceof CliError) || said.length === 0) throw error
-    throw new CliError(`${error.message} ${said.join(' ')}`, { exitCode: error.exitCode, hint: error.hint })
+    // Only a `--json` call has something unsaid here. The envelope of a thrown error is cut at a length, so it is written whole.
+    if (emit === null || said.length === 0) throw error
+    const fixes = error?.hint ? [{ text: redactText(error.hint), command: null }] : []
+    return emit('error', `${redactText(error?.message ?? error)} ${said.join(' ')}`, {}, fixes)
   }
-  if (running.length === 0) return emit === null ? 0 : emit('ok', said.join(' '), { volumesRemoved: flags.volumes === true })
-  throw new CliError(`The stack was stopped, but Kovo could not stop ${running.join('; ')}.`, {
-    hint: 'Run `kovo down` again. To remove the lab of an app with its data instead: `kovo lab down --repo <app folder>`.',
-  })
+  const data = { volumesRemoved: flags.volumes === true }
+  if (running.length === 0) return emit === null ? 0 : emit('ok', said.join(' '), data)
+  const failure = `The stack was stopped, but Kovo could not stop ${running.join('; ')}.`
+  const hint = 'Run `kovo down` again. To remove the lab of an app with its data instead: `kovo lab down --repo <app folder>`.'
+  if (emit === null) throw new CliError(failure, { hint })
+  return emit('error', `${failure} ${said.join(' ')}`, data, [{ text: hint, command: null }])
 }
 
 /**
@@ -457,7 +461,9 @@ export async function cmdLogs(ctx, flags, emit = null) {
   if (emit !== null) {
     if (flags.follow) throw new CliError('--follow never ends, so it cannot answer with --json.', { exitCode: 8, hint: 'kovo logs --json' })
     const shown = String(tail ?? LAB_BOOT_LOG_TAIL_LINES)
-    const res = await compose(ctx, config, ['logs', '--no-color', '--tail', shown, ...(flags.service ? [flags.service] : [])])
+    const res = await compose(ctx, config, ['logs', '--no-color', '--tail', shown, ...(flags.service ? [flags.service] : [])], {
+      whole: true,
+    })
     if (res.code !== 0) throw dockerFailure('`docker compose logs`', res)
     // As one text: a private key spans lines.
     const lines = redactText(output(res), { max: Number.POSITIVE_INFINITY }).split(/\r?\n/).filter(line => line.trim() !== '')

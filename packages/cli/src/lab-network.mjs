@@ -35,8 +35,8 @@ export const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} RunResult
- * @typedef {{ input?: Buffer, timeoutMs?: number, onLine?: (line: string) => void }} RunOptions `onLine`: each output
- *   line as the command prints it (the result still carries the whole output)
+ * @typedef {{ input?: Buffer, timeoutMs?: number, onLine?: (line: string) => void, whole?: boolean }} RunOptions `onLine`: each output
+ *   line as the command prints it (the result still carries the output); `whole`: capture all of it, however long it is
  * @typedef {{
  *   kovoProject: string,
  *   docker: (args: string[], options?: RunOptions) => Promise<RunResult>,
@@ -173,7 +173,8 @@ export async function containerNetworks(engine, id) {
   return parsed && typeof parsed === 'object' ? parsed : {}
 }
 
-const endpointNames = endpoint =>
+/** Every name the engine's lookup knows a container by on one of its networks. */
+export const endpointNames = endpoint =>
   [endpoint?.Aliases, endpoint?.DNSNames].flatMap(list => (Array.isArray(list) ? list : []))
 
 /**

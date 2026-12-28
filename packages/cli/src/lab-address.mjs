@@ -3,17 +3,22 @@
 // and the app's own code serves, and `kovo lab address <url>` adds one of any other container.
 //
 // Neither asks the user, so both take only what provably is this lab's: the lab file gives a container that name, and inside
-// Kovo the name leads to that very container (two labs may both have an `api`). Any other address needs what it always did.
+// Kovo the name leads to that very container. Any other address needs what it always did.
+//
+// Two labs may both have an `api`, so a boot adds the container under its lab-unique name (`labAlias`), as it does the app.
+// The command takes the plain name too, for an app whose own code calls it: `lab-shared-names.mjs` then keeps a lab with the
+// same name, and any scan beside it, from running.
 import { randomUUID } from 'node:crypto'
 import { gitTopLevel } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { isInsideRoot, isPublicDnsShape, labDnsNames } from './lab-compose-policy.mjs'
 import { emulateServices } from './lab-emulate.mjs'
-import { labEngine, labProjectName } from './lab-engine.mjs'
+import { labAlias, labEngine, labProjectName } from './lab-engine.mjs'
 import { entryNetwork } from './lab-entry.mjs'
 import { diagnoseReach, kovoContainer, lastLine, probeOrigin } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { isPlainName, sharedNameOf, sharedNameReason } from './lab-shared-names.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -29,6 +34,7 @@ import { assertNever, CliError, isLoopbackHostname } from './util.mjs'
  * @typedef {{ model: any, root: string, project: string, entry: Entry }} Lab `model`: the lab file as compose reads it, without
  *   what Kovo adds; `root`: the repo as the engine sees it
  * @typedef {{ origin: string, service: string }} LabAddress
+ * @typedef {LabAddress & { named: string }} NamedAddress `named`: the origin as the lab file has it
  * @typedef {{ kind: 'container', address: LabAddress } | { kind: 'app' } | { kind: 'same_app' } | { kind: 'fake', service: string }
  *   | { kind: 'outside' }} Owner whose address it is; `same_app`: the app's own under another name
  * @typedef {{ kind: 'answers' } | { kind: 'silent', reason: string }} Reach
@@ -38,16 +44,30 @@ import { assertNever, CliError, isLoopbackHostname } from './util.mjs'
 const portOf = (/** @type {URL} */ url) => url.port || (url.protocol === 'https:' ? '443' : '80')
 
 /** @param {Lab} lab @param {string} origin @returns {Owner} */
-function ownerOf({ model, root, entry }, origin) {
+function ownerOf({ model, root, project, entry }, origin) {
   if (origin === entry.origin) return { kind: 'app' }
   const url = new URL(origin)
   const services = model.services ?? {}
-  const isNamed = name => labDnsNames(name, services[name] ?? {}).some(({ dns }) => dns.toLowerCase() === url.hostname)
+  const isNamed = name =>
+    labAlias(project, name) === url.hostname ||
+    labDnsNames(name, services[name] ?? {}).some(({ dns }) => dns.toLowerCase() === url.hostname)
   const service = url.hostname === entry.alias ? entry.service : Object.keys(services).find(isNamed)
   if (service === undefined) return { kind: 'outside' }
   if (emulateServices(model, root).includes(service)) return { kind: 'fake', service }
   if (service === entry.service && portOf(url) === portOf(new URL(entry.origin))) return { kind: 'same_app' }
   return { kind: 'container', address: { origin, service } }
+}
+
+/** The address under the name that only this lab has. @param {Pick<Lab, 'project'>} lab @param {LabAddress} address */
+function uniqueOrigin({ project }, { origin, service }) {
+  const { protocol, port } = new URL(origin)
+  return new URL(`${protocol}//${labAlias(project, service)}${port === '' ? '' : `:${port}`}`).origin
+}
+
+/** Whether an origin of the project is this very address, whichever of its names it has. @param {Lab} lab @param {LabAddress} address */
+const isSameAddress = (lab, address) => (/** @type {string} */ origin) => {
+  const owner = URL.canParse(origin) ? ownerOf(lab, origin) : null
+  return owner?.kind === 'container' && uniqueOrigin(lab, owner.address) === uniqueOrigin(lab, address)
 }
 
 /** The web addresses in a setting: one URL, or a list of them. @param {unknown} value @returns {string[]} */
@@ -78,22 +98,27 @@ function runsAppCode({ model, root, entry }, service) {
   return !isLabs(dockerfile) || (main !== undefined && dockerfile === dockerfileOf(main))
 }
 
-/** The second addresses that the lab file's own settings name and the app's code serves. @param {Lab} lab @returns {LabAddress[]} */
+/** The second addresses that the lab file's own settings name and the app's code serves. @param {Lab} lab @returns {NamedAddress[]} */
 function namedAddresses(lab) {
   const settings = Object.values(lab.model.services ?? {}).flatMap(service => [service?.environment, service?.build?.args])
   const origins = new Set(settings.flatMap(values => Object.values(values ?? {})).flatMap(originsIn))
-  return [...origins].flatMap(origin => {
-    const owner = ownerOf(lab, origin)
-    return owner.kind === 'container' && runsAppCode(lab, owner.address.service) ? [owner.address] : []
-  })
+  /** @type {Map<string, NamedAddress>} */
+  const found = new Map()
+  for (const named of origins) {
+    const owner = ownerOf(lab, named)
+    if (owner.kind !== 'container' || !runsAppCode(lab, owner.address.service)) continue
+    const origin = uniqueOrigin(lab, owner.address)
+    if (!found.has(origin)) found.set(origin, { origin, service: owner.address.service, named })
+  }
+  return [...found.values()]
 }
 
 /**
  * Whether Kovo reaches that container under that name, and gets an HTTP answer. A name that leads anywhere else is never asked.
- * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine @param {string} kovoId
- * @param {Lab} lab @param {LabAddress} address @returns {Promise<Reach>}
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} ctx @param {string} home
+ * @param {LabEngine} engine @param {string} kovoId @param {Lab} lab @param {LabAddress} address @returns {Promise<Reach>}
  */
-async function reach(ctx, engine, kovoId, { model, project, entry }, { origin, service }) {
+async function reach(ctx, home, engine, kovoId, { model, project, entry }, { origin, service }) {
   const alias = new URL(origin).hostname
   const joined = Object.keys(model.services[service]?.networks ?? {}).map(key => model.networks?.[key]?.name)
   const network = joined.includes(entry.network) ? entry.network : entryNetwork(model, service)?.name
@@ -103,6 +128,10 @@ async function reach(ctx, engine, kovoId, { model, project, entry }, { origin, s
     case 'resolves_to_app':
       break
     case 'resolves_elsewhere': {
+      if (found.resolved.length === 0 && !isPlainName(project, origin)) {
+        const again = kovoCommand(['lab', 'boot', '--force', '--json'], ctx)
+        return { kind: 'silent', reason: `the ${service} container does not have that name yet: \`${again}\` gives it` }
+      }
       const leads = found.resolved.length === 0 ? 'nowhere' : `to ${found.resolved.join(', ')}`
       const reason = `inside Kovo the name ${alias} leads ${leads}, and the ${service} container is at ` +
         `${found.expected ?? 'no address'}: put it on the app's network, under a name that no other lab uses (a network alias)`
@@ -113,6 +142,10 @@ async function reach(ctx, engine, kovoId, { model, project, entry }, { origin, s
     default:
       return assertNever(found, 'reach diagnosis')
   }
+  // The lookup gives one address also when a second lab has the name.
+  const shared = await sharedNameOf(engine, kovoId, project, [origin])
+  if (shared.kind === 'failed') return { kind: 'silent', reason: shared.reason }
+  if (shared.kind === 'shared') return { kind: 'silent', reason: `${sharedNameReason(ctx, home, shared.name)}; stop that lab first` }
   const probe = await probeOrigin(ctx, engine, kovoId, origin, ctx.now(), { kind: 'none' })
   return probe.kind === 'answered' ? { kind: 'answers' } : { kind: 'silent', reason: probe.reason }
 }
@@ -123,11 +156,12 @@ const ownOrigins = detail => (detail?.assets ?? []).filter(a => !a?.thirdParty).
 /**
  * Add an address the project does not have. One it has stays as it is, third-party too: `addProjectAsset` would overwrite
  * what the user chose for it and approve it for scans.
- * @param {LabRpc} rpc @param {string} projectId @param {string} origin @param {string} source @returns {Promise<'added' | 'already'>}
+ * @param {LabRpc} rpc @param {string} projectId @param {string} origin @param {string} source
+ * @param {(origin: string) => boolean} isIt whether an origin of the project is this address @returns {Promise<'added' | 'already'>}
  */
-async function addToProject(rpc, projectId, origin, source) {
+async function addToProject(rpc, projectId, origin, source, isIt) {
   const detail = await rpc('projectData', { projectId })
-  if ((detail?.assets ?? []).some(a => a?.origin === origin)) return 'already'
+  if ((detail?.assets ?? []).some(a => isIt(String(a?.origin)))) return 'already'
   await rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin, source, thirdParty: false })
   return 'added'
 }
@@ -138,28 +172,31 @@ const addressCommand = (ctx, repo, origins) => kovoCommand(['lab', 'address', ..
 /**
  * Add the second addresses a booted lab's file names. One that does not work out never fails the boot: the app itself is up.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} ctx @param {LabEngine} engine
- * @param {LabRpc} rpc @param {{ kovoId: string, projectId: string, repo: string }} to `repo`: host path @param {Lab} lab
+ * @param {LabRpc} rpc @param {{ home: string, kovoId: string, projectId: string, repo: string }} to `repo`: host path @param {Lab} lab
  * @returns {Promise<AddressWarning[]>}
  */
-export async function addNamedAddresses(ctx, engine, rpc, { kovoId, projectId, repo }, lab) {
+export async function addNamedAddresses(ctx, engine, rpc, { home, kovoId, projectId, repo }, lab) {
   /** @type {AddressWarning[]} */
   const warnings = []
   for (const address of namedAddresses(lab)) {
-    const { origin, service } = address
+    const { origin, service, named } = address
     const notAdded = reason => warnings.push({
       code: 'lab_address_not_added',
-      message: `The lab file names ${origin} (service ${service}), but Kovo did not add it to the project, so no scan tests it: ` +
+      message: `The lab file names ${named} (service ${service}), but Kovo did not add it to the project, so no scan tests it: ` +
         `${redactText(reason)}. Once it answers, run \`${addressCommand(ctx, repo, [origin])}\`.`,
     })
-    const at = await reach(ctx, engine, kovoId, lab, address)
+    const at = await reach(ctx, home, engine, kovoId, lab, address)
     if (at.kind === 'silent') {
       notAdded(at.reason)
       continue
     }
     try {
-      if ((await addToProject(rpc, projectId, origin, 'kovo lab boot')) === 'already') continue
+      if ((await addToProject(rpc, projectId, origin, 'kovo lab boot', isSameAddress(lab, address))) === 'already') continue
+      const renamed = named === origin ? '' :
+        ` The lab file names it ${named}, but another lab can have that name too. If a page of the app calls it from the browser, ` +
+        `write ${origin} in the lab file instead, or that call fails in a scan.`
       const message = `Kovo also added ${origin} (service ${service}) to the project, because the lab file names it and the ` +
-        "app's own code runs there: scans test it too."
+        `app's own code runs there: scans test it too.${renamed}`
       warnings.push({ code: 'lab_address_added', message })
     } catch (error) {
       notAdded(String(error?.message ?? error))
@@ -183,6 +220,12 @@ export function checkLabAddresses(ctx, { detail, origins, loginUrl }, { repo, se
     .filter(origin => !known.includes(origin))
     .filter(origin => !isPublicDnsShape(new URL(origin).hostname) && !isLoopbackHostname(new URL(origin).hostname))
   if (known.length === 0 || missing.length === 0) return
+  // A boot adds a container under the name only this lab has.
+  const renamed = missing.flatMap(origin => {
+    const added = uniqueOrigin({ project: labProjectName(repo) }, { origin, service: new URL(origin).hostname })
+    return known.includes(added) ? [`${origin} is ${added} in the project`] : []
+  })
+  if (renamed.length > 0) throw new CliError(`${renamed.join(', ')}: use that address.`, { exitCode: 8 })
   throw new CliError(
     `${missing.join(', ')} is not in the project, so Kovo signs no account in there. When it is a container of this app's lab, add it ` +
       'with the command below, then run this one again.',
@@ -244,7 +287,7 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
       return owner.kind === 'container' ? [owner.address] : []
     })
     for (const address of addresses) {
-      const at = await reach(ctx, engine, kovo.id, lab, address)
+      const at = await reach(ctx, home, engine, kovo.id, lab, address)
       if (at.kind === 'silent') {
         const message = `Kovo gets no answer from ${address.service} at ${address.origin}: ${redactText(at.reason)}. Nothing was added.`
         return emit('error', message, {}, [remediation("Read the lab's logs", 'kovo lab logs --json')])
@@ -253,7 +296,8 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
     const conn = resolveConnection(ctx, { home })
     const rpc = (name, data) => rpcCall(ctx, conn, name, data)
     const detail = await rpc('projectData', { projectId })
-    const thirdParty = addresses.map(a => a.origin).filter(o => (detail?.assets ?? []).some(a => a?.origin === o && a.thirdParty))
+    const marked = (detail?.assets ?? []).filter(a => a?.thirdParty).map(a => String(a.origin))
+    const thirdParty = marked.filter(origin => addresses.some(address => isSameAddress(lab, address)(origin)))
     if (thirdParty.length > 0) {
       const message = `The project has ${thirdParty.join(', ')} as a third-party service, and Kovo does not change that by itself. ` +
         'Nothing was added. If it is a part of the app, the user can turn off "Third-party service" for it (Edit host) ' +
@@ -262,11 +306,15 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
     }
     const done = origins.includes(record.origin) ? [{ origin: record.origin, service: restore.service, state: 'already' }] : []
     for (const address of addresses) {
-      const state = await addToProject(rpc, projectId, address.origin, 'kovo lab address')
+      const state = await addToProject(rpc, projectId, address.origin, 'kovo lab address', origin => origin === address.origin)
       done.push({ ...address, state })
     }
     const said = done.map(({ origin, service, state }) =>
       state === 'added' ? `Added ${origin} (service ${service}) to the project.` : `The project already has ${origin}.`)
-    return emit('ok', `${said.join(' ')} Scans of the lab test it too, and no scan was started.`, { projectId, addresses: done })
+    const plain = addresses.filter(address => isPlainName(project, address.origin)).map(address =>
+      ` Another lab can have the name in ${address.origin} too, and Kovo then runs only one of the two: ` +
+      `${uniqueOrigin(lab, address)} is always this lab's.`)
+    const message = `${said.join(' ')} Scans of the lab test it too, and no scan was started.${plain.join('')}`
+    return emit('ok', message, { projectId, addresses: done })
   })
 }

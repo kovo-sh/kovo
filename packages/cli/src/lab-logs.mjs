@@ -80,7 +80,7 @@ function stampedLines(text) {
  * @param {(line: string) => string} scrub @returns {Promise<ServiceLog>}
  */
 async function serviceLog(engine, { id, name, state }, range, scrub) {
-  const res = await engine.docker(['logs', '--timestamps', ...range, id])
+  const res = await engine.docker(['logs', '--timestamps', ...range, id], { whole: true })
   if (res.code !== 0) return { kind: 'unreadable', name, state, reason: redactText(scrub(lastLine(res))) }
   // An app logs requests to stdout and its crash to stderr: the two streams in the order they were written.
   const lines = [...stampedLines(res.stdout), ...stampedLines(res.stderr)]

@@ -79,11 +79,11 @@ export function isNonTerminalRunStatus(status) {
 
 /**
  * Default command runner (injectable for tests). `stdio: 'inherit'` streams to the terminal;
- * otherwise stdout/stderr are captured (bounded) and returned, and `onLine` gets each output line as it is printed.
- * A Windows system program runs by full path. `handOffMs`: see {@link handOff}.
+ * otherwise stdout/stderr are captured and returned, and `onLine` gets each output line as it is printed.
+ * The capture keeps the start of a very long output; `whole` keeps all of it, for a log whose end matters.
+ * A Windows system program runs by full path.
  */
 export function defaultRunner(command, args, options = {}) {
-  if (options.handOffMs !== undefined) return handOff(command, args, options)
   return new Promise(resolve => {
     const child = spawn(windowsExe(command), args, {
       cwd: options.cwd,
@@ -96,7 +96,7 @@ export function defaultRunner(command, args, options = {}) {
     child.stderr?.setEncoding('utf8')
     let stdout = ''
     let stderr = ''
-    const cap = 16 * 1024 * 1024
+    const cap = options.whole === true ? Number.POSITIVE_INFINITY : 16 * 1024 * 1024
     let timer
     if (options.timeoutMs) {
       timer = setTimeout(() => child.kill('SIGTERM'), options.timeoutMs)
@@ -145,36 +145,6 @@ export function commandOnPath(name, env) {
     }
   }
   return false
-}
-
-/**
- * Run a program that may leave another one running (a browser opener). It gets no pipe: what it starts would inherit the pipe
- * and hold it open for as long as it runs. Resolves with the program's own exit code, or with 0 when it still runs after
- * `handOffMs` (`xdg-open` can become the browser itself); nothing it started is stopped or waited for.
- * @param {string} command @param {string[]} args
- * @param {{ cwd?: string, env?: Record<string, string | undefined>, handOffMs: number }} options
- * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
- */
-function handOff(command, args, { cwd, env, handOffMs }) {
-  return new Promise(resolve => {
-    const child = spawn(windowsExe(command), args, {
-      cwd,
-      env: env ?? process.env,
-      stdio: 'ignore',
-      windowsHide: true,
-      // A session of its own, so ending the terminal's or the agent's process group does not end the browser. Windows has no
-      // such groups, and there `detached` takes the console away from PowerShell.
-      detached: process.platform !== 'win32',
-    })
-    const settle = (code, stderr = '') => {
-      clearTimeout(timer)
-      child.unref()
-      resolve({ code, stdout: '', stderr })
-    }
-    const timer = setTimeout(() => settle(0), handOffMs)
-    child.on('error', error => settle(127, String(error.message)))
-    child.on('exit', code => settle(code ?? 1))
-  })
 }
 
 /** Build the runtime context (all process-level effects are injectable for hermetic tests). */

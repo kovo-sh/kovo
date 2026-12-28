@@ -1,0 +1,168 @@
+// Names that two labs can both have. Kovo is on the network of every lab, and inside Kovo a plain service name such as `api`
+// leads to one container only, whichever lab Docker picks. So a boot adds only a lab's own names to its project (`labAlias`),
+// which lead nowhere else. A project may still have a plain one: an older Kovo stored it, or somebody added it because the
+// app's own code calls it. While another running lab has that name too, a scan could report that app's behaviour as this
+// one's. So then no scan starts, and no lab starts that would bring this about.
+import { redactText } from './fix-prompt.mjs'
+import { labDnsNames } from './lab-compose-policy.mjs'
+import { labAlias, labEngine } from './lab-engine.mjs'
+import { containerNetworks, endpointNames, kovoContainer, LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { labRecords } from './lab-record.mjs'
+import { labFolder } from './lab-stop.mjs'
+import { kovoCommand } from './user-command.mjs'
+import { assertNever, CliError } from './util.mjs'
+
+/**
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
+ * @typedef {{ now: () => number, platform: string }} Ctx
+ * @typedef {{ tested: string, origin: string, other: string }} SharedName the project of the lab `tested` has `origin`, and the lab
+ *   `other` has a container of that name too (both are compose projects)
+ * @typedef {{ kind: 'free' } | { kind: 'shared', name: SharedName } | { kind: 'failed', reason: string }} NameCheck
+ * @typedef {{ kind: 'free' } | { kind: 'refused', reason: string, fixes: { text: string, command: string }[] }} StartCheck
+ */
+
+/** The names of each lab's running containers that Kovo can look up now. @param {LabEngine} engine @param {string} kovoId
+ * @returns {Promise<{ kind: 'read', names: Map<string, Set<string>> } | { kind: 'failed', reason: string }>} by compose project */
+async function visibleNames(engine, kovoId) {
+  const format = `{{.ID}} {{.Label "${PROJECT_LABEL}"}}`
+  const listed = await engine.docker(['ps', '--filter', `label=${PROJECT_LABEL}`, '--format', format])
+  if (listed.code !== 0) return { kind: 'failed', reason: lastLine(listed) }
+  const rows = listed.stdout.split(/\r?\n/).map(line => line.trim().split(' '))
+  const containers = rows.filter(([, project]) => project?.startsWith(LAB_PROJECT_PREFIX))
+  /** @type {Map<string, Set<string>>} */
+  const names = new Map()
+  if (containers.length === 0) return { kind: 'read', names }
+  const [kovo, ...theirs] = await Promise.all([kovoId, ...containers.map(([id]) => id)].map(id => containerNetworks(engine, id)))
+  if (kovo === null || theirs.includes(null)) return { kind: 'failed', reason: "Kovo could not inspect the labs' networks" }
+  containers.forEach(([, project], i) => {
+    const seen = Object.entries(theirs[i] ?? {}).filter(([network]) => Object.hasOwn(kovo, network))
+    const own = seen.flatMap(([, endpoint]) => endpointNames(endpoint)).map(name => String(name).toLowerCase())
+    names.set(project, new Set([...(names.get(project) ?? []), ...own]))
+  })
+  return { kind: 'read', names }
+}
+
+const hostOf = (/** @type {string} */ origin) => new URL(origin).hostname
+
+/** The addresses whose name another lab can have too: only this lab's own names start with its own part. */
+function plainNames(/** @type {string} */ project, /** @type {string[]} */ origins) {
+  const own = labAlias(project, 'x').slice(0, -1)
+  return origins.filter(origin => URL.canParse(origin) && !hostOf(origin).startsWith(own))
+}
+
+/** Whether another lab can have the name in this address too. @param {string} project @param {string} origin */
+export const isPlainName = (project, origin) => plainNames(project, [origin]).length > 0
+
+/**
+ * Whether any of these addresses of a lab could lead to another running lab.
+ * @param {LabEngine} engine @param {string} kovoId @param {string} project @param {string[]} origins @returns {Promise<NameCheck>}
+ */
+export async function sharedNameOf(engine, kovoId, project, origins) {
+  const plain = plainNames(project, origins)
+  if (plain.length === 0) return { kind: 'free' }
+  const seen = await visibleNames(engine, kovoId)
+  if (seen.kind === 'failed') return seen
+  for (const [other, names] of seen.names) {
+    const origin = other === project ? undefined : plain.find(o => names.has(hostOf(o)))
+    if (origin !== undefined) return { kind: 'shared', name: { tested: project, origin, other } }
+  }
+  return { kind: 'free' }
+}
+
+/** The app folder of a lab, else its compose project. @param {Ctx} ctx @param {string} home @param {string} project */
+const labTitle = (ctx, home, project) => labFolder(ctx, home, project) ?? project
+
+/** Why an address may lead to the wrong app. @param {Ctx} ctx @param {string} home @param {SharedName} name */
+export const sharedNameReason = (ctx, home, { tested, origin, other }) =>
+  `Kovo tests the app of ${labTitle(ctx, home, tested)} at ${origin}, and the lab of ${labTitle(ctx, home, other)} has a container ` +
+  `named ${hostOf(origin)} too, so that address could lead to the wrong app`
+
+/** How to end it: `stop` is the lab to stop. @param {Ctx} ctx @param {string} home @param {SharedName} name @param {string} stop */
+function waysOut(ctx, home, { tested, origin }, stop) {
+  const repo = labFolder(ctx, home, stop)
+  const away = repo === null ? `Remove the containers of ${stop} in Docker` : `Stop the lab of ${repo} (this deletes the lab's data)`
+  const again = ['lab', 'boot', '--force', '--repo', labTitle(ctx, home, tested), '--json']
+  return {
+    text: `${away}, or take ${origin} out of the project of ${labTitle(ctx, home, tested)} in the dashboard and run ` +
+      `\`${kovoCommand(again, ctx)}\`, which gives the container an address that no other lab has`,
+    command: repo === null ? null : kovoCommand(['lab', 'down', '--repo', repo, '--json'], ctx),
+  }
+}
+
+/**
+ * Whether a lab may run beside the labs that run now: not when an address that a project has would then lead to two of them.
+ * @param {Ctx} ctx @param {LabEngine} engine @param {LabRpc} rpc @param {string} home
+ * @param {{ project: string, projectId: string | null, model: any }} lab `model`: its lab file as compose reads it
+ * @returns {Promise<StartCheck>}
+ */
+export async function mayStartLab(ctx, engine, rpc, home, { project, projectId, model }) {
+  const kovo = await kovoContainer(engine)
+  // No Kovo server, so nothing looks up a name; the start itself says what is wrong with it.
+  if (kovo.kind === 'failed') return { kind: 'free' }
+  const refused = reason => ({ kind: /** @type {const} */ ('refused'), reason, fixes: [] })
+  const seen = await visibleNames(engine, kovo.id)
+  if (seen.kind === 'failed') return refused(`Kovo could not check which names the running labs have: ${seen.reason}.`)
+  const services = Object.entries(model.services ?? {})
+  const mine = new Set(services.flatMap(([name, service]) => labDnsNames(name, service ?? {}).map(({ dns }) => dns.toLowerCase())))
+  const others = [...seen.names].filter(([other, names]) => other !== project && [...mine].some(name => names.has(name)))
+  if (others.length === 0) return { kind: 'free' }
+
+  try {
+    const projects = (await rpc('workspaceData', undefined))?.projects ?? []
+    const stored = async id => {
+      if (!projects.some(p => p?.id === id)) return []
+      const { assets } = await rpc('projectData', { projectId: id })
+      return (assets ?? []).filter(a => !a?.thirdParty && URL.canParse(a?.origin)).map(a => a.origin)
+    }
+    const records = labRecords(home)
+    const ownOrigins = await stored(projectId)
+    for (const [other, names] of others) {
+      const theirs = await stored(records.find(lab => lab.project === other)?.record.projectId ?? null)
+      const pairs = [
+        { tested: project, origin: ownOrigins.find(o => names.has(hostOf(o))), other },
+        { tested: other, origin: theirs.find(o => mine.has(hostOf(o))), other: project },
+      ]
+      for (const { origin, ...pair } of pairs) {
+        if (origin === undefined) continue
+        const name = { ...pair, origin }
+        const { text, command } = waysOut(ctx, home, name, other)
+        const reason = `${sharedNameReason(ctx, home, name)}. Kovo did not start this lab. ${text}.`
+        return { kind: 'refused', reason, fixes: command === null ? [] : [{ text, command }] }
+      }
+    }
+    return { kind: 'free' }
+  } catch (error) {
+    return refused(`Kovo could not check which addresses its projects have: ${redactText(error?.message ?? error)}.`)
+  }
+}
+
+/**
+ * Refuse a scan of a lab while one of the addresses it would test could lead to another running lab.
+ * @param {Ctx} ctx @param {string} home @param {string} projectId @param {string[]} origins what the scan would test
+ * @param {typeof labEngine} engineOf
+ */
+export async function refuseSharedNames(ctx, home, projectId, origins, engineOf) {
+  const lab = labRecords(home).find(({ record }) => record.projectId === projectId)
+  if (lab === undefined) return
+  // The app itself is always registered under a name of its own. Most labs have only such names, which need no question to Docker.
+  const second = origins.filter(origin => origin !== lab.record.origin)
+  if (plainNames(lab.project, second).length === 0) return
+  const engine = engineOf(ctx, home)
+  const kovo = await kovoContainer(engine)
+  /** @type {NameCheck} */
+  const check = kovo.kind === 'failed' ? kovo : await sharedNameOf(engine, kovo.id, lab.project, second)
+  switch (check.kind) {
+    case 'free':
+      return
+    case 'failed':
+      throw new CliError(`Kovo started no scan, because it could not check where the app's addresses lead: ${check.reason}`)
+    case 'shared': {
+      const { text, command } = waysOut(ctx, home, check.name, check.name.other)
+      const message = `${sharedNameReason(ctx, home, check.name)}. Kovo started no scan. ${text}.`
+      throw new CliError(message, { hint: command ?? undefined })
+    }
+    default:
+      return assertNever(check, 'name check')
+  }
+}

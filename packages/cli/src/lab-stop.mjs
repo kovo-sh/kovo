@@ -75,8 +75,11 @@ async function findLabs(ctx, docker, home, which) {
   return { kind: 'read', projects: [...projects].sort() }
 }
 
-/** The app folder of a lab on this computer; null when Kovo does not know it. @param {Clock} ctx @param {string} home @param {string} project */
-function labFolder(ctx, home, project) {
+/**
+ * The app folder of a lab on this computer; null when Kovo does not know it.
+ * @param {Pick<Clock, 'now'>} ctx @param {string} home @param {string} project
+ */
+export function labFolder(ctx, home, project) {
   const remembered = rememberedLabFolders(home).find(lab => lab.project === project)
   if (remembered !== undefined) return remembered.repo
   // A lab an older Kovo booted. The record has the path the sandbox sees, which is another one where the sandbox has a copy.

@@ -6,6 +6,8 @@ import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { assertModelCredit, scanCreditBelowCap } from './model-credit.mjs'
+import { labEngine } from './lab-engine.mjs'
+import { refuseSharedNames } from './lab-shared-names.mjs'
 import {
   BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion,
   confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
@@ -429,12 +431,15 @@ function needsConfirmation(ctx, emit, target, limits) {
 /** Scan status by gate exit code: 0 clean, 2 reportable findings >= --fail-on, 1 incomplete run. */
 const SCAN_STATUS = Object.freeze({ 0: 'ok', 1: 'error', 2: 'findings_or_reproduced' })
 
-/** `kovo scan`: with `--json`, exactly one `kovo.agent/v1` envelope on stdout, also for usage and server errors. */
-export function cmdScan(ctx, flags) {
-  return agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit))
+/**
+ * `kovo scan`: with `--json`, exactly one `kovo.agent/v1` envelope on stdout, also for usage and server errors.
+ * @param {{ setup?: { labEngine?: typeof labEngine } }} [overrides] port overrides for hermetic tests
+ */
+export function cmdScan(ctx, flags, { setup } = {}) {
+  return agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit, setup?.labEngine ?? labEngine))
 }
 
-async function scan(ctx, flags, emit) {
+async function scan(ctx, flags, emit, engineOf) {
   const example = 'kovo scan --origin https://staging.example.com --json'
   const origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
   if (!origins.length && !flags.project) {
@@ -477,6 +482,10 @@ async function scan(ctx, flags, emit) {
   const scanOrigins = target.kind === 'local_lab' ? target.origins : origins
   let projectId = target.kind === 'local_lab' ? target.projectId : given
   const detail = projectId === given ? givenDetail : await rpcCall(ctx, conn, 'projectData', { projectId })
+  if (target.kind === 'local_lab' && projectId) {
+    const firstParty = (detail?.assets ?? []).filter(a => !a.thirdParty).map(a => a.origin)
+    await refuseSharedNames(ctx, home, projectId, scanOrigins.length ? scanOrigins : firstParty, engineOf)
+  }
   // Personas (test accounts) to sign in as: handles/ids of this project's personas; they raise an unset tier to 2.
   const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier: tierRaw }, ctx)
   if (personaPlan.kind === 'usage') throw usage(personaPlan.message, personaPlan.hint)

@@ -1,8 +1,9 @@
 /**
  * An app with a second address (an API or a sign-in service in another container of its lab) has it in the project without
  * a scan: `kovo lab boot` adds what the lab file names and the app's own code serves, `kovo lab address <url>` adds any
- * other container's, and `kovo persona add` names that command. Nothing outside the lab gets in this way. The real CLI and
- * boot run over a fake engine and a fake Kovo server: no Docker, no network.
+ * other container's, and `kovo persona add` names that command. A boot adds the container under the name that only this lab
+ * has. Nothing outside the lab gets in this way. The real CLI and boot run over a fake engine and a fake Kovo server: no
+ * Docker, no network.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -36,6 +37,8 @@ async function appLab(t) {
   writeFileSync(join(repo, 'Dockerfile'), 'FROM scratch\n')
   const project = labProjectName(repo)
   const app = `http://${labAlias(project, 'web')}:3000`
+  /** The API under the name that only this lab has. */
+  const api = `http://${labAlias(project, 'api')}:3001`
   const networks = { default: null }
   const services = {
     web: {
@@ -83,8 +86,11 @@ async function appLab(t) {
       if (args[0] === 'exec' && args[2] === 'node') {
         const [asked, timeout] = args.slice(5)
         const host = timeout === undefined ? asked : new URL(asked).hostname
-        const service = host === labAlias(project, 'web') ? 'web' : host
-        if (timeout === undefined) return ok(JSON.stringify([lab.resolves[host] ?? ip(service)]))
+        const service = Object.keys(services).find(s => labAlias(project, s) === host) ?? host
+        if (timeout === undefined) {
+          const at = lab.resolves[host] === undefined ? ip(service) : lab.resolves[host]
+          return ok(JSON.stringify(at === null ? [] : [at]))
+        }
         lab.requests.push(asked)
         return lab.silent.has(service)
           ? { code: 1, stdout: '', stderr: 'ECONNREFUSED' }
@@ -171,7 +177,7 @@ async function appLab(t) {
     )
   writeFileSync(join(repo, '.kovo', 'lab.json'), '{}')
   const origins = () => added.map(a => a.origin)
-  return { app, services, lab, added, origins, assets, cli, boot, writeRecord, repo }
+  return { app, api, services, lab, added, origins, assets, cli, boot, writeRecord, repo }
 }
 
 const codes = result => result.warnings.map(w => w.code)
@@ -181,25 +187,24 @@ test('a boot adds the second address that the lab file names and the app itself 
   const first = await lab.boot()
   assert.equal(first.kind, 'ready', JSON.stringify(first))
   // Not the search engine (a stand-in), the database (no web address), the app itself or a host outside the lab.
-  assert.deepEqual(lab.origins(), [API])
+  assert.deepEqual(lab.origins(), [lab.api])
   assert.equal(lab.added[0].projectId, PROJECT)
   assert.equal(lab.added[0].thirdParty, false)
   assert.ok(codes(first).includes('lab_address_added'))
-  assert.match(
-    first.warnings.find(w => w.code === 'lab_address_added').message,
-    /http:\/\/api:3001/,
-  )
+  const { message } = first.warnings.find(w => w.code === 'lab_address_added')
+  assert.match(message, /http:\/\/api:3001/)
+  assert.ok(message.includes(`write ${lab.api} in the lab file`), message)
 
   const again = await lab.boot()
   assert.equal(again.kind, 'ready')
-  assert.deepEqual(lab.origins(), [API])
+  assert.deepEqual(lab.origins(), [lab.api])
   assert.ok(!codes(again).includes('lab_address_added'))
 })
 
 test('an address the user marked third-party stays so, at a boot and at lab address', async t => {
   const lab = await appLab(t)
   assert.equal((await lab.boot()).kind, 'ready')
-  const api = lab.assets.find(a => a.origin === API)
+  const api = lab.assets.find(a => a.origin === lab.api)
   api.thirdParty = true
 
   const again = await lab.boot()
@@ -208,9 +213,9 @@ test('an address the user marked third-party stays so, at a boot and at lab addr
 
   const asked = await lab.cli(['lab', 'address', SEARCH, API])
   assert.equal(asked.status, 'usage', asked.message)
-  assert.match(asked.message, /http:\/\/api:3001 as a third-party service/)
-  assert.deepEqual(lab.origins(), [API], 'only the first boot added anything')
-  assert.equal(lab.assets.find(a => a.origin === API).thirdParty, true)
+  assert.ok(asked.message.includes(`${lab.api} as a third-party service`), asked.message)
+  assert.deepEqual(lab.origins(), [lab.api], 'only the first boot added anything')
+  assert.equal(lab.assets.find(a => a.origin === lab.api).thirdParty, true)
 })
 
 test('a second address that does not answer yet fails no boot, and the answer names the command', async t => {
@@ -220,7 +225,47 @@ test('a second address that does not answer yet fails no boot, and the answer na
   assert.equal(result.kind, 'ready')
   assert.deepEqual(lab.origins(), [])
   const { message } = result.warnings.find(w => w.code === 'lab_address_not_added')
-  assert.ok(message.includes(`kovo lab address ${API} `), message)
+  assert.ok(message.includes(`kovo lab address ${lab.api} `), message)
+})
+
+test('an address an older Kovo stored under its plain name stays as the user has it, and no boot adds it twice', async t => {
+  for (const thirdParty of [true, false]) {
+    const lab = await appLab(t)
+    lab.assets.push({ origin: API, thirdParty })
+    const result = await lab.boot()
+    assert.equal(result.kind, 'ready')
+    assert.ok(!codes(result).includes('lab_address_added'))
+    assert.deepEqual(lab.origins(), [])
+    assert.equal(lab.assets.find(a => a.origin === API).thirdParty, thirdParty)
+  }
+})
+
+test('a lab file that already has the name of this lab alone gets that address', async t => {
+  const lab = await appLab(t)
+  lab.services.web.build.args.NEXT_PUBLIC_API_URL = lab.api
+  lab.services.web.environment.API_URL = lab.api
+  const result = await lab.boot()
+  assert.deepEqual(lab.origins(), [lab.api])
+  const { message } = result.warnings.find(w => w.code === 'lab_address_added')
+  assert.ok(!message.includes('in the lab file instead'), message)
+})
+
+test('persona add with the plain name of an address the project has says which one to use', async t => {
+  const lab = await appLab(t)
+  assert.equal((await lab.boot()).kind, 'ready')
+  const flags = ['--handle', 'ada', '--kind', 'login', '--email', 'ada@app-a.test']
+  const result = await lab.cli(['persona', 'add', ...flags, '--origin', API])
+  assert.equal(result.status, 'usage')
+  assert.ok(result.message.includes(`${API} is ${lab.api} in the project`), result.message)
+})
+
+test('lab address tells a lab without its own names to boot again', async t => {
+  const lab = await appLab(t)
+  lab.writeRecord()
+  lab.lab.resolves[new URL(lab.api).hostname] = null
+  const result = await lab.cli(['lab', 'address', lab.api])
+  assert.equal(result.status, 'error')
+  assert.match(result.message, /kovo lab boot .*--force --json/)
 })
 
 test('a boot does not add a stand-in that is built from .kovo/', async t => {
@@ -347,7 +392,7 @@ test('a boot does not take an emulator for the app because its image is built in
   // The Dockerfile Kovo's guide has the agent write for the app itself: its other containers use it too.
   lab.services.web.build.dockerfile = '.kovo/firebase.Dockerfile'
   assert.equal((await lab.boot()).kind, 'ready')
-  assert.deepEqual(lab.origins(), [API])
+  assert.deepEqual(lab.origins(), [lab.api])
 })
 
 test('a sign-in page on localhost is still answered with the lab address to use', async t => {

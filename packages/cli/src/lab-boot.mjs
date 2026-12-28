@@ -75,7 +75,7 @@ import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
 import { LAB_BOOT_WAIT_MS, labAlias } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { kovoEmulateBuild } from './lab-emulate-layer.mjs'
-import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
+import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
 import {
@@ -101,6 +101,7 @@ import {
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
+import { mayStartLab } from './lab-shared-names.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
@@ -497,20 +498,28 @@ async function bootLab(ctx, input, secrets, egress) {
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
-  const full = withLabSupabase(withSeedHash(withLabImages(aliasesOverride(targets), model, names), repoDir, sidecars), model, supabase, own)
+  const named = withLabNames(aliasesOverride(targets), model, s => labAlias(project, s))
+  const full = withLabSupabase(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, supabase, own)
   const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
   const boot = { project, before: await containerStops(engine, project) }
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
-  const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
-  if (closed.kind === 'open') {
-    // Never leave a lab running with a way around the gate.
+  /** Stop a lab that must not run (its data stays). @returns {Promise<string>} what to add to the reason */
+  const stop = async () => {
     const down = await lab(['-f', '-', 'down', '--remove-orphans'], { input: Buffer.from(override) })
-    const left = down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
-    return failed('start', 'kovo', [], closed.reason + left)
+    return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
   }
+  // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write), else
+  // the server's project already seeded with this origin.
+  const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
+  const beside = () => mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: knownId, model })
+  const alone = await beside()
+  if (alone.kind === 'refused') return failed('start', 'kovo', [], alone.reason, alone.fixes)
+  const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
+  // Never leave a lab running with a way around the gate.
+  if (closed.kind === 'open') return failed('start', 'kovo', [], closed.reason + (await stop()))
   const started = closed.kind === 'gate_failed'
     ? { kind: /** @type {const} */ ('failed'), up: closed.up }
     : await recordingPulls(engine, input.home, model, () =>
@@ -526,6 +535,9 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   stage('connecting Kovo to the lab')
+  // Another lab may have started meanwhile.
+  const still = await beside()
+  if (still.kind === 'refused') return failed('start', 'kovo', [], still.reason + (await stop()), still.fixes)
   const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
   if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason, kovo.fixes)
   // The entry networks, then any other network an Emulate sidecar answers on (probed after the app answers).
@@ -624,9 +636,6 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   stage('registering the lab with Kovo')
-  // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write), else
-  // the server's project already seeded with this origin.
-  const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabaseGateway(repoDir, supabase))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
   // The lab's Clerk Frontend API is the project's sign-in provider: personas sign in there, Kovo never scans it.
@@ -652,7 +661,7 @@ async function bootLab(ctx, input, secrets, egress) {
 
   const services = readyServices(await serviceStates(lab))
   const lent = { model, root: labRoot, project, entry: { service, network: network.name, alias, origin } }
-  const to = { kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
+  const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
   const warnings = [...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed]
   return {

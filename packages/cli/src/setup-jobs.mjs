@@ -295,6 +295,10 @@ function copyForEngine(ctx, deps, repo, onProgress) {
   return labSource(ctx, deps, deps.runtime(ctx, false), repo, onCopy)
 }
 
+/** Calls to the local Kovo server for a lab job. */
+const serverRpc = (ctx, home, deps) =>
+  connectedLabRpc(ctx, { connect: () => localConnection(ctx, home), remint: () => remintSession(ctx, home, deps) })
+
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
 async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   if (task.kind === 'lab_boot' || task.kind === 'lab_restore') clearStoppedByDown(home, labProjectName(task.repo))
@@ -327,7 +331,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         service: task.service,
         port: task.port,
         engine: deps.labEngine(ctx, home),
-        rpc: connectedLabRpc(ctx, { connect: () => localConnection(ctx, home), remint: () => remintSession(ctx, home, deps) }),
+        rpc: serverRpc(ctx, home, deps),
         home,
         enableLocalLab: () => enableLocalLabAnswering(ctx, home, deps),
         onProgress,
@@ -343,6 +347,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         repo: task.repo,
         labSource: () => copyForEngine(ctx, deps, task.repo, onProgress),
         engine: deps.labEngine(ctx, home),
+        rpc: serverRpc(ctx, home, deps),
         home,
         onProgress,
       })
