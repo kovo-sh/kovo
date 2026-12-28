@@ -78,8 +78,10 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
 `needs_human`. `data.message` says what is missing and lists each change the script makes and how to undo it
 (`data.sandboxScript.changes` holds the same list), and `remediation[].message` holds the exact line to run.
 
-1. Relay both texts word for word, with the full path. Never run the script for the user, even if `sudo` would work
-   without a password, and do not edit it. They can read it first: `cat ~/.kovo/run/enable-sandbox.sh`.
+1. Relay both texts word for word, with the full path. The line starts with `pkexec`, `sudo` or, on a computer without
+   `sudo` (common on Debian), `su - -c`; the text says which password it asks for. Never run the script for
+   the user, even if `sudo` would work without a password, and do not edit it. They can read it first:
+   `cat ~/.kovo/run/enable-sandbox.sh`.
 2. If the user is not an admin on this computer, they pass the line on to someone who is. That person runs it in their
    own terminal on the same computer; the path in it is absolute, so it works from any admin account.
 3. When the user says it is done, run `kovo setup --json` as the same account as before (never with `sudo`). It picks up
@@ -89,12 +91,18 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
 The script installs missing packages with the distro's own package manager: `apt-get` (Debian, Ubuntu), `dnf` (Fedora,
 RHEL family), `pacman` (Arch) or `zypper` (openSUSE). With any other one, setup stops and names what is missing. On Arch
 the script never updates the system. If its package list is out of date, the install fails and the script says so: the
-user decides when to run the full update (`sudo pacman -Syu`), then runs the script again.
+user decides when to run the full update (`pacman -Syu` as root), then runs the script again.
 
 One of the changes can be the package `nftables`, on a computer that has neither `iptables` nor `nft` (common on minimal
 AlmaLinux, Rocky and RHEL). Docker needs one of them to keep the lab networks isolated. Never hand the user your own
 install command for it: relay the script line, which installs it and lets `kovo uninstall --purge` list it later. If
 setup says a firewall error remains although a firewall tool is installed, relay that message; do not guess a package.
+
+Another change can be the package with the D-Bus user session bus (`dbus-user-session` on Debian and Ubuntu; minimal
+server images lack it). Docker needs that bus to limit each container's memory and CPU. No new login or restart is
+needed after the script: the next `kovo setup --json` starts the bus. If Kovo knows no package for it, or the bus does
+not start, the sandbox runs without those limits, and `kovo doctor` says so in its `container-limits` row. If that row
+fails, no container can start: relay its hint.
 
 When a second `remediation[]` entry starts with "Instead of the script", there is another way that skips the script: an
 admin gives the account access to KVM. Its command, `kovo setup --runtime vm --json`, works only after the steps in its

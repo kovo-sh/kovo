@@ -27,7 +27,8 @@ const POSIX_RC_FILES = Object.freeze([
 /**
  * @typedef {{ kind: 'done', detail: string } | { kind: 'skipped', reason: string } | { kind: 'failed', detail: string }
  *   | { kind: 'needs_root', detail: string, command: string }} StepResult
- *   `needs_root`: the step did what it could without root; `command` (e.g. `sudo sh ~/.kovo-uninstall-root.sh`)
+ *   `needs_root`: the step did what it could without root; `command` (e.g. `sudo sh ~/.kovo-uninstall-root.sh`,
+ *   from the runtime's one root-command helper)
  *   removes the root-owned rest. Kovo never runs sudo itself.
  *
  * @typedef {{
@@ -381,10 +382,10 @@ export async function uninstallLocal(ctx, home, purge) {
             if (result.kind === 'blocked') return { kind: 'failed', detail: redactText(result.reason) }
             const detail = result.removed.join(', ') || 'No Kovo runtime files to remove.'
             if ('rootFollowUp' in result && result.rootFollowUp.kind === 'needs_root') {
-              const { leftovers, command } = result.rootFollowUp
+              const { leftovers, command, how } = result.rootFollowUp
               return {
                 kind: 'needs_root',
-                detail: `${detail}. Root-owned leftovers Kovo cannot remove without your password: ${leftovers.join(', ')}.`,
+                detail: `${detail}. Root-owned leftovers Kovo cannot remove itself: ${leftovers.join(', ')}. Run the command ${how}.`,
                 command,
               }
             }

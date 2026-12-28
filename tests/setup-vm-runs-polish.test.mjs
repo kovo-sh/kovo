@@ -263,7 +263,7 @@ test('the first sandbox remediation can run now; the one that needs a new login 
       writeFile: async () => {},
     },
     exec: async (cmd, args) => ({
-      code: cmd === 'id' ? 0 : 1,
+      code: cmd === 'id' || args.at(-1) === 'sudo' ? 0 : 1,
       stdout: cmd === 'id' ? (args[0] === '-u' ? '1000\n' : 'ana\n') : '',
       stderr: '',
     }),

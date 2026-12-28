@@ -24,7 +24,7 @@ export async function cmdUninstall(ctx, flags) {
     }
     if (result.kind === 'needs_root') {
       const message =
-        'Kovo was removed. A few system files it added need your password to remove: run the command below.'
+        'Kovo was removed. Removing a few system files it added needs administrator rights: run the command below.'
       return emit('needs_human', message, result, normalizeRemediation(result.remediation))
     }
     return emit(

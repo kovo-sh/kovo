@@ -20,7 +20,7 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
 import { runtimeFor, systemDocker } from './runtime/index.mjs'
-import { kvmGroupRoute } from './runtime/linux-session.mjs'
+import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { setupStatePath } from './setup-state.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
@@ -401,9 +401,13 @@ export function dockerFailure(what, res) {
   return new CliError(`${what} failed (exit ${res.code})${detail ? `: ${detail}` : ''}.`, { hint: 'Run `kovo doctor` to diagnose Docker.' })
 }
 
-/** `compose up` failures; the no-user-session one gets a plain message ({@link noUserSessionError}). */
+/** `compose up` failures; a missing user session ({@link noUserSessionError}) or user bus gets a plain message. */
 export async function composeUpFailure(res) {
   const text = `${res.stderr ?? ''}\n${res.stdout ?? ''}`
+  if (isUserBusFailure(text)) {
+    const remediation = [{ code: 'no_user_bus', message: USER_BUS_HINT, command: 'kovo setup --json' }]
+    return new CliError(NO_USER_BUS, { hint: USER_BUS_HINT, remediation })
+  }
   if (!/\/sys\/fs\/cgroup\/user\.slice\/user-\d+\.slice/.test(text)) return dockerFailure('`docker compose up -d`', res)
   const user = userInfo().username
   return noUserSessionError(user, await kvmGroupRoute({ fs: fsp }, user))

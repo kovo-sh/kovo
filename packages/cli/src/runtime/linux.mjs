@@ -1,10 +1,10 @@
 // Linux sandbox runtime: reuse a working Docker engine, else install rootless Docker (official static binaries,
 // pinned + SHA-256 verified) side by side under `~/.kovo/runtime/docker`. Never calls sudo: every one-time root fix
-// (uidmap, nftables, subuid range, userns sysctl, the rootlesskit and the scoped Chromium AppArmor userns profiles) is written
-// to ONE script the human runs. `ensureRunning` restarts Kovo's engine on demand (e.g. after a reboot without linger).
+// (uidmap, nftables, the user bus, subuid range, userns sysctl, the rootlesskit and the scoped Chromium AppArmor userns
+// profiles) is written to ONE script the human runs. `ensureRunning` restarts Kovo's engine on demand (e.g. after a reboot without linger).
 // Every process / file / network effect goes through the injected `ctx`, so tests can fake them.
 import { createHash } from 'node:crypto'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
 import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
 import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
@@ -14,9 +14,12 @@ import {
   SERVICE_NAME, systemPath,
 } from './linux-host.mjs'
 import {
-  chromiumFix, firewallFailure, firewallTool, hostFixes, needsHuman, rootlesskitStep, writeRootUninstall,
+  chromiumFix, firewallFailure, firewallTool, hostFixes, needsHuman, rootlesskitStep, userBusFix, writeRootUninstall,
 } from './linux-root-fixes.mjs'
-import { cgroupDriverArgs, kvmGroupRoute, stopDockerd, waitForUserManager } from './linux-session.mjs'
+import {
+  CGROUP_INFO_ARGS, cgroupDriverArgs, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
+  waitForUserManager,
+} from './linux-session.mjs'
 
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
 export { apparmorProfile } from './linux-root-fixes.mjs'
@@ -56,8 +59,9 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   | { kind: 'restart_required', resumeCommand: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} InstallResult
  * @typedef {{ kind: 'none' }
- *   | { kind: 'needs_root', script: string, command: string, leftovers: string[] }} RootFollowUp
- *   Root-owned leftovers Kovo cannot remove itself: `script` lives OUTSIDE `~/.kovo` so a purge keeps it.
+ *   | { kind: 'needs_root', script: string, command: string, how: string, leftovers: string[] }} RootFollowUp
+ *   Root-owned leftovers Kovo cannot remove itself: `script` lives OUTSIDE `~/.kovo` so a purge keeps it. `how` says where
+ *   to run `command` and which password it asks for.
  * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp }} CleanupResult
  */
 
@@ -94,6 +98,8 @@ export const PINS = Object.freeze({
 /** @typedef {{ docker: string, extras: string, compose: string, buildx: string }} ArtifactPins */
 const ENGINE_START_POLLS = 60
 const ENGINE_START_POLL_MS = 1_000
+/** systemd waits for dockerd to exit; an engine that runs no container exits within seconds. */
+const ENGINE_STOP_TIMEOUT_MS = 60_000
 const USERNS_DENIED = 'fork/exec /proc/self/exe: permission denied'
 
 function engineEnv(ctx, endpoint) {
@@ -263,13 +269,16 @@ function missingPlan(found) {
 /**
  * Make the selected engine answer without installing anything: a stopped Kovo rootless dockerd (e.g. after a reboot
  * on a host that denies lingering) is started on demand, idempotently (a live Kovo dockerd from the pidfile is only
- * waited for). Every stack command resolves its runtime through this, so any `kovo` command brings the engine back.
+ * waited for). Every stack command resolves its runtime through this, so any `kovo` command brings the engine back. A
+ * running Kovo engine that cannot start containers for lack of the user bus is started again without that bus.
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult>}
  */
 export async function ensureRunning(ctx) {
   const found = await probe(ctx)
-  if (found.kind !== 'stopped') return describe(ctx, found)
+  if (found.kind === 'ready') {
+    if (!(await lacksUserBus(ctx, found)) || !(await stopIdleEngine(ctx, found))) return found
+  } else if (found.kind !== 'stopped') return describe(ctx, found)
   const p = linuxPaths(ctx.homedir)
   const ident = await identity(ctx)
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
@@ -303,6 +312,39 @@ export async function ensureRunning(ctx) {
   return ready('kovo-rootless-docker', endpoint, managedDocker(p))
 }
 
+/**
+ * Does this answering engine need the user bus to start containers, and is the bus still missing after Kovo tried to
+ * start it? Such an engine answers `docker info`, but every container start fails.
+ * @param {RuntimeCtx} ctx @param {Ready} engine
+ */
+async function lacksUserBus(ctx, engine) {
+  const xdg = await runtimeDir(ctx, (await identity(ctx)).uid)
+  if (await exists(ctx, join(xdg, 'bus'))) return false
+  const [cmd, ...args] = engine.dockerArgv([...CGROUP_INFO_ARGS])
+  const socket = /^unix:\/\/(\/.+)$/.exec(engine.dockerHost ?? '')?.[1]
+  const dirs = socket === undefined ? [xdg] : [xdg, dirname(socket)]
+  const cgroups = await engineCgroups(ctx, await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost)), dirs)
+  return cgroups.kind === 'no_user_bus' && (await userBus(ctx, xdg)).kind !== 'running'
+}
+
+/**
+ * Stop Kovo's own engine so it can start with other settings. Never one Kovo did not install, nor one with containers.
+ * @param {RuntimeCtx} ctx @param {Ready} engine @returns {Promise<boolean>} stopped
+ */
+async function stopIdleEngine(ctx, engine) {
+  const own = await engineProcess(ctx)
+  if (own.kind !== 'user_service' && own.kind !== 'background') return false
+  const [cmd, ...args] = engine.dockerArgv(['ps', '-q'])
+  const containers = await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost))
+  if (containers.code !== 0 || containers.stdout.trim() !== '') return false
+  if (own.kind === 'background') {
+    await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
+    return true
+  }
+  const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS })
+  return stop.code === 0
+}
+
 /** The background dockerd's recorded runtime dir. @returns {Promise<string | null>} */
 async function recordedEngineDir(ctx) {
   const dir = (await readOrNull(ctx, linuxPaths(ctx.homedir).engineDir))?.trim()
@@ -312,7 +354,7 @@ async function recordedEngineDir(ctx) {
 /** Start the installed engine again: the existing user unit when present, else a background dockerd. */
 async function restartEngine(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
-  const launch = await dockerdLaunch(ctx)
+  const launch = await dockerdLaunch(ctx, ident)
   if (await exists(ctx, p.unit)) {
     // Rewrite the unit so an engine installed by an older Kovo picks up the current launch (e.g. the sandbox DNS).
     await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env))
@@ -520,19 +562,22 @@ async function useSystemd(ctx, ident) {
   return (await run(ctx, 'systemctl', ['--user', 'show-environment'])).code === 0
 }
 
-/** dockerd args + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}). */
-async function dockerdLaunch(ctx) {
+/** dockerd args (either way it is started) + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}). */
+async function dockerdLaunch(ctx, ident) {
   const dns = await dockerdDns(ctx)
   const args = ['--data-root', linuxPaths(ctx.homedir).dataRoot, ...dns.args]
   if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
+  args.push(...(await cgroupDriverArgs(ctx, ident.uid, await runtimeDir(ctx, ident.uid))))
   return { args, env: dns.env }
 }
 
 /** @returns {Promise<{ mode: 'systemd' | 'background', xdg: string }>} */
 async function startEngine(ctx, ident) {
   const p = linuxPaths(ctx.homedir)
-  const launch = await dockerdLaunch(ctx)
-  if (await useSystemd(ctx, ident)) {
+  // Lingering first: it can bring up the user manager the cgroup driver depends on.
+  const systemd = await useSystemd(ctx, ident)
+  const launch = await dockerdLaunch(ctx, ident)
+  if (systemd) {
     await ctx.fs.mkdir(join(ctx.homedir, '.config', 'systemd', 'user'), { recursive: true })
     await ctx.fs.writeFile(p.unit, systemdUnit(p, launch.args, launch.env))
     await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
@@ -555,12 +600,11 @@ async function spawnBackground(ctx, ident, launch) {
   await ctx.fs.mkdir(join(ctx.homedir, '.kovo', 'logs'), { recursive: true })
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.mkdir(xdg, { recursive: true, mode: 0o700 })
-  const args = [...launch.args, ...(await cgroupDriverArgs(ctx, ident.uid, xdg))]
   const path = `${p.bin}:${systemPath(ctx)}`
   const env = { ...ctx.env, ...launch.env, XDG_RUNTIME_DIR: xdg, PATH: path, KOVO_DOCKERD_LOG: p.dockerdLog }
   const spawn = await ctx.exec(
     'sh',
-    ['-c', 'nohup setsid "$0" "$@" >>"$KOVO_DOCKERD_LOG" 2>&1 </dev/null & echo $!', p.dockerdRootless, ...args],
+    ['-c', 'nohup setsid "$0" "$@" >>"$KOVO_DOCKERD_LOG" 2>&1 </dev/null & echo $!', p.dockerdRootless, ...launch.args],
     { env, timeoutMs: QUERY_TIMEOUT_MS },
   )
   const pid = spawn.stdout.trim()
@@ -599,9 +643,16 @@ async function installWith(ctx, pinTable) {
   const found = await probe(ctx)
   if (found.kind === 'blocked') return found
   if (found.kind === 'ready' || found.kind === 'needs_compose' || found.kind === 'needs_buildx') {
+    const noBus = found.kind === 'ready' && (await lacksUserBus(ctx, found))
     const chromium = await chromiumFix(ctx)
-    if (chromium.steps.length > 0) return needsHuman(ctx, chromium.reasons, chromium.steps)
-    if (found.kind === 'ready') return found
+    const bus = noBus ? await userBusFix(ctx, (await identity(ctx)).uid) : { reasons: [], steps: [] }
+    const steps = [...chromium.steps, ...bus.steps]
+    if (steps.length > 0) return needsHuman(ctx, [...chromium.reasons, ...bus.reasons], steps)
+    if (found.kind === 'ready') {
+      if (!noBus) return found
+      // Kovo knows no package for the bus: its own engine starts again without container limits.
+      if (!(await stopIdleEngine(ctx, found))) return blocked(NO_USER_BUS, USER_BUS_HINT)
+    }
   }
   const p = linuxPaths(ctx.homedir)
   const arch = /** @type {'x86_64' | 'aarch64'} */ (await linuxArch(ctx))
