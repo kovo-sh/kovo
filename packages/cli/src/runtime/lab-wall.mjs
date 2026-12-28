@@ -121,7 +121,7 @@ ExecStart=${GUEST_SCRIPT}
 WantedBy=multi-user.target docker.service`
 
 /** Shell lines that write a file whole. @param {string} path @param {string} mode @param {string} text */
-const writeFile = (path, mode, text) =>
+export const writeFile = (path, mode, text) =>
   [`cat > ${path}.new <<'KOVO_EOF'`, text.trimEnd(), 'KOVO_EOF', `chmod ${mode} ${path}.new`, `mv -f ${path}.new ${path}`]
 
 /** Root script for a VM Kovo owns: put up the wall now, and before Docker at every later start of the VM. */
@@ -142,8 +142,11 @@ export function guestWallScript() {
   ].join('\n')
 }
 
-/** {@link guestWallScript} as one command line that no ssh / limactl quoting layer can change. */
-export const guestWallCommand = () => `echo ${Buffer.from(guestWallScript()).toString('base64')} | base64 -d | sh`
+/** A script as one command line that no ssh / limactl quoting layer can change. @param {string} script */
+export const asCommand = script => `echo ${Buffer.from(script).toString('base64')} | base64 -d | sh`
+
+/** {@link guestWallScript} as a command line. */
+export const guestWallCommand = () => asCommand(guestWallScript())
 
 /**
  * The program dockerd-rootless.sh starts as `$DOCKERD`: the wall, then the real dockerd. The containers' network is a

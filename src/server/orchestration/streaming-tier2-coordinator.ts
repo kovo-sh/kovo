@@ -3,7 +3,8 @@
  *
  *   start  (`driveRunSession`, t=0) pins the repo intake and listens to the run's sealed attempts
  *          (`Store.observeKernelSnapshots`);
- *   scan   a rejected attempt re-reads the run's evidence and argues every open lead the unchanged intake admits
+ *   scan   a rejected attempt reads what the run recorded since the last one (`RunEvidenceHistory`) and argues every open
+ *          lead the unchanged intake admits
  *          (`unified-intake.ts`), at once: one review per lead, never two at a time on one `(origin, operationKey)`. The
  *          provider's health paces them (`attorney-burst-pacer.ts`) and the operator's `--budget-usd` pays for them. A Tier 1
  *          confirmation cuts the review of its operation, queued or open, and voids an answer it already gave;
@@ -50,7 +51,7 @@ import {
   type ReviewerProviderHealth,
   type ReviewWall,
 } from './pinned-repo-reviewer.ts'
-import { heldRoutesOf, readRunEvidence } from './run-evidence.ts'
+import { createRunEvidenceHistory, heldRoutesOf, readRunEvidence } from './run-evidence.ts'
 import { startPostLoopReview } from './run-session-close.ts'
 import {
   acquittedKeysOf,
@@ -155,6 +156,8 @@ export function createStreamingTier2Coordinator(
   let stopped = false
   let draining = false
   let unread = false
+  /** What every reading of the scan took in; the close reads its own evidence, from nothing. */
+  let history = createRunEvidenceHistory()
   let wake: HostTimer | null = null
   let queued = 0
   let disposing: Promise<void> | null = null
@@ -270,8 +273,12 @@ export function createStreamingTier2Coordinator(
   const reviewOpenLeads = (pinned: PinnedRepo): void => {
     const { budgetUsd, spentUsd } = storage.run(run.id)
     if (spentUsd >= budgetUsd) return
-    const evidence = readRunEvidence(graph, run.id, session.confirmedOperations, () =>
-      heldRoutesOf(session),
+    const evidence = readRunEvidence(
+      graph,
+      run.id,
+      session.confirmedOperations,
+      () => heldRoutesOf(session),
+      () => history,
     )
     try {
       const waiting = reconcileOpenLeads(graph, run, evidence).filter(l => !reviews.has(l.id))
@@ -348,6 +355,7 @@ export function createStreamingTier2Coordinator(
     stopped = true
     wake?.dispose()
     wake = null
+    history = createRunEvidenceHistory()
     for (const undo of detach.splice(0)) undo()
   }
 

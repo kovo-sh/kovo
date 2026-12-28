@@ -9,6 +9,8 @@
 //   - the engine's unit runs `labsScript` before systemd ends dockerd. Then dockerd stops the rest, Kovo itself, and ends.
 // The unit has no time limit, so a container gets the time Compose gives it. The limit is the system's own, for the whole manager:
 // `TimeoutStopSec=` of `user@.service`, 120 s in systemd, less on some distributions. What still runs then is killed.
+//
+// The guest of Kovo's own VM stops its labs with the same script (`linux-vm-shutdown.mjs`).
 import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
 import { shQuote } from './linux-host.mjs'
 
@@ -24,10 +26,16 @@ DefaultDependencies=no
  * down and started again. (`always` and `on-failure` do not tell the two apart.)
  * @param {ReturnType<typeof import('./linux-host.mjs').linuxPaths>} p
  */
-export const labsScript = p => `#!/bin/sh
-# Kovo: kovo-docker.service stops the running labs with this before it ends Docker.
-export DOCKER_CONFIG=${shQuote(p.root)} DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
-docker=${shQuote(p.docker)}
+export const labsScript = p =>
+  stopAndStart(p, `export DOCKER_CONFIG=${shQuote(p.root)} DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"\n`)
+
+/** {@link labsScript} for a machine whose own Docker it is: the guest of Kovo's VM. @param {string} labsToStart */
+export const guestLabsScript = labsToStart => stopAndStart({ docker: 'docker', labsToStart }, '')
+
+/** @param {{ docker: string, labsToStart: string }} p @param {string} environment shell lines */
+const stopAndStart = (p, environment) => `#!/bin/sh
+# Kovo: stops the running labs with \`stop\` before Docker ends, and starts them again with \`start\`.
+${environment}docker=${shQuote(p.docker)}
 again=${shQuote(p.labsToStart)}
 label=${PROJECT_LABEL}
 case $1 in

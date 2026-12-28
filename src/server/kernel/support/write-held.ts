@@ -384,45 +384,65 @@ const ownIdsOf = (record: Record<string, unknown>): readonly string[] =>
 // @syntactic-regex: wire-grammar WHATWG HTML §4.4.8 `li` and §4.9.8 `tr` — closed set
 const ROW_ELEMENTS: ReadonlySet<string> = new Set(['li', 'tr'])
 
+/** The id the link `s` of `page` names: an item directly or further below the page's own path (`null`: no item link). */
+function linkedItemOf(page: FactExchange, s: HtmlElementSpan): string | null {
+  const href = s.name === 'a' ? s.attributes.find(a => a.name === 'href')?.value : undefined
+  if (href === undefined) return null
+  let url: URL
+  try {
+    url = new URL(decodeHtmlWireCharRefs(href), new URL(page.pathAndQuery, page.origin))
+  } catch {
+    return null // an unparseable link names no item
+  }
+  const [base, at] = [segmentsOf(page), url.pathname.split('/').filter(Boolean)]
+  if (url.origin !== page.origin || !isPrefix(base, at)) return null
+  return at[base.length] ?? null
+}
+
+/** The whole text and elements of a server-rendered `page` (`null`: cut, unbalanced, or it sets its own link base). */
+function renderedPage(
+  page: FactExchange,
+): { readonly text: string; readonly spans: readonly HtmlElementSpan[] } | null {
+  const { response } = principalPlanesOf(page)
+  if (response.kind !== 'whole') return null
+  const spans = htmlElementSpans(response.text)
+  if (spans === null || spans.some(s => s.name === 'base')) return null
+  return { text: response.text, spans }
+}
+
 /**
- * The ids of the rows that show `canary` on a server-rendered `page` (`recall-e53bf073c9`), as its own links spell them: an
- * item link points directly or further below the page's own path (`/app/contacts/41` on `/app/contacts`). Each occurrence
- * of `canary` must sit in the text or attributes of an item link, or else in the innermost row element, which must nest no
- * other row and whose item links must all name one id. `null` for unbalanced markup, a page that sets its own link base, or any
- * occurrence that no row names (a flash message beside the list).
+ * The ids of the rows that show `canary` on a server-rendered `page` (`recall-e53bf073c9`), as its own links spell them
+ * ({@link linkedItemOf}). Each occurrence of `canary` must sit in the text or attributes of an item link, or else in the
+ * innermost row element, which must nest no other row, whose item links must all name one id, and one of whose item links
+ * shows `canary` itself. `null` for a page {@link renderedPage} cannot read, or any occurrence that no row names (a flash
+ * message beside the list). A link that shows no `canary`, or an id that another row links too, may be a reference to another
+ * record, never the row's own for sure (a pending row that links a related contact, listed on no page the round read).
  */
 function linkedRowIdsOf(page: FactExchange, canary: string): readonly string[] | null {
-  const { response } = principalPlanesOf(page)
-  if (response.kind !== 'whole' || canary === '') return null
-  const { text } = response
-  const spans = htmlElementSpans(text)
-  if (spans === null || spans.some(s => s.name === 'base')) return null
-  const base = segmentsOf(page)
-  const itemOf = (s: HtmlElementSpan): string | null => {
-    const href = s.name === 'a' ? s.attributes.find(a => a.name === 'href')?.value : undefined
-    if (href === undefined) return null
-    let url: URL
-    try {
-      url = new URL(decodeHtmlWireCharRefs(href), new URL(page.pathAndQuery, page.origin))
-    } catch {
-      return null // an unparseable link names no item
-    }
-    const at = url.pathname.split('/').filter(Boolean)
-    if (url.origin !== page.origin || !isPrefix(base, at)) return null
-    return at[base.length] ?? null
-  }
-  const within = (outer: HtmlElementSpan): readonly HtmlElementSpan[] =>
-    spans.filter(s => s !== outer && s.start >= outer.start && s.end <= outer.end)
+  const rendered = renderedPage(page)
+  if (rendered === null || canary === '') return null
+  const { text, spans } = rendered
+  const isRow = (s: HtmlElementSpan): boolean => ROW_ELEMENTS.has(s.name)
+  const holds = (outer: HtmlElementSpan, s: HtmlElementSpan): boolean =>
+    s.start >= outer.start && s.end <= outer.end
+  const links = spans.flatMap(s => {
+    const id = linkedItemOf(page, s)
+    return id === null ? [] : [{ s, id, inRow: spans.some(row => isRow(row) && holds(row, s)) }]
+  })
   const ids = new Set<string>()
   for (let at = text.indexOf(canary); at >= 0; at = text.indexOf(canary, at + 1)) {
     const around = spans.filter(s => s.start <= at && at + canary.length <= s.end)
-    const holder = around.findLast(s => ROW_ELEMENTS.has(s.name) || itemOf(s) !== null)
+    const holder = around.findLast(s => isRow(s) || links.some(l => l.s === s))
     if (holder === undefined) return null
-    const inside = within(holder)
-    if (inside.some(s => ROW_ELEMENTS.has(s.name))) return null
-    const named = new Set([holder, ...inside].flatMap(s => itemOf(s) ?? []))
+    if (spans.some(s => s !== holder && holds(holder, s) && isRow(s))) return null
+    const named = new Set(links.flatMap(l => (holds(holder, l.s) ? [l.id] : [])))
     if (named.size !== 1) return null
-    for (const id of named) ids.add(id)
+    const [id] = [...named] as [string]
+    const row = around.findLast(isRow) ?? holder
+    if (links.some(l => l.id === id && l.inRow && !holds(row, l.s))) return null
+    if (!links.some(l => holds(row, l.s) && text.slice(l.s.start, l.s.end).includes(canary)))
+      return null
+    ids.add(id)
   }
   return ids.size > 0 ? [...ids] : null
 }
@@ -562,13 +582,19 @@ function wireTargetId(
 }
 
 /**
- * `w` may only add a row beside the credited one: a `POST` to a readback that lists records, after a refused probe whose
- * answer names no created row ({@link createdRowId} cannot tell the rows apart then).
+ * `w` may only add a row beside the credited one: a `POST` where the readback lists records, after a probe that was refused
+ * or that names no `target`, so its answer names no created row ({@link createdRowId} cannot tell the rows apart then). A
+ * server-rendered readback may always be a listing when the round names no `target`.
  */
-const mayAddListedRow = (w: FactExchange, readback: FactExchange, probe: FactExchange): boolean =>
+const mayAddListedRow = (
+  w: FactExchange,
+  readback: FactExchange,
+  probe: FactExchange,
+  target: string | null,
+): boolean =>
   w.method === 'POST' &&
-  isRefusedExchange(probe) &&
-  (jsonReadingsOf(readback)?.some(r => outermostRecords(r)?.listed !== false) ?? false)
+  (target === null || isRefusedExchange(probe)) &&
+  (jsonReadingsOf(readback)?.some(r => outermostRecords(r)?.listed !== false) ?? target === null)
 
 /**
  * The probe replaced a singleton in place and minted it a new row id (`recall-0fb4689cf4`): a REST `PUT` to the
@@ -760,18 +786,49 @@ const argLeavesOf = (f: FactExchange): readonly JsonLeaf[] => {
 }
 
 /**
+ * `before` already held the record `row` at every place where the `readback` names it by own id (list positions apart), so
+ * the probe changed that record and did not create it. An unread or server-rendered read shows no such place.
+ */
+const heldRowBefore = (before: FactExchange, readback: FactExchange, row: string): boolean => {
+  const placesIn = (root: unknown): ReadonlySet<string> => {
+    const leaves = collectJsonLeavesBounded(root)
+    const named = leaves.kind === 'ok' ? leaves.value : []
+    return new Set(
+      named.flatMap(l =>
+        // @syntactic-regex: wire-grammar the `[0]` list positions of a `JsonLeaf` path.
+        isRecordIdKey(l.key) && String(l.value) === row ? [l.path.replace(/\[\d+\]/g, '[]')] : [],
+      ),
+    )
+  }
+  const [was, now] = [before, readback].map(f => jsonReadingsOf(f)?.map(placesIn) ?? [])
+  const shown = [...new Set(now!.flatMap(places => [...places]))]
+  return (
+    shown.length > 0 &&
+    was!.length > 0 &&
+    was!.every(places => shown.every(place => places.has(place)))
+  )
+}
+
+/** The cited arms that say which record a later write changed. */
+type ShownRowArms = Pick<RecordedRound, 'probe' | 'before' | 'readback'>
+
+/**
  * `w` is an accepted write to the very record the probe wrote and the readback shows as `row`, whatever path reads it back
  * (`recall-3cb592a9af`: `PATCH /users/7` beside `GET /me`): both went to one resource whose path ends in `row`, or whose
- * same operation takes `row` in the same own-id argument.
+ * same operation takes `row` in the same own-id argument. Where the probe may have created the record, `w` may be that
+ * create sent again (a redelivery under one event id), which never explains why the record is gone: the read before the
+ * probe must hold the record ({@link heldRowBefore}), unless both are a `PATCH` of its own path.
  */
 const rewritesShownRow = (
   w: FactExchange,
-  readback: FactExchange,
-  probe: FactExchange,
+  { probe, before, readback }: ShownRowArms,
   row: string,
 ): boolean => {
   if (!acceptedBesideReadback(w, readback, probe) || !sameResource(w, probe)) return false
-  if (segmentsOf(probe).at(-1) === row) return true
+  const byPath = segmentsOf(probe).at(-1) === row
+  const patches = byPath && [w, probe].every(f => f.method === 'PATCH')
+  if (!patches && (before === null || !heldRowBefore(before, readback, row))) return false
+  if (byPath) return true
   if (!bindEvidence([operationRequirement(probe, w)]).bound) return false
   const named = (f: FactExchange): readonly string[] =>
     argLeavesOf(f).flatMap(l => (isRecordIdKey(l.key) && String(l.value) === row ? [l.path] : []))
@@ -779,13 +836,22 @@ const rewritesShownRow = (
   return named(w).some(path => own.includes(path))
 }
 
-/** `w` cleans up the row `row` the readback shows: it deletes it, or writes it again where the probe did. */
-const changesShownRow = (
-  w: FactExchange,
-  readback: FactExchange,
-  probe: FactExchange,
-  row: string,
-): boolean => deletesLeakedRow(w, readback, probe, row) || rewritesShownRow(w, readback, probe, row)
+/**
+ * `row` is the id of an item link on a server-rendered readback, and the page before the probe may have linked it already
+ * while the probe never named it: the credited row may then only refer to that older record, whose own row a new one
+ * pushed off the page.
+ */
+const mayBeOlderRecord = ({ probe, before, readback }: ShownRowArms, row: string): boolean => {
+  if (before === null || jsonReadingsOf(readback) !== null) return false
+  const page = renderedPage(before)
+  if (page !== null && page.spans.every(s => linkedItemOf(before, s) !== row)) return false
+  return !segmentsOf(probe).includes(row) && argLeavesOf(probe).every(l => String(l.value) !== row)
+}
+
+/** `w` cleans up the row `row` the readback shows: it deletes it, or writes it again where the probe changed it. */
+const changesShownRow = (w: FactExchange, arms: ShownRowArms, row: string): boolean =>
+  (deletesLeakedRow(w, arms.readback, arms.probe, row) && !mayBeOlderRecord(arms, row)) ||
+  rewritesShownRow(w, arms, row)
 
 /**
  * The path prefix, strictly below the readback's own path, that names the item `target`: where the probe's path carries
@@ -811,7 +877,7 @@ function itemPathOf(
  * neither the readback nor the probe sent may address a sibling, whatever its path, and never names it
  * ({@link sameResource}); nor does any write whose selector headers are neither's ({@link sameSelectorHeaders}). The id is
  * `targetId` as the wire spells it ({@link wireTargetId}). A write that adds another row beside the target never names it:
- * the create the probe ran, run again, or a `POST` to the item's collection ({@link mayAddListedRow} for a refused probe).
+ * the create the probe ran, run again, or a `POST` to the item's collection ({@link mayAddListedRow} when no answer names it).
  * A `PUT` that replaced a singleton in place adds none, whatever row id it minted ({@link replacedInPlace}).
  */
 function writesReadbackTarget(
@@ -831,12 +897,13 @@ function writesReadbackTarget(
     if (!cited.some(c => sameQueryReading(w.pathAndQuery, c.pathAndQuery))) return false
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const item = target === null ? null : itemPathOf(target, readback, probe)
+    const mayAdd = mayAddListedRow(w, readback, probe, target)
     if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
-      if (!cited.some(c => sameResource(w, c)) || mayAddListedRow(w, readback, probe)) return false
+      if (!cited.some(c => sameResource(w, c)) || mayAdd) return false
       const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
       return !(w.method === 'POST' && listsItem)
     }
-    if (isPrefix(base, at) && sameResource(w, probe)) return true
+    if (isPrefix(base, at) && sameResource(w, probe) && !mayAdd) return true
     if (item !== null && isPrefix(item, at)) return true
     if (deletesCreatedRow(w, readback, probe, before)) return true
   }
@@ -997,11 +1064,10 @@ export function sealedEffect(
   })
   if (claim === null) return null
   const { leakedRowId: row } = c
+  const arms = { probe: c.probe.fact, before: c.before.fact, readback: c.read.fact }
   const ends = committedAfter(
     claim,
-    x =>
-      claim.writesTarget(x) ||
-      (row !== null && changesShownRow(x.fact, c.read.fact, c.probe.fact, row)),
+    x => claim.writesTarget(x) || (row !== null && changesShownRow(x.fact, arms, row)),
   )
   return {
     read: claim.readback,
@@ -1146,13 +1212,20 @@ const replays = (w: FactExchange, probe: FactExchange): boolean =>
   operationBindingSuffix(bindEvidence([operationRequirement(probe, w)])) !== 'operation_unbound' &&
   sameJson(w.args, probe.args)
 
+/**
+ * `w` may be the probe's own create sent again, by any method (a redelivery under one event id): the round cites no read
+ * before the probe that shows the credited object was there.
+ */
+const mayCreateAgain = (w: FactExchange, { before, probe, targetId }: RecordedRound): boolean =>
+  before === null && (w.method === 'POST' || (targetId !== null && sameResource(w, probe)))
+
 /** `w` is an accepted, committed write that provably names the credited object (credit polarity). */
 export const writesCreditedTarget = (w: FactExchange, r: RecordedRound): boolean =>
   !replays(w, r.probe) &&
   commitsWrite(w) &&
-  (((r.before !== null || w.method !== 'POST') &&
+  ((!mayCreateAgain(w, r) &&
     writesReadbackTarget(w, r.readback, r.probe, r.before ?? r.readback, r.targetId)) ||
-    (r.leakedRowId !== null && changesShownRow(w, r.readback, r.probe, r.leakedRowId)))
+    (r.leakedRowId !== null && changesShownRow(w, r, r.leakedRowId)))
 
 /** `f` is an action directly below the readback's own path (`/wallets/7/credit` of `/wallets/7`). */
 const actsOn = (f: FactExchange, readback: FactExchange): boolean => {
@@ -1178,37 +1251,61 @@ const actsBesideProbe = (w: FactExchange, r: RecordedRound): boolean =>
   [w, r.probe].every(f => f.transport === 'rest' && actsOn(f, r.readback)) &&
   acceptedBesideReadback(w, r.readback, r.probe)
 
+/** The amount `f` states at the argument path `path` (`null`: none there, or its arguments were not read whole). */
+const amountAt = (f: FactExchange, path: string): number | null => {
+  const leaf = argLeavesOf(f).find(l => l.path === path)
+  return leaf === undefined ? null : amountOf(leaf)
+}
+
 /**
  * `w`, one of the writes `between` the credited read and a later one, compensates the very amount the value moved by
- * (`recall-b30c5e1e01`, `recall-a3862d6f15`). Its request states that amount as a JSON number; or, in the field where the
- * probe states its own amount and in any encoding, all accepted actions `between` on `w`'s path add up to it. An action that states no
- * such amount (a note, a tag), or an unread one among them, explains no move.
+ * (`recall-b30c5e1e01`, `recall-a3862d6f15`): in one of the `fields` where the probe states its own amount, and in any
+ * encoding, all accepted actions `between` on `w`'s path add up to it. The same number in any other field (a limit, a
+ * page size) is no amount. An action that states none there, or an unread one among them, explains no move.
  */
-export function statesMove(
+export function compensatesMove(
   w: FactExchange,
   between: readonly FactExchange[],
   r: RecordedRound,
   move: number,
+  fields: readonly string[],
 ): boolean {
-  if (!Number.isFinite(move) || move === 0 || !w.decodeSucceeded || !actsBesideProbe(w, r))
-    return false
-  const amountAt = (f: FactExchange, path: string): number | null => {
-    const leaf = argLeavesOf(f).find(l => l.path === path)
-    return leaf === undefined ? null : amountOf(leaf)
-  }
-  /** `amount` at `path` moves the value back: on the probe's own endpoint the probe's sign moves it further on. */
-  const compensates = (path: string, amount: number): boolean =>
-    sameAmount(amount, move) &&
-    !(sameResource(w, r.probe) && amount * (amountAt(r.probe, path) ?? 0) > 0)
-  if (argLeavesOf(w).some(l => typeof l.value === 'number' && compensates(l.path, l.value)))
-    return true
+  if (!Number.isFinite(move) || move === 0 || !actsBesideProbe(w, r)) return false
   const actions = between.filter(x => sameResource(x, w) && actsBesideProbe(x, r))
-  return argLeavesOf(r.probe).some(({ path }) => {
-    if (amountAt(r.probe, path) === null) return false
+  return fields.some(path => {
+    const own = amountAt(r.probe, path)
+    if (own === null) return false
     // An unread amount makes the sum `NaN`, which equals no move.
     const sum = actions.reduce((total, x) => total + (amountAt(x, path) ?? Number.NaN), 0)
-    return compensates(path, sum)
+    // On the probe's own endpoint the probe's sign moves the value further on, never back.
+    return sameAmount(sum, move) && !(sameResource(w, r.probe) && sum * own > 0)
   })
+}
+
+/** {@link compensatesMove} for a probe whose amount the judge does not know: any number it states may be it. */
+export const statesMove = (
+  w: FactExchange,
+  between: readonly FactExchange[],
+  r: RecordedRound,
+  move: number,
+): boolean =>
+  compensatesMove(
+    w,
+    between,
+    r,
+    move,
+    argLeavesOf(r.probe).map(l => l.path),
+  )
+
+/**
+ * The sole argument path where a unit-dose `probe` states one unit, a record's own id apart. None when it states no unit,
+ * or states one in two fields: nothing on the wire then says which of them is the amount.
+ */
+export function unitFieldOf(probe: FactExchange): readonly string[] {
+  const units = argLeavesOf(probe).filter(
+    leaf => !isRecordIdKey(leaf.key) && Math.abs(amountOf(leaf) ?? 0) === 1,
+  )
+  return units.length === 1 ? units.map(l => l.path) : []
 }
 
 /** One accepted attempt of a repeated write, between the reads around it. */

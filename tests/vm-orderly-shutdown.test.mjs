@@ -1,0 +1,347 @@
+// When the computer shuts down, Kovo's own Linux VM powers off in order first: in it the labs stop, each in the order of its
+// services, then Kovo, then Docker. Only then does systemd end QEMU. The next start brings the labs back.
+// The real start code runs over a temp home. systemd and the guest's OpenRC are fakes that follow their documented rules
+// (systemd.unit(5) After=, openrc-run(8) "after"); the stop command of the unit and the guest's scripts run for real, against a
+// fake ssh and docker program. QEMU is a process that does nothing. No systemd, VM, Docker or real home.
+import assert from 'node:assert/strict'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import * as fsp from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { startVm, vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
+import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
+import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
+
+const SCOPE = 'kovo-vm.scope'
+const POWEROFF = 'kovo-vm-poweroff.service'
+const LAB = 'kovo-lab-shop-1a2b'
+const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+const no = (stderr = '', code = 1) => ({ code, stdout: '', stderr })
+const ARTIFACTS = {
+  ...{ kind: 'ready', arch: 'x86_64', baseImage: '/base.qcow2', firmware: '/fw' },
+  qemu: { argv: ['qemu'], env: {} },
+  qemuImg: { argv: ['qemu-img'], env: {} },
+}
+
+/** The unit of a `StartTransientUnit` call. Like busctl it refuses wrong counts, and takes any `-x` for its own before `--`. */
+function transientUnit(args) {
+  const end = args.indexOf('--')
+  const own = args.find((arg, i) => arg.startsWith('-') && arg !== '--user' && (end < 0 || i < end))
+  if (own !== undefined) return { refused: `busctl: unrecognized option '${own}'` }
+  const rest = args.slice(args.indexOf('ssa(sv)a(sa(sv))') + 1)
+  const next = () => rest.shift()
+  const list = read => Array.from({ length: Number(next()) }, read)
+  const read = {
+    ...{ s: next, b: next, t: next },
+    ...{ as: () => list(next), au: () => list(next) },
+    'a(sasb)': () => list(() => ({ path: next(), argv: list(next), ignoresFailure: next() })),
+  }
+  const [name, mode] = [next(), next()]
+  const properties = Object.fromEntries(list(() => [next(), read[next()]()]))
+  assert.deepEqual([mode, ...rest], ['fail', '0'])
+  return { name, properties }
+}
+
+function computer(t, { systemd = true, takesUnit = true } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-vm-off-'))
+  const p = vmPaths(home)
+  const [bin, guest] = [join(home, 'fake-bin'), join(home, 'guest')]
+  const [log, containersFile] = [join(guest, 'log'), join(guest, 'containers.json')]
+  for (const dir of [bin, guest]) mkdirSync(dir)
+  writeFileSync(join(bin, 'docker'), FAKE_DOCKER, { mode: 0o755 })
+  const world = { takesUnit, takesOrder: true, launches: 0, calls: [] }
+  /** @type {{ pid: number, cgroup: string, ended: Promise<void>, kill: () => void } | null} */
+  let qemu = null
+  const units = new Map()
+  const services = new Set()
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+
+  /** Paths of the guest, in the temp home. */
+  const inGuest = text =>
+    text
+      .replaceAll('/usr/local/sbin/', `${guest}/`)
+      .replaceAll('/var/lib/kovo', guest)
+      .replaceAll('/etc/init.d/', `${guest}/init-`)
+  const env = { PATH: `${bin}:/usr/bin:/bin`, FAKE_DOCKER: guest }
+  const execute = async (cmd, args, env) => {
+    const { status, stdout, stderr } = await spawnAsync(t, cmd, args, {
+      cwd: home,
+      env,
+      signal: t.signal,
+    })
+    return { code: status ?? 1, stdout, stderr }
+  }
+  /** A script Kovo sends to the guest: only the one of the labs runs, the others are not of this test. */
+  const guestScript = async command => {
+    const encoded = /^echo (\S+) \| base64 -d \| sh$/.exec(command)?.[1]
+    const text = encoded === undefined ? '' : Buffer.from(encoded, 'base64').toString()
+    if (!text.includes('/etc/init.d/kovo-labs')) return ok('kovo-chromium-userns: unrestricted\n')
+    services.add('kovo-labs')
+    const openrc = 'rc-update() { :; }\nrc-service() { :; }\n'
+    const mkdir = 'mkdir() { :; }\n'
+    return execute('/bin/sh', ['-c', openrc + mkdir + inGuest(text)], env)
+  }
+  /**
+   * The guest's `poweroff`: OpenRC stops its services in the reverse of `after`, Docker stops what still runs, and QEMU ends.
+   * The fake ssh has returned by then, as the real one does.
+   */
+  const guestPowerOff = () => {
+    const init = join(guest, 'init-kovo-labs')
+    const first =
+      services.has('kovo-labs') && /^ {2}after docker$/m.test(readFileSync(init, 'utf8'))
+    return [
+      `log() { echo "$*" >>'${log}'; }`,
+      'ebegin() { :; }; eend() { :; }',
+      "sync() { log 'the data is on the disk'; }",
+      ...(first ? [`. '${init}'; stop`] : []),
+      `for left in $(docker ps --format x); do log "Docker stops $left"; done`,
+      "log 'the guest is off'",
+      `kill -KILL ${qemu.pid}`,
+    ].join('\n')
+  }
+  writeFileSync(
+    join(bin, 'ssh'),
+    `#!/bin/sh
+echo "asked: $*" >>'${home}/ssh-asked'
+[ -e '${guest}/power-off' ] || { echo 'Connection refused' >&2; exit 255; }
+case "$*" in *' root@127.0.0.1 poweroff') ;; *) exit 2 ;; esac
+sh '${guest}/power-off' >/dev/null 2>&1 &
+`,
+    { mode: 0o755 },
+  )
+
+  const startQemu = args => {
+    world.launches++
+    const { child } = startForTest(t, 'sleep', ['600'], { cwd: home, env })
+    const ended = new Promise(resolve => child.once('exit', () => resolve(undefined)))
+    const process = {
+      pid: child.pid,
+      cgroup: '/session-2.scope',
+      ended,
+      kill: () => child.kill('SIGKILL'),
+    }
+    qemu = process
+    ended.then(() => {
+      if (qemu === process) qemu = null
+      units.delete(SCOPE)
+    })
+    writeFileSync(args[args.indexOf('-pidfile') + 1], `${child.pid}\n`)
+    return ok()
+  }
+  const busctl = args => {
+    const unit = transientUnit(args)
+    if ('refused' in unit) return no(unit.refused)
+    if (unit.name !== SCOPE && !world.takesUnit) return no('Call failed: Access denied')
+    units.set(unit.name, unit.properties)
+    if (unit.name === SCOPE) qemu.cgroup = `/user@1000.service/app.slice/${SCOPE}`
+    return ok()
+  }
+  const systemctl = args => {
+    if (!systemd) return no('Failed to connect to bus')
+    if (args.includes('is-active')) return units.has(args.at(-1)) ? ok('active\n') : no('', 3)
+    return ok()
+  }
+  const exec = async (cmd, args) => {
+    world.calls.push([cmd, ...args].join(' '))
+    if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
+    if (cmd === 'loginctl') return systemd ? ok('yes\n') : no('no loginctl')
+    if (cmd === 'systemctl') return systemctl(args)
+    if (cmd === 'busctl') return busctl(args)
+    if (cmd === 'qemu') return startQemu(args)
+    if (cmd === 'qemu-img' && args[0] === 'create') writeFileSync(args.at(-2), 'qcow2')
+    if (cmd === 'ssh' && args.includes('-O')) return no('no master')
+    if (cmd === 'ssh' && args[0] !== '-V') return guestScript(args.at(-1))
+    if (cmd === 'sh') writeFileSync(p.dockerSocket, '')
+    return ok()
+  }
+  const qmp = () => {
+    const on = {}
+    const say = msg => setImmediate(() => on.data?.(`${JSON.stringify(msg)}\n`))
+    say({ QMP: {} })
+    const write = text => {
+      const { execute, id } = JSON.parse(text)
+      say({ id, return: execute === 'query-status' ? { status: 'running' } : {} })
+    }
+    return { write, on: (event, cb) => (on[event] = cb), destroy: () => {} }
+  }
+  const missing = () => Object.assign(new Error('no such file'), { code: 'ENOENT' })
+  const ctx = {
+    ...{ homedir: home, env: { PATH: env.PATH }, exec, sleep: async () => {}, log: () => {} },
+    fs: {
+      ...fsp,
+      open: async (path, flags) =>
+        path === '/dev/kvm' ? { close: async () => {} } : fsp.open(path, flags),
+      readFile: async (path, encoding) => {
+        const proc = /^\/proc\/(\d+)\/(cmdline|cgroup)$/.exec(path)
+        if (!proc)
+          return path.startsWith(home) ? fsp.readFile(path, encoding) : Promise.reject(missing())
+        if (qemu?.pid !== Number(proc[1])) throw missing()
+        return proc[2] === 'cgroup' ? `0::${qemu.cgroup}\n` : `qemu\0file=${p.disk}\0`
+      },
+    },
+    net: {
+      connectUnix: async () => (qemu ? qmp() : Promise.reject(new Error('refused'))),
+      serveHttp: async () => ({ port: 1, close: async () => {} }),
+      freeLoopbackPort: async () => 2222,
+    },
+  }
+
+  const containers = () => JSON.parse(readFileSync(containersFile, 'utf8'))
+  const save = list => writeFileSync(containersFile, JSON.stringify(list))
+  save([])
+  /** Run the stop command of the unit as systemd does: with the unit's environment only. */
+  const stopUnit = async unit => {
+    const [{ path, argv }] = unit.ExecStop
+    const variables = Object.fromEntries(unit.Environment.map(line => line.split(/=(.*)/s, 2)))
+    return execute(path, argv.slice(1), { ...variables, FAKE_DOCKER: guest })
+  }
+  return {
+    ...{ home, p, world, units, containers, save, stopUnit },
+    pid: () => qemu?.pid ?? null,
+    async start() {
+      const opts = { cpus: 2, memoryMb: 2048, diskGb: 64, onProgress: () => {} }
+      const result = await startVm(ctx, ARTIFACTS, opts)
+      assert.equal(result.kind, 'running', result.reason)
+      return result
+    },
+    /**
+     * The user's systemd ends: it stops every unit, one that is ordered after another before that one. A scope's processes get a
+     * signal, and QEMU ends at once by that. @returns {Promise<string[]>} what happened, in order
+     */
+    async shutdown() {
+      writeFileSync(log, '')
+      if (world.takesOrder) writeFileSync(join(guest, 'power-off'), guestPowerOff())
+      const running = qemu
+      const service = units.get(POWEROFF)
+      if (service?.After.includes(SCOPE)) await stopUnit(service)
+      if (qemu !== null && running.pid === qemu.pid) appendFileSync(log, 'power cut\n')
+      running.kill()
+      await running.ended
+      units.clear()
+      rmSync(join(guest, 'power-off'), { force: true })
+      save(containers().map(c => ({ ...c, running: false })))
+      return readFileSync(log, 'utf8').trim().split('\n')
+    },
+    /** The guest starts: its Docker starts what its restart policy says. */
+    guestBoots: () =>
+      save(containers().map(c => ({ ...c, running: c.restart === 'unless-stopped' && !c.byHand }))),
+    asked: () =>
+      existsSync(join(home, 'ssh-asked')) ? readFileSync(join(home, 'ssh-asked'), 'utf8') : '',
+    setupLog: () => {
+      const file = join(home, '.kovo', 'logs', 'setup.log')
+      return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : []
+    },
+  }
+}
+
+const container = (id, project, restart = 'unless-stopped') => ({
+  ...{ id, project, restart, running: true, byHand: false },
+})
+const LAB_AND_KOVO = [
+  container('web', LAB),
+  container('db', LAB),
+  container('seed', LAB, 'no'),
+  container('kovo', 'kovo'),
+]
+const IN_ORDER = [
+  `orderly stop of ${LAB}`,
+  'the data is on the disk',
+  'Docker stops kovo',
+  'the guest is off',
+]
+
+test('at a shutdown the labs in the VM stop in order, then Kovo, then the guest, and only then QEMU', async t => {
+  const pc = computer(t)
+  await pc.start()
+  pc.save(LAB_AND_KOVO)
+  assert.deepEqual(await pc.shutdown(), IN_ORDER)
+})
+
+test('after the restart the lab and Kovo run again, once', async t => {
+  const pc = computer(t)
+  await pc.start()
+  pc.save(LAB_AND_KOVO)
+  await pc.shutdown()
+  const running = () =>
+    pc
+      .containers()
+      .filter(c => c.running)
+      .map(c => c.id)
+  pc.guestBoots()
+  await pc.start()
+  assert.deepEqual(running(), ['web', 'db', 'kovo'])
+
+  // The user stops the lab: another command, and a further restart, leave it so.
+  pc.save(
+    pc.containers().map(c => (c.project === LAB ? { ...c, running: false, byHand: true } : c)),
+  )
+  await pc.start()
+  await pc.shutdown()
+  pc.guestBoots()
+  await pc.start()
+  assert.deepEqual(running(), ['kovo'])
+})
+
+test('a guest that cannot take the order is left to systemd at once, as before', async t => {
+  const pc = computer(t)
+  await pc.start()
+  pc.save(LAB_AND_KOVO)
+  pc.world.takesOrder = false
+  assert.deepEqual(await pc.shutdown(), ['power cut'])
+  assert.equal(pc.asked().split('\n').filter(Boolean).length, 1)
+})
+
+test('the unit goes with the VM, has no time limit, and asks nobody once its VM has ended', async t => {
+  const pc = computer(t)
+  await pc.start()
+  const unit = pc.units.get(POWEROFF)
+  assert.deepEqual([unit.BindsTo, unit.After], [[SCOPE], [SCOPE]])
+  assert.equal(unit.TimeoutStopUSec, String(2n ** 64n - 1n), 'infinity')
+  assert.equal(unit.CollectMode, 'inactive-or-failed')
+  await pc.shutdown()
+  const asked = pc.asked()
+  assert.equal((await pc.stopUnit(unit)).code, 0)
+  assert.equal(pc.asked(), asked, 'the port can be of another VM by then')
+})
+
+test('a VM that an older Kovo started gets it while it runs, once', async t => {
+  const pc = computer(t)
+  await pc.start()
+  pc.units.delete(POWEROFF)
+  const pid = pc.pid()
+  await pc.start()
+  assert.deepEqual([pc.pid(), pc.world.launches], [pid, 1], 'no restart')
+  assert.ok(pc.units.has(POWEROFF))
+  pc.world.calls.length = 0
+  await pc.start()
+  assert.ok(!pc.world.calls.some(call => call.startsWith('busctl')), pc.world.calls.join('\n'))
+  pc.save(LAB_AND_KOVO)
+  assert.deepEqual(await pc.shutdown(), IN_ORDER)
+})
+
+test('when systemd does not take the unit the VM runs as before, and setup.log says why, once', async t => {
+  const pc = computer(t, { takesUnit: false })
+  assert.deepEqual((await pc.start()).session, { kind: 'stays' })
+  await pc.start()
+  assert.equal(pc.setupLog().length, 1)
+  assert.match(
+    pc.setupLog()[0],
+    /power_off=failed vm=background reason="Call failed: Access denied"$/,
+  )
+})
+
+test('without systemd nothing changes: the VM starts, and nothing asks for a unit', async t => {
+  const pc = computer(t, { systemd: false })
+  assert.equal((await pc.start()).session.kind, 'ends_at_logout')
+  assert.ok(!pc.world.calls.some(call => call.startsWith('busctl')))
+  assert.equal(pc.units.size, 0)
+})

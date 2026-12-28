@@ -20,6 +20,7 @@ import {
   checkKisParity, readBackPersistedKis, type KisReadBack, type KisReadBackStore,
 } from '../replay/kis-live-parity.ts'
 import type { KernelInputSnapshotRow } from '../../store.ts'
+import type { KisTextWork } from '../replay/kis-text-work.ts'
 import { captureScenarioSnapshot, type KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
 
@@ -68,6 +69,8 @@ export interface V11KisSink {
   readonly store: KisReadBackStore
   readonly runId: string
   readonly opId?: string | null
+  /** The run's text-only redaction work (`kisTextMemo`). */
+  readonly texts: KisTextWork
   /** Structured persist outcome, saved or not; a callback that throws surfaces as a secret-free `process.emitWarning`. */
   readonly onResult: (result: V11KisPersistResult) => void
 }
@@ -97,7 +100,7 @@ export function persistV11Kis(
       handle, tenantRef: p.tenantRef ?? null, role: typeof p.privilege === 'string' && p.privilege.trim() ? p.privilege : null,
     }))
     live = capture(personas)
-    const saved = saveKernelInputSnapshot(sink.store, live, { runId: sink.runId })
+    const saved = saveKernelInputSnapshot(sink.store, live, { runId: sink.runId }, sink.texts)
     result = saved.saved
       ? { saved: true, oracle, snapshotId: kisSnapshotIdOf(saved.row), readBack: readBackPersistedKis(sink.store, saved.row, live) }
       : { saved: false, oracle, probe: live.claims.probe, reason: saved.reason, bytes: saved.bytes }

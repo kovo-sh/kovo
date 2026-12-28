@@ -23,6 +23,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
+import { DIRECT_TEXT_WORK } from '../src/server/verify/replay/kis-text-work.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import { tenancyInput } from './helpers/tenancy-kis-fixture.ts'
@@ -85,7 +86,9 @@ test('tenancy_canary: the live KIS tap persists one redacted, hydratable snapsho
   const results: V11KisPersistResult[] = []
   const { input, verdict } = rejectedEvaluation()
   assert.equal(verdict.confirmed, false)
-  liveKernelKisTaps(() => ({ store, runId: 'run_kis', opId: 'GET /api/items/:id', onResult: r => results.push(r) }), PERSONAS)
+  liveKernelKisTaps(() => ({
+    store, runId: 'run_kis', opId: 'GET /api/items/:id', texts: DIRECT_TEXT_WORK, onResult: r => results.push(r),
+  }), PERSONAS)
     .onTenancyCanaryEvaluated(input, verdict,NO_CUSTODY)
 
   assert.equal(store.rows.length, 1)
@@ -120,7 +123,9 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
   const broken: KisReadBackStore = {
     insertKernelInputSnapshot() { throw new TypeError('database is locked') }, readKisExchange: () => null,
   }
-  assert.doesNotThrow(() => tapRejected({ store: broken, runId: 'run_x', onResult: r => results.push(r) }))
+  assert.doesNotThrow(() => tapRejected({
+    store: broken, runId: 'run_x', texts: DIRECT_TEXT_WORK, onResult: r => results.push(r),
+  }))
   assert.deepEqual(results, [{ saved: false, oracle: 'tenancy_canary', probe: 'prb',
     reason: 'persist_failed', errorName: 'TypeError' }])
 
@@ -132,7 +137,9 @@ test('KIS persistence is best-effort: a throwing store or callback never throws 
     const eventLogDown = { ...broken, event() { throw new TypeError('database is locked') } }
     assert.doesNotThrow(() => tapRejected(liveKisSink(eventLogDown, 'run_x')))
     const store = memoryStore()
-    assert.doesNotThrow(() => tapRejected({ store, runId: 'run_x', onResult: () => { throw new RangeError('callback bug') } }))
+    assert.doesNotThrow(() => tapRejected({
+      store, runId: 'run_x', texts: DIRECT_TEXT_WORK, onResult: () => { throw new RangeError('callback bug') },
+    }))
     assert.equal(store.rows.length, 1)
     // emitWarning dispatches on the next tick.
     await new Promise<void>(resolve => setImmediate(resolve))

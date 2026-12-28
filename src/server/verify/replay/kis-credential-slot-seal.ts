@@ -12,6 +12,7 @@ import { isTokenShaped } from '../../../secret-redaction.ts'
 import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
 import { booleanCarrierRejection } from '../../kernel/support/boolean-pair.ts'
 import { isSensitiveCredentialKey } from '../../redact.ts'
+import type { SpelledCandidates } from './kis-credential-index.ts'
 import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
 import {
   fingerprintOf,
@@ -27,11 +28,13 @@ import { isShieldableMint } from './kis-wire-fidelity.ts'
 const KIS_SHORT_CREDENTIAL_KEY_RE = /^(?:pass|pwd|otp)$/i
 /** The member a qualified field name addresses (`user.token`, `user[password]`, `otp[]`); a plain name is its own. */
 const memberNameOf = (k: string): string =>
-  k
-    .replaceAll(']', '')
-    .replaceAll('[', '.')
-    .split('.')
-    .findLast(member => member !== '') ?? k
+  k.includes('.') || k.includes('[') || k.includes(']')
+    ? (k
+        .replaceAll(']', '')
+        .replaceAll('[', '.')
+        .split('.')
+        .findLast(member => member !== '') ?? k)
+    : k
 export const isShortCredentialKey = (k: string): boolean =>
   KIS_SHORT_CREDENTIAL_KEY_RE.test(memberNameOf(k))
 export const isKisCredentialKey = (k: string): boolean =>
@@ -215,25 +218,29 @@ function spellings(text: string, needle: string): Span[] {
 }
 
 /**
- * `text` with every travelling credential replaced by its slot seal, in whatever percent-encoding depth it is spelled (a
- * seal has one spelling at every depth). Host canaries and sealed values are never cut into.
+ * `text` with every travelling credential (`spelledIn`: the ones a text may spell) replaced by its slot seal, in whatever
+ * percent-encoding depth it is spelled (a seal has one spelling at every depth). Host canaries and sealed values are
+ * never cut into.
  */
 export function sealTravellingCredentials(
   text: string,
-  credentials: readonly string[],
+  spelledIn: SpelledCandidates,
   canaries: readonly string[],
   seal: CredentialSlotSeal,
 ): string {
-  if (credentials.length === 0) return text
+  const views: { readonly view: TextView; readonly credentials: readonly string[] }[] = []
+  for (let v: TextView | null = { text, at: null }; v !== null; v = percentDecodedView(v))
+    views.push({ view: v, credentials: spelledIn(v.text) })
+  if (views.every(v => v.credentials.length === 0)) return text
   const kept: Span[] = [
     ...sealedSpansOf(text),
     ...canaries.filter(isShieldableMint).flatMap(c => spellings(text, c)),
   ]
   const hits: { readonly span: Span; readonly value: string }[] = []
-  for (let v: TextView | null = { text, at: null }; v !== null; v = percentDecodedView(v)) {
-    const { at } = v
+  for (const { view, credentials } of views) {
+    const { at } = view
     for (const value of credentials)
-      for (const [s, e] of spellings(v.text, value)) {
+      for (const [s, e] of spellings(view.text, value)) {
         const span: Span = at === null ? [s, e] : [at[s]!, at[e]!]
         if (overlaps(kept, span)) continue
         kept.push(span)

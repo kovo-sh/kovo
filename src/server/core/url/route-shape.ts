@@ -53,15 +53,21 @@ export function kernelRoute(path: string): string {
  * compare case-sensitively). `/orgs/{orgId}/items/:itemId` matches `/orgs/42/items/99`.
  */
 export function matchesTemplate(template: string, concretePath: string): boolean {
-  const tpl = pathSegments(template)
-  const concrete = pathSegments(kernelRoute(concretePath))
-  if (tpl.length !== concrete.length) return false
-  return tpl.every((seg, i) => {
-    const actual = concrete[i]!
-    if (isPlaceholderSegment(seg)) return actual.length > 0
-    return (isKernelIdSegment(seg) ? ':id' : seg) === actual
-  })
+  return segmentsMatch(templateSegmentsOf(template), pathSegments(kernelRoute(concretePath)))
 }
+
+/** What each segment of `template` accepts: the kernel view of a literal, or `null` for any one segment. */
+const templateSegmentsOf = (template: string): readonly (string | null)[] =>
+  pathSegments(template).map(seg =>
+    isPlaceholderSegment(seg) ? null : isKernelIdSegment(seg) ? ':id' : seg,
+  )
+
+const segmentsMatch = (
+  template: readonly (string | null)[],
+  concrete: readonly string[],
+): boolean =>
+  template.length === concrete.length &&
+  template.every((seg, i) => (seg === null ? concrete[i]!.length > 0 : seg === concrete[i]))
 
 /**
  * The route a template names, whatever its placeholder spelling (`/items/{itemId}` is `/items/:id`). A dispatch query
@@ -85,26 +91,55 @@ export type RouteTemplateResolution =
   /** Equally literal DIFFERENT routes match: the path alone cannot tell them apart. */
   | { readonly kind: 'ambiguous' }
 
+interface RankedTemplate {
+  readonly template: string
+  readonly identity: string
+  readonly rank: number
+}
+
 /**
- * The single most literal template matching `concretePath` (query / fragment ignored), as in any router. Two spellings
- * of one route (`{param}` and `:id`) never tie; two different routes of equal rank do, and resolve to `ambiguous`.
+ * A resolver over a declared set, each template decoded once: the single most literal template matching a concrete path
+ * (query / fragment ignored), as in any router. Two spellings of one route (`{param}` and `:id`) never tie; two different
+ * routes of equal rank do, and resolve to `ambiguous`.
  */
-export function resolveUniqueRouteTemplate(
+export function uniqueRouteTemplateResolverOf(
+  templates: Iterable<string>,
+): (concretePath: string) => RouteTemplateResolution {
+  // By segment count, in declared order.
+  const declared = Map.groupBy(
+    Array.from(templates, template => ({ template, segments: templateSegmentsOf(template) })),
+    t => t.segments.length,
+  )
+  /** Only a template some path matched is ranked. */
+  const ranked = new Map<string, RankedTemplate>()
+  const rankedOf = (template: string): RankedTemplate => {
+    const known = ranked.get(template)
+    if (known !== undefined) return known
+    const rank = literalRankOf(template)
+    const read = { template, identity: routeIdentityOf(template), rank }
+    ranked.set(template, read)
+    return read
+  }
+  return concretePath => {
+    const concrete = pathSegments(kernelRoute(concretePath))
+    let best: RankedTemplate | null = null
+    let tied = false
+    for (const { template, segments } of declared.get(concrete.length) ?? []) {
+      if (!segmentsMatch(segments, concrete)) continue
+      const candidate = rankedOf(template)
+      if (best === null || candidate.rank > best.rank) {
+        best = candidate
+        tied = false
+      } else if (candidate.rank === best.rank && candidate.identity !== best.identity) tied = true
+    }
+    if (best === null) return { kind: 'unmatched' }
+    if (tied) return { kind: 'ambiguous' }
+    return { kind: 'unique', template: best.template, identity: best.identity }
+  }
+}
+
+/** {@link uniqueRouteTemplateResolverOf}, asked once. */
+export const resolveUniqueRouteTemplate = (
   templates: Iterable<string>,
   concretePath: string,
-): RouteTemplateResolution {
-  let best: { template: string; identity: string; rank: number } | null = null
-  let tied = false
-  for (const template of templates) {
-    if (!matchesTemplate(template, concretePath)) continue
-    const rank = literalRankOf(template)
-    const identity = routeIdentityOf(template)
-    if (best === null || rank > best.rank) {
-      best = { template, identity, rank }
-      tied = false
-    } else if (rank === best.rank && identity !== best.identity) tied = true
-  }
-  if (best === null) return { kind: 'unmatched' }
-  if (tied) return { kind: 'ambiguous' }
-  return { kind: 'unique', template: best.template, identity: best.identity }
-}
+): RouteTemplateResolution => uniqueRouteTemplateResolverOf(templates)(concretePath)

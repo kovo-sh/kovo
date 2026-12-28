@@ -150,6 +150,7 @@ const SEAM_COUNTERS = [
   'seam.lead.event_dropped',
   // The run's recorded exchanges decoded once for its close (`run-evidence.ts`).
   'seam.evidence.index_built',
+  'seam.evidence.capsules_decoded',
   // Post-loop review: leads argued per host-sealed effect, and the sandboxes open at once.
   'policy.review.effect.state_delta',
   'policy.review.effect.disclosure',

@@ -47,6 +47,7 @@ import {
   type KernelInputSnapshotV1,
 } from '../../verify/replay/kernel-input-snapshot.ts'
 import { captureScenarioSnapshot } from '../../verify/replay/kis-extended-capsules.ts'
+import { kisTextMemo } from '../../verify/replay/kis-text-work.ts'
 import { liveKisSink, resolvedOpIdOf } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
@@ -193,6 +194,8 @@ export function seamKernelSnapshotPort(
   const openPolicyCapsules = new Set<KisSnapshotId>()
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
+  // Every proof redacts the run's whole history again: the text-only part of it is done once per run.
+  const texts = kisTextMemo()
   let persistedBytes = 0
   let clipped = 0
   const linkage: SeamKisLinkage = {
@@ -232,7 +235,7 @@ export function seamKernelSnapshotPort(
       clip(0)
       return undefined
     }
-    const sink = liveKisSink(seam.storage, runId, opIdOf())
+    const sink = liveKisSink(seam.storage, runId, opIdOf(), texts)
     if (!sink) return undefined
     const store = sink.store
     let savedReason: string | null = null
@@ -290,7 +293,7 @@ export function seamKernelSnapshotPort(
   }
   /** The taps of one evaluation, stored under the operation its capsule's probe names. */
   const tapsOf = (capture: () => KernelInputSnapshotV1): LiveKernelKisTaps =>
-    liveKernelKisTaps(() => getKernelSink(() => resolvedOpIdOf(capture)), personas)
+    liveKernelKisTaps(() => getKernelSink(() => resolvedOpIdOf(capture, texts)), personas)
   const port: ProveKernelSnapshotPort = {
     kind: 'bound',
     // The tenancy kernel names its own operation (`operationKey`), which the capture stores.
@@ -316,7 +319,7 @@ export function seamKernelSnapshotPort(
       // The verdict links to the capsule of the claim it was attributed to, never to another candidate's.
       const captureGap = NON_CODEC_CAPTURES[custody]
       const kisSink = getSink(gap.oracle === rejected.oracle, () =>
-        resolvedOpIdOf(() => captureGap(gap)),
+        resolvedOpIdOf(() => captureGap(gap), texts),
       )
       const result = persistV11Kis({ kisSink, personas }, gap.oracle, ps =>
         captureGap(gap, { opId: kisSink?.opId ?? null, personas: ps }),

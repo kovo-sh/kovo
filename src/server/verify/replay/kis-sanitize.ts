@@ -13,6 +13,7 @@
  * (`kis-capsule-arms.ts`) runs through the one {@link sanitizeExchangePlanes}. Pure, idempotent, zero I/O.
  */
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type {
   BrowserNavigation,
   BrowserSinkCustody,
@@ -37,13 +38,12 @@ import {
   type KisAuthzSighting,
 } from './kis-authz-core-shape.ts'
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
-import { kisArmsOf, kisPayloadOf, mapKisArms } from './kis-capsule-arms.ts'
+import { type KisArm, kisArmsOf, kisPayloadOf, mapKisArms } from './kis-capsule-arms.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import {
   capsuleShieldedCanariesOf,
   recordedBodyBytes,
   sanitizeKisBinaryCustody,
-  scanKisBytes,
   syncDeclaredLength,
 } from './kis-wire-fidelity.ts'
 import {
@@ -63,6 +63,7 @@ import {
   sealedCredentialText,
 } from './kis-value-seal.ts'
 import { redactUrlText } from './kis-param-pair-seal.ts'
+import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
 import type { KernelInputSnapshotV1, KisFact, KisPolicyPremise } from './kernel-input-snapshot.ts'
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
@@ -111,8 +112,7 @@ function sanitizeObject(v: object, shield: CapsuleValueSeal, path: WeakSet<objec
   if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, field(k, x)]))
   if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, shield, path)))
   // Bytes are never rewritten (a redacted archive / PDF breaks its CRCs): secret-free bytes stay verbatim, else withheld.
-  if (v instanceof Uint8Array)
-    return scanKisBytes(v, shield.canaries).kind === 'clean' ? v : new Uint8Array(0)
+  if (v instanceof Uint8Array) return shield.scanBytes(v).kind === 'clean' ? v : new Uint8Array(0)
   // `fromEntries` defines own properties: `out[k] = x` would run the `__proto__` setter and drop a recorded key.
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, field(k, x)]))
 }
@@ -398,7 +398,7 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
   shield: CapsuleValueSeal,
   headers: (h: WireHeadersLike) => WireHeadersLike,
 ): E {
-  const { canaries } = shield
+  const { canaries, scanBytes } = shield
   const url = (v: string) => redactUrlText(v, shield)
   const { requestHeaders, responseHeaders, responseBinary: binary, absentAnonControls: absent } = e
   const requestBody =
@@ -411,10 +411,10 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
       : e.responseBody
   const wireBinary =
     typeof e.responseBodyBase64 === 'string'
-      ? sanitizeKisBinaryCustody(e.responseBodyBase64, e.responseBodyTruncated, canaries)
+      ? sanitizeKisBinaryCustody(e.responseBodyBase64, e.responseBodyTruncated, canaries, scanBytes)
       : null
   const factBinary = binary
-    ? sanitizeKisBinaryCustody(binary.bodyBase64, binary.truncated, canaries)
+    ? sanitizeKisBinaryCustody(binary.bodyBase64, binary.truncated, canaries, scanBytes)
     : null
   return {
     ...e,
@@ -627,14 +627,38 @@ function sanitizeAuthzCore(
   }
 }
 
+/** The rewrite of one exchange under `shield`, per recorded arm shape. */
+function armSealsOf(shield: CapsuleShield) {
+  return {
+    byPrincipal: <E extends ExchangePlanes & AttestedPlane>(e: E): E =>
+      sanitizeExchangePlanes(e, shield, h =>
+        sanitizeHeaders(h, e.attestedAuthHeaders ?? [], shield),
+      ),
+    // A host-witnessed wire arm is compared per cookie / scheme credential, never by whole-value principal key.
+    wire: <E extends ExchangePlanes>(e: E): E =>
+      sanitizeExchangePlanes(e, shield, h => sanitizeWireHeaders(h, shield)),
+  }
+}
+
+/** Every exchange of `s` rewritten under `shield`. */
+function sealExchanges(s: KernelInputSnapshotV1, shield: CapsuleShield) {
+  const { byPrincipal, wire } = armSealsOf(shield)
+  const core = authzCoreOf(s)
+  return {
+    arms: mapKisArms(s, { fact: byPrincipal, raw: byPrincipal, queryDiff: byPrincipal, wire }),
+    authzCore: core && sanitizeAuthzCore(core, shield, byPrincipal),
+  }
+}
+
 /**
- * Secret-free copy: sensitive headers/fields -> stable fingerprints (equality-preserving), every other string through
- * `redact()` (bearer/JWT/known-credential/key=value shapes), canaries + markers preserved verbatim. Idempotent.
+ * The seal of one capsule, read off all of its exchanges (the first walk). It belongs to this capsule alone: only
+ * `texts`, which knows nothing of a capsule, may be shared with another one.
  */
-export function sanitizeKernelInputSnapshotWith(
+function capsuleShieldOf(
   kernelMaskedCredential: KisMaskedCredentialPredicate,
   s: KernelInputSnapshotV1,
-): KernelInputSnapshotV1 {
+  texts: KisTextWork,
+): CapsuleShield {
   const payload = kisPayloadOf(s)
   const core = authzCoreOf(s)
   const canaries = [
@@ -646,36 +670,66 @@ export function sanitizeKernelInputSnapshotWith(
   // A host-forged credential line is host evidence the kernel compares verbatim (never an issued credential).
   const masked = (v: string): boolean =>
     kernelMaskedCredential(v) || (forged !== null && v.trim() === forged)
-  const armsUnder = (values: CapsuleValueSeal) => {
-    const shield: CapsuleShield = { ...values, masked }
-    const byPrincipal = <E extends ExchangePlanes & AttestedPlane>(e: E): E =>
-      sanitizeExchangePlanes(e, shield, h =>
-        sanitizeHeaders(h, e.attestedAuthHeaders ?? [], shield),
-      )
-    const arms = mapKisArms(s, {
-      fact: byPrincipal,
-      raw: byPrincipal,
-      queryDiff: byPrincipal,
-      // A host-witnessed wire arm is compared per cookie / scheme credential, never by whole-value principal key.
-      wire: e => sanitizeExchangePlanes(e, shield, h => sanitizeWireHeaders(h, shield)),
-    })
-    const authzCore = core && sanitizeAuthzCore(core, shield, byPrincipal)
-    return { arms, shield, authzCore }
-  }
   const collected: CollectedCredentials = { slotValues: new Set(), headerLines: new Set() }
-  armsUnder(collectingSeal(canaries, collected, kernelMaskedCredential))
-  const { arms, shield, authzCore } = armsUnder(
-    capsuleValueSealOf({
-      canaries,
-      collected,
-      verbatim: verbatimValuesOf(s),
-      pathSegments: decodedPathSegmentsOf([
-        ...kisArmsOf(s).flatMap(({ arm }) => targetsOf(arm)),
-        ...(core?.ledger ?? []).map(x => x.request.target),
-      ]),
-      opId: s.opId,
-    }),
-  )
+  sealExchanges(s, {
+    ...collectingSeal(canaries, collected, kernelMaskedCredential, texts),
+    masked,
+  })
+  const values = capsuleValueSealOf({
+    canaries,
+    collected,
+    verbatim: verbatimValuesOf(s),
+    pathSegments: decodedPathSegmentsOf([
+      ...kisArmsOf(s).flatMap(({ arm }) => targetsOf(arm)),
+      ...(core?.ledger ?? []).map(x => x.request.target),
+    ]),
+    opId: s.opId,
+    texts,
+  })
+  return { ...values, masked }
+}
+
+/**
+ * The arms of `s` that `isWanted` picks, in kernel input order, each exactly as {@link sanitizeKernelInputSnapshotWith}
+ * writes it. The seal is still read off the whole capsule; no other exchange is redacted.
+ */
+export function sanitizeKisArmsWith(
+  kernelMaskedCredential: KisMaskedCredentialPredicate,
+  s: KernelInputSnapshotV1,
+  texts: KisTextWork,
+  isWanted: (arm: KisArm) => boolean,
+): readonly KisArm[] {
+  const wanted = kisArmsOf(s).filter(isWanted)
+  if (wanted.length === 0) return []
+  const { byPrincipal, wire } = armSealsOf(capsuleShieldOf(kernelMaskedCredential, s, texts))
+  return wanted.map((a): KisArm => {
+    switch (a.kind) {
+      case 'fact':
+        return { ...a, arm: byPrincipal(a.arm) }
+      case 'raw':
+        return { ...a, arm: byPrincipal(a.arm) }
+      case 'query_diff':
+        return { ...a, arm: byPrincipal(a.arm) }
+      case 'wire':
+        return { ...a, arm: wire(a.arm) }
+      default:
+        return assertNever(a, 'KisArm')
+    }
+  })
+}
+
+/**
+ * Secret-free copy: sensitive headers/fields -> stable fingerprints (equality-preserving), every other string through
+ * `redact()` (bearer/JWT/known-credential/key=value shapes), canaries + markers preserved verbatim. Idempotent.
+ */
+export function sanitizeKernelInputSnapshotWith(
+  kernelMaskedCredential: KisMaskedCredentialPredicate,
+  s: KernelInputSnapshotV1,
+  texts: KisTextWork = DIRECT_TEXT_WORK,
+): KernelInputSnapshotV1 {
+  const payload = kisPayloadOf(s)
+  const shield = capsuleShieldOf(kernelMaskedCredential, s, texts)
+  const { arms, authzCore } = sealExchanges(s, shield)
   const str = (v: string) => sanitizeText(v, shield)
   // OB-W1C: the sealed binding ledger's raw wire headers and credentials scrub exactly like its cited facts'.
   const authOf = new Map(s.facts.map(f => [f.exchangeId, f.attestedAuthHeaders ?? []]))

@@ -40,7 +40,7 @@ import { WS_HANDSHAKE_OP_ID } from '../../protocol/operation-calls.ts'
 import { canonicalParamsOf } from './exact-operation.ts'
 import { foldHostMarkers } from './host-marker-path.ts'
 import { normalizePathTemplate } from './path-shape.ts'
-import { resolveUniqueRouteTemplate, type RouteTemplateResolution } from './route-shape.ts'
+import { uniqueRouteTemplateResolverOf, type RouteTemplateResolution } from './route-shape.ts'
 import { normalizeRouteTemplate, type CanonicalRouteTemplate } from './route-template.ts'
 
 export type { CanonicalOperationKey }
@@ -146,24 +146,28 @@ export const concreteRequestKeyOf = (r: ConcreteRequest): string =>
     r.objectKey,
   ])
 
+/** The declared route one recorded request names: its concrete path and its decoded protocol opId (`''`: none). */
+export type RouteReader = (concretePath: string, decodedOpId: string) => RouteTemplateResolution
+
 /**
- * The declared route one recorded request names. A decoded protocol call reads the routes declared for that call first,
- * then the bare endpoint, never another call's route, so the operations of one `/graphql` never tie. With no decoded
- * call (`decodedOpId` `''`) the path alone decides, and such operations stay `ambiguous`.
+ * The reader of one declared set, whose templates are decoded once for every request asked. A decoded protocol call reads
+ * the routes declared for that call first, then the bare endpoint, never another call's route, so the operations of one
+ * `/graphql` never tie. With no decoded call the path alone decides, and such operations stay `ambiguous`.
  */
-export function routeOf(
-  templates: readonly string[],
-  concretePath: string,
-  decodedOpId: string,
-): RouteTemplateResolution {
-  if (decodedOpId === '') return resolveUniqueRouteTemplate(templates, concretePath)
-  const declaredFor = (opId: string): RouteTemplateResolution =>
-    resolveUniqueRouteTemplate(
-      templates.filter(t => splitOperationSuffix(t).opId === opId),
-      concretePath,
-    )
-  const own = declaredFor(decodedOpId)
-  return own.kind === 'unmatched' ? declaredFor('') : own
+export function routeReaderOf(templates: readonly string[]): RouteReader {
+  const byPath = uniqueRouteTemplateResolverOf(templates)
+  const byCall = new Map(
+    [...Map.groupBy(templates, t => splitOperationSuffix(t).opId)].map(([opId, declared]) => [
+      opId,
+      uniqueRouteTemplateResolverOf(declared),
+    ]),
+  )
+  return (concretePath, decodedOpId) => {
+    if (decodedOpId === '') return byPath(concretePath)
+    const own = byCall.get(decodedOpId)?.(concretePath)
+    if (own !== undefined && own.kind !== 'unmatched') return own
+    return byCall.get('')?.(concretePath) ?? { kind: 'unmatched' }
+  }
 }
 
 /** Split a `METHOD path[#opId]` key into its method and path (method `''` when the key has no method token). */

@@ -16,6 +16,10 @@
  *                  never pollutes it.
  * `release` drops it all, every kept body and the pass-scoped body reader included: the review calls it once every brief
  * is built, so one planning pass decodes each exchange and capsule once and no body outlives it.
+ *
+ * A capsule and an answered exchange never change once recorded, so what was read of them holds for every later reading of
+ * the run. The review that reads the evidence at each sealed attempt keeps that in one `RunEvidenceHistory`, and each
+ * reading takes in only what the run recorded since. Any other reading starts from an empty one, which `release` drops too.
  */
 import type { StoredWitnessRef } from '../../lead.ts'
 import { readSurfaceCheckpoint } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
@@ -24,6 +28,7 @@ import type { KisExchangeReader } from '../store.ts'
 import {
   createWireLeadAccumulator,
   type ConfirmedOperationLedger,
+  type WireLeadAccumulator,
   type WireLeadSelection,
 } from '../verify/leads/lead-admission.ts'
 import { withRunDominance } from '../verify/leads/run-wire-dominance.ts'
@@ -92,6 +97,29 @@ export interface RunEvidence {
   readonly release: () => void
 }
 
+type CapsuleRow = Pick<
+  ReturnType<RunEvidenceStore['listKernelInputSnapshots']>[number],
+  'id' | 'attemptIndex' | 'snapshotJson'
+>
+
+/** What the readings of one run took in so far: scalars and content-addressed capsule rows, never an exchange body. */
+export interface RunEvidenceHistory {
+  /** In attempt order, up to the last attempt listed. */
+  readonly capsules: CapsuleRow[]
+  /** The selection over the first `read` of `capsules`. */
+  readonly accumulator: WireLeadAccumulator
+  readonly tally: { read: number } & Record<'evaluated' | 'unreadable' | 'hostGaps', number>
+  /** Every answered exchange of the last reading, by id. */
+  wire: ReadonlyMap<string, RunWireSummary>
+}
+
+export const createRunEvidenceHistory = (): RunEvidenceHistory => ({
+  capsules: [],
+  accumulator: createWireLeadAccumulator(),
+  tally: { read: 0, evaluated: 0, unreadable: 0, hostGaps: 0 },
+  wire: new Map(),
+})
+
 const WIRE_ROW_COUNTER = {
   hydrated: 'seam.lead.wire_rows_decoded',
   request_unreadable: 'seam.lead.explore_request_unreadable',
@@ -134,20 +162,38 @@ export function heldRoutesOf(session: {
 
 /**
  * The recorded evidence of `runId`. Nothing is read here: every part reads on first use. `routes` reads the routes the
- * run holds; with none, every path segment of a read may be a token another fork leaked (fail closed).
+ * run holds; with none, every path segment of a read may be a token another fork leaked (fail closed). `history` is what
+ * earlier readings of this run took in, asked for on first use.
  */
 export function readRunEvidence(
   { storage, trace }: { readonly storage: RunEvidenceStore } & Pick<LiveRunGraph, 'trace'>,
   runId: string,
   confirmed: Pick<ConfirmedOperationLedger, 'operations'>,
   routes: () => readonly HeldRoute[] = () => [],
+  history: () => RunEvidenceHistory = createRunEvidenceHistory,
 ): RunEvidence {
-  const capsules = kept(() => storage.listKernelInputSnapshots(runId))
-  const sealed = kept(() => sealedSelectionOf(capsules.get()))
+  const past = kept(history)
+  const capsules = kept((): readonly CapsuleRow[] => {
+    const held = past.get().capsules
+    for (const { id, attemptIndex, snapshotJson } of storage.listKernelInputSnapshots(
+      runId,
+      held.at(-1)?.attemptIndex,
+    ))
+      held.push({ id, attemptIndex, snapshotJson })
+    return held
+  })
+  const sealed = kept(() => sealedSelectionOf(capsules.get(), past.get()))
   const wire = kept((): readonly RunWireSummary[] => {
+    const known = past.get()
     const rows = [
-      ...streamRunWireSummaries(storage, runId, event => trace.count(WIRE_ROW_COUNTER[event])),
+      ...streamRunWireSummaries(
+        storage,
+        runId,
+        event => trace.count(WIRE_ROW_COUNTER[event]),
+        known.wire,
+      ),
     ]
+    known.wire = new Map(rows.map(r => [r.id, r]))
     trace.count('seam.evidence.index_built')
     return rows
   })
@@ -166,28 +212,29 @@ export function readRunEvidence(
   let reader: KisExchangeReader | null = null
 
   function sealedSelectionOf(
-    rows: readonly { readonly id: string; readonly snapshotJson: string }[],
+    rows: readonly CapsuleRow[],
+    { accumulator, tally }: RunEvidenceHistory,
   ): SealedSelection {
-    const accumulator = createWireLeadAccumulator()
-    let [evaluated, unreadable, hostGaps] = [0, 0, 0]
     // Its own reader: every shared body is fetched once, and none outlives the scan.
     const bodies = storage.createKisExchangeReader(runId)
     try {
-      for (const { id, snapshotJson } of rows) {
+      for (const { id, snapshotJson } of rows.slice(tally.read)) {
         const read = readKernelInputSnapshot(snapshotJson, bodies.read)
-        if (!read.ok) {
-          unreadable += 1
-          continue
-        }
-        if (read.snapshot.outcome === 'rejected') evaluated += 1
-        if (read.snapshot.custody === 'host_gap') hostGaps += 1
-        accumulator.add({ id, snapshot: read.snapshot })
+        if (read.ok) {
+          accumulator.add({ id, snapshot: read.snapshot })
+          if (read.snapshot.outcome === 'rejected') tally.evaluated += 1
+          if (read.snapshot.custody === 'host_gap') tally.hostGaps += 1
+        } else tally.unreadable += 1
+        // Counted last: a row whose reading threw is read again.
+        tally.read += 1
+        trace.count('seam.evidence.capsules_decoded')
       }
     } finally {
       bodies.dispose()
     }
     const selected = accumulator.select(confirmed.operations())
     const { wireVetoes } = selected
+    const { evaluated, unreadable, hostGaps } = tally
     return {
       selection:
         unreadable > 0
@@ -248,7 +295,17 @@ export function readRunEvidence(
     release: () => {
       reader?.dispose()
       reader = null
-      for (const part of [capsules, sealed, wire, flips, universes, declared, exchanges, snapshots])
+      for (const part of [
+        past,
+        capsules,
+        sealed,
+        wire,
+        flips,
+        universes,
+        declared,
+        exchanges,
+        snapshots,
+      ])
         part.drop()
     },
   }
