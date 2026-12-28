@@ -66,13 +66,14 @@ interface ServedTurn {
  * readers consume, plus the full `usage` record `readTurnUsage` lifts onto the durable turn row.
  */
 export function turnUsageMetadata(res: ServedTurn, durationMs: number) {
-  const { inputTokens, cachedInputTokens, outputTokens, costUsd } = res.usage
+  const { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, costUsd } = res.usage
   const usage: Option7TurnUsage = {
     model: res.model,
     durationMs,
     inputTokens,
     cachedInputTokens,
     outputTokens,
+    ...(reasoningTokens ? { reasoningTokens } : {}),
     costUsd,
   }
   return { model: res.model, cachedInputTokens, usage }

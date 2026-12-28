@@ -63,6 +63,11 @@ export interface ProviderUsageTelemetryInput {
   costSource?: UsageCostSource
   /** Upstream provider the router (OpenRouter) reports as having served this attempt. */
   upstreamProvider?: string
+  /**
+   * Set when `upstreamProvider` was learned after its attempt was recorded: that attempt's cost. Only the upstream
+   * breakdown changes; run totals keep what the attempt was billed at.
+   */
+  lateUpstreamCost?: { readonly costUsd: number; readonly reported: boolean }
   /** Outcome classification for this provider call attempt. */
   outcome?: ProviderUsageTelemetryOutcome
   /** Explicit marker that this attempt stalled (first-event, idle, or no-token watchdog timeout). */
@@ -433,6 +438,7 @@ function getOrCreateRunState(runId: string): RunTokenTelemetryState {
 export function recordProviderUsageTelemetry(input: ProviderUsageTelemetryInput): void {
   const runId = normalizeRunId(input.runId)
   if (!runId) return
+  if (input.lateUpstreamCost && !runTelemetryStore.has(runId)) return // the run was disposed meanwhile
 
   const state = getOrCreateRunState(runId)
   if (input.usageProvenance === 'estimated') {
@@ -537,9 +543,12 @@ function recordUpstreamProvider(
   if (name === null) return
   const key = boundedProviderKey(entry.upstreamProviders, name)
   const upstream = entry.upstreamProviders.get(key) ?? { calls: 0, costUsd: 0, reportedCostUsd: 0 }
-  if (input.countCall !== false) upstream.calls += 1
-  upstream.costUsd += costUsd
-  if (input.costSource === 'provider_reported') upstream.reportedCostUsd += costUsd
+  const late = input.lateUpstreamCost
+  const charged = late ? nonNegFloat(late.costUsd) : costUsd
+  if (late || input.countCall !== false) upstream.calls += 1
+  upstream.costUsd += charged
+  if (late ? late.reported : input.costSource === 'provider_reported')
+    upstream.reportedCostUsd += charged
   entry.upstreamProviders.set(key, upstream)
 }
 

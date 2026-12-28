@@ -3,7 +3,12 @@
  * telemetry / proactive-cooldown helpers shared by the facade, stream, and pool modules.
  */
 import { createHash } from 'node:crypto'
-import type { ProviderSettings, RoleAffinity, ThinkingLevel } from '../../../domain.ts'
+import type {
+  ProviderProtocol,
+  ProviderSettings,
+  RoleAffinity,
+  ThinkingLevel,
+} from '../../../domain.ts'
 import type { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import {
   LLM_CHARS_PER_TOKEN,
@@ -27,6 +32,7 @@ import type { ProviderStreamTelemetry, SecretSource } from './provider-stream.ts
 import { redactProviderText } from './provider-stream-scrub.ts'
 import type { SseUsageAccumulator } from './provider-stream-usage.ts'
 import type { ProviderResponseCooldown } from './provider-transport-hooks.ts'
+import type { ReasoningAdaptation } from './provider-wire-capabilities.ts'
 import {
   recordProviderUsageTelemetry,
   recordTurnContext,
@@ -70,6 +76,12 @@ export type TelemetryCallback = (event: ProviderUsageTelemetryInput) => void
 
 export type ProviderConfig = Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key'> &
   Partial<ProviderSettings>
+
+/** A reasoning adaptation and the model and wire protocol it happened on. */
+export type ReasoningAdaptationEvent = ReasoningAdaptation & {
+  readonly model: string
+  readonly protocol: ProviderProtocol
+}
 
 export interface ProviderFailureCallbackMeta {
   kind?: ProviderFailureKind | null
@@ -186,6 +198,8 @@ export type ProviderOptions = {
   runId?: string
   /** Optional direct telemetry sink for provider usage, retry, stall, and truncation events. */
   onTelemetry?: TelemetryCallback
+  /** Called when a refused reasoning knob is renegotiated or stripped before the request is re-sent. Must not throw. */
+  onReasoningAdaptation?: (event: ReasoningAdaptationEvent) => void
   /** Called in real time on each upstream SSE data frame (resets no-token stall watchdogs). */
   onStreamActivity?: () => void
   /** Called once per attempt right after its process-wide AIMD permit is granted (time queued locally is not provider time). */
