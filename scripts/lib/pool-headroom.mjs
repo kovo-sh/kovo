@@ -595,13 +595,13 @@ function nodeNeed(node, prof) {
 }
 
 /**
- * pool-admission-order `admitByPriorityReservation` over one node's headroom (`gates_saturated` refusal row, or null
- * = admitted). A raw profile that never went through `billedProfile` carries no gate stamp: it is a `worker`.
+ * `admitByPriorityReservation` on one node (`gates_saturated` row, or null = admitted; an unstamped profile is a `worker`).
+ * No merge gate lands on a gateDisabled node, so it holds no reservation there; the hot `io` PSI refusal still applies.
  */
 function priorityRefusal(node, prof, h, gateDemand) {
   const v = admitByPriorityReservation({
     workloadClass: prof.workloadClass ?? 'worker',
-    gateDemand,
+    gateDemand: node.gateDisabled === true ? null : gateDemand,
     view: { ioSomeAvg10: h.ioSomeAvg10, freeCores: h.freeCores, freeRamGb: h.freeRamGb },
     need: nodeNeed(node, prof),
     mergeGateReserve: nodeNeed(node, MERGE_GATE_PROFILE),
