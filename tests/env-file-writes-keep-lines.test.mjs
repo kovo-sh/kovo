@@ -1,12 +1,13 @@
 /**
  * Kovo's one way to write `.kovo/.env` (`saveLabSecret`) changes only the variable it sets, and nothing at all in a file that
- * Docker Compose refuses or in which a missing quote made one value of several settings. Also the reading of such a file: as
+ * Docker Compose refuses or in which a missing quote may have made one value of several lines. Also the reading of such a file: as
  * Compose does, and with every value it may hold hidden from the logs.
  *
  * What Compose says about each text was recorded from Docker Compose 5.8.1 (`docker compose --env-file <file> config
  * --environment`, which starts nothing). Hermetic: temp dirs, made-up values, a fake engine. No Docker or network.
  */
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import {
   chmodSync,
   mkdirSync,
@@ -24,6 +25,13 @@ import * as config from '../packages/cli/src/lab-repo-config.mjs'
 import { labBoot } from '../packages/cli/src/lab-boot.mjs'
 import { saveLabSecret } from '../packages/cli/src/lab-vendor-keys.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+
+/** A real private key of several lines, made up here. */
+const PEM = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  .privateKey.export({ type: 'pkcs8', format: 'pem' })
+  .trim()
+const PEM_LINES = PEM.split('\n')
+const without = i => PEM_LINES.filter((_, at) => at !== i).join('\n')
 
 function repoWith(t, env) {
   const repo = mkdtempSync(join(tmpdir(), 'kovo-env-writes-'))
@@ -68,19 +76,35 @@ for (const [what, text, line] of REFUSED)
     assert.ok(!said.includes('s3cret'), 'the message shows a value')
   })
 
-/** Compose accepts these: to it, the value of KEY holds B too. Only what the value took in tells them from a private key. */
+/** Compose accepts these: to it, the value of KEY holds B too. Kovo cannot know which lines are its own. */
 const TAKEN_IN = [
   ['the next quote ends its line', 'KEY="s3cret\nB=s3cret\nC=5"\nD=1\n'],
   ['the next quote ends its line (single)', "KEY='s3cret\nB=s3cret\nC='\nD=1\n"],
   ['the next quoted value is an address', 'KEY="s3cret\nC="http://s3cret"\nD=1\n'],
   ['Windows line endings', 'KEY="s3cret\r\nB=s3cret\r\nC=5"\r\nD=1\r\n'],
+  ['a swallowed line with a colon', 'KEY="s3cret\nDB_PASSWORD: s3cret\nC: 5"\nD=1\n'],
+  ['a swallowed line with a colon alone', 'KEY="s3cret\nDB_PASSWORD: s3cret"\nD=1\n'],
+  ['a swallowed line with export', 'KEY="s3cret\nexport B: s3cret\nC: 5"\nD=1\n'],
+  ['a swallowed bare export', 'KEY="s3cret\nexport B\n"\nD=1\n'],
+  ['a swallowed comment', 'KEY="s3cret\n# s3cret\n"\nD=1\n'],
+  ['swallowed plain text', 'KEY="s3cret\ns3cret\n"\nD=1\n'],
+  ['a swallowed empty setting', 'KEY="s3cret\nB=\n"\nD=1\n'],
+  ['a key block without its first line', `KEY="${without(0)}"\nD=1\n`],
+  ['a key block without a middle line', `KEY="${without(2)}"\nD=1\n`],
+  ['a key block without its last line', `KEY="${without(PEM_LINES.length - 1)}"\nD=1\n`],
+  ['a key block and a swallowed line', `KEY="${PEM}\nDB_PASSWORD: s3cret\n"\nD=1\n`],
+  ['a key block with plain text inside', `KEY="${PEM.replace('\n', '\ns3cretAB\n')}"\nD=1\n`],
+  ['JSON without its last line', 'KEY=\'{\n"a": "s3cret"\n\'\nD=1\n'],
+  ['JSON and a swallowed line', 'KEY=\'{\n"a": "s3cret"\n}\nB: s3cret\n\'\nD=1\n'],
+  ['a second value of the same name', 'KEY=1\nKEY="s3cret\nB: s3cret"\nD=1\n', 2],
+  ['a value others refer to', 'KEY="s3cret\nB: s3cret"\nURL=x:${KEY}@y\n'],
 ]
-for (const [what, text] of TAKEN_IN)
+for (const [what, text, line = 1] of TAKEN_IN)
   test(`an open quote Compose does not notice, ${what}: the file stays and its line is named`, t => {
     const repo = repoWith(t, text)
     const said = save(repo)
     assert.ok(envOf(repo).toString() === text, 'the env file changed')
-    assert.ok(said?.includes('line 1 of .kovo/.env'), 'the line is not named')
+    assert.ok(said?.includes(`line ${line} of .kovo/.env`), 'the line is not named')
     assert.ok(!said.includes('s3cret'), 'the message shows a value')
     assert.equal(dotenv.readDotenv(text).refusal, null, 'Compose accepts this file')
   })
@@ -88,14 +112,19 @@ for (const [what, text] of TAKEN_IN)
 /** [what, before, after] */
 const SAVED = [
   [
-    'a closed value of several lines goes as a whole',
-    'A=1\nKEY="-----X\nxQ==\n-----Y"\nB=2\n',
+    'a complete key block goes as a whole',
+    `A=1\nKEY="${PEM}"\nB=2\n`,
     'A=1\nB=2\nKEY=new\n',
+  ],
+  [
+    'complete JSON goes as a whole',
+    'A=1\nKEY=\'{\n  "a": ["b"]\n}\n\' # why\nB=2\n',
+    'A=1\n# why\nB=2\nKEY=new\n',
   ],
   ['another value of several lines stays', 'P="a\nQ=1\n"\nKEY=1\n', 'P="a\nQ=1\n"\nKEY=new\n'],
   [
     'Windows line endings stay',
-    '# a\r\n\r\nKEY="x\r\ny"\r\nB=2\r\n',
+    `# a\r\n\r\nKEY="${PEM.replaceAll('\n', '\r\n')}"\r\nB=2\r\n`,
     '# a\r\n\r\nB=2\r\nKEY=new\r\n',
   ],
   ['Windows line endings, none on the last line', 'A=1\r\nB=2', 'A=1\r\nB=2\r\nKEY=new\r\n'],
@@ -178,6 +207,7 @@ for (const [what, env] of [
     'K="s3cret-one\nDB=s3cret-two #s3cret-six\nC="s3cret-three"\ns3cret-four s3cret-five"\nD: "s3cret-seven\n',
   ],
   ['Compose accepts', 'K="s3cret-one\nDB=s3cret-two\nC=s3cret-three"\n'],
+  ['Compose accepts with a colon', 'K="s3cret-one\nDB_PASSWORD: s3cret-two"\n'],
   ['Compose accepts with an address', 'K="s3cret-one\nC="http://s3cret-two"\n'],
 ])
   test(`kovo lab logs hides every value of a file with an open quote that ${what}`, async t => {
@@ -226,8 +256,8 @@ test('a boot stops before Compose, whose message quotes the file, and writes not
   }
 })
 
-test('a file Compose reads has no problem, and a value of several lines adds nothing to hide', async t => {
-  const repo = repoWith(t, 'KEY="-----X\nxQ==\nab=\n-----Y"\nB=2\n')
+test('a file Compose reads has no problem, and a complete key block adds nothing to hide', async t => {
+  const repo = repoWith(t, `KEY="${PEM}"\nB=2\n`)
   assert.equal(config.labEnvProblem(repo), null)
   const prepared = await config.prepareLabRepo(repo, async () =>
     assert.fail('a plain folder needs no git'),

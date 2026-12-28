@@ -57,7 +57,7 @@ export function mintFakeKeys(repo, v) {
 /**
  * Set variables in `.kovo/.env`, mode 0600 and git-ignored: the one way Kovo writes that file. Every other line stays as it is
  * (`withDotenvValue` checks that before the file is replaced), and the file is replaced once, with all of them or none. When
- * compose would refuse the file, or an earlier value took in other settings, nothing is written.
+ * compose would refuse the file, or an earlier value may have taken in other lines, nothing is written.
  * @param {string} repo @param {import('./lab-repo-config.mjs').LabSecret[]} values
  * @returns {{ kind: 'saved' } | { kind: 'refused', reason: string }} `reason`: names lines, never a value
  */

@@ -4,7 +4,8 @@
 //
 // A quote that is never closed can still read as a value of several lines: it ends at the next quote, whatever line that is
 // on, and compose accepts the file when the rest of that line happens to read as a name (`SIZE=5"`, `URL="http://app"`).
-// `holdsOtherLines` finds those by what the value took in, since compose itself reads them like a private key.
+// Compose itself reads those like a private key, so `mayHoldOtherLines` doubts every value of several lines that does not prove
+// itself whole, and never judges what one of its lines looks like.
 
 /** @typedef {{ name: string, value: string, start: number, end: number }} DotenvEntry `start` / `end`: its place in the text,
  *   from its name (or `export`) to just after its value */
@@ -26,8 +27,8 @@ const NAME = new RegExp(`[\\p{L}\\p{N}_.[\\]${BLANK}-]*`, 'uy')
 /** The escapes compose replaces in a double-quoted value. */
 const ESCAPE = /\\(?:0([0-7]{3})|([abfnrtv$"\\]))/g
 const ESCAPED = Object.freeze({ a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', $: '$', '"': '"', '\\': '\\' })
-/** A line that sets a variable. Base64 ends in `=` or `==`, so a line of a private key never looks like one. */
-const SETS_VARIABLE = /^\s*(?:export\s+)?[A-Za-z_]\w*=[^=\s]/
+/** One PEM block and nothing else: its label and its base64. */
+const KEY_BLOCK = /^-----BEGIN ([A-Z0-9 ]+)-----\s([A-Za-z0-9+/=\s]+)\s-----END \1-----$/
 const BOM = '\ufeff'
 
 /** @param {RegExp} pattern sticky @param {string} text @param {number} from @returns {number} where the match ends */
@@ -117,27 +118,49 @@ function unescaped(raw, quote) {
 }
 
 /**
- * Whether a value of several lines took in other settings, as one does whose own closing quote is missing: one of its lines
- * sets a variable, or more than a comment follows its closing quote. @param {string} text @param {DotenvEntry} entry
+ * Whether a value may have taken in other lines, as one does whose own closing quote is missing: it has several lines and is
+ * neither a complete key block nor complete JSON, which have no room for a line that is not theirs.
+ * @param {string} text @param {DotenvEntry} entry
  */
-function holdsOtherLines(text, { start, end }) {
-  const [, ...inner] = text.slice(start, end).split('\n')
-  if (inner.length === 0) return false
-  return inner.some(line => SETS_VARIABLE.test(line)) || !/^\s*(?:#|$)/.test(text.slice(end, lineEndOf(text, end)))
+function mayHoldOtherLines(text, { value, start, end }) {
+  return text.slice(start, end).includes('\n') && !isKeyBlock(value) && !isJson(value)
+}
+
+/** A PEM block whose content (DER) is exactly as long as it says, so no line is missing and none was added. @param {string} value */
+function isKeyBlock(value) {
+  const base64 = KEY_BLOCK.exec(value.trim())?.[2].replace(/\s/g, '')
+  if (base64 === undefined) return false
+  const der = Buffer.from(base64, 'base64')
+  if (der.toString('base64') !== base64 || der.length < 2 || der[0] !== 0x30) return false
+  // Below 0x80 the second byte is the length itself, above it the number of bytes that hold the length.
+  if (der[1] < 0x80) return der.length === 2 + der[1]
+  const size = der[1] - 0x80
+  return size >= 1 && size <= 4 && der.length > 2 + size && der.length === 2 + size + der.readUIntBE(2, size)
+}
+
+/** A whole JSON object or list. @param {string} value */
+function isJson(value) {
+  try {
+    const parsed = JSON.parse(value)
+    return typeof parsed === 'object' && parsed !== null
+  } catch (error) {
+    if (error instanceof SyntaxError) return false
+    throw error
+  }
 }
 
 /**
  * Every value to hide where Kovo shows what the lab printed. Where a missing quote leaves open what the values are (compose
- * refuses the file, or a value took in other settings), each line in question also counts on its own.
+ * refuses the file, or a value may have taken in other lines), each line in question also counts on its own.
  * @param {string} text @returns {{ name: string, value: string }[]}
  */
 export function dotenvValuesToHide(text) {
   const { entries, refusal } = readDotenv(text)
-  const doubtful = refusal === null ? entries.filter(entry => holdsOtherLines(text, entry)) : [{ start: 0, end: text.length }]
-  const alone = doubtful.flatMap(({ start, end }) => {
+  const doubtful = refusal === null ? entries.filter(entry => mayHoldOtherLines(text, entry)) : [{ name: null, start: 0, end: text.length }]
+  const alone = doubtful.flatMap(({ name, start, end }) => {
     const first = lineAt(text, start)
     const lines = text.slice(lineStartOf(text, start), lineEndOf(text, end)).split('\n')
-    return lines.flatMap((line, i) => valuesOfLine(line, `line ${first + i}`))
+    return lines.flatMap((line, i) => valuesOfLine(line, name ?? `line ${first + i}`))
   })
   const all = [...entries.map(({ name, value }) => ({ name, value })), ...alone]
   return all.filter(({ value }, i) => value !== '' && all.findIndex(other => other.value === value) === i)
@@ -155,6 +178,7 @@ function valuesOfLine(line, unnamed) {
 /**
  * The text with `NAME=value` set and nothing else changed: an earlier value goes with all its lines, and the new one stands at
  * the end, or in the place of the earlier one when another value refers to it (`${NAME}` only finds what is set above it).
+ * An earlier value that may have taken in other lines is refused, not replaced.
  * The result is read back before it is given out, so a text that lost or changed anything else is never written.
  * @param {string} text @param {string} name @param {string} value
  * @returns {{ kind: 'next', text: string } | { kind: 'refused', problem: DotenvProblem | { why: 'reads_back_differently' } }}
@@ -163,7 +187,7 @@ export function withDotenvValue(text, name, value) {
   const { entries, refusal } = readDotenv(text)
   if (refusal !== null) return { kind: 'refused', problem: refusal }
   const own = entries.filter(entry => entry.name === name)
-  const torn = own.find(entry => holdsOtherLines(text, entry))
+  const torn = own.find(entry => mayHoldOtherLines(text, entry))
   if (torn !== undefined)
     return { kind: 'refused', problem: { why: 'other_lines', line: lineAt(text, torn.start), closed: lineAt(text, torn.end) } }
   const line = `${name}=${value}`
@@ -221,8 +245,8 @@ export function dotenvProblemText(problem, file) {
         : `line ${problem.line} of ${file} opens a quote that is not closed there, so it runs on to line ${problem.closed}. Close it on line ${problem.line}`
     case 'other_lines':
       return (
-        `line ${problem.line} of ${file} opens a quote that closes only on line ${problem.closed}, with other settings in between. ` +
-        `Close it on line ${problem.line}, or delete that value if it really is that long`
+        `line ${problem.line} of ${file} opens a quote that closes only on line ${problem.closed}, so the lines up to there may be other settings. ` +
+        `Close it on line ${problem.line}, or delete that value if all of those lines belong to it`
       )
     case 'not_a_setting':
       return `line ${problem.line} of ${file} is no NAME=value line, and Docker Compose refuses the whole file for it. Fix that line`
