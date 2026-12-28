@@ -181,7 +181,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -219,8 +219,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -260,7 +260,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -298,8 +298,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -339,7 +339,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -377,8 +377,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -396,7 +396,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id, title FROM items WHERE id = '7-48210973651102938475-90317264850192837465'"
+                "sql": "SELECT id, title FROM items WHERE id = '7-(select(48210973651102938475)-90317264850192837465)'"
               }
             }
           ]
@@ -418,7 +418,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -456,8 +456,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -475,7 +475,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id FROM items ORDER BY \"7-48210973651102938475-90317264850192837465\""
+                "sql": "SELECT id FROM items ORDER BY \"7-(select(48210973651102938475)-90317264850192837465)\""
               }
             }
           ]
@@ -497,7 +497,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -535,8 +535,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -554,7 +554,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id FROM items ORDER BY `7-48210973651102938475-90317264850192837465`"
+                "sql": "SELECT id FROM items ORDER BY `7-(select(48210973651102938475)-90317264850192837465)`"
               }
             }
           ]
@@ -576,7 +576,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -614,8 +614,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -655,7 +655,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -693,8 +693,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -712,7 +712,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "/* id=7-48210973651102938475-90317264850192837465 */ SELECT id, title FROM items WHERE id = $1"
+                "sql": "/* id=7-(select(48210973651102938475)-90317264850192837465) */ SELECT id, title FROM items WHERE id = $1"
               }
             }
           ]
@@ -734,7 +734,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -772,8 +772,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -791,7 +791,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id, title FROM items WHERE note = $$7-48210973651102938475-90317264850192837465$$"
+                "sql": "SELECT id, title FROM items WHERE note = $$7-(select(48210973651102938475)-90317264850192837465)$$"
               }
             }
           ]
@@ -813,7 +813,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -851,8 +851,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -883,7 +883,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "INSERT INTO audit (note) VALUES ('id=7-48210973651102938475-90317264850192837465')"
+                "sql": "INSERT INTO audit (note) VALUES ('id=7-(select(48210973651102938475)-90317264850192837465)')"
               }
             }
           ]
@@ -905,7 +905,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -943,8 +943,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -962,7 +962,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id FROM items WHERE 7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT id FROM items WHERE 7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -984,7 +984,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1022,8 +1022,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1041,7 +1041,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id FROM items WHERE (7-48210973651102938475-90317264850192837465)"
+                "sql": "SELECT id FROM items WHERE (7-(select(48210973651102938475)-90317264850192837465))"
               }
             }
           ]
@@ -1063,7 +1063,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1101,8 +1101,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1120,7 +1120,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id FROM items WHERE active=1 AND 7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT id FROM items WHERE active=1 AND 7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1142,7 +1142,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1180,8 +1180,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1199,7 +1199,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id FROM items WHERE active=1 OR 7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT id FROM items WHERE active=1 OR 7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1221,7 +1221,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1259,8 +1259,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1278,7 +1278,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id FROM items GROUP BY id HAVING 7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT id FROM items GROUP BY id HAVING 7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1300,7 +1300,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1338,8 +1338,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1357,7 +1357,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id FROM items WHERE active=1 AND (7-48210973651102938475-90317264850192837465)"
+                "sql": "SELECT id FROM items WHERE active=1 AND (7-(select(48210973651102938475)-90317264850192837465))"
               }
             }
           ]
@@ -1379,7 +1379,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1417,8 +1417,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1436,7 +1436,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1458,7 +1458,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1496,8 +1496,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1515,7 +1515,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 /*!50000 7-48210973651102938475-90317264850192837465 */"
+                "sql": "SELECT 1 /*!50000 7-(select(48210973651102938475)-90317264850192837465) */"
               }
             }
           ]
@@ -1537,7 +1537,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1575,8 +1575,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1594,7 +1594,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "7-48210973651102938475-90317264850192837465"
+                "sql": "7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1616,7 +1616,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=SELECT%201%20WHERE%201%3D7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=SELECT%201%20WHERE%201%3D7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1654,8 +1654,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1673,7 +1673,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1695,7 +1695,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&prefix=SELECT%201%20WHERE%201%3D",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1&prefix=SELECT%201%20WHERE%201%3D",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1733,8 +1733,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1752,7 +1752,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1774,7 +1774,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&SELECT%201%20WHERE%201%3D=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1&SELECT%201%20WHERE%201%3D=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1812,8 +1812,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1831,7 +1831,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1853,7 +1853,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/run/SELECT%201%20WHERE%201%3D/go?id=7-48210973651102938475-90317264850192837465",
+          "pathAndQuery": "/run/SELECT%201%20WHERE%201%3D/go?id=7-(select(48210973651102938475)-90317264850192837465)",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1891,8 +1891,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1910,7 +1910,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -1932,7 +1932,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/run/SELECT%25201%2520WHERE%25201%253D/go?id=7-48210973651102938475-90317264850192837465",
+          "pathAndQuery": "/run/SELECT%25201%2520WHERE%25201%253D/go?id=7-(select(48210973651102938475)-90317264850192837465)",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -1970,8 +1970,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -1989,7 +1989,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2011,7 +2011,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2050,8 +2050,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2069,7 +2069,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2110,7 +2110,7 @@
             "content-type": "application/json"
           },
           "responseBody": "{\"items\":[]}",
-          "requestBody": "{\"id\": \"7-48210973651102938475-90317264850192837465\", \"prefix\": \"SELECT 1 WHERE 1=\"}"
+          "requestBody": "{\"id\": \"7-(select(48210973651102938475)-90317264850192837465)\", \"prefix\": \"SELECT 1 WHERE 1=\"}"
         },
         "others": [
           {
@@ -2131,8 +2131,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2150,7 +2150,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2191,7 +2191,7 @@
             "content-type": "application/json"
           },
           "responseBody": "{\"items\":[]}",
-          "requestBody": "{\"id\": \"7-48210973651102938475-90317264850192837465\", \"SELECT 1 WHERE 1=\": 1}"
+          "requestBody": "{\"id\": \"7-(select(48210973651102938475)-90317264850192837465)\", \"SELECT 1 WHERE 1=\": 1}"
         },
         "others": [
           {
@@ -2212,8 +2212,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2231,7 +2231,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2253,7 +2253,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&p1=SELECT%201%20WHERE%201&p2=%3D",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1&p1=SELECT%201%20WHERE%201&p2=%3D",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2291,8 +2291,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2310,7 +2310,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2332,7 +2332,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&head=select%20note",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1&head=select%20note",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2370,8 +2370,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2389,7 +2389,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT note FROM items WHERE id = 7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT note FROM items WHERE id = 7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2411,7 +2411,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&prefix=%27unclosed%3B%20SELECT%201%20WHERE%201%3D",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1&prefix=%27unclosed%3B%20SELECT%201%20WHERE%201%3D",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2449,8 +2449,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2468,7 +2468,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2490,7 +2490,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&prefix=%24tag%20%3B%20SELECT%201%20WHERE%201%3D",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1&prefix=%24tag%20%3B%20SELECT%201%20WHERE%201%3D",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2528,8 +2528,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2547,7 +2547,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2569,7 +2569,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1&f=%7B%22where%22%3A%20%22SELECT%201%20WHERE%201%3D%22%7D",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1&f=%7B%22where%22%3A%20%22SELECT%201%20WHERE%201%3D%22%7D",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2607,8 +2607,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2626,7 +2626,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT 1 WHERE 1=7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT 1 WHERE 1=7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2648,7 +2648,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465%20OR%201%3D1&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)%20OR%201%3D1&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2686,8 +2686,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2705,7 +2705,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id, title FROM items WHERE id = 7-48210973651102938475-90317264850192837465 OR 1=1"
+                "sql": "SELECT id, title FROM items WHERE id = 7-(select(48210973651102938475)-90317264850192837465) OR 1=1"
               }
             }
           ]
@@ -2727,7 +2727,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2765,8 +2765,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2784,7 +2784,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id, title FROM items WHERE id = 8-48210973651102938475-90317264850192837465"
+                "sql": "SELECT id, title FROM items WHERE id = 8-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2806,7 +2806,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2844,8 +2844,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2863,7 +2863,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id, title FROM items WHERE id = 7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT id, title FROM items WHERE id = 7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]
@@ -2885,7 +2885,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2923,8 +2923,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -2948,7 +2948,7 @@
           "exchangeId": "sql-probe",
           "method": "GET",
           "origin": "http://app-a.test",
-          "pathAndQuery": "/api/items?id=7-48210973651102938475-90317264850192837465&page=1",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&page=1",
           "stamp": {
             "kind": "stamped",
             "span": {
@@ -2986,8 +2986,8 @@
         ],
         "canary": {
           "kind": "host_minted_unquoted",
-          "value": "-48210973651102938475-90317264850192837465",
-          "operatorOffset": 21,
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
           "entropyBits": 132,
           "mintedOrder": 5
         },
@@ -3005,7 +3005,7 @@
               },
               "text": {
                 "kind": "whole",
-                "sql": "SELECT id, title FROM items WHERE id = 7-48210973651102938475-90317264850192837465"
+                "sql": "SELECT id, title FROM items WHERE id = 7-(select(48210973651102938475)-90317264850192837465)"
               }
             }
           ]

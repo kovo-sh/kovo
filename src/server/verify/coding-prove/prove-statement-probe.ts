@@ -127,13 +127,14 @@ const decimalRun = (): string =>
     String(i === 0 ? randomInt(1, 10) : randomInt(10)),
   ).join('')
 
-/** How a probe's canary leaves the application's value: closing its quote, or, unquoted, as an operator. */
+/** How a probe's canary leaves the application's value: closing its quote, or, unquoted, as a subquery. */
 export type StatementProbeStyle = 'single_quote' | 'double_quote' | 'unquoted'
 type Minted<C> = C extends HostBreakoutCanary ? Omit<C, 'mintedOrder'> : never
 
 /**
  * A fresh host breakout canary `V` (its mint order is stamped when the host commits it). `baseEmpty`: the slot holds `V`
- * alone, so an unquoted `V` opens with its own number instead of the operator that joins it to the base.
+ * alone, so an unquoted `V` opens with its own subquery instead of the operator that joins it to the base. The subquery
+ * is what a digits-and-signs or arithmetic input filter cuts, so only SQL syntax the client controls carries `V` whole.
  */
 export function mintBreakoutCanaryValue(
   style: StatementProbeStyle,
@@ -152,11 +153,11 @@ export function mintBreakoutCanaryValue(
     case 'double_quote':
       return quotedBy('"')
     case 'unquoted': {
-      const joint = baseEmpty ? '' : '-'
+      const head = `${baseEmpty ? '' : '-'}(select(${decimalRun()})`
       return {
         kind: 'host_minted_unquoted',
-        value: `${joint}${decimalRun()}-${decimalRun()}`,
-        operatorOffset: joint.length + CANARY_NUMBER_DIGITS,
+        value: `${head}-${decimalRun()})`,
+        operatorOffset: head.length,
         entropyBits: UNQUOTED_ENTROPY_BITS,
       }
     }

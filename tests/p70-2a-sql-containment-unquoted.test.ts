@@ -1,7 +1,7 @@
 /**
  * @kernel
  * SQL Token-Containment Law, unquoted canary (`kernel/causal/effects/sql-containment.ts` rules U1-U4): a host-minted
- * `number operator number` run confirms only where the application itself interpolates one scalar value with no quote.
+ * `(select(number) operator number)` subquery confirms only where the application itself interpolates one scalar value with no quote.
  * Pins: `tests/parity/corpus/r305-p70-2a-sql-containment-unquoted-{fp,tp}.json` `sqlContainmentPins`, plus inline
  * canary-spec, attribution and KIS capsule checks. All fixtures are synthetic (`app-a`).
  */
