@@ -55,7 +55,8 @@ test('2. schema tenancy or other omissions never answer a cited scope; grants an
   for (const rule of [READ_THE_FILE, SCOPE_STANDS]) assert.ok(!defect.includes(rule), rule)
 })
 
-const UNASSIGNED = 'export const canOpen = (u, r) => r.groups.length === 0 || r.groups.includes(u.group)'
+const UNASSIGNED =
+  'export const canOpen = (u, r) => r.groups.length === 0 || r.groups.includes(u.group)'
 const EXCLUDES_OWNER = "export const canOpenOwner = (u, owner) => owner.role === 'regular'"
 const OPEN_OWNER = 'export const canOpenOwner = (u, owner) => u.active && owner.active'
 const UNSCOPED = 'export const detail = id => records.find({ id })'
