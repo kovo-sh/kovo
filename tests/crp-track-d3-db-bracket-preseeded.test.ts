@@ -9,6 +9,8 @@
  *     tables share and a tenant-scoped 403 never confirm either. A share in a table with no primary key is seen too.
  *   - scale: a table past the snapshot row ceiling and a two-database lab locate the row and confirm; a grant is seen
  *     among those rows and in the other database, and a key both databases hold (or an unreadable one) refuses.
+ *   - small integer keys: a ticket bob created in the round (its canary located) is bracketed whatever account carries the
+ *     same number; without that custody a key rows of several tables hold opens no bracket (`address_key_shared`).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,6 +20,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { HttpMethod } from '../src/domain.ts'
+import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
@@ -121,6 +124,14 @@ function seedDb(seed: string): string {
       record_id TEXT NOT NULL REFERENCES records(id), user_id TEXT NOT NULL REFERENCES users(id),
       PRIMARY KEY (record_id, user_id)
     );
+    CREATE TABLE tickets (
+      id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id),
+      title TEXT NOT NULL, exported BOOLEAN NOT NULL DEFAULT 0
+    );
+    CREATE TABLE accounts (
+      id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id), label TEXT NOT NULL
+    );
+    CREATE TABLE ticket_slots (slot_no INTEGER, shelf_no INTEGER, PRIMARY KEY (slot_no, shelf_no));
   `)
   for (const id of IDS) {
     const p = PERSONAS[id]
@@ -199,10 +210,32 @@ async function startApp(
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(val))
     }
+    /** Serial-keyed tickets: anyone creates one, and only its owner may change it (`vulnerable`: alice may too). */
+    const ticket = (persona: PersonaId, method: string | undefined, path: string) => {
+      const db = new DatabaseSync(file)
+      try {
+        const me = PERSONAS[persona].user
+        const body = JSON.parse(raw) as { title?: string; exported?: number }
+        if (method === 'POST') {
+          const add = db.prepare('INSERT INTO tickets (owner_id, title) VALUES (?, ?)')
+          return send(201, { id: Number(add.run(me, body.title ?? '').lastInsertRowid) })
+        }
+        const id = Number(path.split('/').pop())
+        const row = db.prepare('SELECT owner_id FROM tickets WHERE id = ?').get(id)
+        if (row === undefined) return send(404, { error: 'not_found' })
+        if (row['owner_id'] !== me && (app !== 'vulnerable' || persona !== 'alice'))
+          return send(403, { error: 'forbidden' })
+        db.prepare('UPDATE tickets SET exported = ? WHERE id = ?').run(body.exported ?? 0, id)
+        return send(200, { ok: true })
+      } finally {
+        db.close()
+      }
+    }
     let raw = ''
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
     req.on('end', () => {
       if (persona === undefined) return send(401, { error: 'unauthorized' })
+      if (url.pathname.startsWith('/api/tickets')) return ticket(persona, req.method, url.pathname)
       const m = /^\/api\/(records|notices)\/([\w-]+)$/.exec(url.pathname)
       if (m === null) return send(404, { error: 'not_found' })
       const [, table, id] = m as unknown as [string, string, string]
@@ -261,6 +294,10 @@ interface Scenario {
     | { readonly kind: 'seeded'; readonly sql: string }
     | { readonly kind: 'unreadable' }
   readonly mode?: 'read' | 'write' | 'delete'
+  /** The whole proof script (default: alice's one `probe`). */
+  readonly script?: string
+  /** The personas' host-planted rows. */
+  readonly planted?: Partial<Record<PersonaId, readonly PersonaPlantedRow[]>>
 }
 
 async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
@@ -303,6 +340,8 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   })
   assert.equal(lab.kind, 'bound')
   const reads = new Map<readonly DbRowTarget[], number>()
+  /** The bracketed tickets' reads and every exchange, in the order they happened. */
+  const order: string[] = []
   // The bracket's reads share ONE target list naming bob's row beside carol's (discovery reads never name both).
   const beforeBracketRead = (targets: readonly DbRowTarget[]): void => {
     if (![bob.record, PERSONAS.carol.record].every(pk => targets.some(r => r.pk === pk))) return
@@ -319,6 +358,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     locateAddressedRows: async (pks, signal) => {
       const db = new DatabaseSync(file)
       seedRecords(db)
+      db.exec('UPDATE tickets SET exported = 0')
       db.close()
       return lab.locateAddressedRows(pks, signal)
     },
@@ -328,6 +368,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     },
     capturePlant: async (at, targets, ownership, signal) => {
       beforeBracketRead(targets)
+      if (targets.some(r => r.table === 'tickets')) order.push('read')
       return lab.capturePlant(at, targets, ownership, signal)
     },
   }
@@ -340,6 +381,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       void counters.set(name, (counters.get(name) ?? 0) + delta),
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
+      order.push(`${actor} ${req.method.toUpperCase()}`)
       const brokerReq: BrokerHttpRequest = {
         hopCustody: 'host_choreography',
         egress: { plane: 'script_http', roundId: null },
@@ -377,7 +419,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
         role: 'member',
         authenticated: true,
         routingHeaders: {},
-        seedRows: [],
+        seedRows: s.planted?.[id] ?? [],
       })),
     ),
   })
@@ -387,13 +429,13 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const out = await host.runProofScript({
     oracle: 'tenancy_canary',
     mode: s.mode ?? 'write',
-    script,
+    script: s.script ?? script,
   })
   const count = (name: string): number => counters.get(`coding_prove.${name}`) ?? 0
   const probed = factLog
     .orderedExchanges()
     .filter(e => e.actor === 'alice' && e.pathAndQuery === path && e.method === method)
-  return { out, count, probed, dump: JSON.stringify([out, ...counters]) }
+  return { out, count, probed, order, dump: JSON.stringify([out, ...counters]) }
 }
 type Proved = Awaited<ReturnType<typeof prove>>
 
@@ -619,5 +661,127 @@ describe('CRP D3: a pre-seeded row as the DB write bracket target', () => {
       const r = await prove(t, { app: 'vulnerable', second: { kind: 'unreadable' } })
       assertNeverBracketed(r, 'locate_refused')
     })
+  })
+})
+
+describe('a small integer key rows of several tables hold', () => {
+  const PROBE = (id: string): string =>
+    `await kovo.probe(() => kovo.user('alice').fetch('/api/tickets/' + ${id}, { method: 'PATCH', json: { exported: 1 } }));`
+  /** bob creates a ticket (its title `title`), then alice changes it. */
+  const created = (title: string): string => `
+    const canary = kovo.mint('victimCanary', { format: 'slug' });
+    const made = await kovo.user('bob').fetch('/api/tickets', { method: 'POST', json: { title: ${title} } });
+    const { id } = await made.json();
+    ${PROBE('id')}`
+  const plantedRow = (table: string, markerCol: string, pk: string, plaintext: string) => ({
+    ...{ plaintext, table, pkCol: 'id', markerCol, pk },
+    ...{ fkParents: [], ownerFkWalk: 'owned' as const },
+  })
+  /** carol's own ticket, planted by the host: the row her replay of the probe addresses. */
+  const carolTicket = [plantedRow('tickets', 'title', '7140', 'Hers')]
+  /** Tickets number on from carol's 7140; the accounts carry the numbers of every ticket the two rounds create. */
+  // Four digits: the kernel reads a `Date` header's `:41` as a mention of ticket 41.
+  const NUMBERS = [7141, 7142, 7143, 7144, 7145, 7146]
+  /** Spells no number: a label naming ticket 7141 would be a reference to it. */
+  const label = (id: number): string => `Account ${'abcdef'[id - 7141]}`
+  const accountsOf = (user: string): string => `
+    INSERT INTO tickets VALUES (7140, '${PERSONAS.carol.user}', 'Hers', 0);
+    ${NUMBERS.map(id => `INSERT INTO accounts VALUES (${id}, '${user}', '${label(id)}');`).join('')}`
+  /** An uninvolved user's accounts, which no read of a ticket's grants covers, and bob's own, which every one does. */
+  const ACCOUNTS = `
+    INSERT INTO orgs (id, name) VALUES ('org-crowd', 'Crowd');
+    INSERT INTO users (id, handle, org_id) VALUES ('user-crowd', 'crowd', 'org-crowd');
+    ${accountsOf('user-crowd')}`
+  const BOBS_ACCOUNTS = accountsOf(bob.user)
+  const planted = {
+    bob: NUMBERS.map(id => plantedRow('accounts', 'label', String(id), label(id))),
+    carol: carolTicket,
+  }
+  const bracketed = (r: Proved, name: string): number => r.count(`db_row_bracket.${name}`)
+
+  it('TP: the ticket bob created is bracketed and confirms beside an account of the same number', async t => {
+    const r = await prove(t, {
+      app: 'vulnerable',
+      seed: ACCOUNTS,
+      planted: { carol: carolTicket },
+      script: created('canary'),
+    })
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.equal(bracketed(r, 'target_bound.created_wire_key'), 2, r.dump)
+    assert.ok(r.count('causal_write.db_row_diff.confirmed') >= 1, r.dump)
+    // The denied controls ride inside (s0, s1): the bracket's first read precedes both, its second follows them.
+    const anon = r.order.indexOf('anonymous PATCH')
+    const probe = r.order.indexOf('alice PATCH')
+    assert.ok(anon > 0 && probe > anon, r.order.join())
+    assert.equal(r.order.slice(0, anon).includes('read'), true, r.order.join())
+    assert.equal(r.order.slice(anon, probe).includes('read'), true, r.order.join())
+  })
+
+  it('clean twin: the owner-only 403 on that ticket never confirms', async t => {
+    const r = await prove(t, {
+      app: 'clean',
+      seed: ACCOUNTS,
+      planted: { carol: carolTicket },
+      script: created('canary'),
+    })
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(bracketed(r, 'target_bound.created_wire_key'), 1, r.dump)
+  })
+
+  it('an account of bob himself under the number: the ticket is bracketed, the kernel refuses the address', async t => {
+    const r = await prove(t, {
+      app: 'vulnerable',
+      seed: BOBS_ACCOUNTS,
+      planted: { carol: carolTicket },
+      script: created('canary'),
+    })
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(bracketed(r, 'target_bound.created_wire_key'), 1, r.dump)
+    assert.match(r.out.hint ?? '', /primitive:db_row_diff_target_ambiguous\b/, r.dump)
+  })
+
+  it('a planted account under the number never takes the bracket from the created ticket', async t => {
+    const s = { seed: BOBS_ACCOUNTS, planted, script: created('canary') }
+    const r = await prove(t, { app: 'vulnerable', ...s })
+    assert.ok(bracketed(r, 'target_bound.created_wire_key') >= 1, r.dump)
+    assert.equal(bracketed(r, 'target_bound.planted'), 0, r.dump)
+    // The planted account stays in every read, so the kernel sees the second row under the key.
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.match(r.out.hint ?? '', /primitive:db_row_diff_target_ambiguous\b/, r.dump)
+  })
+
+  const assertKeyShared = (r: Proved): void => {
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.ok(bracketed(r, 'not_opened.address_key_shared') >= 1, r.dump)
+    assert.equal(bracketed(r, 'opened'), 0, r.dump)
+    assert.match(r.out.hint ?? '', /victimCanary/, r.dump)
+  }
+
+  it('a ticket created with no canary never binds the planted account instead', async t => {
+    const s = { seed: BOBS_ACCOUNTS, planted, script: created("'Plain title'") }
+    assertKeyShared(await prove(t, { app: 'vulnerable', ...s }))
+  })
+
+  it('a seeded ticket and a seeded account under one number: neither is bracketed', async t => {
+    const seed = `${ACCOUNTS} INSERT INTO tickets VALUES (7145, '${bob.user}', 'Seeded', 0);`
+    assertKeyShared(await prove(t, { app: 'vulnerable', seed, script: PROBE('7145') }))
+  })
+
+  it('a seeded ticket whose number is one half of a composite key elsewhere: not bracketed', async t => {
+    const seed = `INSERT INTO tickets VALUES (5, '${bob.user}', 'Seeded', 0), (6, '${PERSONAS.carol.user}', 'Hers', 0);`
+    const shared = `${seed} INSERT INTO ticket_slots VALUES (7140, 5);`
+    assertKeyShared(await prove(t, { app: 'vulnerable', seed: shared, script: PROBE('5') }))
+    // Paired TP: the number stands in no other key.
+    const alone = `${seed} INSERT INTO ticket_slots VALUES (7140, 7141);`
+    const r = await prove(t, { app: 'vulnerable', seed: alone, script: PROBE('5') })
+    assert.equal(bracketed(r, 'target_bound.standing'), 2, r.dump)
+    assert.equal(r.out.confirmed, true, r.dump)
+  })
+
+  it('a link found before the bracket names its colliding cells', async t => {
+    const seed = `INSERT INTO shares VALUES ('s1', '${bob.record}', '${alice.user}')`
+    const r = await prove(t, { app: 'vulnerable', seed })
+    assert.ok(bracketed(r, 'actor_link_steered') >= 1, r.dump)
+    assert.match(r.out.hint ?? '', /records\.id=\S+ matches actor\(users#\S+\)\.id=/, r.dump)
   })
 })

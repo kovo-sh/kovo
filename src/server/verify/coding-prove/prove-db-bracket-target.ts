@@ -6,6 +6,8 @@
  *   - every addressed row rides its own request-target slot under a high-entropy key;
  *   - every one is claimed for, and live-owned by, ONE same principal and tenant, never the actor's;
  *   - exactly ONE of them reaches every other through declared FKs (and never itself: a cycle names no child).
+ * Two claimed rows under ONE key name no row here (`key_shared`): the write bracket settles that by what the round created
+ * (`prove-db-target-binding.ts`), the read bracket by the canary the served response discloses.
  * Anything else (an actor's or unowned row among them, two unrelated rows, an unreadable database) names no target.
  * It only names what the bracket reads: the kernel re-judges it, and refuses a peer own-row run whose route still names the
  * owner's parent key (`crossMentions`), so such a bracket opens but does not confirm on that peer twin.
@@ -93,27 +95,30 @@ async function nestedChildOf(
   return child
 }
 
+/** The foreign row a hop's claimed rows name: one, none, or none because several share its key. */
+export type ForeignTarget =
+  | { readonly kind: 'row'; readonly target: DbRowTarget }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'key_shared' }
+
 /**
- * The ONE row of another principal among `hits`, the rows of `targets` the hop addresses (`null`: none, an actor's or
- * unowned row among them, several that are no proved nested chain, or a key another row of `targets` shares).
+ * The ONE row of another principal among `hits`, the claimed rows the hop addresses (`none`: no such row, an actor's or
+ * unowned row among them, or several that are no proved nested chain).
  */
 export async function foreignTargetOf(
   core: ProveHostCore,
   state: RoundState,
-  at: {
-    readonly hits: readonly DbRowTarget[]
-    readonly targets: readonly DbRowTarget[]
-    readonly located: readonly LocatedTarget[]
-  },
+  at: { readonly hits: readonly DbRowTarget[]; readonly located: readonly LocatedTarget[] },
   hop: AddressingHop,
   signal: AbortSignal,
-): Promise<DbRowTarget | null> {
-  const { hits, targets, located } = at
+): Promise<ForeignTarget> {
+  const { hits, located } = at
   const actor = norm(hop.persona)
+  if (hits.some(h => h.owner === null || h.owner.principal === actor)) return { kind: 'none' }
+  if (new Set(hits.map(h => h.pk)).size !== hits.length) return { kind: 'key_shared' }
   const [only, ...more] = hits
-  if (only === undefined || hits.some(h => h.owner === null || h.owner.principal === actor))
-    return null
-  const shared = (h: DbRowTarget): boolean => targets.some(t => t !== h && t.pk === h.pk)
-  if (hits.some(shared)) return null
-  return more.length === 0 ? only : nestedChildOf(core, state, hits, located, hop, signal)
+  if (only === undefined) return { kind: 'none' }
+  const target =
+    more.length === 0 ? only : await nestedChildOf(core, state, hits, located, hop, signal)
+  return target === null ? { kind: 'none' } : { kind: 'row', target }
 }

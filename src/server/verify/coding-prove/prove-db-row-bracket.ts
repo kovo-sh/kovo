@@ -2,7 +2,7 @@
  * DJ-DBDIFF S2: the host's DB row-diff bracket around a tenancy write / delete probe (`layer: verify`). With a bound
  * lab DB snapshot port (`core.dbSnapshots`), a proof round's `role: 'probe'` hop that addresses exactly ONE row the
  * host DB-planted for another principal (a sealed `seedRows` custody row whose primary key the kernel's own
- * row-address judge reads on the probe request: `probeAddressSlot`) is bracketed on the round's one host counter
+ * row-address judge reads on the probe request: `prove-db-target-binding.ts`) is bracketed on the round's one host counter
  * (DJ-DB-OWNERSHIP-PLANE S2: the scope is live, `buildLiveDbBracketScope`: planted rows plus freshly HTTP-created rows
  * located by their round canary, each capture resolving custody against every round persona's live identity):
  *   `s0PreControl` < the round's pre-probe controls < `s1PreProbe` < probe < `s2PostProbe` < `s3Persist`.
@@ -22,8 +22,8 @@
  * `CrossTenantDbBracketRequest` carrying
  * `dbRowDiff` (`evaluateDbRowDiffStage` judges it alone).
  * D3: a hop addressing no claimed row may still address a PRE-SEEDED one (never planted, no canary): it is bracketed only
- * when the live DB proves it one other-tenant persona's alone and links the actor to it nowhere (`preSeededTargetOf`,
- * `prove-db-preseeded-target.ts`), and every read of its bracket rides the ONE database it was located in.
+ * when the live DB proves it one other-tenant persona's alone and links the actor to it nowhere (`preSeededTargetOf`),
+ * and every read of its bracket rides the ONE database it was located in.
  * Never branches on a route, table or column name; `unavailable` ports and unaddressed probes bracket nothing. A
  * `read` tenancy round opens the read bracket instead (`prove-db-read-bracket.ts`).
  */
@@ -63,7 +63,6 @@ import {
   buildLiveDbBracketScope,
   dbBracketRequestOf,
   exchangesBetween,
-  hopRequestValues,
   liveRowGrantPremiseOf,
   locatedTargetsOf,
   norm,
@@ -72,7 +71,6 @@ import {
   signRoundDbRead,
   sealedRoundLedgerOf,
   swapTargetSlot,
-  type LocatedTarget,
 } from './prove-db-bracket-scope.ts'
 import {
   boundSnapshotPort,
@@ -86,17 +84,9 @@ import {
   discoverPeerRow,
   liveOwnedRowsOf,
   peerRowOf,
-  writeSlotOf,
-  type BracketAddress,
 } from './prove-db-bracket-peer.ts'
 import { httpCanaryPlaneSettles, isReplayCreditable } from './prove-db-peer-deferral.ts'
-import {
-  hopAddressesOf,
-  preSeededTargetOf,
-  type AddressingHop,
-} from './prove-db-preseeded-target.ts'
-import { bracketPlantOf } from './prove-db-bracket-plant.ts'
-import { foreignTargetOf } from './prove-db-bracket-target.ts'
+import { resolveTargetBinding } from './prove-db-target-binding.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
@@ -160,35 +150,6 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
     default:
       return assertNever(phase, 'DbBracketPhase')
   }
-}
-
-/**
- * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
- * through the kernel's own row-address judges: a high-entropy key on the request target or as the body's one map key
- * (`probeAddressSlot`), or (Rule E, `bodyValueAddressSlot`) as its ONE whole value leaf beside no other object, or (G2) a small integer key on exactly ONE decoded terminal request-target
- * slot (`smallIntAddressSlot`): the kernel credits a small-int write only on the probe's own mutation canary's changed
- * cell or (KU-1) on the peer command-transition window every write bracket reads (`sendPeerTransitionWindow`). G4: the address is disambiguated against EVERY planted row before the actor's own
- * rows are set aside, so a key the actor's row of another table shares (principal_a's `tasks/<k>` beside principal_b's
- * `projects/<k>`), or an address that also names an actor-owned or co-owned row, fails closed instead of cross-binding
- * to principal_b's row. A nested route naming several rows of one owner addresses their one declared-FK child
- * (`foreignTargetOf`, `prove-db-bracket-target.ts`).
- */
-async function bracketTargetOf(
-  core: ProveHostCore,
-  state: RoundState,
-  targets: readonly DbRowTarget[],
-  located: readonly LocatedTarget[],
-  hop: AddressingHop,
-  signal: AbortSignal,
-): Promise<BracketAddress | null> {
-  const values = hopRequestValues(hop)
-  if (values === null) return null
-  const addressed = hopAddressesOf(hop, values)
-  const hits = targets.filter(t => addressed(t.pk))
-  const target = await foreignTargetOf(core, state, { hits, targets, located }, hop, signal)
-  if (target === null) return null
-  // A small integer key is only ever addressed on the request target (`smallIntAddressSlot`).
-  return { target, slot: writeSlotOf(values, target.pk)?.kind ?? 'target' }
 }
 
 /**
@@ -379,7 +340,7 @@ function supersededScopeOf(
  * P27-KU1: an untagged authenticated write the script may bind as its probe later opens the same bracket (`bracketOpenerOf`), and a later claimed probe hop, or a
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
  * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
- * planted, located or pre-seeded (`preSeededTargetOf`) row, or one whose table gives no third-tenant peer a row
+ * planted, located or pre-seeded row (`resolveTargetBinding`), or one whose table gives no third-tenant peer a row
  * (`selectDischargingPeer`: the kernel's required outsider), only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
@@ -418,29 +379,17 @@ export async function bracketDbRowPreWindow(
         located.map(l => l.target),
       )
     : null
-  const preSeeded =
-    claimed === null ? null : await preSeededTargetOf(core, state, hop, claimed, signal)
-  const rows =
-    claimed === null || preSeeded === null
-      ? (claimed?.targets ?? [])
-      : [...claimed.targets, preSeeded.target]
-  // The address is judged against every claimed row, whichever database holds it; only then is one database read.
-  const address =
-    claimed === null ? null : await bracketTargetOf(core, state, rows, located, hop, signal)
-  const placed =
-    address === null
+  const bound =
+    claimed === null ? null : await resolveTargetBinding(core, state, hop, claimed, located, signal)
+  const binding = bound?.kind === 'bound' ? bound : null
+  const address = binding?.address ?? null
+  const planted =
+    claimed === null || binding === null
       ? null
-      : preSeeded === null
-        ? bracketPlantOf(located, address.target, rows)
-        : { plant: preSeeded.plant, targets: rows }
-  if (address !== null && placed === null)
-    core.onCounter?.('coding_prove.db_row_bracket.not_opened.several_databases')
-  const planted = claimed === null || placed === null ? null : { ...claimed, ...placed }
+      : { ownership: claimed.ownership, targets: binding.targets, plant: binding.plant }
   // A row created in-round holds the owner's canary its create span re-reads right before the probe, and a peer replay
   // is a real write that may overwrite it: only a standing target looks for a seeded peer row.
-  const createdInRound = located.some(
-    ({ target: t }) => t.table === address?.target.table && t.pk === address.target.pk,
-  )
+  const createdInRound = binding?.custody === 'created_wire_key' || binding?.custody === 'canary'
   const peerRow =
     planted === null || address === null || createdInRound
       ? null

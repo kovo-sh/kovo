@@ -582,7 +582,8 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     ...(wireText ? [`wire: ${wireText}`] : []),
     ...(tacticLine === null ? [] : [sanitizer.text(tacticLine)]),
     ...ctx.detail.map(line => `detail: ${line}`),
-    ...[...ctx.notes.values()].map(noteLineOf),
+    // A note may quote a database cell: scrubbed like every other line the script sees.
+    ...[...ctx.notes.values()].map(n => sanitizer.text(noteLineOf(n))),
   ].map(clip)
   const hint = [...(r.hint ? [r.hint] : []), ...hostLines].join('\n')
   const span = rejectionSpanOf({

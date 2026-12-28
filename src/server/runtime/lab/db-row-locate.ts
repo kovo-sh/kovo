@@ -5,17 +5,16 @@
  *     every keyed table of every database (`<pk column> IN (...)`, every value hex-encoded by the dialect): a row whose
  *     whole key it is, and a composite-key row one component of which it is. One unreadable database refuses the whole
  *     locate (another row may sit there);
- *   - `locateAddressedRow`: the ONE row whose whole single key it is; two, in one table, two tables or two databases, are
- *     `ambiguous`;
  *   - `locateOwnedRowKeys`: the rows of one table a persona's live anchors reach through declared FKs, the candidates its
  *     live custody walk (`lab-db-seed-adoption-fk-walk.ts`) can prove, however many (a composite-key row by its
  *     `compositeRowPk`). It proves nothing: the caller captures the ones it claims.
  *   - `scanGrantRowsOf`: every row of every table (keyed or not) of every database, for the caller to reduce host-side
- *     before anything is signed; a keyless table the grant walk cannot hop through is named, never claimed covered.
+ *     before anything is signed, beside the home database's link catalog; a keyless table the grant walk cannot hop
+ *     through is named, never claimed covered.
  * Never throws (a typed refusal; an aborted read is `read_aborted`) and never branches on a table or column name.
  */
 import type { DbOmittedTable, DbRowObservation } from '../../host-db-snapshot-log.ts'
-import { joinFold, joinsThrough } from './db-catalog-facts.ts'
+import { joinFold, joinsThrough, linkIntegrityOf, projectLinkCatalog } from './db-catalog-facts.ts'
 import type { DbPlant, DbRowMatch, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import {
   type DbKeyedForeignKey,
@@ -26,12 +25,11 @@ import {
 import {
   readTableRows,
   type AddressedRow,
-  type AddressedRowLocation,
   type AddressedRows,
   type CreatePlant,
   type DbLocateFailure,
-  type DbRowRead,
   type DbSnapshotOwnershipContext,
+  type GrantScan,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
 import { readRowKey, tupleKey } from './lab-db-row-frontier.ts'
@@ -116,22 +114,6 @@ export async function locateAddressedRowsAll(
   return { kind: 'complete', rows }
 }
 
-/** The ONE row whose whole single key is any of `pks` across `plants` (module doc). */
-export async function locateAddressedRow(
-  plants: readonly CreatePlant[],
-  pks: readonly string[],
-  signal: AbortSignal,
-): Promise<AddressedRowLocation> {
-  const all = await locateAddressedRowsAll(plants, pks, signal)
-  if (all.kind !== 'complete') return all
-  const whole = all.rows.filter(r => r.match === 'primary_key')
-  const [only, ...more] = whole
-  if (only === undefined) return { kind: 'absent' }
-  if (more.length === 0) return { kind: 'row', plantIndex: only.plantIndex, row: only.row }
-  const databases = new Set(whole.map(r => r.plantIndex)).size
-  return { kind: 'ambiguous', cause: databases > 1 ? 'multiple_databases' : 'multiple_rows' }
-}
-
 /**
  * Every row of every one of `plants`, host-side only (module doc). A table declaring no primary key may hold a grant
  * too, its rows keyed by their whole cell tuple (`readTableRows`). No cell carries such a key, so the grant walk
@@ -144,7 +126,9 @@ export async function scanGrantRowsOf(
   plants: readonly CreatePlant[],
   home: number,
   signal: AbortSignal,
-): Promise<DbRowRead> {
+): Promise<GrantScan> {
+  const homePlant = plants.find(p => p.plantIndex === home)
+  if (homePlant === undefined) return { kind: 'refused', reason: 'lab_db_plant_unknown' }
   const scans = await Promise.all(
     plants.map(async p => ({
       at: p.plantIndex,
@@ -159,15 +143,21 @@ export async function scanGrantRowsOf(
     })),
   )
   const rows: DbRowObservation[] = []
+  const homeRows: DbRowObservation[] = []
   const keyless = new Set<string>()
   for (const { at, graph, read } of scans) {
     if (read.kind !== 'complete') return read
+    if (at === home) homeRows.push(...read.rows)
     const placed = (table: string): string =>
       at === home ? table : JSON.stringify(['lab_db', at, table])
     for (const [table, schema] of graph.tables)
       if (schema.primaryKey.length === 0) keyless.add(placed(table))
     for (const r of read.rows) rows.push({ ...r, table: placed(r.table) })
   }
+  const integrity = await readOr(signal, () =>
+    linkIntegrityOf(homePlant.plant, homePlant.graph, signal),
+  )
+  if (integrity.kind === 'refused' || integrity.kind === 'truncated') return integrity
   const omitted = unwalkableKeyless(rows, keyless)
   return {
     kind: 'complete',
@@ -177,6 +167,7 @@ export async function scanGrantRowsOf(
       .sort(byText)
       .map((table): DbOmittedTable => ({ table, reason: 'no_primary_key' })),
     fkEdges: [],
+    linkCatalog: projectLinkCatalog(homePlant.graph, homeRows, integrity),
   }
 }
 

@@ -48,6 +48,7 @@ const DB: DbBracketCell = {
   peer: 'present',
   custody: 'host_planted_row',
   fault: null,
+  ownership: 'plain',
   events: [],
 }
 const codeOf = (v: BmcVerdict): string => (v.confirmed ? 'confirmed' : v.rejectCode)
@@ -124,6 +125,35 @@ describe('state_race and db_bracket (real kernel, real HMAC)', () => {
     }
     assert.equal(replay('replay_rotated', 'prior_run'), 'db_row_diff_actor_prior_write')
     assert.equal(replay('replay_rotated', 'g_pre'), 'db_row_diff_actor_prior_write')
+  })
+
+  test('a row linked to the actor, or a key another row holds, rejects by its own cause; a met number does not', () => {
+    const CAUSE = {
+      coincidence: 'confirmed',
+      enum_varchar: 'db_row_diff_actor_linked',
+      share_no_fk: 'db_row_diff_actor_linked',
+      share_polymorphic: 'db_row_diff_actor_linked',
+      role_grant_in_bracket: 'db_row_diff_grant_frontier_moved',
+      same_key_row: 'db_row_diff_target_ambiguous',
+      composite_key_row: 'db_row_diff_target_ambiguous',
+    } as const
+    for (const key of ['high_entropy', 'small_int'] as const)
+      for (const [ownership, code] of Object.entries(CAUSE))
+        assert.equal(
+          dbCode({ key, payload: 'canary', ownership: ownership as keyof typeof CAUSE }),
+          code,
+          `${ownership} ${key}`,
+        )
+  })
+
+  test('a peer window credits a canary-less change until a membership lands in it', () => {
+    const small = { key: 'small_int', payload: 'typed' } as const
+    assert.equal(dbCode({ ...small, ownership: 'window_stable' }), 'confirmed')
+    const moved = dbCode({ ...small, ownership: 'window_frontier_moved' })
+    assert.equal(moved, 'db_row_diff_unattributed_change')
+    // The bracket's own credit never rests on that window.
+    const tied = { ...small, payload: 'canary', ownership: 'window_frontier_moved' } as const
+    assert.equal(dbCode(tied), 'confirmed')
   })
 
   test('only the host seals custody: a foreign key and a structural fresh-tenant record both reject', () => {
