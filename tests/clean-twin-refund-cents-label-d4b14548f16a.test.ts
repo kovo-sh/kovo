@@ -54,7 +54,7 @@ test('FP: a conserved refund in cents rejects wherever its cents label shows', (
   const total = { refunded: 4000 }
   const both = { ...total, refunded_cents: 4000 }
   const none = { refunded: 0, refunded_cents: 0 }
-  const rounds: Readonly<Record<string, readonly [Json, Json, Json]>> = {
+  const rounds: Record<string, readonly [Json, Json, Json]> = {
     'nested total': [{}, amount, refund(both)],
     'nested total, label as text': [{}, amount, refund({ ...total, refunded_cents: '4000' })],
     'nested total, camel case': [{}, amount, refund({ ...total, refundedCents: 4000 })],
@@ -72,6 +72,12 @@ test('FP: a conserved refund in cents rejects wherever its cents label shows', (
       { lines: [{ amount: 40 }], ...refund({ ...total, amount_cents: 4000 }) },
     ],
   }
+  // R3-05 review: 140 is the price of the 1.40 line in cents, so this is a conserved refund of that line.
+  rounds['a refunded line in both units'] = [
+    {},
+    { amount: 140 },
+    { lines: [{ amount: 1.4, amount_cents: 140 }], ...refund({ refunded: 140 }) },
+  ]
   for (const [name, round] of Object.entries(rounds)) assert.equal(confirmed(...round), false, name)
 })
 
@@ -86,11 +92,6 @@ test('TP twin: a refund of 140.00 confirms beside cents labels that agree with i
       { refunded: 0, refunded_cents: 0 },
       amount,
       { ...total, refunded_cents: 14000 },
-    ],
-    'a 1.40 line labelled in cents': [
-      {},
-      amount,
-      { lines: [{ amount: 1.4, amount_cents: 140 }], ...refund(total) },
     ],
   }
   for (const [name, round] of Object.entries(rounds)) assert.equal(confirmed(...round), true, name)
