@@ -94,7 +94,10 @@ export function KnownVulnsView({
   )
 }
 
-const SCORE_COLOR = { found: 'text-ok-text', missed: 'text-danger', not_scored: 'text-fg-subtle' }
+const SCORE_COLOR: Readonly<Record<KnownVuln['score']['kind'], string>> = {
+  ...{ found: 'text-ok-text', missed: 'text-danger' },
+  ...{ not_counted: 'text-fg-subtle', not_scored: 'text-fg-subtle' },
+}
 
 function FlawRow({
   runId,

@@ -15,20 +15,16 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { getTableColumns } from 'drizzle-orm'
-import { loadRunPersonaKeyring } from '../../../src/server/boundary/custody/vault.ts'
 import { kovoCredentialsDir } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseSessionId } from '../../../src/server/core/ids/custody-ids.ts'
 import { safeJsonParse } from '../../../src/server/core/ports/store-primitives.ts'
-import type { PersonaRow } from '../../../src/server/core/ports/storage-boundary-ports.ts'
-import { requireRedactionKeyring } from '../../../src/server/core/result/stage-result.ts'
 import type { NamedSecret } from '../../../src/server/redact.ts'
 import { sessionDbPath } from '../../../src/server/session-query/session-db.ts'
-import { personas } from '../../../src/server/storage/schema.ts'
 import type { Store } from '../../../src/server/store.ts'
 import { isMarkedCleaned } from '../collect/redact-copy.ts'
 import { openUntouched, type UntouchedDb } from './open-untouched.ts'
 import { columnsOf, runDbOf } from './run-index.ts'
+import { loadRunLogins, loginIdsOf, loginRowsOf } from './run-logins.ts'
 
 /** Whether the run's text may be shown, and the logins to take out of it first. */
 export type TextRule =
@@ -107,7 +103,7 @@ export class RunRecords {
     const { text } = this
     return this.storeOver(() => this.transcriptRoot(), () => {
       if (text.kind === 'withheld') throw new Error(text.reason)
-      return text.kind === 'cleaned_copy' ? [] : this.loginIds()
+      return text.kind === 'cleaned_copy' ? [] : loginIdsOf(this.opened.db, this.runId)
     })
   }
 
@@ -139,7 +135,7 @@ export class RunRecords {
       event: () => {},
       boundaryRows: {
         runKeyringPersonaIds,
-        listProjectPersonaRows: () => this.personaRows(),
+        listProjectPersonaRows: () => loginRowsOf(db, projectId),
       },
     }
     return store as unknown as Store
@@ -151,40 +147,12 @@ export class RunRecords {
     if (!existsSync(kovoCredentialsDir(this.dataDir)))
       return { kind: 'withheld', reason: 'this copy is not marked as cleaned' }
     try {
-      const store = this.storeOver(
-        () => this.dataDir,
-        () => this.loginIds(),
-      )
-      const keyring = loadRunPersonaKeyring(store, { id: this.runId, projectId: this.projectId })
-      return { kind: 'in_place', secrets: requireRedactionKeyring([keyring], 'run viewer') }
+      const run = { id: this.runId, projectId: this.projectId }
+      const secrets = loadRunLogins(this.opened.db, this.dataDir, run, 'run viewer')
+      return { kind: 'in_place', secrets }
     } catch {
       return { kind: 'withheld', reason: 'the run’s test logins could not be loaded' }
     }
-  }
-
-  private loginIds(): string[] {
-    return this.opened.db
-      .prepare('SELECT persona_id FROM run_persona_keyring WHERE run_id = ? ORDER BY rowid')
-      .all(this.runId)
-      .map(row => String(row.persona_id))
-  }
-
-  /** A column this run's Kovo did not have yet reads as null; one the logins cannot be found without throws. */
-  private personaRows(): PersonaRow[] {
-    const columns = Object.entries(getTableColumns(personas))
-    const { db } = this.opened
-    const rows = db.prepare('SELECT * FROM personas WHERE project_id = ?').all(this.projectId)
-    return rows.map(row => {
-      const entries = columns.map(([field, column]) => {
-        const value = row[column.name]
-        if (value !== undefined && value !== null)
-          return [field, column.mapFromDriverValue(value as never)]
-        if (column.notNull && !column.hasDefault)
-          throw new Error(`The saved login lacks ${column.name}.`)
-        return [field, null]
-      })
-      return Object.fromEntries(entries) as PersonaRow
-    })
   }
 
   /**
