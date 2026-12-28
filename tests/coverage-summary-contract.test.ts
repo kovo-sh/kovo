@@ -112,7 +112,11 @@ test('the live producer always satisfies the reader', () => {
     secrets: [],
     stopReason: 'completed',
   })
-  assert.deepEqual(built.surface, { kind: 'not_recorded' }, 'no saved route list is not zero routes')
+  assert.deepEqual(
+    built.surface,
+    { kind: 'not_recorded' },
+    'no saved route list is not zero routes',
+  )
   assert.deepEqual(readRunCoverageSummary(persisted(built)), { kind: 'valid', summary: built })
 })
 

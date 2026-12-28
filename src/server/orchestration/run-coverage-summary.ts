@@ -12,10 +12,7 @@ import {
   type RunCoverageSurface,
 } from '../../shared/coverage-summary.ts'
 import { assertNever } from '../../shared/run-status.ts'
-import {
-  concreteIdentityOf,
-  OperationTemplateIndex,
-} from '../core/coverage/operation-identity.ts'
+import { concreteIdentityOf, OperationTemplateIndex } from '../core/coverage/operation-identity.ts'
 import {
   surfaceOutcomeOf,
   type SurfaceAnswer,

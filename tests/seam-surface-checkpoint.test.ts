@@ -166,7 +166,13 @@ describe('surface checkpoint', () => {
     const { operations } = surface
     const phases = operations.flatMap(o => [...o.answers, ...o.proofs].map(f => f.phase))
     assert.deepEqual([...new Set(phases)], ['prior_run'])
-    const facts = { routes: [], moduleRoutes: [], observed: [], secrets: [], stopReason: 'completed' }
+    const facts = {
+      routes: [],
+      moduleRoutes: [],
+      observed: [],
+      secrets: [],
+      stopReason: 'completed',
+    }
     const { outcomes } = buildRunCoverageSummary({
       ...facts,
       checkpoint: { kind: 'loaded', surface },
