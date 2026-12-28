@@ -370,6 +370,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
       () => undefined,
       NO_SUBMITS,
       () => NO_LIVE_LEASE,
+      () => false,
     ).custody
     const port = createBrowserPort({
       openBrowser: async () => ({
@@ -454,6 +455,7 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
       () => notes++,
       NO_SUBMITS,
       () => NO_LIVE_LEASE,
+      () => false,
     )
     const doc = { url: `${APP}/continue?next=x`, resourceType: 'document' }
     // A subresource, a child-frame document and a POST to the URL never are the entry.
@@ -485,6 +487,7 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
       () => assert.fail('no entry'),
       NO_SUBMITS,
       () => NO_LIVE_LEASE,
+      () => false,
     )
     const out = await routeThrough(lease, {
       url: `${APP}/continue?next=x`,
@@ -503,6 +506,7 @@ describe('Gap 2B W1 live arm lease custody (sealed entry + refused-request recor
       () => undefined,
       NO_SUBMITS,
       () => NO_LIVE_LEASE,
+      () => false,
     )
     const custody: LiveNavCustody = lease.custody
     // The live page's own `onDenied` order: stamp into custody first, then count the denial on the ledger.

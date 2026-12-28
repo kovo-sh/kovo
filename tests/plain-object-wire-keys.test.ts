@@ -70,6 +70,7 @@ describe('fulfillHeaders round-trips Object.prototype-named wire headers', () =>
       () => undefined,
       () => [],
       () => NO_LIVE_LEASE,
+      () => false,
     )
     let headers: Record<string, string> | undefined
     const route: WireTapRoute = {

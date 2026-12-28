@@ -108,6 +108,7 @@ import {
   type DeniedRequest,
   type RootNavAttempt,
 } from './wire-tap-nav-ledger.ts'
+import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
@@ -349,6 +350,7 @@ export async function openIsolatedLivePage(
     () => navLedger.noteRootDocumentResponse(),
     () => navLedger.submitResponses(),
     () => witness.witness(),
+    isGrantedLabOrigin({ allowLocalLab, grant }),
   )
   const onDenied = (denied: DeniedRequest): void => {
     if (deniesOrigin(denied)) blockedOrigins.add(denied.origin)
