@@ -388,7 +388,7 @@ describe('2. a conviction with an unestablished claim goes back to its reviewer 
     const r = await reviewed(t, [WRONG, unreadable, unreadable, RIGHT, reports()])
     assert.deepEqual(
       [r.outcomes, r.bodies.length, r.sentBack],
-      [...[{ 'abstain.span_claim_check_failed': 1 }, 3, 0]],
+      [...[{ 'abstain.span_claim_decode_failed': 1 }, 3, 0]],
     )
   })
 })
@@ -445,7 +445,7 @@ describe('3. a cited restriction has to apply where the claim says it does', () 
       const replies = [convicts(claim), reports({ claim, evidence }), convicts(claim), reports()]
       const r = await reviewed(t, replies, source)
       assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0])
-      assert.deepEqual([r.bodies.length, r.sentBack], [2, 0], 'a contradiction is final')
+      assert.deepEqual([r.bodies.length, r.sentBack], [3, 1], 'the same call keeps its finding')
       const [, check] = r.bodies as [string, string]
       const wire = (text: string): string => JSON.stringify(text).slice(1, -1)
       for (const line of source) assert.ok(check.includes(wire(line)), 'the check reads the lines')

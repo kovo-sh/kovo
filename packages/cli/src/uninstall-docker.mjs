@@ -13,7 +13,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  containerOwner, engineTime, imagesKovoUsed, isKovoImage, kovoSince, networkOwner, readImages, volumeOwner,
+  containerOwner, engineTime, imagesKovoUsed, isKovoImage, isProxyImage, kovoSince, networkOwner, readImages, volumeOwner,
 } from './docker-leftovers.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDownAll } from './lab-down.mjs'
@@ -136,7 +136,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     try {
       const runtime = await stackRuntime(ctx, config)
       own = isOwnEngine(runtime)
-      const docker = args => runStackDocker(ctx, config, args)
+      const docker = (args, options) => runStackDocker(ctx, config, args, options)
       // Before the stop: Compose goes by the project name, so it would stop the other Kovo's containers.
       const state = own ? null : await readEngine(docker)
       const left = state === null ? null : leaveToOther(state)
@@ -285,7 +285,8 @@ async function removeData({ docker, command, down }, names, report) {
 
 /**
  * Remove the images Kovo built for labs or publishes, and name in `report` those that stay: one that another container
- * uses, and one that Kovo worked with but the user may have pulled. An image that was there before Kovo is not mentioned.
+ * uses, and one that Kovo worked with but the user may have pulled. An image that was there before Kovo is not mentioned,
+ * except the stack's proxy image.
  * @param {Target} target @param {import('./docker-leftovers.mjs').KovoNames} names @param {string[]} pulled
  * @param {DockerReport} report @returns {Promise<StepResult>}
  */
@@ -295,11 +296,14 @@ async function removeImages({ docker, command, ran, since }, names, pulled, repo
   const usersOf = image => containers.filter(c => c.image === image.id).map(c => c.name)
   const free = before.filter(image => usersOf(image).length === 0)
   const refs = [...pulled, names.kovoImage, names.workerImage]
-  const unsure = imagesKovoUsed(free, { ran, refs }, before).filter(image => (engineTime(image.tagged) ?? since) >= since)
+  const unsure = imagesKovoUsed(free, { ran, refs }, before)
+    // A Kovo that was deleted by hand left its proxy image: that is older than anything of this Kovo's.
+    .filter(image => isProxyImage(image) || (engineTime(image.tagged) ?? since) >= since)
 
   /** @type {Map<string, string>} */
   const refused = new Map()
   const ours = free.filter(isKovoImage)
+  const sizeBefore = ours.length > 0 ? await imagesTotal(docker) : null
   for (const image of ours) {
     const res = await docker(['image', 'rm', ...imageRefs(image)])
     if (res.code !== 0) refused.set(image.id, lastLine(res))
@@ -310,9 +314,17 @@ async function removeImages({ docker, command, ran, since }, names, pulled, repo
   const stay = after.filter(image => unsure.some(u => u.id === image.id))
   if (stay.length > 0) {
     report.keptImages.push(...stay.map(kept))
-    report.notes.push(
-      `Still in your Docker: ${listed(stay)}. Kovo's labs used these images, but Kovo cannot tell whether you had them for ` +
-      `something else, so it did not delete them. If nothing else needs them: \`${command(['image', 'rm', ...stay.flatMap(imageRefs)])}\`.`)
+    const remove = images => `\`${command(['image', 'rm', ...images.flatMap(imageRefs)])}\``
+    const [proxy, labs] = [stay.filter(isProxyImage), stay.filter(image => !isProxyImage(image))]
+    if (labs.length > 0) {
+      report.notes.push(
+        `Still in your Docker: ${listed(labs)}. Kovo's labs used these images, but Kovo cannot tell whether you had them for ` +
+        `something else, so it did not delete them. If nothing else needs them: ${remove(labs)}.`)
+    }
+    if (proxy.length > 0) {
+      report.notes.push(`Still in your Docker: ${listed(proxy)}. This image may be Kovo's: Kovo uses it, but others do too, so Kovo ` +
+        `did not delete it. If nothing else needs it: ${remove(proxy)}.`)
+    }
   }
   const left = after.filter(image => isKovoImage(image) && usersOf(image).length === 0)
   if (left.length > 0) {
@@ -323,8 +335,34 @@ async function removeImages({ docker, command, ran, since }, names, pulled, repo
       fixes: [{ command: command(['image', 'rm', ...left.flatMap(imageRefs)]), why: "Delete Kovo's images." }],
     }
   }
-  const size = sizeText(ours.reduce((sum, image) => sum + image.size, 0))
-  return ours.length > 0
-    ? { kind: 'done', detail: `Removed ${ours.length} image(s) of Kovo's (${size}): ${ours.map(imageName).join(', ')}.` }
-    : { kind: 'skipped', reason: "Docker has no unused image of Kovo's." }
+  if (ours.length === 0) return { kind: 'skipped', reason: "Docker has no unused image of Kovo's." }
+  const freed = sizeBefore === null ? null : freedText(sizeBefore, await imagesTotal(docker))
+  const size = freed === null ? '' : ` (Docker's images now take ${freed} less)`
+  return { kind: 'done', detail: `Removed ${ours.length} image(s) of Kovo's${size}: ${ours.map(imageName).join(', ')}.` }
+}
+
+/** `docker system df` also measures every volume, which can take minutes: no number is worth that wait. */
+const TOTAL_TIMEOUT_MS = 20_000
+const UNIT_BYTES = Object.freeze({ B: 1, kB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12 })
+
+/**
+ * What all images take together, as Docker counts it: images share layers, so their own sizes do not add up. Null when Docker
+ * does not say.
+ * @param {Docker} docker @returns {Promise<number | null>}
+ */
+async function imagesTotal(docker) {
+  const res = await docker(['system', 'df', '--format', '{{.Type}}={{.Size}}'], { timeoutMs: TOTAL_TIMEOUT_MS })
+  const said = res.code === 0 ? /^Images=([\d.]+)(B|kB|MB|GB|TB)\s*$/m.exec(res.stdout) : null
+  return said === null ? null : Number(said[1]) * UNIT_BYTES[/** @type {keyof typeof UNIT_BYTES} */ (said[2])]
+}
+
+/**
+ * The difference of two totals; null when there is none to tell. Docker rounds a total to four digits, so a difference that is
+ * only a few of the last digit says nothing.
+ * @param {number} before @param {number | null} after
+ */
+function freedText(before, after) {
+  if (after === null || after >= before) return null
+  const lastDigit = 10 ** (Math.floor(Math.log10(before)) - 3)
+  return before - after >= 10 * lastDigit ? sizeText(before - after) : null
 }

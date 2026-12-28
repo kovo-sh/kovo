@@ -14,7 +14,12 @@ import { isWellCitedInsufficient, MISSING_FACT_QUESTION } from './insufficient-e
 import { convictionBeforeSpanClaimOf, type AdjudicatedOutcome } from './reviewer-reply.ts'
 import { verifyCitedSpans } from './span-attestor.ts'
 import type { SpanClaimOutcome } from './span-claim-check.ts'
-import { checkSpanClaims, unestablishedCorrectionOf, verdictCardOf } from './span-claim-review.ts'
+import {
+  checkSpanClaims,
+  contradictedCorrectionOf,
+  unestablishedCorrectionOf,
+  verdictCardOf,
+} from './span-claim-review.ts'
 import { decodeSubmitVerdict } from './submit-verdict.ts'
 
 export type CountSpanClaim = (outcome: SpanClaimOutcome) => void
@@ -87,11 +92,11 @@ interface ConversationEnd {
 
 /**
  * One conversation and what it settles with. A verdict is checked while the conversation is open: a conviction with a claim
- * the check found not established goes back once with the exact finding, and the call that follows is assessed whole, from
- * scratch. One it contradicted, or whose check contradicted itself, settles the conversation whatever follows. A reviewer
- * that repeats an assessed call, or ends without another, keeps what that call settled: the same claims are never checked
- * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing, unless a
- * conviction was sent back before it.
+ * the check contradicted or found not established goes back once with the exact finding, and the call that follows is
+ * assessed whole, from scratch. A second such finding, or a check that contradicted itself, settles the conversation
+ * whatever follows. A reviewer that repeats an assessed call, or ends without another, keeps what that call settled: the
+ * same claims are never checked twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once
+ * which fact is missing, unless a conviction was sent back before it.
  */
 async function converse(
   pass: Tier2JudgedPass,
@@ -100,7 +105,7 @@ async function converse(
 ): Promise<ConversationEnd> {
   /** The submissions assessed inside the conversation, in order. */
   const assessed: { readonly args: string; readonly end: Adjudication }[] = []
-  /** The conviction the check refuted: nothing submitted later replaces it. */
+  /** The conviction the check withheld for good: nothing submitted later replaces it. */
   let refuted: Adjudication | null = null
   let sentBack = false
   let clarified = false
@@ -109,27 +114,33 @@ async function converse(
     return assessed.find(a => a.args === text)?.end
   }
   const correctionOf: VerdictCorrection = async args => {
-    if (refuted !== null || sentBack || endOf(args) !== undefined) return null
+    if (refuted !== null || endOf(args) !== undefined) return null
     const end = await assess(pass, sealed, args, tally.checked)
     assessed.push({ args: JSON.stringify(args), end })
     if (end.kind !== 'replied') return null
     const { spanClaim } = end
     switch (spanClaim.kind) {
-      case 'contradicted':
       case 'self_inconsistent':
         refuted = end
         return null
+      case 'contradicted':
       case 'not_established':
+        if (sentBack) {
+          refuted = end
+          return null
+        }
         sentBack = true
         tally.sentBack()
-        return unestablishedCorrectionOf(spanClaim.detail)
+        return spanClaim.kind === 'contradicted'
+          ? contradictedCorrectionOf(spanClaim.detail)
+          : unestablishedCorrectionOf(spanClaim.detail)
       case 'consistent':
       case 'decode_failed':
         break
       default:
         return assertNever(spanClaim, 'SpanClaimFinding')
     }
-    if (clarified || !isWellCitedInsufficient(end.reply, end.checks)) return null
+    if (sentBack || clarified || !isWellCitedInsufficient(end.reply, end.checks)) return null
     clarified = true
     tally.clarified()
     return MISSING_FACT_QUESTION

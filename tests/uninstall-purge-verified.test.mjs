@@ -132,6 +132,7 @@ function fakeDocker({
     if (group === 'context') return ok('unix:///var/run/docker.sock\n')
     if (group === 'info') return ok('[]\n')
     if (group === 'version') return ok('29.0.0\n')
+    if (group === 'system') return ok('Images=0B\n')
     if (group === 'ps')
       return list(
         args[1] === '-q' ? state.containers.filter(c => c.running) : state.containers,

@@ -118,7 +118,9 @@ export function fitProbe(probe: SpanClaimProbe, otherBytes: number): FittedProbe
       else high = middle
     }
     const json = cutProbeJsonOf(probe, scope, low)
-    return { kind: 'bodies_cut', notice: noticeOf(scope, low), json }
+    // A bound inside a surrogate pair shows one unit less, so the notice states that length.
+    const shown = low > 0 && cutProbeJsonOf(probe, scope, low - 1) === json ? low - 1 : low
+    return { kind: 'bodies_cut', notice: noticeOf(scope, shown), json }
   }
   const background = cutTo('background')
   return fits(background.json) ? background : cutTo('every_body')

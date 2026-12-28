@@ -410,6 +410,7 @@
     "src/server/kernel/support/refusal-request-echo.ts",
     "src/server/kernel/support/replay-envelope-guard.ts",
     "src/server/kernel/support/request-credentials.ts",
+    "src/server/kernel/support/request-idempotency-keys.ts",
     "src/server/kernel/support/request-plane-diffs.ts",
     "src/server/kernel/support/request-target-canon.ts",
     "src/server/kernel/support/resource-identity.ts",
@@ -6165,6 +6166,16 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/request-idempotency-keys.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
     },
     {

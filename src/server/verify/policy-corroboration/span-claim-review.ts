@@ -24,6 +24,16 @@ only what they show, and choose the label the remaining evidence supports: when 
 establishes it, that is another label, not the same violation reworded. Then call ${SUBMIT_VERDICT_TOOL_NAME} again. This is the only
 correction: the whole check runs again on it, and any finding ends this review without a verdict.`
 
+/** The one answer to a conviction with a claim the evidence contradicts: the exact finding, no hint of a label. */
+export const contradictedCorrectionOf = (detail: string): string => `\
+${SUBMIT_VERDICT_TOOL_NAME} rejected (span_claim_mismatch): a separate check of your claims against the lines you cited
+and the recorded exchanges found evidence that contradicts them (claim -> evidence):
+  ${detail}
+Read that evidence again and decide anew. State only what the cited lines and the recorded exchanges show, and choose the label
+the remaining evidence supports: when the violation rests on a contradicted claim, that is another label, not the same
+violation reworded. Then call ${SUBMIT_VERDICT_TOOL_NAME} again. This is the only correction: the whole check runs again on it, and
+any finding ends this review without a verdict.`
+
 /** A decoded verdict with the check of each cited span (`checks`: one per citation, in order). */
 export const verdictCardOf = (
   reply: DefenseAttorneyReply,

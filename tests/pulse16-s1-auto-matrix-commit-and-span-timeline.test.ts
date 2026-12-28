@@ -71,6 +71,8 @@ const leadDoc: DefenseCaseDoc = {
       status: 200,
       request: NONE,
       response: { kind: 'full', text: '{"id":5}' },
+      requestContentType: null,
+      responseContentType: null,
     },
     {
       step: 2,
@@ -80,6 +82,8 @@ const leadDoc: DefenseCaseDoc = {
       status: 404,
       request: NONE,
       response: { kind: 'full', text: '{"error":1}' },
+      requestContentType: null,
+      responseContentType: null,
     },
     {
       step: 1,
@@ -89,6 +93,8 @@ const leadDoc: DefenseCaseDoc = {
       status: 200,
       request: NONE,
       response: { kind: 'full', text: '{"id":5}' },
+      requestContentType: null,
+      responseContentType: null,
     },
     {
       step: 3,
@@ -98,6 +104,8 @@ const leadDoc: DefenseCaseDoc = {
       status: 200,
       request: NONE,
       response: { kind: 'full', text: '{"items":[],"totalCount":0}' },
+      requestContentType: null,
+      responseContentType: null,
     },
   ],
   observedDenials: [

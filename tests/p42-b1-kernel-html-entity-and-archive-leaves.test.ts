@@ -393,14 +393,21 @@ describe('P42-B1 exported_artifact_read: whole archive probe leaves (wire-archiv
     rejects(zipped(zip, { responseBinary: null }), 'artifact_omits_canary')
   })
 
-  it('a pre-plant archive response is never read as canary-free (fail closed)', () => {
+  it('a whole clean pre-plant archive is read as canary-free, one carrying the canary rejects (P71-1)', () => {
+    const seen = anon({
+      exchangeId: 'landing',
+      at: 50,
+      pathAndQuery: '/sample.zip',
+      ...heldBytes(deflatedZip(CANARY), 'application/zip'),
+    })
+    rejects(request({}, [seen]), 'canary_seen_before_plant')
     const preplant = anon({
       exchangeId: 'landing',
       at: 50,
       pathAndQuery: '/sample.zip',
       ...heldBytes(deflatedZip('-'), 'application/zip'),
     })
-    rejects(request({}, [preplant]), 'canary_seen_before_plant')
+    confirms(request({}, [preplant]))
   })
 })
 

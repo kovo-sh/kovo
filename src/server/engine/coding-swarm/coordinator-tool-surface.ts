@@ -100,8 +100,7 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'family that no worker claimed a lead on, each row {method, pathTemplate, origin, answeringPersonas (persona to ' +
     'statuses), personaCoverage (cross_persona_2xx, single_persona_2xx: only a replay as another persona is missing, ' +
     'redirect_only, unserved), proveAttempts, outstandingProofFamilies (authz, input_execution, header_contract)}, ' +
-    'first-seen order; several ?query variants of one REST path are one row under the bare path. rows ' +
-    'holds the ones new or changed since your previous call (all of them on the first), unchanged counts the ones you ' +
+    'first-seen order. rows holds the ones new or changed since your previous call (all of them on the first), unchanged counts the ones you ' +
     'already have, removed names the ones judged or claimed since. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
