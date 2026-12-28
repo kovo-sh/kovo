@@ -519,6 +519,18 @@ const isRefundRecord = (response: unknown, node: object): boolean => {
   )
 }
 /**
+ * R3-05 review of 8a0aaa733e3c: whether `node`, a refund record (`isRefundRecord`), shows its amount to be the refund's
+ * without any request or total: a `refund` record, or a root that holds nothing but the amount and its refund id. Any other
+ * holder of a refund id may be an order or payment that names itself by another key and points at its latest refund
+ * (`{ payment_id: 'pay_9', amount_cents: 15000, refund_id: 're_1' }`), so its amount must be the one its request asked for.
+ */
+const showsRefundAlone = (response: unknown, node: object): boolean =>
+  (node === response &&
+    Object.keys(node).every(k =>
+      [...ECON_KEYS.actRefund, ...ECON_KEYS.refundId].includes(k.toLowerCase()),
+    )) ||
+  findBfsField(response, ['refund'], v => (v === node ? true : undefined), false) === true
+/**
  * Whether several responses are each a record of their own: the same members, and a different id in each (the explicit
  * refund id, else the bare `id`). The one order or payment that every refund updates shows the same `id` each time. The
  * tenders of a split payment differ too, so this alone proves no refund.
@@ -543,13 +555,17 @@ function areDistinctRecords(responses: readonly unknown[]): boolean {
 /**
  * c60-23d9a73d48: each refund response's own amount in cents. One labelled in cents counts only in the refund's own
  * record (`isRefundRecord`), so the `amount_cents` of a payment or a fee is no refund. When any response shows an amount
- * without a label, the amounts count only if together they are exactly the growth of the order's total in cents.
+ * without a label, the amounts count only if together they are exactly the growth of the order's total in cents. Where the
+ * baseline shows no refund total, the final one may count earlier refunds, so it can equal the gross amount of the order;
+ * each unlabelled amount must then be proven the refund's own (`proven`), as a labelled one must without `finTotal`.
  *
  * 8a0aaa733e3c: one at the root of a response that is not shown to be the refund counts only when the order's final
  * refund total caps it (`finTotal`, `windowRefunds`), or when the responses are distinct records (`areDistinctRecords`)
  * and it is the amount its own request asked for (`requested`): refunds of a split payment may answer with each tender's
  * gross amount. `finTotal` is `undefined` when the baseline shows no refund total or the paid amount moved: a total beside
  * a paid amount net of refunds caps nothing.
+ * Stated limit: a request for more than was paid that is silently clamped, and answered with the requested amount beside a
+ * refund id, still counts; on the wire it is the same as the refund itself.
  * Stated limit (fail closed): a single `{ id: 're_1', amount_cents: 14000 }` without a final total is refused, since on
  * the wire it is the same as the payment of a partly paid order.
  */
@@ -574,18 +590,26 @@ export function refundAmountsInCents(
       nodeWhere(n => n === r) ??
       nodeWhere(n => heldUnder(n, K.actRefundCents).length === 0)
     if (node === undefined) return { labelled: true, value: undefined }
-    if (heldUnder(node, K.actRefundCents).length === 0)
-      return { labelled: false, value: heldUnder(node, K.actRefundUnlabelled)[0] }
-    const cents = labelledCents(node, K.actRefundCents, K.actRefundUnlabelled),
-      counts =
-        finTotal !== undefined || isRefundRecord(r, node) || (distinct && requested[i] === cents)
-    return { labelled: true, value: counts ? cents : undefined }
+    const proven = (amount: number | undefined): boolean =>
+      isRefundRecord(r, node)
+        ? showsRefundAlone(r, node) || requested[i] === amount
+        : distinct && requested[i] === amount
+    if (heldUnder(node, K.actRefundCents).length === 0) {
+      const plain = heldUnder(node, K.actRefundUnlabelled)[0]
+      return {
+        labelled: false,
+        value: totals.baseline !== undefined || proven(plain) ? plain : undefined,
+      }
+    }
+    const cents = labelledCents(node, K.actRefundCents, K.actRefundUnlabelled)
+    return { labelled: true, value: finTotal !== undefined || proven(cents) ? cents : undefined }
   })
   const values = amounts.map(a => a.value)
   if (amounts.every(a => a.labelled)) return values
   const sum = values.reduce<number>((n, v) => n + (v ?? 0), 0),
     growth = totals.final === undefined ? undefined : totals.final - (totals.baseline ?? 0)
-  return growth === sum ? values : responses.map(() => undefined)
+  const known = amounts.every(a => a.labelled || a.value !== undefined)
+  return known && growth === sum ? values : responses.map(() => undefined)
 }
 /** The one refund amount a JSON request asks for; `undefined` without one, or when its body has no single reading. */
 export function requestedRefund(e: HEntry | undefined): number | undefined {

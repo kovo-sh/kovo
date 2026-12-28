@@ -25,6 +25,10 @@ const POINTER = corpus.find(
   c => c.id === 'r305-review-8a0aaa733e3c-gross-order-points-at-refund-fp',
 )!
 const NESTED = corpus.find(c => c.id === 'r305-over-refund-nested-payment-8a0aaa733e3c-fp')!
+const KEYED = corpus.find(c => c.id === 'r305-review-0eeb0578ae-keyed-payment-points-at-refund-fp')!
+const UNREAD = corpus.find(
+  c => c.id === 'r305-review-0eeb0578ae-unlabelled-gross-unread-baseline-fp',
+)!
 type Json = Record<string, unknown>
 
 /** `seed` (100.00 paid, no refund total) with every refund request holding `sent`, answered with `answers`. */
@@ -122,6 +126,31 @@ test('FP: a refund_id that names no refund, or two of them, prove nothing', () =
   )
 })
 
+test('FP: a payment keyed by another name that points at its refund needs the requested amount', () => {
+  assert.equal(replayCase(KEYED).confirmed, false, 'pin')
+  const keyed = { payment_id: 'pay_9', ...GROSS, refund_id: 're_1', state: 'refunded' }
+  assert.equal(confirmed([keyed]), false, 'no amount requested')
+  assert.equal(confirmed([keyed], {}, { amount: 10_000 }), false, 'the paid amount requested')
+  assert.equal(
+    confirmed([{ id: '1001', payment: { ...GROSS, refund_id: 're_1' } }]),
+    false,
+    'a nested payment without an id',
+  )
+})
+
+test('FP: an unlabelled gross amount equal to a total that counts earlier refunds is no refund', () => {
+  assert.equal(replayCase(UNREAD).confirmed, false, 'pin')
+  const net = { paid_cents: 0, refunded_cents: 15_000 }
+  const gross = { id: '1001', amount: 15_000 }
+  assert.equal(confirmed([gross], net), false, 'order')
+  assert.equal(confirmed([{ order: gross }], net), false, 'nested order')
+  assert.equal(confirmed([gross, { refund_id: 're_1', ...GROSS }], net), false, 'beside a refund')
+  const steady = { refunded_cents: 15_000 }
+  assert.equal(confirmed([gross], steady, {}, { refunded_cents: 0 }), true, 'TP: baseline total 0')
+  const refund = { refund_id: 're_1', order_id: '1001', amount: 15_000 }
+  assert.equal(confirmed([refund], steady, { amount: 15_000 }), true, 'TP: the refund itself')
+})
+
 test('a refund total beside a paid amount net of refunds never caps a gross payment', () => {
   const before = { refunded_cents: 6000 }
   const paid = { id: 'pay_9', amount_cents: 12_000 }
@@ -132,7 +161,9 @@ test('a refund total beside a paid amount net of refunds never caps a gross paym
 
 test('TP twin: the refund itself, or the order total, above the paid amount confirms', () => {
   const REFUND = { amount_cents: 15_000 }
-  assert.equal(confirmed([{ refund_id: 're_1', order_id: '1001', ...REFUND }]), true, 'refund_id')
+  const receipt = { refund_id: 're_1', order_id: '1001', ...REFUND }
+  assert.equal(confirmed([receipt], {}, REFUND), true, 'refund_id, as requested')
+  assert.equal(confirmed([{ refund_id: 're_1', ...REFUND }]), true, 'only a refund_id')
   assert.equal(confirmed([{ id: 're_1', refund_id: 're_1', ...REFUND }]), true, 'the same id twice')
   assert.equal(confirmed([{ ...order, refund: { id: 're_1', ...REFUND } }]), true, 'refund record')
   assert.equal(confirmed([REFUND]), true, 'nothing but the amount')

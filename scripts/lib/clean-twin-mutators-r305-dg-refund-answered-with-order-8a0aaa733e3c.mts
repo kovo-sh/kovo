@@ -4,8 +4,8 @@
  *
  * Distilled from P0 kernel-r305-qa-c60-23d9a73d4-a90aeb55159a-p0-0eeb0578ae: `over_refund` took the root of every refund
  * response for the refund itself. The mutant takes a confirming `over_refund` corpus round and makes it one conserved
- * full refund, sent without a body, of a 150.00 order of which 100.00 was paid. No read shows a refund total, except in
- * the last shape. Every action answers with:
+ * full refund, sent without a body, of a 150.00 order of which 100.00 was paid. No read shows a refund total, except where
+ * a shape says so. Every action answers with:
  *   - `order`: the updated order;   - `payment`: its payment, whose id no read shows;
  *   - `tenders`: another payment of the order each time (a split payment);
  *   - `order_with_refund`: the updated order, holding a `refund` record that shows no amount;
@@ -14,6 +14,9 @@
  *   - `nested_payment_with_refund_id`: the order, holding its payment, which points at its latest refund;
  *   - `net_paid_gross_payment`: a 120.00 payment. Here the reads show the paid amount net of refunds, and their refund
  *     total grows from 60.00 to 140.00, so that total caps nothing.
+ *   - `keyed_payment_with_refund_id`: its payment, named by `payment_id`, which points at its latest refund;
+ *   - `unlabelled_order_unread_total`: the updated order with an unlabelled gross `amount`. The final read shows the paid
+ *     amount net of refunds beside a refund total of 150.00, which also counts a refund the baseline did not show.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -39,6 +42,8 @@ export const R305_DG_VARIANTS = {
     'order_with_null_refund_id',
     'nested_payment_with_refund_id',
     'net_paid_gross_payment',
+    'keyed_payment_with_refund_id',
+    'unlabelled_order_unread_total',
   ],
 } as const
 export type R305DgMutatorName = keyof typeof R305_DG_VARIANTS
@@ -61,15 +66,24 @@ const ANSWER: { readonly [K in Shape]: (nth: number) => Rec } = {
     payment: { id: 'clean_twin_dg_pay', ...GROSS, refund_id: `clean_twin_dg_re_${n}` },
   }),
   net_paid_gross_payment: () => ({ id: 'clean_twin_dg_pay', amount_cents: 12_000 }),
+  keyed_payment_with_refund_id: n => ({
+    payment_id: `clean_twin_dg_pay_${n}`,
+    ...GROSS,
+    refund_id: `clean_twin_dg_re_${n}`,
+  }),
+  unlabelled_order_unread_total: () => ({ id: '1001', amount: 15_000, state: 'refunded' }),
 }
 /** The paid amount and refund total the baseline and final reads show. */
-const readsOf = (shape: Shape): { readonly base: Rec; readonly fin: Rec } =>
-  shape === 'net_paid_gross_payment'
+const readsOf = (shape: Shape): { readonly base: Rec; readonly fin: Rec } => {
+  if (shape === 'unlabelled_order_unread_total')
+    return { base: { paid_cents: 10_000 }, fin: { paid_cents: 0, refunded_cents: 15_000 } }
+  return shape === 'net_paid_gross_payment'
     ? {
         base: { paid_cents: 10_000, refunded_cents: 6000 },
         fin: { paid_cents: 2000, refunded_cents: 14_000 },
       }
     : { base: { paid_cents: 10_000 }, fin: { paid_cents: 10_000 } }
+}
 
 const answerRefundWithGrossRecord =
   (shape: Shape) =>
