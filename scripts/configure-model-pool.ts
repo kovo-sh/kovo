@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // @keep-rare: provider pool setup during worker onboarding and key changes
+// @coord-callable: configure or update model profiles and protocols in kovo.sqlite via saveModelProvider/saveModelProfile
 /**
  * Key-safe 3-tier DeepSeek V4.1 Flash model pool configurator (Track E1) — internal benchmark
  * tooling only. These tiers deliberately live here, never in product `src/**` (enforced by
@@ -13,6 +14,9 @@
  * default tier, so only `--profile-filter` runs ever select them). Given alone, they touch no other profile.
  * Runs that use these tiers must register `scripts/lib/benchmark-provider-hooks.ts`.
  *
+ * `--list` and `--profile-id` / `--name` are standalone modes over the profiles already stored: they never upsert a
+ * preset. A protocol change re-mints the provider's credential and `.pin` sidecar through `saveModelProvider`.
+ *
  * Security invariant: NEVER prints, logs, or interpolates any API key value.
  */
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
@@ -20,13 +24,18 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { openProviderKeyReader, saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import {
+  checkModelConnection,
   listModelProfiles,
   normalizeModelEndpoint,
+  resolveCredentialsDir,
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
+import { parseProviderRouting } from '../src/server/runtime/llm/provider-routing.ts'
 import { Store } from '../src/server/store.ts'
-import type { PublicModelProfile } from '../src/domain.ts'
+import { modelOnProviderInput } from '../src/domain.ts'
+import type { ProviderRouting, PublicModelProfile, ThinkingLevel } from '../src/domain.ts'
 
 export type PoolPresetKey = 'morph' | 'opencode' | 'vercel-muse-ember' | 'vercel-ergo'
 
@@ -341,6 +350,308 @@ function vercelKeySourceFromCli(envFlag: boolean | undefined, keyFile: string | 
   return { kind: 'env', value }
 }
 
+// --- `--list` and in-place updates of stored profiles -------------------------------------------------------------
+
+type ProfileSelector =
+  | { readonly kind: 'id'; readonly id: string }
+  | { readonly kind: 'name'; readonly name: string }
+
+const UPDATE_PROTOCOLS = ['responses', 'chat-completions'] as const
+type UpdateProtocol = (typeof UPDATE_PROTOCOLS)[number]
+
+/** CLI spelling -> stored level; the stored spellings are accepted too, so a value printed by `--list` round-trips. */
+const THINKING_LEVEL_BY_FLAG: ReadonlyMap<string, ThinkingLevel> = new Map([
+  ['none', 'off'],
+  ['off', 'off'],
+  ['low', 'low'],
+  ['medium', 'medium'],
+  ['high', 'high'],
+  ['max', 'xhigh'],
+  ['xhigh', 'xhigh'],
+])
+
+/** Requested changes; an absent field keeps the stored value (`providerRouting: null` clears the routing). */
+interface ProfileChanges {
+  readonly protocol?: UpdateProtocol
+  readonly priority?: number
+  readonly enabled?: boolean
+  readonly thinkingLevel?: ThinkingLevel
+  readonly providerRouting?: ProviderRouting | null
+}
+
+interface UpdateModelProfileOptions {
+  readonly dataDir: string
+  readonly selector: ProfileSelector
+  readonly changes: ProfileChanges
+  readonly forceSharedProvider: boolean
+  readonly verifyConnection: boolean
+}
+
+/** Whether the stored key reads back under its pin; only enabled profiles are checked. */
+type PinCheck =
+  | { readonly kind: 'valid' }
+  | { readonly kind: 'invalid'; readonly reason: string }
+  | { readonly kind: 'unchecked' }
+
+interface StoredProfileSummary {
+  readonly profile: PublicModelProfile
+  readonly pin: PinCheck
+}
+
+const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** Open an existing data dir: a mistyped `--data-dir` fails instead of creating an empty store. */
+function openExistingStore(rawDataDir: string): Store {
+  const dataDir = expandHome(rawDataDir)
+  if (!existsSync(join(dataDir, 'kovo.sqlite'))) throw new Error(`no kovo.sqlite in data dir: ${dataDir}`)
+  return new Store(dataDir, { autoRecover: false })
+}
+
+function requireProviderRow(storage: Store, providerId: string) {
+  const provider = storage.modelProviderRows.find(providerId)
+  if (!provider) throw new Error(`model provider ${providerId} is missing.`)
+  return provider
+}
+
+function checkPin(storage: Store, profile: PublicModelProfile): PinCheck {
+  if (!profile.enabled) return { kind: 'unchecked' }
+  try {
+    openProviderKeyReader(storage).read(requireProviderRow(storage, profile.providerId))
+    return { kind: 'valid' }
+  } catch (err) {
+    return { kind: 'invalid', reason: errorMessage(err) }
+  }
+}
+
+function summarizeStoredProfiles(storage: Store): StoredProfileSummary[] {
+  return listModelProfiles(storage).map(profile => ({ profile, pin: checkPin(storage, profile) }))
+}
+
+function listStoredProfiles(dataDir: string): StoredProfileSummary[] {
+  const storage = openExistingStore(dataDir)
+  try {
+    return summarizeStoredProfiles(storage)
+  } finally {
+    storage.close()
+  }
+}
+
+const describeProfiles = (profiles: ReadonlyArray<{ id: string; name: string }>): string =>
+  profiles.map(p => `"${p.name}" (${p.id})`).join(', ')
+
+function selectStoredProfile(profiles: readonly PublicModelProfile[], selector: ProfileSelector): PublicModelProfile {
+  if (selector.kind === 'id') {
+    const found = profiles.find(p => p.id === selector.id)
+    if (!found) throw new Error(`no model profile with id "${selector.id}".`)
+    return found
+  }
+  const exact = profiles.filter(p => p.name === selector.name)
+  const wanted = selector.name.trim().toLowerCase()
+  const matches = exact.length > 0 ? exact : profiles.filter(p => p.name.trim().toLowerCase() === wanted)
+  const [match] = matches
+  if (!match) throw new Error(`no model profile named "${selector.name}".`)
+  if (matches.length > 1) {
+    throw new Error(`profile name "${selector.name}" is ambiguous; use --profile-id with one of: ${describeProfiles(matches)}.`)
+  }
+  return match
+}
+
+/** Change one stored profile. Everything that can be refused is checked before the first write. */
+async function updateExistingModelProfile(options: UpdateModelProfileOptions): Promise<StoredProfileSummary[]> {
+  const { changes } = options
+  const storage = openExistingStore(options.dataDir)
+  try {
+    const existing = selectStoredProfile(listModelProfiles(storage), options.selector)
+    const provider = requireProviderRow(storage, existing.providerId)
+    const profileFields = {
+      id: existing.id,
+      name: existing.name,
+      model: existing.model,
+      priority: changes.priority ?? existing.priority,
+      enabled: changes.enabled ?? existing.enabled,
+      contextWindow: existing.contextWindow,
+      maxTokens: existing.maxTokens,
+      thinkingLevel: changes.thinkingLevel ?? existing.thinkingLevel,
+      roleAffinity: existing.roleAffinity,
+      inputCostPerMtok: existing.inputCostPerMtok,
+      cachedInputCostPerMtok: existing.cachedInputCostPerMtok,
+      outputCostPerMtok: existing.outputCostPerMtok,
+      ...(changes.providerRouting !== undefined ? { providerRouting: changes.providerRouting } : {}),
+    }
+    const profileInput = { ...profileFields, providerId: provider.id }
+
+    // `saveModelProfile` repeats these checks, but only after a protocol change has already been committed.
+    const parsed = modelOnProviderInput.safeParse(profileInput)
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`)
+      throw new Error(`invalid profile update (${issues.join('; ')}).`)
+    }
+    if (changes.providerRouting === undefined) {
+      const stored = parseProviderRouting(storage.modelProfileRows.find(existing.id)?.providerRouting ?? null)
+      if (stored.kind === 'invalid') throw new Error(`${stored.message}; set or clear it with --provider-routing.`)
+    }
+
+    const nextProtocol = changes.protocol ?? provider.protocol
+    if (nextProtocol === provider.protocol) {
+      if (options.verifyConnection) await checkModelConnection(profileInput, storage)
+    } else {
+      const sharing = storage.modelProfileRows.listByProvider(provider.id)
+      if (sharing.length > 1 && !options.forceSharedProvider) {
+        throw new Error(
+          `--protocol would change provider "${provider.name}" for ${sharing.length} profiles: ` +
+            `${describeProfiles(sharing)}. Pass --force-shared-provider to change all of them.`,
+        )
+      }
+      if (resolveCredentialsDir(storage.directory).isOverride) {
+        // The re-minted key goes to the data dir, but reads would keep using the override: it could not be read back.
+        throw new Error('--protocol cannot re-pin a key while KOVO_CREDENTIALS_DIR overrides the credentials directory.')
+      }
+      const key = openProviderKeyReader(storage).read(provider)
+      const target = { name: provider.name, endpoint: provider.endpoint, protocol: nextProtocol, key }
+      if (options.verifyConnection) await checkModelConnection({ ...target, ...profileFields }, storage)
+      saveModelProvider({ ...target, id: provider.id }, storage)
+    }
+    await saveModelProfile(profileInput, storage, { skipConnectionCheck: !options.verifyConnection })
+
+    const summaries = summarizeStoredProfiles(storage)
+    const saved = summaries.find(s => s.profile.id === existing.id)
+    if (!saved) throw new Error(`model profile ${existing.id} is missing after the update.`)
+    if (saved.pin.kind === 'invalid') {
+      throw new Error(`profile "${existing.name}" was saved, but its key cannot be read: ${saved.pin.reason}`)
+    }
+    return summaries
+  } finally {
+    storage.close()
+  }
+}
+
+const PIN_LABEL: Readonly<Record<PinCheck['kind'], string>> = { valid: 'true', invalid: 'false', unchecked: '-' }
+
+/** Non-secret table of stored profiles; values are never cut, so a printed name or model can be passed back. */
+function formatStoredProfileTable(summaries: readonly StoredProfileSummary[]): string {
+  const rows = [
+    ['PRIORITY', 'ENABLED', 'HEALTH', 'PROTOCOL', 'THINKING', 'PIN_VALID', 'MODEL', 'NAME', 'ID', 'ROUTING'],
+    ...summaries.map(({ profile: p, pin }) => [
+      String(p.priority),
+      p.enabled ? 'yes' : 'no',
+      p.healthState,
+      p.protocol,
+      p.thinkingLevel,
+      PIN_LABEL[pin.kind],
+      p.model,
+      p.name,
+      p.id,
+      p.providerRouting ? JSON.stringify(p.providerRouting) : '-',
+    ]),
+  ]
+  const widths = rows[0].map((_, col) => Math.max(...rows.map(row => row[col].length)))
+  const lines = rows.map(row => row.map((cell, col) => cell.padEnd(widths[col])).join('  ').trimEnd())
+  for (const { profile, pin } of summaries) {
+    if (pin.kind === 'invalid') lines.push(`  [pin invalid] ${profile.name}: ${pin.reason}`)
+  }
+  return lines.join('\n')
+}
+
+function parseProviderRoutingFlag(raw: string): ProviderRouting | null {
+  const text = raw.trim()
+  if (text === 'none' || text === 'null') return null
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    throw new Error('--provider-routing must be a JSON object or "none".')
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('--provider-routing must be a JSON object or "none".')
+  }
+  // The field names and values are validated by `providerRoutingSchema` before any write.
+  return value as ProviderRouting
+}
+
+interface ProfileChangeFlags {
+  readonly protocol?: string | undefined
+  readonly priority?: string | undefined
+  readonly enabled?: string | undefined
+  readonly 'thinking-level'?: string | undefined
+  readonly 'provider-routing'?: string | undefined
+}
+
+function profileChangesFromCli(flags: ProfileChangeFlags): ProfileChanges {
+  const protocol = UPDATE_PROTOCOLS.find(p => p === flags.protocol)
+  if (flags.protocol !== undefined && protocol === undefined) {
+    throw new Error(`--protocol must be one of: ${UPDATE_PROTOCOLS.join(', ')}.`)
+  }
+  if (flags.priority !== undefined && !/^\d+$/.test(flags.priority)) {
+    throw new Error('--priority must be a non-negative integer.')
+  }
+  if (flags.enabled !== undefined && flags.enabled !== 'true' && flags.enabled !== 'false') {
+    throw new Error('--enabled must be true or false.')
+  }
+  const levelFlag = flags['thinking-level']
+  const thinkingLevel = levelFlag === undefined ? undefined : THINKING_LEVEL_BY_FLAG.get(levelFlag)
+  if (levelFlag !== undefined && thinkingLevel === undefined) {
+    throw new Error('--thinking-level must be one of: none, low, medium, high, max.')
+  }
+  const routingFlag = flags['provider-routing']
+  return {
+    ...(protocol === undefined ? {} : { protocol }),
+    ...(flags.priority === undefined ? {} : { priority: Number(flags.priority) }),
+    ...(flags.enabled === undefined ? {} : { enabled: flags.enabled === 'true' }),
+    ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+    ...(routingFlag === undefined ? {} : { providerRouting: parseProviderRoutingFlag(routingFlag) }),
+  }
+}
+
+const PRESET_FLAGS = ['morph-key-file', 'opencode-key-file', 'vercel', 'vercel-key-file'] as const
+const CHANGE_FLAGS = ['protocol', 'priority', 'enabled', 'thinking-level', 'provider-routing'] as const
+const SELECTOR_FLAGS = ['profile-id', 'name'] as const
+
+type CliMode =
+  | { readonly kind: 'presets' }
+  | { readonly kind: 'list' }
+  | { readonly kind: 'update'; readonly selector: ProfileSelector; readonly changes: ProfileChanges }
+
+interface CliFlags extends ProfileChangeFlags {
+  readonly 'profile-id'?: string | undefined
+  readonly name?: string | undefined
+  readonly 'morph-key-file'?: string | undefined
+  readonly 'opencode-key-file'?: string | undefined
+  readonly vercel: boolean
+  readonly 'vercel-key-file'?: string | undefined
+  readonly list: boolean
+  readonly verify: boolean
+  readonly 'force-shared-provider': boolean
+}
+
+/** Pick exactly one mode; a flag of another mode is refused, so a typo never falls through to the preset upsert. */
+function cliModeFrom(flags: CliFlags): CliMode {
+  const given = (names: ReadonlyArray<keyof CliFlags>) =>
+    names.filter(name => flags[name] !== undefined && flags[name] !== false).map(name => `--${name}`)
+  const refuse = (names: ReadonlyArray<keyof CliFlags>, why: string) => {
+    const present = given(names)
+    if (present.length > 0) throw new Error(`${present.join(', ')} ${why}`)
+  }
+  if (flags.list) {
+    refuse(
+      [...SELECTOR_FLAGS, ...CHANGE_FLAGS, ...PRESET_FLAGS, 'force-shared-provider', 'verify'],
+      'cannot be combined with --list.',
+    )
+    return { kind: 'list' }
+  }
+  const { 'profile-id': id, name } = flags
+  if (id === undefined && name === undefined) {
+    refuse([...CHANGE_FLAGS, 'force-shared-provider'], 'requires a target: --profile-id <id> or --name <name>.')
+    return { kind: 'presets' }
+  }
+  if (id !== undefined && name !== undefined) throw new Error('--profile-id and --name are mutually exclusive.')
+  refuse(PRESET_FLAGS, 'cannot be combined with --profile-id or --name.')
+  if (given(CHANGE_FLAGS).length === 0) {
+    throw new Error(`nothing to update: pass at least one of ${CHANGE_FLAGS.map(f => `--${f}`).join(', ')}.`)
+  }
+  const selector: ProfileSelector = id !== undefined ? { kind: 'id', id } : { kind: 'name', name: name ?? '' }
+  return { kind: 'update', selector, changes: profileChangesFromCli(flags) }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -350,6 +661,15 @@ async function main() {
       vercel: { type: 'boolean', default: false },
       'vercel-key-file': { type: 'string' },
       verify: { type: 'boolean', default: false },
+      list: { type: 'boolean', default: false },
+      'profile-id': { type: 'string' },
+      name: { type: 'string' },
+      protocol: { type: 'string' },
+      priority: { type: 'string' },
+      enabled: { type: 'string' },
+      'thinking-level': { type: 'string' },
+      'provider-routing': { type: 'string' },
+      'force-shared-provider': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
     strict: true,
@@ -368,11 +688,39 @@ async function main() {
       '                             (either Vercel flag alone leaves the Morph / OpenCode profiles untouched)',
       '  --verify                   Run live connection test before saving each profile',
       '  -h, --help                 Show this help message',
+      '',
+      'Stored profiles (these modes never upsert the presets above):',
+      '  --list                     Print every stored profile and whether its key reads back under its pin',
+      '  --profile-id <id>          Update the profile with this exact id',
+      '  --name <name>              Update the profile with this name (exact, else unique ignoring case)',
+      '  --protocol <p>             responses | chat-completions (re-pins the stored key of its provider)',
+      '  --priority <n>             Integer priority, higher is tried first',
+      '  --enabled <bool>           true | false',
+      '  --thinking-level <level>   none | low | medium | high | max (stored as off ... xhigh)',
+      '  --provider-routing <json>  OpenRouter provider routing object, or none to clear it',
+      '  --force-shared-provider    Allow --protocol to change a provider that several profiles use',
     ].join('\n'))
     return
   }
 
   const dataDir = values['data-dir'] ?? process.env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data')
+  const mode = cliModeFrom(values)
+  if (mode.kind === 'list') {
+    console.log(formatStoredProfileTable(listStoredProfiles(dataDir)))
+    return
+  }
+  if (mode.kind === 'update') {
+    const summaries = await updateExistingModelProfile({
+      dataDir,
+      selector: mode.selector,
+      changes: mode.changes,
+      forceSharedProvider: values['force-shared-provider'],
+      verifyConnection: values.verify,
+    })
+    console.log(formatStoredProfileTable(summaries))
+    return
+  }
+
   const vercelKey = vercelKeySourceFromCli(values.vercel, values['vercel-key-file'])
   // A Vercel flag alone is standalone: the default Morph / OpenCode key files are only read when explicitly passed.
   const defaultTiers = vercelKey === undefined
