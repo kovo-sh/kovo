@@ -342,6 +342,7 @@ const FORCED_LOGOUT_CATEGORIES: ReadonlySet<string> = new Set([
   'r305_bl_partial_null_viewer',
   'r305_bn_early_anonymous_denial',
   'r305_cg_wrapped_failure_slot',
+  'r305_cy_renewed_credential_header',
 ])
 
 export function fuzzScopedSeeds(
