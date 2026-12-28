@@ -12,7 +12,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, sta
 import { randomBytes, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import { httpRequest } from './http.mjs'
-import { SKIPPABLE_STEPS } from './setup-state.mjs'
+import { SKIPPABLE_STEPS, STEP_COMMANDS, setupStatePath } from './setup-state.mjs'
 import { redactText, shellQuote } from './fix-prompt.mjs'
 import { CliError, isLoopbackHostname, readState, stackConnection } from './util.mjs'
 import { SERVER_FNS, decodeNode, encodePayload, serverFnId } from './wire.mjs'
@@ -83,10 +83,35 @@ export function normalizeServerUrl(raw) {
   return parsed.origin
 }
 
+/** The same server: equal origins, or two loopback names for one port. */
+function sameServer(a, b) {
+  if (a === b) return true
+  const [x, y] = [new URL(a), new URL(b)]
+  return x.protocol === y.protocol && x.port === y.port && isLoopbackHostname(x.hostname) && isLoopbackHostname(y.hostname)
+}
+
+/**
+ * The Kovo home whose setup runs the server at `url` on this computer, else null (a remote or unknown server).
+ * @param {string} home @param {string} url @param {string | undefined} stackUrl the stack's saved URL
+ * @returns {string | null}
+ */
+function setupHomeOf(home, url, stackUrl) {
+  if (!existsSync(setupStatePath(home))) return null
+  return sameServer(url, normalizeServerUrl(stackUrl ?? DEFAULT_URL)) ? home : null
+}
+
+/** What to do about an unreachable server. `kovo setup` has no `--dir`, so it is named only for the home it would use. */
+function unreachableHint(ctx, conn) {
+  // A hint that is exactly a `kovo …` command becomes the envelope's `remediation[].command`.
+  if (conn.setupHome && conn.setupHome === resolveHome(ctx)) return STEP_COMMANDS.start
+  return 'Is the stack running? Try `kovo status` or `kovo up`.'
+}
+
 /**
  * Resolve the server URL and session token for the Kovo home `home`.
  * URL: `--url` > `KOVO_URL` > session.json > the stack's saved bind/port (`kovo-cli.json`) > http://127.0.0.1:8000.
  * Token: `--token` > `KOVO_TOKEN` > session.json.
+ * `setupHome`: the home whose `kovo setup` runs that server ({@link setupHomeOf}).
  */
 export function resolveConnection(ctx, { url, token, home }) {
   const session = readSession(ctx, home)
@@ -107,7 +132,10 @@ export function resolveConnection(ctx, { url, token, home }) {
       hint: 'Run `kovo login` to mint a fresh session.',
     })
   }
-  return { url: resolvedUrl, origin, token: rawToken?.trim(), urlSource, tokenSource }
+  return {
+    url: resolvedUrl, origin, token: rawToken?.trim(), urlSource, tokenSource,
+    setupHome: setupHomeOf(home, resolvedUrl, fallback?.url),
+  }
 }
 
 function hostHeaders(conn) {
@@ -296,7 +324,7 @@ export async function rpcCall(ctx, conn, name, data, { timeoutMs = 60_000 } = {}
     if (error instanceof CliError) throw error
     const detail = redactText(error?.code ?? error?.message ?? error, { max: 200 })
     const failure = { kind: 'unreachable', code: typeof error?.code === 'string' ? error.code : 'unknown' }
-    throw new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, 'Is the stack running? Try `kovo status` or `kovo up`.')
+    throw new RpcError(`Cannot reach Kovo at ${conn.url} (${detail}).`, failure, unreachableHint(ctx, conn))
   }
   if (res.status === 401 || res.status === 403 || res.status === 421) {
     const failure = { kind: 'gate', status: res.status }

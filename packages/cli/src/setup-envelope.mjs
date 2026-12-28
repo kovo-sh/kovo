@@ -7,6 +7,9 @@ import { slimSetupData } from './setup-slim.mjs'
 /** Commands whose `--json` data is slim by default; `--full` returns every step record. */
 const SLIM_COMMANDS = Object.freeze(['setup', 'status'])
 
+/** Error hints that are themselves the exact command to run. */
+const COMMAND_HINTS = Object.freeze(['kovo setup --reset --json', 'kovo setup --json'])
+
 /** The same one-line wire envelope is used by the package and the server CLI. */
 function emitOnboarding(
   ctx,
@@ -65,7 +68,7 @@ export async function onboardingCommand(ctx, flags, command, run) {
       redactText(error?.message ?? error),
       {},
       hint
-        ? [remediation(redactText(hint), hint === 'kovo setup --reset --json' ? hint : null)]
+        ? [remediation(redactText(hint), COMMAND_HINTS.includes(hint) ? hint : null)]
         : [],
     )
   }
