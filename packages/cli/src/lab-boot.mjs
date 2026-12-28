@@ -59,7 +59,8 @@ import {
 } from './lab-egress.mjs'
 import { closeLabToHost } from './lab-host-wall.mjs'
 import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.mjs'
-import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
+import { baseImagesLabel, planBaseImages, stageBaseImages } from './lab-base-images.mjs'
+import { labBuildOverride, labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
 import { diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
@@ -372,13 +373,15 @@ async function bootLab(ctx, input, secrets, egress) {
   if (plan.kind === 'failed') return failed(builds.length > 0 ? 'build' : 'start', 'kovo', [], plan.reason)
   const gateDeadline = ctx.now() + LAB_BOOT_WAIT_MS
   const net = plan.subnets.build
-  if (pulls > 0) stage(`pulling ${baseImages.refs.length} base image(s) from ${baseImages.registries.join(', ')}`)
-  const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages })
+  const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages }, missing =>
+    stage(baseImagesLabel(baseImages.refs, missing)),
+  )
   if (pulled.kind === 'failed') {
     const services = [{ name: 'base images', healthy: false, logTail: pulled.logTail }]
+    if (pulled.fixBy === 'this_computer') return failed('build', pulled.fixBy, services, pulled.reason)
     const fault = diagnoseRegistryFault('Pulling the base images', pulled.logTail.join('\n'))
     if (fault.kind === 'network') return failed('build', 'network', services, fault.hint)
-    return failed('build', 'compose_file', services, pulled.reason)
+    return failed('build', pulled.fixBy, services, pulled.reason)
   }
   egress.registries = baseImages.registries
   const reach = buildReach(prepared.buildHosts, input.learnBuildHosts)
@@ -391,8 +394,10 @@ async function bootLab(ctx, input, secrets, egress) {
     const logs = gate.logTail.length === 0 ? [] : [{ name: 'kovo-builder', healthy: false, logTail: gate.logTail }]
     return failed('build', 'kovo', logs, gate.reason)
   }
-  // The base images' layouts as named build contexts (`lab-base-images.mjs`), on stdin like the `up` override.
-  const contexts = pulled.override === null ? null : Buffer.from(pulled.override)
+  // The base images' layouts as named build contexts (`lab-base-images.mjs`) and the lab's own names for what is built
+  // (`lab-image-names.mjs`), on stdin like the `up` override.
+  const names = labImageNames(model, project)
+  const buildInput = Buffer.from(labBuildOverride(pulled.override, model, names))
   let ended = /** @type {{ report: EgressReport, hosts: BuildHostsReport } | null} */ (null)
   /** Remove the builder and its gate and settle the build hosts, once. @param {boolean} completed every image was built */
   const endBuild = async completed => {
@@ -412,7 +417,7 @@ async function bootLab(ctx, input, secrets, egress) {
       const flags = [...(gate?.buildArgs ?? []), name]
       const heartbeat = { report: input.onProgress, base, emulate: sidecars.includes(name), now: ctx.now, subject, mask }
       const built = await withBuildHeartbeat(heartbeat, onLine =>
-        contexts === null ? lab(['build', ...flags], { onLine }) : lab(['-f', '-', 'build', ...flags], { input: contexts, onLine }),
+        lab(['-f', '-', 'build', ...flags], { input: buildInput, onLine }),
       )
       if (built.code !== 0) {
         const services = [{ name, healthy: false, logTail: buildFailureLog(output(built)) }]
@@ -455,7 +460,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
-  const full = withLabSupabase(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, supabase, own)
+  const full = withLabSupabase(withSeedHash(withLabImages(aliasesOverride(targets), model, names), repoDir, sidecars), model, supabase, own)
   const aliases = withLabExt(full.aliases, full.model, extPlace.place, idp)
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
@@ -471,7 +476,8 @@ async function bootLab(ctx, input, secrets, egress) {
   }
   const started = closed.kind === 'gate_failed'
     ? { kind: /** @type {const} */ ('failed'), up: closed.up }
-    : await bringLabUp(ctx, { attempt: 'boot', lab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved' })
+    : await recordingPulls(engine, input.home, model, () =>
+        bringLabUp(ctx, { attempt: 'boot', lab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved' }))
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(engine, {

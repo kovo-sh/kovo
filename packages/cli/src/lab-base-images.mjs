@@ -37,7 +37,8 @@ import { printedCommand } from './user-command.mjs'
  *   | { kind: 'refused', reason: string }} BaseImagePlan `uses` per built service; `refs`: every image to pull, once;
  *   `registries`: the registries they come from
  * @typedef {{ kind: 'staged', dir: string, override: string | null }
- *   | { kind: 'failed', reason: string, logTail: string[] }} BaseImageStage `override`: the `compose build` override
+ *   | { kind: 'failed', fixBy: 'compose_file' | 'this_computer', reason: string, logTail: string[] }} BaseImageStage
+ *   `fixBy`: `compose_file` when a pull failed, `this_computer` when an image that is there cannot be used; `override`: the `compose build` override
  *   (JSON, fed on stdin) naming each layout; null when nothing was pulled. `dir`: the layouts, removed after the builds
  * @typedef {{ kind: 'present', platform: string | null } | { kind: 'missing' } | { kind: 'unreadable', reason: string, logTail: string[] }}
  *   EngineImage what the engine has under a reference; `platform`: `os/arch[/variant]`, null when the image names none
@@ -92,6 +93,9 @@ function parseImageRef(ref) {
   const full = `${short}${tag === null ? '' : `:${tag}`}${digest === null ? '' : `@${digest}`}`
   return { registry, key: digest === null && tag === 'latest' ? short : full }
 }
+
+/** One name for every spelling of an image reference (`app` is `docker.io/library/app:latest`). @param {string} ref */
+export const imageKey = ref => parseImageRef(ref)?.key ?? ref
 
 /**
  * The logical instructions of a Dockerfile: parser directives read, comments and blank lines dropped, continuation
@@ -322,11 +326,8 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
   const built = Object.keys(services)
     .sort()
     .filter(name => services[name]?.build)
-  // An image another lab service builds, by its normalized name (`app` is `docker.io/library/app:latest`), never pulled.
-  const labImageKey = (/** @type {string} */ ref) => parseImageRef(ref)?.key ?? ref
-  const labImages = new Set(
-    built.map(name => services[name].image).filter(i => typeof i === 'string').map(labImageKey),
-  )
+  // An image another lab service builds is never pulled.
+  const labImages = new Set(built.map(name => services[name].image).filter(i => typeof i === 'string').map(imageKey))
   /** @type {Record<string, BaseImageUse[]>} */
   const uses = {}
   const registries = new Set()
@@ -374,7 +375,7 @@ export function planBaseImages(model, { root, hostRoot, secrets }) {
       const named = contexts[image.ref]
       const namedImage = typeof named === 'string' && named.startsWith(DOCKER_IMAGE_CONTEXT)
       const ref = namedImage ? named.slice(DOCKER_IMAGE_CONTEXT.length) : image.ref
-      if ((named !== undefined && !namedImage) || labImages.has(labImageKey(ref))) continue
+      if ((named !== undefined && !namedImage) || labImages.has(imageKey(ref))) continue
       const parsed = parseImageRef(ref)
       if (parsed === null) return refuse(`${shown} line ${image.line}: ${ref} is not a valid image reference`)
       registries.add(parsed.registry)
@@ -394,7 +395,7 @@ const refuse = why => ({ kind: /** @type {const} */ ('refused'), reason: `${why}
 const isFile = path => existsSync(path) && statSync(path).isFile()
 
 /** @param {LabEngine} engine @param {string} ref @returns {Promise<EngineImage>} */
-async function engineImage(engine, ref) {
+export async function engineImage(engine, ref) {
   const res = await engine.docker(['image', 'inspect', '--format', '{{json .}}', ref])
   if (res.code !== 0) {
     if (NO_SUCH_IMAGE.test(output(res))) return { kind: 'missing' }
@@ -440,6 +441,15 @@ async function saveImage(engine, archive, ref, platform) {
   return named.code === 0 ? named : saved
 }
 
+/**
+ * What the boot's progress says while the base images are read. @param {string[]} all @param {string[]} missing the ones to pull
+ */
+export function baseImagesLabel(all, missing) {
+  if (missing.length === 0) return `reading ${all.length} base image(s) that Docker already has`
+  const registries = [...new Set(missing.map(ref => parseImageRef(ref)?.registry ?? DOCKER_HUB))].sort()
+  return `pulling ${missing.length} base image(s) from ${registries.join(', ')}`
+}
+
 const RETRY = 'then retry `kovo lab boot --json`.'
 /** @param {string} ref @param {string} platform @param {string} own the engine's platform */
 const otherProcessor = (ref, platform, own) =>
@@ -456,20 +466,24 @@ const unusable = (ref, why) =>
  * the ones it does not have. On failure the partial layouts are removed.
  * @param {LabEngine} engine @param {{ home: string, project: string, plan: Extract<BaseImagePlan, { kind: 'planned' }> }}
  *   where `home`: the Kovo home (the lab compose working directory)
+ * @param {(missing: string[]) => void} onRead called with the images to pull, once Kovo knows what the engine has
  * @returns {Promise<BaseImageStage>}
  */
-export async function stageBaseImages(engine, { home, project, plan }) {
+export async function stageBaseImages(engine, { home, project, plan }, onRead = () => {}) {
   const dir = join(home, LAB_IMAGES_DIR, project)
   rmSync(dir, { recursive: true, force: true })
   if (plan.refs.length === 0) return { kind: 'staged', dir, override: null }
   mkdirSync(dir, { recursive: true })
   /** @type {Map<string, string>} */
   const layouts = new Map()
-  for (const [i, ref] of plan.refs.entries()) {
-    const fail = (/** @type {string} */ reason, /** @type {string[]} */ logTail) => {
-      rmSync(dir, { recursive: true, force: true })
-      return { kind: /** @type {const} */ ('failed'), reason, logTail }
-    }
+  /** @param {string} reason @param {string[]} logTail @param {'compose_file' | 'this_computer'} fixBy */
+  const fail = (reason, logTail, fixBy = 'this_computer') => {
+    rmSync(dir, { recursive: true, force: true })
+    return { kind: /** @type {const} */ ('failed'), fixBy, reason, logTail }
+  }
+  /** @type {Map<string, Exclude<EngineImage, { kind: 'unreadable' }>>} */
+  const images = new Map()
+  for (const ref of plan.refs) {
     const image = await engineImage(engine, ref)
     if (image.kind === 'unreadable') return fail(unusable(ref, image.reason), image.logTail)
     const platform = image.kind === 'present' ? image.platform : null
@@ -478,6 +492,11 @@ export async function stageBaseImages(engine, { home, project, plan }) {
       const own = await cannotRun(engine, platform)
       if (own !== null) return fail(otherProcessor(ref, platform, own), [])
     }
+    images.set(ref, image)
+  }
+  onRead(plan.refs.filter(ref => images.get(ref)?.kind === 'missing'))
+  for (const [i, [ref, image]] of [...images].entries()) {
+    const platform = image.kind === 'present' ? image.platform : null
     const pulled = image.kind === 'missing' ? await engine.docker(['pull', ref]) : null
     if (pulled !== null && pulled.code !== 0) {
       const tail = boundedLogTail(output(pulled))
@@ -486,6 +505,7 @@ export async function stageBaseImages(engine, { home, project, plan }) {
           'Check the image name and tag in the Dockerfile (a private image needs the engine signed in to its ' +
           'registry), then retry `kovo lab boot --json`.',
         tail,
+        'compose_file',
       )
     }
     const archive = join(dir, `${i}.tar`)
