@@ -1,5 +1,4 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
-import { parseDelimitedTable } from '../../core/http/csv-wire-codec.ts'
 import { isReadMethod, routeFamily } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import { SENSITIVE_DATA_KEY_RE, SESSION_TOK_RE } from './effect-typing.ts'
@@ -431,74 +430,22 @@ export function scanTenantMarkers(
     const add = (v: string): void => {
       if (/^[\w.@-]{2,64}$/.test(v) && !TEXT_TENANT_NOISE_RE.test(v)) cand.add(v)
     }
-    const segsOf = (l: string): string[] => l.split(/[=:]/.test(l) ? /[;&,]/ : /[;&]/)
-    const pairOf = (seg: string): (readonly [key: string, value: string])[] => {
-      const m = TEXT_TENANT_PAIR_RE.exec(seg)
-      return m && isTKey(m[1]!) ? [[cleanV(m[1]!), m[2]!.toLowerCase()]] : []
-    }
-    // Tenant cells of a body that is one whole RFC 4180 table, by column. A quoted cell may hold newlines, so no raw line
-    // is a row. A blank row, a repeated header cell, a word in a numeric column (a footer, a second header) or a
-    // single-quoted cell may mean another section or dialect: no cells.
-    const tableCells = (text: string, delim: string): (readonly [key: string, value: string])[] => {
-      const type = delim === '\t' ? 'text/tab-separated-values' : 'text/csv',
-        table = parseDelimitedTable(type, text),
-        unquoted = text.split('"').filter((_, i) => i % 2 === 0)
-      if (
-        !table ||
-        unquoted
-          .join('')
-          .trimEnd()
-          .split('\n')
-          .some(l => !l.trim())
-      )
-        return []
-      const { header, rows } = table,
-        isNum = (c: string | undefined): boolean => !!c?.trim() && !Number.isNaN(Number(c)),
-        torn = (r: readonly string[]): boolean =>
-          r.every(c => !c.trim()) ||
-          r.some(
-            (c, i) =>
-              c === header[i] ||
-              c.trimStart().startsWith("'") ||
-              (isNum(rows[0]?.[i]) && !!c.trim() && !isNum(c)),
-          )
-      if (rows.some(torn)) return []
-      const at = header.flatMap((c, i) => (isTKey(c) ? [i] : []))
-      return rows.flatMap(r => at.map(i => [`${i}`, cleanV(r[i]!)] as const))
-    }
-    // Tenant pairs of the lines made only of pairs. An indented line may continue the value above it, and a quote left
-    // open or a trailing backslash on any line may run over the next ones: the first is not read, the others read nothing.
-    // A separator inside quotes or in a URL query separates no pairs.
-    const pairCells = (text: string): (readonly [key: string, value: string])[] => {
-      const lines = text
-          .split('\n')
-          .map(l => l.trimEnd().replaceAll('\\"', '').replaceAll("\\'", '')),
-        odd = (l: string, q: string): boolean => l.split(q).length % 2 === 0,
-        fuse = (l: string, q: string): string =>
-          l
-            .split(q)
-            .map((p, i) => (i % 2 === 0 ? p : segsOf(`=${p}`).join(' ').slice(1)))
-            .join(q)
-      if (lines.some(l => odd(l, '"') || odd(l, "'") || l.endsWith('\\'))) return []
-      return lines
-        .filter(l => l !== '' && l === l.trimStart())
-        .map(l => fuse(fuse(l, '"'), "'"))
-        .filter(l => !(l.includes('?') && l.includes('&')))
-        .map(segsOf)
-        .filter(segs => segs.every(seg => seg.includes('=') || seg.includes(':')))
-        .flatMap(segs => segs.flatMap(pairOf))
-    }
     const linesOf = (s: string): string[] =>
       s
         .split(/\r?\n/)
         .map(l => l.trim())
         .filter(Boolean)
     const ls = linesOf(body.slice(0, 65536)).slice(0, 256)
-    for (const l of ls) for (const seg of segsOf(l)) for (const [, v] of pairOf(seg)) add(v)
+    for (const l of ls)
+      for (const seg of l.split(/[=:]/.test(l) ? /[;&,]/ : /[;&]/)) {
+        const m = TEXT_TENANT_PAIR_RE.exec(seg)
+        if (m && isTKey(m[1]!)) add(m[2]!.toLowerCase())
+      }
     const sep = ls[0]?.includes('\t') ? '\t' : ',',
-      hdr = ls[0] ? ls[0].split(sep).map(cleanV) : [],
-      pairHdr = cand.size > 0 && hdr.length === 2 && isTKey(hdr[0]!)
-    const cols = !pairHdr ? hdr.flatMap((c, i) => (isTKey(c) ? [i] : [])) : []
+      hdr = ls[0] ? ls[0].split(sep).map(cleanV) : []
+    const cols = !(cand.size > 0 && hdr.length === 2 && isTKey(hdr[0]!))
+      ? hdr.flatMap((c, i) => (isTKey(c) ? [i] : []))
+      : []
     if (cols.length > 0 && ls.length >= 2)
       for (const r of ls.slice(1, 128)) {
         const cs = r.split(sep).map(cleanV)
@@ -506,16 +453,13 @@ export function scanTenantMarkers(
       }
     if ([...cand].some(v => kn.has(v))) for (const v of cand) out.add(v)
     // Past a text ceiling, a host-known tenant on a tenant-keyed line (or under a tenant column) that was not read as a
-    // marker is unseen: report the scan clipped, never complete. An unread line credits no marker.
+    // marker is unseen: report the scan clipped, never complete. It credits no marker (rejection direction only).
+    // Stated fail-closed limit (c60-ecc228d984): past the text ceilings (128 CSV lines, 256 key=value lines, 64 KiB) a late
+    // host-known own tenant never promotes the unknown values read before it to foreign markers. A clean export's footer,
+    // summary row, adjacent table or metadata line is wire-isomorphic with a late own row. Prove such an export with a
+    // host-known second tenant (two-persona exchange), as JSON, or with the own row inside the early window.
     const all = linesOf(body)
     if (body.length > 65536 || all.length > 128) {
-      // recall-80119e89b4: a known tenant past the ceiling opens the `known` gate for the markers already read under the
-      // same key, as it does in a short export. Both sides must be whole tenant cells, never a line of a quoted note.
-      if (out.size === 0 && cand.size > 0 && !pairHdr) {
-        const cells = cols.length > 0 ? tableCells(body, sep) : pairCells(body),
-          lateKeys = new Set(cells.flatMap(([k, v]) => (kn.has(v) ? [k] : [])))
-        for (const [k, v] of cells) if (lateKeys.has(k) && cand.has(v)) out.add(v)
-      }
       const unseen = all.some(l => {
         // @syntactic-regex: lexer `TEXT_TENANT_PAIR_RE` — splits on every char outside its value class
         const toks = l.toLowerCase().split(/[^\w.@-]+/)
