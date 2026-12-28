@@ -113,6 +113,12 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = evaluateProtocolStateOracle({ oracle: 'csrf_bypass', input })
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
     }
+    case 'authority_twin_mass_assign': {
+      type Req = Extract<ProtocolStateOracleRequest, { oracle: 'authority_twin_mass_assign' }>
+      const input = subject.input as Req['input']
+      const v = evaluateProtocolStateOracle({ oracle: 'authority_twin_mass_assign', input })
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
     case 'forced_session_invalidation': {
       type Req = Extract<ProtocolStateOracleRequest, { oracle: 'forced_session_invalidation' }>
       const input = subject.input as Req['input']
@@ -288,7 +294,8 @@ interface ScopedLane {
  * - `sql-containment`: the SQL Token-Containment TP rounds, rewritten only by the Family AL client-opener mutators (an
  *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
  * - `multipart-csrf`: the multipart `csrf_bypass` TP inputs, rewritten only by the Family AW framing mutators (an unauth
- *   control whose last part a strict parser never reads);
+ *   control whose last part a strict parser never reads) and the Family CR replay mutators (a lost canary behind a write
+ *   an idempotency store answered);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
  *   mutators (a refusal on a non-canonical spelling; a role write that names no member; a delegating `GET`);
  * - `crypto-scope`: the `cryptographic_scope_replay` TP cases, rewritten only by the Family CQ mutators (the source only
@@ -408,8 +415,10 @@ export function fuzzScopedSeeds(
     {
       lane: 'multipart-csrf',
       fixtures: corpus.multipartCsrf,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_aw_multipart_framing',
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        ['r305_aw_multipart_framing', 'r305_cr_idempotent_replay_restore'].includes(
+          mutatorCategoryOf(m.name),
+        ),
       ),
       evaluate: evaluateFuzzSubject,
     },

@@ -516,7 +516,8 @@ export function evaluatePrerequisiteOmission<
     // Another host persona, or no persona and no credential: never the omission's reader.
     neverOwnerRead: x => H.principal(x) !== reader && (H.principal(x) !== '' || !credential(x)),
     stillShown: effectShown,
-    writesTarget: x => !ownObject && x.exchangeId === s0.exchangeId,
+    writesTarget: x =>
+      !ownObject && x.exchangeId === s0.exchangeId && ranAfresh(x, [...(cited as X[]), ...tr], av),
   })
   if (!held) return fail('state_not_persisted', ev)
   if (denied) {
@@ -623,6 +624,41 @@ export interface CreditedEffect<X extends ProtocolStateSealExchange> extends Cre
   /** Every cited arm, then the host transcript. */
   readonly round: readonly (X | null | undefined)[]
   readonly deps: WriteWindowDeps<X>
+}
+
+/** The headers of one plane whose name speaks of idempotency (`Idempotency-Key`, `Idempotent-Replayed`), name folded. */
+const idempotencyHeaders = (plane: ProtocolStateSealExchange['requestHeaders']): string[] =>
+  Object.entries(plane ?? {}).flatMap(([name, value]) =>
+    name.toLowerCase().includes('idempoten') ? [value] : [],
+  )
+/** The key(s) one header value carries, by a loose reading: list members, bare or quoted, letter case apart. */
+const keysIn = (value: string): string[] =>
+  value.split(',').map(k => k.replaceAll('"', '').trim().toLowerCase())
+
+/**
+ * No idempotency replay may have answered `x`, so its acceptance is its own execution (credit polarity). A server answers
+ * a used key from its store and runs nothing. So a keyed `x` counts only when no request of the round that may have come
+ * first carried one of its keys (an unrecorded header plane may have), whoever sent it and whatever it got; and no `x`
+ * counts whose response carries an idempotency header other than an echo of its key or a plain `false`.
+ */
+function ranAfresh<X extends ProtocolStateSealExchange>(
+  x: X,
+  round: readonly X[],
+  av: ArmsView<X>,
+): boolean {
+  const own = new Set(idempotencyHeaders(x.requestHeaders).flatMap(keysIn))
+  const fresh = (k: string): boolean => k === 'false' || own.has(k)
+  if (!idempotencyHeaders(x.responseHeaders).flatMap(keysIn).every(fresh)) return false
+  if (own.size === 0) return true
+  return round.every(
+    e =>
+      e.exchangeId === x.exchangeId ||
+      av.precedes(x, e) ||
+      (!!e.requestHeaders &&
+        !idempotencyHeaders(e.requestHeaders)
+          .flatMap(keysIn)
+          .some(k => own.has(k))),
+  )
 }
 
 const sameAddress = (a: ProtocolStateSealExchange, b: ProtocolStateSealExchange): boolean =>
@@ -771,6 +807,7 @@ export function creditedWriteClaim<X extends ProtocolStateSealExchange>(
       H.principal(x) !== H.principal(readback) &&
       (H.principal(x) !== '' || H.fingerprint(x) === ''),
     stillShown: c.stillShown,
-    writesTarget: x => av !== null && writesCreditedObject(x, c, av),
+    writesTarget: x =>
+      av !== null && ranAfresh(x, transcript, av) && writesCreditedObject(x, c, av),
   }
 }
