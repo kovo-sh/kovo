@@ -407,7 +407,6 @@
     "src/server/kernel/support/redirect-live-submit-nav.ts",
     "src/server/kernel/support/redirect-target-grammar.ts",
     "src/server/kernel/support/refund-mint.ts",
-    "src/server/kernel/support/refund-total-amounts.ts",
     "src/server/kernel/support/refusal-request-echo.ts",
     "src/server/kernel/support/replay-envelope-guard.ts",
     "src/server/kernel/support/request-credentials.ts",
@@ -6162,14 +6161,6 @@
     },
     {
       "file": "src/server/kernel/support/refund-mint.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/support/refund-total-amounts.ts",
       "reasons": [
         "kernel_directory"
       ],
