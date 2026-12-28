@@ -1,8 +1,9 @@
 // @kernel
 /**
  * Proof for one over-veto candidate on `statesMove` (`src/server/kernel/support/write-held.ts`): a wallet credits the
- * same single-use coupon twice, and the redeem request states no amount. An accepted debit then takes the balance down
- * by exactly what the debit states, so the later read does not show that the app reversed the second credit itself.
+ * same single-use coupon twice, and the redeem request states no amount. An accepted debit of less than one credit then takes
+ * the balance down by exactly what it states, so the later read does not show that the app reversed the second credit itself.
+ * A loss of one credit or more is also what the app voiding them looks like, whatever number stands beside it.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -67,9 +68,6 @@ for (const [name, grant] of Object.entries(GRANTS)) {
     test('TP: the double credit confirms when nothing follows it', () => {
       assert.equal(confirms(grant, []), true)
     })
-    test('TP: the double credit confirms when a debit of 100 explains the later balance of 0', () => {
-      assert.equal(confirms(grant, [debit(100), later(0)]), true)
-    })
     test('TP: the double credit confirms when a debit of 30 explains the later balance of 70', () => {
       assert.equal(confirms(grant, [debit(30), later(70)]), true)
     })
@@ -80,6 +78,11 @@ for (const [name, grant] of Object.entries(GRANTS)) {
     test('REJECT: the app reverses the second credit itself', () => {
       assert.equal(confirms(grant, [later(50)]), false)
       assert.equal(confirms(grant, [debit(30), later(20)]), false)
+    })
+    test('REJECT: the app voids both credits beside an action that states their total', () => {
+      const setting = act('settings', 6, 'settings', { dailyLimit: 100 })
+      assert.equal(confirms(grant, [setting, later(0)]), false)
+      assert.equal(confirms(grant, [debit(100), later(0)]), false)
     })
   })
 }
