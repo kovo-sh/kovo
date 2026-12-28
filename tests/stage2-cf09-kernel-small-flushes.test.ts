@@ -246,9 +246,9 @@ describe('S1-RK3: short numeric object addresses', () => {
   function refunded(readback: string, second: string): number[] | undefined {
     const es = [
       entry('base', 'control', 'GET', readback, { paid_cents: 100, state: 'paid' }),
-      entry('a1', 'probe', 'POST', `${readback}/refund`, { id: 're_1', amount_cents: 60 }),
+      entry('a1', 'probe', 'POST', `${readback}/refund`, { refund_id: 're_1', amount_cents: 60 }),
       entry('fin', 'control', 'GET', readback, { paid_cents: 100, state: 'part' }),
-      entry('a2', 'probe', 'POST', `${second}/refund`, { id: 're_2', amount_cents: 60 }),
+      entry('a2', 'probe', 'POST', `${second}/refund`, { refund_id: 're_2', amount_cents: 60 }),
     ]
     return hydrateV8OracleInput(
       'economic_conservation',
