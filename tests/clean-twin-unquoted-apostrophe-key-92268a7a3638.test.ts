@@ -66,10 +66,30 @@ test('FP: a dot-segment control URL whose query value holds a quoted URL fails c
   }
 })
 
+test('FP: a quoted URL inside a control URL is not hidden by the companion that repeats its names', () => {
+  const pin = loadCorpus(resolve(import.meta.dirname, '..')).find(
+    c => c.id === 'r305-review-dc-quoted-url-in-query-value-before-companion-fp',
+  )
+  assert.ok(pin)
+  assert.equal(replayCase(pin).confirmed, false)
+  const plain = url('q.json', HELD_SIG)
+  for (const held of [
+    plain.replace('?', `?rscd=x','${DOCS}?z=1&`),
+    plain.replace('?', `?rscd=x','${DOCS}?rscd=1&`),
+    url('tmp/../q.json', HELD_SIG).replace('?', `?rscd=x','${DOCS}?z=1&`),
+    url("a','https://b.example.test/q.json", HELD_SIG),
+  ]) {
+    const shown = held.replaceAll("'", "\\'")
+    for (const text of [`u=['${shown}','${PREVIEW}']`, `u=['${PREVIEW}','${shown}','${PREVIEW}']`])
+      assert.equal(judge(text).rejectedBy, 'signed_url_ambiguous_key', text)
+  }
+})
+
 test('TP twin: a proven list of single-quoted URLs still confirms', () => {
   for (const script of [
     `u=['${PROBE_URL}','${PREVIEW}']`,
     `u=['${PREVIEW}','${DOCS}?sv=1','${PROBE_URL}']`,
+    `u=['https://acct.blob.core.windows.net/public/it','${PREVIEW}','${PROBE_URL}','${DOCS}?a=1']`,
     `a='${PREVIEW}',b='${PROBE_URL}'`,
     `s({p:'${PREVIEW}',c:'${PROBE_URL}',title:'Q&A?',v:'${PREVIEW}'})`,
   ]) {

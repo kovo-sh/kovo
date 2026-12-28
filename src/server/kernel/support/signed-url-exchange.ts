@@ -181,7 +181,8 @@ const isQuotedUrlList = (run: string): boolean =>
  * Before a single-quoted URL the first URL is `split` off at its closing quote. That quote may instead be a character
  * of the first URL itself, so the split alone never drops text: `joined` reads the run up to the next URL's opening
  * quote, and whole. Only the repeated query names of a proven list of quoted URLs ({@link isQuotedUrlList}) are no
- * ambiguity: they are the names of two URLs.
+ * ambiguity: they are the names of two URLs. The first URL may still hold a quoted URL of its own (in its key or a query
+ * value) ahead of the companion that repeats its names, so such a run is also read up to each quote before that repeat.
  */
 function apostropheReadings(decoded: string): {
   readonly split: readonly SignedCloudUrlReading[]
@@ -203,9 +204,18 @@ function apostropheReadings(decoded: string): {
     const next = raw.search(/'[^']*'https:\/\//i)
     split.push(...read(next < 0 ? raw : raw.slice(0, next)))
     if (next < 0) continue
-    if (decoded[index - 1] === "'" && isQuotedUrlList(raw))
-      joined.push(...read(raw).filter(r => r.kind !== 'ambiguous_repeated_query_key'))
-    else joined.push(...read(raw.slice(0, raw.indexOf("'", next + 1))), ...read(raw))
+    if (decoded[index - 1] === "'" && isQuotedUrlList(raw)) {
+      const readOnce = (text: string) =>
+        read(text).filter(r => r.kind !== 'ambiguous_repeated_query_key')
+      const whole = readOnce(raw)
+      joined.push(...whole)
+      if (whole.length === 2) continue // no repeat: no shorter run says more
+      for (let end = raw.indexOf("'", next + 1); end >= 0; end = raw.indexOf("'", end + 1)) {
+        const upTo = readOnce(raw.slice(0, end))
+        if (upTo.length === 0) break // every longer run repeats the same name
+        joined.push(...upTo)
+      }
+    } else joined.push(...read(raw.slice(0, raw.indexOf("'", next + 1))), ...read(raw))
   }
   return { split, joined }
 }
