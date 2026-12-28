@@ -90,6 +90,18 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   }
 
   /**
+   * Another Kovo with the same names on this engine: its containers and volumes cannot be told from this one's by a compose
+   * command, so nothing there is stopped or removed. Null when there is none.
+   * @param {import('./docker-leftovers.mjs').EngineState} state @returns {StepResult | null}
+   */
+  const leaveToOther = state => {
+    const other = otherKovo(state, names)
+    if (other === null) return null
+    report.notes.push(`Another Kovo, from ${other}, uses the Docker on this computer, so its data there was left alone.`)
+    return { kind: 'skipped', reason: `Another Kovo (${other}) uses this Docker.` }
+  }
+
+  /**
    * Look for an earlier Kovo's things in this computer's own Docker. `required`: it is the only place Kovo's data can be, so
    * a Docker that does not answer fails the purge.
    * @param {boolean} required @returns {Promise<StepResult>}
@@ -106,11 +118,8 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
       const answer = await run(['version', '--format', '{{.Server.Version}}'])
       if (answer.code !== 0) throw new Error(`The Docker on this computer did not answer: ${lastLine(answer)}`)
       const state = await readEngine(run)
-      const other = otherKovo(state, names)
-      if (other !== null) {
-        report.notes.push(`Another Kovo, from ${other}, uses the Docker on this computer, so its data there was left alone.`)
-        return { kind: 'skipped', reason: `Another Kovo (${other}) uses this Docker.` }
-      }
+      const left = leaveToOther(state)
+      if (left !== null) return left
       const labs = { kovoProject: config.project, docker: run, compose: (args, options) => run(['compose', ...args], options) }
       await addTarget({ docker: run, labs, command, down: null }, state)
       return { kind: 'done', detail: 'Checked the Docker on this computer for an earlier Kovo.' }
@@ -129,17 +138,21 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     try {
       const runtime = await stackRuntime(ctx, config)
       own = OWN_ENGINES.has(runtime.engine)
+      const docker = args => runStackDocker(ctx, config, args)
+      // Before the stop: Compose goes by the project name, so it would stop the other Kovo's containers.
+      const state = own ? null : await readEngine(docker)
+      const left = state === null ? null : leaveToOther(state)
+      if (left !== null) return left
       const stopped = await compose(ctx, config, ['stop'])
       if (stopped.code !== 0) throw dockerFailure('`docker compose stop`', stopped)
-      if (!own) {
-        const docker = args => runStackDocker(ctx, config, args)
+      if (state !== null) {
         const host = 'dockerHost' in runtime && runtime.dockerHost ? ['-H', runtime.dockerHost] : []
         await addTarget({
           docker,
           labs: labEngine(ctx, home),
           command: args => printedCommand('docker', [...host, ...args], ctx),
           down: () => compose(ctx, config, ['down', '--remove-orphans', '--volumes']),
-        }, await readEngine(docker))
+        }, state)
       }
     } catch (error) {
       return unreachable(error)
