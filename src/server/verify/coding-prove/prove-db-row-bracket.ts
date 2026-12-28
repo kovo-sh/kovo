@@ -55,7 +55,10 @@ import {
   type CounterSink,
   type PreProbeHop,
 } from './choreography/control-arm-builders.ts'
-import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
+import {
+  derivePersonaTenancy,
+  type TenancyCustodyMiss,
+} from './support/prove-exchange-custody-leaves.ts'
 import { isWireRefusedWrite } from './support/wire-reading.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
@@ -70,6 +73,7 @@ import {
   originQuiesceOf,
   signRoundDbRead,
   sealedRoundLedgerOf,
+  type SealedRoundLedger,
   swapTargetSlot,
 } from './prove-db-bracket-scope.ts'
 import {
@@ -102,6 +106,7 @@ import {
   checkAutoReplayDbDiffWindow,
   presentRowOf,
   type AutoReplayAuthorship,
+  type AutoReplayDbDiffWindowAdmission,
 } from './wire-replay-custody.ts'
 
 const PHASES = ['s0PreControl', 's1PreProbe', 's2PostProbe', 's3Persist'] as const
@@ -548,10 +553,21 @@ export function buildDbRowDiffBracket(
   }
 }
 
+/** Why a bracketed write round arms no DB row-diff request. */
+export type DbRowDiffUnarmedReason =
+  | 'db_bracket_probe_unbracketed'
+  | 'db_bracket_anon_control_missing'
+  | 'db_bracket_owner_unresolved'
+  | 'db_bracket_actor_identity_unresolved'
+  | 'db_bracket_outsider_control_missing'
+  | `tenancy_${TenancyCustodyMiss}`
+  | Extract<AutoReplayDbDiffWindowAdmission, { readonly kind: 'refused' }>['reason']
+  | Extract<SealedRoundLedger, { readonly kind: 'unarmed' }>['reason']
+
 /** The DB row-diff arming of a settled write round: none, a named host producer miss, or the sealed request. */
 export type DbRowDiffArming =
   | { readonly kind: 'not_applicable' }
-  | { readonly kind: 'unarmed'; readonly reason: string }
+  | { readonly kind: 'unarmed'; readonly reason: DbRowDiffUnarmedReason }
   | {
       readonly kind: 'armed'
       /** The sealed request minus its bracket, which the settler seals last (`buildDbRowDiffBracket`). */

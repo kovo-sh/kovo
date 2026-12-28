@@ -6,7 +6,7 @@
  * settlement's (these facts never re-derive a kernel classifier).
  */
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type { RoundRejectFacts } from './prove-reject-facts-types.ts'
+import type { MintFreeUnarmedReason, RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
 
 const stepsOf = (
@@ -18,7 +18,7 @@ const stepsOf = (
 export function causalTransitionGapOf(
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
-  reason: string,
+  reason: MintFreeUnarmedReason,
 ): RoundRejectFacts {
   return {
     kind: 'causal_transition_gap',

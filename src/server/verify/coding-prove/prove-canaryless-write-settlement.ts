@@ -69,7 +69,12 @@ import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { type MintFreeWriteMissFacts, withRejectFacts } from './prove-reject-facts-types.ts'
+import {
+  type MintFreeMissSubreason,
+  type MintFreeUnarmedReason,
+  type MintFreeWriteMissFacts,
+  withRejectFacts,
+} from './prove-reject-facts-types.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { JudgeBuffer } from './projector/judge-buffer.ts'
@@ -112,7 +117,7 @@ export async function settleCanarylessCausalWrite(
   // whose every attempt was refused keeps them all, so it stays a named setup miss and never anchors on a seeded entity.
   const unrefused = attempts.filter(e => !isWireRefusedWrite(e))
   const setups = unrefused.length > 0 ? unrefused : attempts
-  const unarmed = (reason: string): CanarylessWriteSettlement =>
+  const unarmed = (reason: MintFreeUnarmedReason): CanarylessWriteSettlement =>
     unarmedSettlement(core, state, probe, pathTemplate, reason)
   // PULSE4: a `mutationCanary` the probe carried is the canary-write lane's own claim (its binding gap is the actionable
   // fault), and so is an owner `victimCanary` whose setup the app neither served nor
@@ -129,7 +134,7 @@ export async function settleCanarylessCausalWrite(
     (judged ??= settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode))
   if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
   // S2-R7: the DB plane cites its own row custody, not the HTTP setup, so a named setup miss never shadows a bracket.
-  const setupMiss = async (reason: string) => (await dbRowDiff()) ?? unarmed(reason)
+  const setupMiss = async (reason: MintFreeUnarmedReason) => (await dbRowDiff()) ?? unarmed(reason)
   if (setups.length > 1) return setupMiss('victim_setup_ambiguous')
   const [setup] = setups
   const seeded =
@@ -252,13 +257,28 @@ function unarmedSettlement(
   state: RoundState,
   probe: RecordedProveExchange,
   pathTemplate: string | undefined,
-  reason: string,
+  reason: MintFreeUnarmedReason,
 ): CanarylessWriteSettlement {
   core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
   const hint = `Host custody could not arm the canary-less causal write: ${reason}.`
   const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
   const facts = causalTransitionGapOf(state.exchanges, probe, reason)
   return { kind: 'settled', result: withRejectFacts(rejected, facts) }
+}
+
+/** The typed sub-reason of a mint-free lane's rejection: its producer miss, or the kernel's own typed miss. */
+function mintFreeMissSubreasonOf(miss: RoundExecutionResult): MintFreeMissSubreason {
+  if (miss.facts?.kind === 'causal_transition_gap')
+    return { kind: 'unarmed', reason: miss.facts.reason }
+  if (miss.primitiveMiss !== undefined) {
+    const { primitive, reason } = miss.primitiveMiss
+    return { kind: 'kernel_primitive', primitive, reason }
+  }
+  if (miss.obligationUnsat !== undefined) {
+    const { cause, code } = miss.obligationUnsat
+    return { kind: 'kernel_obligation', cause: cause.kind, code }
+  }
+  return { kind: 'unjudged' }
 }
 
 /** Why the mint-free `lane` missed a canary-less probe, from its own rejection `miss` (its reason, never its open goals). */
@@ -268,12 +288,14 @@ export function mintFreeWriteMissOf(
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
 ): MintFreeWriteMissFacts {
-  const reason = miss.facts?.kind === 'causal_transition_gap' ? miss.facts.reason : miss.reasonCode
+  const mintFreeMiss = mintFreeMissSubreasonOf(miss)
+  const reason = mintFreeMiss.kind === 'unarmed' ? mintFreeMiss.reason : miss.reasonCode
   return {
     kind: 'mint_free_write_miss',
     lane,
     reason,
     detail: miss.hint ?? reason,
+    mintFreeMiss,
     probeStep: exchanges.indexOf(probe) + 1,
   }
 }
@@ -383,7 +405,7 @@ function seededAnchorOf(
   state: RoundState,
   probe: RecordedProveExchange,
   minted: boolean,
-): EntityAnchor | string | null {
+): EntityAnchor | MintFreeUnarmedReason | null {
   const reads = state.exchanges.filter(
     e =>
       e.roleTag === 'beforeRead' &&
@@ -420,7 +442,7 @@ function plantedAnchorOf(
   state: RoundState,
   probe: RecordedProveExchange,
   read: RecordedProveExchange,
-): EntityAnchor | string | null {
+): EntityAnchor | MintFreeUnarmedReason | null {
   const mint = probeDeltaMint(state.deltaMints.values(), probe)
   if (mint === 'delta_mint_ambiguous') return null
   const owner = personaInfoOf(core, read.actorPersona)
