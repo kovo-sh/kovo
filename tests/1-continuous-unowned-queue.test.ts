@@ -72,7 +72,7 @@ function surface() {
     },
     judge: (op: string, persona: string, oracle: string, verdict = REJECTED) => {
       const by = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
-      assert.equal(ledger.recordProve({ origin: ORIGIN, ...splitOp(op), ...by }).kind, 'recorded')
+      assert.equal(ledger.recordProve({ attestedOwners: [], origin: ORIGIN, ...splitOp(op), ...by }).kind, 'recorded')
     },
     source: (...ops: string[]) =>
       adapter.declareSource(

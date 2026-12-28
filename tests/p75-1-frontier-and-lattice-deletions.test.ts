@@ -44,7 +44,7 @@ function surface() {
     judge: (op: string, persona: string, reasonCode: string) => {
       const verdict = { kind: 'kernel_judged', outcome: 'open' } as const
       const proof = { oracle: 'tenancy_canary', persona, verdict, reasonCode }
-      assert.equal(ledger.recordProve({ ...spelled(op), ...proof }).kind, 'recorded')
+      assert.equal(ledger.recordProve({ attestedOwners: [], ...spelled(op), ...proof }).kind, 'recorded')
     },
     source: (op: string) => {
       const { method, path } = spelled(op)

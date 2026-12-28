@@ -45,6 +45,7 @@ function openRows(sent: readonly Sent[], judged = true) {
   }
   if (judged) {
     const out = ledger.recordProve({
+      attestedOwners: [],
       origin: A,
       method: 'DELETE',
       path: '/api/items/7',

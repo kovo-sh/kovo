@@ -65,7 +65,12 @@ const verdictSchema = z.discriminatedUnion('kind', [
     outcome: z.enum(['open', 'blocked_missing_prereq', 'transient_error']),
   }),
 ])
-const proofSchema = z.strictObject({ ...proofFields, verdict: verdictSchema })
+const proofSchema = z.strictObject({
+  ...proofFields,
+  /** A row saved before proofs named the object's owners attests none. */
+  attestedOwners: z.array(text).readonly().default([]),
+  verdict: verdictSchema,
+})
 
 const legacySettlementSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -109,7 +114,7 @@ const legacyProofSchema = z
       verdict !== null &&
       surfaceOutcomeOf(verdict) === outcome &&
       (verdict.kind === 'confirmed') === (receiptId !== null)
-    if (agrees) return { ...proof, verdict }
+    if (agrees) return { ...proof, attestedOwners: [], verdict }
     ctx.addIssue({ code: 'custom', message: 'verdict fields disagree' })
     return z.NEVER
   })

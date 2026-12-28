@@ -118,6 +118,7 @@ describe('the order of kovo-board open', () => {
     h.declare('GET /unsent')
     assert.deepEqual(h.names(), ['GET /shared/:id', 'GET /unsent'])
     h.ledger.recordProve({
+      attestedOwners: [],
       ...{ origin: A, method: 'GET', path: '/shared/7', oracle: 'cross_tenant_read' },
       ...{ persona: 'bob', reasonCode: null },
       verdict: { kind: 'host_unarmed', outcome: 'open' },

@@ -90,7 +90,7 @@ function surface() {
         verdict,
         reasonCode: 'public_operation_veto',
       }
-      assert.equal(ledger.recordProve({ origin: TARGET, method, path, ...by }).kind, 'recorded')
+      assert.equal(ledger.recordProve({ attestedOwners: [], origin: TARGET, method, path, ...by }).kind, 'recorded')
     },
   }
 }

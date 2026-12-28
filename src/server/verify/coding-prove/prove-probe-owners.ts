@@ -28,6 +28,20 @@ export const plantedOwnersOf = <E extends OwnerExchange>(
         e.usedHandles.some(h => victimHandles.has(h))),
   )
 
+/**
+ * The persona handles of {@link plantedOwnersOf} whose own request the target did not refuse, each once (`[]`: no probe,
+ * or no owner the host's record shows). A refused setup planted nothing, so it names no owner.
+ */
+export const attestedOwnersOf = (
+  exchanges: readonly (OwnerExchange & Pick<RecordedProveExchange, 'status'>)[],
+  prober: string | undefined,
+  victimHandles: readonly string[],
+): readonly string[] => {
+  if (prober === undefined) return []
+  const owners = plantedOwnersOf(exchanges, prober, new Set(victimHandles))
+  return [...new Set(owners.filter(e => e.status >= 200 && e.status < 400).map(e => e.actorPersona))]
+}
+
 /** Whether two same-tenant actors hold one equal, non-elevated rank (the kernel's peer tier; an absent role never does). */
 export const equalRankPeers = (
   owner: { readonly actorRole: string | null },

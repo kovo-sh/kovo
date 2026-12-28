@@ -179,6 +179,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       personaCoverage: 'single_persona_2xx',
       redirectLocations: ['/sign-in'],
       proveAttempts: 2,
+      proberOwnerPairs: [],
       outstandingProofFamilies: ['authz'],
     }
     const [item] = frontierItemsOf({

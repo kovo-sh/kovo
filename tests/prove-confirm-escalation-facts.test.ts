@@ -34,11 +34,13 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
   const at = (method: string, path: string) => ({ origin: 'http://app-a.test', method, path })
   const verdictFacts = { oracle: 'bola', persona: 'bob', reasonCode: null }
   ledger.recordProve({
+    attestedOwners: [],
     ...at('GET', '/v1/items/77'),
     ...verdictFacts,
     verdict: judgedVerdictOf('confirmed'),
   })
   ledger.recordProve({
+    attestedOwners: [],
     ...at('DELETE', '/v1/projects/12'),
     ...verdictFacts,
     verdict: judgedVerdictOf('enforced_control'),
@@ -51,6 +53,7 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
     ['/rpc/deleteUserByIdV2', 'open', undefined],
   ] as const)
     ledger.recordProve({
+      attestedOwners: [],
       ...at('GET', path),
       ...verdictFacts,
       verdict: judgedVerdictOf(outcome, receiptId),

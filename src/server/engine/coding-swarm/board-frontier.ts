@@ -208,17 +208,22 @@ const answeredOf = (answers: OpenOperationRow['answeringPersonas']): string =>
     .map(([persona, statuses]) => `${persona}:${statuses.join('/')}`)
     .join(',') || 'none'
 
+const pairsOf = (pairs: OpenOperationRow['proberOwnerPairs']): string =>
+  pairs.map(({ prober, attestedOwner }) => `(${prober},${attestedOwner})`).join(',')
+
 /** One row as tab-separated cells: `OP` or `DIR`, the name `claim` takes, whose it is, then its raw facts. */
 export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_you'): string {
   const name = claimNameOf(claimOf(item))
   switch (item.kind) {
     case 'operation': {
       const { answeringPersonas, personaCoverage, redirectLocations } = item.row
-      const { proveAttempts, outstandingProofFamilies } = item.row
+      const { proveAttempts, proberOwnerPairs, outstandingProofFamilies } = item.row
       const facts = [
         `answered=${answeredOf(answeringPersonas)}`,
         `coverage=${personaCoverage}`,
         `proveAttempts=${proveAttempts}`,
+        // Whose object the host recorded in each prober's rounds; it does not say the probe reached that object.
+        ...(proberOwnerPairs.length > 0 ? [`proberOwnerPairs=${pairsOf(proberOwnerPairs)}`] : []),
         `outstanding=${outstandingProofFamilies.join(',')}`,
         ...(redirectLocations.length > 0 ? [`redirectsTo=${redirectLocations.join(',')}`] : []),
         // Who already got a `2xx` on this path: a persona to send the write as.

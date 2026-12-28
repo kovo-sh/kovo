@@ -55,7 +55,7 @@ function rootOver(dirs: readonly string[] = []) {
       verdict,
       reasonCode: 'public_operation_veto',
     }
-    assert.equal(ledger.recordProve({ origin: A, ...spelled(op), ...by }).kind, 'recorded')
+    assert.equal(ledger.recordProve({ attestedOwners: [], origin: A, ...spelled(op), ...by }).kind, 'recorded')
   }
   const source = (...ops: string[]): void => {
     adapter.declareSource(

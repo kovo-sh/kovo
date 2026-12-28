@@ -66,6 +66,12 @@ export interface UnprovedOperationRow {
   readonly origin: CanonicalOrigin
 }
 
+/** Who sent a round's probe, and one persona the host recorded as owner of that round's object. */
+export interface ProberOwnerPair {
+  readonly prober: string
+  readonly attestedOwner: string
+}
+
 /**
  * One operation with a proof family still open: answered `2xx` or by a redirect, or named by source or a spec whether or
  * not a request reached it. Raw facts only: no rank, no severity, no next step.
@@ -83,6 +89,8 @@ export interface OpenOperationRow {
   readonly redirectLocations: readonly string[]
   /** Settled prove rounds of this run on it, whatever each verdict. */
   readonly proveAttempts: number
+  /** Each distinct prober and host-attested object owner of those rounds, first-seen order (`[]`: no owner attested). */
+  readonly proberOwnerPairs: readonly ProberOwnerPair[]
   /** Asked families not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
 }
@@ -310,6 +318,13 @@ function personaCoverageOf(answers: readonly SurfaceAnswer[]): PersonaCoverage {
   return personasDrawing(answers, isRedirect).length > 0 ? 'redirect_only' : 'unserved'
 }
 
+function proberOwnerPairsOf(proofs: readonly SurfaceProof[]): ProberOwnerPair[] {
+  const pairs = proofs.flatMap(({ persona: prober, attestedOwners }) =>
+    attestedOwners.map(attestedOwner => ({ prober, attestedOwner })),
+  )
+  return [...new Map(pairs.map(p => [JSON.stringify([p.prober, p.attestedOwner]), p])).values()]
+}
+
 /** `null` once every asked family is settled; `record` is `null` for a mounted spelling nothing was sent to. */
 function openRowOf(
   origin: CanonicalOrigin,
@@ -323,6 +338,7 @@ function openRowOf(
   const answers = (record?.answers ?? []).filter(a => a.phase !== 'prior_run')
   for (const { persona, status } of answers)
     statuses.set(persona, (statuses.get(persona) ?? new Set()).add(status))
+  const proofs = (record?.proofs ?? []).filter(p => p.phase !== 'prior_run')
   const { method, path } = splitLeadOperationKey(key)
   return {
     method,
@@ -331,9 +347,8 @@ function openRowOf(
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
     personaCoverage: personaCoverageOf(answers),
     redirectLocations: locationsOf(answers),
-    proveAttempts: (record?.proofs ?? [])
-      .filter(p => p.phase !== 'prior_run')
-      .reduce((sum, p) => sum + p.attempts, 0),
+    proveAttempts: proofs.reduce((sum, p) => sum + p.attempts, 0),
+    proberOwnerPairs: proberOwnerPairsOf(proofs),
     outstandingProofFamilies,
   }
 }

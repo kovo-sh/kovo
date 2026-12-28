@@ -47,7 +47,7 @@ function recorded(): RunSurfaceLedger {
     reasonCode: null,
   }
   const settle = (persona: string, outcome: 'open' | 'enforced_control' | 'transient_error') =>
-    ledger.recordProve({ ...prove, persona, verdict: judgedVerdictOf(outcome) })
+    ledger.recordProve({ attestedOwners: [], ...prove, persona, verdict: judgedVerdictOf(outcome) })
   settle('bob', 'open')
   settle('bob', 'enforced_control')
   settle('eve', 'transient_error')

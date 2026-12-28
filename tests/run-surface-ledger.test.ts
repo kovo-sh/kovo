@@ -257,6 +257,7 @@ const prove = (outcome: 'confirmed' | 'open', receiptId?: string) => ({
   path: '/items/7',
   oracle: 'cross_tenant_read',
   persona: 'bob',
+  attestedOwners: [],
   verdict: judgedVerdictOf(outcome, receiptId),
   reasonCode: null,
 })

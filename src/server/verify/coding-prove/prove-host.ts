@@ -98,6 +98,7 @@ import {
 } from './projector/builders/file-boundary.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { dispatchIdentityOf, protocolOpOf } from './prove-request-targets.ts'
+import { attestedOwnersOf } from './prove-probe-owners.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
 import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
@@ -686,21 +687,21 @@ export class CodingProveHost {
     const usedPlaintexts = new Set<string>()
     const rejected = async (
       r: RoundExecutionResult,
-      notes: Map<string, ProveScriptNote>,
+      { notes, hostGap, out }: ProveRoundAttempt,
       record: RejectedProofRounds,
-      hostGap: DecisiveSlot['hostGap'],
-    ) => {
+    ): Promise<ProofScriptOutcome> => {
       const recorded = record.round === 2 ? record.round2 : record.round1
       const { exchanges, probeAdjudication } = recorded
       this.core.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
-      decisive.probe = probeExchange(recorded)?.exchangeId ?? null
+      const probe = probeExchange(recorded)
+      decisive.probe = probe?.exchangeId ?? null
       decisive.hostGap = hostGap
       // A lone-credential re-proof that fails leaves round 1's rejection, already reported, as the answer.
       if (rounds.vaultAtomReads.kind === 'whole_login')
         this.onRejected?.(roundRejection(input, record.round, r, recorded))
       const { onCounter } = this.core
       const personas = this.personaBinding()
-      return rejectedProofOutcome({
+      const rejection = rejectedProofOutcome({
         ...record,
         input,
         result: r,
@@ -716,6 +717,8 @@ export class CodingProveHost {
           }),
         ],
       })
+      const attestedOwners = attestedOwnersOf(exchanges, probe?.actorPersona, out.victimHandles)
+      return { ...rejection, attestedOwners }
     }
     const attempt1 = await runRoundInQuietWindow(
       rounds,
@@ -729,7 +732,7 @@ export class CodingProveHost {
     const round1 = roundRecordOf(ex1, attempt1.out)
     const cleanupRows = (...a: ProveRoundAttempt[]) => a.flatMap(x => x.out.cleanupWarnings)
     if (!r1.confirmed) {
-      const settledR1 = await rejected(r1, attempt1.notes, { round: 1, round1 }, attempt1.hostGap)
+      const settledR1 = await rejected(r1, attempt1, { round: 1, round1 })
       // C93 M4: an RBAC peer pivot on bound peer owner custody re-proves as a FRESH 2-round tenancy proof.
       const count = (n: string) => this.core.onCounter?.(n)
       const fresh = freshPeerTenancyProofOf(rawInput, r1, count)
@@ -754,7 +757,7 @@ export class CodingProveHost {
     const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
     if (!r2.confirmed) {
       return withCleanupWarnings(
-        await rejected(r2, attempt2.notes, { round: 2, round1, round2 }, attempt2.hostGap),
+        await rejected(r2, attempt2, { round: 2, round1, round2 }),
         cleanupRows(attempt1, attempt2),
       )
     }
@@ -778,6 +781,11 @@ export class CodingProveHost {
       probeMethod: identity?.method ?? null,
       probeDispatch: identity?.dispatch ?? null,
       probeProtocolOp: receiptProbe === undefined ? null : protocolOpOf(receiptProbe),
+      attestedOwners: attestedOwnersOf(
+        attempt2.exchanges,
+        receiptProbe?.actorPersona,
+        attempt2.out.victimHandles,
+      ),
       reasonCode: r2.reasonCode,
       // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
       receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,

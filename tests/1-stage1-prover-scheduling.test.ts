@@ -168,9 +168,9 @@ describe('(a) a row leaves on a refutation only', () => {
     answer('PATCH /orders/7', 'mia', 204)
     const op = { origin: ORIGIN, method: 'PATCH', path: '/orders/7' }
     const by = { oracle: 'intra_tenant_rbac', persona: 'mia', verdict: judgedVerdictOf('open') }
-    ledger.recordProve({ ...op, ...by, reasonCode: 'baseline_already_authorized' })
+    ledger.recordProve({ attestedOwners: [], ...op, ...by, reasonCode: 'baseline_already_authorized' })
     assert.deepEqual(single(), ['PATCH /orders/:id'])
-    ledger.recordProve({ ...op, ...by, reasonCode: 'public_operation_veto' })
+    ledger.recordProve({ attestedOwners: [], ...op, ...by, reasonCode: 'public_operation_veto' })
     assert.deepEqual(single(), [])
   })
 })
@@ -214,7 +214,7 @@ describe('(c) open_leads served_2xx', () => {
     const seq = lead('PATCH /orders/:id', 'anchored')
     const by = { oracle: 'mass_assignment', persona: 'mia', reasonCode: null }
     const op = { origin: ORIGIN, method: 'PATCH', path: '/orders/7' }
-    const judged = ledger.recordProve({ ...op, ...by, verdict: judgedVerdictOf('open') })
+    const judged = ledger.recordProve({ attestedOwners: [], ...op, ...by, verdict: judgedVerdictOf('open') })
     assert.equal(judged.kind, 'recorded')
     assert.match(segment('open_leads'), / served_2xx=1 /)
     assert.equal(board.leads.claim(seq, 'w2', NO_WIRE).kind, 'claimed')

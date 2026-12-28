@@ -148,6 +148,8 @@ export interface ProveRoundOut {
   transcript: RecordedRoundExchange[]
   lines: readonly string[]
   mintKinds: readonly string[]
+  /** The handles of the round's `victimCanary` mints (never a plaintext). */
+  victimHandles: readonly string[]
   browserRoleTags: readonly (string | null)[]
   /** Settlement-param names the round's script bound in-script (`kovo.bind({ params })`). */
   boundParams: readonly string[]
@@ -193,6 +195,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   transcript: [],
   lines: [],
   mintKinds: [],
+  victimHandles: [],
   browserRoleTags: [],
   boundParams: [],
   quietWindowRace: 'none',
@@ -403,6 +406,9 @@ async function runIsolatedRound(
     roundOut.bracketPeer = state.bracketPeer
     roundOut.lines = state.console.snapshot()
     roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
+    roundOut.victimHandles = [...state.mints].flatMap(([handle, m]) =>
+      m.kind === 'victimCanary' ? [handle] : [],
+    )
     roundOut.browserRoleTags = state.browserAttestations.map(r => r.roleTag)
     roundOut.boundParams = [...state.bindings.params.keys()]
   }

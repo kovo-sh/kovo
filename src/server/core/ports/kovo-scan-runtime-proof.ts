@@ -167,6 +167,8 @@ export interface ProofScriptOutcome {
   readonly probeProtocolOp?: string | null
   /** Origin the decisive probe exchange was recorded on (attached by the seam; absent: the host attests none). */
   readonly probeOrigin?: string
+  /** The personas the deciding round's host record shows owning its object (`attestedOwnersOf`; absent: no round ran). */
+  readonly attestedOwners?: readonly string[]
   /** Rejection of a settled round only: the rejecting round's decisive probe (`null`: it recorded no exchange). */
   readonly decisive?: { readonly probe: ProofDecisiveProbe | null }
   /**
