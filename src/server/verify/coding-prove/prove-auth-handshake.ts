@@ -482,6 +482,10 @@ interface HopFact {
   readonly minted: string[]
   /** Target-reaching (`Domain`, or same host on another port) cookie values a NON-target response set. */
   readonly domainMinted: string[]
+  /** Every jar entry this hop's response set, in order (compared by identity: a later rewrite is another entry). */
+  readonly wrote: JarCookieEntry[]
+  /** Every jar entry that may have ridden this hop, whether or not the broker read it as cross-site. */
+  readonly rode: readonly JarCookieEntry[]
   readonly idTokens: IdTokenClaims[]
   /** A bare IdP-session read: only broker jar cookies rode it (no script header, body or query bytes). */
   readonly bareSessionRead: boolean
@@ -556,17 +560,20 @@ async function runExternalFlow(
     const visited = new Set<string>([at.href])
     const satisfied = new Set<CredentialCapture>()
     for (;;) {
+      const crossSite = ridingCookies(jar, at, req.method, true)
       const fact: HopFact = {
         step: stepIndex,
         origin: at.origin,
         minted: [],
         domainMinted: [],
+        wrote: [],
+        rode: [...crossSite.values(), ...ridingCookies(jar, at, req.method, false).values()],
         idTokens: [],
         bareSessionRead:
           Object.keys(req.headers ?? {}).length === 0 &&
           (req.body ?? '') === '' &&
           at.search === '' &&
-          ridingCookies(jar, at, req.method).size > 0,
+          crossSite.size > 0,
         redirectsToTarget: false,
       }
       jar.facts.push(fact)
@@ -586,6 +593,7 @@ async function runExternalFlow(
         }
         for (const c of step.captures) if (c.kind === 'set_cookie') satisfied.add(c)
         jar.cookies.set(entry.key, entry)
+        fact.wrote.push(entry)
         captured(`[redacted:handshake:cookie:${entry.cookie.name}]`, entry.cookie.value)
         if (!cookieReaches(entry, target)) continue
         if (at.origin === port.targetOrigin) fact.minted.push(entry.cookie.value)
@@ -654,19 +662,43 @@ function cookieReaches(entry: JarCookieEntry, url: URL): boolean {
 
 /**
  * The jar entries the broker's own eligibility predicate (`selectEligibleJarCookies`: host / `Domain`, expiry,
- * `Secure`, `Path`) sends on a hop to `url`, read as cross-site so a `SameSite` cookie never counts (fail closed).
+ * `Secure`, `Path`) sends on a hop to `url`. Read as cross-site, a `SameSite` cookie never counts as present; read as
+ * same-site, a `Strict` cookie that may answer the hop is seen too. Callers pick the view that fails closed.
  */
 function ridingCookies(
   jar: FlowJar,
   url: URL,
   method: string,
+  isCrossSiteHop: boolean,
 ): ReadonlyMap<string, JarCookieEntry> {
   return selectEligibleJarCookies({
     cookies: jar.cookies.values(),
     url,
-    isCrossSiteHop: true,
+    isCrossSiteHop,
     activeMethod: method,
   })
+}
+
+/**
+ * Whether the cookies on the session read `read` are the ones the sign-in at hop `t` left, so the id_token names the
+ * session that drove the callback. A name the IdP wrote must ride with the IdP's latest entry up to the sign-in: a
+ * same-named cookie at a narrower `Path` shadows it and may name another subject. On the target's own host, where the
+ * read's own cookie writes are bound too, every riding cookie must also come from the sign-in hop or its callback chain.
+ */
+function ridesSignInSession(
+  facts: readonly HopFact[],
+  t: number,
+  signIn: HopFact,
+  read: HopFact,
+  sameHost: boolean,
+): boolean {
+  const latest = new Map<string, JarCookieEntry>()
+  for (const f of facts.slice(0, t + 1))
+    if (f.origin === signIn.origin) for (const e of f.wrote) latest.set(e.cookie.name, e)
+  if (read.rode.some(e => (latest.get(e.cookie.name) ?? e) !== e)) return false
+  if (!sameHost) return true
+  const chain = new Set(facts.slice(t).flatMap(f => (f.step === signIn.step ? f.wrote : [])))
+  return read.rode.every(e => chain.has(e)) && read.rode.some(e => signIn.wrote.includes(e))
 }
 
 /**
@@ -674,8 +706,8 @@ function ridingCookies(
  * (tenant-unattributed). Two universal binding shapes, both host-observed wire order:
  *  - same response: the IdP hop that returned the id_token itself minted the credential(s) (token endpoint);
  *  - redirect sign-in: the flow's ONE IdP -> target redirect, whose redirect chain minted the credential(s), with the
- *    id_token read as the very next hop on that IdP origin by a bare session read, so it names the IdP session that
- *    drove the callback.
+ *    id_token read as the very next hop on that IdP origin by a bare session read riding the sign-in's own cookies
+ *    (`ridesSignInSession`), so it names the IdP session that drove the callback.
  * An IdP on the target's own host (another port) also binds the cookies its id_token hop and sign-in hop set; a sibling
  * host's `Domain` cookie on those hops stays unbound.
  * A second id_token, a second IdP -> target sign-in, an intervening IdP hop (re-authorization), script bytes on the
@@ -703,7 +735,8 @@ function attestedIdToken(
     signIn !== undefined &&
     signIn.origin === read.origin &&
     read.bareSessionRead &&
-    facts.findIndex((f, i) => i > t && f.origin === signIn.origin) === only.at
+    facts.findIndex((f, i) => i > t && f.origin === signIn.origin) === only.at &&
+    ridesSignInSession(facts, t, signIn, read, sameHost)
   ) {
     if (sameHost) for (const v of signIn.domainMinted) bound.add(v)
     for (const f of facts.slice(t + 1))

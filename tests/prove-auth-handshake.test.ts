@@ -410,8 +410,11 @@ describe('external_flow', () => {
       res(302, { location: '/home', 'set-cookie': `sid=sid-${url.searchParams.get('code')}` }),
     [`GET ${TARGET}/home`]: () => res(200, {}, 'home'),
     [`POST ${TARGET}/login`]: () => res(200, { 'set-cookie': 'sid=password-session-41' }),
+    [`GET ${IDP}/shadow`]: () =>
+      res(200, { 'set-cookie': 'idp_sid=idp-unverified; Path=/session' }),
+    [`GET ${IDP}/device`]: () => res(200, { 'set-cookie': 'device=idp-device-61; Path=/' }),
     [`GET ${IDP}/session`]: req => {
-      const subject = (req.headers?.['cookie'] ?? '').replace('idp_sid=idp-', '')
+      const subject = /idp_sid=idp-(\w+)/.exec(req.headers?.['cookie'] ?? '')?.[1] ?? ''
       const claims = {
         verified: { sub: 'ext-v', email_verified: true },
         unverified: { sub: 'ext-u', email_verified: false },
@@ -437,7 +440,24 @@ describe('external_flow', () => {
     assert.equal(await ssoPrincipal([signIn('unverified'), sessionRead()]), `external:${IDP}#ext-u`)
   })
 
+  it('an earlier IdP device cookie riding the session read keeps the sign-in attributed', async () => {
+    const device = {
+      request: { method: 'GET', url: `${IDP}/device` },
+      capture: { kind: 'set_cookie' },
+    }
+    const steps = [device, signIn('unverified'), sessionRead()]
+    assert.equal(await ssoPrincipal(steps), `external:${IDP}#ext-u`)
+  })
+
   for (const [name, steps] of [
+    [
+      'an earlier Path-scoped IdP cookie shadowing the session read',
+      [
+        { request: { method: 'GET', url: `${IDP}/shadow` }, capture: { kind: 'set_cookie' } },
+        signIn('verified'),
+        sessionRead(),
+      ],
+    ],
     // pmr-26ee467740ab: verified sign-in, then a separate unverified subject's IdP session read.
     [
       'an id_token from a second IdP authorization',
@@ -476,7 +496,8 @@ describe('external_flow', () => {
         .find(pair => pair.startsWith(`${name}=`))
         ?.slice(name.length + 1)
     /** `rotates`: the IdP session read re-issues `idp_sid`, so the read hop itself sets a target-reaching cookie. */
-    const routes = (rotates: boolean, readSubs: string[]): Record<string, Route> => ({
+    type Rotation = 'no' | 'root' | 'narrow'
+    const routes = (rotates: Rotation, readSubs: string[]): Record<string, Route> => ({
       ...ssoRoutes,
       [`GET ${TARGET}/login`]: (_req, url) => {
         const to = new URL(`${idp}/authorize`)
@@ -488,17 +509,30 @@ describe('external_flow', () => {
       [`GET ${idp}/authorize`]: ssoRoutes[`GET ${IDP}/authorize`]!,
       [`GET ${idp}/shadow`]: () =>
         res(200, { 'set-cookie': 'idp_sid=idp-unverified; Path=/session' }),
+      [`GET ${idp}/shadow-strict`]: () =>
+        res(200, { 'set-cookie': 'idp_sid=idp-unverified; Path=/session; SameSite=Strict' }),
+      // Another cookie name, which the sign-in never writes.
+      [`GET ${idp}/shadow-other`]: () =>
+        res(200, { 'set-cookie': 'alt_sid=idp-unverified; Path=/' }),
       [`GET ${idp}/session`]: req => {
-        const verified = cookieOf(req, 'idp_sid') === 'idp-verified'
+        const alt = cookieOf(req, 'alt_sid')
+        const verified = (alt ?? cookieOf(req, 'idp_sid')) === 'idp-verified'
         const claims = verified
           ? { sub: 'ext-v', email_verified: true }
           : { sub: 'ext-u', email_verified: false }
         readSubs.push(claims.sub)
-        const rotated = { 'set-cookie': 'idp_sid=idp-rotated-session-23; Path=/' }
-        return res(200, rotates ? rotated : {}, JSON.stringify({ id_token: idToken(claims) }))
+        // Rotates the answering cookie in its own slot, so a shadow's old value leaves the jar.
+        const name = alt === undefined ? 'idp_sid' : 'alt_sid'
+        const path = rotates === 'narrow' ? '/session' : '/'
+        const rotated = { 'set-cookie': `${name}=idp-rotated-session-23; Path=${path}` }
+        return res(
+          200,
+          rotates !== 'no' ? rotated : {},
+          JSON.stringify({ id_token: idToken(claims) }),
+        )
       },
     })
-    const principalOf = async (steps: readonly object[], rotates = false) => {
+    const principalOf = async (steps: readonly object[], rotates: Rotation = 'no') => {
       const readSubs: string[] = []
       const h = harness({ routes: routes(rotates, readSubs), idp })
       const session = openAuthHandshakeSession(h.port)
@@ -512,7 +546,7 @@ describe('external_flow', () => {
       capture: { kind: 'set_cookie' },
     })
 
-    for (const rotates of [false, true]) {
+    for (const rotates of ['no', 'root'] as const) {
       it(`attributes an unverified-email sign-in (session read rotates: ${rotates})`, async () => {
         const { principal } = await principalOf([signIn('unverified'), read], rotates)
         assert.equal(principal, `external:${idp}#ext-u`)
@@ -549,22 +583,22 @@ describe('external_flow', () => {
 
     const reauthorize = `${idp}/authorize?subject=unverified&redirect_uri=${encodeURIComponent(`${idp}/session`)}`
     for (const [name, steps, rotates] of [
-      ['a verified email', [signIn('verified'), read], false],
+      ['a verified email', [signIn('verified'), read], 'no'],
       // The rotating read re-binds every IdP cookie: only the next-IdP-hop check rejects this one.
       [
         'a second IdP authorization before the read',
         [signIn('verified'), setsCookie('GET', reauthorize), read],
-        true,
+        'root',
       ],
       [
         'a target cookie set before the sign-in',
         [setsCookie('GET', '/prefs'), signIn('unverified'), read],
-        false,
+        'no',
       ],
       [
         'a target cookie set after the sign-in',
         [signIn('unverified'), setsCookie('POST', '/login'), read],
-        false,
+        'no',
       ],
     ] as const) {
       it(`leaves the flow tenant-unattributed on ${name}`, async () => {
@@ -578,6 +612,27 @@ describe('external_flow', () => {
       assert.deepEqual(readSubs, ['ext-u'], 'the shadow cookie answered the read, not the sign-in')
       assert.equal(principal, null)
     })
+
+    // pmr-5f63fb4f5309: the read re-issues the shadow cookie in its own slot, so no unbound value is left behind.
+    for (const [route, rotates] of [
+      ['shadow', 'narrow'],
+      ['shadow-strict', 'narrow'],
+      ['shadow-other', 'root'],
+    ] as const) {
+      it(`leaves the flow unattributed when the session read rotates the ${route} cookie`, async () => {
+        const shadow = setsCookie('GET', `${idp}/${route}`)
+        const { principal, readSubs } = await principalOf(
+          [shadow, signIn('verified'), read],
+          rotates,
+        )
+        assert.deepEqual(
+          readSubs,
+          ['ext-u'],
+          'the shadow cookie answered the read, not the sign-in',
+        )
+        assert.equal(principal, null)
+      })
+    }
   })
 
   it('fails closed on an unsigned id_token', async () => {
