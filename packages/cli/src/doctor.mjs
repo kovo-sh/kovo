@@ -8,7 +8,7 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { check, containerLimitsChecks, engineHost, FAIL, isProbeFailure, PASS, scanWorkerCheck, WARN } from './doctor-scan-checks.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
-import { identity } from './runtime/linux-host.mjs'
+import { identity, linuxPaths, realPath } from './runtime/linux-host.mjs'
 import { describeBlocked, hostFixes } from './runtime/linux-root-fixes.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
 import { setupLogFile } from './setup-log.mjs'
@@ -305,15 +305,32 @@ export function localLabCheck(home) {
 }
 
 /**
- * How Kovo's own Linux engine runs: information, never a failure (a background process works, it only starts again
- * with the next `kovo` command after a reboot). No row when Kovo does not run its own Docker on this machine.
+ * Which engine answers Kovo's Docker client, from the data folder it reports: Kovo's own, or one Kovo reuses.
+ * @returns {Promise<{ kind: 'kovo' } | { kind: 'other', dataRoot: string } | { kind: 'unknown' }>} `unknown`: none answers
  */
-async function engineProcessChecks(ctx) {
+async function engineInUse(ctx, probes) {
+  const info = await probes.docker(['info', '--format', '{{.DockerRootDir}}'])
+  const dataRoot = info.code === 0 ? info.stdout.trim() : ''
+  if (!dataRoot.startsWith('/')) return { kind: 'unknown' }
+  const p = linuxPaths(ctx.homedir)
+  return [realPath(p.dataRoot), p.dataRoot, join(p.rootAsGiven, 'data')].includes(dataRoot) ? { kind: 'kovo' } : { kind: 'other', dataRoot }
+}
+
+/**
+ * How the Linux engine Kovo uses runs: information, never a failure (a background process works, it only starts again
+ * with the next `kovo` command after a reboot). No row when Kovo's own Docker is not installed on this machine.
+ */
+async function engineProcessChecks(ctx, probes) {
   if (ctx.platform !== 'linux') return []
   const row = (status, detail, hint) => [check('engine-process', "How Kovo's Docker engine runs", false, status, detail, hint)]
   try {
     if (selectedLinuxEngine(resolveHome(ctx)) !== 'native') return []
     const engine = await engineProcess(engineHost(ctx))
+    const used = engine.kind === 'not_installed' ? null : await engineInUse(ctx, probes)
+    if (used?.kind === 'other') {
+      return row(PASS, `Kovo uses another Docker engine of this computer (its data is in ${used.dataRoot}) and does not start or stop `
+        + "it; Kovo's own engine is installed but not used")
+    }
     switch (engine.kind) {
       case 'not_installed':
         return []
@@ -321,7 +338,7 @@ async function engineProcessChecks(ctx) {
         return row(PASS, `systemd user service (${SERVICE_NAME})`)
       case 'background':
         return row(PASS, `background process (pid ${engine.pid}), not a systemd user service; after a reboot the next kovo `
-          + `command starts it. If lingering was refused, ${setupLogFile(join(ctx.homedir, '.kovo'))} says why`)
+          + `command starts it. ${setupLogFile(join(ctx.homedir, '.kovo'))} says why`)
       case 'not_running':
         return row(PASS, "Kovo's own engine is installed but not running")
       default:
@@ -700,7 +717,7 @@ export async function runDoctor(ctx, flags) {
 
   // After the Docker probes: resolving the runtime may just have started the engine.
   const engineRows = await timed(ctx, async () => ({
-    rows: [...(await engineProcessChecks(ctx)), ...(await containerLimitsChecks(ctx, probes))],
+    rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = await runtimeProfileP

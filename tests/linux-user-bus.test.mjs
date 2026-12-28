@@ -50,6 +50,8 @@ function fakeHost({
 } = {}) {
   const p = linux.linuxPaths(home, {})
   const files = new Map([
+    ['/run/systemd/system', ''],
+    ['/dev/net/tun', ''],
     ['/etc/subuid', 'ana:100000:65536\n'],
     ['/etc/subgid', 'ana:100000:65536\n'],
     ['/etc/os-release', osRelease],
@@ -120,7 +122,7 @@ function fakeHost({
   /** Kovo's engine is installed (nothing to download); `running`: it was started by an older Kovo, without cgroupfs. */
   const install = ({ running = false } = {}) => {
     files.set(p.manifest, '{}\n').set(p.docker, '')
-    if (running) files.set(p.unit, linux.systemdUnit(p, [], {}))
+    if (running) files.set(p.unit, linux.systemdUnit(p, [], {}, []))
     host.service = running
   }
   return { ctx, files, host, p, install }
@@ -188,7 +190,7 @@ test('no known package for the bus: the systemd service runs with cgroupfs, firs
 
   // The engine stopped, and the unit is an older Kovo's: the restart writes the same arguments.
   host.service = false
-  files.set(p.unit, linux.systemdUnit(p, [], {}))
+  files.set(p.unit, linux.systemdUnit(p, [], {}, []))
   assert.equal((await linux.ensureRunning(ctx)).kind, 'ready')
   assert.ok(files.get(p.unit).includes(CGROUPFS))
 

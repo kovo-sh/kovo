@@ -58,6 +58,8 @@ function linkedHome(t) {
 const SYSTEM_FILES = {
   '/etc/subuid': 'ana:100000:65536\n',
   '/etc/subgid': 'ana:100000:65536\n',
+  '/run/systemd/system': '',
+  '/dev/net/tun': '',
   '/proc/modules': 'nf_tables 1 0 - Live 0x0\n',
 }
 
@@ -156,7 +158,12 @@ test('an engine an older Kovo left on the unresolved path starts again with the 
     mkdirSync(join(given, '.config', 'systemd', 'user'), { recursive: true })
     writeFileSync(
       p.unit,
-      linux.systemdUnit(p, ['--data-root', join(given, '.kovo', 'runtime', 'docker', 'data')], {}),
+      linux.systemdUnit(
+        p,
+        ['--data-root', join(given, '.kovo', 'runtime', 'docker', 'data')],
+        {},
+        [],
+      ),
     )
     startService()
     assert.ok(host.dataRoot.startsWith(given), 'the engine is stuck')
@@ -181,7 +188,12 @@ test('an engine that runs containers is never stopped for its path', async t => 
   mkdirSync(join(given, '.config', 'systemd', 'user'), { recursive: true })
   writeFileSync(
     p.unit,
-    linux.systemdUnit(p, ['--data-root', join(given, '.kovo', 'runtime', 'docker', 'data')], {}),
+    linux.systemdUnit(
+      p,
+      ['--data-root', join(given, '.kovo', 'runtime', 'docker', 'data')],
+      {},
+      [],
+    ),
   )
   startService()
   assert.equal((await linux.ensureRunning(ctx)).kind, 'ready')

@@ -494,6 +494,8 @@ async function endEngine(ctx, removed) {
     await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
     removed.push(p.unit)
   }
+  // `disable` needs the user manager, and an older Kovo deleted the unit without it: then the link is still there.
+  await ctx.fs.rm(p.unitLink, { recursive: true, force: true })
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   if (pid && /^\d+$/.test(pid)) {
     if (await isOurPid(ctx, pid)) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))

@@ -28,7 +28,7 @@ import { settleLabVendors } from './lab-vendors.mjs'
  *   clerk: Exclude<Awaited<ReturnType<typeof prepareLabClerk>>, { kind: 'failed' }>,
  *   clerked: ReturnType<typeof labClerkWiring> }} WrittenLabFiles `repoDir`, `composePath`: host paths; `shown`: the lab
  *   file, repo-relative POSIX
- * @typedef {WrittenLabFiles | { kind: 'refused', fixBy: 'compose_file' | 'kovo', hint: string }
+ * @typedef {WrittenLabFiles | { kind: 'refused', fixBy: 'compose_file' | 'this_computer' | 'kovo', hint: string }
  *   | Extract<import('./lab-boot.mjs').LabBootResult, { kind: 'lab_file_missing' | 'vendor_choice' }>} LabFiles
  */
 
@@ -68,7 +68,7 @@ export function trackLabWrites(home, project, repo) {
   }
 }
 
-/** @param {'compose_file' | 'kovo'} fixBy @param {string} hint @returns {Extract<LabFiles, { kind: 'refused' }>} */
+/** @param {'compose_file' | 'this_computer' | 'kovo'} fixBy @param {string} hint @returns {Extract<LabFiles, { kind: 'refused' }>} */
 const refused = (fixBy, hint) => ({ kind: 'refused', fixBy, hint })
 
 /**
@@ -100,7 +100,7 @@ export async function writeLabFiles(ctx, input, secrets) {
   if (supabase.kind === 'invalid') return refused('compose_file', supabase.reason)
   mintLabSupabase(repoDir, supabase, ctx.now())
   const prepared = await prepareLabRepo(repoDir, git)
-  if (prepared.kind === 'refused') return refused('compose_file', redactText(prepared.hint))
+  if (prepared.kind === 'refused') return refused(prepared.fixBy, redactText(prepared.hint))
   secrets.lab.push(...prepared.secrets)
   const settled = await settleLabVendors(repoDir)
   if (settled.kind === 'invalid') return refused('compose_file', settled.reason)

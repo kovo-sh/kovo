@@ -36,6 +36,8 @@ function archHost(folders) {
   const home = '/fake-home'
   const p = linux.linuxPaths(home, {})
   const files = new Map([
+    ['/run/systemd/system', ''],
+    ['/dev/net/tun', ''],
     ['/etc/os-release', 'ID=arch\n'],
     ['/etc/subuid', 'ana:100000:65536\n'],
     ['/etc/subgid', 'ana:100000:65536\n'],

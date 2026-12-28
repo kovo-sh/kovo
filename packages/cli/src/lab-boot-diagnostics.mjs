@@ -16,8 +16,9 @@ import { selectedLinuxEngine } from './setup-state.mjs'
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {{ service: string, state: string, health: string, exitCode: number | null }} ServiceState
- * @typedef {'compose_file' | 'kovo' | 'sandbox_memory' | 'build_hosts' | 'network'} LabBootFixBy `build_hosts`: add the
- *   named hosts to `.kovo/lab.json` `buildHosts`; `network`: a passing network fault, retry unchanged
+ * @typedef {'compose_file' | 'this_computer' | 'kovo' | 'sandbox_memory' | 'build_hosts' | 'network'} LabBootFixBy
+ *   `this_computer`: a program Kovo needs is missing; `build_hosts`: add the named hosts to `.kovo/lab.json` `buildHosts`;
+ *   `network`: a passing network fault, retry unchanged
  * @typedef {{ kind: 'none' } | { kind: 'network', hint: string }} RegistryFaultDiagnosis
  * @typedef {{ kind: 'known', names: string[] } | { kind: 'unknown', reason: string }} LabVolumes
  */

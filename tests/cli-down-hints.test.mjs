@@ -164,6 +164,8 @@ function engineHost(t, { linger, pid }) {
     return failed()
   }
   const files = {
+    '/run/systemd/system': '',
+    '/dev/net/tun': '',
     '/etc/subuid': 'ana:100000:65536\n',
     '/etc/subgid': 'ana:100000:65536\n',
   }

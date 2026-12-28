@@ -8,9 +8,10 @@ import { join, posix } from 'node:path'
 
 /**
  * @typedef {(args: string[]) => Promise<{ code: number, stdout: string, stderr: string }>} GitRunner
- * @typedef {{ kind: 'files', files: string[] } | { kind: 'failed', reason: string }} RepoFiles
+ * @typedef {{ kind: 'failed', fixBy: 'compose_file' | 'this_computer', reason: string }} GitFailed `this_computer`: git is missing
+ * @typedef {{ kind: 'files', files: string[] } | GitFailed} RepoFiles
  *   `files` are repo-relative POSIX paths of regular files.
- * @typedef {{ kind: 'git', files: string[] } | { kind: 'folder', files: string[] } | { kind: 'failed', reason: string }}
+ * @typedef {{ kind: 'git', files: string[] } | { kind: 'folder', files: string[] } | GitFailed}
  *   CommittableFiles `git`: what git would commit (tracked plus untracked-but-not-ignored); `folder`: a plain folder
  *   (no git), every file walked
  */
@@ -23,6 +24,25 @@ const FOLDER_SKIP_DIRS = Object.freeze(['.git', 'node_modules'])
 const BLOCK = 512
 /** ustar's 11-digit octal size field. */
 const MAX_TAR_ENTRY_BYTES = 8 ** 11 - 1
+
+/** The exit code of a program that could not be started, from the CLI's runner and from a shell alike. */
+const NOT_FOUND = 127
+
+/**
+ * @param {string} command @param {string} repo @param {{ code: number, stderr: string }} res @returns {GitFailed}
+ */
+function gitFailed(command, repo, res) {
+  const said = String(res.stderr).trim().slice(-300)
+  if (res.code !== NOT_FOUND) {
+    return { kind: 'failed', fixBy: 'compose_file', reason: `${command} failed in ${repo} (exit ${res.code}): ${said}` }
+  }
+  return {
+    kind: 'failed',
+    fixBy: 'this_computer',
+    reason: `git is missing on this computer (not installed, or not on PATH), and Kovo needs it to read the repo ${repo}. ` +
+      `Ask the user to install git, then retry. (${said})`,
+  }
+}
 
 /**
  * Files to snapshot: {@link listCommittable} for the whole repo, minus {@link LAB_ENV_FILE}. The lab's secrets reach
@@ -58,12 +78,7 @@ export async function listCommittable(repo, git, within) {
     '--exclude-standard',
     ...(within === '' ? [] : ['--', within]),
   ])
-  if (res.code !== 0) {
-    return {
-      kind: 'failed',
-      reason: `git ls-files failed in ${repo} (exit ${res.code}): ${String(res.stderr).trim().slice(-300)}`,
-    }
-  }
+  if (res.code !== 0) return gitFailed('git ls-files', repo, res)
   const names = [...new Set(String(res.stdout).split('\0').filter(Boolean))]
   const files = names
     .filter(rel => !rel.split('/').includes('.git') && isRegularFile(join(repo, rel)))
@@ -75,18 +90,13 @@ export async function listCommittable(repo, git, within) {
  * Files under `within` that git ignores (untracked and matched by a `.gitignore`, `.git/info/exclude` or the global
  * excludes file): exactly what {@link listCommittable} leaves out of the code copy. A plain folder ignores nothing.
  * @param {string} repo host path @param {GitRunner} git @param {string} within repo-relative POSIX dir
- * @returns {Promise<{ kind: 'git', files: string[] } | { kind: 'folder' } | { kind: 'failed', reason: string }>}
+ * @returns {Promise<{ kind: 'git', files: string[] } | { kind: 'folder' } | GitFailed>}
  */
 export async function listIgnored(repo, git, within) {
   if (!existsSync(join(repo, '.git'))) return { kind: 'folder' }
   const args = ['-C', repo, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--', within]
   const res = await git(args)
-  if (res.code !== 0) {
-    return {
-      kind: 'failed',
-      reason: `git ls-files --ignored failed in ${repo} (exit ${res.code}): ${String(res.stderr).trim().slice(-300)}`,
-    }
-  }
+  if (res.code !== 0) return gitFailed('git ls-files --ignored', repo, res)
   return { kind: 'git', files: [...new Set(String(res.stdout).split('\0').filter(Boolean))].sort() }
 }
 

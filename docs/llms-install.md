@@ -142,8 +142,8 @@ case not listed here.
 - **One-time sandbox script (Linux without KVM access).** Kovo wrote `enable-sandbox.sh` and someone with admin rights
   on this computer must run it once. Relay the numbered list of changes in `data.message` (also in
   `data.sandboxScript.changes`, each with its `undo`), so they know what it does. Copy the `remediation[].message`
-  text, with its full `sudo sh …/enable-sandbox.sh` line (or `pkexec sh …`, or `su - -c 'sh …'` on a computer without
-  `sudo`), into your reply word for word: keep the quotes, and never swap one form for another. Never run that
+  text, with its full `sudo sh …/enable-sandbox.sh` line (or `pkexec sh …`, `doas sh …`, or `su - -c 'sh …'` on a
+  computer without `sudo`), into your reply word for word: keep the quotes, and never swap one form for another. Never run that
   line yourself, and never ask for the admin or root password. Wait until the user says it is done, then run
   `kovo setup --json`. If the text also offers the `kvm` group route, the user picks one; details: "The one-time sandbox script (Linux)" in
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
@@ -198,8 +198,8 @@ kovo lab boot --json
 - A first image build can take over 30 minutes: keep polling `kovo lab boot --json` while it reports progress.
 - `lab_file_needed`: `.kovo/lab.compose.yml` does not exist yet. Write it as above, then boot again.
 - `lab_boot_failed`: read `data.stage`, `data.fixBy`, `data.message` and `data.logs`. If `data.fixBy` is `compose_file`,
-  fix the lab file and boot again; for any other value (`build_hosts`, `network`, `sandbox_memory`, `kovo`), follow
-  `data.message` and `remediation`. The lab-file page ("When the boot fails") explains each case.
+  fix the lab file and boot again; for any other value (`this_computer`, `build_hosts`, `network`, `sandbox_memory`,
+  `kovo`), follow `data.message` and `remediation`. The lab-file page ("When the boot fails") explains each case.
 - The app itself fails, at boot, at a sign-in or on a page: read its log with `kovo lab logs --json` (add a service
   name, `--tail <n>` or `--since 10m`) before you change anything.
 - `needs_human` with `data.candidates`: several services publish ports. Pick the app's one and run that
