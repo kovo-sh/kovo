@@ -459,7 +459,9 @@ function hydrateEconomicOperands(
         samePaidShown(baseJson, finJson),
       hostFinRef = totals.final,
       baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved'),
-      finTotal = baseRef.kind === 'observed' && paidSteady ? hostFinRef : undefined
+      // A total within the ceiling is conserved whether or not an amount moved (a wallet `balance`); it never confirms.
+      withinPaid = hostPaid !== undefined && hostFinRef !== undefined && hostFinRef <= hostPaid,
+      finTotal = baseRef.kind === 'observed' && (paidSteady || withinPaid) ? hostFinRef : undefined
     // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
     const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
     const answers = refActs.map(parseRecJson),

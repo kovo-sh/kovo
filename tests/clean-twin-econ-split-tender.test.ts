@@ -55,6 +55,28 @@ test('FP: 140.00 back on two payments of 100.00, the second one shown as latest_
   assert.equal(replayCase(round).confirmed, false)
 })
 
+test('a refund total meets a paid side that moved only to prove the ledger conserved', () => {
+  const read = (gift_card_cents: number, refunded_cents: number): Json => ({
+    id: '1001',
+    paid_cents: 6000,
+    gift_card_cents,
+    refunded_cents,
+  })
+  const round = (base: Json, fin: Json) =>
+    replayCase(
+      withBodies(pin('r305-c60-c2a9b0e7b3-over-refund-above-split-tenders-tp'), {
+        r_base: base,
+        r_a1: { refund_id: 're_1', state: 'done' },
+        r_fin: fin,
+      }),
+    )
+  // 20.00 of the gift card went back before the window, and the read shows what is left of it.
+  assert.equal(round(read(6000, 2000), read(0, 14_000)).confirmed, false)
+  assert.equal(round(read(8000, 0), read(4000, 4000)).confirmed, false)
+  // TP twin: the same total beside tenders that did not move.
+  assert.equal(round(read(6000, 2000), read(6000, 14_000)).confirmed, true)
+})
+
 test('TP twin: two numeric refunds beside a date, a time with an offset and a price still confirm', () => {
   const round = (extra: Json): boolean =>
     replayCase(
