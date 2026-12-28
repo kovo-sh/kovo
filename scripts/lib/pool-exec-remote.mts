@@ -57,7 +57,7 @@ import {
   validateSha,
 } from './pool-remote-script.mts'
 import type { ReadyPreflight } from './pool-remote-script.mts'
-import { REMOTE_UNREACHABLE_EXIT_CODE } from './pool-remote-ship.mts'
+import { REMOTE_UNREACHABLE_EXIT_CODE, SSH_KEEPALIVE_OPTS } from './pool-remote-ship.mts'
 import { runTagEnv } from './pool-run-tag.mts'
 
 const REMOTE_TMP_RE = /^\/[A-Za-z0-9._/@+-]+(?:\/[A-Za-z0-9._/@+-]+)*$/
@@ -523,7 +523,9 @@ export async function runRemoteCommand({
     cleanRemoteTmp = false
     let cleanupFailed = false
     let cmdRc: number | null = null
-    const runRes = await streamCmd(sshBin, [...sshConnectArgs(sshTimeoutMs), '--', host, script], {
+    // Keepalives fail a dead node's stream (exit 75) while a quiet command on a live node runs on.
+    const sshArgs = [...sshConnectArgs(sshTimeoutMs), ...SSH_KEEPALIVE_OPTS, '--', host, script]
+    const runRes = await streamCmd(sshBin, sshArgs, {
       env,
       stdout,
       stderr,
