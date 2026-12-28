@@ -4,7 +4,8 @@
  * scripted, or served by a loopback endpoint behind the production binder.
  *   1. a review starts and ends before Phase 1 does, one at a time per operation, however often it is sealed;
  *   2. a Tier 1 confirmation cuts an open review and voids a settled one: no advisory row survives beside the finding;
- *   3. the close reopens an early acquittal only for a denial or a sibling citation it never saw;
+ *   3. the close reopens an early acquittal only for a denial or a sibling citation it never saw, and argues the case anew
+ *      when its lead now rests on another witness;
  *   4. a streamed run settles what the same run reviewed only at its close, or replayed offline, settles.
  */
 import assert from 'node:assert/strict'
@@ -44,7 +45,13 @@ import {
   verdict,
   type Scan,
 } from './helpers/post-loop-close.ts'
-import { LIST, ORIGIN, PERSONAS, ROTATE } from './helpers/review-lead-premise-fixture.ts'
+import {
+  LIST,
+  ORIGIN,
+  PERSONAS,
+  rejectedAs,
+  ROTATE,
+} from './helpers/review-lead-premise-fixture.ts'
 
 const DONE: LiveRunSessionClose = {
   workerStatus: 'complete',
@@ -384,6 +391,41 @@ describe('3. the close reopens an early acquittal only for what it never saw', (
     )
     assert.match(run.askedOf('/rotate')[1]!.brief.caseFile, /"src\/keys\.js" lines 2-2/)
     assert.equal(run.askedOf('/history').length, 1, 'a conviction is never reopened')
+  })
+
+  /** A later witness by `viewer_a`, then a capsule that refutes the attempt of `member_a` the early review argued. */
+  const moveToOtherWitness = (s: Scan): void => {
+    s.seal(probedBy(stripped(), 'viewer_a'))
+    s.seal(rejectedAs(stripped(), 'actor_role_not_below_required'))
+  }
+
+  test('TP: an acquittal never settles another witness its lead now argues', async t => {
+    const run = await early(t, { '/rotate': (_b, _s, nth) => (nth === 1 ? ACQUITS : CONVICTS) })
+    const [lead] = run.s.leads()
+    moveToOtherWitness(run.s)
+    await run.close()
+    const [first, second, ...more] = run.askedOf('/rotate')
+    assert.ok(lead && first && second)
+    assert.equal(more.length, 0)
+    assert.deepEqual([first.brief.leadId, second.brief.leadId], [lead.id, lead.id])
+    assert.deepEqual([first.duringScan, second.duringScan], [true, false])
+    // Neither a new denial nor a sibling reopened it: the other probe alone did.
+    assert.ok(!second.brief.caseFile.includes('denial=D1'))
+    assert.equal(counted(run.session, 'policy.review.sibling_spans.reopened'), 0)
+    assert.deepEqual(
+      rows(run.s).map(r => r.standing.kind),
+      ['standing'],
+    )
+    assert.deepEqual(reasonsOf(run.s), [])
+  })
+
+  test('CLEAN: the other witness acquitted too settles as one acquittal', async t => {
+    const run = await early(t, { '/rotate': () => ACQUITS })
+    moveToOtherWitness(run.s)
+    await run.close()
+    assert.equal(run.asked.length, 2)
+    assert.deepEqual(rows(run.s), [])
+    assert.deepEqual(reasonsOf(run.s), ['label_intentionally_open'])
   })
 
   test('CLEAN: neither a new witness nor a sibling citing the same line reopens it', async t => {
