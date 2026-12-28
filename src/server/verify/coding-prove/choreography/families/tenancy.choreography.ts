@@ -94,6 +94,7 @@ import {
 } from '../../prove-tenancy-kernel-input.ts'
 import {
   responseShows,
+  mutationCanaryUnstoredOf,
   ownerObjectMismatchOf,
   standingTenancyCode,
   standingTenancyResult,
@@ -449,7 +450,8 @@ async function settleBoundTenancy(
   // A standing with a typed witness of its own (a same-tenant pair, a public object) is not about the mint-free miss.
   const facts =
     standingRejectFactsOf(state.exchanges, probe, code, victimCanary) ??
-    ownerObjectMismatchOf(code, standing)
+    ownerObjectMismatchOf(code, standing) ??
+    mutationCanaryUnstoredOf(code, standing, beforeRead)
   const miss = facts === null ? mintFreeMiss : null
   return withRejectFacts(standingTenancyResult(code, pathTemplate, probe, miss), facts ?? miss)
 }

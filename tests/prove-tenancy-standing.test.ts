@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 import { UNATTESTED_TENANT_HIERARCHY } from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
+  mutationCanaryUnstoredOf,
   standingTenancyCode,
   standingTenancyResult,
   type TenancyStandingCode,
@@ -82,6 +83,26 @@ describe('a served foreign effect is an open policy', () => {
     )
     assert.equal(code(write), 'missing_after_readback')
     assert.equal(code({ ...write, mutationCanary: null }), 'missing_mutation_canary')
+  })
+  it('an unshown mint says what the owner reads around the probe showed, and only on that code', () => {
+    const lacks = 'mutation_canary_not_in_bound_object'
+    const before = ex('bef', { seq: 2, ...holds(SECRET) })
+    const viewOf = (
+      after: Partial<RecordedProveExchange>,
+      read: RecordedProveExchange | undefined = before,
+    ) => {
+      const afterRead = ex('aft', { seq: 4, ...holds(SECRET), ...after })
+      const write = round({ mode: 'write', mutationCanary: MUTATION, afterRead })
+      return mutationCanaryUnstoredOf(lacks, write, read)?.ownerView
+    }
+    assert.equal(viewOf({}), 'unchanged')
+    assert.equal(viewOf(holds('moved')), 'changed')
+    assert.equal(viewOf({ pathAndQuery: `${PATH}?full=1` }), 'not_compared')
+    assert.equal(viewOf({ responseHeaders: { 'x-kovo-truncated': '1' } }), 'not_compared')
+    assert.equal(viewOf({}, ex('late', { seq: 5, ...holds(SECRET) })), 'not_compared')
+    const afterRead = ex('aft', { seq: 4 })
+    assert.equal(mutationCanaryUnstoredOf('effect_policy_open', round({ afterRead }), before), null)
+    assert.equal(mutationCanaryUnstoredOf(lacks, round({}), before), null)
   })
   it('a write over a socket the target opened; a refused handshake is a refused probe', () => {
     const over = (status: number) =>
