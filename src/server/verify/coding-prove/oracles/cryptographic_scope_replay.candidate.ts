@@ -14,7 +14,7 @@
  * their kernel role fields (`roleSlots`), e.g. a tampered arm the server accepted rejects
  * `signature_verification_not_enforced_decoy`.
  */
-import { isOpaqueDerivedTokenValue } from '../../../boundary/custody/derived-needle-gate.ts'
+import { isWordIdentifierChain } from '../../../core/text/word-chain.ts'
 import { isOrdinalSegment } from '../../../core/url/id-segment-shape.ts'
 import type { RouteCanSettle, UniversalRoleSlots } from '../oracle-module-contract.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
@@ -65,7 +65,7 @@ function issuedBy(setup: RecordedProveExchange, v: string): boolean {
  * (a JWT, an HMAC, a random share token, a UUID) may be the signed carrier itself, so it stays one.
  */
 const isObjectAddress = (pos: string, v: string): boolean =>
-  pos.startsWith('p:') && (isOrdinalSegment(v) || !isOpaqueDerivedTokenValue(v))
+  pos.startsWith('p:') && (isOrdinalSegment(v) || isWordIdentifierChain(v))
 
 /** A carrier position where the probe presents a setup-issued value and the control a different, unissued one. */
 function replaysIssuedCarrier(
