@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
@@ -37,13 +39,16 @@ function withoutServerFunctions(): Plugin {
   }
 }
 
+/** Set for a release, whose folder is no git checkout. */
+const releaseCommit = process.env.KOVO_RUN_VIEWER_COMMIT
+
 /** Writes the commit beside the pages. A build outside a git checkout has none, and says so. */
 function buildStamp(): Plugin {
   return {
     name: 'run-viewer:build-stamp',
     generateBundle() {
       try {
-        const source = stampOf(checkoutCommit(import.meta.dirname))
+        const source = stampOf(releaseCommit ?? checkoutCommit(import.meta.dirname))
         this.emitFile({ type: 'asset', fileName: BUILD_STAMP, source })
       } catch (error) {
         this.warn(`The viewer's commit is not recorded: ${String(error)}`)
@@ -52,9 +57,32 @@ function buildStamp(): Plugin {
   }
 }
 
+/**
+ * For a release only: lists the modules the pages were built from in `ui-modules.json` beside `dist/`, so that the updater
+ * knows which changes concern them.
+ */
+function moduleList(): Plugin {
+  const repo = join(import.meta.dirname, '../..')
+  return {
+    name: 'run-viewer:module-list',
+    generateBundle() {
+      const modules = [...this.getModuleIds()]
+        .filter(id => id.startsWith(`${repo}/`) && !id.includes('/node_modules/'))
+        .map(id => relative(repo, id.replace(/\?.*$/, '')))
+      writeFileSync(join(import.meta.dirname, 'ui-modules.json'), JSON.stringify(modules))
+    },
+  }
+}
+
 export default defineConfig({
   root: import.meta.dirname,
   publicDir: false,
-  plugins: [withoutServerFunctions(), react(), tailwindcss(), buildStamp()],
+  plugins: [
+    withoutServerFunctions(),
+    react(),
+    tailwindcss(),
+    buildStamp(),
+    releaseCommit ? moduleList() : null,
+  ],
   build: { outDir: 'dist', emptyOutDir: true },
 })

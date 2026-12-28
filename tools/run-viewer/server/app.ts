@@ -17,6 +17,7 @@ import { assertNever } from '../../../src/shared/run-status.ts'
 import type { RunPage, RunsList, TextState } from '../shared.ts'
 import { builtCommit } from './build-stamp.ts'
 import { databaseStamp } from './open-untouched.ts'
+import { COMMIT_HEADER, readRelease } from './release.ts'
 import { listRunFiles, readRunFile } from './run-files.ts'
 import { type FoundRun, runDbOf, RunIndex } from './run-index.ts'
 import { lookAtRun, RunRecords, type TextRule } from './run-records.ts'
@@ -42,7 +43,10 @@ export interface ViewerOptions {
 /** How often a live run's folder is looked at for new records. */
 const LIVE_POLL_MS = 1_000
 
-const SECURITY_HEADERS = {
+/** Read once: the files of a release never change. */
+const RELEASE = readRelease(join(import.meta.dirname, '..'))
+const OWN_HEADERS = {
+  ...(RELEASE && { [COMMIT_HEADER]: RELEASE.commit }),
   'cache-control': 'no-store',
   'content-security-policy':
     "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
@@ -209,7 +213,7 @@ export class RunViewer {
       answer = problem(500, 'The viewer could not read this.')
     }
     response.writeHead(answer.status, {
-      ...SECURITY_HEADERS,
+      ...OWN_HEADERS,
       ...Object.fromEntries(answer.headers),
     })
     if (!answer.body || request.method === 'HEAD') {

@@ -9,7 +9,8 @@ Description=Kovo run viewer (sandboxed)
 [Service]
 User=@USER@
 Group=@GROUP@
-WorkingDirectory=@REPO@
+# The release in use: its server and its pages come from one commit. kovo-run-viewer-update.service changes the link.
+WorkingDirectory=@APP@/current
 # Made on start and removed on stop. The folder and the socket are this user's alone, so nobody else on the machine can
 # connect; tailscaled runs as root, so it still can.
 RuntimeDirectory=kovo-run-viewer
@@ -21,10 +22,10 @@ Environment=KOVO_TMPDIR=%C/kovo-run-viewer
 ExecStart="@NODE@" tools/run-viewer/server.mts --roots "@DEST@" --socket "%t/kovo-run-viewer/viewer.sock" --auth none --allowed-hosts "@ALLOWED_HOSTS@"
 UMask=0077
 
-# Every home folder is empty but for these: the viewer's code, Node and the collected runs.
+# Every home folder is empty but for these: the viewer's releases, Node and the collected runs.
 ProtectSystem=strict
 ProtectHome=tmpfs
-BindReadOnlyPaths=@REPO@
+BindReadOnlyPaths=@APP@
 BindReadOnlyPaths=@NODE@
 BindReadOnlyPaths=@DEST@
 ReadOnlyPaths=@DEST@

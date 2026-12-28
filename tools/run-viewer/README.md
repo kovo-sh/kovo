@@ -83,6 +83,25 @@ never with its contents.
 
 `--auth token` installs the viewer with a shared token instead, on `127.0.0.1`.
 
+### Keeping it up to date
+
+The viewer runs from a release: one commit of `main`, with its pages built from the same commit, in
+`~/.local/share/kovo-run-viewer/app/releases/<commit>/`. The link `current` there names the one in use. The runs list shows
+the commit, and every answer carries it as `x-kovo-viewer-commit`.
+
+`kovo-run-viewer-update.timer` looks at `origin/main` every 10 minutes. When something the viewer is built from or imports
+has changed, `update-devbox.mts` builds the new release beside the running one, starts it on a socket of its own, opens the
+runs list and a run with it, and only then changes `current` and restarts the viewer, which is away for a moment. If the
+viewer does not come up, the old release is put back, and the new one is not tried again until something in it changes.
+
+A failed update leaves the running release as it is, and `kovo-run-viewer-update.service` fails. `status.json` in the same
+`app/` folder says at which `stage` (`fetch`, `build`, `smoke` or `live`), why, and whether the viewer itself is down
+(`isViewerDown`).
+
+The updater is a user unit with its owner's git login and network. The viewer keeps its sandbox: it sees the releases
+read-only, and no longer the checkout. A polkit rule the installer writes lets the updater's user restart that one service.
+The updater itself runs from the checkout the installer was run from, so pull there to update the updater.
+
 ### Without a sign-in
 
 ```sh
@@ -111,7 +130,8 @@ host name is refused with a link to the first name in the list, so put the addre
 - Chat and file text only for a copy the collect command marked as cleaned, or for a run whose test logins it can read in
   place and take out of the text. Any other run shows names and times only.
 - The commit the viewer was built from, on the runs list. After pulling a newer Kovo, build the pages again and restart the
-  viewer: a run newer than the viewer may hold records it cannot read, and its page says so.
+  viewer (the devbox does this by itself): a run newer than the viewer may hold records it cannot read, and its page says
+  so.
 - "not recorded" for whatever a run does not say. Runs in an older format, damaged runs and runs that were not copied are
   listed with the reason but cannot be opened.
 - Working files that were not copied, in their place in the list and wherever a step names them.
@@ -127,7 +147,7 @@ host name is refused with a link to the first name in the list, so put the addre
 ```sh
 node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
 node --test tests/run-viewer-pull-and-reserve.test.ts tests/run-viewer-tailscale-signin.test.ts
-node --test tests/run-viewer-devbox-no-signin.test.ts
+node --test tests/run-viewer-devbox-no-signin.test.ts tests/vis2-catchup-updater.test.ts
 node --test tests/ui/run-viewer.test.ts tests/ui/run-timeline*.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```

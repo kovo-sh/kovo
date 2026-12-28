@@ -1,0 +1,285 @@
+#!/usr/bin/env node
+/**
+ * Keeps the devbox viewer at the newest commit of main. A commit that changes what the viewer is made of is built beside
+ * the running release, checked on a socket of its own, and only then switched to; a release that does not come up is taken
+ * back. Whatever fails, the running release stays.
+ *
+ * In the --app folder: `releases/<commit>/`, `packages/<lock file>/`, `status.json` and these links to a release:
+ *   current   what the service runs
+ *   previous  what it ran before that
+ *   fallback  what to go back to; there only while the viewer is not known to be up after a switch
+ *   rejected  a release that did not come up; not tried again until something in it changes
+ *
+ * Exit codes: 0 up to date, updated, or another update is under way; 1 failed, as status.json says; 2 wrong usage.
+ */
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { parseArgs } from 'node:util'
+import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
+import { readRelease } from '../server/release.ts'
+import { buildRelease, run, VIEWER } from './build-release.ts'
+import { checkRelease, type Viewer, whyNotLive } from './check-viewer.ts'
+
+const USAGE = `Usage: node tools/run-viewer/deploy/update-devbox.mts --app <dir> --roots <dir>
+         --auth <tailscale|token|none> --live <unix:path|http://host:port> --live-host <host>
+  --app        folder for the releases
+  --roots      the collected runs
+  --auth       how people sign in to the running viewer
+  --live       where the running viewer listens
+  --live-host  a host name it answers to
+  [--live-wait-seconds <n>]  how long a restarted viewer may take to answer (default: 120)`
+const SERVICE = 'kovo-run-viewer-devbox.service'
+const REPO = resolve(import.meta.dirname, '../../..')
+/** A ref of its own, so that a fetch never gets in the way of work in the checkout. */
+const MAIN_REF = 'refs/kovo-run-viewer/main'
+/** Any change here counts, whether or not something imports the file yet. */
+const WATCHED = [`${VIEWER}/`, 'src/server/observability/', 'src/server/session-query/']
+const WATCHED_FILES = ['package.json', 'package-lock.json', 'tsconfig.json']
+/** What a working viewer answers to a request for the runs without a sign-in. */
+const LIVE_STATUS = new Map([
+  ['none', 200],
+  ['token', 401],
+  ['tailscale', 403],
+])
+
+type Link = 'current' | 'previous' | 'fallback' | 'rejected'
+type Stage = 'fetch' | 'build' | 'smoke' | 'live'
+type Status =
+  | { readonly state: 'up_to_date' | 'updated'; readonly main: string; readonly running: string }
+  | {
+      readonly state: 'failed'
+      readonly stage: Stage
+      readonly main: string | null
+      readonly running: string | null
+      /** Whether the viewer itself is down or in doubt, rather than on an older release. */
+      readonly isViewerDown: boolean
+      readonly error: string
+    }
+
+class StageError extends Error {
+  readonly stage: Stage
+  constructor(stage: Stage, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause))
+    this.stage = stage
+  }
+}
+
+async function at<T>(stage: Stage, work: () => T | Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (error) {
+    throw new StageError(stage, error)
+  }
+}
+
+function usageError(message: string): never {
+  console.error(`${message}\n${USAGE}`)
+  process.exit(2)
+}
+
+function readArgs() {
+  const string = { type: 'string' } as const
+  const options = {
+    ...{ app: string, roots: string, auth: string, live: string, 'live-host': string },
+    'live-wait-seconds': { type: 'string', default: '120' },
+  } as const
+  try {
+    return parseArgs({ options }).values
+  } catch (error) {
+    return usageError(error instanceof Error ? error.message : String(error))
+  }
+}
+
+const args = readArgs()
+if (!args.app || !args.roots || !args.auth || !args.live || !args['live-host'])
+  usageError('--app, --roots, --auth, --live and --live-host are required.')
+const liveStatus =
+  LIVE_STATUS.get(args.auth) ?? usageError('--auth must be tailscale, token or none.')
+if (!/^(unix:\/|http:\/\/)./.test(args.live)) usageError('--live must be unix:<path> or http://...')
+const liveWaitMs = Number(args['live-wait-seconds']) * 1000
+if (!(liveWaitMs > 0)) usageError('--live-wait-seconds must be a number above zero.')
+const app = resolve(args.app)
+const runs = resolve(args.roots)
+const live: Viewer = { address: args.live, host: args['live-host'] }
+
+const releaseDir = (commit: string): string => join(app, 'releases', commit)
+
+/** The commit a link leads to; null when there is no such link or release. */
+function linked(name: Link): string | null {
+  try {
+    const commit = basename(readlinkSync(join(app, name)))
+    return existsSync(releaseDir(commit)) ? commit : null
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** In one step: whoever follows the link finds the old release or the new one. */
+function link(name: Link, commit: string): void {
+  const fresh = join(app, `.${name}-new`)
+  rmSync(fresh, { force: true })
+  symlinkSync(join('releases', commit), fresh)
+  renameSync(fresh, join(app, name))
+}
+const unlink = (name: Link): void => rmSync(join(app, name), { force: true })
+
+function fetchMain(): string {
+  const spec = `+refs/heads/main:${MAIN_REF}`
+  const quiet = ['--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=']
+  run('git', ['fetch', ...quiet, 'origin', spec], REPO)
+  return run('git', ['rev-parse', '--verify', `${MAIN_REF}^{commit}`], REPO).trim()
+}
+
+/** Whether anything the release of `commit` is made of is different in `main`. */
+function isOutdated(commit: string, main: string): boolean {
+  if (commit === main) return false
+  const release = readRelease(join(releaseDir(commit), VIEWER))
+  if (!release) throw new Error(`The release ${commit} does not say what it was built from.`)
+  try {
+    run('git', ['cat-file', '-e', `${commit}^{commit}`], REPO)
+  } catch {
+    return true // main was rewritten, and git has thrown the old commit away
+  }
+  // Without renames, a file that moved away is listed under its old name too.
+  const diff = ['diff', '--name-only', '--no-renames', '-z', commit, main]
+  const inputs = new Set([...release.inputs, ...WATCHED_FILES])
+  return run('git', diff, REPO)
+    .split('\0')
+    .some(path => inputs.has(path) || WATCHED.some(dir => path.startsWith(dir)))
+}
+
+const whyNot = (commit: string, waitMs: number): Promise<string | null> =>
+  whyNotLive(live, { commit, status: liveStatus, waitMs })
+
+/** Null: the service came up as the release of `commit`. */
+async function restart(commit: string): Promise<string | null> {
+  try {
+    run('systemctl', ['--no-ask-password', 'restart', SERVICE], app)
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  return whyNot(commit, liveWaitMs)
+}
+
+type PutBack =
+  /** The service had never left it. */
+  | { readonly kind: 'still_running' }
+  | { readonly kind: 'restarted' }
+  | { readonly kind: 'down'; readonly why: string }
+
+async function putBack(commit: string): Promise<PutBack> {
+  link('current', commit)
+  const isRunning = (await whyNot(commit, 0)) === null
+  const why = isRunning ? null : await restart(commit)
+  if (why !== null) return { kind: 'down', why }
+  unlink('fallback')
+  return { kind: isRunning ? 'still_running' : 'restarted' }
+}
+
+async function switchTo(commit: string): Promise<void> {
+  const before = linked('current')
+  if (before === null) {
+    link('current', commit)
+    console.log('This is the first release: start or restart the viewer to use it.')
+    return
+  }
+  link('fallback', before)
+  link('current', commit)
+  const why = await restart(commit)
+  if (why === null) {
+    renameSync(join(app, 'fallback'), join(app, 'previous'))
+    unlink('rejected')
+    return
+  }
+  const back = await putBack(before)
+  switch (back.kind) {
+    case 'still_running':
+      throw new Error(`The viewer could not be restarted: ${why}`)
+    case 'restarted':
+      link('rejected', commit)
+      throw new Error(`The new release did not come up, so the old one is back: ${why}`)
+    case 'down':
+      throw new Error(`The new release did not come up: ${why}\nNor did the old one: ${back.why}`)
+  }
+}
+
+/** Every release no link leads to, but for `main`'s own, which a later try can use again; and the packages none uses. */
+function removeUnused(main: string | null): void {
+  const links = (['current', 'previous', 'fallback', 'rejected'] as const).map(linked)
+  const keep = new Set([main, ...links])
+  const packages = new Set<string>()
+  for (const [folder, isKept] of [
+    ['releases', (name: string) => keep.has(name)],
+    ['packages', (name: string) => packages.has(name)],
+  ] as const) {
+    const dir = join(app, folder)
+    for (const name of existsSync(dir) ? readdirSync(dir) : [])
+      if (!isKept(name)) rmSync(join(dir, name), { recursive: true, force: true })
+      else if (folder === 'releases')
+        packages.add(basename(resolve('/', readlinkSync(join(dir, name, 'node_modules')), '..')))
+  }
+}
+
+let main: string | null = null
+
+async function update(): Promise<Status> {
+  // An update that was cut short, or could not bring the old release back, left the viewer in doubt.
+  const fallback = linked('fallback')
+  const recovery = fallback === null ? null : await at('live', () => putBack(fallback))
+  const target = await at('fetch', fetchMain)
+  main = target
+  const current = linked('current')
+  const isCurrent = current !== null && !(await at('build', () => isOutdated(current, target)))
+  if (recovery?.kind === 'down' && isCurrent) throw new StageError('live', recovery.why)
+  if (isCurrent) return { state: 'up_to_date', main: target, running: current }
+  const rejected = linked('rejected')
+  if (rejected !== null && !(await at('build', () => isOutdated(rejected, target))))
+    throw new StageError(
+      'live',
+      `The release ${rejected} did not come up, and nothing in it has changed since. ` +
+        `See journalctl -u ${SERVICE}; to try it again, remove ${join(app, 'rejected')}.`,
+    )
+  await at('build', () => buildRelease(app, REPO, target))
+  await at('smoke', () => checkRelease(releaseDir(target), runs, target))
+  await at('live', () => switchTo(target))
+  return { state: 'updated', main: target, running: target }
+}
+
+process.umask(0o077)
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => process.exit(1))
+mkdirSync(app, { recursive: true })
+// SQLite's file lock ends with its process, so an update that was killed never blocks the next one.
+using lock = new DatabaseSync(join(app, 'lock.sqlite'), { timeout: 0 })
+try {
+  lock.exec('BEGIN EXCLUSIVE')
+} catch (error) {
+  if ((error as { errcode?: number }).errcode !== 5) throw error // SQLITE_BUSY
+  console.log('Another update is under way.')
+  process.exit(0)
+}
+const status = await update().catch((error: unknown): Status => {
+  if (!(error instanceof StageError)) throw error
+  return {
+    ...{ state: 'failed', stage: error.stage, main, running: linked('current') },
+    ...{ isViewerDown: linked('fallback') !== null, error: error.message },
+  }
+})
+const checkedAt = new Date().toISOString()
+writeFileAtomic(join(app, 'status.json'), `${JSON.stringify({ ...status, checkedAt }, null, 2)}\n`)
+removeUnused(main)
+if (status.state === 'failed') {
+  const { stage, isViewerDown, running, error } = status
+  const now = isViewerDown ? 'THE VIEWER IS DOWN' : `the viewer stays at ${running ?? 'no release'}`
+  console.error(`Viewer update failed (${stage}); ${now}.\n${error}`)
+  process.exitCode = 1
+} else console.log(`Viewer ${status.state}: ${status.running} (main is ${status.main})`)
