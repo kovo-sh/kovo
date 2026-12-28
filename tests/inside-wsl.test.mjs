@@ -106,7 +106,7 @@ function computer(
   const home = join(homedir, '.kovo')
   const p = linuxPaths(homedir, {})
   put(p.manifest, '{}\n')
-  for (const program of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) put(program, '')
+  for (const program of [p.docker, p.compose, p.buildx, p.dockerd, p.dockerdRootless, p.rootlesskit]) put(program, '')
   put(p.unit, `"--data-root" "${p.dataRoot}"\n`)
   put(stackPaths(home).compose, 'services: {}\n')
   saveSetupState(home, {

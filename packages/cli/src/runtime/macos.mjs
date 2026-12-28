@@ -9,7 +9,6 @@
 // (`chromium-userns.mjs`); an engine the user runs is never changed.
 // Every process, download and file write goes through the injected `ctx`, so tests never touch the real host.
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
-import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
 import { takeTurn } from '../setup-lock.mjs'
@@ -18,6 +17,7 @@ import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
 import { mirrorRegistryLogins, userDockerConfigDir } from './docker-registry-logins.mjs'
 import { protectDataDisk } from './macos-data-disk.mjs'
+import { isPinnedFile, sha256Of } from './pinned-file.mjs'
 import { holdRestart, NOT_RESTARTED, restarted } from './sick-vm.mjs'
 
 /** Colima profile Kovo owns; never the user's `default` profile. */
@@ -596,7 +596,7 @@ async function installAsset(ctx, paths, asset) {
   } catch (err) {
     return downloadErrorText(asset.url, err)
   }
-  const actual = createHash('sha256').update(bytes).digest('hex')
+  const actual = sha256Of(bytes)
   if (actual !== asset.sha256) {
     return (
       `${asset.id} download from ${asset.url} failed its SHA-256 check (expected ${asset.sha256}, got ${actual}); ` +
@@ -669,8 +669,7 @@ async function installAssets(ctx, paths, assets) {
 async function replaceBroken(ctx, paths, assets, suspects) {
   for (const asset of suspects) {
     const { file, sha256 } = programOf(paths, asset)
-    if (!(await exists(ctx, file))) continue
-    if (createHash('sha256').update(await ctx.fs.readFile(file)).digest('hex') === sha256) continue
+    if (!(await exists(ctx, file)) || (await isPinnedFile(ctx.fs, file, sha256))) continue
     log(ctx, `${file} is not the pinned ${asset.id} ${asset.version}`)
     await ctx.fs.rm(markerOf(paths, asset), { force: true })
   }

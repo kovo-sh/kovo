@@ -6,7 +6,7 @@ import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { sessionPath } from './rpc.mjs'
 import { linuxPaths, SERVICE_NAME } from './runtime/linux.mjs'
-import { isKovoEngine } from './runtime/linux-host.mjs'
+import { isOurPid } from './runtime/linux-engine.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
 import { endWslKeeper, linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
@@ -251,7 +251,7 @@ export async function stopNativeDaemon(ctx) {
   const pid = readFileOrNull(paths.pidfile)?.trim()
   if (!pid || !/^\d+$/.test(pid)) return
   // Only Kovo's own dockerd: a recycled pid belongs to some other process.
-  if (isKovoEngine(paths, readFileOrNull(`/proc/${pid}/cmdline`) ?? '')) {
+  if (await isOurPid({ fs: fsp, homedir: ctx.homedir }, pid)) {
     const kill = await exec('kill', ['-TERM', pid], { timeoutMs: STOP_TIMEOUT_MS })
     if (kill.code !== 0) throw new CliError(`Kovo could not stop its Docker daemon: ${kill.stderr.trim()}`)
   }
@@ -263,8 +263,7 @@ function readFileOrNull(file) {
   try {
     return readFileSync(file, 'utf8')
   } catch (error) {
-    // ESRCH: the process ended between the open and the read of its /proc file.
-    if (error?.code === 'ENOENT' || error?.code === 'ESRCH') return null
+    if (error?.code === 'ENOENT') return null
     throw error
   }
 }

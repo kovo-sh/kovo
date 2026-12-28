@@ -213,7 +213,7 @@ test('kovo doctor names the VM and why it does not start, never Docker Desktop, 
   const out = await h.cli(['doctor', '--json'], {
     // Kovo's own client tools run without an engine.
     runner: async (_cmd, args) =>
-      args.join(' ').endsWith('buildx version') ? ok('v1\n') : fail(''),
+      args.includes(p.docker) && /version$/.test(args.at(-1)) ? ok('v1\n') : fail(''),
     request: async () => {
       throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
     },

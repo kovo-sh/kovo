@@ -131,8 +131,8 @@ function engineHost(home, { containers = '' } = {}) {
     },
   }
   const install = () => {
-    mkdirSync(p.bin, { recursive: true })
-    writeFileSync(p.docker, '')
+    for (const dir of [p.bin, p.pluginDir]) mkdirSync(dir, { recursive: true })
+    for (const program of [p.docker, p.compose, p.buildx]) writeFileSync(program, '')
     writeFileSync(p.manifest, '{}\n')
   }
   return { ctx, host, p, install, startService }
