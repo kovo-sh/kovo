@@ -113,7 +113,8 @@ test('a command outside the runs/persona family also turns that hint into the co
 /** A process whose command line names Kovo's engine dir, as the background dockerd's does. */
 function engineStandIn(t, homedir) {
   const script = 'setInterval(() => {}, 1000)'
-  return spawnDisposable(t, process.execPath, ['-e', script, linux.linuxPaths(homedir).root]).child.pid
+  return spawnDisposable(t, process.execPath, ['-e', script, linux.linuxPaths(homedir).root]).child
+    .pid
 }
 
 /** Kovo's engine is installed but stopped; `linger` decides `loginctl enable-linger`. The engine answers once started. */
