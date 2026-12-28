@@ -86,6 +86,35 @@ function writesTargetCollection(w: ImpactStep, target: ImpactStep, id: string): 
 }
 
 /**
+ * `w` may have minted `id` again after its peer creation `p`, so `p` proves nothing about the object `w` returned:
+ *   - `w` is a creation on the target's own collection just as `p` is, whatever removed the first object (a cascade or a
+ *     bulk delete names no id) or numbered the two alike; a response whose own root id is another record's is none; or
+ *   - a write that names `id` may have landed in between: a delete by path, query or action reads like any other write.
+ */
+function mayMintAgain(
+  window: readonly ImpactStep[],
+  p: ImpactStep,
+  w: ImpactStep,
+  target: ImpactStep,
+  id: string,
+  hostOrder: HostOrderOf<ImpactStep>,
+  ids: ObjectIdReaders,
+): boolean {
+  const roots = [...selfReadJsonReadings(w).map(ids.rootId), ...locationIds(w, ids)]
+  if (writesTargetCollection(w, target, id) && roots.some(root => root === null || root === id))
+    return true
+  return window.some(
+    s =>
+      s !== p &&
+      s !== w &&
+      mayHaveLanded(s) &&
+      hostOrder(s, p) !== 'before' &&
+      hostOrder(w, s) !== 'before' &&
+      requestMayNameId(s, id, ids.idsOf),
+  )
+}
+
+/**
  * The target's object is `id`: its path names it, or an argument does where the path names no other object (attaching
  * one's own note to `/projects/2002` acts on the project), or on the very collection `w` wrote.
  */
@@ -118,13 +147,14 @@ export function probeCreatedTarget(
   if (isAnonymousActor(target.actor) || isUnknownDerivedPrincipal(target.actor)) return false
   const peers = window.filter(s => !sameImpactPrincipal(s, target))
   const minted = (w: ImpactStep, id: string): boolean => {
-    // A peer that provably created the object first owns it, whatever this principal's later write returned.
+    // A peer that provably created the object first owns it, unless this principal's write may have minted the id again.
     const peerCreated = peers.some(
       p =>
         mayHaveLanded(p) &&
         hostOrder(p, w) === 'before' &&
         writesTargetCollection(p, target, id) &&
-        servedIds(p, readers).has(id),
+        servedIds(p, readers).has(id) &&
+        !mayMintAgain(window, p, w, target, id, hostOrder, readers),
     )
     if (peerCreated) return false
     if (!requestMayNameId(w, id, readers.idsOf)) return true

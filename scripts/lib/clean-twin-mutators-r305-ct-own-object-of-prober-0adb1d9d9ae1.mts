@@ -42,7 +42,7 @@ export type R305CtMutatorName = keyof typeof R305_CT_VARIANTS
 type PeerReadV = (typeof R305_CT_VARIANTS)['ownAfterPeerRead'][number]
 type ExportV = (typeof R305_CT_VARIANTS)['ownExportOfRefused'][number]
 
-interface Round {
+export interface Round {
   readonly input: Rec
   readonly receipt: Rec
   readonly exchanges: readonly Rec[]
@@ -56,7 +56,7 @@ interface Round {
 }
 
 /** The object-level round of `s`, or why it is none. */
-function roundOf(s: FuzzSubject): Round | string {
+export function roundOf(s: FuzzSubject): Round | string {
   if (s.kind !== 'oracle_input' || s.oracle !== PROOF_RECEIPT_ORACLE || !isRec(s.input))
     return 'not a proof-receipt corpus case'
   const { input } = s
@@ -88,7 +88,7 @@ function roundOf(s: FuzzSubject): Round | string {
   return { input, receipt, exchanges, probe, me, reader, refused, collection: at[1]!, id: at[2]! }
 }
 
-const hop = (
+export const hop = (
   name: string,
   persona: string,
   method: string,
@@ -103,7 +103,7 @@ const hop = (
     ? { requestHeaders: {} }
     : { requestHeaders: JSON_TYPE, requestJson }),
 })
-const idValue = (id: string): number | string => (/^[0-9]{1,15}$/.test(id) ? Number(id) : id)
+export const idValue = (id: string): number | string => (/^[0-9]{1,15}$/.test(id) ? Number(id) : id)
 
 const ownAfterPeerRead =
   (v: PeerReadV) =>
