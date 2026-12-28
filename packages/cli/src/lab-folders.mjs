@@ -5,7 +5,8 @@
 //   <project>.stopped-by-down  `kovo down` stopped this running lab; the next start of Kovo brings it back. It holds the app
 //                              folder, or nothing when Kovo does not know it
 //   <project>.kept-by-uninstall  a plain `kovo uninstall` stopped this lab and kept it; setup restores it once its app is
-//                              chosen again
+//                              chosen again. It goes once a restore ended ready, or when a boot replaces the lab: a restore
+//                              that failed or was killed is tried again, never turned into a boot
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
@@ -49,9 +50,7 @@ export function forgetLabFolders(home) {
 export const markStoppedByDown = (home, project, repo) => writeFileDurable(file(home, `${project}${STOPPED}`), repo ?? '', 0o600)
 
 /** The lab starts again, or the user moved on from it. @param {string} home @param {string} project */
-export function clearStoppedByDown(home, project) {
-  for (const ending of [STOPPED, KEPT]) rmSync(file(home, `${project}${ending}`), { force: true })
-}
+export const clearStoppedByDown = (home, project) => rmSync(file(home, `${project}${STOPPED}`), { force: true })
 
 /** Is there a record that says how to start this lab again? @param {string} home @param {string} project */
 const isRestorable = (home, project) => (readLabRecord(home, project)?.restore ?? null) !== null
@@ -64,6 +63,9 @@ export function markKeptByUninstall(home, project) {
   writeFileDurable(file(home, `${project}${KEPT}`), '', 0o600)
   rmSync(file(home, `${project}${STOPPED}`), { force: true })
 }
+
+/** The kept lab runs again, or a boot replaces it. @param {string} home @param {string} project */
+export const clearKeptByUninstall = (home, project) => rmSync(file(home, `${project}${KEPT}`), { force: true })
 
 /** A plain uninstall kept this lab, and Kovo can restore it. @param {string} home @param {string} project */
 export const isKeptByUninstall = (home, project) => existsSync(file(home, `${project}${KEPT}`)) && isRestorable(home, project)

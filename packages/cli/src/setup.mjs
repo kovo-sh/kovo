@@ -471,6 +471,12 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
           break
         }
         const task = await setupLabTask(local, home, state, repo, deps)
+        if (task.kind === 'error') {
+          // Setup again, not `kovo lab boot`: that would run the seeds again on the data of the kept lab.
+          const fixes = [remediation('Try again once Docker answers', STEP_COMMAND_RESUME)]
+          state = advance(home, step, failed(task.reason, fixes), ctx.now())
+          return emit('error', task.reason, stoppedData(state, { kind: 'run', step, command: STEP_COMMAND_RESUME }), fixes)
+        }
         const poll = await pollLabTask(local, home, task, deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }

@@ -24,7 +24,22 @@ const YAML_IMAGE = /^\s*(?:-\s+)?(?:image|\w*_IMAGE):\s*["']?([^\s"'#]+)/
 /** `name:tag` or `name@digest`, as an argument (not `KEY=value`, a flag or a path). */
 const IMAGE_SHAPE =
   /^[a-z0-9][a-z0-9._/-]*(?::[0-9]+\/[a-z0-9._/-]+)?(?::\w[\w.-]*)?(?:@sha256:[0-9a-f]+)?$/
-const STARTS_IMAGE = new Set(['pull', 'run', 'create'])
+/**
+ * The flags without a value of the commands that take an image, as Docker documents them: every other flag takes the next
+ * word, unless its value is attached (`--name=x`, `-p80:80`).
+ */
+const RUN_SWITCHES = {
+  short: 'diPqt',
+  long: new Set(
+    `detach disable-content-trust help init interactive no-healthcheck oom-kill-disable privileged publish-all quiet
+    read-only rm sig-proxy tty use-api-socket`.split(/\s+/),
+  ),
+}
+const SWITCHES = new Map([
+  ['run', RUN_SWITCHES],
+  ['create', RUN_SWITCHES],
+  ['pull', { short: 'aq', long: new Set(['all-tags', 'disable-content-trust', 'help', 'quiet']) }],
+])
 
 function isPinned(ref: string): boolean {
   const fallback = COMPOSE_DEFAULT.exec(ref)?.[1]
@@ -32,16 +47,33 @@ function isPinned(ref: string): boolean {
   return VARIABLE_ONLY.test(ref) || OWN_IMAGE.test(ref) || PINNED.test(ref)
 }
 
-/** The image arguments of `pull <image>` / `run ... <image>`: words of the shape of a tagged image that follow no flag. */
-function commandImages(words: readonly (string | null)[]): string[] {
+/** A word of an argument list: its text, a `...spread` (more flags), or an expression whose text is not known. */
+type Word = string | { readonly kind: 'spread' | 'unknown' }
+
+/** Whether this flag takes the next word as its value. */
+function takesNext(flag: string, { short, long }: typeof RUN_SWITCHES): boolean {
+  if (flag.startsWith('--')) return !flag.includes('=') && !long.has(flag.slice(2))
+  // `-it` is two switches; in `-itv a:b` the last letter takes the value, in `-p80:80` it has it.
+  return [...flag.slice(1)].findIndex(letter => !short.includes(letter)) === flag.length - 2
+}
+
+/**
+ * The place of the image in `pull <image>` / `run ... <image> ...`: the first word that is no flag and no flag's value; -1
+ * without one. An expression there is the image, checked where it is set, or a flag: after it only a tagged name counts.
+ */
+function commandImage(words: readonly Word[]): number {
   const verb = words[0] === 'docker' ? 1 : 0
-  if (!STARTS_IMAGE.has(words[verb] ?? '')) return []
-  return words.filter((w, i): w is string => {
-    if (w === null || i <= verb || !IMAGE_SHAPE.test(w)) return false
-    const before = words[i - 1]
-    const free = before === null || before === undefined || !before.startsWith('-')
-    return free && (/[:@]/.test(w) || words[verb] === 'pull')
-  })
+  const name = words[verb]
+  const switches = typeof name === 'string' ? SWITCHES.get(name) : undefined
+  if (switches === undefined) return -1
+  let known = true
+  for (let i = verb + 1; i < words.length; i++) {
+    const word = words[i]!
+    if (typeof word !== 'string') known &&= word.kind === 'spread'
+    else if (word.startsWith('-') && word !== '--') i += takesNext(word, switches) ? 1 : 0
+    else if (word !== '--') return IMAGE_SHAPE.test(word) && (known || /[:@]/.test(word)) ? i : -1
+  }
+  return -1
 }
 
 type Report = (line: number, ref: string) => void
@@ -130,9 +162,11 @@ function checkSource(
     const text = textOf(node)
     if (text !== null) checkText(text, lineOf(node), report)
     if (ts.isArrayLiteralExpression(node)) {
-      const words = node.elements.map(textOf)
-      for (const ref of commandImages(words))
-        report(lineOf(node.elements[words.lastIndexOf(ref)]!), ref)
+      const words = node.elements.map(
+        (el): Word => textOf(el) ?? { kind: ts.isSpreadElement(el) ? 'spread' : 'unknown' },
+      )
+      const image = node.elements[commandImage(words)]
+      if (image !== undefined) report(lineOf(image), textOf(image)!)
     }
     ts.forEachChild(node, visit)
   }
@@ -173,8 +207,9 @@ function check(ctx: RepoInvariantContext): readonly string[] {
         .forEach((line, i) => {
           const words = line.trim().split(/\s+/)
           const at = words.indexOf('docker')
-          if (at !== -1 && !line.trim().startsWith('#'))
-            for (const ref of commandImages(words.slice(at))) report(i + 1, ref)
+          const command = at === -1 || line.trim().startsWith('#') ? [] : words.slice(at)
+          const ref = command[commandImage(command)]
+          if (ref !== undefined) report(i + 1, ref)
         })
   }
   return [...out]

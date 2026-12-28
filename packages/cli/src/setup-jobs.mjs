@@ -13,7 +13,7 @@ import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, publishJob, t
 import { redactText } from './fix-prompt.mjs'
 import { downloadLabel, imageDownloadMb, loadPrefetchedImages, missingImages } from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts } from './lab-boot.mjs'
-import { clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
+import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
@@ -192,6 +192,8 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   logFailure(home, task, result)
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
   publishJob(home, name, { ...record, kind: 'finished', result })
+  // Only now: a job killed any earlier leaves the mark, so the next setup call restores the lab and never boots it.
+  if (task.kind === 'lab_restore' && result.kind === 'ready') clearKeptByUninstall(home, labProjectName(task.repo))
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
 }
 
@@ -274,6 +276,7 @@ function copyForEngine(ctx, deps, repo, onProgress) {
 /** @param {JobTask} task @returns {Promise<StartResult | LabJobResult | RuntimeJobResult>} */
 async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   if (task.kind === 'lab_boot' || task.kind === 'lab_restore') clearStoppedByDown(home, labProjectName(task.repo))
+  if (task.kind === 'lab_boot') clearKeptByUninstall(home, labProjectName(task.repo))
   switch (task.kind) {
     case 'lab_boot': {
       if (serverOutdated(ctx, home)) {

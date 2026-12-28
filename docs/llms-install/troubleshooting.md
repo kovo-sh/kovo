@@ -35,7 +35,8 @@ server after every start and stops with an `error` envelope naming both versions
 `remediation[].command` (`kovo up --pull --json`). After a reinstall, the next `kovo setup` or `kovo lab boot` moves
 a running server to the new CLI's image by itself; only a `--tag` you pass or `KOVO_IMAGE` overrides it.
 `kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` never swaps the server alone. It says when
-the install is already the newest commit of its ref, and otherwise gives the installer line for that same ref.
+the install is already the newest commit of its ref (`ok`). Otherwise nothing has changed yet: it returns `env_missing` with
+`data.complete` `false`, and `remediation[].command` is the installer line for that same ref. Run it, then `kovo setup --json`.
 
 To update a Kovo the installer put in place, run the same installer line again, then `kovo setup --json`: `kovo upgrade`
 alone only moves the server to the release of the CLI that is already there. An install made with `KOVO_INSTALL_REF` set to

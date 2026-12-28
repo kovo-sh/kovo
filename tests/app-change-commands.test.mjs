@@ -1,6 +1,6 @@
 // Changing the app never sends an agent in circles: every command setup, status and the lab commands print acts on the chosen
 // app from whatever folder it is run in; going back to an app whose lab files did not change asks nothing; the Supabase images
-// download with a count and a size; and `kovo upgrade` on a git install answers with the installer line, not with an error.
+// download with a count and a size; and `kovo upgrade` on a git install answers with the installer line, and not with an error.
 // Hermetic: the real CLI over temp homes; the sandbox, the lab engine and GitHub are fakes.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -227,7 +227,7 @@ test('the size is "up to" when the engine has another version of the image', asy
   assert.ok(asked.includes('localhost:5000/x/kovo'), 'without the tag, but with the port')
 })
 
-test('kovo upgrade on a git install with a newer commit answers ok with the installer line', async t => {
+test('kovo upgrade on a git install with a newer commit is not done, and gives the installer line to run', async t => {
   const home = mkdtempSync(join(tmpdir(), 'kovo-upgrade-answer-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const upgrade = async (flags, env = {}) => {
@@ -249,13 +249,14 @@ test('kovo upgrade on a git install with a newer commit answers ok with the inst
   const line = /KOVO_INSTALL_REF=main sh -s -- --no-setup$/
   const { code, stdout } = await upgrade({ json: true })
   const out = JSON.parse(stdout)
-  assert.deepEqual([code, out.status, out.exitCode], [0, 'ok', 0], stdout)
+  assert.deepEqual([code, out.status, out.exitCode], [4, 'env_missing', 4], stdout)
+  assert.equal(out.data.complete, false)
   assert.match(out.data.message, /installed from git/)
   assert.match(out.remediation[0].message, /^To upgrade to commit bbbbbbbbbbbb of main, re-run/)
   assert.match(out.remediation[0].command, line)
 
   const text = await upgrade({})
-  assert.equal(text.code, 0)
+  assert.equal(text.code, 4)
   assert.match(text.stdout.trimEnd(), line)
 
   // Without an answer from GitHub Kovo does not know, which is an error; the line is given all the same.
