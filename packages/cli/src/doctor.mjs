@@ -8,10 +8,12 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { check, containerLimitsChecks, engineHost, FAIL, isProbeFailure, PASS, scanWorkerCheck, WARN } from './doctor-scan-checks.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
-import { identity, linuxPaths, realPath } from './runtime/linux-host.mjs'
+import { identity } from './runtime/linux-host.mjs'
 import { describeBlocked, hostFixes } from './runtime/linux-root-fixes.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
+import { engineInUse, reusedDockerNote } from './runtime/reused-docker.mjs'
 import { KEEPER_BY_HAND, keeperState, keepWslUp } from './runtime/wsl-guest.mjs'
+import { reusedDockerDown } from './sandbox-left.mjs'
 import { setupLogFile } from './setup-log.mjs'
 import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
 import {
@@ -306,18 +308,6 @@ export function localLabCheck(home) {
 }
 
 /**
- * Which engine answers Kovo's Docker client, from the data folder it reports: Kovo's own, or one Kovo reuses.
- * @returns {Promise<{ kind: 'kovo' } | { kind: 'other', dataRoot: string } | { kind: 'unknown' }>} `unknown`: none answers
- */
-async function engineInUse(ctx, probes) {
-  const info = await probes.docker(['info', '--format', '{{.DockerRootDir}}'])
-  const dataRoot = info.code === 0 ? info.stdout.trim() : ''
-  if (!dataRoot.startsWith('/')) return { kind: 'unknown' }
-  const p = linuxPaths(ctx.homedir)
-  return [realPath(p.dataRoot), p.dataRoot, join(p.rootAsGiven, 'data')].includes(dataRoot) ? { kind: 'kovo' } : { kind: 'other', dataRoot }
-}
-
-/**
  * How the Linux engine Kovo uses runs: information, never a failure (a background process works, it only starts again
  * with the next `kovo` command after a reboot). No row when Kovo's own Docker is not installed on this machine.
  */
@@ -327,7 +317,7 @@ async function engineProcessChecks(ctx, probes) {
   try {
     if (selectedLinuxEngine(resolveHome(ctx)) !== 'native') return []
     const engine = await engineProcess(engineHost(ctx))
-    const used = engine.kind === 'not_installed' ? null : await engineInUse(ctx, probes)
+    const used = engine.kind === 'not_installed' ? null : await engineInUse(probes.docker, ctx.homedir)
     if (used?.kind === 'other') {
       return row(PASS, `Kovo uses another Docker engine of this computer (its data is in ${used.dataRoot}) and does not start or stop `
         + "it; Kovo's own engine is installed but not used")
@@ -382,15 +372,19 @@ async function wslKeeperChecks(ctx, before, engineRuns) {
 }
 
 /**
- * What Kovo's own Linux engine still needs from this computer, from the same check as `kovo setup`. Only for a set up Kovo
- * that runs it: another Docker or the Kovo VM needs none of it.
+ * Why the engine of a set up Kovo does not answer, from the same checks as `kovo setup`: the Docker the user already had is
+ * down (`reused_down`), or what Kovo's own Linux engine still needs from this computer. The Kovo VM needs none of that.
  * @param {object} ctx @param {string} home
  * @returns {Promise<{ kind: 'not_ours' } | { kind: 'nothing' } | { kind: 'unknown', detail: string }
+ *   | { kind: 'reused_down', cause: string, fix: string }
  *   | { kind: 'missing', detail: string, hint: string }>}
  */
 async function hostNeeds(ctx, home) {
-  if (ctx.platform !== 'linux' || !existsSync(setupStatePath(home))) return { kind: 'not_ours' }
+  if (!existsSync(setupStatePath(home))) return { kind: 'not_ours' }
   try {
+    const down = await reusedDockerDown(ctx, home)
+    if (down !== null) return down
+    if (ctx.platform !== 'linux') return { kind: 'not_ours' }
     if (selectedLinuxEngine(home) !== 'native') return { kind: 'not_ours' }
     const host = { ...engineHost(ctx), sleep: ctx.sleep }
     const found = await hostFixes(host, await identity(host))
@@ -416,6 +410,8 @@ function dockerDownCheck(info, needs) {
   const said = firstLine(info.stderr) || `docker info exited ${info.code}`
   const start = 'Start the Docker daemon / Docker Desktop and make sure your user can reach it.'
   switch (needs.kind) {
+    case 'reused_down':
+      return row(`${needs.cause}.`, needs.fix)
     case 'missing':
       return row(needs.detail, needs.hint)
     case 'nothing':
@@ -431,9 +427,16 @@ function dockerDownCheck(info, needs) {
 
 /** Without its engine a Docker plugin row fails too: its own words would repeat the cause or name the wrong fix. */
 const behindDocker = (row, needs) =>
-  (needs.kind === 'missing' && row.status === FAIL
-    ? { ...row, detail: "not checked: Kovo's Docker engine does not run", hint: 'Fix the "Docker CLI & daemon" check first.' }
+  ((needs.kind === 'missing' || needs.kind === 'reused_down') && row.status === FAIL
+    ? { ...row, detail: 'not checked: the Docker engine that Kovo uses does not run', hint: 'Fix the "Docker CLI & daemon" check first.' }
     : row)
+
+/** Whose Docker answers, for a Kovo that is on this Linux computer and not in its VM. @param {boolean} inUse */
+async function reusedNote(ctx, home, inUse, probes) {
+  if (!inUse || selectedLinuxEngine(home) !== 'native') return ''
+  const note = await reusedDockerNote(probes.docker, ctx.homedir)
+  return note === null ? '' : `. ${note}`
+}
 
 /**
  * The pinned vs running server pair: a running server must be the pinned image (required); no running server is a
@@ -640,9 +643,9 @@ export async function runDoctor(ctx, flags) {
     // 2. Docker CLI + daemon
     timed(ctx, async () => {
       const info = await dockerInfo
-      return info.code === 0
-        ? check('docker', 'Docker CLI & daemon', true, PASS, `server ${firstLine(info.stdout)}`)
-        : dockerDownCheck(info, await hostNeedsP)
+      if (info.code !== 0) return dockerDownCheck(info, await hostNeedsP)
+      const note = await reusedNote(ctx, home, inUse, probes)
+      return check('docker', 'Docker CLI & daemon', true, PASS, `server ${firstLine(info.stdout)}${note}`)
     }),
 
     // 2b. Docker Engine 26+ (API >= 1.45) for worker volume-subpath scratch mounts

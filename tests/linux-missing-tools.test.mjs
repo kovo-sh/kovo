@@ -262,6 +262,8 @@ test('an engine that has ended is not waited for; one that is still starting or 
 test('doctor names the same missing items as setup, and never Docker Desktop', async t => {
   addSystemFiles(t, Object.keys(SYSTEM)) // the test machine may be a container without systemd
   const h = harness(t)
+  // Kovo's own Docker: one the user had would only have to be started.
+  h.readyRuntime.engine = 'kovo-rootless-docker'
   await h.cli(['setup', '--json', '--runtime', 'native'])
   assert.ok(existsSync(h.stateFile))
   const { envelope } = await runJson(h, ['doctor', '--json'], {

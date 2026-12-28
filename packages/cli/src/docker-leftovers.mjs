@@ -25,6 +25,11 @@ export { otherKovo }
  *   project of the Kovo stack
  */
 
+/** The other image of the stack, as `assets/docker-compose.yml` names it: not published by Kovo, so anyone may have it. */
+const PROXY_IMAGE = 'tecnativa/docker-socket-proxy:0.3'
+/** @param {Image} image */
+export const isProxyImage = image => hasRef(image, PROXY_IMAGE)
+
 /** The builder of a lab's images: its container and its cache volume carry no label, only this name. */
 const LAB_BUILDER = new RegExp(`^buildx_buildkit_${LAB_PROJECT_PREFIX}.+-build\\d+(?:_state)?$`)
 
@@ -95,13 +100,13 @@ const isBaseOf = (base, built) =>
 
 /**
  * The images a Kovo of this engine worked with that are not Kovo's own: what its containers ran (`ran`), what it pulls for
- * every lab, what it recorded pulling (`refs`), what the lab images are built on, and what carries Kovo's label. Who pulled
+ * its stack and every lab, what it recorded pulling (`refs`), what the lab images are built on, and what carries Kovo's label. Who pulled
  * or built one is not known.
  * @param {Image[]} images the ones to choose from @param {{ ran: Set<string>, refs: string[] }} used
  * @param {Image[]} all every image, with the lab images themselves @returns {Image[]}
  */
 export function imagesKovoUsed(images, { ran, refs }, all) {
-  const known = [GATE_IMAGE, BUILDKIT_IMAGE, ...refs]
+  const known = [GATE_IMAGE, BUILDKIT_IMAGE, PROXY_IMAGE, ...refs]
   const built = all.filter(isLabImage)
   return images.filter(image => !isKovoImage(image) &&
     (ran.has(image.id) || isKovoLabelled(image.labels) || known.some(ref => hasRef(image, ref)) || built.some(b => isBaseOf(image, b))))

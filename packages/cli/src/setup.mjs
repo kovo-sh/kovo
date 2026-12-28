@@ -34,6 +34,7 @@ import { readyReader, readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, ENGINE_RESTARTED, limitsBeforeLab, runtimeFlag, scanWorkerOutcome, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { recoverSandbox } from './setup-sandbox-gone.mjs'
+import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
 import { settleSkippedSignIn } from './signin-failure.mjs'
@@ -272,7 +273,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const installSandbox = async () => {
     if (ctx.platform === 'win32' || ctx.platform === 'linux') {
       const job = await installRuntimeJob(local, home, deps, deadline, reader)
-      // "So Kovo uses Docker on this machine instead" is wrong when that cannot work; the refusal has the KVM reason too.
+      // "So Kovo uses Docker instead" is wrong when that cannot work; the refusal has the KVM reason too.
       if (job.kind === 'finished' && 'because' in job.result && job.result.because === 'no_systemd') note = null
       return job
     }
@@ -295,7 +296,10 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   let recovered = false
   /** A start that found no sandbox, once per call: what setup does about it. Any other end of a start passes through. */
   const recover = async started => {
-    if (started.kind !== 'issue' || started.result.kind !== 'missing' || recovered) return started
+    if (started.kind !== 'issue' || recovered) return started
+    const { kind } = started.result
+    // `blocked` is about Kovo's own Docker, which a user whose own Docker is only stopped does not need.
+    if (kind !== 'missing' && (kind !== 'blocked' || (await reusedDockerDown(local, home)) === null)) return started
     recovered = true
     return recoverSandbox(local, home, state, deps, installSandbox, say)
   }

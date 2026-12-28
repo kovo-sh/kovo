@@ -13,6 +13,7 @@ import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { KOVO_ENGINE_SOURCE } from './runtime/macos.mjs'
 import { distroStopped } from './runtime/windows.mjs'
 import { setupStatePath } from './setup-state.mjs'
+import { reusedDockerDown } from './sandbox-left.mjs'
 import {
   DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, scratchVolumeName, stackPaths,
 } from './stack-files.mjs'
@@ -125,9 +126,13 @@ async function engineRuntime(ctx, config) {
   let pending = runtimes.get(ctx)
   if (!pending) {
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
-    pending = runtimeFor(ctx, false).ensureRunning().then(result => {
+    pending = runtimeFor(ctx, false).ensureRunning().then(async result => {
       if (result.kind === 'ready') return result
-      throw managedEngineError(result)
+      // A stopped Docker of the user's looks like none at all: `result` would then ask for what Kovo's own Docker needs.
+      const down = await reusedDockerDown(ctx, config.home)
+      if (down === null) throw managedEngineError(result)
+      const remediation = [{ code: 'sandbox_not_ready', message: down.fix, command: 'kovo setup --json' }]
+      throw new CliError(`${down.cause}.`, { hint: down.fix, remediation })
     })
     runtimes.set(ctx, pending)
   }

@@ -16,7 +16,7 @@ import { CliError } from './util.mjs'
 import { KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY } from './version.mjs'
 
 /**
- * @typedef {(args: string[]) => Promise<{ code: number, stdout: string, stderr: string }>} Docker
+ * @typedef {(args: string[], options?: { timeoutMs?: number }) => Promise<{ code: number, stdout: string, stderr: string }>} Docker
  * @typedef {Record<string, string>} Labels
  * @typedef {{ id: string, name: string, image: string, ref: string, labels: Labels, created: string, volumes: string[],
  *   networks: string[] }} Container `image`: the image id; `ref`: the image as the container was asked to run it

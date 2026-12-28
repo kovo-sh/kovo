@@ -20,6 +20,7 @@ import {
 } from './linux-host.mjs'
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import { forgetRestart, mayAskRestart } from './linux-restart.mjs'
+import { reusedDockerNote } from './reused-docker.mjs'
 import {
   blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, limitsGap, needsHuman, rootlesskitStep,
   userBusFix, userThenSetup, writeRootUninstall,
@@ -68,7 +69,8 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   its lab in it, and starts again so that it can limit containers (`names`)
  * @typedef {{ title: string, command: string | null }} Remediation `command: null`: the user has to do what `title` says
  * @typedef {{ kind: 'ready', engine: 'docker' | 'kovo-rootless-docker', dockerHost: string | null,
- *   composeArgv(args: string[]): string[], dockerArgv(args: string[]): string[] }} Ready
+ *   composeArgv(args: string[]): string[], dockerArgv(args: string[]): string[],
+ *   reuse?: import('./macos.mjs').Reuse }} Ready `reuse`: only an install says it; `reused` is a Docker the user already had
  * @typedef {import('./linux-clients.mjs').ClientReady} ClientReady
  * @typedef {import('./linux-clients.mjs').PinTable} PinTable
  * @typedef {import('./linux-clients.mjs').ArtifactPins} ArtifactPins
@@ -428,11 +430,16 @@ function blocked(reason, title) {
 async function installWith(ctx, pinTable) {
   const prepared = await prepareEngine(ctx, pinTable)
   const result = prepared.kind === 'ready' ? await withLimits(ctx, prepared, pinTable) : prepared
-  if (result.kind === 'ready') {
-    await dropOfferedScript(ctx)
-    await forgetRestart(ctx, 'limits')
+  if (result.kind !== 'ready') return result
+  await dropOfferedScript(ctx)
+  await forgetRestart(ctx, 'limits')
+  const env = engineEnv(ctx, result.dockerHost)
+  const docker = args => {
+    const [command, ...argv] = result.dockerArgv(args)
+    return run(ctx, command, argv, env)
   }
-  return result
+  const notice = await reusedDockerNote(docker, ctx.homedir)
+  return { ...result, reuse: notice === null ? { kind: 'fresh' } : { kind: 'reused', notice } }
 }
 
 /**
