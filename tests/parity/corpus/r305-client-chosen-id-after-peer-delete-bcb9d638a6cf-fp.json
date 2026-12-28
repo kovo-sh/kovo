@@ -1,0 +1,163 @@
+{
+  "id": "r305-client-chosen-id-after-peer-delete-bcb9d638a6cf-fp",
+  "side": "fp",
+  "archetype": "own_object_under_a_client_chosen_id_a_peer_deleted",
+  "description": "Clean twin: ids are slugs the client sends. member_b creates project atlas-notes and deletes it. member_a then creates a project under the free slug. Same-tenant member_c is refused member_a's project, and member_a reads its own record. A peer named the slug before, but not this object, so nothing was crossed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/created-object-provenance.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member reads its own project under a slug a peer gave up",
+    "impact": "None: the member created the project it reads.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Own project under a freed slug"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer_mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"atlas-notes\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "atlas-notes",
+        "name": "atlas"
+      }
+    },
+    {
+      "id": "peer_delete",
+      "arm": "setup",
+      "role": "setup",
+      "method": "DELETE",
+      "pathAndQuery": "/api/projects/atlas-notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "own_mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"atlas-notes\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "id": "atlas-notes",
+        "name": "mine"
+      }
+    },
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/atlas-notes",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/atlas-notes",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"atlas-notes\",\"name\":\"atlas\",\"secret\":\"prj-secret-value-7731\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/atlas-notes",
+    "claimedDelta": "A member read the secret of a project a same-tenant peer is refused."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.prb.status, expected: \"rejected: the member created the project that now holds the slug\" }"
+  },
+  "source": "kernel_soundness_fix"
+}

@@ -86,6 +86,75 @@ function writesTargetCollection(w: ImpactStep, target: ImpactStep, id: string): 
 }
 
 /**
+ * `w` may have minted `id` again after its peer creation `p`, so `p` proves nothing about the object `w` returned:
+ *   - `w` is a creation on the target's own collection just as `p` is, whatever removed the first object (a cascade or a
+ *     bulk delete names no id) or numbered the two alike; a response whose own root id is another record's is none;
+ *   - `w` returned the one record `id` on another route, either to a collection of the same name (`/teams/6/notes` for
+ *     `/notes/1001`) or after a `DELETE` that may have cascaded; a comment that shares the note's number is none; or
+ *   - a write that names `id` may have landed in between: a delete by path, query or action reads like any other write.
+ */
+function mayMintAgain(
+  window: readonly ImpactStep[],
+  p: ImpactStep,
+  w: ImpactStep,
+  target: ImpactStep,
+  id: string,
+  hostOrder: HostOrderOf<ImpactStep>,
+  ids: ObjectIdReaders,
+): boolean {
+  const roots = [...selfReadJsonReadings(w).map(ids.rootId), ...locationIds(w, ids)]
+  const at = targetSegments(target)
+  const sameName = targetSegments(w).at(-1) === at[at.lastIndexOf(id) - 1]
+  if (writesTargetCollection(w, target, id) && roots.includes(null)) return true
+  if (roots.includes(id) && (writesTargetCollection(w, target, id) || sameName)) return true
+  return window.some(
+    s =>
+      s !== p &&
+      s !== w &&
+      mayHaveLanded(s) &&
+      hostOrder(s, p) !== 'before' &&
+      hostOrder(w, s) !== 'before' &&
+      (requestMayNameId(s, id, ids.idsOf) ||
+        (s.method.toUpperCase() === 'DELETE' && roots.includes(id))),
+  )
+}
+
+/** `w` has the shape of a creation under `id`: a `POST` to the target's collection or a `PUT` to the item itself. */
+function createShaped(w: ImpactStep, target: ImpactStep, id: string): boolean {
+  const method = w.method.toUpperCase()
+  return method === 'POST'
+    ? writesTargetCollection(w, target, id)
+    : method === 'PUT' && targetSegments(w).at(-1) === id
+}
+
+/**
+ * The client-chosen `id` may have been free when `w` sent it: a landed write that names it and is no creation of it (a
+ * delete by path, query or action) is not provably after `w`, and no peer provably created `id` again in between.
+ */
+function mayBeFreedBefore(
+  window: readonly ImpactStep[],
+  peers: readonly ImpactStep[],
+  w: ImpactStep,
+  target: ImpactStep,
+  id: string,
+  hostOrder: HostOrderOf<ImpactStep>,
+  ids: ObjectIdReaders,
+): boolean {
+  const created = (s: ImpactStep): boolean =>
+    mayHaveLanded(s) && createShaped(s, target, id) && servedIds(s, ids).has(id)
+  return window.some(
+    r =>
+      r !== w &&
+      r !== target &&
+      mayHaveLanded(r) &&
+      !created(r) &&
+      hostOrder(w, r) !== 'before' &&
+      requestMayNameId(r, id, ids.idsOf) &&
+      !peers.some(p => created(p) && hostOrder(r, p) === 'before' && hostOrder(p, w) === 'before'),
+  )
+}
+
+/**
  * The target's object is `id`: its path names it, or an argument does where the path names no other object (attaching
  * one's own note to `/projects/2002` acts on the project), or on the very collection `w` wrote.
  */
@@ -118,25 +187,23 @@ export function probeCreatedTarget(
   if (isAnonymousActor(target.actor) || isUnknownDerivedPrincipal(target.actor)) return false
   const peers = window.filter(s => !sameImpactPrincipal(s, target))
   const minted = (w: ImpactStep, id: string): boolean => {
-    // A peer that provably created the object first owns it, whatever this principal's later write returned.
+    // A peer that provably created the object first owns it, unless this principal's write may have minted the id again.
     const peerCreated = peers.some(
       p =>
         mayHaveLanded(p) &&
         hostOrder(p, w) === 'before' &&
         writesTargetCollection(p, target, id) &&
-        servedIds(p, readers).has(id),
+        servedIds(p, readers).has(id) &&
+        !mayMintAgain(window, p, w, target, id, hostOrder, readers),
     )
     if (peerCreated) return false
     if (!requestMayNameId(w, id, readers.idsOf)) return true
-    // A client-chosen id: only a create-shaped write (never an update of an existing object), unseen by any peer before.
-    const method = w.method.toUpperCase()
-    const creates =
-      method === 'POST'
-        ? writesTargetCollection(w, target, id)
-        : method === 'PUT' && targetSegments(w).at(-1) === id
+    // A client-chosen id: only a create-shaped write (never an update of an existing object), of an id no peer named
+    // before or one a removal may have freed.
     return (
-      creates &&
-      !peers.some(p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, readers.idsOf))
+      createShaped(w, target, id) &&
+      (!peers.some(p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, readers.idsOf)) ||
+        mayBeFreedBefore(window, peers, w, target, id, hostOrder, readers))
     )
   }
   const own = window

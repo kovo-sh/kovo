@@ -1,4 +1,4 @@
-// @kernel @fixes c60-68c21e90c7
+// @kernel @fixes c60-68c21e90c7 kernel-r305-agents-mo-revert-d38b75d52eca-p0-64313638c0
 /**
  * A peer's 403 on an object the probe's own principal created in the run is the app isolating that object, never a role
  * or tenant gate its creator crossed. The creation may be cited or sit only in the host transcript, and may name the new
@@ -176,6 +176,22 @@ describe('c60-68c21e90c7: a creator using its own in-run object crosses no bound
     const r = assess(rest, [put, ...rest])
     assert.equal(r.satisfied, false, r.reason)
   })
+
+  for (const [name, method, path] of [
+    ['its own path', 'DELETE', NOTE],
+    ['an action', 'POST', `${NOTE}/delete`],
+    ['a collection query', 'DELETE', '/api/notes?id=1001'],
+  ] as const)
+    test(`p0-64313638c0: a peer created the id first and removed it by ${name}`, () => {
+      const removed = step('del', 2, 'setup', C, method, path, 200, { ok: true })
+      const own = { ...mint(A, 'body'), id: 'own', seq: 3, startedAt: 300, endedAt: 310 }
+      const rest = readChain(PRIVATE)
+      const all = [mint(C, 'body'), removed, own, ...rest]
+      for (const r of [verify(rest, all), terminal(rest, all)])
+        assert.equal(r.confirmed, false, r.reason)
+      const r = assess(rest, all)
+      assert.equal(r.satisfied, false, r.reason)
+    })
 
   test('a creation that overlaps the probe still vetoes', () => {
     const rest = readChain(PRIVATE)
