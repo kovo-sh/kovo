@@ -113,8 +113,8 @@ export async function engineProcess(ctx) {
   const p = linuxPaths(ctx.homedir)
   if (!(await exists(ctx, p.manifest))) return { kind: 'not_installed' }
   // The pidfile first: a unit file may exist although `systemctl --user start` failed and a background dockerd runs.
-  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
-  if (pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))) return { kind: 'background', pid }
+  const pid = await backgroundPid(ctx)
+  if (pid !== null) return { kind: 'background', pid }
   const active = await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])
   return active.code === 0 ? { kind: 'user_service' } : { kind: 'not_running' }
 }
@@ -368,21 +368,32 @@ async function haltEngine(ctx) {
     const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], limit)
     if (stop.code !== 0) throw new Error(`the service ${SERVICE_NAME} did not stop: ${stop.stderr.trim() || `exit ${stop.code}`}`)
   }
-  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
-  if (pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid))) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))
+  const pid = await backgroundPid(ctx)
+  if (pid !== null) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))
   for (const file of [p.pidfile, p.engineDir]) await ctx.fs.rm(file, { recursive: true, force: true })
 }
 
+/** Does the engine that answers at `endpoint` keep its data in `dataRoot`? @param {RuntimeCtx} ctx @param {string} endpoint */
+async function answersFrom(ctx, endpoint, dataRoot) {
+  const [cmd, ...base] = managedDocker(linuxPaths(ctx.homedir))
+  const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.DockerRootDir}}'], engineEnv(ctx, endpoint))
+  return info.code === 0 && info.stdout.trim() === realPath(dataRoot)
+}
+
 /**
- * Start the engine alone on `dataRoot`, in the background, see what becomes of it, and stop it.
+ * Start the engine alone on `dataRoot`, in the background, see what becomes of it, and stop it. An answer counts only when it
+ * comes from `dataRoot` while the process started here runs: another engine may answer on the same socket.
  * @param {RuntimeCtx} ctx @param {{ user: string, uid: string }} ident @param {string} dataRoot
- * @returns {Promise<'answers' | 'ended' | 'silent'>} `silent`: it still runs at the limit, so it may only be slow
+ * @returns {Promise<'answers' | 'ended' | 'silent' | 'other'>} `silent`: it still runs at the limit, so it may only be slow;
+ *   `other`: something answered, and it is not shown to be this engine
  */
 export async function tryEngineOn(ctx, ident, dataRoot) {
   await haltEngine(ctx)
   try {
     const { mode, xdg } = await spawnBackground(ctx, ident, await dockerdLaunch(ctx, ident, dataRoot))
-    if (await waitForEngine(ctx, `unix://${join(xdg, 'docker.sock')}`, mode)) return 'answers'
+    const endpoint = `unix://${join(xdg, 'docker.sock')}`
+    if (await waitForEngine(ctx, endpoint, mode))
+      return (await answersFrom(ctx, endpoint, dataRoot)) && (await backgroundPid(ctx)) !== null ? 'answers' : 'other'
     return (await engineEnded(ctx, mode)) ? 'ended' : 'silent'
   } finally {
     await haltEngine(ctx)
@@ -410,6 +421,12 @@ export async function restartEngine(ctx, ident) {
     await logServiceFailed(ctx, start)
   }
   return spawnBackground(ctx, ident, launch)
+}
+
+/** The pid of the background dockerd in the pidfile; null when it does not run. @returns {Promise<string | null>} */
+async function backgroundPid(ctx) {
+  const pid = (await readOrNull(ctx, linuxPaths(ctx.homedir).pidfile))?.trim()
+  return pid && /^\d+$/.test(pid) && (await isOurPid(ctx, pid)) ? pid : null
 }
 
 /** Is `pid` our dockerd-rootless (its cmdline names Kovo's runtime dir)? Guards against a recycled pid. */

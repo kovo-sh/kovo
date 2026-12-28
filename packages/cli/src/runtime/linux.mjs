@@ -22,6 +22,7 @@ import {
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import { forgetRestart, mayAskRestart } from './linux-restart.mjs'
 import { reusedDockerNote } from './reused-docker.mjs'
+import { startTurn } from './start-turn.mjs'
 import {
   blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, limitsGap, needsHuman, rootlesskitStep,
   userBusFix, userThenSetup, writeRootUninstall,
@@ -43,6 +44,7 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {{
  *   readFile(path: string, enc: 'utf8'): Promise<string>,
  *   readdir(path: string): Promise<string[]>,
+ *   readlink(path: string): Promise<string>,
  *   writeFile(path: string, data: string | Uint8Array, opts?: { mode?: number }): Promise<void>,
  *   mkdir(path: string, opts: { recursive: true, mode?: number }): Promise<unknown>,
  *   rm(path: string, opts: { recursive: true, force: true }): Promise<void>,
@@ -253,7 +255,7 @@ function missingPlan(found) {
  * on a host that denies lingering) is started on demand, idempotently (a live Kovo dockerd from the pidfile is only
  * waited for). Every stack command resolves its runtime through this, so any `kovo` command brings the engine back. A
  * running Kovo engine that cannot start containers for lack of the user bus is started again without that bus, and one with
- * a symlink in its data path ({@link hasLinkedDataRoot}) is started again with the real path.
+ * a symlink in its data path ({@link hasLinkedDataRoot}) is started again with the real path. One start at a time ({@link inTurn}).
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult | InstallResult>}
  */
@@ -263,6 +265,29 @@ export async function ensureRunning(ctx) {
     const broken = (await lacksUserBus(ctx, found)) || (await hasLinkedDataRoot(ctx, found))
     if (!broken || !(await stopIdleEngine(ctx, found))) return found
   } else if (found.kind !== 'stopped') return describe(ctx, found)
+  return inTurn(ctx, () => startStopped(ctx))
+}
+
+/**
+ * Run `work` while no other command of Kovo's starts, stops or removes this engine: a second engine on the same data ends at
+ * once, which looks like damaged data. `work` must not ask for a turn itself.
+ * @template T @param {RuntimeCtx} ctx @param {() => Promise<T>} work @returns {Promise<T>}
+ */
+async function inTurn(ctx, work) {
+  const lockFile = join(linuxPaths(ctx.homedir).run, 'engine-start.lock')
+  const endTurn = await startTurn(ctx, lockFile, () => ctx.log('linux runtime: waiting for another start of the engine'))
+  try {
+    return await work()
+  } finally {
+    endTurn()
+  }
+}
+
+/** Start the installed engine, in its turn. @param {RuntimeCtx} ctx @returns {Promise<DetectResult | InstallResult>} */
+async function startStopped(ctx) {
+  // The command that had the turn before may have started it.
+  const found = await probe(ctx)
+  if (found.kind !== 'stopped') return describe(ctx, found)
   const p = linuxPaths(ctx.homedir)
   const ident = await identity(ctx)
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
@@ -332,13 +357,14 @@ async function stopIdleEngine(ctx, engine) {
   const own = await engineProcess(ctx)
   if (own.kind !== 'user_service' && own.kind !== 'background') return false
   const containers = await runningContainers(ctx, engine)
-  return containers !== null && containers.length === 0 && stopOwnEngine(ctx, own)
+  return containers !== null && containers.length === 0 && inTurn(ctx, () => stopOwnEngine(ctx, own))
 }
 
 /** @param {RuntimeCtx} ctx @param {Extract<Awaited<ReturnType<typeof engineProcess>>, { kind: 'user_service' | 'background' }>} own */
 async function stopOwnEngine(ctx, own) {
   if (own.kind === 'background') {
-    await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
+    // It may have ended while this command waited for its turn, and another program can have its pid by now.
+    if (await isOurPid(ctx, own.pid)) await stopDockerd(ctx, own.pid, () => isOurPid(ctx, own.pid))
     return true
   }
   const stop = await ctx.exec('systemctl', ['--user', 'stop', SERVICE_NAME], { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS })
@@ -379,7 +405,7 @@ async function stopForLimits(ctx, engine, names) {
     if (scans.kind !== 'none') return { kind: 'scans', scans }
     ctx.notice({ kind: 'engine_restarting', names })
   }
-  return { kind: (await stopOwnEngine(ctx, own)) ? 'stopped' : 'did_not_stop' }
+  return { kind: (await inTurn(ctx, () => stopOwnEngine(ctx, own))) ? 'stopped' : 'did_not_stop' }
 }
 
 /**
@@ -506,25 +532,44 @@ async function prepareEngine(ctx, pinTable) {
   const p = linuxPaths(ctx.homedir)
   const arch = /** @type {'x86_64' | 'aarch64'} */ (await linuxArch(ctx))
   const pins = { arch, ...pinTable[arch] }
-  if (found.kind === 'needs_compose' || found.kind === 'needs_buildx') {
-    // A working engine without compose: add only Kovo's pinned compose binary. Kovo's own client also needs a buildx
-    // that runs (an engine installed before Kovo pinned buildx, or a broken plugin): reinstall only the plugin.
-    if (found.kind === 'needs_compose') await installBinaries(ctx, pins, { engine: false })
-    const buildx = found.client === p.docker ? await repairBuildx(ctx, p, pins) : null
-    if (buildx !== null) return buildx
-    return found.kind === 'needs_compose'
-      ? ready(found.engine, found.endpoint, clientArgv(p, found.client), pinnedCompose(p, found.client))
-      : ready(found.engine, found.endpoint, clientArgv(p, found.client))
-  }
+  if (found.kind === 'needs_compose' || found.kind === 'needs_buildx') return addPlugins(ctx, p, pins, found)
   const ident = await identity(ctx)
   const fixes = await hostFixes(ctx, ident)
   if (fixes.kind === 'blocked') return blockedWithScript(ctx, fixes)
   if (fixes.steps.length > 0) return needsHuman(ctx, fixes.reasons, fixes.steps)
+  return inTurn(ctx, () => installAndStart(ctx, p, pins, ident))
+}
 
+/**
+ * A working engine without compose: add only Kovo's pinned compose binary. Kovo's own client also needs a buildx that runs (an
+ * engine installed before Kovo pinned buildx, or a broken plugin): reinstall only the plugin.
+ * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p @param {ArtifactPins & { arch: string }} pins
+ * @param {Extract<Probe, { kind: 'needs_compose' | 'needs_buildx' }>} found @returns {Promise<InstallResult>}
+ */
+async function addPlugins(ctx, p, pins, found) {
+  if (found.kind === 'needs_compose') await installBinaries(ctx, pins, { engine: false })
+  const buildx = found.client === p.docker ? await repairBuildx(ctx, p, pins) : null
+  if (buildx !== null) return buildx
+  return found.kind === 'needs_compose'
+    ? ready(found.engine, found.endpoint, clientArgv(p, found.client), pinnedCompose(p, found.client))
+    : ready(found.engine, found.endpoint, clientArgv(p, found.client))
+}
+
+/**
+ * Install Kovo's rootless Docker as far as it is missing and start it, in its turn.
+ * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p @param {ArtifactPins & { arch: string }} pins
+ * @param {{ user: string, uid: string }} ident @returns {Promise<InstallResult>}
+ */
+async function installAndStart(ctx, p, pins, ident) {
+  // The command that had the turn before may have installed or started it.
+  const found = await probe(ctx)
+  if (found.kind === 'ready' || found.kind === 'blocked') return found
+  if (found.kind === 'needs_compose' || found.kind === 'needs_buildx') return addPlugins(ctx, p, pins, found)
   if (found.kind === 'absent') {
     const hasData = await exists(ctx, p.dataRoot)
     await installBinaries(ctx, pins, { engine: true })
-    await ctx.fs.writeFile(p.manifest, `${JSON.stringify({ docker: DOCKER_VERSION, compose: COMPOSE_VERSION, buildx: BUILDX_VERSION, arch })}\n`)
+    const record = { docker: DOCKER_VERSION, compose: COMPOSE_VERSION, buildx: BUILDX_VERSION, arch: pins.arch }
+    await ctx.fs.writeFile(p.manifest, `${JSON.stringify(record)}\n`)
     // The engine can outlive its deleted programs: with a client again it answers, and a second one must not start on its data.
     const again = hasData ? await probe(ctx) : found
     if (again.kind === 'ready') return again
@@ -553,6 +598,21 @@ async function repairBuildx(ctx, p, pins) {
   }
 }
 
+/**
+ * The engine's data was damaged and is set aside: what the user has to know.
+ * @param {RuntimeCtx} ctx @param {string} kept its new name @param {string} tail the end of the engine's log
+ * @returns {Promise<Extract<InstallResult, { kind: 'blocked' }>>}
+ */
+async function keptData(ctx, kept, tail) {
+  return {
+    kind: 'blocked',
+    reason: `The data of Kovo's Docker is now kept as ${kept}, with any earlier runs and test accounts in it. Run setup again to ` +
+      'make a new, empty sandbox. Docker starts without that data, but not with it. If you do not need it, delete it with ' +
+      `\`${await removeDataCommand(ctx, kept)}\`. Last log lines:\n${tail.trim()}`,
+    remediation: [{ title: 'Run setup again to make a new, empty sandbox', command: RESUME_COMMAND }],
+  }
+}
+
 /** @returns {Promise<Extract<InstallResult, { kind: 'needs_human' | 'restart_required' | 'blocked' }>>} */
 async function engineDidNotStart(ctx, ident, mode) {
   const p = linuxPaths(ctx.homedir)
@@ -569,14 +629,9 @@ async function engineDidNotStart(ctx, ident, mode) {
   if (firewall.kind === 'restart_required') return firewall
   if (await refusesData(ctx, ident, mode)) {
     await endEngine(ctx, [])
-    const kept = await setDataAside(ctx)
-    return {
-      kind: 'blocked',
-      reason: `The data of Kovo's Docker is now kept as ${kept}, with any earlier runs and test accounts in it. Run setup again to ` +
-        'make a new, empty sandbox. Docker starts without that data, but not with it. If you do not need it, delete it with ' +
-        `\`${await removeDataCommand(ctx, kept)}\`. Last log lines:\n${tail.trim()}`,
-      remediation: [{ title: 'Run setup again to make a new, empty sandbox', command: RESUME_COMMAND }],
-    }
+    const aside = await setDataAside(ctx)
+    if (aside.kind === 'kept') return keptData(ctx, aside.path, tail)
+    ctx.log(`linux runtime: engine data left in place: ${aside.reason}`)
   }
   const kvm = await kvmGroupRoute(ctx, ident.user)
   await recordKvmGroupAsk(ctx, ident.user)
@@ -625,7 +680,7 @@ async function endEngine(ctx, removed) {
  */
 export async function retireEngine(ctx) {
   try {
-    await endEngine(ctx, [])
+    await inTurn(ctx, () => endEngine(ctx, []))
     return { kind: 'stopped' }
   } catch (error) {
     return { kind: 'failed', reason: String(error?.message ?? error) }
@@ -701,8 +756,10 @@ export async function cleanup(ctx, { purge }) {
   const p = linuxPaths(ctx.homedir)
   const removed = []
   try {
-    await endEngine(ctx, removed)
-    await removeEngineData(ctx)
+    await inTurn(ctx, async () => {
+      await endEngine(ctx, removed)
+      await removeEngineData(ctx)
+    })
   } catch (error) {
     return {
       kind: 'blocked',

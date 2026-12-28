@@ -3,7 +3,6 @@
 // Kovo cannot make sense of is kept under another name.
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { acquireLockFile, lockRecord } from '../setup-lock.mjs'
 
 /**
  * @typedef {import('./linux-vm.mjs').VmCtx} VmCtx
@@ -19,7 +18,6 @@ import { acquireLockFile, lockRecord } from '../setup-lock.mjs'
 const QEMU_IMG_TIMEOUT_MS = 60_000
 /** The names {@link setDiskAside} gives. */
 export const KEPT_DISK = /^disk\.kept-.+\.qcow2$/
-const TURN_POLL_MS = 1_000
 
 /** @param {VmCtx} ctx @param {string} path */
 export async function exists(ctx, path) {
@@ -152,19 +150,4 @@ export async function setDiskAside(ctx, p, why) {
   const reason = `The disk of Kovo's VM is now kept as ${kept}, with any earlier runs and test accounts on it. ` +
     `Run setup again to make a new, empty one. ${why}`
   return { kind: 'kept', reason }
-}
-
-/**
- * One start at a time: a second one waits for the first, then finds its VM. Without this it would take a VM that is being
- * provisioned for an unfinished one and restart it. A holder that died is taken over.
- * @param {VmCtx} ctx @param {VmPaths} p @param {(message: string) => void} onProgress
- * @returns {Promise<() => void>} ends the turn
- */
-export async function startTurn(ctx, p, onProgress) {
-  for (let waited = false; ; waited = true) {
-    const lock = acquireLockFile(join(p.run, 'vm-start.lock'), lockRecord(process.pid, Date.now()), 'held')
-    if (lock.kind === 'acquired') return lock.release
-    if (!waited) onProgress('Waiting for another start of the Kovo VM.')
-    await ctx.sleep(TURN_POLL_MS)
-  }
 }

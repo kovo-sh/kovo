@@ -309,7 +309,8 @@ function rootless(t) {
     }
     if (args.includes(p.docker) && existsSync(p.docker)) {
       if (args.includes('buildx') || args.includes('compose')) return ok('v1\n')
-      return world.engine && !world.slow ? ok('29.0.0\n') : fail('Cannot connect')
+      if (!world.engine || world.slow) return fail('Cannot connect')
+      return ok(args.at(-1) === '{{.DockerRootDir}}' ? `${world.engine.dataRoot}\n` : '29.0.0\n')
     }
     return fail('')
   }

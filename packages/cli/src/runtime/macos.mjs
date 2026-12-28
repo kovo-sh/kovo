@@ -237,23 +237,31 @@ function cliArgv(cli, host) {
   }
 }
 
-/** Candidate engine endpoints in priority order (deduplicated). @returns {Promise<Endpoint[]>} */
-async function candidateEndpoints(ctx, paths) {
+/**
+ * The sockets where a Docker on this Mac may answer, in the order setup tries them. The disk check reads the same list
+ * (`sandbox-disk.mjs`). @param {Pick<RuntimeCtx, 'homedir' | 'env'>} ctx @returns {{ socket: string, source: string }[]}
+ */
+export function macDockerSockets(ctx) {
   const home = ctx.homedir()
+  return [
+    { socket: macPaths(ctx).kovoSocket, source: KOVO_ENGINE_SOURCE },
+    { socket: join(home, '.docker', 'run', 'docker.sock'), source: 'Docker Desktop' },
+    { socket: join(home, '.orbstack', 'run', 'docker.sock'), source: 'OrbStack' },
+    { socket: join(home, '.colima', 'default', 'docker.sock'), source: 'Colima (default profile)' },
+    { socket: '/var/run/docker.sock', source: '/var/run/docker.sock' },
+  ]
+}
+
+/** Candidate engine endpoints in priority order (deduplicated). @returns {Promise<Endpoint[]>} */
+async function candidateEndpoints(ctx) {
   const out = []
   const host = ctx.env.DOCKER_HOST?.trim()
   if (host) out.push({ host, source: 'DOCKER_HOST' })
   const context = await run(ctx, 'docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])
   const contextHost = context.stdout.trim()
   if (context.code === 0 && contextHost) out.push({ host: contextHost, source: 'docker context' })
-  for (const [sock, source] of [
-    [paths.kovoSocket, KOVO_ENGINE_SOURCE],
-    [join(home, '.docker', 'run', 'docker.sock'), 'Docker Desktop'],
-    [join(home, '.orbstack', 'run', 'docker.sock'), 'OrbStack'],
-    [join(home, '.colima', 'default', 'docker.sock'), 'Colima (default profile)'],
-    ['/var/run/docker.sock', '/var/run/docker.sock'],
-  ]) {
-    if (await exists(ctx, sock)) out.push({ host: `unix://${sock}`, source })
+  for (const { socket, source } of macDockerSockets(ctx)) {
+    if (await exists(ctx, socket)) out.push({ host: `unix://${socket}`, source })
   }
   const seen = new Set()
   return out.filter(c => !seen.has(c.host) && seen.add(c.host))
@@ -271,7 +279,7 @@ async function candidateEndpoints(ctx, paths) {
  * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {DockerCli[]} clis @returns {Promise<EngineProbe>}
  */
 async function probeEngine(ctx, paths, clis) {
-  const endpoints = await candidateEndpoints(ctx, paths)
+  const endpoints = await candidateEndpoints(ctx)
   log(ctx, `engine candidates: ${endpoints.map(e => `${e.source}=${e.host}`).join(', ') || 'none'}`)
   for (const endpoint of endpoints) {
     let answered = false
