@@ -5,7 +5,6 @@ import { BUILD_LABEL, GATE_IMAGE } from './lab-egress.mjs'
 import { BUILDKIT_IMAGE } from './lab-build.mjs'
 import { RELAY_LABEL } from './lab-engine.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
-import { SUPABASE_IMAGES } from './lab-supabase.mjs'
 import { SERVICES, dataVolumeName } from './stack-files.mjs'
 import { KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY } from './version.mjs'
 
@@ -183,7 +182,7 @@ const isBaseOf = (base, built) =>
  * @param {Image[]} all every image, with the lab images themselves @returns {Image[]}
  */
 export function imagesKovoUsed(images, { ran, refs }, all) {
-  const known = [GATE_IMAGE, BUILDKIT_IMAGE, ...Object.values(SUPABASE_IMAGES), ...refs]
+  const known = [GATE_IMAGE, BUILDKIT_IMAGE, ...refs]
   const built = all.filter(isLabImage)
   return images.filter(image => !isKovoImage(image) &&
     (ran.has(image.id) || isKovoLabelled(image.labels) || known.some(ref => hasRef(image, ref)) || built.some(b => isBaseOf(image, b))))
