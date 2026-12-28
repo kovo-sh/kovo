@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { appendSetupLog, setupLogFile } from '../setup-log.mjs'
 import { managedDocker } from './linux-clients.mjs'
 import { dockerdDns } from './linux-dns.mjs'
-import { exists, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, run, runtimeDir, SERVICE_NAME, systemPath } from './linux-host.mjs'
+import {
+  exists, isKovoEngine, linuxPaths, QUERY_TIMEOUT_MS, readOrNull, realPath, run, runtimeDir, SERVICE_NAME, systemPath,
+} from './linux-host.mjs'
 import { firewallTool } from './linux-root-fixes.mjs'
 import { cgroupDriverArgs, waitForUserManager } from './linux-session.mjs'
 
@@ -121,13 +123,32 @@ async function useSystemd(ctx, ident) {
   return (await run(ctx, 'systemctl', ['--user', 'show-environment'])).code === 0
 }
 
-/** dockerd args (either way it is started) + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}). */
+/**
+ * dockerd args (either way it is started) + dockerd-rootless.sh env (the sandbox resolver, {@link dockerdDns}). The data
+ * folder is made first: dockerd follows the symlinks of its data root only when the folder is there, and with a symlink in
+ * that path no container starts.
+ */
 async function dockerdLaunch(ctx, ident) {
   const dns = await dockerdDns(ctx)
-  const args = ['--data-root', linuxPaths(ctx.homedir).dataRoot, ...dns.args]
+  const { dataRoot } = linuxPaths(ctx.homedir)
+  await ctx.fs.mkdir(dataRoot, { recursive: true, mode: 0o711 })
+  const args = ['--data-root', realPath(dataRoot), ...dns.args]
   if ((await firewallTool(ctx)) !== 'iptables') args.push('--firewall-backend=nftables')
   args.push(...(await cgroupDriverArgs(ctx, ident.uid, await runtimeDir(ctx, ident.uid))))
   return { args, env: dns.env }
+}
+
+/**
+ * Does this answering engine keep its data under a path with a symlink in it? Kovo's own engine does when an older Kovo
+ * first started it in a home behind a symlink: it answers, but no container starts until the engine starts again.
+ * @param {RuntimeCtx} ctx @param {import('./linux.mjs').Ready} engine
+ */
+export async function hasLinkedDataRoot(ctx, engine) {
+  const p = linuxPaths(ctx.homedir)
+  if (p.root === p.rootAsGiven) return false
+  const [cmd, ...args] = engine.dockerArgv(['info', '--format', '{{.DockerRootDir}}'])
+  const info = await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost))
+  return info.code === 0 && info.stdout.trim() === join(p.rootAsGiven, 'data')
 }
 
 /** @returns {Promise<{ mode: 'systemd' | 'background', xdg: string }>} */
@@ -232,5 +253,5 @@ export async function restartEngine(ctx, ident) {
 /** Is `pid` our dockerd-rootless (its cmdline names Kovo's runtime dir)? Guards against a recycled pid. */
 export async function isOurPid(ctx, pid) {
   const cmdline = await readOrNull(ctx, `/proc/${pid}/cmdline`)
-  return cmdline !== null && cmdline.includes(linuxPaths(ctx.homedir).root)
+  return cmdline !== null && isKovoEngine(linuxPaths(ctx.homedir), cmdline)
 }

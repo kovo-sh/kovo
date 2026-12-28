@@ -6,6 +6,7 @@ import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { sessionPath } from './rpc.mjs'
 import { linuxPaths, SERVICE_NAME } from './runtime/linux.mjs'
+import { isKovoEngine } from './runtime/linux-host.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
 import { linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
 import { installRuntimeJob, stepJobStatus } from './setup-jobs.mjs'
@@ -182,7 +183,7 @@ export async function stopNativeDaemon(ctx) {
   const pid = readFileOrNull(paths.pidfile)?.trim()
   if (!pid || !/^\d+$/.test(pid)) return
   // Only Kovo's own dockerd: a recycled pid belongs to some other process.
-  if (readFileOrNull(`/proc/${pid}/cmdline`)?.includes(paths.root)) {
+  if (isKovoEngine(paths, readFileOrNull(`/proc/${pid}/cmdline`) ?? '')) {
     const kill = await exec('kill', ['-TERM', pid], { timeoutMs: STOP_TIMEOUT_MS })
     if (kill.code !== 0) throw new CliError(`Kovo could not stop its Docker daemon: ${kill.stderr.trim()}`)
   }

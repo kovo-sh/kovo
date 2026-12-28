@@ -1,6 +1,7 @@
 // Linux runtime host bedrock: Kovo-owned paths and the injected-`ctx` process / file helpers shared by the rootless
 // Docker engine (`linux.mjs`) and its one-time root fixes (`linux-root-fixes.mjs`).
 import { join } from 'node:path'
+import { canonicalPath } from '../path-containment.mjs'
 import { userDockerConfigDir } from './docker-registry-logins.mjs'
 
 /** @typedef {import('./linux.mjs').RuntimeCtx} RuntimeCtx */
@@ -14,14 +15,29 @@ const ARCH_ALIASES = Object.freeze({ x86_64: 'x86_64', amd64: 'x86_64', aarch64:
 export const QUERY_TIMEOUT_MS = 10_000
 
 /**
- * All Kovo-owned paths, derived from `ctx.homedir`.
+ * `path` with every symlink followed; missing folders at its end stay as named. A path that cannot be followed (a dangling
+ * link) comes back as given: the file operation that uses it then says what is wrong.
+ * @param {string} path @returns {string}
+ */
+export function realPath(path) {
+  const real = canonicalPath(path)
+  return real.kind === 'resolved' ? real.path : path
+}
+
+/**
+ * All Kovo-owned paths, derived from `ctx.homedir`. Everything under `~/.kovo` is a real path, because these paths go to
+ * dockerd, containerd and AppArmor, which refuse or never match one that contains a symlink (Fedora Silverblue's `/home` is
+ * a link to `var/home`).
  * @param {string} home @param {Record<string, string | undefined>} [env] `DOCKER_CONFIG` source (default: the process env)
  */
 export function linuxPaths(home, env) {
-  const root = join(home, '.kovo', 'runtime', 'docker')
-  const run = join(home, '.kovo', 'run')
+  const kovo = realPath(join(home, '.kovo'))
+  const root = realPath(join(kovo, 'runtime', 'docker'))
+  const run = join(kovo, 'run')
   return {
     root,
+    /** `root` with the symlinks of the home path still in it: an older Kovo started its engine under this name. */
+    rootAsGiven: join(home, '.kovo', 'runtime', 'docker'),
     /** The user's own docker config dir (`$DOCKER_CONFIG`, else `~/.docker`), read (never written) for registry logins. */
     userDockerConfig: userDockerConfigDir(home, env),
     bin: join(root, 'bin'),
@@ -32,6 +48,8 @@ export function linuxPaths(home, env) {
     compose: join(root, 'cli-plugins', 'docker-compose'),
     buildx: join(root, 'cli-plugins', 'docker-buildx'),
     dataRoot: join(root, 'data'),
+    /** Engine data an uninstall is deleting: no engine ever starts on half of it. */
+    removedData: join(root, 'removed-data'),
     downloads: join(root, 'downloads'),
     manifest: join(root, 'install.json'),
     run,
@@ -46,10 +64,13 @@ export function linuxPaths(home, env) {
     kvmGroupAsked: join(run, 'kvm-group-asked'),
     lingerMarker: join(run, 'linger-enabled-by-kovo'),
     uninstallRootScript: join(home, '.kovo-uninstall-root.sh'),
-    dockerdLog: join(home, '.kovo', 'logs', 'dockerd.log'),
+    dockerdLog: join(kovo, 'logs', 'dockerd.log'),
     unit: join(home, '.config', 'systemd', 'user', SERVICE_NAME),
   }
 }
+
+/** Does this `/proc/<pid>/cmdline` name Kovo's engine folder? @param {ReturnType<typeof linuxPaths>} p @param {string} cmdline */
+export const isKovoEngine = (p, cmdline) => cmdline.includes(p.root) || cmdline.includes(p.rootAsGiven)
 
 /** POSIX single-quote for the human-facing script and commands. */
 export function shQuote(s) {
