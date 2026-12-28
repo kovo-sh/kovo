@@ -51,10 +51,10 @@ function rootOver(dirs: readonly string[] = []) {
       'recorded',
     )
   }
-  const prove = (op: string): void => {
+  const prove = (op: string, persona = 'mia'): void => {
     const [method, path] = op.split(' ') as [string, string]
     const verdict = { kind: 'kernel_judged', outcome: 'open' } as const
-    const by = { oracle: 'intra_tenant_rbac', persona: 'mia', verdict, reasonCode: null }
+    const by = { oracle: 'intra_tenant_rbac', persona, verdict, reasonCode: null }
     assert.equal(ledger.recordProve({ origin: A, method, path, ...by }).kind, 'recorded')
   }
   const declare = (...ops: string[]): void =>
@@ -129,10 +129,12 @@ describe('unproved_single_persona_2xx', () => {
       root.hostFacts(),
     )
     assert.deepEqual(adapter.coverage().unproved_single_persona_2xx, [
-      { op: 'GET /reports', origin: A, access: 'read', personas: ['mia'], otherPersonas: ['max'] },
-      { op: 'PATCH /orders/:id', origin: A, access: 'write', personas: ['ada'], otherPersonas: [] },
+      { op: 'GET /reports', origin: A, access: 'read', personas: ['mia'], otherPersonas: ['max'], refusedElsewhere: ['mia'] },
+      { op: 'PATCH /orders/:id', origin: A, access: 'write', personas: ['ada'], otherPersonas: [], refusedElsewhere: [] },
     ])
     prove('PATCH /orders/7')
+    assert.match(root.hostFacts(), / unproved_single_persona_2xx=2 /, 'ada was served and never judged')
+    prove('PATCH /orders/7', 'ada')
     prove('GET /reports')
     assert.ok(!root.hostFacts().includes(KEY), root.hostFacts())
   })

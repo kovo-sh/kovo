@@ -120,6 +120,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'unproved_single_persona_2xx, operations answered 3xx in authEvidence with empty proofs, and the ' +
       'unsent_mutating_ops with sibling2xxPersonas. Give each prove worker its own route or closely related route ' +
       'family as its area, and put the exact op, origin and answering personas in its brief.',
+    'After wait_for_workers: when unproved_* or unsent_* rows no worker owns remain while idle_worker_slots > 0 and ample ' +
+      'budget is left, spawn parallel prove workers on small named batches of those rows (3-5 routes each).',
     'Unowned rows: no worker is assigned to an unproved_* row, unproved_delete_beside_collection_403 and the writes ' +
       'included, until you spawn one on it. The served_2xx leads beside open_leads are unclaimed too: each names a ' +
       'verified source line and a route the wire already answered 2xx.',

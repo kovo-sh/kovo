@@ -3,7 +3,8 @@
  * request reached, the paths `GET` was sent to and no state-changing method was, and the methods a `405` / `OPTIONS`
  * answer's `Allow` header declared that no request used.
  * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
- * Nothing is clipped or gated; the unsent writes the source spells come first, then the ones on one object (`unsentRankOf`). Declarations are this session's only: a resumed run hears them again.
+ * Nothing is clipped or gated; the unsent writes the source spells come first, and each half
+ * takes turns between resource families (`interleaveFamilies`), a family's own writes by `unsentRankOf`. Declarations are this session's only: a resumed run hears them again.
  */
 import { ADMIN_RANK } from '../../core/auth/declared-role-rank.ts'
 import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
@@ -55,7 +56,7 @@ export interface UnsentAllowedRow extends SurfacePath {
   readonly exchangeId: string
 }
 
-/** The three lists, each in first-seen order; `unsentMutating` by `unsentRankOf` first. */
+/** The three lists, each in first-seen order; `unsentMutating` source-spelled first, then family by family in turns. */
 export interface MethodSiblings {
   readonly unsentMutating: readonly UnsentMutatingRow[]
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
@@ -101,6 +102,32 @@ interface UnsentWrite extends OperationPlace {
  */
 const unsentRankOf = ({ spelled, operation }: UnsentWrite, isServed: boolean): number =>
   (spelled ? 0 : 4) + (operation.template.split('/').includes(':id') ? 0 : 2) + (isServed ? 0 : 1)
+
+/** Origin, then each path segment: the tree {@link interleaveFamilies} reads resource families off. */
+const familyPathOf = ({ origin, operation }: OperationPlace): readonly string[] => [
+  origin,
+  ...operation.template.split('/'),
+]
+
+/**
+ * `writes` taking turns between the branches of their path tree, at every level: the first write of each branch, then the
+ * second of each. A shared prefix (`/api/v1`) is no branch, so no prefix is ever named. Branches go in the order given, a
+ * branch's writes too, and none is dropped: many writes under one path never push another path's behind them.
+ */
+function interleaveFamilies(writes: readonly UnsentWrite[], depth = 0): UnsentWrite[] {
+  const branches = new Map<string | undefined, UnsentWrite[]>()
+  for (const write of writes) {
+    const segment = familyPathOf(write)[depth]
+    const branch = branches.get(segment)
+    if (branch === undefined) branches.set(segment, [write])
+    else branch.push(write)
+  }
+  const turns = [...branches].map(([segment, branch]) =>
+    segment === undefined || branch.length === 1 ? branch : interleaveFamilies(branch, depth + 1),
+  )
+  const rounds = Math.max(0, ...turns.map(branch => branch.length))
+  return Array.from({ length: rounds }, (_, i) => turns.flatMap(branch => branch[i] ?? [])).flat()
+}
 
 /** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
 export class MethodSiblingFrontier {
@@ -164,18 +191,15 @@ export class MethodSiblingFrontier {
       for (const { status } of o.answers) row.statuses.add(status)
       gets.set(place, row)
     }
-    const unsentMutating = [...unsent.values()]
-      .map(at => {
-        const sibling2xxPersonas = [...(served.get(placeOf(at)) ?? [])]
-        const row: UnsentMutatingRow = {
-          op: at.operation.key,
-          origin: at.origin,
-          sibling2xxPersonas,
-        }
-        return { row, rank: unsentRankOf(at, sibling2xxPersonas.length > 0) }
-      })
-      .sort((a, b) => a.rank - b.rank)
-      .map(({ row }) => row)
+    const rankOf = (at: UnsentWrite): number => unsentRankOf(at, served.has(placeOf(at)))
+    const ranked = [...unsent.values()].sort((a, b) => rankOf(a) - rankOf(b))
+    const unsentMutating = [ranked.filter(w => w.spelled), ranked.filter(w => !w.spelled)]
+      .flatMap(half => interleaveFamilies(half))
+      .map((at): UnsentMutatingRow => ({
+        op: at.operation.key,
+        origin: at.origin,
+        sibling2xxPersonas: [...(served.get(placeOf(at)) ?? [])],
+      }))
     const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
       [...(sent.get(place) ?? [])].some(isStateChangingMethod)
         ? []
