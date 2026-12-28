@@ -6,12 +6,15 @@
  *
  * Exits 0 when all went through or the disk is down to its floor, 1 when a machine or run failed, 2 on wrong usage or an
  * unsafe destination. A machine that fails never stops the ones after it.
+ *
+ * With `--warn-free-gb` it also sends one message when this machine's disk first has less free space than that.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
+import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
 import { resolveKovoTmpDir } from '../../../scripts/lib/kovo-tmpdir.mjs'
 import { resolveKovoPaths } from '../../../src/server/core/config/kovo-paths.ts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
@@ -35,6 +38,7 @@ import {
   DEFAULT_MIN_FREE_GB,
   destProblem,
   folder,
+  GIB_BYTES,
   parseMinFreeGb,
   reserveReached,
   setting,
@@ -53,6 +57,9 @@ const USAGE = `Usage: node tools/run-viewer/collect/pull-sweep.mts --roots <dir1
   [--remote-repo <path>]    the checkout on each worker; default: ${DEFAULT_REMOTE_REPO}
   [--dest <dir>]            on this machine; default: ${DEFAULT_DEST}
   [--min-free-gb <n>]       stop at this much free disk space, in GiB; default: ${DEFAULT_MIN_FREE_GB}
+  [--warn-free-gb <n>]      send one message when less than this is free, in GiB; default: 0, which is never
+  [--warn-notify-url <url>] where to post that message; default: nowhere
+  [--warn-state-file <path>] remembers that it was sent; default: <dest>/free-space-warning.json
   [--json]
   Environment: KOVO_RUN_VIEWER_SWEEP_ROOTS, KOVO_RUN_VIEWER_WORKERS, KOVO_RUN_VIEWER_STAGING,
   KOVO_RUN_VIEWER_REMOTE_REPO, KOVO_RUN_VIEWER_DEST, KOVO_RUN_VIEWER_MIN_FREE_GB`
@@ -333,6 +340,78 @@ export function pullSweep(request: PullRequest, runner: PullRunner): PullSummary
   return { workers, problems: [...problems], diskReserve }
 }
 
+const warningSent = z.object({
+  notifiedAt: z.string(),
+  freeBytes: z.number(),
+  thresholdGb: z.number(),
+})
+
+export interface FreeSpaceWarning {
+  readonly dest: string
+  readonly warnFreeGb: number
+  /** Only named in the message; {@link checkDiskReserve} is what keeps it. */
+  readonly minFreeGb: number
+  /** Null: nobody is told. */
+  readonly notifyUrl: string | null
+  /** Exists from the message until there is enough space again. */
+  readonly stateFile: string
+}
+
+const NOTIFY_TIMEOUT_MS = 15_000
+
+function warningText({ warnFreeGb, minFreeGb }: FreeSpaceWarning, freeBytes: number): string {
+  // Rounded down, so that it never reads as the threshold itself.
+  const freeGb = (Math.floor((freeBytes / GIB_BYTES) * 10) / 10).toFixed(1)
+  return (
+    `Devbox run-viewer disk free space has dropped below ${warnFreeGb} GB: ${freeGb} GB is free now. ` +
+    `The ${minFreeGb} GB stop reserve remains active: no new runs are fetched once free space is down to it. ` +
+    'Stored runs are not compressed or deleted.'
+  )
+}
+
+/**
+ * Send one message when the disk holding `dest` first has less free space than `warnFreeGb`, and one more each time that
+ * happens again after a recovery. A failure is only reported: the next sweep tries again.
+ */
+export async function warnOnLowSpace(
+  warning: FreeSpaceWarning,
+  statfs: StatfsFn,
+  report: (problem: string) => void,
+): Promise<void> {
+  const { dest, warnFreeGb, notifyUrl, stateFile } = warning
+  try {
+    const { bavail, bsize } = statfs(dest)
+    const freeBytes = bavail * bsize
+    // Another file named by mistake throws here, so it is never removed or replaced.
+    const alreadySent = existsSync(stateFile)
+    if (alreadySent) warningSent.parse(JSON.parse(readFileSync(stateFile, 'utf8')))
+    if (freeBytes >= warnFreeGb * GIB_BYTES) {
+      if (alreadySent) rmSync(stateFile)
+      return
+    }
+    if (alreadySent || notifyUrl === null) return
+    const response = await fetch(notifyUrl, {
+      ...{ method: 'POST', headers: { 'Content-Type': 'application/json' } },
+      body: JSON.stringify({ text: warningText(warning, freeBytes), route: false }),
+      // Followed, a redirect may become a GET that succeeds without delivering anything.
+      ...{ redirect: 'manual', signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS) },
+    })
+    if (response.ok) {
+      const sent: z.output<typeof warningSent> = {
+        ...{ notifiedAt: new Date().toISOString(), freeBytes, thresholdGb: warnFreeGb },
+      }
+      mkdirSync(dirname(stateFile), { recursive: true, mode: 0o700 })
+      writeFileAtomic(stateFile, `${JSON.stringify(sent, null, 2)}\n`, 0o600)
+    }
+    await response.body?.cancel()
+    if (!response.ok) throw new Error(`the message was answered with HTTP ${response.status}`)
+  } catch (error) {
+    // fetch itself only says "fetch failed".
+    const cause = error instanceof Error && error.cause ? `: ${messageOf(error.cause)}` : ''
+    report(`free-space warning: ${messageOf(error)}${cause}`)
+  }
+}
+
 function usageError(message: string): never {
   console.error(`${message}\n${USAGE}`)
   process.exit(2)
@@ -345,6 +424,7 @@ function readArgs() {
       options: {
         ...{ workers: string, roots: string, staging: string, dest: string },
         ...{ 'min-free-gb': string, 'remote-repo': string },
+        ...{ 'warn-free-gb': string, 'warn-notify-url': string, 'warn-state-file': string },
         json: { type: 'boolean', default: false },
       },
     }).values
@@ -373,9 +453,25 @@ function readRequest(args: ReturnType<typeof readArgs>): PullRequest {
   return { workers, roots, staging, remoteRepo, dest, minFreeGb }
 }
 
-function main(): number {
+/** Null when no warning is asked for. */
+function readWarning(
+  args: ReturnType<typeof readArgs>,
+  { dest, minFreeGb }: PullRequest,
+): FreeSpaceWarning | null {
+  const threshold = args['warn-free-gb'] ?? '0'
+  if (!/^-?\d+(\.\d+)?$/.test(threshold)) usageError('--warn-free-gb must be a number of GiB.')
+  const warnFreeGb = Number(threshold)
+  const notifyUrl = args['warn-notify-url'] ?? null
+  if (notifyUrl !== null && !/^https?:$/.test(URL.parse(notifyUrl)?.protocol ?? ''))
+    usageError('--warn-notify-url must be an http or https URL.')
+  const stateFile = folder(args['warn-state-file'] ?? join(dest, 'free-space-warning.json'))
+  return warnFreeGb > 0 ? { dest, warnFreeGb, minFreeGb, notifyUrl, stateFile } : null
+}
+
+async function main(): Promise<number> {
   const args = readArgs()
   const request = readRequest(args)
+  const warning = readWarning(args, request)
   const { dest } = request
   const problem = destProblem(dest, [resolveKovoPaths(process.env).dataDir, resolveKovoTmpDir()])
   if (problem !== null) {
@@ -383,6 +479,7 @@ function main(): number {
     return 2
   }
   const { workers, problems, diskReserve } = pullSweep(request, liveRunner)
+  if (warning) await warnOnLowSpace(warning, liveRunner.statfs, text => console.error(text))
   for (const text of problems) console.error(`failed: ${text}`)
   if (diskReserve) {
     const { freeBytes, minFreeBytes } = diskReserve
@@ -401,4 +498,4 @@ function main(): number {
   return problems.length > 0 ? 1 : 0
 }
 
-if (import.meta.main) process.exitCode = main()
+if (import.meta.main) process.exitCode = await main()
