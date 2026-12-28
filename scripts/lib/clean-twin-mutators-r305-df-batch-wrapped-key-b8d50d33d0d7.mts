@@ -100,7 +100,7 @@ const hideKeyInXml = (hide: Hide) => (s: FuzzSubject) =>
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 204,
+  order: 100,
   variants: R305_DF_VARIANTS,
   factories: { wrapNamedKey, hideKeyInXml },
   families: {
