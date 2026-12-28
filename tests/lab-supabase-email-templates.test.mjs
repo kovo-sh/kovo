@@ -95,7 +95,8 @@ test('a file changed since the last boot gives Auth a new container, so it reads
 test('a restart runs the recorded templates, and refuses a lab file that names others', t => {
   const world = lab(t, template(RECOVERY), { ...FILES, 'mail/other.html': '' })
   const { text, supabase } = override(world)
-  assert.ok(recordsSupabase(text, supabase, ORIGIN))
+  const where = { origin: ORIGIN, inRepo: path => `/repo/${path}` }
+  assert.deepEqual(recordsSupabase(text, supabase, where), { kind: 'same' })
   const write = manifest =>
     writeFileSync(join(world.repo, '.kovo/lab.json'), JSON.stringify(manifest))
   for (const other of [
@@ -104,7 +105,7 @@ test('a restart runs the recorded templates, and refuses a lab file that names o
     block(),
   ]) {
     write(other)
-    assert.ok(!recordsSupabase(text, world.read(), ORIGIN), JSON.stringify(other))
+    assert.equal(recordsSupabase(text, world.read(), where).kind, 'changed', JSON.stringify(other))
   }
 })
 

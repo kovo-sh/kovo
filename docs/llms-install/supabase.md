@@ -122,7 +122,13 @@ path from the `supabase` folder. Files run in the order you list them, once, and
 { "schemaFiles": ["baseline.sql"], "migrationsAfter": "20261101000000" }
 ```
 
-Both go in `supabase`, next to `accounts`. `skipMigrations`, the seed and the accounts work as with migrations. If a statement
+Both go in `supabase`, next to `accounts`.
+
+`migrationsAfter` must be the version of a migration in the folder, digit for digit. If the app deleted the migrations the file
+holds, set `"0"`: every migration still there runs. The `note` of the `supabase` entry in `data.vendors` says how many were left
+out: check that number.
+
+`skipMigrations`, the seed and the accounts work as with migrations. If a statement
 fails, `message` names the file and the line. After you change a loaded file or the list, run `kovo lab down --json` first.
 
 When a migration fails, `message` names it and `data.logs` has the SQL error. Do not edit the app's SQL. If it needs a part
