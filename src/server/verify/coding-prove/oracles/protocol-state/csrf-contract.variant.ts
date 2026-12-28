@@ -7,7 +7,11 @@
  * the host's (`prove-protocol-state-diff-synthesis.ts`).
  */
 import { evidenceFactLog } from '../../prove-host-ports.ts'
-import { CSRF_CARRIER_GAP, csrfTokenStateOf } from '../../prove-csrf-token-carrier.ts'
+import {
+  CSRF_CARRIER_GAP,
+  CSRF_KEPT_VALUE_GAP,
+  csrfTokenStateOf,
+} from '../../prove-csrf-token-carrier.ts'
 import { selectCsrfControl } from '../../prove-csrf-control-selection.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
 import { causalSlotRefusalMessage } from '../../prove-causal-slot-resolver.ts'
@@ -93,6 +97,7 @@ export const variant: ProtocolVariant = {
       request,
       cited,
       vulnClass: 'csrf',
+      tokenGap: CSRF_KEPT_VALUE_GAP,
       ...(picked.mismatch && { targetGap: picked.mismatch }),
     }
   },

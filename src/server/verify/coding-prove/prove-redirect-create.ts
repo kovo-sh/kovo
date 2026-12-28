@@ -34,7 +34,7 @@ import {
 } from '../../kernel/support/typed-outcome.ts'
 import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { requestJsonOf } from './prove-csrf-token-carrier.ts'
+import { requestJsonOf } from './prove-csrf-request-view.ts'
 import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {

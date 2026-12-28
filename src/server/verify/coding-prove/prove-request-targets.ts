@@ -15,7 +15,7 @@ import {
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { isNamedTenant, walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
-import { requestJsonOf } from './prove-csrf-token-carrier.ts'
+import { requestJsonOf } from './prove-csrf-request-view.ts'
 import { queryPairsOfPathAndQuery, wireRequestBodyOf } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
