@@ -310,10 +310,11 @@ function taintedByPolluted(w: LeadWitness, polluted: readonly LeadWitness[]): bo
 
 /**
  * A same-tenant role claim on a live write that only the highest-ranked recorded persona made (`isHighestRankedOnly`). A
- * cross-tenant claim is about another tenant's records, which no rank grants, so it is always argued.
+ * cross-tenant claim is about another tenant's records, which no rank grants, so it is always argued; so is a write on a
+ * record the application itself stated, before the write, as another persona's.
  */
 function provesNoRoleGap(
-  { snapshot, wire, denied }: SettledWitness,
+  { snapshot, wire, denied, caseLead }: SettledWitness,
   denials: readonly ObservedDenialFact[],
 ): boolean {
   const probe = personaProbeOf(snapshot)
@@ -322,7 +323,9 @@ function provesNoRoleGap(
   return (
     question.kind === 'access_control' &&
     question.actor === 'same_tenant' &&
-    isHighestRankedOnly(snapshot, probe, denials, objectOwnersOf(snapshot, probe))
+    isHighestRankedOnly(snapshot, probe, denials, objectOwnersOf(snapshot, probe)) &&
+    shownSiblingsOf({ lead: caseLead, snapshot, observedDenials: denials }).preWrite?.actor !==
+      'is_not_owner'
   )
 }
 
