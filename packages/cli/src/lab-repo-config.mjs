@@ -181,16 +181,44 @@ export function readLabManifest(repo) {
 }
 
 /**
+ * `.kovo/lab.json` as an object ({} when absent).
+ * @param {string} repo @returns {{ kind: 'object', value: Record<string, any> } | { kind: 'invalid', reason: string }}
+ */
+export function readManifestObject(repo) {
+  const file = hostPath(repo, LAB_MANIFEST)
+  if (!isFile(file)) return { kind: 'object', value: {} }
+  try {
+    const value = JSON.parse(readFileSync(file, 'utf8'))
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return { kind: 'object', value }
+    return { kind: 'invalid', reason: '.kovo/lab.json must be a JSON object. Fix it, then retry.' }
+  } catch (error) {
+    return { kind: 'invalid', reason: `.kovo/lab.json is not valid JSON (${String(error?.message ?? error)}). Fix it, then retry.` }
+  }
+}
+
+/**
  * Every write Kovo itself makes to `.kovo/lab.json`. The file keeps the modification time of the last change someone
  * else made, which is what setup compares before it boots a lab on its own (`lab-boot-consent.mjs`): Kovo's write is no
  * unfinished edit, while an edit made before it (kept, not refreshed) or after it (a new time) still counts. A file Kovo
  * creates takes the time of the lab file it belongs to; without that lab file it counts as new.
- * @param {string} repo @param {Record<string, any>} manifest the whole file
+ *
+ * The file is read again here, right before the write, so `change` always starts from what it holds now: an edit made
+ * while Kovo waited (for a key, for a build) is kept. Nothing is written when the file is no longer a JSON object, or when
+ * `change` finds that it no longer fits.
+ * @param {string} repo
+ * @param {(current: Record<string, any>) => { kind: 'next', manifest: Record<string, any> } | { kind: 'invalid', reason: string }}
+ *   change the whole next file, from the whole current one
+ * @returns {{ kind: 'written' } | { kind: 'invalid', reason: string }}
  */
-export function writeLabManifest(repo, manifest) {
+export function writeLabManifest(repo, change) {
+  const current = readManifestObject(repo)
+  if (current.kind === 'invalid') return current
+  const next = change(current.value)
+  if (next.kind === 'invalid') return next
   const file = hostPath(repo, LAB_MANIFEST)
   const mtimeMs = rel => statSync(hostPath(repo, rel), { throwIfNoEntry: false })?.mtimeMs ?? null
-  writeFileDurableDated(file, `${JSON.stringify(manifest, null, 2)}\n`, 0o644, () => mtimeMs(LAB_MANIFEST) ?? mtimeMs(LAB_FILE))
+  writeFileDurableDated(file, `${JSON.stringify(next.manifest, null, 2)}\n`, 0o644, () => mtimeMs(LAB_MANIFEST) ?? mtimeMs(LAB_FILE))
+  return { kind: 'written' }
 }
 
 /**
@@ -204,10 +232,9 @@ export function recordBuildHosts(repo, learned) {
   if (manifest.kind === 'invalid') return { kind: 'failed', reason: manifest.reason }
   const recorded = manifest.buildHosts.kind === 'recorded' ? manifest.buildHosts.hosts : []
   const hosts = [...new Set([...recorded, ...learned])].sort()
-  const file = hostPath(repo, LAB_MANIFEST)
   try {
-    const current = isFile(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
-    writeLabManifest(repo, { ...current, buildHosts: hosts })
+    const written = writeLabManifest(repo, current => ({ kind: 'next', manifest: { ...current, buildHosts: hosts } }))
+    if (written.kind === 'invalid') return { kind: 'failed', reason: written.reason }
   } catch (error) {
     return { kind: 'failed', reason: `could not write ${LAB_MANIFEST} (${String(error?.message ?? error)}).` }
   }

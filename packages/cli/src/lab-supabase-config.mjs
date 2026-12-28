@@ -10,7 +10,7 @@ import { join, posix } from 'node:path'
 import { readSeed } from './lab-emulate.mjs'
 import { entryOrigin } from './lab-entry.mjs'
 import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
-import { readManifestObject } from './lab-vendors.mjs'
+import { readManifestObject } from './lab-repo-config.mjs'
 import { containment } from './path-containment.mjs'
 
 /**
