@@ -2,8 +2,10 @@
 // Bringing back what a reboot, an update or `kovo down` took away: is Kovo's stack or the lab setup booted still live, and which
 // job (`setup-job-poll.mjs`) restores it. Also the warnings of a restore, which are told once.
 import { dropOutdatedReady, peekJob, readJob } from './background-job.mjs'
-import { LAB_COMPOSE_FILE } from './lab-boot.mjs'
+import { LAB_COMPOSE_FILE, labProjectName } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
+import { isKeptByUninstall } from './lab-folders.mjs'
+import { PROJECT_LABEL } from './lab-network.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
   appRepo, labBootTask, labJobName, liveLabBoot, pollLabTask, pollTask, START_JOB,
@@ -128,14 +130,16 @@ async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
  * lab is down by now (e.g. a reboot), so the caller boots afresh. That "ready" proves `repo`'s lab was booted even where
  * setup recorded no boot of it (another `--repo`, or a first boot nobody polled to its end), so {@link labLiveness} is
  * asked about `repo` as a booted app. Without such a "ready" nothing is probed. The "ready" of a restore nobody polled
- * to its end answers no boot: the lab files may have changed since.
+ * to its end answers no `kovo lab boot`: the lab files may have changed since. Setup asks about those itself
+ * (`labBootConsent`), and its lab step may be waiting on that very restore ({@link setupLabTask}).
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {string} repo @param {JobDeps} deps
- * @param {number} deadline
+ * @param {number} deadline @param {'setup' | 'lab_boot'} caller
  */
-export async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
+export async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline, caller) {
   const left = peekJob(home, labJobName(repo), ctx.now())
   if (left?.kind !== 'finished' || left.result.kind !== 'ready') return
-  if (readJob(home, labJobName(repo))?.task?.kind === 'lab_restore') return dropOutdatedReady(home, labJobName(repo), ctx.now())
+  if (caller === 'lab_boot' && readJob(home, labJobName(repo))?.task?.kind === 'lab_restore')
+    return dropOutdatedReady(home, labJobName(repo), ctx.now())
   /** @type {SetupState['steps']} */
   const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString(), details: {} } }
   await labLivenessDroppingReady(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline)
@@ -171,6 +175,19 @@ export const setupLabBoot = (state, repo) =>
   labBootTask(repo, {
     composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false,
   })
+
+/**
+ * What setup's lab step starts: the restore of a lab a plain uninstall kept, so that its data stays as it was (a boot runs
+ * the seeds again), else a boot. One whose containers are gone, with the sandbox for example, is booted.
+ * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {string} repo @param {JobDeps} deps
+ * @returns {Promise<Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }>>}
+ */
+export async function setupLabTask(ctx, home, state, repo, deps) {
+  const project = labProjectName(repo)
+  if (!isKeptByUninstall(home, project)) return setupLabBoot(state, repo)
+  const there = await deps.labEngine(ctx, home).docker(['ps', '-aq', '--filter', `label=${PROJECT_LABEL}=${project}`])
+  return there.code === 0 && there.stdout.trim() !== '' ? { kind: 'lab_restore', repo } : setupLabBoot(state, repo)
+}
 
 /**
  * What brings the lab setup booted back: nothing when it still answers, the restore of the recorded lab, or, when Kovo has

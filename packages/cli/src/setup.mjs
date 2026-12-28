@@ -83,7 +83,7 @@ import {
   progressText,
   reviveLab,
   reviveStack,
-  setupLabBoot,
+  setupLabTask,
   startRevival,
   stepJobStatus,
   takeRestoreWarnings,
@@ -463,14 +463,15 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
           break
         }
         const repo = state.app.path
-        await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
+        await dropReadyOfDownLab(local, home, state, repo, deps, deadline, 'setup')
         const consent = liveLabBoot(home, repo, ctx.now()) ? { kind: 'boot' } : labBootConsent(lastLabBoot(state), repo)
         if (consent.kind === 'ask') {
           const fixes = [remediation('Boot the lab once its files are written', LAB_BOOT)]
           outcome = { kind: 'pending', status: 'ok', reason: consent.reason, fixes }
           break
         }
-        const poll = await pollLabTask(local, home, setupLabBoot(state, repo), deps, deadline, reader)
+        const task = await setupLabTask(local, home, state, repo, deps)
+        const poll = await pollLabTask(local, home, task, deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
         outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)

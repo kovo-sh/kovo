@@ -455,7 +455,7 @@ test('an app that cannot be used changes nothing', async t => {
 
 // ---- Uninstall
 
-test('an uninstall names the lab files in every app folder Kovo wrote to, once', async t => {
+test('an uninstall names the lab files in every app folder Kovo wrote to, until a purge has named them', async t => {
   for (const flags of [[], ['--purge']]) {
     const h = await finished(t)
     const [second, gone] = [h.app('app-b'), h.app('app-c')]
@@ -473,8 +473,9 @@ test('an uninstall names the lab files in every app folder Kovo wrote to, once',
     assert.ok(!out.data.message.includes(gone), 'a folder that is gone is not named')
     assert.ok(existsSync(join(h.repo, '.kovo', '.env')), 'they are the user’s to delete')
     if (flags.length > 0) continue
-    const later = await h.cli('uninstall', '--json')
-    assert.ok(!later.data.message.includes(join(second, '.kovo')), later.data.message)
+    const later = await h.cli('uninstall', '--purge', '--json')
+    for (const repo of [h.repo, second])
+      assert.ok(later.data.message.includes(`${join(repo, '.kovo')} (the lab files`), later.stdout)
   }
 })
 

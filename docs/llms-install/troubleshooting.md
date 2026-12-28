@@ -288,9 +288,9 @@ repo.
 
 ## Uninstall details
 
-`kovo uninstall --json` removes the labs, stops the stack and removes the `kovo` command while keeping Kovo data.
-`kovo uninstall --purge --json` also removes Kovo data and its managed sandbox (on Linux, the Kovo VM and its disk; on
-macOS, the `kovo` Colima VM and its data disk in `~/.colima`). An existing Docker installation is kept. Without
+`kovo uninstall --json` removes the `kovo` command; it stops the labs, and keeps them, their data and Kovo's data.
+`kovo uninstall --purge --json` also removes the labs, all that data and Kovo's managed sandbox (on Linux, the Kovo VM
+and its disk; on macOS, the `kovo` Colima VM and its data disk in `~/.colima`). An existing Docker installation is kept. Without
 `--purge`, the next install reuses the old sandbox and its data.
 
 When Kovo ran in a Docker the user already had, `--purge` removes Kovo's containers, volumes, networks and images from it,

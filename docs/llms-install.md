@@ -257,9 +257,9 @@ https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troublesho
 
 ## Uninstall
 
-`kovo uninstall --json` removes the labs, stops the stack and removes the `kovo` command while keeping Kovo data.
-`kovo uninstall --purge --json` also removes Kovo data and its managed sandbox (on macOS, the `kovo` Colima VM and its
-disk in `~/.colima`). `data.message` names what is still on the computer afterwards and why, for example the
+`kovo uninstall --json` removes the `kovo` command; it stops the labs, and keeps them, their data and Kovo's data.
+`kovo uninstall --purge --json` also removes the labs, all that data and Kovo's managed sandbox (on macOS, the `kovo`
+Colima VM and its disk in `~/.colima`). `data.message` names what is still on the computer afterwards and why, for example the
 `.kovo/` folder of each app Kovo ran, or WSL: tell the user, and delete none of it unless they ask.
 
 To only free the memory Kovo uses, run `kovo down`: it stops Kovo and every running lab and keeps their data. The next

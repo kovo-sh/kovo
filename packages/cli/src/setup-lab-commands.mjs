@@ -86,7 +86,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const deadline = ctx.now() + JOB_WAIT_MS
     // The user knows how the last boot ended (`kovo lab down` stopped it, or `kovo status` showed its failure): this call boots.
     dropRead(home, labJobName(repo), ctx.now(), () => true)
-    await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline)
+    await dropReadyOfDownLab(ctx, home, state, repo, deps, deadline, 'lab_boot')
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
     // In a terminal, vendor questions are asked here before the boot; an agent gets them in the envelope.
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
