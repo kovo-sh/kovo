@@ -6,6 +6,7 @@
  * Hermetic: a fake engine, temp dirs, keys made up here. No Docker or network.
  */
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -165,7 +166,10 @@ test('values are read as compose reads them', () => {
 })
 
 test('saving another variable keeps the key, and replacing the key removes all its lines', t => {
-  const withBlank = `SIGNING_KEY="${KEY[0]}\n\n${KEY[1]}"\nMODE=old\n`
+  // A real key: Kovo replaces a value of several lines only when nothing in it can be another setting.
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }).trim()
+  const withBlank = `SIGNING_KEY="${pem.replace('\n', '\n\n')}"\nMODE=old\n`
   const repo = repoWith(t, withBlank)
   const env = () => readFileSync(join(repo, '.kovo', '.env'), 'utf8')
   saveLabSecret(repo, 'MODE', 'new')
