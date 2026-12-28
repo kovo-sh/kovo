@@ -2,6 +2,7 @@
  * Second-pass cleaning of a run's saved text with its test logins, on private copies only: nothing here writes to the
  * source run, and the logins themselves are only ever held in memory.
  */
+import { constants as bufferConstants } from 'node:buffer'
 import {
   chmodSync,
   closeSync,
@@ -367,23 +368,99 @@ const cleanCookie = (cookie: unknown): unknown =>
     ? { ...cookie, value: REDACTED }
     : cookie
 
-function cleanJson(value: unknown, cleaner: Cleaner): unknown {
-  // A string may itself hold JSON, such as a saved tool output. A login that is JSON goes first, while it is whole.
-  if (typeof value === 'string')
-    return cleanText(redactExactValues(value, cleaner.secrets), cleaner)
-  if (Array.isArray(value)) return value.map(item => cleanJson(item, cleaner))
-  if (value === null || typeof value !== 'object') return redactJsonValue(value, cleaner.secrets)
-  const { name } = value as { name?: unknown }
-  const isHeaderPair = typeof name === 'string' && SENSITIVE_HTTP_HEADER_RE.test(name)
-  return Object.fromEntries(
-    Object.entries(value).flatMap(([key, item]): [string, unknown][] => {
-      if (isHeaderPair && key === 'value') return [[key, scrubSensitiveSubtree(item)]]
+/** A parsed list or object whose cleaned copy `out` is still to be filled. */
+type PendingJson =
+  | { readonly kind: 'list'; readonly source: readonly unknown[]; readonly out: unknown[] }
+  | { readonly kind: 'object'; readonly source: object; readonly out: object }
+
+/** Clean a parsed JSON value. Open lists and objects wait on a list of their own, so no nesting overflows the call stack. */
+function cleanJson(root: unknown, cleaner: Cleaner): unknown {
+  const pending: PendingJson[] = []
+  /** The cleaned value; a list or object is returned empty and filled when its turn comes. */
+  const clean = (value: unknown): unknown => {
+    // A string may itself hold JSON, such as a saved tool output. A login that is JSON goes first, while it is whole.
+    if (typeof value === 'string')
+      return cleanText(redactExactValues(value, cleaner.secrets), cleaner)
+    if (value === null || typeof value !== 'object') return redactJsonValue(value, cleaner.secrets)
+    const next: PendingJson = Array.isArray(value)
+      ? { kind: 'list', source: value, out: [] }
+      : { kind: 'object', source: value, out: {} }
+    pending.push(next)
+    return next.out
+  }
+  const cleaned = clean(root)
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (next.kind === 'list') {
+      for (const item of next.source) next.out.push(clean(item))
+      continue
+    }
+    const { source, out } = next
+    const { name } = source as { name?: unknown }
+    const isHeaderPair = typeof name === 'string' && SENSITIVE_HTTP_HEADER_RE.test(name)
+    // Defined, not assigned: `__proto__` is a key like any other here.
+    const put = (key: string, value: unknown): unknown =>
+      Object.defineProperty(out, key, {
+        ...{ value, enumerable: true, writable: true, configurable: true },
+      })
+    for (const [key, item] of Object.entries(source)) {
       const ownId = typeof item === 'string' && cleaner.isOwnId(item)
-      return isSensitiveCredentialKey(key) && !ownId
-        ? Object.entries(redactJsonValue({ [key]: item }, cleaner.secrets))
-        : [[cleanPlainText(key, cleaner), cleanJson(isCookieList(key, item) ? item.map(cleanCookie) : item, cleaner)]]
-    }),
-  )
+      if (isHeaderPair && key === 'value') put(key, scrubSensitiveSubtree(item))
+      else if (isSensitiveCredentialKey(key) && !ownId)
+        for (const entry of Object.entries(redactJsonValue({ [key]: item }, cleaner.secrets)))
+          put(...entry)
+      else
+        put(
+          cleanPlainText(key, cleaner),
+          clean(isCookieList(key, item) ? item.map(cleanCookie) : item),
+        )
+    }
+  }
+  return cleaned
+}
+
+/** One open list or object of {@link writeJson}; `next` indexes `keys`, or the list itself when there are none. */
+interface WriteFrame {
+  readonly source: object
+  readonly keys: readonly string[] | null
+  readonly size: number
+  next: number
+}
+
+/**
+ * What `JSON.stringify(root, null, indent)` writes for a parsed JSON value, at any depth: the built-in one overflows the
+ * call stack. Null when the indented text is longer than a string can be, as indentation grows with the square of depth.
+ */
+function writeJson(root: unknown, indent: number): string | null {
+  let out = ''
+  const stack: WriteFrame[] = []
+  const write = (value: unknown): void => {
+    if (value === null || typeof value !== 'object') {
+      out += JSON.stringify(value)
+      return
+    }
+    const keys = Array.isArray(value) ? null : Object.keys(value)
+    const size = keys ? keys.length : (value as unknown[]).length
+    out += keys ? '{' : '['
+    stack.push({ source: value, keys, size, next: 0 })
+  }
+  const newLine = (): string => (indent === 0 ? '' : `\n${' '.repeat(indent * stack.length)}`)
+  write(root)
+  for (let frame = stack.at(-1); frame; frame = stack.at(-1)) {
+    const { source, keys, size } = frame
+    if (indent > 0 && out.length + indent * stack.length >= bufferConstants.MAX_STRING_LENGTH)
+      return null
+    if (frame.next === size) {
+      stack.pop()
+      out += (size > 0 ? newLine() : '') + (keys ? '}' : ']')
+      continue
+    }
+    const at = frame.next++
+    const key = keys ? keys[at]! : at
+    out += (at > 0 ? ',' : '') + newLine()
+    if (keys) out += JSON.stringify(key) + (indent === 0 ? ':' : ': ')
+    write((source as Record<string | number, unknown>)[key])
+  }
+  return out
 }
 
 function parseJsonContainer(text: string): object | null {
@@ -391,7 +468,8 @@ function parseJsonContainer(text: string): object | null {
   if (start !== '{' && start !== '[') return null
   try {
     return JSON.parse(text) as object
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
     return null // not JSON after all: the caller cleans it as plain text
   }
 }
@@ -402,9 +480,10 @@ export function cleanText(text: string, cleaner: Cleaner): string {
   if (parsed === null) return cleanPlainText(text, cleaner)
   const cleaned = cleanJson(parsed, cleaner)
   // A repeated key is dropped by the parser, so a secret under it shows only in the original text.
-  const unchanged =
-    JSON.stringify(cleaned) === JSON.stringify(parsed) && cleanWholeText(text, cleaner) === text
-  return unchanged ? text : JSON.stringify(cleaned, null, text.includes('\n') ? 2 : undefined)
+  const compact = writeJson(cleaned, 0)!
+  if (compact === writeJson(parsed, 0) && cleanWholeText(text, cleaner) === text) return text
+  // A line end after the JSON does not make it indented: that alone would grow deep JSON by the square of its depth.
+  return text.trim().includes('\n') ? (writeJson(cleaned, 2) ?? compact) : compact
 }
 
 /** {@link cleanText} for a whole file, which may hold one JSON value per line. */

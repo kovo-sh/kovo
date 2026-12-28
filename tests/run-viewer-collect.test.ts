@@ -762,6 +762,99 @@ test('a login that is JSON itself is replaced inside a saved text', () => {
   assert.equal(cleanText(JSON.stringify({ said: login }), cleaner), '{"said":"[login]"}')
 })
 
+const DEPTH = 50_000
+const DEEP_CLEANER = {
+  secrets: [{ value: LOGIN, placeholder: '[login]' }],
+  isOwnId: (value: string) => value === 'own-session',
+}
+const deepList = (leaf: string): string =>
+  `{"amountCents":1,"x":${'['.repeat(DEPTH)}${leaf}${']'.repeat(DEPTH)}}`
+const deepObject = (leaf: string): string => '{"k":'.repeat(DEPTH) + leaf + '}'.repeat(DEPTH)
+
+/** Compared without `assert.equal`, whose diff of two texts this long takes minutes. */
+function assertSameText(actual: string, expected: string, label: string): void {
+  assert.ok(actual === expected, `${label}: got ${actual.length} chars …${actual.slice(-40)}`)
+}
+
+test('JSON nested 50,000 levels deep is cleaned to its last level, and kept byte for byte when clean', () => {
+  const secretLeaf = `{"said":"${LOGIN}","password":"${EDGE}","token":[["${EDGE}",7]],"n":1}`
+  const cleanLeaf = '{"said":"[login]","password":"[redacted]","token":[["[redacted]","[redacted]"]],"n":1}'
+  for (const nest of [deepList, deepObject]) {
+    for (const [leaf, kept] of [
+      [`"${LOGIN}"`, '"[login]"'],
+      [secretLeaf, cleanLeaf],
+    ] as const) {
+      assertSameText(cleanText(nest(leaf), DEEP_CLEANER), nest(kept), nest.name)
+      assertSameText(cleanFileText(nest(leaf), DEEP_CLEANER), nest(kept), nest.name)
+      // A line end after it, and one inside: indented, this would be longer than any string can be.
+      for (const text of [`${nest(leaf)}\n`, nest(leaf).replace('{', '{\n')])
+        assertSameText(cleanFileText(text, DEEP_CLEANER), nest(kept), nest.name)
+    }
+    for (const text of [nest(''), nest('"kept"'), `${nest('"kept"')}\n`])
+      assertSameText(cleanFileText(text, DEEP_CLEANER), text, nest.name)
+  }
+})
+
+test('a credential key, header pair or cookie list holding 50,000 levels is cleaned to its last level', () => {
+  const held = (leaf: string): string => '['.repeat(DEPTH) + leaf + ']'.repeat(DEPTH)
+  for (const wrap of [
+    (item: string) => `{"password":${item},"n":1}`,
+    (item: string) => `{"name":"Authorization","value":${item}}`,
+    (item: string) => `{"value":${item},"name":"Cookie"}`,
+  ])
+    assertSameText(
+      cleanText(wrap(held(`"${EDGE}",5`)), DEEP_CLEANER),
+      wrap(held('"[redacted]","[redacted]"')),
+      wrap('…'),
+    )
+})
+
+test('every rule cleans a value nested 50,000 levels deep exactly as it does a shallow one', () => {
+  for (const value of [
+    ...HEADER_PAIRS,
+    { value: EDGE, name: 'X-Api-Key' },
+    { name: 'Accept', value: 'kept' },
+    { cookies: [{ name: 'theme', value: EDGE, path: '/' }, 'text', { name: 'a', value: '' }] },
+    { password: EDGE, api_key: 12345, token: { a: [EDGE, null, true] }, credentials: [] },
+    { sessionId: 'own-session', session_id: 'not-ours-123' },
+    { [LOGIN]: LOGIN, said: JSON.stringify({ stdout: `sent ${LOGIN}`, password: EDGE }) },
+    { url: `postgres://svc:${PASSWORD}@h/a`, key: PROVIDER_KEY, n: -1.5e-7, t: true, z: null },
+    { o: {}, l: [], '': 'é\u2028"\\', 7: 'number-like key' },
+  ]) {
+    const json = JSON.stringify(value)
+    const shallow = cleanText(json, DEEP_CLEANER)
+    for (const secret of [LOGIN, EDGE, ...PLANTED]) assert.ok(!shallow.includes(secret), shallow)
+    for (const nest of [deepList, deepObject])
+      assertSameText(cleanText(nest(json), DEEP_CLEANER), nest(shallow), json)
+  }
+})
+
+test('cleaned JSON is written as the built-in writer does, indented when the text had lines', () => {
+  const value = { said: LOGIN, o: {}, l: [], n: [1, [null, { 'é"': -0.5 }]], ['__proto__']: { a: 'x' } }
+  const expected = { ...value, said: '[login]' }
+  assert.equal(cleanText(JSON.stringify(value), DEEP_CLEANER), JSON.stringify(expected))
+  assert.equal(
+    cleanText(JSON.stringify(value, null, 4), DEEP_CLEANER),
+    JSON.stringify(expected, null, 2),
+  )
+})
+
+test('a database cell of JSON nested 50,000 levels deep does not stop a run from being collected', t => {
+  const f = fixture(t)
+  const db = new DatabaseSync(join(f.data, 'agent-sessions', `${f.sessionId}.sqlite`))
+  db.exec('CREATE TABLE bodies (body TEXT)')
+  db.prepare('INSERT INTO bodies VALUES (?), (?)').run(deepList(''), deepList(`"${LOGIN}"`))
+  db.close()
+  assert.equal(collectRun(f.request).status, 'collected')
+  const copy = join(f.dest, 'runs', f.runId, 'agent-sessions', `${f.sessionId}.sqlite`)
+  const copied = openReadOnlySqlite(copy)
+  const [kept, cleaned] = copied.prepare('SELECT body FROM bodies ORDER BY rowid').all()
+  copied.close()
+  assertSameText(String(kept!.body), deepList(''), 'kept')
+  assert.ok(!String(cleaned!.body).includes(LOGIN))
+  assert.ok(String(cleaned!.body).startsWith('{"amountCents":1,"x":[[['))
+})
+
 test('the command reports each outcome and its exit code', t => {
   const f = fixture(t)
   const run = (...args: string[]) =>

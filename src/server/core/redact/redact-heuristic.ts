@@ -300,20 +300,55 @@ export function redactHeaders(
   return out
 }
 
-/** Scrubs every scalar under a credential-named key: strings AND numeric literals (a numeric PIN/OTP is still a secret). */
+/** One open container of a {@link scrubSensitiveSubtree} walk; `next` indexes `keys`. */
+interface ScrubFrame {
+  readonly source: object
+  readonly out: object
+  readonly keys: readonly string[]
+  next: number
+}
+
+function openScrubFrame(source: object): ScrubFrame {
+  return {
+    source,
+    out: Array.isArray(source)
+      ? new Array<unknown>(source.length)
+      : createSafeRedactedObject<Record<string, unknown>>(source as Record<string, unknown>),
+    keys: Object.keys(source),
+    next: 0,
+  }
+}
+
+/**
+ * Scrubs every scalar under a credential-named key: strings AND numeric literals (a numeric PIN/OTP is still a secret).
+ * The walk keeps its own stack, so nesting depth never overflows the call stack; a cycle throws instead of never ending.
+ */
 export function scrubSensitiveSubtree(value: unknown): unknown {
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint')
     return '[redacted]'
-  if (Array.isArray(value)) return value.map(item => scrubSensitiveSubtree(item))
-  if (value && typeof value === 'object') {
-    const src = value as Record<string, unknown>
-    const out = createSafeRedactedObject<Record<string, unknown>>(src)
-    for (const [k, v] of Object.entries(src)) {
-      defineSafeOwnProperty(out, k, scrubSensitiveSubtree(v))
+  if (value === null || typeof value !== 'object') return value
+  const root = openScrubFrame(value)
+  const stack = [root]
+  const ancestors = new Set<object>([value])
+  for (let frame = stack.at(-1); frame; frame = stack.at(-1)) {
+    if (frame.next === frame.keys.length) {
+      ancestors.delete(frame.source)
+      stack.pop()
+      continue
     }
-    return out
+    const key = frame.keys[frame.next++]!
+    const item = (frame.source as Record<string, unknown>)[key]
+    let scrubbed: unknown
+    if (item !== null && typeof item === 'object') {
+      if (ancestors.has(item)) throw new TypeError('cannot scrub a cyclic value')
+      const child = openScrubFrame(item)
+      ancestors.add(item)
+      stack.push(child)
+      scrubbed = child.out
+    } else scrubbed = scrubSensitiveSubtree(item)
+    defineSafeOwnProperty(frame.out as Record<string, unknown>, key, scrubbed)
   }
-  return value
+  return root.out
 }
 
 /** Per-key walk decision: recurse normally, omit the key, or keep a caller-scrubbed subtree verbatim. */
