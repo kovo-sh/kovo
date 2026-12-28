@@ -158,6 +158,7 @@ describe('query_differential false_arm_error', () => {
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'false_arm_error', JSON.stringify(out))
       const hint = out.hint ?? ''
+      assert.ok(hint.includes(`The false arm answered HTTP ${status} (`), hint)
       assert.match(hint, /Both the true arm and the false arm must answer HTTP 2xx/)
       assert.match(hint, /answers 200 with an empty or reduced result/)
       assert.doesNotMatch(hint, RETIRED)
