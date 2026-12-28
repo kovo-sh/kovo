@@ -9,13 +9,14 @@
  *     and routes by candidate order). The session leaves its pin only when the pin itself is shed (`OPEN` /
  *     probe-busy), or when the pin fails and the turn's next hop succeeds (`recordSuccess` re-pins).
  *   - Fallback failback (opt-in `fallbackPin`, `PROVIDER_FALLBACK_PIN_BOUNDS`): a pin on a lower-priority fallback is
- *     released at the next turn boundary (`orderCandidates`, never mid-turn) once the higher-priority lead is `CLOSED`
- *     and undemoted AND the fallback's rolling median served latency is `slowFallbackLatencyRatio` x the lead's, so one
- *     primary blip never KV-pins a long session to a slow fallback. Pin age alone never releases a KV-warm fallback.
+ *     released at the next turn boundary (`orderCandidates`, never mid-turn) once the higher-priority lead is routable
+ *     (or its `HALF_OPEN` probe slot is free) AND the fallback's recent median served latency is `slowFallbackLatencyRatio`
+ *     x the lead's; one session at a time measures a lead without samples. Behind such a fallback the lead's demotion is
+ *     capped at `slowFallbackProbeCooldownMs`. Pin age alone never releases a KV-warm fallback.
  *   - Flapping pin shift (`failback` policy): `stickyConsecutiveStalls` independent stream drops / stalls inside `windowMs`,
  *     whatever was served between them, keep pinned sessions off that provider for `stickyCooldownMs` while a sibling of
- *     the SAME model is `CLOSED` and undemoted: one cold prefill there costs less than a stall per pinned session. The
- *     sibling's success re-pins the session. With no such sibling the pin keeps leading.
+ *     the SAME model is `CLOSED`, undemoted and not measured slow: one cold prefill there costs less than a stall per
+ *     pinned session. The sibling's success re-pins the session. With no such sibling the pin keeps leading.
  *   - Per-provider sliding-window circuit breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN` -> `CLOSED`):
  *     trips ONLY on `>= consecutiveFailureThreshold` consecutive provider errors (429 / quota / auth /
  *     5xx / stall / stream drop / other) inside `windowMs`, on a windowed error rate, or on an explicit
@@ -56,6 +57,7 @@ import {
   resolveConfig,
 } from './provider-circuit-config.ts'
 import {
+  effectiveFailbackDemotedUntilMs,
   failbackDemotedUntilMs,
   failbackFaultKind,
   noteFailbackFaultEpisode,
@@ -63,6 +65,7 @@ import {
   type ProviderFailbackDemotedLead,
   type ProviderFailbackEvent,
   type ProviderFailbackFaultKind,
+  type ProviderFailbackRelease,
   rankFailbackCandidates,
 } from './provider-circuit-failback.ts'
 import {
@@ -72,14 +75,22 @@ import {
 } from './provider-circuit-failure.ts'
 import {
   emptyRecord,
+  isFirstSampleInFlight,
   isFlapping,
+  kindStreakTrips,
   noteStreamFault,
   type ProviderCircuitOutcome,
   type ProviderCircuitRecord,
   type ProviderCircuitState,
+  shouldTrip,
+  tripBackoffMs,
 } from './provider-circuit-record.ts'
 import { checkStreamDropEpisode } from './provider-contracts.ts'
-import { latencyMedian, latencyP99 } from './provider-latency.ts'
+import {
+  compareFallbackLatency,
+  type FallbackLatencyReason,
+  latencyP99,
+} from './provider-latency.ts'
 
 export type {
   ProviderCircuitBreakerOptions,
@@ -90,6 +101,7 @@ export type {
   ProviderFailbackEvent,
   ProviderFailbackFaultKind,
   ProviderFailbackPolicy,
+  ProviderFailbackRelease,
 } from './provider-circuit-failback.ts'
 export type {
   ProviderCircuitFailureInput,
@@ -103,17 +115,6 @@ export type SessionKeyInput =
   | { sessionId?: string | null; investigatorId?: string | null }
   | null
   | undefined
-
-/** A session's fallback pin released at a turn boundary in favor of the recovered higher-priority lead. */
-export type ProviderFailbackRelease = {
-  readonly sessionKey: string
-  readonly fromProfileId: string
-  readonly toProfileId: string
-  readonly pinAgeMs: number
-  readonly reason: 'slow_fallback'
-  readonly pinnedMedianMs: number
-  readonly leadMedianMs: number
-}
 
 export interface ProviderCircuitProviderSnapshot {
   state: ProviderCircuitState
@@ -289,6 +290,7 @@ export class ProviderCircuitBreakerRouter {
       candidates,
       failbackOf,
       now,
+      id => this.rankDemotedUntilMs(candidates, id, now),
     )
     const routable: T[] = []
     const shed: T[] = []
@@ -308,7 +310,7 @@ export class ProviderCircuitBreakerRouter {
     if (sessionKey !== null && pinned !== undefined) {
       // KV-warm stickiness: a routable pin leads even when a higher-priority candidate has recovered (no mid-session
       // failback). A shed pin falls through to candidate order; the turn's next successful hop re-pins the session.
-      // A slow FALLBACK pin is released here, at the turn boundary, once the lead is healthy again.
+      // A slow FALLBACK pin is released here, at the turn boundary, once the lead may be tried again.
       // Only a pin configured BELOW the lead is a fallback pin; a pin on a higher-priority provider that a transient
       // demotion merely ranked behind the lead keeps leading (never bounce a KV-warm primary pin to a sibling).
       const pinnedIdx = routable.findIndex(c => c.id === pinned.providerId)
@@ -333,6 +335,7 @@ export class ProviderCircuitBreakerRouter {
       }
     }
     const first = routable[0]
+    this.claimFirstSample(first.id, now)
     const probeProviderId =
       this.availability(first.id, now) === 'probe' ? this.claimProbe(first.id, now) : null
     return {
@@ -345,7 +348,7 @@ export class ProviderCircuitBreakerRouter {
     }
   }
 
-  /** Index of the healthy same-model sibling that takes over from a flapping pin; `-1` keeps the pin. */
+  /** Index of the healthy same-model sibling, not measured slow, that takes over from a flapping pin; `-1` keeps the pin. */
   private flappingPinShift(
     routable: readonly ProviderCircuitCandidate[],
     pinnedIdx: number,
@@ -354,14 +357,60 @@ export class ProviderCircuitBreakerRouter {
     const pinned = routable[pinnedIdx]
     if (!isFlapping(this.providers.get(pinned.id), now)) return -1
     return routable.findIndex(
-      c => c.id !== pinned.id && c.model === pinned.model && this.isHealthy(c.id, now),
+      c =>
+        c.id !== pinned.id &&
+        c.model === pinned.model &&
+        this.isHealthy(c.id, now) &&
+        this.fallbackVerdict(c.id, pinned.id, now)?.reason !== 'slow_fallback',
     )
   }
 
+  /** Why turns should leave `fallbackId` for `leadId`; `null` keeps them (a sibling is already measuring the lead). */
+  private fallbackVerdict(
+    fallbackId: string,
+    leadId: string,
+    now: number,
+  ): FallbackLatencyReason | null {
+    const { fallbackPin, probeLeaseMs } = this.config
+    if (fallbackPin === null) return null
+    const lead = this.providers.get(leadId)
+    const verdict = compareFallbackLatency(
+      this.providers.get(fallbackId)?.latencySamples ?? [],
+      lead?.latencySamples ?? [],
+      fallbackPin.slowFallbackLatencyRatio,
+    )
+    const measuring =
+      verdict?.reason === 'unmeasured_lead' && isFirstSampleInFlight(lead, probeLeaseMs, now)
+    return measuring ? null : verdict
+  }
+
+  /** The cap on a demotion that leaves only a slow fallback to serve. */
+  private slowFallbackHoldMs(): number | undefined {
+    return this.config.fallbackPin?.slowFallbackProbeCooldownMs ?? this.config.failback?.floorMs
+  }
+
+  /** When `id`'s demotion stops ranking it last: capped when the lower-priority candidate it yields to is slow. */
+  private rankDemotedUntilMs(
+    candidates: readonly ProviderCircuitCandidate[],
+    id: string,
+    now: number,
+  ): number {
+    const state = this.providers.get(id)?.failback
+    const untilMs = failbackDemotedUntilMs(state)
+    if (now >= untilMs) return untilMs
+    const fallbacks = candidates.slice(candidates.findIndex(c => c.id === id) + 1).filter(c => {
+      const availability = this.availability(c.id, now)
+      return availability === 'routable' || availability === 'probe'
+    })
+    const standIn = fallbacks.find(c => this.isHealthy(c.id, now)) ?? fallbacks[0]
+    if (!standIn || this.fallbackVerdict(standIn.id, id, now) === null) return untilMs
+    return effectiveFailbackDemotedUntilMs(state, this.slowFallbackHoldMs())
+  }
+
   /**
-   * Turn-boundary fallback failback: the pin sits behind a higher-priority `lead` that is `CLOSED` (not `OPEN`, not a
-   * `HALF_OPEN` probe) and undemoted; release it only when the pinned fallback is slow relative to the lead (rolling
-   * median). `null` keeps the pin (policy off, lead unhealthy, fallback not slow): a healthy KV-warm pin never expires by age.
+   * Turn-boundary fallback failback: release a pin that sits behind a higher-priority `lead` (routable, or `HALF_OPEN` with
+   * its probe slot free) once the capped demotion ended and the fallback is slow relative to it, or the lead is unmeasured.
+   * `null` keeps the pin: a healthy KV-warm pin never expires by age.
    */
   private releaseFallbackPin(
     sessionKey: string,
@@ -369,28 +418,16 @@ export class ProviderCircuitBreakerRouter {
     leadId: string,
     now: number,
   ): ProviderFailbackRelease | null {
-    const policy = this.config.fallbackPin
-    if (policy === null) return null
-    const lead = this.providers.get(leadId)
-    if (!this.isHealthy(leadId, now)) return null
-    const pinnedMedianMs = latencyMedian(
-      this.providers.get(pinned.providerId)?.latencySamples ?? [],
-    )
-    const leadMedianMs = latencyMedian(lead?.latencySamples ?? [])
-    if (
-      pinnedMedianMs === null ||
-      leadMedianMs === null ||
-      pinnedMedianMs < policy.slowFallbackLatencyRatio * leadMedianMs
-    )
+    const verdict = this.fallbackVerdict(pinned.providerId, leadId, now)
+    const lead = this.providers.get(leadId)?.failback
+    if (verdict === null || now < effectiveFailbackDemotedUntilMs(lead, this.slowFallbackHoldMs()))
       return null
     return {
+      ...verdict,
       sessionKey,
       fromProfileId: pinned.providerId,
       toProfileId: leadId,
       pinAgeMs: Math.floor(now - pinned.pinnedAtMs),
-      reason: 'slow_fallback',
-      pinnedMedianMs,
-      leadMedianMs,
     }
   }
 
@@ -408,6 +445,7 @@ export class ProviderCircuitBreakerRouter {
   ): readonly ProviderFailbackEvent[] {
     const now = this.now()
     const rec = this.refresh(this.ensure(providerId), now)
+    rec.firstSampleClaimedAtMs = null
     const events = noteFailbackSuccess(
       this.config.failback,
       providerId,
@@ -484,6 +522,7 @@ export class ProviderCircuitBreakerRouter {
       // Non-provider errors never penalize health; just release a probe slot without a verdict.
       rec.halfOpenProbeInFlight = false
       rec.probeClaimedAtMs = null
+      rec.firstSampleClaimedAtMs = null
       return []
     }
     // Overlapping evidence: in flight when the last counted failure (and any trip it caused) was observed, so the same
@@ -494,6 +533,7 @@ export class ProviderCircuitBreakerRouter {
       failure.startedAtMs < rec.lastCountedFailureAtMs
     )
       return []
+    rec.firstSampleClaimedAtMs = null
     // Every stall-shaped failure (`stall_timeout`, or a `stall` past `stallTimeoutMs`) extends ONE stall streak.
     const streakKind: ProviderCircuitFailureKind =
       severity === 'stall' ? 'stall_timeout' : failure.kind
@@ -533,6 +573,7 @@ export class ProviderCircuitBreakerRouter {
       rec.failback,
       failure.kind,
       now,
+      this.slowFallbackHoldMs(),
     )
     const streak = prior ? prior.count + 1 : 1
     if (streakKind === 'stream_drop')
@@ -551,8 +592,8 @@ export class ProviderCircuitBreakerRouter {
     if (
       rec.state === 'HALF_OPEN' ||
       stallTrips ||
-      this.shouldTrip(rec) ||
-      this.kindStreakTrips(failure.kind, streak)
+      shouldTrip(rec, this.config) ||
+      kindStreakTrips(failure.kind, streak, this.config)
     ) {
       this.trip(rec, now, failure.retryAfterMs, severity === 'stall' ? 'stall' : failure.kind)
     }
@@ -633,6 +674,15 @@ export class ProviderCircuitBreakerRouter {
     return providerId
   }
 
+  /** A turn routed to a profile without latency samples measures it; siblings on a measured fallback wait for the result. */
+  private claimFirstSample(providerId: string, now: number): void {
+    const { fallbackPin, probeLeaseMs } = this.config
+    if (fallbackPin === null) return
+    const rec = this.ensure(providerId)
+    if (rec.latencySamples.length === 0 && !isFirstSampleInFlight(rec, probeLeaseMs, now))
+      rec.firstSampleClaimedAtMs = now
+  }
+
   /** Lazy time-driven transitions: expired `OPEN` -> `HALF_OPEN`; stale probe leases reclaimed. */
   private refresh(rec: ProviderCircuitRecord, now: number): ProviderCircuitRecord {
     if (rec.state === 'OPEN' && rec.cooldownUntilMs !== null && now >= rec.cooldownUntilMs) {
@@ -652,43 +702,6 @@ export class ProviderCircuitBreakerRouter {
     return rec
   }
 
-  private shouldTrip(rec: ProviderCircuitRecord): boolean {
-    if (rec.consecutiveFailures >= this.config.consecutiveFailureThreshold) return true
-    const windowCalls = rec.outcomes.length
-    if (windowCalls < this.config.minCallsForErrorRate) return false
-    const windowErrors = rec.outcomes.reduce((n, o) => n + (o.ok ? 0 : 1), 0)
-    return windowErrors / windowCalls >= this.config.errorRateThreshold
-  }
-
-  private kindStreakTrips(kind: ProviderCircuitFailureKind, streak: number): boolean {
-    if (kind === 'rate_limited') return streak >= this.config.rateLimitTripThreshold
-    if (kind === 'server') return streak >= this.config.serverErrorTripThreshold
-    return false
-  }
-
-  private tripBackoffMs(
-    rec: ProviderCircuitRecord,
-    now: number,
-    cause: ProviderCircuitFailureKind | 'stall',
-  ): number {
-    const c = this.config
-    if (cause === 'stall' || cause === 'stall_timeout') {
-      if (
-        c.stallStrikeDecayMs > 0 &&
-        rec.lastStallAtMs !== null &&
-        now - rec.lastStallAtMs > c.stallStrikeDecayMs
-      )
-        rec.stallStrikes = 0
-      rec.stallStrikes++
-      rec.lastStallAtMs = now
-      // Legacy parity: with default options strikes <= consecutiveOpens, so the curve is unchanged.
-      const exponent = Math.max(rec.consecutiveOpens, rec.stallStrikes) - 1
-      return Math.min(c.maxStallCooldownMs, c.stallCooldownMs * 2 ** exponent)
-    }
-    const base = cause === 'rate_limited' ? c.rateLimitCooldownMs : c.cooldownMs
-    return Math.min(c.maxCooldownMs, base * 2 ** (rec.consecutiveOpens - 1))
-  }
-
   private trip(
     rec: ProviderCircuitRecord,
     now: number,
@@ -699,7 +712,7 @@ export class ProviderCircuitBreakerRouter {
     rec.trips++
     rec.lastTripAtMs = now
     this.totals.trips++
-    const backoff = this.tripBackoffMs(rec, now, cause)
+    const backoff = tripBackoffMs(rec, now, cause, this.config)
     const hinted =
       typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0
         ? Math.min(retryAfterMs, this.config.maxCooldownMs)

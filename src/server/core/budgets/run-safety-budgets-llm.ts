@@ -187,13 +187,22 @@ export const PROVIDER_FAILBACK_BACKOFF_BOUNDS = Object.freeze({
 /**
  * Turn-boundary failback of a fallback sticky pin (`runtime/llm/provider-circuit.ts` `orderCandidates`). A session
  * pinned to a lower-priority fallback after a transient primary fault stays KV-pinned to it while it serves well. Once
- * the higher-priority lead is `CLOSED` and undemoted again, the pin is released at the next turn boundary (never
- * mid-turn) only when the fallback's rolling median served latency is at least `slowFallbackLatencyRatio` times the
- * lead's. Pin age never releases a pin: bouncing a healthy KV-warm session costs a full cold prefill for nothing.
+ * the higher-priority lead is routable (or `HALF_OPEN` with a free probe slot) and undemoted again, the pin is released
+ * at the next turn boundary (never mid-turn) only when the fallback's recent median served latency is at least
+ * `slowFallbackLatencyRatio` times the lead's, or when the lead has no latency sample yet (one session at a time measures
+ * it). Behind such a slow fallback a demotion holds the lead back for at most `slowFallbackProbeCooldownMs`, not the
+ * whole sticky window. Pin age never releases a pin: bouncing a healthy KV-warm session costs a cold prefill for nothing.
  */
 export const PROVIDER_FALLBACK_PIN_BOUNDS = Object.freeze({
   slowFallbackLatencyRatio: 2,
+  slowFallbackProbeCooldownMs: 60_000,
 } as const)
+
+/**
+ * Newest served-turn latency samples behind a recent median (`runtime/llm/provider-latency.ts`), so a provider that slows
+ * down mid-run is seen within a few turns. Every sample is still kept for the rolling p99.
+ */
+export const PROVIDER_RECENT_LATENCY_SAMPLES = 16
 
 /**
  * Active-streaming provider deadline (`runtime/llm/provider-stream-deadline.ts`, the `live-turn-driver.ts` hard guard).

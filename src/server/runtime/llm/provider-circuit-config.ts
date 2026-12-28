@@ -45,6 +45,8 @@ export interface ProviderCircuitBreakerOptions {
 /** Fallback sticky-pin release bounds (`PROVIDER_FALLBACK_PIN_BOUNDS`). */
 export interface ProviderFallbackPinPolicy {
   readonly slowFallbackLatencyRatio: number
+  /** Longest a demotion holds the lead back behind a slow fallback (default: the `failback` policy's `floorMs`). */
+  readonly slowFallbackProbeCooldownMs?: number
 }
 
 /** The router's defaults: every option that does not derive from another one. */
