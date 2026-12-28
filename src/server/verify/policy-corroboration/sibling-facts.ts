@@ -19,7 +19,6 @@
  */
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
-import { jsonPathLeaves } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
@@ -41,10 +40,10 @@ import {
   type RequestObject,
   type WithheldOutcome,
 } from './denial-object-binding.ts'
+import { exactJsonLeavesOf } from './exact-id.ts'
 import type { StateUniverse } from './fork-universe-scope.ts'
 import {
   foldedName,
-  isExactId,
   preWriteRecordOf,
   referenceQueriedBy,
   referentOf,
@@ -217,9 +216,9 @@ function answeredReferencesOf(
 ): readonly (readonly [referent: string, id: string])[] {
   const parsed = probe.responseJson === undefined ? parseJsonSafe(probe.responseBody) : null
   const root: unknown = parsed?.ok === true ? parsed.value : probe.responseJson
-  return [...(jsonPathLeaves(root) ?? [])].flatMap(([path, id]) => {
+  return [...exactJsonLeavesOf(root)].flatMap(([path, id]) => {
     const referent = referentOf(path)
-    return referent === null || !isExactId(id) ? [] : [[referent, id] as const]
+    return referent === null ? [] : [[referent, id] as const]
   })
 }
 

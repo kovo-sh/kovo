@@ -7,13 +7,13 @@
  * (`"user":1`) may be a count or a flag, so it counts only when it is the one bare field of the record holding the id a
  * recorded persona's own self record states. Which reference is the owner is the reviewer's to read.
  */
-import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { readOwnPrimaryId } from '../../kernel/support/shared-authz-bedrock.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import type { RequestObject } from './denial-object-binding.ts'
+import { isExactId, readOwnExactId } from './exact-id.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import { standaloneRecordsOf } from './prober-recipient.ts'
 import { surelyBefore } from './state-pollution.ts'
@@ -49,10 +49,6 @@ export function referentOf(leafPath: string): string | null {
   const isOwnWord = last.at(-2) === 'I' || before === '_' || before === '-'
   return isOwnWord ? foldedName(last.slice(0, -2)) || null : null
 }
-
-/** A parsed number past the safe range may stand for several ids. */
-export const isExactId = (id: string): boolean =>
-  !isNumericSegment(id) || Number.isSafeInteger(Number(id))
 
 /** The one path object a request names: its collection and its id. */
 interface PathObject {
@@ -99,20 +95,23 @@ function referencesOf(
 ): readonly OwnerReference[] {
   const values = new Map<string, Set<string>>()
   const put = (name: string, value: string): void => {
-    if (value !== '' && isExactId(value))
-      values.set(name, (values.get(name) ?? new Set()).add(value))
+    if (value !== '') values.set(name, (values.get(name) ?? new Set()).add(value))
   }
-  const bare: (readonly [name: string, value: string])[] = []
+  const bare: (readonly [name: string, value: string, isExact: boolean])[] = []
   for (const [key, value] of Object.entries(record)) {
     const referent = referentOf(`.${key}`)
     if (value !== null && typeof value === 'object' && !Array.isArray(value))
-      put(foldedName(key), readOwnPrimaryId(value as Record<string, unknown>) ?? '')
-    else if (referent !== null) put(referent, selfIdNorm(value))
+      put(foldedName(key), readOwnExactId(value as JsonRecord) ?? '')
+    else if (referent !== null) put(referent, isExactId(value) ? selfIdNorm(value) : '')
     else if (key.toLowerCase() !== 'id' && key.toLowerCase() !== '_id')
-      bare.push([foldedName(key), selfIdNorm(value)])
+      bare.push([foldedName(key), selfIdNorm(value), isExactId(value)])
   }
-  for (const [name, value] of bare)
-    if (principalIds.has(value) && bare.filter(([, other]) => other === value).length === 1)
+  for (const [name, value, isExact] of bare)
+    if (
+      isExact &&
+      principalIds.has(value) &&
+      bare.filter(([, other]) => other === value).length === 1
+    )
       put(name, value)
   // One name with two values says nothing for certain.
   return [...values].flatMap(([name, [value, ...others]]) =>

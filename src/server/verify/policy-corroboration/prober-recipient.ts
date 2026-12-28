@@ -24,6 +24,7 @@ import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { spellsConfigRole } from '../replay/kis-config-roles.ts'
+import { readOwnExactId } from './exact-id.ts'
 import {
   decodedRequestOf,
   isAnonymousKisFact,
@@ -84,12 +85,12 @@ const isMailbox = (text: string): boolean => {
   return !!local && !!domain && rest.length === 0 && [...text].every(c => c.trim() !== '')
 }
 
-/** The primary ids and mailboxes of the self records `handle` was served, each stating one of `attested`. */
-function selfRecordIdsOf(
+/** The self records `handle` was served, each stating one of `attested`. */
+function selfRecordsOf(
   snapshot: KernelInputSnapshotV1,
   handle: string,
   attested: ReadonlySet<string>,
-): string[] {
+): JsonRecord[] {
   const reads = snapshot.facts.filter(
     f =>
       f.exchangeId !== snapshot.claims.probe &&
@@ -111,11 +112,24 @@ function selfRecordIdsOf(
           const theirs = records.get(path)
           return id !== null && theirs !== undefined && readOwnPrimaryId(theirs) === id
         })
-        if (isShared) return []
-        return [...(id === null ? [] : [id]), ...texts.filter(isMailbox)]
+        return isShared ? [] : [record]
       })
     })
 }
+
+/** The primary ids and mailboxes of the self records `handle` was served, each stating one of `attested`. */
+const selfRecordIdsOf = (
+  snapshot: KernelInputSnapshotV1,
+  handle: string,
+  attested: ReadonlySet<string>,
+): string[] =>
+  selfRecordsOf(snapshot, handle, attested).flatMap(record => {
+    const id = readOwnPrimaryId(record)
+    return [
+      ...(id === null ? [] : [id]),
+      ...Object.values(record).map(selfIdNorm).filter(isMailbox),
+    ]
+  })
 
 const identitySetOf = (values: readonly unknown[]): Set<string> =>
   new Set(values.map(selfIdNorm).filter(v => v !== ''))
@@ -156,7 +170,8 @@ export function recordedPrincipalIdsOf(
   const beside = { ...snapshot, facts: [...snapshot.facts, ...reads] }
   return new Map(
     snapshot.personas.map(({ handle }) => {
-      const ids = selfRecordIdsOf(beside, handle, namingIdentitiesOf(snapshot, handle))
+      const records = selfRecordsOf(beside, handle, namingIdentitiesOf(snapshot, handle))
+      const ids = records.flatMap(record => readOwnExactId(record) ?? [])
       return [handle, new Set(ids.filter(id => !isMailbox(id)))]
     }),
   )
