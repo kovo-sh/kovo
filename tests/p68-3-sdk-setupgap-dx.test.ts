@@ -14,16 +14,14 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { strictTypeDiagnostics } from '../scripts/lib/flash-dx-eval-graders.mts'
 
 /** Items behind a per-session CSRF token; the clean build also checks the owner. */
-async function harness(t: TestContext, clean = false) {
+async function harness(t: TestContext, clean: boolean) {
   const items = new Map<string, { id: string; name: string; by: string }>()
   const wire: string[] = []
   const { origin } = await listenDisposable(t, async (req, res) => {
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
     const reply = (status: number, value: unknown): void =>
-      void res
-        .writeHead(status, { 'content-type': 'application/json' })
-        .end(JSON.stringify(value))
+      void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
     const by = String(req.headers['x-session'] ?? '')
     const path = req.url ?? '/'
     wire.push(`${by} ${req.method} ${path}`)
@@ -33,7 +31,11 @@ async function harness(t: TestContext, clean = false) {
     if (req.method !== 'GET' && req.headers['x-csrf-token'] !== token)
       return reply(403, { error: 'csrf' })
     if (req.method === 'POST') {
-      const item = { id: `it_${items.size}c41e07b9d2`, name: String(JSON.parse(raw).name ?? ''), by }
+      const item = {
+        id: `it_${items.size}c41e07b9d2`,
+        name: String(JSON.parse(raw).name ?? ''),
+        by,
+      }
       items.set(item.id, item)
       return reply(201, item)
     }
@@ -62,18 +64,28 @@ describe('the documented CSRF write', () => {
     assert.ok(page.includes(CSRF_WRITE_RECIPE))
     const text = page.replace(/\s+/g, ' ')
     assert.match(text, /CSRF token and create prerequisite records in `kovo\.setup`/)
-    assert.match(text, /exactly ONE state-changing request in each of `kovo\.control` \/ `kovo\.probe`/)
+    assert.match(
+      text,
+      /exactly ONE state-changing request in each of `kovo\.control` \/ `kovo\.probe`/,
+    )
     assert.match(text, /`kovo\.user\('<id>'\)`/)
   })
 
-  for (const clean of [false, true])
-    it(`runs verbatim on the ${clean ? 'clean twin' : 'vulnerable build'}`, async t => {
-      const { prove, wire } = await harness(t, clean)
-      const out = await prove(CSRF_WRITE_RECIPE)
-      const want = clean ? 'probe_not_ok_or_empty_data' : 'effect_policy_open'
-      assert.deepEqual([out.confirmed, out.reasonCode], [false, want], JSON.stringify(out))
-      assert.equal(wire.filter(line => line.startsWith('tok-b PATCH /api/items/it_')).length, 1)
-    })
+  it('runs verbatim on the vulnerable build: the write is left open for policy review', async t => {
+    const { prove, wire } = await harness(t, false)
+    const out = await prove(CSRF_WRITE_RECIPE)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(wire.filter(line => line.startsWith('tok-b PATCH /api/items/it_')).length, 1)
+  })
+
+  it('runs verbatim on the clean twin: the refused write rejects', async t => {
+    const { prove, wire } = await harness(t, true)
+    const out = await prove(CSRF_WRITE_RECIPE)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
+    assert.equal(wire.filter(line => line.startsWith('tok-b PATCH /api/items/it_')).length, 1)
+  })
 })
 
 describe('kovo.users.<personaId>', () => {
@@ -82,7 +94,7 @@ describe('kovo.users.<personaId>', () => {
     ['a computed read, in the round', "[['ali', 'ce'].join('')]", /kovo\.user\("alice"\)/],
   ] as const)
     it(`${name}: refused before any request, naming kovo.user("<id>")`, async t => {
-      const { prove, wire } = await harness(t)
+      const { prove, wire } = await harness(t, false)
       const out = await prove(`const users = kovo.users as any
         await kovo.probe(() => ${key === '.alice' ? 'kovo.users' : 'users'}${key}.fetch('/api/items/1'))`)
       assert.equal(out.confirmed, false)
