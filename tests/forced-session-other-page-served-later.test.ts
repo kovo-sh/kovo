@@ -159,6 +159,23 @@ describe('a page the round proves public says nothing of the session (@kernel)',
     const { responseHeaders: _anon, ...bareAnon } = anon(80, '/public', NEWS)
     assert.equal(judge(page, bareAnon), NOT_ENDED)
   })
+  // pmr-fad132589de5: the kept prefixes agree, and what was cut may be the live session's own.
+  for (const [name, cut] of Object.entries<Over>({
+    'a cut Set-Cookie line': { responseSetCookieHeaderTruncated: true },
+    'a cut header value': { responseHeaderTruncated: true },
+    'a Set-Cookie at the header ceiling': cookie('s'.repeat(2048)),
+  }))
+    it(`FP: a public body with ${name} rejects, on both reads or one`, () => {
+      const [read, replay] = [owner(70, '/public', NEWS, cut), anon(80, '/public', NEWS, cut)]
+      assert.equal(judge(read, replay), NOT_ENDED)
+      assert.equal(judge(read, anon(80, '/public', NEWS)), NOT_ENDED)
+      assert.equal(judge(page, replay), NOT_ENDED)
+    })
+  it('TP: attested whole headers on both answers confirm', () => {
+    const whole: Over = { responseHeaderTruncated: false, responseLocationCount: 0 }
+    const [read, replay] = [owner(70, '/public', NEWS, whole), anon(80, '/public', NEWS, whole)]
+    assert.equal(judge(read, replay), 'confirmed')
+  })
   it('FP: an anonymous 200 from before the probe proves nothing of the page after it', () => {
     assert.equal(judge(anon(15, '/public', NEWS), page), NOT_ENDED)
   })
