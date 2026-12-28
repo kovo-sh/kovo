@@ -17,6 +17,8 @@ import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
+import { removeOlderImages } from './older-images.mjs'
+import { recordingPull } from './pulled-image-ids.mjs'
 import { checkHealth, describeHealth, writeSession } from './rpc.mjs'
 import { identityOf } from './process-identity.mjs'
 import { runtimeCommandContext, runtimeFor } from './runtime/index.mjs'
@@ -50,7 +52,7 @@ export {
   markFailureShown, progressText, runningJobData, setupJobStatus, setupRunStatus, stepJobStatus, UAC_THEN,
 } from './setup-job-report.mjs'
 export {
-  dropReadyOfDownLab, labLiveness, labWarnings, reviveLab, reviveStack, setupLabTask, startRevival, takeRestoreWarnings,
+  dropReadyOfDownLab, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, startRevival, takeRestoreWarnings,
   unreadRestoreWarnings,
 } from './setup-revival.mjs'
 
@@ -92,6 +94,7 @@ export {
  *   enableLocalLab: typeof enableLocalLab, runtime: typeof runtimeFor, startStack: typeof startStack,
  *   readContainerSessionToken: typeof readContainerSessionToken, loadImages: typeof loadImages,
  *   imageDownloads: typeof imageDownloads, scanWorkerReady: typeof scanWorkerReady,
+ *   removeOlderImages: typeof removeOlderImages,
  *   labLive: LabLive, liveProof: typeof liveProof, checkHealth: typeof checkHealth,
  *   sandboxUse: typeof sandboxUse, engineLimits: typeof engineLimits,
  *   importRepo: (ctx: JobCtx, repo: string) => ReturnType<typeof windows.importRepo>,
@@ -112,13 +115,19 @@ export {
 export async function loadImages(local, home, onLabel) {
   const config = resolveStackConfig(local, home, {}, { forUp: true })
   const wsl = local.stackRuntime?.engine === 'wsl-kovo'
+  const docker = args => runStackDocker(local, config, args)
+  let loading = ''
   return loadPrefetchedImages({
     home,
     images: [config.kovoImage, config.workerImage],
-    docker: args => runStackDocker(local, config, args),
+    // Kovo downloaded the archive, so what it brings is pulled by Kovo too.
+    docker: args => (args[0] === 'load' ? recordingPull(docker, home, loading, () => docker(args)) : docker(args)),
     hostPath: path => (wsl ? windows.toWslPath(path) : path),
     now: local.now,
-    onProgress: ({ index, total, mb }) => onLabel(`loading Kovo image ${index} of ${total} (${mb} MB)`),
+    onProgress: ({ image, index, total, mb }) => {
+      loading = image
+      onLabel(`loading Kovo image ${index} of ${total} (${mb} MB)`)
+    },
   })
 }
 
@@ -192,14 +201,15 @@ export async function runJobTask(ctx, home, name, task, deps, startedAt) {
   logFailure(home, task, result)
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
   publishJob(home, name, { ...record, kind: 'finished', result })
-  // Only now: a job killed any earlier leaves the mark, so the next setup call restores the lab and never boots it.
+  // Only now: setup knows when a kept lab last booted from the mark alone, until its own state has a boot or a restore.
   if (task.kind === 'lab_restore' && result.kind === 'ready') clearKeptByUninstall(home, labProjectName(task.repo))
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
 }
 
 /**
  * The last part of a job that brought Kovo or the lab back after setup was finished: a new server or engine asks for a new check
- * of a scan worker, and with that check made `kovo status` ends in "complete" without another setup call. What the check finds
+ * of a scan worker, and with that check made `kovo status` ends in "complete" without another setup call. An update that passed it
+ * has proven itself, so Kovo's older images go. What the check finds
  * is not this job's result: without a pass on record, `kovo status` sends the agent to `kovo setup`, which checks again, says
  * what is wrong and does what helps.
  * @param {JobCtx} ctx @param {string} home @param {JobTask} task @param {JobResult} result @param {JobDeps} deps
@@ -211,7 +221,8 @@ async function checkScans(ctx, home, task, result, deps, onProgress) {
     if (!isPassed(loadSetupState(home, ctx.now()).steps.ready)) return
     onProgress({ label: 'checking that scans can run', step: 0, total: null })
     const worker = await deps.scanWorkerReady(ctx, home, null)
-    if (worker.kind !== 'started') appendSetupLog(home, `job=${task.kind} scan_worker=${worker.kind} reason=${JSON.stringify(worker.reason)}`)
+    if (worker.kind === 'started') await deps.removeOlderImages(ctx, home)
+    else appendSetupLog(home, `job=${task.kind} scan_worker=${worker.kind} reason=${JSON.stringify(worker.reason)}`)
   } catch (error) {
     const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
     appendSetupLog(home, `job=${task.kind} scan_worker=error reason=${JSON.stringify(reason)}`)
@@ -457,6 +468,7 @@ export const jobDeps = {
   loadImages,
   imageDownloads,
   scanWorkerReady,
+  removeOlderImages,
   /** @type {LabLive} */
   labLive: (ctx, engine, home, repo, deadline) => labLive(ctx, engine, home, repo, loopbackPortOpen, deadline),
   liveProof,

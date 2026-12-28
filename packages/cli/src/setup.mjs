@@ -3,7 +3,6 @@ import { rmSync } from 'node:fs'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { JOB_STARTING } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { labBootConsent } from './lab-boot-consent.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
 import { pendingKeyFile } from './openrouter-signin.mjs'
@@ -15,7 +14,6 @@ import {
   applyOutcome,
   initialSetupState,
   isPassed,
-  lastLabBoot,
   loadSetupState,
   modelKeyChoice,
   nextStep,
@@ -28,6 +26,7 @@ import {
   stoppedData,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
+import { pickNamedApp } from './named-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyReader, readyReport } from './setup-ready.mjs'
@@ -37,6 +36,7 @@ import { recoverSandbox } from './setup-sandbox-gone.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
+import { keptKeyOutcome, mayUseKeptKey } from './setup-kept-key.mjs'
 import { settleSkippedSignIn } from './signin-failure.mjs'
 import {
   handleRestart,
@@ -76,8 +76,8 @@ import {
   kovoFixes,
   labBootFixes,
   labOutcome,
+  labReturn,
   labWarnings,
-  liveLabBoot,
   pollLabTask,
   pollTask,
   progressText,
@@ -90,7 +90,7 @@ import {
 } from './setup-jobs.mjs'
 import { CliError } from './util.mjs'
 import { chosenAppEmit } from './chosen-app-emit.mjs'
-import { explicitApp, pickApp, setupDeps } from './setup-deps.mjs'
+import { explicitApp, setupDeps } from './setup-deps.mjs'
 
 /** Step progress lines; `model_key` depends on the key source (`modelKeyProgress`). */
 const progress = {
@@ -208,6 +208,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
 async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const interactive = surface === 'terminal'
   const deadline = ctx.now() + JOB_WAIT_MS
+  const dataOf = now => statusData(now, labReturn(home, now, ctx.now()))
   if (flags.reset) {
     reset(home, ctx.now())
     rmSync(pendingKeyFile(home), { force: true })
@@ -229,6 +230,10 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     state = { ...settled, modelKeyChoice: keyChoice }
     saveSetupState(home, state)
   }
+  const requestedApp = explicitApp(flags)
+  // Remembered at once: this call can end long before the app step, and the next one is a plain `kovo setup --json`.
+  if (requestedApp !== undefined && state.app === null)
+    saveSetupState(home, (state = { ...state, namedApp: { ...requestedApp, cwd: ctx.cwd } }))
   flags = { ...flags, 'skip-model-key': keyChoice === 'skip' }
   // "Later" for the key: a browser sign-in listener an earlier call started has no one to wait for.
   if (keyChoice === 'skip') deps.stopSignInListener(home)
@@ -260,12 +265,11 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const tell = text => {
     if (text !== null) say(text)
   }
-  const requestedApp = explicitApp(flags)
   if (requestedApp !== undefined && state.app !== null) {
     const change = await changeApp(local, home, state, requestedApp, flags, deps)
     if (change.kind === 'needs_human') {
       const still = `${change.reason} Nothing was changed.`
-      return emit('needs_human', still, { ...statusData(state), candidates: change.candidates }, change.fixes)
+      return emit('needs_human', still, { ...dataOf(state), candidates: change.candidates }, change.fixes)
     }
     if (change.kind === 'changed') {
       state = change.state
@@ -345,7 +349,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     live.lab === 'proven'
       ? { kind: 'live', warnings: takeRestoreWarnings(home, state, ctx.now()) }
       : await reviveLab(local, home, state, deps, deadline, announce, reader)
-  if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
+  if (lab.kind !== 'live') return emitLabRevival(emit, state, lab, labReturn(home, state, ctx.now()))
   tellLabWarnings(lab.warnings)
   const call = {
     deadline,
@@ -373,14 +377,15 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     state = advance(home, 'model_key', outcome, ctx.now())
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
-  if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done') return emitKeySaved(emit, flags, state)
+  if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')
+    return emitKeySaved(emit, flags, state, dataOf(state))
 
   // Setup was already finished: this call only revived it (engine, server, lab).
   const revivedOnly = nextStep(state) === null
   for (let step = nextStep(state); step !== null; step = nextStep(state)) {
     const answered =
-      (step === 'model_key' && flags['skip-model-key']) ||
-      (step === 'app' && (state.app !== null || explicitApp(flags) !== undefined)) ||
+      (step === 'model_key' && (flags['skip-model-key'] || mayUseKeptKey(home, state, flags))) ||
+      (step === 'app' && (state.app !== null || state.namedApp !== undefined)) ||
       (step === 'lab_boot' && state.app?.kind === 'url')
     show(step, !answered)
     const stepStarted = ctx.now()
@@ -429,15 +434,15 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         break
       }
       case 'model_key': {
-        outcome = flags['skip-model-key']
+        outcome = (await keptKeyOutcome(ctx, home, state, flags, deps)) ?? (flags['skip-model-key']
           ? { kind: 'skipped', reason: 'Skipped. Add an OpenRouter key later in the dashboard.' }
-          : modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags))
+          : modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags)))
         break
       }
       case 'app': {
         const result = state.app
           ? { kind: 'selected', app: state.app, crlfScripts: [] }
-          : await pickApp(local, flags, deps, interactive)
+          : await pickNamedApp(local, state, flags, deps, interactive)
         if (result.kind === 'selected' && result.app.kind !== 'url')
           emit = withCrlfWarning(emit, ctx, result.app.path, result.crlfScripts)
         // Once: a later call finds the app chosen.
@@ -464,31 +469,28 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         }
         const repo = state.app.path
         await dropReadyOfDownLab(local, home, state, repo, deps, deadline, 'setup')
-        const consent = liveLabBoot(home, repo, ctx.now()) ? { kind: 'boot' } : labBootConsent(lastLabBoot(state), repo)
-        if (consent.kind === 'ask') {
+        const task = await setupLabTask(local, home, state, repo, deps)
+        if (task.kind === 'ask') {
           const fixes = [remediation('Boot the lab once its files are written', LAB_BOOT)]
-          outcome = { kind: 'pending', status: 'ok', reason: consent.reason, fixes }
+          outcome = { kind: 'pending', status: 'ok', reason: task.reason, fixes }
           break
         }
-        const task = await setupLabTask(local, home, state, repo, deps)
         if (task.kind === 'error') {
           // Setup again, not `kovo lab boot`: that would run the seeds again on the data of the kept lab.
           const fixes = [remediation('Try again once Docker answers', STEP_COMMAND_RESUME)]
           state = advance(home, step, { ...failed(task.reason, fixes), command: STEP_COMMAND_RESUME }, ctx.now())
-          return emit('error', task.reason, statusData(state), fixes)
+          return emit('error', task.reason, dataOf(state), fixes)
         }
         const poll = await pollLabTask(local, home, task, deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
         outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
-        // The kept lab is still marked, so setup restores it again; a boot would run the seeds on its data.
-        if (task.kind === 'lab_restore' && outcome.kind === 'failed') {
-          const fixes = [
-            ...kovoFixes(result),
-            remediation('Try again: setup restores the lab it kept, with its data', STEP_COMMAND_RESUME),
-            remediation('If that never works, boot the lab anew: this runs its seeds again on the kept data', LAB_BOOT),
-          ]
-          outcome = { ...outcome, remediation: fixes, command: STEP_COMMAND_RESUME }
+        // Setup restores it again; a boot would run the seeds on its data.
+        if (task.kind === 'lab_restore' && outcome.kind === 'failed')
+          outcome = { ...outcome, remediation: restoreFixes(result), command: STEP_COMMAND_RESUME }
+        if (task.kind === 'lab_restore' && outcome.kind === 'needs_human') {
+          const picked = 'Run the command of the option the user picks (data.vendorQuestions), then run setup again'
+          outcome = { ...outcome, fixes: [remediation(picked, STEP_COMMAND_RESUME)] }
         }
         if (result.kind === 'ready') {
           learned = buildHostsNote(result.buildHosts)
@@ -498,12 +500,13 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       }
       case 'ready': {
         const worker = await scanWorkerOutcome(local, home, deps, null, call)
-        if (isRecovering(worker)) return emitRecovering(emit, state, worker)
+        if (isRecovering(worker)) return emitRecovering(emit, state, worker, labReturn(home, state, ctx.now()))
         if (worker.kind !== 'done') {
           outcome = worker
           break
         }
         workerWarnings = worker.warnings
+        if (worker.warnings.length === 0) await deps.removeOlderImages(local, home)
         // Setup ends in the chat: no browser opens and no sign-in link is spent (`kovo login` mints one on request).
         // Setup is finished: the logon task that resumes it after a restart has done its job.
         if (ctx.platform === 'win32') await deps.unregisterResumeTask(ctx)
@@ -519,29 +522,31 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     if (outcome.kind === 'skipped') continue
     if (outcome.kind === 'done') {
       if (step === 'model_key') rmSync(pendingKeyFile(home), { force: true })
-      if (step === 'model_key' && keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state)
+      if (step === 'model_key' && keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state, dataOf(state))
       continue
     }
     if (step === 'model_key' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
-    return emitStopped(emit, state, step, outcome)
+    return emitStopped(emit, dataOf(state), step, outcome)
   }
   // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
   // before the lab answers again.
   if (!revivedOnly) {
     const after = await reviveLab(local, home, state, deps, deadline, announce, reader)
-    if (after.kind !== 'live') return emitLabRevival(emit, state, after)
+    if (after.kind !== 'live') return emitLabRevival(emit, state, after, labReturn(home, state, ctx.now()))
     tellLabWarnings(after.warnings)
   }
   if (revivedOnly) {
     // The engine may have changed since setup finished: a scan worker must still start.
     const proven = live.lab === 'proven' ? deps.liveProof.server(home) : null
     const worker = await scanWorkerOutcome(local, home, deps, proven, call)
-    if (isRecovering(worker)) return emitRecovering(emit, state, worker)
+    if (isRecovering(worker)) return emitRecovering(emit, state, worker, labReturn(home, state, ctx.now()))
     // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
     const outcome = worker.kind === 'done' ? completed(state.steps.ready.details) : worker
     state = advance(home, 'ready', outcome, ctx.now())
-    if (worker.kind !== 'done') return emitStopped(emit, state, 'ready', worker)
+    if (worker.kind !== 'done') return emitStopped(emit, dataOf(state), 'ready', worker)
     workerWarnings = worker.warnings
+    // An unchanged server has nothing older behind it that an earlier call did not see.
+    if (proven === null && worker.warnings.length === 0) await deps.removeOlderImages(local, home)
   }
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.
   const { dashboardUrl } = state.steps.ready.details
@@ -550,7 +555,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   // Only the agent asks the user about committing `.kovo/`, and only for an app in a git repo.
   const appRepo = state.app === null || state.app.kind === 'url' ? null : state.app.path
   const commit = readyFor === 'agent' ? commitOfferText(labCommitOffer(appRepo)) : ''
-  return emit('ok', `${report.message}${learned}${commit}`, { ...statusData(state), dashboardUrl, ...report.data }, [
+  return emit('ok', `${report.message}${learned}${commit}`, { ...dataOf(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
   ], workerWarnings)
@@ -559,15 +564,18 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
 /** The check of a scan worker waits: the engine starts again, or Kovo or its lab did not come back after that. */
 const isRecovering = worker => ['running', 'kovo_down', 'lab_down'].includes(worker.kind)
 
-/** @param {Extract<Awaited<ReturnType<typeof scanWorkerOutcome>>, { kind: 'running' | 'kovo_down' | 'lab_down' }>} worker */
-function emitRecovering(emit, state, worker) {
+/**
+ * @param {Extract<Awaited<ReturnType<typeof scanWorkerOutcome>>, { kind: 'running' | 'kovo_down' | 'lab_down' }>} worker
+ * @param {import('./setup-state.mjs').LabReturn} way
+ */
+function emitRecovering(emit, state, worker, way) {
   switch (worker.kind) {
     case 'running':
       return emitRunning(emit, state, 'runtime', worker.poll)
     case 'kovo_down':
       return emitStart(emit, state, 'start', worker.started)
     case 'lab_down':
-      return emitLabRevival(emit, state, worker.lab)
+      return emitLabRevival(emit, state, worker.lab, way)
     default:
       throw new CliError('Unexpected scan worker recovery.')
   }
@@ -584,8 +592,11 @@ function emitRefusedApp(emit, state, { reason, hint }) {
   ])
 }
 
-/** A step that did not finish: its reason and what to do next. `ready` fails only when this computer cannot scan. */
-function emitStopped(emit, state, step, outcome) {
+/**
+ * A step that did not finish: its reason and what to do next. `ready` fails only when this computer cannot scan.
+ * @param {ReturnType<typeof statusData>} data
+ */
+function emitStopped(emit, data, step, outcome) {
   const status =
     outcome.kind === 'needs_human'
       ? 'needs_human'
@@ -599,15 +610,26 @@ function emitStopped(emit, state, step, outcome) {
   return emit(
     status,
     outcome.reason,
-    { ...statusData(state), ...outcome.data },
+    { ...data, ...outcome.data },
     outcome.fixes ?? outcome.remediation ?? [remediation(outcome.action)],
   )
 }
 
-/** A lab revival that did not end live. @param {Exclude<import('./setup-revival.mjs').LabRevival, { kind: 'live' }>} lab */
-function emitLabRevival(emit, state, lab) {
+/** What helps after a restore of a kept lab failed: another one. A boot is only the last way out. */
+const restoreFixes = result => [
+  ...kovoFixes(result),
+  remediation('Try again: setup restores the lab it kept, with its data', STEP_COMMAND_RESUME),
+  remediation('If that never works, boot the lab anew: this runs its seeds again on the kept data', LAB_BOOT),
+]
+
+/**
+ * A lab revival that did not end live. @param {Exclude<import('./setup-revival.mjs').LabRevival, { kind: 'live' }>} lab
+ * @param {import('./setup-state.mjs').LabReturn} way
+ */
+function emitLabRevival(emit, state, lab, way) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
-  const stopped = stoppedData(state, { kind: 'run', step: 'lab_boot', command: LAB_BOOT })
+  const command = way === 'restore' && lab.kind === 'failed' && lab.result.kind !== 'cancelled' ? STEP_COMMAND_RESUME : LAB_BOOT
+  const stopped = stoppedData(state, { kind: 'run', step: 'lab_boot', command })
   if (lab.kind === 'ask') {
     return emit('ok', lab.reason, stopped, [
       remediation('Boot the lab once its files are written', LAB_BOOT),
@@ -622,10 +644,8 @@ function emitLabRevival(emit, state, lab) {
     return emit('lab_file_needed', gone, data, labBootFixes(lab.result))
   }
   const hint = lab.result.kind === 'failed' ? lab.result.hint : 'reason' in lab.result ? lab.result.reason : ''
-  return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data, [
-    ...kovoFixes(lab.result),
-    remediation('Boot the lab again', LAB_BOOT),
-  ])
+  return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data,
+    way === 'restore' ? restoreFixes(lab.result) : [...kovoFixes(lab.result), remediation('Boot the lab again', LAB_BOOT)])
 }
 
 /** A start job that did not leave Kovo live. @param {import('./setup-revival.mjs').StackRevival} started */

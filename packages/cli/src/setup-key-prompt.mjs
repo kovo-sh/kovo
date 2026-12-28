@@ -56,15 +56,16 @@ export function emitKeyPromptIssue(ctx, emit, got) {
  * The OpenRouter key is saved (or, before a Windows restart, kept until Kovo runs): stop and hand the user back to
  * their coding agent, which resumes setup (with no agent driving setup, the line names `kovo setup` instead). The
  * user's terminal gets one plain line; the `--json` envelope names the agent's next command.
+ * @param {ReturnType<typeof statusData>} data of `state`
  */
-export function emitKeySaved(emit, flags, state) {
+export function emitKeySaved(emit, flags, state, data) {
   const next = agentDriven(state)
     ? "Go back to your coding agent and tell it you're done."
     : 'Run `kovo setup` to continue setup.'
   return emit(
     'ok',
     `OpenRouter key saved. ${next}`,
-    statusData(state),
+    data,
     flags.json ? [remediation('The agent continues setup', STEP_COMMAND_RESUME)] : [],
   )
 }
@@ -79,7 +80,8 @@ export function emitKeySaved(emit, flags, state) {
  */
 export function emitTypedKeyIssue(ctx, emit, flags, state, outcome) {
   const status = outcome.kind === 'needs_human' ? 'needs_human' : 'error'
-  const data = isPassed(state.steps.model_key) ? keyRedoData(state, outcome) : { ...statusData(state), ...outcome.data }
+  // The key step is still open, so the lab is not next.
+  const data = isPassed(state.steps.model_key) ? keyRedoData(state, outcome) : { ...statusData(state, 'boot'), ...outcome.data }
   if (flags.json) return emit(status, outcome.reason, data, outcome.fixes ?? outcome.remediation ?? [])
   const again = outcome.kind === 'needs_human'
     ? 'OpenRouter did not accept that key. Run this line again with a valid key:'

@@ -106,6 +106,29 @@ export async function cmdUpgrade(ctx, flags) {
   return emitAgentEnvelope(envelope('ok', { ...summary, message }, []), { write: ctx.write })
 }
 
+/**
+ * The new server is healthy. When a scan worker starts too, the upgrade has proven itself and Kovo's older images go; until then
+ * they stay, and the next setup call checks again.
+ * @param {object} ctx @param {string} home @param {(line: string) => void} log
+ */
+async function dropOlderImages(ctx, home, log) {
+  // Loaded here only: both are built on `stack.mjs`, which this module is a part of.
+  const { hasOlderImages, removeOlderImages } = await import('./older-images.mjs')
+  if (!hasOlderImages(ctx, home)) return
+  const { scanWorkerReady } = await import('./scan-worker.mjs')
+  let worker
+  try {
+    worker = await scanWorkerReady(ctx, home, null)
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error
+    worker = { kind: /** @type {const} */ ('failed'), reason: error.message }
+  }
+  if (worker.kind !== 'started')
+    return log(`[kovo] Kept the older Kovo images: no scan worker was seen to start yet (${redactText(worker.reason)}).`)
+  const older = await removeOlderImages(ctx, home)
+  if (older.kind === 'done' && older.removed.length > 0) log(`[kovo] Removed older Kovo images: ${older.removed.join(', ')}.`)
+}
+
 /** Upgrade in place; with `--json` the caller wraps the returned summary in a `kovo.agent/v1` envelope. */
 async function upgradeStack(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
@@ -196,6 +219,7 @@ async function upgradeStack(ctx, flags) {
     healthy = true
     const sandbox = await assertChromiumSandbox(ctx, config)
     if (sandbox.kind === 'unknown') log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
+    await dropOlderImages(ctx, home, log)
   }
 
   const summary = {

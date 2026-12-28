@@ -55,14 +55,19 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   failed OpenRouter browser sign-in (redacted text)
  * @typedef {{kind:'agent', since:string} | {kind:'human'}} SetupDriver who has driven setup so far: `agent` once any
  *   agent-surface call (`kovo setup --json`) ran since `since`, else `human` (only plain terminal `kovo setup` calls)
+ * @typedef {({kind:'current'} | {kind:'folder', path:string} | {kind:'github', url:string} | {kind:'running_url', url:string})
+ *   & {cwd:string}} NamedApp the app an `--app-*` option named; `cwd`: the folder that call ran in
+ * @typedef {'restore'|'boot'} LabReturn what brings the lab of the chosen app up: setup restores it, or `kovo lab boot`
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
- *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[],
- *   steps:Record<SetupStep, StepRecord>}} SetupState
+ *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
+ *   namedApp?:NamedApp, steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
  *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
- *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded
+ *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
+ *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
+ *   step has run again; `namedApp` is the app an option named, until the app step has run
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
  *   | {kind:'skipped', reason:string}
@@ -156,6 +161,21 @@ function validDriver(d) {
   return d.kind === 'agent' && isStr(d.since) && Object.keys(d).length === 2
 }
 
+function validNamedApp(app) {
+  if (!isObj(app) || !isStr(app.cwd)) return false
+  switch (app.kind) {
+    case 'current':
+      return true
+    case 'folder':
+      return isStr(app.path)
+    case 'github':
+    case 'running_url':
+      return isStr(app.url)
+    default:
+      return false
+  }
+}
+
 function validRecord(rec) {
   if (!isObj(rec)) return false
   switch (rec.status) {
@@ -192,6 +212,8 @@ export function validateSetupState(value) {
   if (value.labBootedAt !== undefined && !isStr(value.labBootedAt)) return 'invalid labBootedAt'
   if (value.labBoots !== undefined && !(isObj(value.labBoots) && Object.values(value.labBoots).every(isStr))) return 'invalid labBoots'
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
+  if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
+  if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
     if (!validRecord(value.steps[step])) return `invalid step record: ${step}`
@@ -272,8 +294,10 @@ export function applyOutcome(state, step, outcome, nowMs) {
   // A saved or skipped key settles the last sign-in failure.
   const { signInFailure, ...kept } = state
   const settled = step === 'model_key' && isPassed(record)
-  const base = settled || signInFailure === undefined ? kept : { ...kept, signInFailure }
+  const base = settled || signInFailure === undefined ? { ...kept } : { ...kept, signInFailure }
   if (step === 'lab_boot' && isPassed(record)) delete base.labBootedAt
+  if (settled) delete base.keptKey
+  if (step === 'app' && record.status !== 'pending') delete base.namedApp
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
 }
 
@@ -343,16 +367,23 @@ export function reset(kovoHome, nowMs, from) {
 }
 
 /**
- * Forget all of setup except which Linux sandbox Kovo ran on: its data was kept, and a later install must not choose the other
- * one. The data decides then, so a fallback to native Docker is kept like a choice of it.
- * @param {string} kovoHome @param {number} nowMs
+ * Forget setup's progress after an uninstall that kept Kovo's data, but not what a later install would ask for again: the saved
+ * key, which is in that data, or the "later" the user answered, and with `sandboxKept` which Linux sandbox Kovo ran on, because
+ * a later install must not choose the other one. The data decides then, so a fallback to native Docker is kept like a choice of it.
+ * @param {string} kovoHome @param {number} nowMs @param {boolean} sandboxKept
  */
-export function resetKeepingSandbox(kovoHome, nowMs) {
+export function resetKeepingAnswers(kovoHome, nowMs, sandboxKept) {
   const before = loadSetupState(kovoHome, nowMs)
   const next = reset(kovoHome, nowMs)
-  if (before.runtime === undefined && !isPassed(before.steps.runtime)) return
+  const key = before.steps.model_key
+  const keptKey = key.status === 'done' ? key.details : before.keptKey
   const engine = linuxEngine(before)
-  saveSetupState(kovoHome, { ...next, runtime: { setting: engine, engine } })
+  const answers = {
+    ...(before.modelKeyChoice === 'skip' ? { modelKeyChoice: before.modelKeyChoice } : {}),
+    ...(keptKey === undefined ? {} : { keptKey }),
+    ...(sandboxKept && (before.runtime !== undefined || isPassed(before.steps.runtime)) ? { runtime: { setting: engine, engine } } : {}),
+  }
+  if (Object.keys(answers).length > 0) saveSetupState(kovoHome, { ...next, ...answers })
 }
 
 /**
@@ -500,10 +531,23 @@ export function reopenLostSandbox(state, platform) {
   }
 }
 
-/** `state` with the last boot of the app's lab as its record, also when the boot step is open again since. @param {SetupState} state */
+/**
+ * `state` with the last boot of the app's lab as its record, also when the boot step is open again since.
+ * @param {SetupState} state @returns {SetupState}
+ */
 export function lastLabBoot(state) {
   if (state.labBootedAt === undefined) return state
   return { ...state, steps: { ...state.steps, lab_boot: { status: 'done', at: state.labBootedAt, details: {} } } }
+}
+
+/**
+ * When the lab of the app in `repo` last booted, as setup remembers it; null when it does not.
+ * @param {SetupState} state @param {string} repo @returns {string | null}
+ */
+export function labBootedAt(state, repo) {
+  const chosen = state.app !== null && state.app.kind !== 'url' && state.app.path === repo
+  const last = chosen ? lastLabBoot(state).steps.lab_boot : null
+  return last?.status === 'done' ? last.at : (state.labBoots?.[repo] ?? null)
 }
 
 /** First step that is not done, or null when setup is complete. @param {SetupState} state @returns {SetupStep|null} */
@@ -522,25 +566,23 @@ export function nextStep(state) {
  * alone could still say `complete`: this never does, and `next` says what to do.
  * @param {SetupState} state @param {StoppedNext} next
  */
-export const stoppedData = (state, next) => ({ ...statusData(state), complete: false, next })
+export const stoppedData = (state, next) => ({ ...progressData(state), complete: false, next })
 
 /**
- * The command that performs `step` for the chosen app: an app that runs already has no lab to boot, and setup registers it.
- * @param {SetupState} state @param {SetupStep} step @returns {string}
+ * The command that performs `step` for the chosen app. Only a lab that has to boot is booted by a command of its own: setup itself
+ * registers an app that runs already, and restores a lab that is kept (a boot would run its seeds again on its data).
+ * @param {SetupState} state @param {SetupStep} step @param {LabReturn} lab @returns {string}
  */
-const stepCommand = (state, step) => STEP_COMMANDS[step === 'lab_boot' && state.app?.kind === 'url' ? 'app' : step]
+const stepCommand = (state, step, lab) =>
+  STEP_COMMANDS[step === 'lab_boot' && (state.app?.kind === 'url' || lab === 'restore') ? 'app' : step]
 
-/**
- * `data` for `kovo status --json`: per-step status, what is done, and a discriminated `next` with the exact command.
- * @param {SetupState} state
- */
-export function statusData(state) {
-  const step = nextStep(state)
+/** Per-step status and what is done. @param {SetupState} state */
+function progressData(state) {
   const done = SETUP_STEPS.filter(s => state.steps[s].status === 'done')
   const skipped = SETUP_STEPS.filter(s => state.steps[s].status === 'skipped')
   const pending = SETUP_STEPS.filter(s => !isPassed(state.steps[s]))
   const steps = SETUP_STEPS.map(s => ({ step: s, ...state.steps[s] }))
-  const base = {
+  return {
     startedAt: state.startedAt,
     restartPending: state.restartPending,
     app: state.app,
@@ -551,9 +593,19 @@ export function statusData(state) {
     pending,
     steps,
   }
+}
+
+/**
+ * `data` for `kovo status --json`: {@link progressData} and a discriminated `next` with the exact command.
+ * @param {SetupState} state @param {LabReturn} lab `labReturn` of `setup-revival.mjs`
+ */
+export function statusData(state, lab) {
+  const step = nextStep(state)
+  const base = progressData(state)
   if (step === null) return { ...base, complete: true, next: { kind: 'complete' } }
   const rec = state.steps[step]
-  const command = (rec.status === 'failed' ? rec.command : undefined) ?? stepCommand(state, step)
+  // A boot that failed was asked for, or had no lab to restore: its own retry goes on.
+  const command = rec.status === 'failed' ? (rec.command ?? stepCommand(state, step, 'boot')) : stepCommand(state, step, lab)
   switch (rec.status) {
     case 'pending':
       return { ...base, complete: false, next: { kind: 'run', step, command } }

@@ -9,7 +9,7 @@ import { labsToBringBack, markKeptByUninstall, markStoppedByDown, rememberedLabF
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
-import { loadSetupState } from './setup-state.mjs'
+import { labBootedAt, loadSetupState } from './setup-state.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine['docker']} Docker
@@ -113,8 +113,9 @@ export async function stopAndKeepLabs(ctx, docker, home, isOurs) {
   /** @type {KeptLab[]} */
   const labs = []
   for (const project of found.projects.filter(isOurs)) {
-    markKeptByUninstall(home, project)
-    labs.push({ project, repo: labFolder(ctx, home, project), stop: await stopLab(ctx, docker, home, project) })
+    const repo = labFolder(ctx, home, project)
+    markKeptByUninstall(home, project, repo === null ? null : labBootedAt(loadSetupState(home, ctx.now()), repo))
+    labs.push({ project, repo, stop: await stopLab(ctx, docker, home, project) })
   }
   return { kind: 'done', labs }
 }
