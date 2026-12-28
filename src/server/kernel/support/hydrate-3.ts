@@ -950,6 +950,29 @@ function issuedArtifactResource(
     (prg?.digest === replayed ? prg.resource : '')
   return resource && !requestPresentsArtifact(e, plane, replayed) ? resource : ''
 }
+/**
+ * The source only issued, forwarded or opened the replayed link for the replayed resource itself, and served no tenant or
+ * scope the replay did not: one object, one link, so the opener's own persona tenant is no scope the link crossed from.
+ */
+function linkUsedOnOwnResource(
+  sE: HEntry | undefined,
+  presented: string | undefined,
+  prg: ReturnType<typeof prgIssuedArtifact>,
+  [s, r]: readonly [HostAuthzDimension, HostAuthzDimension],
+  replayed: string | undefined,
+): boolean {
+  if (!replayed || !r.requestSignedResource) return false
+  const named = [
+    { digest: extractIssuedSigDigest(sE), resource: s.issuedSignedResource },
+    { digest: prg?.digest, resource: prg?.resource },
+    { digest: presented, resource: s.requestSignedResource },
+  ]
+  return (
+    named.some(l => l.digest === replayed && l.resource === r.requestSignedResource) &&
+    [...s.responseTenants].every(t => r.responseTenants.has(t)) &&
+    (!s.responseScope || !r.responseScope || s.responseScope === r.responseScope)
+  )
+}
 export function hydrateCryptoScope(h: HCtx): void {
   const { out, idx } = h
   rolesOf(h, CRYPTO_ROLES)
@@ -1049,6 +1072,12 @@ export function hydrateCryptoScope(h: HCtx): void {
       ? ''
       : issuedArtifactResource(sE, planes[1], rArt, sDim.issuedSignedResource, prg),
     rSigned = bind.bearer ? '' : rDim.requestSignedResource
+  // Veto evidence, never scope credit: a link the source issued, forwarded or presented for the replayed resource itself.
+  const sPresented =
+      planes[1].kind === 'carried' && planes[1].artifact ? sDim.requestSignedResource : '',
+    sVeto =
+      sSigned ||
+      ([sDim.issuedSignedResource, prg?.resource, sPresented].includes(rSigned) ? rSigned : '')
   const srcT = bind.bearer ? sDim.personaTenant : artSrcT,
     rSelT = bind.bearer
       ? selectHostBoundCryptoTargetTenant(rDim.responseTenants, srcT, hostKnown)
@@ -1059,10 +1088,12 @@ export function hydrateCryptoScope(h: HCtx): void {
       srcT ||
       rDim.tenant
     : artDstT
+  const presented = planes[1].kind === 'carried' ? planes[1].artifact : undefined,
+    ownUse = !bind.bearer && linkUsedOnOwnResource(sE, presented, prg, [sDim, rDim], rArt)
   if (postRb) out.persistedImpact = true
-  if (srcT) out.sourceTenant = srcT
+  if (ownUse ? dstT : srcT) out.sourceTenant = ownUse ? dstT : srcT
   if (dstT) out.targetTenant = dstT
-  if (sSigned) out.sourceSignedResource = sSigned
+  if (sVeto) out.sourceSignedResource = sVeto
   if (rSigned) out.targetSignedResource = rSigned
   const bearerAuth =
     bind.bearer && dstT && dstT !== srcT
@@ -1077,13 +1108,15 @@ export function hydrateCryptoScope(h: HCtx): void {
     ? bearerKnown
       ? [`tenant:${srcT}`, `tenant:${dstT}`]
       : ['', '']
-    : sSigned && rSigned && sSigned !== rSigned
-      ? [`resource:${sSigned}`, `resource:${rSigned}`]
-      : sDim.responseScope && rDim.responseScope
-        ? [sDim.responseScope, rDim.responseScope]
-        : sSigned && rSigned
-          ? [`resource:${sSigned}`, `resource:${rSigned}`]
-          : [srcT ? `tenant:${srcT}` : '', dstT ? `tenant:${dstT}` : '']
+    : ownUse
+      ? [`resource:${rSigned}`, `resource:${rSigned}`]
+      : sSigned && rSigned && sSigned !== rSigned
+        ? [`resource:${sSigned}`, `resource:${rSigned}`]
+        : sDim.responseScope && rDim.responseScope
+          ? [sDim.responseScope, rDim.responseScope]
+          : sSigned && rSigned
+            ? [`resource:${sSigned}`, `resource:${rSigned}`]
+            : [srcT ? `tenant:${srcT}` : '', dstT ? `tenant:${dstT}` : '']
   if (srcS) out.sourceScope = srcS
   if (dstS) out.targetScope = dstS
   out.tamperedSignatureDigest = bind.tampered

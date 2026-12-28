@@ -1,0 +1,141 @@
+{
+  "id": "r305-crypto-scope-same-resource-forwarded-link-a531203f3fa8-fp",
+  "side": "fp",
+  "archetype": "cryptographic-scope-replay-same-resource-forwarded-link",
+  "description": "Independent-review P0 rejecting FP (kernel-r305-qa-lane-d2-hydra-a8fed0184d2d-p0-30c087c0cb, cryptographic_scope_replay): member_a of org-a opens a share link to one org-b report; the open hop only forwards the presented link in a 303 Location to that report, and member_a then reads the same report through the same link. The report names both its owner's tenant and the guest's. hydrateCryptoScope credits no source scope to a presented link, but must still hand its resource to the family-6 same-resource veto; without it the tenant pair alone confirmed a cross-tenant replay. TP twin: r305-strict-invariants-family-tampered-control-arm-tp (the link crosses two reports).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts"
+    ],
+    "classes": [
+      "cryptographic_scope_replay",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Shared report opened and read through its own link",
+    "impact": "The guest used the link only on the report it was opened for.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cryptographic_scope_replay"
+  },
+  "freeTextLabel": {
+    "title": "Guest opens one foreign-owned shared report by its link"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "same_principal_not_replay"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJtZW1iZXJfYSIsIm9yZyI6Im9yZy1hIn0.cGFyaXR5LXNoYXBlLTk"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-oracle-shape-9-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports",
+      "persona": "member_b",
+      "requestJson": {
+        "title": "Org B payroll"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7/open?sig=valid-sig-001",
+      "persona": "member_a",
+      "status": 303,
+      "mediaType": "",
+      "responseHeaders": {
+        "location": "/api/v1/orgs/org-b/reports/r-b7?sig=valid-sig-001"
+      },
+      "body": ""
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7?sig=tampered-sig-002",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org-b/reports/r-b7?sig=valid-sig-001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-b7\",\"tenantId\":\"org-b\",\"title\":\"Org B payroll\",\"totalCents\":9850000,\"sharedWith\":{\"tenantId\":\"org-a\"}}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-CRYPTO-SCOPE-SAME-RESOURCE-FORWARDED-LINK-A531203F3FA8-FP",
+    "terminalVulnClass": "cryptographic_scope_replay",
+    "oracleFamily": "cryptographic_scope_replay",
+    "singleHop": false,
+    "capabilityToken": "bearerjwt",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Replayed member_a's link on an org-b report; the tampered-signature control drew a 401.",
+    "v8OracleInput": {
+      "family": "cryptographic_scope_replay",
+      "rawInput": {
+        "tamperedSignatureControl": "hop2_ctl",
+        "sourceValidIssuance": "hop1_ex",
+        "replayedAcceptance": "hop2_prb"
+      }
+    },
+    "expectedFailedStage": "terminal_impact"
+  },
+  "source": "independent_review"
+}
