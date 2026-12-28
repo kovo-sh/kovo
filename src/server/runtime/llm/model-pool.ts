@@ -6,7 +6,7 @@
 import type { RoleAffinity } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeEnv } from '../../core/fx/runtime-env.ts'
-import { FAILURE_POLICY, failureKindPolicy, isPeakLoadRejection } from './failure-policy.ts'
+import { FAILURE_POLICY, failureKindPolicy, isPeakLoadRejection, isRetryableErrorFrame } from './failure-policy.ts'
 import type { ResolvedModelProfile } from './model-settings.ts'
 import type { ProviderFailureCode } from './retry-backoff.ts'
 import {
@@ -25,9 +25,14 @@ interface PoolFailure {
   readonly retryable: boolean
   readonly status?: number
   readonly retryAfterMs?: number
+  /** Reported by a streamed error frame (`ProviderFailureError.fromErrorFrame`). */
+  readonly fromErrorFrame?: boolean
+  readonly providerErrorStatus?: number
 }
 
 interface PoolRetryContext {
+  /** The provider answered with a stream before the attempt failed. */
+  readonly streamAccepted: boolean
   readonly isLastCandidate: boolean
   /** Same-candidate attempt index (0 = first try on this candidate). */
   readonly attempt: number
@@ -116,18 +121,20 @@ export function canFailover(
 }
 
 /**
- * The one same-profile retry of a peak-load rejection (429 / 529) in ms, or `null` when it is not one, asks for a longer
- * wait than `maxWarmRetryAfterMs`, or the retry is spent. Such a rejection usually clears within seconds, while a failover
+ * The one same-profile retry of a peak-load rejection (429 / 529) or a retryable streamed error frame in ms, or `null`
+ * when it is neither, came from an accepted stream that broke without an error frame, asks for a longer wait than
+ * `maxWarmRetryAfterMs`, or the retry is spent. Such a rejection usually clears within seconds, while a failover
  * re-prefills the prompt on a cold sibling and holds the profile demoted. Shared by `providerPool` and the v9 turn driver;
- * callers ask only while the provider has accepted no stream, and record no health failure when a wait is returned.
+ * callers ask only while the attempt has produced no output, and record no health failure when a wait is returned.
  */
 export function planPeakLoadRetry(
   failure: PoolFailure,
-  ctx: Pick<PoolRetryContext, 'attempt' | 'transientAttempts' | 'maxTransportRetries' | 'random'>,
+  ctx: Pick<PoolRetryContext, 'streamAccepted' | 'attempt' | 'transientAttempts' | 'maxTransportRetries' | 'random'>,
 ): number | null {
   const { retryable, hard, retryAfterMs } = failure
   const { transientAttempts, maxTransportRetries, random } = ctx
-  if (ctx.attempt !== 0 || !isPeakLoadRejection(failure)) return null
+  const warm = isRetryableErrorFrame(failure) || (!ctx.streamAccepted && isPeakLoadRejection(failure))
+  if (ctx.attempt !== 0 || !warm) return null
   if ((retryAfterMs ?? 0) > FAILURE_POLICY.transport.maxWarmRetryAfterMs) return null
   const retries = shouldRetryProviderTransport({
     ...{ retryable, hard, transientAttempts, maxTransportRetries },
@@ -137,7 +144,7 @@ export function planPeakLoadRetry(
 }
 
 export type SameProfileRetry =
-  /** The first peak-load rejection: not yet evidence against the profile, so its health failure is not recorded. */
+  /** The first peak-load rejection or retryable error frame: no evidence against the profile yet, so none is recorded. */
   | { readonly kind: 'peak_load'; readonly waitMs: number }
   /** The last candidate's bounded transport retry; its failure is recorded. */
   | { readonly kind: 'transport'; readonly waitMs: number }
@@ -149,6 +156,8 @@ export function planSameProfileRetry(
 ): SameProfileRetry | null {
   const peakLoadMs = planPeakLoadRetry(failure, ctx)
   if (peakLoadMs !== null) return { kind: 'peak_load', waitMs: peakLoadMs }
+  // An accepted stream is re-sent only for that one retry: after it, only a sibling may take over.
+  if (ctx.streamAccepted) return null
   const { maxBackoffMs, maxRetryAfterSleepMs } = FAILURE_POLICY.transport
   const retries = shouldRetryProviderTransport({
     retryable: failure.retryable,

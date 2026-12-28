@@ -1,5 +1,5 @@
 /**
- * The v9 turn's one same-profile retry of a peak-load rejection (429 / 529).
+ * The v9 turn's one same-profile retry of a peak-load rejection (429 / 529) or of a retryable error frame.
  *
  * The rejected attempt is not recorded on the run-shared circuit, so it neither demotes the profile for the failback hold
  * nor moves the turn to a cold sibling; only the retry's own failure does. The plan is the one the runtime `providerPool`
@@ -8,6 +8,7 @@
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { planPeakLoadRetry } from '../runtime/llm/model-pool.ts'
+import { redact, type NamedSecret } from '../redact.ts'
 import type { ProviderFailureError } from '../runtime/llm/provider-core-errors.ts'
 import type { Run, Store } from '../store.ts'
 import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
@@ -21,14 +22,29 @@ export interface PeakLoadRetryInput {
   readonly horizon: StallCreditedRunTimeHorizon
   readonly req: Option7TurnRequest
   readonly profileId: string
-  /** The attempt's typed failure when the provider refused it before accepting a stream, else `null`. */
+  readonly secrets: readonly NamedSecret[]
+  /** The attempt's typed failure when it produced no output, else `null`. */
   readonly rejection: ProviderFailureError | null
+  /** The provider answered with a stream before the attempt failed. */
+  readonly streamAccepted: boolean
   /** Attempts this turn already sent to the profile before the rejected one. */
   readonly attempt: number
   /** Peak-load retries this turn already spent on any profile. */
   readonly spentRetries: number
   /** The caller's re-send budget; absent: one per turn, like a multi-profile `providerPool` call. */
   readonly maxTransportRetries?: number
+}
+
+/** The provider's own error `code` / `type` of a failure, for run events; empty when no error frame reported it. */
+export function providerErrorFields(
+  failure: ProviderFailureError | null | undefined,
+  secrets: readonly NamedSecret[],
+): { readonly providerErrorCode?: string; readonly providerErrorType?: string } {
+  const { providerErrorCode: code, providerErrorType: type } = failure ?? {}
+  return {
+    ...(code === undefined ? {} : { providerErrorCode: redact(code, secrets) }),
+    ...(type === undefined ? {} : { providerErrorType: redact(type, secrets) }),
+  }
 }
 
 /**
@@ -39,6 +55,7 @@ export async function awaitPeakLoadRetry(input: PeakLoadRetryInput): Promise<num
   const { rejection, req, profileId, runtime } = input
   if (rejection === null) return null
   const waitMs = planPeakLoadRetry(rejection, {
+    streamAccepted: input.streamAccepted,
     attempt: input.attempt,
     transientAttempts: input.spentRetries,
     maxTransportRetries: input.maxTransportRetries ?? 1,
@@ -56,6 +73,7 @@ export async function awaitPeakLoadRetry(input: PeakLoadRetryInput): Promise<num
         profileId,
         failureKind: rejection.kind,
         status: rejection.status ?? null,
+        ...providerErrorFields(rejection, input.secrets),
         retryAfterMs: rejection.retryAfterMs ?? null,
         waitMs,
       },

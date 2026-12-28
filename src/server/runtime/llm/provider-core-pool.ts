@@ -198,19 +198,18 @@ async function* runPoolRound(
       if (settled.kind === 'final') return true
 
       const { typed, attempt } = settled
-      // An accepted stream that failed is not re-sent to the profile that failed it: only a sibling may take over.
-      const retry = attempt.streamAccepted
-        ? null
-        : planSameProfileRetry(typed, {
-            isLastCandidate: idx === ordered.length - 1,
-            attempt: sameProfileAttempt,
-            transientAttempts: state.transientAttempts,
-            maxTransportRetries,
-            baseMs: ctx.retryBaseMs,
-            random: defaultRuntimeEnv().random,
-          })
+      const retry = planSameProfileRetry(typed, {
+        streamAccepted: attempt.streamAccepted,
+        isLastCandidate: idx === ordered.length - 1,
+        attempt: sameProfileAttempt,
+        transientAttempts: state.transientAttempts,
+        maxTransportRetries,
+        baseMs: ctx.retryBaseMs,
+        random: defaultRuntimeEnv().random,
+      })
       const retryMs = retry?.waitMs ?? null
-      // A first peak-load rejection says nothing of the profile's health yet: only its failed retry opens a cooldown.
+      // A first peak-load rejection or error frame is no evidence of the profile's health yet: only its failed retry
+      // opens a cooldown.
       if (retry?.kind !== 'peak_load') ctx.noteCandidateFailure(candidate, typed, route.sessionKey)
       state.exhaustion.note(typed)
       if (typed.kind === 'context_overflow')

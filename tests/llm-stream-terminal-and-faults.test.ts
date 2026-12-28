@@ -342,16 +342,18 @@ test('one delta walk: mirrored reasoning is redacted twice but billed once', () 
 describe('an accepted HTTP 200 fails over until the model produces output', () => {
   const created: Wire = { type: 'response.created', response: { id: 'r', status: 'in_progress' } }
   const overloaded: Wire = { type: 'error', error: { code: 'server_error', message: 'overloaded' } }
-  const faults: readonly [string, (res: ServerResponse) => void][] = [
-    ['an in-stream error frame', res => res.end(sse([created, overloaded]))],
-    ['a keepalive then a stall', res => res.write(': PROCESSING\n\n' + sse([created]))],
+  // Only an error frame earns the primary its one re-send; a stall or reset moves to the backup at once.
+  const faults: readonly [string, (res: ServerResponse) => void, number][] = [
+    ['an in-stream error frame', res => res.end(sse([created, overloaded])), 2],
+    ['a keepalive then a stall', res => res.write(': PROCESSING\n\n' + sse([created])), 1],
     [
       'a keepalive then a reset',
       res => res.write(': PROCESSING\n\n', () => setTimeout(() => res.destroy(), 20)),
+      1,
     ],
   ]
-  for (const [name, fault] of faults) {
-    test(`${name} is served by the backup after one attempt, with one start event`, async t => {
+  for (const [name, fault, attempts] of faults) {
+    test(`${name} is served by the backup after ${attempts} primary attempt(s), with one start event`, async t => {
       const primary = await loopback(t, fault)
       const backup = await loopback(t, res => res.end(sse(completedTurn)))
       const pool = [profile('a', primary.endpoint, 200), profile('b', backup.endpoint)]
@@ -363,7 +365,7 @@ describe('an accepted HTTP 200 fails over until the model produces output', () =
         type => types.push(type),
       )
       assert.equal(textOf(result.content), answer)
-      assert.deepEqual([primary.calls(), backup.calls()], [1, 1])
+      assert.deepEqual([primary.calls(), backup.calls()], [attempts, 1])
       assert.equal(types.filter(type => type === 'start').length, 1)
       assert.ok(!types.includes('error'))
     })
@@ -384,15 +386,19 @@ describe('an accepted HTTP 200 fails over until the model produces output', () =
     assert.deepEqual([primary.calls(), backup.calls()], [1, 0])
   })
 
-  test('a lone profile is not re-sent a prompt whose stream it already accepted', async t => {
-    const server = await loopback(t, res => res.end(sse([created, overloaded])))
-    const result = await drive(
-      options => provider(profile('a', server.endpoint), 'solo', options),
-      'run-solo-accepted',
-    )
-    assert.equal(result.stopReason, 'error')
-    assert.equal(server.calls(), 1)
-  })
+  for (const [name, frames, calls] of [
+    ['cut without an error frame is not re-sent', [created], 1],
+    ['ended by an error frame is re-sent once', [created, overloaded], 2],
+  ] as const)
+    test(`a lone profile's accepted stream ${name}`, async t => {
+      const server = await loopback(t, res => res.end(sse(frames)))
+      const result = await drive(
+        options => provider(profile('a', server.endpoint), 'solo', options),
+        `run-solo-accepted-${calls}`,
+      )
+      assert.equal(result.stopReason, 'error')
+      assert.equal(server.calls(), calls)
+    })
 
   test('overlapping calls on one pool each surface their own failure', async () => {
     let calls = 0
