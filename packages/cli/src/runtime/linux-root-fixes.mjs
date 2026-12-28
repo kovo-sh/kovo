@@ -5,8 +5,8 @@ import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
 } from './chromium-userns.mjs'
 import {
-  APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run,
-  runtimeDir, shQuote, systemPath,
+  APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, listDir, readOrNull, RESUME_COMMAND, rootRunner,
+  run, runtimeDir, shQuote, systemPath,
 } from './linux-host.mjs'
 import { recordKvmGroupAsk } from './linux-kvm.mjs'
 import { kvmGroupRoute, userBus } from './linux-session.mjs'
@@ -306,9 +306,16 @@ async function moduleFix(ctx, name, change) {
   return { kind: 'step', step }
 }
 
-/** Other kernels' modules are installed but not the running one's. Without any `/lib/modules` a restart would change nothing. */
+/**
+ * Another kernel's modules are installed (its folder has depmod's list) but not the running one's. With no other kernel to
+ * start, as in a container whose `/lib/modules` is missing or empty, a restart would change nothing.
+ */
 async function kernelFilesGone(ctx, release) {
-  return release !== '' && (await exists(ctx, '/lib/modules')) && !(await exists(ctx, `/lib/modules/${release}`))
+  if (release === '' || (await exists(ctx, `/lib/modules/${release}`))) return false
+  for (const other of await listDir(ctx, '/lib/modules')) {
+    if (await exists(ctx, `/lib/modules/${other}/modules.dep`)) return true
+  }
+  return false
 }
 
 /** Is the kernel module loaded, or built into the running kernel? */

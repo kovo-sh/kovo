@@ -74,6 +74,16 @@ export async function readOrNull(ctx, path) {
   }
 }
 
+/** The names in directory `path`; none when it is missing or unreadable. @param {RuntimeCtx} ctx @param {string} path */
+export async function listDir(ctx, path) {
+  try {
+    return await ctx.fs.readdir(path)
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'EACCES') return []
+    throw err
+  }
+}
+
 export async function run(ctx, cmd, args, env = ctx.env) {
   return ctx.exec(cmd, args, { env, timeoutMs: QUERY_TIMEOUT_MS })
 }
