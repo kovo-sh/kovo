@@ -66,7 +66,7 @@ async function cancelledBoot(h) {
     schema: jobs.JOB_SCHEMA,
     kind: 'running',
     pid: process.pid,
-    task: { kind: 'lab_boot', repo: h.repo, source: 'host', labRoot: h.repo },
+    task: { kind: 'lab_boot', repo: h.repo, source: { kind: 'host', path: h.repo } },
     startedAt: Date.now(),
     progress: { label: 'building web', step: 3, total: 8 },
   })

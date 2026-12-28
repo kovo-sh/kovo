@@ -444,7 +444,7 @@ function bootWorld(
       },
       {
         repo,
-        labRoot: repo,
+        labSource: async () => ({ kind: 'host', path: repo }),
         composeFile: labBootCli.LAB_COMPOSE_FILE,
         service: 'web',
         port: 3000,

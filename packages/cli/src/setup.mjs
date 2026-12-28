@@ -38,7 +38,6 @@ import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } fr
 import { settleSkippedSignIn } from './signin-failure.mjs'
 import {
   handleRestart,
-  labSource,
   notifyStopped,
   setupSurface,
   windowOutput,
@@ -49,6 +48,7 @@ import {
   connectModel,
   emitRuntimeIssue,
   failed,
+  keyRedoData,
   localConnection,
   liveSignInUrl,
   modelKeyProgress,
@@ -62,11 +62,13 @@ import {
   STEP_COMMAND_RESUME,
 } from './setup-recovery.mjs'
 import {
+  bootSource,
   dropReadyOfDownLab,
   emitRunning,
   installRuntimeJob,
   JOB_WAIT_MS,
   LAB_BOOT,
+  labBootTask,
   labData,
   kovoFixes,
   labBootFixes,
@@ -244,7 +246,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const live = await reviveStack(local, home, state, deps, deadline, announce, reader)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
-  const lab = live.lab === 'proven' ? live : await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader)
+  const lab = live.lab === 'proven' ? live : await reviveOrRebootLab(ctx, local, home, state, deps, deadline, announce, reader)
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
   const finishSkipped = flags['model-key'] || flags['key-stdin']
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
@@ -253,13 +255,10 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags))
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
     if (outcome.kind !== 'done' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
-    if (outcome.kind !== 'done')
-      return emit(
-        outcome.kind === 'needs_human' ? 'needs_human' : 'error',
-        outcome.reason,
-        { ...statusData(state), ...outcome.data },
-        outcome.fixes ?? outcome.remediation,
-      )
+    if (outcome.kind !== 'done') {
+      const status = outcome.kind === 'needs_human' ? 'needs_human' : 'error'
+      return emit(status, outcome.reason, keyRedoData(state, outcome), outcome.fixes ?? outcome.remediation)
+    }
     state = advance(home, 'model_key', outcome, ctx.now())
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
@@ -350,27 +349,16 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         }
         const repo = state.app.path
         await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
-        const live = liveLabBoot(home, repo, ctx.now())
-        const consent = live ? { kind: 'boot' } : labBootConsent(state, repo)
+        const consent = liveLabBoot(home, repo, ctx.now()) ? { kind: 'boot' } : labBootConsent(state, repo)
         if (consent.kind === 'ask') {
           const fixes = [remediation('Boot the lab once its files are written', LAB_BOOT)]
           outcome = { kind: 'pending', status: 'ok', reason: consent.reason, fixes }
           break
         }
-        const source = live?.source ?? (await labSource(ctx, deps, runtime, repo))
-        if (source.kind === 'blocked') {
-          outcome = failed(redactText(source.reason), [remediation('Retry the lab boot', LAB_BOOT)])
-          break
-        }
-        const projectId = labProjectId(state, repo)
-        const task = live?.task ?? {
-          kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE,
-          service: null, port: null, projectId, learnBuildHosts: false,
-        }
-        const poll = await pollLabTask(local, home, task, deps, deadline, reader)
+        const poll = await pollLabTask(local, home, setupLabBoot(state, repo), deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
-        outcome = labOutcome(result, { ...labData(result), source })
+        outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) })
         if (result.kind === 'ready') learned = buildHostsNote(result.buildHosts)
         break
       }
@@ -414,7 +402,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
   // before the lab answers again.
   if (!revivedOnly) {
-    const after = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader)
+    const after = await reviveOrRebootLab(ctx, local, home, state, deps, deadline, announce, reader)
     if (after.kind !== 'live') return emitLabRevival(emit, state, after)
   }
   // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
@@ -458,29 +446,26 @@ function emitLabRevival(emit, state, lab) {
 }
 
 /**
- * Restore a booted lab that went down; boot it again (reusing setup's project) when Kovo has no record of it. A poll
- * of a reboot under way keeps its task and source: the repo is copied (into the WSL distro) only when a boot starts.
+ * Restore a booted lab that went down; boot it again (reusing setup's project) when Kovo has no record of it, or join
+ * the reboot already under way.
  * @param {import('./setup-jobs.mjs').JobReader} reader
  * @returns {Promise<Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'unrecorded' }>
  *   | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>>} `ask`: its files changed since that boot
  */
-async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader) {
+async function reviveOrRebootLab(ctx, local, home, state, deps, deadline, announce, reader) {
   const lab = await reviveLab(local, home, state, deps, deadline, announce, reader)
   if (lab.kind !== 'unrecorded') return lab
   const repo = state.app.path
-  const live = liveLabBoot(home, repo, ctx.now())
-  if (live) return rebootLab(local, home, live.task, deps, deadline, announce, reader)
-  const consent = labBootConsent(state, repo)
+  const consent = liveLabBoot(home, repo, ctx.now()) ? { kind: 'boot' } : labBootConsent(state, repo)
   if (consent.kind === 'ask') return consent
-  const source = await labSource(ctx, deps, runtime, repo)
-  if (source.kind === 'blocked') return { kind: 'failed', result: { kind: 'error', reason: redactText(source.reason), fixes: [] } }
-  const projectId = labProjectId(state, repo)
-  const task = {
-    kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE,
-    service: null, port: null, projectId, learnBuildHosts: false,
-  }
-  return rebootLab(local, home, task, deps, deadline, announce, reader)
+  return rebootLab(local, home, setupLabBoot(state, repo), deps, deadline, announce, reader)
 }
+
+/** The boot setup itself starts: the default lab file and entry, in the project setup already registered. */
+const setupLabBoot = (state, repo) =>
+  labBootTask(repo, {
+    composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false,
+  })
 
 /** A start job that did not leave Kovo live. @param {import('./setup-jobs.mjs').StackRevival} started */
 function emitStart(emit, state, step, started) {

@@ -44,7 +44,7 @@ function labWorld(t) {
   })
   const names = { start: 'start', lab_boot: labJobName(h.repo) }
   const bootTask = {
-    ...{ kind: 'lab_boot', repo: h.repo, labRoot: h.repo, source: 'host' },
+    ...{ kind: 'lab_boot', repo: h.repo, source: { kind: 'host', path: h.repo } },
     ...{ composeFile: '.kovo/lab.compose.yml', service: null, port: null },
     ...{ projectId: null, learnBuildHosts: false },
   }

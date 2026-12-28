@@ -202,7 +202,13 @@ function appLab(t, manifest) {
       runner: async () => assert.fail('a plain folder never runs git'),
     }
     const result = await labBoot(ctx, {
-      ...{ repo, labRoot: repo, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 },
+      ...{
+        repo,
+        labSource: async () => ({ kind: 'host', path: repo }),
+        composeFile: LAB_COMPOSE_FILE,
+        service: 'web',
+        port: 3000,
+      },
       engine: withEgressFakes(engine, { calls, buildLog }),
       rpc: async name => answers[name] ?? assert.fail(name),
       home: join(root, 'home'),

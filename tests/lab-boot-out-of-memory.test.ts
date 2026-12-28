@@ -185,7 +185,7 @@ async function bootWithBuild(t: test.TestContext, build: Res) {
     { cwd: f.repo, now: () => 0, sleep: async () => {}, runner: async () => assert.fail('no git') },
     {
       repo: f.repo,
-      labRoot: f.repo,
+      labSource: async () => ({ kind: 'host', path: f.repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: null,
       port: null,

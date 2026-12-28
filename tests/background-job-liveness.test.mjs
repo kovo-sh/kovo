@@ -336,7 +336,7 @@ test('lab boot reports the image, step and last output line while it builds, wit
     },
     {
       repo,
-      labRoot: repo,
+      labSource: async () => ({ kind: 'host', path: repo }),
       composeFile: lab.LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,

@@ -1,0 +1,75 @@
+// Everything a lab boot writes into the repo's `.kovo/` before the engine reads it: the lab's own sign-in clients and
+// Supabase keys (`.kovo/.env`), `.kovo/.gitignore`, and vendor decisions with the keys of their fakes. `labBoot` runs this
+// first and only then asks for the copy the engine reads (`input.labSource`), whose answer is the only path of the repo the
+// boot hands the engine. A new writer belongs in here: there is no engine path yet, so it cannot run after the copy.
+// (The one later write is the build hosts a build just learned, `lab-build-hosts.mjs`: only Kovo reads them, on the host.)
+import { existsSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { redactText } from './fix-prompt.mjs'
+import { labClerkWiring, prepareLabClerk } from './lab-clerk.mjs'
+import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
+import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
+import { prepareLabRepo } from './lab-repo-config.mjs'
+import { mintLabSupabase, SUPABASE_NAME } from './lab-supabase.mjs'
+import { readLabSupabase } from './lab-supabase-config.mjs'
+import { settleLabVendors } from './lab-vendors.mjs'
+
+/**
+ * @typedef {{ kind: 'written', repoDir: string, composePath: string, shown: string, project: string,
+ *   git: import('./lab-repo-copy.mjs').GitRunner,
+ *   signInFile: Exclude<ReturnType<typeof readLabSignIn>, { kind: 'invalid' }>,
+ *   supabase: Exclude<ReturnType<typeof readLabSupabase>, { kind: 'invalid' }>,
+ *   prepared: Extract<import('./lab-repo-config.mjs').LabRepoPreflight, { kind: 'prepared' }>,
+ *   vendors: import('./lab-vendors.mjs').VendorReport[],
+ *   clerk: Exclude<Awaited<ReturnType<typeof prepareLabClerk>>, { kind: 'failed' }>,
+ *   clerked: ReturnType<typeof labClerkWiring> }} WrittenLabFiles `repoDir`, `composePath`: host paths; `shown`: the lab
+ *   file, repo-relative POSIX
+ * @typedef {WrittenLabFiles | { kind: 'refused', fixBy: 'compose_file' | 'kovo', hint: string }
+ *   | Extract<import('./lab-boot.mjs').LabBootResult, { kind: 'lab_file_missing' | 'vendor_choice' }>} LabFiles
+ */
+
+/** @param {'compose_file' | 'kovo'} fixBy @param {string} hint @returns {Extract<LabFiles, { kind: 'refused' }>} */
+const refused = (fixBy, hint) => ({ kind: 'refused', fixBy, hint })
+
+/**
+ * Check the lab file is there, then write and read back the repo's lab config. The engine is not touched.
+ * @param {import('./lab-boot.mjs').LabCtx} ctx @param {import('./lab-boot.mjs').LabBootInput} input
+ * @param {import('./lab-boot.mjs').LabBootSecrets} secrets filled with the `.kovo/.env` values once read (`lab`) and the
+ *   Clerk keys compose gets as process env
+ * @returns {Promise<LabFiles>}
+ */
+export async function writeLabFiles(ctx, input, secrets) {
+  const repoDir = resolve(ctx.cwd, input.repo)
+  const composePath = isAbsolute(input.composeFile) ? input.composeFile : resolve(repoDir, input.composeFile)
+  const rel = relative(repoDir, composePath)
+  if (!rel.startsWith(`.kovo${sep}`) || rel.split(sep).includes('..')) {
+    const right = join(repoDir, LAB_COMPOSE_FILE)
+    return refused('compose_file', `${composePath} is outside ${join(repoDir, '.kovo')}. Write the lab compose file to ${right}.`)
+  }
+  if (!existsSync(composePath)) return { kind: 'lab_file_missing', path: composePath }
+  if (!statSync(composePath).isFile())
+    return refused('compose_file', `${composePath} is not a file. Write the lab compose file there, then retry.`)
+  const git = args => ctx.runner('git', args, {})
+  // Before the lab file and `.kovo/.env` are read: the app's sign-in client id and secret must be in there.
+  const signInFile = readLabSignIn(repoDir)
+  if (signInFile.kind === 'invalid') return refused('compose_file', signInFile.reason)
+  mintSignInClients(repoDir, signInFile)
+  const project = labProjectName(repoDir)
+  const supabase = readLabSupabase(repoDir, signInFile, labAlias(project, SUPABASE_NAME))
+  if (supabase.kind === 'invalid') return refused('compose_file', supabase.reason)
+  mintLabSupabase(repoDir, supabase, ctx.now())
+  const prepared = await prepareLabRepo(repoDir, git)
+  if (prepared.kind === 'refused') return refused('compose_file', redactText(prepared.hint))
+  secrets.lab.push(...prepared.secrets)
+  const settled = await settleLabVendors(repoDir)
+  if (settled.kind === 'invalid') return refused('compose_file', settled.reason)
+  if (settled.kind === 'ask') return { kind: 'vendor_choice', reason: settled.reason, questions: settled.questions }
+  const { vendors } = settled
+  const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now, git }, { home: input.home, project, repo: repoDir, vendors })
+  if (clerk.kind === 'failed') return refused('kovo', clerk.reason)
+  const clerked = labClerkWiring(clerk, vendors, prepared.externalServices)
+  secrets.clerk.push(...clerked.secrets)
+  secrets.clerkFrom = clerked.from
+  const shown = rel.split(sep).join('/')
+  return { kind: 'written', repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked }
+}

@@ -76,7 +76,7 @@ async function booted(t, manifest) {
     { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
     {
       repo,
-      labRoot: repo,
+      labSource: async () => ({ kind: 'host', path: repo }),
       composeFile: LAB_COMPOSE_FILE,
       service: 'web',
       port: 3000,

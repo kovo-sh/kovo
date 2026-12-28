@@ -210,7 +210,7 @@ test('kovo lab boot stops for the vendor question before touching the engine', a
   }
   const result = await lab.labBoot(ctx, {
     repo,
-    labRoot: repo,
+    labSource: async () => ({ kind: 'host', path: repo }),
     composeFile: join('.kovo', 'lab.compose.yml'),
     service: null,
     port: null,
@@ -402,7 +402,7 @@ async function bootWith(t, repo, services) {
   }
   return lab.labBoot(ctx, {
     repo,
-    labRoot: repo,
+    labSource: async () => ({ kind: 'host', path: repo }),
     composeFile: join('.kovo', 'lab.compose.yml'),
     service: null,
     port: null,

@@ -1,5 +1,4 @@
 // Production ports of the setup commands (tests override them), and picking the app to test.
-import * as fsp from 'node:fs/promises'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown } from './lab-boot.mjs'
@@ -101,8 +100,6 @@ export async function pickApp(ctx, flags, deps, interactive) {
   return { kind: 'selected', app, crlfScripts: scripts }
 }
 
-const winCtx = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: () => ctx.homedir })
-
 /** Production ports; each setup command spreads them under its `overrides`. */
 export const setupDeps = {
   ...jobDeps,
@@ -136,5 +133,4 @@ export const setupDeps = {
   startImagePrefetch,
   notify: (ctx, title, body, url) => windows.notify(runtimeCommandContext(ctx), title, body, url),
   unregisterResumeTask: ctx => windows.unregisterResumeTask(runtimeCommandContext(ctx)),
-  importRepo: (ctx, repo) => windows.importRepo(winCtx(ctx), repo),
 }

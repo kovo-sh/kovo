@@ -284,7 +284,7 @@ test('a boot gives compose both keys as process env only: never argv, never the 
   }
   const result = await lab.labBoot(ctx, {
     repo,
-    labRoot: repo,
+    labSource: async () => ({ kind: 'host', path: repo }),
     composeFile: join('.kovo', 'lab.compose.yml'),
     service: null,
     port: null,

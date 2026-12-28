@@ -125,8 +125,7 @@ test('polling a running Windows lab boot keeps its distro copy: the repo is impo
   const task = {
     kind: 'lab_boot',
     repo: h.repo,
-    labRoot: '/var/lib/kovo/apps/repo-0123abcd',
-    source: 'distro',
+    source: { kind: 'distro', path: '/var/lib/kovo/apps/repo-0123abcd' },
     composeFile: '.kovo/lab.compose.yml',
     service: null,
     port: null,
@@ -148,6 +147,6 @@ test('polling a running Windows lab boot keeps its distro copy: the repo is impo
   })
   assert.equal(out.envelope?.status, 'ok', out.stdout)
   assert.deepEqual(out.data.job.progress, progress)
-  assert.deepEqual(out.data.source, { kind: 'distro', path: task.labRoot })
+  assert.deepEqual(out.data.source, { kind: 'distro', path: '/var/lib/kovo/apps/repo-0123abcd' })
   assert.deepEqual(h.win, [], 'a poll must not delete and re-copy the repo under the running build')
 })

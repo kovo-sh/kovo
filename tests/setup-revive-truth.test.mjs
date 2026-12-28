@@ -92,8 +92,7 @@ test('a lab removed after its reboot job ended is booted again, not reported rea
   const h = await finished(t)
   const boot = {
     repo: h.repo,
-    labRoot: h.repo,
-    source: 'host',
+    source: { kind: 'host', path: h.repo },
     composeFile: '.kovo/lab.compose.yml',
   }
   h.leftBehind(h.labJob, { kind: 'lab_boot', ...boot }, READY_LAB)

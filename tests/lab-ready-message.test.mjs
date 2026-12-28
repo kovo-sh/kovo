@@ -51,7 +51,7 @@ async function readyMessage(t, vendors, ports) {
     ...{
       kind: 'lab_boot',
       repo,
-      labRoot: repo,
+      labSource: async () => ({ kind: 'host', path: repo }),
       source: 'host',
       composeFile: '.kovo/lab.compose.yml',
     },

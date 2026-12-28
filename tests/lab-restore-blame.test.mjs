@@ -88,7 +88,14 @@ async function bootedLab(t) {
   const ready = await labBoot(
     { cwd: repo, ...clock, runner: async () => assert.fail('a plain folder never runs git') },
     {
-      ...{ repo, labRoot: repo, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000, engine },
+      ...{
+        repo,
+        labSource: async () => ({ kind: 'host', path: repo }),
+        composeFile: LAB_COMPOSE_FILE,
+        service: 'web',
+        port: 3000,
+        engine,
+      },
       rpc: async name => {
         if (name === 'createProject') return { id: '00000000-0000-4000-8000-0000000000eb' }
         if (name === 'registerLabVendorRoutes') return { hosts: [] }

@@ -2,7 +2,9 @@
 // `<repo>/.kovo/lab.compose.yml` on the user's sandbox engine (rootless Docker, the `kovo` WSL distro, Colima) and
 // Kovo only tests it. The server's own LabRunner stays refused behind docker-proxy; nothing here loosens that.
 //
-//   validate  `docker compose config --format json`, then the fail-closed policy (`lab-compose-policy.mjs`)
+//   files     everything Kovo writes to `.kovo/` (`lab-files.mjs`), then the copy of the repo the engine reads, if it needs one
+//   validate  `docker compose config --format json` (no blank `KOVO_...` variable, `lab-model.mjs`), then the fail-closed
+//             policy (`lab-compose-policy.mjs`)
 //   build     the engine pulls the Dockerfiles' base images on its normal network (`lab-base-images.mjs`), then
 //             `docker compose build <service>` per built service (failures carry that service's build log), with
 //             Kovo's buildx builder on a sealed build network (`lab-build.mjs`: package registries and listed hosts
@@ -30,7 +32,7 @@ import {
   rmSync,
   statSync,
 } from 'node:fs'
-import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
+import { basename, join, posix, win32 } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
@@ -57,14 +59,16 @@ import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.
 import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
-import { clerkSignIn, KOVO_CLERK_KEYS, labClerkWiring, prepareLabClerk, registerLabSignIn } from './lab-clerk.mjs'
+import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { buildLabel, buildSubject, labModelValues, valueMask, withBuildHeartbeat } from './lab-build-progress.mjs'
 import { LAB_EXT_SERVICE, LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
-import { LAB_BOOT_WAIT_MS, LAB_COMPOSE_FILE, LAB_UP_ARGS, labAlias, labProjectName } from './lab-engine.mjs'
+import { LAB_BOOT_WAIT_MS, LAB_UP_ARGS, labAlias } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
+import { writeLabFiles } from './lab-files.mjs'
+import { readLabModel } from './lab-model.mjs'
 import {
   boundedLogTail,
   buildFailureLog,
@@ -82,7 +86,6 @@ import { registerLabProject } from './lab-register.mjs'
 import {
   checkLabSourcesCommittable,
   labModelSources,
-  prepareLabRepo,
   scrubLabSecrets,
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
@@ -97,16 +100,16 @@ import {
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
-  labIssuerHosts, mintSignInClients, planLabIdp, probeLabIdp, readLabSignIn, signInReports, signInRoutes, signInWarnings,
+  labIssuerHosts, planLabIdp, probeLabIdp, signInReports, signInRoutes, signInWarnings,
 } from './lab-idp.mjs'
 import {
-  diagnoseSupabaseStart, mintLabSupabase, pullSupabaseImages, supabaseProbe, supabaseReports, SUPABASE_NAME, withLabSupabase,
+  diagnoseSupabaseStart, pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
 } from './lab-supabase.mjs'
 import { skippedMigrations } from './lab-supabase-migrations.mjs'
-import { readLabSupabase } from './lab-supabase-config.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
-import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
+import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
+import { normalizeRemediation } from './setup-recovery.mjs'
 import { parseComposePs } from './stack.mjs'
 
 export {
@@ -173,12 +176,14 @@ const LAB_ENV_FILES = [['.env.example'], ['.env'], ['.kovo', '.env']]
  *   and recreates the Kovo server (`stack.mjs` `enableLocalLab`)
  * @typedef {{ label: string, step: number, total: number | null }} LabProgress one human-readable boot stage
  * @typedef {{
- *   repo: string, labRoot: string, composeFile: string, service: string | null, port: number | null,
+ *   repo: string, labSource: () => Promise<import('./setup-windows.mjs').LabSource>, composeFile: string,
+ *   service: string | null, port: number | null,
  *   engine: LabEngine, rpc: LabRpc, home: string, enableLocalLab: EnableLocalLab,
  *   onProgress: (progress: LabProgress) => void, knownProjectId: string | null, learnBuildHosts: boolean,
  *   fetch: import('./lab-clerk.mjs').ClerkFetch,
- * }} LabBootInput `repo` is the host path; `labRoot` is the same repo as the engine sees it (the distro copy on
- *   the `kovo` WSL distro); `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
+ * }} LabBootInput `repo` is the host path; `labSource` copies the repo to where the engine reads it (when it cannot read
+ *   the host path) and names that path: called once, after Kovo's last write to `.kovo/` (`lab-files.mjs`);
+ *   `composeFile` is relative to `repo` and must live under `<repo>/.kovo/`; `onProgress`
  *   receives each stage (the background job publishes it for `kovo lab boot --json`); `knownProjectId` is the
  *   project setup already registered for this repo (reused when the lab record is gone), null when none;
  *   `learnBuildHosts`: `--learn-build-hosts`, learn the build hosts again (a lab with none recorded learns anyway); `fetch`
@@ -290,88 +295,39 @@ export async function labBoot(ctx, input) {
  */
 async function bootLab(ctx, input, secrets, egress) {
   const { engine } = input
-  const repoDir = resolve(ctx.cwd, input.repo)
-  const composePath = isAbsolute(input.composeFile)
-    ? input.composeFile
-    : resolve(repoDir, input.composeFile)
-  const rel = relative(repoDir, composePath)
-  if (!rel.startsWith(`.kovo${sep}`) || rel.split(sep).includes('..')) {
-    return failed(
-      'validate',
-      'compose_file',
-      [],
-      `${composePath} is outside ${join(repoDir, '.kovo')}. Write the lab compose file to ${join(repoDir, LAB_COMPOSE_FILE)}.`,
-    )
-  }
-  if (!existsSync(composePath)) return { kind: 'lab_file_missing', path: composePath }
-  if (!statSync(composePath).isFile()) {
-    return failed(
-      'validate',
-      'compose_file',
-      [],
-      `${composePath} is not a file. Write the lab compose file there, then retry.`,
-    )
-  }
-  const git = args => ctx.runner('git', args, {})
-  // Before the lab file and `.kovo/.env` are read: the app's sign-in client id and secret must be in there.
-  const signInFile = readLabSignIn(repoDir)
-  if (signInFile.kind === 'invalid') return failed('validate', 'compose_file', [], signInFile.reason)
-  mintSignInClients(repoDir, signInFile)
-  const project = labProjectName(repoDir)
-  const supabase = readLabSupabase(repoDir, signInFile, labAlias(project, SUPABASE_NAME))
-  if (supabase.kind === 'invalid') return failed('validate', 'compose_file', [], supabase.reason)
-  mintLabSupabase(repoDir, supabase, ctx.now())
-  const prepared = await prepareLabRepo(repoDir, git)
-  if (prepared.kind === 'refused') return failed('validate', 'compose_file', [], redactText(prepared.hint))
-  secrets.lab.push(...prepared.secrets)
-  const vendors = await settleLabVendors(repoDir)
-  if (vendors.kind === 'invalid') return failed('validate', 'compose_file', [], vendors.reason)
-  if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
-  const shown = rel.split(sep).join('/')
-  const clerk = await prepareLabClerk({ fetch: input.fetch, now: ctx.now, git }, { home: input.home, project, repo: repoDir, vendors: vendors.vendors })
-  if (clerk.kind === 'failed') return failed('validate', 'kovo', [], clerk.reason)
-  const clerked = labClerkWiring(clerk, vendors.vendors, prepared.externalServices)
-  secrets.clerk.push(...clerked.secrets)
-  secrets.clerkFrom = clerked.from
+  const files = await writeLabFiles(ctx, input, secrets)
+  if (files.kind === 'refused') return failed('validate', files.fixBy, [], files.hint)
+  if (files.kind !== 'written') return files
+  // Kovo's last write to `.kovo/` is behind us: only now does the engine get a path to read the repo from.
+  const source = await input.labSource()
+  if (source.kind === 'blocked')
+    return failed('start', 'kovo', [], redactText(source.reason), normalizeRemediation(source.remediation))
+  const labRoot = source.path
+  const { repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked } = files
   const envFiles = LAB_ENV_FILES.filter(segments => {
     const file = join(repoDir, ...segments)
     return existsSync(file) && statSync(file).isFile()
-  }).flatMap(segments => ['--env-file', engineJoin(input.labRoot, segments)])
-  const base = ['-p', project, '-f', engineJoin(input.labRoot, rel.split(sep)), ...envFiles]
+  })
+  const envArgs = envFiles.flatMap(segments => ['--env-file', engineJoin(labRoot, segments)])
+  const base = ['-p', project, '-f', engineJoin(labRoot, shown.split('/')), ...envArgs]
   const lab = (args, options) => engine.compose([...base, ...args], { ...options, env: clerked.env })
   const outOfMemory = (what, texts, inspect) =>
     diagnoseOutOfMemory(engine, { what, texts, project: inspect ? project : null, host: sandboxHost(input.home) })
 
   input.onProgress({ label: 'validating the lab file', step: 1, total: null })
   const normalized = await lab(['config', '--format', 'json'])
-  if (normalized.code !== 0) {
-    return failed(
-      'validate',
-      'compose_file',
-      [{ name: 'compose', healthy: false, logTail: boundedLogTail(output(normalized)) }],
-      `docker compose rejected ${shown}: ${lastLine(normalized)}. Fix the file, then retry.`,
-    )
-  }
-  let model
-  try {
-    model = JSON.parse(normalized.stdout)
-  } catch (error) {
-    return failed(
-      'validate',
-      'kovo',
-      [],
-      `Kovo could not read the normalized compose model: ${redactText(String(error), { max: 200 })}`,
-    )
-  }
   const text = readFileSync(composePath, 'utf8')
-  const policy = validateLabCompose(model, { root: input.labRoot, hostRoot: repoDir, project, text, shown })
+  const read = readLabModel(normalized, { text, shown, envFiles: envFiles.map(segments => join(repoDir, ...segments)) })
+  if (read.kind === 'refused') return failed('validate', read.fixBy, read.services, read.hint)
+  const { model } = read
+  const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return failed('validate', 'compose_file', policy.services, policy.hint)
   const { emulate } = policy
   const sidecars = [...new Set(emulate.probes.map(p => p.composeService))]
-  const fakes = await checkVendorFakes(repoDir, vendors.vendors, emulate.services)
+  const fakes = await checkVendorFakes(repoDir, vendors, emulate.services)
   if (fakes.kind === 'invalid') return failed('validate', 'compose_file', [], fakes.reason)
   if (fakes.kind === 'ask') return { kind: 'vendor_choice', reason: fakes.reason, questions: fakes.questions }
-  const sources = await checkLabSourcesCommittable(repoDir, git, labModelSources(model, input.labRoot), shown)
+  const sources = await checkLabSourcesCommittable(repoDir, git, labModelSources(model, labRoot), shown)
   if (sources.kind === 'refused') return failed('validate', 'compose_file', [], redactText(sources.hint))
   const entry = chooseLabEntry(model, wantedLabEntry(input.home, project, model, { service: input.service, port: input.port }))
   const chosen = input.service !== null || input.port !== null
@@ -393,7 +349,7 @@ async function bootLab(ctx, input, secrets, egress) {
     return { kind: 'needs_human', reason, candidates, buildHosts: { kind: 'not_built' } }
   }
   if (chosen && entry.kind === 'entry') saveLabEntry(input.home, project, entry)
-  const baseImages = planBaseImages(model, { root: input.labRoot, hostRoot: repoDir, secrets: [...secrets.lab, ...secrets.clerk] })
+  const baseImages = planBaseImages(model, { root: labRoot, hostRoot: repoDir, secrets: [...secrets.lab, ...secrets.clerk] })
   if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
 
   const builds = Object.keys(model.services)
@@ -410,7 +366,7 @@ async function bootLab(ctx, input, secrets, egress) {
   }
   // A faked vendor's hosts route to its sidecar, never out: settle them first, then the hosts the lab may reach.
   const idpRoutes = signInRoutes(signInFile)
-  const fakedHosts = [...(await fakedVendorHosts(repoDir, vendors.vendors)), ...idpRoutes]
+  const fakedHosts = [...(await fakedVendorHosts(repoDir, vendors)), ...idpRoutes]
   const faked = new Set(fakedHosts.map(f => f.host))
   const externalServices = clerked.externalServices.filter(s => !faked.has(s.host))
   const labNetworks = Object.keys(model.networks ?? {})
@@ -453,7 +409,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const mask = valueMask([...labModelValues(model), ...given, ...(gate === null ? [] : [gate.gate.proxy])])
   try {
     for (const name of builds) {
-      const subject = buildSubject(model, name, input.labRoot)
+      const subject = buildSubject(model, name, labRoot)
       const base = stage(buildLabel(subject))
       const flags = [...(gate?.buildArgs ?? []), name]
       const heartbeat = { report: input.onProgress, base, emulate: sidecars.includes(name), now: ctx.now, subject, mask }
@@ -498,9 +454,9 @@ async function bootLab(ctx, input, secrets, egress) {
   const idp = signInFile.kind === 'on' ? planLabIdp(repoDir, withSupabaseCallback(signInFile, supabase), targets.map(t => t.origin)) : null
   const ext = await prepareLabExt(engine, project)
   if (ext.kind === 'failed') return failed('start', 'kovo', [], ext.reason)
-  const routes = [...(await fakeVendorRoutes(repoDir, vendors.vendors, emulate.probes)), ...idpRoutes]
+  const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const transparent = planTransparentMode(input.home, project, routes, ctx.now())
-  const own = { origin: targets[0].origin, inRepo: path => engineJoin(input.labRoot, path.split('/')) }
+  const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const full = withLabSupabase(withSeedHash(aliasesOverride(targets), repoDir, sidecars), model, supabase, own)
   const aliases = withLabExt(full.aliases, full.model, ext.place, idp)
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
@@ -659,7 +615,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
-  const restore = { args: base, override, service, network: network.name, alias, root: input.labRoot, composeFile: shown }
+  const restore = { args: base, override, service, network: network.name, alias, root: labRoot, composeFile: shown }
   writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
   const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)

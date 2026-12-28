@@ -53,7 +53,12 @@ async function labWorld(t, { setupDone, otherRepo = false }) {
       identity: null,
       startedAt: 1,
       task: {
-        ...{ kind, repo, labRoot: repo, source: 'host', composeFile: '.kovo/old.compose.yml' },
+        ...{
+          kind,
+          repo,
+          source: { kind: 'host', path: repo },
+          composeFile: '.kovo/old.compose.yml',
+        },
         ...{ service: null, port: null, projectId: null, learnBuildHosts: false },
       },
       result,

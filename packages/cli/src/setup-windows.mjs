@@ -1,6 +1,6 @@
 // Windows-only parts of `kovo setup`: the restart hand-off (key + app front-loaded without blocking, images prefetched
 // in the background, then always the "Restart now / Later" choice), the visible "Kovo setup" resume window surface
-// (its toasts), and copying the lab repo into the kovo distro.
+// (its toasts), and copying the lab repo to where the sandbox reads it.
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { prepareEmulateBuild } from './lab-emulate.mjs'
@@ -125,19 +125,31 @@ export async function notifyStopped(ctx, deps, stop, home) {
 }
 
 /**
- * Where the lab reads the repo from. On the kovo WSL distro the repo is copied into the distro's own filesystem
- * (reading C: through /mnt was 15-20x slower); on the Linux Kovo VM it is mirrored at the same path in the guest;
- * everywhere else the host path is used as is. Kovo's Emulate build context is written into the host repo first
- * (`prepareEmulateBuild`), so every copy carries the current one.
- * @returns {Promise<{ kind: 'host', path: string } | { kind: 'distro', path: string } | { kind: 'vm', path: string }
- *   | { kind: 'blocked', reason: string, remediation: object[] }>}
+ * @typedef {{ kind: 'host' | 'distro' | 'vm', path: string }} LabCopy the repo as the engine reads it
+ * @typedef {LabCopy | { kind: 'blocked', reason: string, remediation: object[] }} LabSource
  */
-export async function labSource(ctx, deps, runtime, repo) {
+
+/**
+ * Put the repo where the lab's engine reads it, and say where that is. On the kovo WSL distro the repo is copied into the
+ * distro's own filesystem (reading C: through /mnt was 15-20x slower); the Linux Kovo VM shares no host files, so it is
+ * mirrored at the same path in the guest; everywhere else the host path is used as is. Kovo's Emulate build context is
+ * written into the host repo first (`prepareEmulateBuild`), so every copy carries the current one.
+ *
+ * Only a lab boot calls this, once, after its other writes to `.kovo/` (`lab-boot.mjs` `labSource`): the boot has no other
+ * way to a path for the engine, so no boot builds from a copy older than those writes. A running lab bind-mounts the copy,
+ * so a poll never calls it.
+ * @param {(where: string) => void} onCopy called when a copy starts
+ * @returns {Promise<LabSource>}
+ */
+export async function labSource(ctx, deps, runtime, repo, onCopy) {
   const emulate = prepareEmulateBuild(repo)
   if (emulate.kind === 'failed')
     return { kind: 'blocked', reason: emulate.reason, remediation: [{ title: 'Retry the lab boot', command: 'kovo lab boot --json' }] }
-  // The Kovo VM shares no host files: the lab boot job mirrors the repo into the guest at the same path.
-  if (onKovoVm(ctx)) return { kind: 'vm', path: repo }
+  if (onKovoVm(ctx)) {
+    onCopy('the Kovo VM')
+    const mirrored = await deps.mirrorLabRepo(ctx, repo)
+    return mirrored.kind === 'mirrored' ? { kind: 'vm', path: repo } : { kind: 'blocked', reason: mirrored.reason, remediation: [] }
+  }
   if (ctx.platform !== 'win32') return { kind: 'host', path: repo }
   const engine = await runtime.ensureRunning()
   if (engine.kind !== 'ready') {
@@ -145,6 +157,7 @@ export async function labSource(ctx, deps, runtime, repo) {
     return { kind: 'blocked', reason, remediation: [{ title: 'Finish preparing the sandbox', command: 'kovo setup --json' }] }
   }
   if (engine.engine !== 'wsl-kovo') return { kind: 'host', path: repo }
+  onCopy('the Kovo sandbox')
   const imported = await deps.importRepo(ctx, repo)
   return imported.kind === 'imported' ? { kind: 'distro', path: imported.distroPath } : imported
 }
