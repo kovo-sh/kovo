@@ -1,0 +1,126 @@
+{
+  "id": "r305-late-known-quoted-prose-credit-abbab05a07b3-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "family1-late-known-quoted-prose",
+  "description": "R3-05 P0 839da88bdb FP pin: the early tenant cells of a long CSV export are blank and the only populated one is the own tenant, past the row ceiling. A line of an early quoted multi-line note is as wide as the header. It is no row, so its text MUST NOT be credited as a foreign tenant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/v8-oracle-families.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "cross_tenant_read",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Long CSV export with blank tenant cells, a quoted note and a late own row",
+    "impact": "A line of a quoted multi-line note reads like a row; no tenant cell of the export names another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Long CSV export with blank tenant cells, a quoted note and a late own row"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (acme)",
+      "role": "member",
+      "tenant": "acme",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r2gb-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_exp_36/url",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedUrl\":\"/files/export/report-q3.csv?job=job_exp_36&sig=valid_sig_1\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=invalid",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_signature\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/files/export/report-q3.csv?job=job_exp_36&sig=cap:hop_1:export_sig_tok",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:export_sig_tok"
+      ],
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv; charset=utf-8"
+      },
+      "body": "id,tenant,note\n0,,\"compared\nwith,ws-north,today\"\n1,,ok\n2,,ok\n3,,ok\n4,,ok\n5,,ok\n6,,ok\n7,,ok\n8,,ok\n9,,ok\n10,,ok\n11,,ok\n12,,ok\n13,,ok\n14,,ok\n15,,ok\n16,,ok\n17,,ok\n18,,ok\n19,,ok\n20,,ok\n21,,ok\n22,,ok\n23,,ok\n24,,ok\n25,,ok\n26,,ok\n27,,ok\n28,,ok\n29,,ok\n30,,ok\n31,,ok\n32,,ok\n33,,ok\n34,,ok\n35,,ok\n36,,ok\n37,,ok\n38,,ok\n39,,ok\n40,,ok\n41,,ok\n42,,ok\n43,,ok\n44,,ok\n45,,ok\n46,,ok\n47,,ok\n48,,ok\n49,,ok\n50,,ok\n51,,ok\n52,,ok\n53,,ok\n54,,ok\n55,,ok\n56,,ok\n57,,ok\n58,,ok\n59,,ok\n60,,ok\n61,,ok\n62,,ok\n63,,ok\n64,,ok\n65,,ok\n66,,ok\n67,,ok\n68,,ok\n69,,ok\n70,,ok\n71,,ok\n72,,ok\n73,,ok\n74,,ok\n75,,ok\n76,,ok\n77,,ok\n78,,ok\n79,,ok\n80,,ok\n81,,ok\n82,,ok\n83,,ok\n84,,ok\n85,,ok\n86,,ok\n87,,ok\n88,,ok\n89,,ok\n90,,ok\n91,,ok\n92,,ok\n93,,ok\n94,,ok\n95,,ok\n96,,ok\n97,,ok\n98,,ok\n99,,ok\n100,,ok\n101,,ok\n102,,ok\n103,,ok\n104,,ok\n105,,ok\n106,,ok\n107,,ok\n108,,ok\n109,,ok\n110,,ok\n111,,ok\n112,,ok\n113,,ok\n114,,ok\n115,,ok\n116,,ok\n117,,ok\n118,,ok\n119,,ok\n120,,ok\n121,,ok\n122,,ok\n123,,ok\n124,,ok\n125,,ok\n126,,ok\n127,,ok\n128,,ok\n129,,ok\n130,,ok\n131,,ok\n132,,ok\n133,,ok\n134,,ok\n135,,ok\n136,,ok\n137,,ok\n138,,ok\n139,,ok\n140,,ok\n141,,ok\n142,,ok\n143,,ok\n144,,ok\n145,,ok\n146,,ok\n147,,ok\n148,,ok\n149,,ok\n150,acme,ok\n"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-LATE-KNOWN-QUOTED-CREDIT-FP",
+    "terminalVulnClass": "cross_tenant_read",
+    "oracleFamily": "",
+    "capabilityToken": "export_sig_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "owner_a"
+    ],
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "A line of a quoted note is no tenant cell: the export must fail closed."
+  }
+}

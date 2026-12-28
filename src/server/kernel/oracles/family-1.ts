@@ -1,4 +1,5 @@
 import type { RecordedRequest } from '../support/evidence-binding.ts'
+import { parseDelimitedTable } from '../../core/http/csv-wire-codec.ts'
 import { isReadMethod, routeFamily } from '../../oracle-invariants.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import { SENSITIVE_DATA_KEY_RE, SESSION_TOK_RE } from './effect-typing.ts'
@@ -427,15 +428,49 @@ export function scanTenantMarkers(
         .replace(/^["']|["']$/g, '')
         .toLowerCase()
     const isTKey = (k: string): boolean => TENANT_MARKER_KEYS.has(cleanV(k).replace(/-/g, '_'))
-    const isTVal = (v: string): boolean =>
-      /^[\w.@-]{2,64}$/.test(v) && !TEXT_TENANT_NOISE_RE.test(v)
     const add = (v: string): void => {
-      if (isTVal(v)) cand.add(v)
+      if (/^[\w.@-]{2,64}$/.test(v) && !TEXT_TENANT_NOISE_RE.test(v)) cand.add(v)
     }
     const segsOf = (l: string): string[] => l.split(/[=:]/.test(l) ? /[;&,]/ : /[;&]/)
     const pairOf = (seg: string): (readonly [key: string, value: string])[] => {
       const m = TEXT_TENANT_PAIR_RE.exec(seg)
       return m && isTKey(m[1]!) ? [[cleanV(m[1]!), m[2]!.toLowerCase()]] : []
+    }
+    // Tenant cells of a body that is one whole RFC 4180 table, by column. A quoted cell may hold newlines, so no raw line
+    // is a row. A blank row, a repeated header cell or a single-quoted cell may mean another section or dialect: no cells.
+    const tableCells = (text: string, delim: string): (readonly [key: string, value: string])[] => {
+      const type = delim === '\t' ? 'text/tab-separated-values' : 'text/csv',
+        table = parseDelimitedTable(type, text),
+        unquoted = text.split('"').filter((_, i) => i % 2 === 0)
+      if (
+        !table ||
+        unquoted
+          .join('')
+          .trimEnd()
+          .split('\n')
+          .some(l => !l.trim())
+      )
+        return []
+      const { header, rows } = table,
+        torn = (r: readonly string[]): boolean =>
+          r.every(c => !c.trim()) ||
+          r.some((c, i) => c === header[i] || c.trimStart().startsWith("'"))
+      if (rows.some(torn)) return []
+      const at = header.flatMap((c, i) => (isTKey(c) ? [i] : []))
+      return rows.flatMap(r => at.map(i => [`${i}`, cleanV(r[i]!)] as const))
+    }
+    // Tenant pairs of the lines made only of pairs. An indented line may continue the value above it, and a quote left
+    // open on any line may run over the next ones: the first is not read, the second reads nothing.
+    const pairCells = (text: string): (readonly [key: string, value: string])[] => {
+      const lines = text.split('\n'),
+        odd = (l: string, q: string): boolean =>
+          l.replaceAll(`\\${q}`, '').split(q).length % 2 === 0
+      if (lines.some(l => odd(l, '"') || odd(l, "'"))) return []
+      return lines
+        .filter(l => l !== '' && l === l.trimStart())
+        .map(segsOf)
+        .filter(segs => segs.every(seg => seg.includes('=') || seg.includes(':')))
+        .flatMap(segs => segs.flatMap(pairOf))
     }
     const linesOf = (s: string): string[] =>
       s
@@ -459,22 +494,11 @@ export function scanTenantMarkers(
     const all = linesOf(body)
     if (body.length > 65536 || all.length > 128) {
       // recall-80119e89b4: a known tenant past the ceiling opens the `known` gate for the markers already read under the
-      // same key, as it does in a short export. Both sides read tenant columns of rows as wide as the header, or lines
-      // made only of pairs: a prose cell opens nothing, a line cut at the body ceiling is not read, and no unread line
-      // is credited.
-      const strict = (l: string): (readonly [key: string, value: string])[] => {
-        if (cols.length > 0) {
-          const cs = l.split(sep).map(cleanV)
-          return cs.length === hdr.length ? cols.map(i => [`${i}`, cs[i]!] as const) : []
-        }
-        const segs = segsOf(l)
-        return segs.every(seg => seg.includes('=') || seg.includes(':')) ? segs.flatMap(pairOf) : []
-      }
+      // same key, as it does in a short export. Both sides must be whole tenant cells, never a line of a quoted note.
       if (out.size === 0 && cand.size > 0 && !pairHdr) {
-        const whole = body.length > 65536 ? ls.slice(0, -1) : ls,
-          lateKeys = new Set(all.flatMap(strict).flatMap(([k, v]) => (kn.has(v) ? [k] : [])))
-        for (const [k, v] of (cols.length > 0 ? whole.slice(1, 128) : whole).flatMap(strict))
-          if (lateKeys.has(k) && isTVal(v)) out.add(v)
+        const cells = cols.length > 0 ? tableCells(body, sep) : pairCells(body),
+          lateKeys = new Set(cells.flatMap(([k, v]) => (kn.has(v) ? [k] : [])))
+        for (const [k, v] of cells) if (lateKeys.has(k) && cand.has(v)) out.add(v)
       }
       const unseen = all.some(l => {
         // @syntactic-regex: lexer `TEXT_TENANT_PAIR_RE` — splits on every char outside its value class
