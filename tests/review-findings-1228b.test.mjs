@@ -268,7 +268,9 @@ test('on a Mac the disk check finds the images in every Docker setup reuses, the
       ...{ homedir: () => homedir, env, log: () => {}, interactive: false },
       fs: { access: async () => {} },
       exec: async (_cmd, args) =>
-        answers(args[args.indexOf('--host') + 1]) ? ok('29.0.0\n') : no(),
+        args.includes('--version') || answers(args[args.indexOf('--host') + 1])
+          ? ok('29.0.0\n')
+          : no(),
     }
     assert.equal((await macos.detect(host)).dockerHost, `unix://${socket}`)
   }

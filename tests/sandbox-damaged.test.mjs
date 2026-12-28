@@ -212,7 +212,8 @@ test('kovo doctor names the VM and why it does not start, never Docker Desktop, 
   for (const file of [p.docker, p.compose, p.buildx]) put(file)
   const out = await h.cli(['doctor', '--json'], {
     // Kovo's own client tools run without an engine.
-    runner: async (_cmd, args) => (args.join(' ').endsWith('buildx version') ? ok() : fail('')),
+    runner: async (_cmd, args) =>
+      args.join(' ').endsWith('buildx version') ? ok('v1\n') : fail(''),
     request: async () => {
       throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
     },
@@ -311,6 +312,10 @@ function rootless(t) {
       return ok()
     }
     if (args.includes(p.docker) && existsSync(p.docker)) {
+      const program = readFileSync(p.docker, 'utf8')
+      // As `env` runs them: an empty file is a shell script that succeeds.
+      if (program !== 'docker') return program === '' ? ok() : fail('cannot execute binary file')
+      if (args.includes('--version')) return ok('Docker version 29.0.0\n')
       if (args.includes('buildx') || args.includes('compose')) return ok('v1\n')
       if (!world.engine || world.slow) return fail('Cannot connect')
       return ok(args.at(-1) === '{{.DockerRootDir}}' ? `${world.engine.dataRoot}\n` : '29.0.0\n')
@@ -389,6 +394,29 @@ for (const [what, gone] of Object.entries({
     assert.equal(readFileSync(pc.database, 'utf8'), 'the database')
     assert.deepEqual(pc.kept(), [])
   })
+}
+
+for (const [what, bytes] of [
+  ['cut off', 'half a file'],
+  ['empty', ''],
+]) {
+  for (const runs of [false, true]) {
+    test(`Kovo's docker program is ${what}, and its engine ${runs ? 'runs' : 'is off'}: put back, on the same data`, async t => {
+      const pc = await withDockerData(t)
+      if (runs) pc.world.engine = { pid: 77, dataRoot: pc.p.dataRoot }
+      writeFileSync(pc.p.docker, bytes)
+      assert.equal((await pc.ensureRunning()).kind, 'missing')
+      const result = await pc.install()
+      assert.equal(result.kind, 'ready', JSON.stringify(result))
+      assert.equal(readFileSync(pc.p.docker, 'utf8'), 'docker')
+      assert.equal(readFileSync(pc.database, 'utf8'), 'the database')
+      assert.deepEqual(pc.world.tried, runs ? [] : [pc.p.dataRoot])
+      assert.deepEqual(pc.kept(), [])
+      pc.world.fetched = []
+      assert.equal((await pc.install()).kind, 'ready')
+      assert.deepEqual(pc.world.fetched, [])
+    })
+  }
 }
 
 test('an engine that outlived its deleted programs is used, not started a second time on its data', async t => {

@@ -96,6 +96,8 @@ function archHost(folders) {
         if (!host.started) files.set(p.dockerdLog, NFT_REFUSED)
         return ok('4242\n')
       }
+      if (args.includes(p.docker) && args.includes('--version'))
+        return ok('Docker version 29.0.0\n')
       if ([cmd, ...args].includes(p.docker)) return host.started ? ok('29.0.0\n') : failed
       return failed
     },

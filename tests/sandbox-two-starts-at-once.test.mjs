@@ -101,6 +101,7 @@ function stoppedDocker(t, { bootMs, damaged = false }) {
         return ok()
       }
       if (args.includes(p.docker) || cmd === p.docker) {
+        if (args.includes('--version')) return ok('Docker version 29.0.0\n')
         if (args.includes('buildx') || args.includes('compose')) return ok('v1\n')
         const answers =
           options?.env?.DOCKER_HOST === `unix://${join(xdg, 'docker.sock')}` &&

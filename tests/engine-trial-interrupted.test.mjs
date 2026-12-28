@@ -35,7 +35,7 @@ echo "$2" >"$XDG_RUNTIME_DIR/serves"
 while [ -d "$HOME" ]; do sleep 0.02; done
 `
 const DOCKER = `#!/bin/sh
-case "$*" in *compose*|*buildx*) exit 0 ;; esac
+case "$*" in *compose*|*buildx*|*--version*) echo v1; exit 0 ;; esac
 socket=\${DOCKER_HOST#unix://}
 [ -f "\${socket%/docker.sock}/serves" ] && echo 29.0.0
 `

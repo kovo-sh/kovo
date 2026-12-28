@@ -160,6 +160,7 @@ function engineHost(t, { linger, pid }) {
       background = true
       return ok(`${pid(homedir)}\n`)
     }
+    if (args.includes(p.docker) && args.includes('--version')) return ok('Docker version 29.0.0\n')
     if ([cmd, ...args].includes(p.docker))
       return service || background ? ok('29.0.0\n') : failed('not running')
     return failed()

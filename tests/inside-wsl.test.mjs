@@ -186,6 +186,7 @@ function computer(
       return ok()
     }
     if ([cmd, ...args].includes(p.docker) || cmd === 'docker') {
+      if (args.includes('--version')) return ok('Docker version 29.0.0\n')
       if (!world.running) return failed('not running')
       return args.includes('info') || args.includes('version') ? ok('29.0.0\n') : ok()
     }

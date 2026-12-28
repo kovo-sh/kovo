@@ -119,6 +119,8 @@ function fakeHost({
         return files.has(BUS) ? ok('s "0123abcd"\n') : failed('Connection refused')
       if (cmd === 'sh' && args[1] === 'command -v "$1"')
         return commands.includes(args.at(-1)) ? ok() : failed()
+      if (args.includes(p.docker) && args.includes('--version'))
+        return ok('Docker version 29.0.0\n')
       if ([cmd, ...args].includes(p.docker)) return docker(args)
       return failed()
     },

@@ -4,7 +4,7 @@
  * start the lab as before. The real command, job, boot and liveness code run over a stateful fake engine: no Docker.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
@@ -203,4 +203,149 @@ test('an edit made while the lab was starting is a change that this start did no
   lab.midBuild = () => {}
   assert.equal((await boot()).started, true)
   assert.equal((await boot()).started, false)
+})
+
+/** Replace `rel` in the app by a link to `target`. */
+function link(repo, rel, target) {
+  const path = join(repo, rel)
+  mkdirSync(dirname(path), { recursive: true })
+  rmSync(path, { recursive: true, force: true })
+  symlinkSync(target, path)
+}
+
+// Each case: the links are made, the lab starts, then `change` edits what a link leads to and never the link itself.
+for (const [what, make, change] of [
+  [
+    'an .env outside the app',
+    ({ repo }) => link(repo, '.env', '../shared/app.env'),
+    ({ write }) => write('../shared/app.env', 'GREETING=changed\n'),
+  ],
+  [
+    'an .env outside the app that is replaced by a file of the same size',
+    ({ repo }) => link(repo, '.env', '../shared/app.env'),
+    ({ repo, write }) => {
+      write('../shared/new.env', 'GREETING=ho\n')
+      renameSync(join(repo, '../shared/new.env'), join(repo, '../shared/app.env'))
+    },
+  ],
+  [
+    'a link that leads to a link',
+    ({ repo }) => {
+      link(repo, '../shared/current.env', 'app.env')
+      link(repo, '.env', '../shared/current.env')
+    },
+    ({ write }) => write('../shared/app.env', 'GREETING=changed\n'),
+  ],
+  [
+    'a link in the middle that leads elsewhere',
+    ({ repo, write }) => {
+      write('../shared/other.env', 'GREETING=hi\n')
+      link(repo, '../shared/current.env', 'app.env')
+      link(repo, '.env', '../shared/current.env')
+    },
+    ({ repo }) => link(repo, '../shared/current.env', 'other.env'),
+  ],
+  [
+    'a broken link whose file is there now',
+    ({ repo }) => link(repo, '.env', '../shared/later.env'),
+    ({ write }) => write('../shared/later.env', 'GREETING=hi\n'),
+  ],
+  [
+    'a link whose file is gone',
+    ({ repo }) => link(repo, 'extra.env', '../shared/app.env'),
+    ({ repo }) => rmSync(join(repo, '../shared/app.env')),
+  ],
+  [
+    'a loop of links that ends now',
+    ({ repo }) => {
+      link(repo, '../shared/a', 'b')
+      link(repo, '../shared/b', 'a')
+      link(repo, 'round', '../shared/a')
+    },
+    ({ repo }) => link(repo, '../shared/b', 'app.env'),
+  ],
+  [
+    'a linked folder of the app',
+    ({ repo, write }) => {
+      write('packages/lib/index.js', 'lib 1')
+      link(repo, 'src/lib', '../packages/lib')
+    },
+    ({ write }) => write('packages/lib/index.js', 'lib 2'),
+  ],
+  [
+    'a linked folder that is not counted where it lies',
+    ({ repo, write }) => {
+      write('node_modules/lib/index.js', 'lib 1')
+      link(repo, 'src/lib', '../node_modules/lib')
+    },
+    ({ write }) => write('node_modules/lib/index.js', 'lib 2'),
+  ],
+  [
+    'a file that the lab file names in a linked folder outside the app',
+    ({ repo, write }) => {
+      link(repo, 'config', '../shared')
+      const web = '  web:\n    build: ..\n    env_file: ["../config/app.env"]\n'
+      write(LAB_COMPOSE_FILE, `services:\n${web}  db:\n    image: postgres:16\n`)
+    },
+    ({ write }) => write('../shared/app.env', 'GREETING=changed\n'),
+  ],
+  [
+    'a file that an included file names in a linked folder outside the app',
+    ({ repo, write }) => {
+      link(repo, 'config', '../shared')
+      write('../shared/web.yml', 'services:\n  web:\n    env_file:\n      - path: app.env\n')
+      write(LAB_COMPOSE_FILE, 'include:\n  - ../config/web.yml\n')
+    },
+    ({ write }) => write('../shared/app.env', 'GREETING=changed\n'),
+  ],
+  [
+    '.kovo/ itself, outside the app',
+    ({ repo }) => {
+      renameSync(join(repo, '.kovo'), join(repo, '../shared/lab'))
+      link(repo, '.kovo', '../shared/lab')
+    },
+    ({ write }) => write('../shared/lab/seed.sql', 'insert 1;'),
+  ],
+]) {
+  test(`a change behind a link starts the lab again, once: ${what}`, async t => {
+    const app = appLab(t)
+    const { boot, write } = app
+    write('../shared/app.env', 'GREETING=hi\n')
+    make(app)
+    await boot(...ENTRY)
+    assert.equal((await boot()).started, false, 'nothing changed yet')
+    change(app)
+    assert.equal((await boot()).started, true, what)
+    assert.equal((await boot()).started, false, 'asked again')
+  })
+}
+
+test('links that lead around, and what no start reads behind a link, do not start the lab again', async t => {
+  const { boot, repo, write } = appLab(t)
+  write('../shared/app.env', 'GREETING=hi\n')
+  write('.kovo/runs/latest.md', 'findings 1')
+  link(repo, 'src/app', '..')
+  link(repo, 'src/self', 'self')
+  link(repo, 'src/above', '../..')
+  link(repo, 'config', '../shared')
+  link(repo, 'report.md', '.kovo/runs/latest.md')
+  link(repo, 'reports', '.kovo/runs')
+  await boot(...ENTRY)
+  assert.equal((await boot()).started, false)
+  write('../shared/app.env', 'GREETING=changed\n')
+  write('../shared/more/new.txt', 'nobody names this')
+  write('.kovo/runs/latest.md', 'findings 2')
+  assert.equal((await boot()).started, false)
+})
+
+test('.kovo/ linked to another folder of the app: what Kovo writes there is no change', async t => {
+  const { boot, repo, write } = appLab(t)
+  mkdirSync(join(repo, 'ops'))
+  renameSync(join(repo, '.kovo'), join(repo, 'ops/lab'))
+  link(repo, '.kovo', 'ops/lab')
+  await boot(...ENTRY)
+  write('.kovo/runs/run-1/report.md', 'findings')
+  assert.equal((await boot()).started, false)
+  write('.kovo/seed.sql', 'insert 1;')
+  assert.equal((await boot()).started, true)
 })

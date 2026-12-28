@@ -10,7 +10,7 @@ import { cannotScan } from '../container-limits.mjs'
 import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
 import { takeTurn } from '../setup-lock.mjs'
 import {
-  BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, installBuildx, managedDocker, PINS,
+  BUILDX_VERSION, buildxWorks, COMPOSE_VERSION, DOCKER_VERSION, dockerWorks, installBinaries, installBuildx, managedDocker, PINS,
 } from './linux-clients.mjs'
 import {
   endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
@@ -179,7 +179,9 @@ async function probe(ctx) {
     const [cmd, ...base] = clientArgv(p, client)
     for (const endpoint of endpoints) {
       const env = engineEnv(ctx, endpoint)
-      if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code !== 0) continue
+      const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)
+      // Kovo's own docker program, when it is empty, succeeds and names no version: no engine answered.
+      if (info.code !== 0 || (client === p.docker && info.stdout.trim() === '')) continue
       const folder = await answeringFolder(ctx, [cmd, ...base], env)
       if (folder !== null && isSideFolder(p, folder)) {
         ctx.log(`linux runtime: the engine at ${endpoint ?? 'CLI default endpoint'} serves ${folder}, not Kovo's data; not using it`)
@@ -199,10 +201,10 @@ async function probe(ctx) {
   return { kind: 'absent', podman }
 }
 
-/** Are the programs the engine starts with there? The install record alone can outlive them. */
+/** Are the programs the engine starts with there, and does the docker that asks it run? The install record alone can outlive them. */
 async function programsThere(ctx, p) {
   for (const path of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) if (!(await exists(ctx, path))) return false
-  return true
+  return dockerWorks(ctx, p)
 }
 
 /**

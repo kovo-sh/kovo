@@ -17,6 +17,7 @@ import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-sta
 import { resolveStackConfig, stackRuntime } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { encodePayload } from '../packages/cli/src/wire.mjs'
+import { entry, tgz } from './helpers/tar-fixture.mjs'
 import { harness, sessionToken } from './helpers/cli-setup-harness.ts'
 import { computer, started } from './helpers/kovo-vm-computer.mjs'
 
@@ -190,12 +191,15 @@ test('Linux: a guest without compose, which Kovo does not use there, is not rest
 /**
  * A Mac on which Kovo's Colima VM runs. Like the real one, `colima start` leaves a VM that runs alone and exits 0.
  * `world.docker`: does Docker in the VM answer? `heals`: it does after a new start; `stops`: a clean stop works.
- * The docker and compose programs run while their files are there and hold `world.program`. `world.server`: what the Kovo server
+ * The docker, compose and buildx programs run while their files are there and hold `world.program`; `world.refuses`: a
+ * plugin that is right and still does not run; `world.damaged` is how a docker
+ * that holds something else ends. Nothing is fetched unless a test serves it. `world.server`: what the Kovo server
  * answers; `null` for one that says that its Docker is dead.
  */
 function mac(t) {
   const homedir = mkdtempSync(join(tmpdir(), 'kovo-sick-mac-'))
   t.after(() => rmSync(homedir, { recursive: true, force: true }))
+  offline(t)
   const home = join(homedir, '.kovo')
   const p = macPaths({ homedir: () => homedir, env: {} })
   for (const file of [p.colima, p.limactl, p.docker, p.compose, p.buildx, p.kovoSocket]) put(file)
@@ -212,6 +216,8 @@ function mac(t) {
     from: Infinity,
     events: [],
     program: '',
+    refuses: null,
+    damaged: { ...failed('Exec format error'), code: 126 },
     server: null,
   }
   const runs = file => existsSync(file) && readFileSync(file, 'utf8') === world.program
@@ -250,10 +256,14 @@ function mac(t) {
       if (cmd === 'sw_vers') return ok('15.1\n')
       if (cmd === 'sysctl') return ok('1\n')
       if (cmd === p.colima) return colima(args)
-      if (cmd === p.limactl || cmd === p.docker) return ok('1.0\n')
-      if (cmd !== 'env' || !existsSync(p.docker)) return { ...failed('not found'), code: 127 }
-      if (args.includes('compose') && !runs(p.compose))
-        return failed('docker: unknown command: docker compose')
+      if (cmd === p.limactl) return ok('1.0\n')
+      const kovoDocker = cmd === p.docker || (cmd === 'env' && args.includes(p.docker))
+      if (!kovoDocker || !existsSync(p.docker)) return { ...failed('not found'), code: 127 }
+      if (!runs(p.docker)) return world.damaged
+      for (const plugin of ['compose', 'buildx'])
+        if (args.includes(plugin) && (world.refuses === plugin || !runs(p[plugin])))
+          return failed(`docker: unknown command: docker ${plugin}`)
+      if (cmd === p.docker || args.includes('--version')) return ok('Docker version 29.0.0\n')
       if (args.includes('info') && world.running && ++world.checks >= world.from)
         world.docker = true
       return world.docker ? ok('29.0.0\n') : failed('Cannot connect to the Docker daemon')
@@ -271,6 +281,7 @@ for (const [what, program, spoil] of [
   ['compose is missing', 'docker compose', p => rmSync(p.compose)],
   ['compose is damaged', 'docker compose', p => writeFileSync(p.compose, 'half a file')],
   ['docker itself is missing', 'docker', p => rmSync(p.docker)],
+  ['docker itself is damaged', 'docker', p => writeFileSync(p.docker, 'half a file')],
 ]) {
   test(`macOS: ${what} on this Mac and the VM is fine: it is not stopped, and the answer names the program`, async t => {
     const { ctx, world, p } = mac(t)
@@ -305,26 +316,123 @@ test('macOS: Docker is dead and compose is missing: one restart, for Docker only
   }
 })
 
-test('macOS: setup replaces a damaged compose and leaves the VM alone', async t => {
-  const { ctx, world, p } = mac(t)
-  world.docker = true
-  world.program = 'the pinned program'
-  for (const file of [p.docker, p.buildx]) writeFileSync(file, world.program)
+/**
+ * Kovo's three client programs on a Mac whose Docker works, as an earlier setup placed them, and `run`: setup over pins of these
+ * small files, which it can fetch. `fetched` names what it did.
+ */
+function placedClients(t) {
+  const pc = mac(t)
+  const { ctx, world, p } = pc
+  Object.assign(world, { docker: true, program: 'the pinned program' })
   const bytes = Buffer.from(world.program)
-  const sha256 = createHash('sha256').update(bytes).digest('hex')
-  const compose = { ...PINNED_ASSETS.arm64.find(asset => asset.id === 'compose'), sha256 }
-  put(join(p.downloads, `compose-${compose.version}-${sha256.slice(0, 12)}.ok`))
+  const sha = data => createHash('sha256').update(data).digest('hex')
+  const tarball = tgz([entry({ name: 'docker/docker', mode: 0o755, data: world.program })])
+  const assets = PINNED_ASSETS.arm64.flatMap(asset => {
+    if (asset.id === 'docker')
+      return {
+        ...asset,
+        sha256: sha(tarball),
+        layout: { ...asset.layout, program: { path: 'docker', sha256: sha(bytes) } },
+      }
+    return asset.layout.kind === 'raw' && asset.id !== 'colima'
+      ? { ...asset, sha256: sha(bytes) }
+      : []
+  })
+  for (const { id, version, sha256 } of assets)
+    put(join(p.downloads, `${id}-${version}-${sha256.slice(0, 12)}.ok`))
+  for (const file of [p.docker, p.compose, p.buildx]) writeFileSync(file, world.program)
+  const fetched = []
   const host = {
     ...{ fs: fsp, homedir: () => ctx.homedir, env: {}, log: () => {}, interactive: false },
     exec: ctx.runner,
     sleep: ctx.sleep,
-    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => bytes }),
+    fetch: async url => {
+      const { id } = assets.find(asset => asset.url === url)
+      fetched.push(id)
+      return { ok: true, status: 200, arrayBuffer: async () => (id === 'docker' ? tarball : bytes) }
+    },
     interruptedScans: async () => assert.fail('nothing is stopped'),
+    serverReachesDocker: async () => assert.fail('nothing is stopped'),
   }
-  const result = await makeInstall({ arm64: [compose], x86_64: [] })(host)
+  return { ...pc, fetched, run: () => makeInstall({ arm64: assets, x86_64: [] })(host) }
+}
+
+const KILLED = failed()
+const SILENT = ok()
+for (const [what, spoil, replaced] of [
+  ['a damaged compose', ({ p }) => writeFileSync(p.compose, 'half'), ['compose']],
+  ['a damaged buildx', ({ p }) => writeFileSync(p.buildx, 'half'), ['buildx']],
+  ['a missing docker', ({ p }) => rmSync(p.docker), ['docker']],
+  ['a docker that is no program', ({ p }) => writeFileSync(p.docker, 'half'), ['docker']],
+  [
+    'a docker that macOS kills',
+    ({ p, world }) => {
+      world.damaged = KILLED
+      writeFileSync(p.docker, 'half')
+    },
+    ['docker'],
+  ],
+  [
+    'an empty docker, which the shell runs without an error',
+    ({ p, world }) => {
+      world.damaged = SILENT
+      writeFileSync(p.docker, '')
+    },
+    ['docker'],
+  ],
+  [
+    'all three damaged',
+    ({ p }) => [p.docker, p.compose, p.buildx].forEach(file => writeFileSync(file, 'half')),
+    ['docker', 'compose', 'buildx'],
+  ],
+  ['nothing, when all three run', () => {}, []],
+]) {
+  test(`macOS: setup replaces ${what}, only that, and leaves the VM alone`, async t => {
+    const pc = placedClients(t)
+    spoil(pc)
+    for (let setup = 0; setup < 2; setup++) {
+      const result = await pc.run()
+      assert.equal(result.kind, 'ready', result.reason)
+      assert.deepEqual(pc.fetched, replaced)
+    }
+    for (const file of [pc.p.docker, pc.p.compose, pc.p.buildx])
+      assert.equal(readFileSync(file, 'utf8'), pc.world.program)
+    assert.deepEqual(pc.world.events, [])
+  })
+}
+
+test('macOS: setup replaces a damaged docker also while the VM is off', async t => {
+  const pc = placedClients(t)
+  rmSync(pc.p.kovoSocket)
+  pc.world.running = false
+  writeFileSync(pc.p.docker, 'half')
+  const result = await pc.run()
   assert.equal(result.kind, 'ready', result.reason)
-  assert.equal(readFileSync(p.compose, 'utf8'), world.program)
-  assert.deepEqual(world.events, [])
+  assert.deepEqual(pc.fetched, ['docker'])
+  assert.deepEqual(pc.world.events, ['start'])
+})
+
+test('macOS: the pinned docker that macOS does not run is not fetched again, and Kovo does not say that it installed it', async t => {
+  const pc = placedClients(t)
+  // The file is the right one, and still nothing on this Mac runs it.
+  pc.world.program = 'what this Mac would run'
+  const { reason, kind } = await pc.run()
+  assert.equal(kind, 'blocked')
+  assert.deepEqual(pc.fetched, [])
+  assert.match(reason, /docker.*Exec format error/s)
+  assert.doesNotMatch(reason, /Kovo installed (?!nothing)/)
+})
+
+test('macOS: a right buildx that does not run is not fetched again, and Kovo does not say that it installed it', async t => {
+  const pc = placedClients(t)
+  pc.world.refuses = 'buildx'
+  const { reason, kind } = await pc.run()
+  assert.equal(kind, 'blocked')
+  assert.deepEqual(pc.fetched, [])
+  assert.match(reason, /Kovo installed nothing.*`docker buildx version` still fails/)
+  writeFileSync(pc.p.buildx, 'half')
+  assert.match((await pc.run()).reason, /Kovo installed docker buildx v[\d.]+ into .* still fails/)
+  assert.deepEqual(pc.fetched, ['buildx'])
 })
 
 test("macOS: only Kovo's way to Docker is dead and a scan runs: the VM is not stopped", async t => {
