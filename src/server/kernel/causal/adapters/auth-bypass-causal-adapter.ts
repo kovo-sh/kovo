@@ -9,8 +9,8 @@
  *  2. `L7-Row7`: the probe strictly adds a header, query pair or body field. A control that already carries a principal,
  *     or is `403`, crosses an authorization or ordinary request difference unless a credential header changed.
  *  3. Own credential: an id-grade value the probe adds to its query / body, already sent on another exchange, is the
- *     prober's own; a code it adds that a write body or a header sent before may be an access code or a forged identity
- *     (an open premise). Beside an earlier cut answer or a hashed upload, either may be one it showed or set.
+ *     prober's own; a code it adds that a write body, a header or an answer held before may be an access code or a forged
+ *     identity (an open premise). Beside an earlier cut answer or a hashed upload, either may be one it showed or set.
  *  4. One policy: no write the target may have carried out lies between the denied control and the probe. It may have
  *     opened the operation to everyone, and then the added value explains nothing. The whole run is scanned for one; a
  *     write the host attests on another state universe than both arms' one never reached the policy they met.
@@ -43,7 +43,6 @@ import { evaluateMustBeNonPublicStage } from '../../../proof-kernel/publicness.t
 import { bodyProbeAdditions } from '../../../proof-kernel/reflection.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { KernelHandleUniverse } from '../../primitives/obligation-types.ts'
 import { decodeUrlencodedPlane, type DecodedPair } from '../../support/decoded-request-plane.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
@@ -63,11 +62,11 @@ import {
 import { sealedBodyText } from '../../wire-leaves.ts'
 import {
   addedCarriers,
-  addedHeaderValues,
+  addedCodes,
   carriesIdGradeRun,
   codeSource,
+  isBefore,
   isReplay,
-  issuedCodes,
   isWrite,
   leafReadings,
   mayLandLate,
@@ -343,6 +342,12 @@ function queryAdditions(control: string, probe: string): boolean | null {
   return added
 }
 
+/** Each non-transport header value, or cookie pair value, the probe sends and the control does not. */
+const addedHeaderValues = (control: RunEntry, probe: RunEntry): readonly string[] =>
+  addedCarriers(control, probe).flatMap(({ plane, value }) =>
+    plane === 'cookie' || (plane === 'header' && value !== '') ? [value] : [],
+  )
+
 function differentialOf(control: ArmEntry, probe: ArmEntry): AuthBypassDifferential | null {
   const query = queryAdditions(control.arm.fact.pathAndQuery, probe.arm.fact.pathAndQuery)
   const body = bodyProbeAdditions(control.step, probe.step)
@@ -396,14 +401,6 @@ function addedValues(control: ArmEntry, probe: ArmEntry): readonly string[] {
   return [...requestValues(probe).values].filter(v => !base.has(v))
 }
 
-const FIRST = need({ kind: 'before', a: 'first', b: 'then' }, 'not_before')
-/** The host order proves `first` was answered before `then` was sent (`false` on any doubt). */
-const isBefore = (p: FactEvidenceProjection, first: ArmEntry, then: ArmEntry): boolean =>
-  evaluateObligationTree(FIRST, p.view, {
-    arms: { first: first.exchangeId, then: then.exchangeId },
-    groups: {},
-  }).ok
-
 /** A served answer the seal cannot read whole: it may have issued the very value the probe adds. */
 function mayHideIssuedValue({ servedText, step }: ArmEntry): boolean {
   const o = foldStatus(step.status)
@@ -433,7 +430,8 @@ function ownCredentialMiss(
   if (!sent.whole || !base.whole)
     return no('auth_bypass_request_unread', "an arm's request body has no whole reading")
   const spelled = addedValues(control, probe).flatMap(leafReadings)
-  const issuable = issuedCodes(spelled, addedHeaderValues(control, probe)).length > 0
+  const { responseCodes } = addedCodes(spelled, addedHeaderValues(control, probe))
+  const issuable = responseCodes.length > 0
   const added = spelled.filter(carriesIdGradeRun)
   if (added.length === 0 && !issuable) return null
   const afterProbe = (e: ArmEntry): boolean => isBefore(p, probe, e)
@@ -481,19 +479,19 @@ function ownCredentialMiss(
   )
 }
 
-/** Asked last, of a pair that would confirm: an earlier write body or header already sent a code the probe adds. */
+/** Asked last, of a pair that would confirm: an earlier request sent, or answer issued, a code the probe adds. */
 function ownCodeMiss(
   control: ArmEntry,
   round: ContentRound,
   keptRequests: AuthBypassScope['keptRequests'],
 ): Miss | null {
   const spelled = addedValues(control, round.probe).flatMap(leafReadings)
-  const codes = issuedCodes(spelled, addedHeaderValues(control, round.probe))
+  const codes = addedCodes(spelled, addedHeaderValues(control, round.probe))
   const source = codeSource(round, codes, keptRequests)
   if (source === undefined) return null
   return no(
     'auth_bypass_shared_value_ambiguous',
-    `"${source.exchangeId}" sent the added value in a body, header or cookie: a forged identity selector or an access code (see source)`,
+    `"${source.exchangeId}" sent or was served the added value: a forged identity selector or an access code (see source)`,
   )
 }
 
