@@ -92,9 +92,10 @@ export const labBootEntry = ({ service, port }, ctx) =>
  * @typedef {{ kind: 'live', lab: 'proven' | 'unproven' } | { kind: 'issue', result: import('./setup-recovery.mjs').RuntimeIssue } | { kind: 'running', poll: Extract<JobPoll,
  *   { kind: 'running' }> } | JobError} StackRevival `lab: 'proven'`: the recorded
  *   live proof still holds, so neither the engine nor the lab needs a probe
- * @typedef {{ kind: 'live' } | { kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
+ * @typedef {{ code: string, message: string }} Warning an envelope warning
+ * @typedef {{ kind: 'live', warnings: Warning[] } | { kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
  *   | { kind: 'failed', result: LabJobResult } | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>} LabRevival
- *   `ask`: the lab has to be booted again, and its files changed since its last boot
+ *   `live`: `warnings` of the job that brought it back, for the user; `ask`: the lab has to be booted again, and its files changed since its last boot
  */
 
 /**
@@ -571,9 +572,30 @@ async function labRecovery(ctx, home, state, deps, deadline) {
  */
 export async function reviveLab(local, home, state, deps, deadline, announce, reader) {
   const recovery = await labRecovery(local, home, state, deps, deadline)
+  if (recovery.kind === 'live') return { kind: 'live', warnings: takeRestoreWarnings(home, state, local.now()) }
   if (recovery.kind !== 'job') return recovery
   announce('lab_boot')
   return labRevival(await pollLabTask(local, home, recovery.task, deps, deadline, reader))
+}
+
+/**
+ * What a lab boot or restore that ended ready has to tell the user. A record an older CLI wrote may have none.
+ * @param {{ warnings?: Warning[] }} result @returns {Warning[]}
+ */
+export const labWarnings = result => (result.warnings ?? []).map(({ code, message }) => ({ code, message }))
+
+/**
+ * The warnings of a restore that ended while no `kovo setup` call was waiting for it (it took longer than a call waits,
+ * or the start job ran it): its unread "ready" is taken, so they are told once. The "ready" of a `kovo lab boot` stays for
+ * that command. @param {string} home @param {SetupState} state @param {number} now @returns {Warning[]}
+ */
+export function takeRestoreWarnings(home, state, now) {
+  const repo = labRecorded(state)
+  if (repo === null) return []
+  const left = readJob(home, labJobName(repo))
+  if (left?.kind !== 'finished' || left.task?.kind !== 'lab_restore' || left.result.kind !== 'ready') return []
+  dropOutdatedReady(home, labJobName(repo), now)
+  return labWarnings(/** @type {Extract<LabJobResult, { kind: 'ready' }>} */ (left.result))
 }
 
 /** @param {JobPoll<LabJobResult>} poll @returns {LabRevival} */
@@ -584,7 +606,7 @@ function labRevival(poll) {
     case 'crashed':
       return { kind: 'failed', result: { kind: 'error', reason: poll.reason, fixes: [] } }
     case 'finished':
-      return poll.result.kind === 'ready' ? { kind: 'live' } : { kind: 'failed', result: poll.result }
+      return poll.result.kind === 'ready' ? { kind: 'live', warnings: labWarnings(poll.result) } : { kind: 'failed', result: poll.result }
     default:
       return assertNever(poll, 'job poll')
   }

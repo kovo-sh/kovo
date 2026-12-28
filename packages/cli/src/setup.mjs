@@ -73,6 +73,7 @@ import {
   kovoFixes,
   labBootFixes,
   labOutcome,
+  labWarnings,
   liveLabBoot,
   pollLabTask,
   pollTask,
@@ -82,6 +83,7 @@ import {
   setupLabBoot,
   startRevival,
   stepJobStatus,
+  takeRestoreWarnings,
 } from './setup-jobs.mjs'
 import { CliError } from './util.mjs'
 import { explicitApp, pickApp, setupDeps } from './setup-deps.mjs'
@@ -227,6 +229,12 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   let learned = ''
   /** What the check of a scan worker has to say although setup is ready. */
   let workerWarnings = []
+  /** Whatever this call reports from here on carries `warnings` of the lab, booted or restored. */
+  const tellLabWarnings = warnings => {
+    if (warnings.length === 0) return
+    const say = emit
+    emit = (status, message, data = {}, fixes = [], more = []) => say(status, message, data, fixes, [...warnings, ...more])
+  }
   const requestedApp = explicitApp(flags)
   if (requestedApp !== undefined && isPassed(state.steps.app) && state.app !== null)
     await assertSameApp(ctx, requestedApp, state.app, deps.gitTopLevel)
@@ -281,8 +289,12 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     live = await reviveStack(local, home, state, deps, deadline, announce, reader)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
-  const lab = live.lab === 'proven' ? live : await reviveLab(local, home, state, deps, deadline, announce, reader)
+  const lab =
+    live.lab === 'proven'
+      ? { kind: 'live', warnings: takeRestoreWarnings(home, state, ctx.now()) }
+      : await reviveLab(local, home, state, deps, deadline, announce, reader)
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
+  tellLabWarnings(lab.warnings)
   const finishSkipped = flags['model-key'] || flags['key-stdin']
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
   if (finishSkipped && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)) {
@@ -393,7 +405,10 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }
         outcome = labOutcome(result, { ...labData(result), source: bootSource(home, repo, ctx.now(), poll) }, ctx)
-        if (result.kind === 'ready') learned = buildHostsNote(result.buildHosts)
+        if (result.kind === 'ready') {
+          learned = buildHostsNote(result.buildHosts)
+          tellLabWarnings(labWarnings(result))
+        }
         break
       }
       case 'ready': {
@@ -430,6 +445,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (!revivedOnly) {
     const after = await reviveLab(local, home, state, deps, deadline, announce, reader)
     if (after.kind !== 'live') return emitLabRevival(emit, state, after)
+    tellLabWarnings(after.warnings)
   }
   if (revivedOnly) {
     // The engine may have changed since setup finished: a scan worker must still start.
