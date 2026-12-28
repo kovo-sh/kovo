@@ -35,7 +35,8 @@ function tempDir(t) {
 /** A runtime dir whose `bus` is a real socket file with nobody listening: its server was killed, so it never unlinked it. */
 function deadBus(t) {
   const dir = tempDir(t)
-  const serve = "require('net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))"
+  const serve =
+    "require('net').createServer().listen(process.argv[1], () => process.kill(process.pid, 'SIGKILL'))"
   spawnSync(process.execPath, ['-e', serve, join(dir, 'bus')])
   assert.ok(existsSync(join(dir, 'bus')), 'the socket file stays')
   return dir
@@ -102,10 +103,17 @@ test('an engine start treats a dead bus socket as no bus: it starts the bus, els
 })
 
 test('a Docker error with a usage hint last shows the line that states the error', async t => {
-  const cause = 'docker: Error response from daemon: failed to create task: Interactive authentication required.'
+  const cause =
+    'docker: Error response from daemon: failed to create task: Interactive authentication required.'
   const stderr = `${cause}\n\nRun 'docker run --help' for more information\n`
-  const engine = { docker: async args => (args[0] === 'run' ? { code: 125, stdout: '', stderr } : ok()) }
-  const where = { project: 'lab', networks: ['default'], hostRoutes: () => assert.fail('not reached') }
+  const engine = {
+    docker: async args => (args[0] === 'run' ? { code: 125, stdout: '', stderr } : ok()),
+  }
+  const where = {
+    project: 'lab',
+    networks: ['default'],
+    hostRoutes: () => assert.fail('not reached'),
+  }
   const plan = await planLabSubnets(engine, { home: tempDir(t), ...where })
   assert.equal(plan.kind, 'failed')
   assert.ok(plan.reason.includes(cause), plan.reason)
@@ -122,16 +130,22 @@ function debian(t, { aptFails = false } = {}) {
   const bin = join(homedir, 'bin')
   mkdirSync(db)
   mkdirSync(bin)
-  const tool = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  const tool = (name, body) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   tool('dpkg', `[ -e '${db}'/"$2" ] && echo 'Status: install ok installed'`)
   tool('apt-get', aptFails ? 'exit 100' : `[ "$1" = update ] || : > '${db}'/"$3"`)
   const env = { PATH: `${bin}:/usr/bin:/bin` }
   const groups = ['ana']
-  const system = { '/etc/subuid': 'ana:1:65536\n', '/etc/subgid': 'ana:1:65536\n', '/etc/os-release': 'ID=debian\n' }
+  const system = {
+    '/etc/subuid': 'ana:1:65536\n',
+    '/etc/subgid': 'ana:1:65536\n',
+    '/etc/os-release': 'ID=debian\n',
+  }
   const missing = path => Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
   const own = path => path.startsWith(homedir)
   const exec = async (cmd, args) => {
-    if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : args[0] === '-nG' ? `${groups.join(' ')}\n` : 'ana\n')
+    if (cmd === 'id')
+      return ok(args[0] === '-u' ? '1000\n' : args[0] === '-nG' ? `${groups.join(' ')}\n` : 'ana\n')
     if (cmd === 'sh' && args[1] === 'command -v "$1"')
       return ['apt-get', 'nft', 'sudo'].includes(args.at(-1)) ? ok() : failed()
     if (cmd !== 'sh') return failed()
@@ -173,14 +187,23 @@ function debian(t, { aptFails = false } = {}) {
     record: () => readFileSync(p.rootLedger, 'utf8'),
     uninstall: async () => {
       let stdout = ''
-      const options = { env: {}, homedir, platform: 'linux', runner: exec, stdout: text => (stdout += text) }
+      const options = {
+        env: {},
+        homedir,
+        platform: 'linux',
+        runner: exec,
+        stdout: text => (stdout += text),
+      }
       await runCli(['uninstall', '--purge', '--json'], options)
       return JSON.parse(stdout).data
     },
   }
 }
 
-const UIDMAP = { name: 'uidmap', remove: 'run `sudo apt-get remove uidmap` if nothing else needs it' }
+const UIDMAP = {
+  name: 'uidmap',
+  remove: 'run `sudo apt-get remove uidmap` if nothing else needs it',
+}
 
 test('a root script that was offered but never run leaves nothing for uninstall to list', async t => {
   const host = debian(t)
@@ -250,7 +273,9 @@ test('setup carries one warning line while the selected engine runs without cont
   const p = linuxPaths(user, {})
   mkdirSync(resolve(p.unit, '..'), { recursive: true })
   const warned = async args =>
-    (await h.cli(['setup', ...args, '--json'])).envelope.warnings.filter(w => w.code === 'container_limits_off')
+    (await h.cli(['setup', ...args, '--json'])).envelope.warnings.filter(
+      w => w.code === 'container_limits_off',
+    )
 
   writeFileSync(p.unit, systemdUnit(p, CGROUPFS, {}))
   const [warning, ...more] = await warned(['--runtime', 'native'])

@@ -467,7 +467,10 @@ test('subnet plan: a pick that overlaps another Docker network or a route of the
 test('subnet plan: fails closed when Kovo cannot read the engine host routes', async t => {
   const result = await plan(planEngine({ routesFail: true }).engine, home(t))
   assert.equal(result.kind, 'failed')
-  assert.match(result.reason, /could not read the engine host's routes: `docker run` failed \(exit 125\): Unable to find image/)
+  assert.match(
+    result.reason,
+    /could not read the engine host's routes: `docker run` failed \(exit 125\): Unable to find image/,
+  )
 })
 
 test("subnet plan: never picks WSL's DNS-tunnel /24 (10.255.255.0/24), which no route table lists", async t => {

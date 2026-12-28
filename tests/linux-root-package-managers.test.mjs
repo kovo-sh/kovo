@@ -42,7 +42,8 @@ function fakeHost(commands, osRelease) {
     exec: async (cmd, args) => {
       if (cmd === 'id')
         return { code: 0, stdout: args[0] === '-u' ? '1000\n' : 'ana\n', stderr: '' }
-      const there = commands.includes(args.at(-1)) || installed.some(pkg => args[1].includes(` ${pkg} `))
+      const there =
+        commands.includes(args.at(-1)) || installed.some(pkg => args[1].includes(` ${pkg} `))
       return { code: there ? 0 : 1, stdout: '', stderr: '' }
     },
   }
