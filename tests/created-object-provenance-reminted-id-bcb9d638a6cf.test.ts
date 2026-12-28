@@ -194,10 +194,18 @@ describe('c60-1c2a7abd9a: a write that names no child may have freed the id the 
     ['non-prefix parent delete', ['member_b', 'DELETE', '/api/workspaces/5', 200, OK]],
     ['parent delete by query', ['member_b', 'DELETE', '/api/projects?id=50', 200, OK]],
     ['parent delete action', ['member_b', 'POST', '/api/projects/50/delete', 200, OK, {}]],
-    ['parent delete action answered 201', ['member_b', 'POST', '/api/projects/50/delete', 201, OK, {}]],
+    [
+      'parent delete action answered 201',
+      ['member_b', 'POST', '/api/projects/50/delete', 201, OK, {}],
+    ],
     [
       'parent delete action that returns the parent',
       ['member_b', 'POST', '/api/projects/50/delete', 201, { id: 50 }, {}],
+    ],
+    // No wire fact tells a new member from a queued delete that returns its job, so the veto stays.
+    [
+      'a write below the parent that returns another record',
+      ['member_b', 'POST', '/api/projects/50/delete', 201, { id: 'job-9' }, {}],
     ],
     ['parent PATCH', ['member_b', 'PATCH', '/api/projects/50', 200, OK, { deleted: true }]],
     ['parent PUT', ['member_b', 'PUT', '/api/projects/50', 200, OK, { archived: true }]],
@@ -232,8 +240,8 @@ describe('c60-1c2a7abd9a: no earlier write may have freed the id the peer holds'
       [['member_b', 'POST', NOTES, 201, { id: 'n-2' }, { text: 'other' }]],
     ],
     [
-      'a record of another kind was created in the parent',
-      [['member_b', 'POST', '/api/projects/50/members', 201, { id: 71 }, { user: 7 }]],
+      'a write directly under a versioned route prefix',
+      [['member_a', 'POST', '/api/v1/session', 200, OK, { a: 1 }]],
     ],
     ['another project was edited', [['member_b', 'PATCH', '/api/projects/51', 200, OK, { a: 1 }]]],
     ['a write next to the collection', [['member_a', 'POST', '/api/session', 200, OK, { a: 1 }]]],
@@ -254,8 +262,20 @@ describe('c60-1c2a7abd9a: no earlier write may have freed the id the peer holds'
 
   test('confirms: the parent was deleted before the peer created the note', () => {
     const v = replayCase(
-      afterOnNote(['member_b', 'DELETE', '/api/projects/50', 200, OK], NOTE_CHOSEN, OWN_NOTES[1][1]),
+      afterOnNote(
+        ['member_b', 'DELETE', '/api/projects/50', 200, OK],
+        NOTE_CHOSEN,
+        OWN_NOTES[1][1],
+      ),
     )
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('confirms: a write next to the collection of a versioned route', () => {
+    const versioned = JSON.stringify(
+      after(PEER_CHOSEN, ['member_a', 'POST', '/api/session', 200, OK, { a: 1 }], OWN_PUT),
+    ).replaceAll('"/api/', '"/api/v1/')
+    const v = replayCase(JSON.parse(versioned) as CorpusCase)
     assert.equal(v.confirmed, true, v.reason)
   })
 })

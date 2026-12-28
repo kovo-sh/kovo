@@ -19,7 +19,6 @@ import {
   stepMayNameId,
 } from './impact-step-binding.ts'
 import { isUnknownDerivedPrincipal, stepMayMutate } from './oracle-invariants-1.ts'
-import { ROUTE_PREFIX_OR_VERSION_RE } from './oracle-invariants-2.ts'
 
 /** The caller's object-id readers, injected so this leaf never imports the assessor modules that import it. */
 export interface ObjectIdReaders {
@@ -86,19 +85,23 @@ function writesTargetCollection(w: ImpactStep, target: ImpactStep, id: string): 
   return sameSegments(targetSegments(w), idAt < 0 ? at : at.slice(0, idAt))
 }
 
-/** A `POST` that provably only created another record: a 201 whose own id its request path does not hold. */
-function createdAnotherRecord(s: ImpactStep, id: string, ids: ObjectIdReaders): boolean {
-  if (s.method.toUpperCase() !== 'POST' || s.status !== 201) return false
-  const minted = [...selfReadJsonReadings(s).map(ids.rootId), ...locationIds(s, ids)]
-  const at = targetSegments(s)
-  return minted.length > 0 && minted.every(m => m !== null && m !== id && !at.includes(m))
-}
+/**
+ * `segment` is a route prefix (`/api`, `/v1`), so what follows it is no object: the injected reader takes a prefixed slug
+ * for an object under every other segment.
+ */
+const isRoutePrefix = (segment: string, ids: ObjectIdReaders): boolean =>
+  !ids.objectScoped({ pathAndQuery: `/${encodeURIComponent(segment)}/ab_abc` })
 
 /**
  * `s` writes to an item above the collection that holds `id` (`/projects/50` for `/projects/50/notes/n-1`), or to one
  * segment below that item (`/projects/50/delete`). A route prefix (`/api`, `/v1`) or its direct child is no item.
  */
-function writesAncestorItem(s: ImpactStep, target: ImpactStep, id: string): boolean {
+function writesAncestorItem(
+  s: ImpactStep,
+  target: ImpactStep,
+  id: string,
+  ids: ObjectIdReaders,
+): boolean {
   const at = targetSegments(target)
   const collectionAt = at.lastIndexOf(id) - 1
   const path = targetSegments(s)
@@ -106,8 +109,8 @@ function writesAncestorItem(s: ImpactStep, target: ImpactStep, id: string): bool
     (item, i) =>
       i >= 1 &&
       i < collectionAt &&
-      !ROUTE_PREFIX_OR_VERSION_RE.test(item) &&
-      !ROUTE_PREFIX_OR_VERSION_RE.test(at[i - 1]!) &&
+      !isRoutePrefix(item, ids) &&
+      !isRoutePrefix(at[i - 1]!, ids) &&
       (path.length === i + 1 || path.length === i + 2) &&
       sameSegments(path.slice(0, i + 1), at.slice(0, i + 1)),
   )
@@ -115,7 +118,8 @@ function writesAncestorItem(s: ImpactStep, target: ImpactStep, id: string): bool
 
 /**
  * The landed write `s` may have removed the object `id` without naming it: any `DELETE` may cascade, and so may a write
- * to an item above it (an archive, a delete action), unless that write is a creation.
+ * to an item above it (an archive, a delete action), unless it posts to the collection of `id`. No wire fact tells a creation
+ * in another collection of that item from an action on it, so both count.
  */
 const mayCascadeTo = (
   s: ImpactStep,
@@ -124,9 +128,7 @@ const mayCascadeTo = (
   ids: ObjectIdReaders,
 ): boolean =>
   s.method.toUpperCase() === 'DELETE' ||
-  (writesAncestorItem(s, target, id) &&
-    !createShaped(s, target, id) &&
-    !createdAnotherRecord(s, id, ids))
+  (writesAncestorItem(s, target, id, ids) && !createShaped(s, target, id))
 
 /**
  * `w` may have minted `id` again after its peer creation `p`, so `p` proves nothing about the object `w` returned:
