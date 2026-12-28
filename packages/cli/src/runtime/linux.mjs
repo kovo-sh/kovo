@@ -261,12 +261,13 @@ function missingPlan(found) {
  */
 export async function ensureRunning(ctx) {
   const found = await probe(ctx)
-  if (found.kind === 'ready') {
-    const broken = (await lacksUserBus(ctx, found)) || (await hasLinkedDataRoot(ctx, found))
-    if (!broken || !(await stopIdleEngine(ctx, found))) return found
-  } else if (found.kind !== 'stopped') return describe(ctx, found)
-  return inTurn(ctx, () => startStopped(ctx))
+  if (found.kind === 'ready' && !(await needsNewStart(ctx, found))) return found
+  if (found.kind !== 'ready' && found.kind !== 'stopped') return describe(ctx, found)
+  return inTurn(ctx, () => startInstalled(ctx))
 }
+
+/** Does this answering engine start no container until it starts again? @param {RuntimeCtx} ctx @param {Ready} engine */
+const needsNewStart = async (ctx, engine) => (await lacksUserBus(ctx, engine)) || (await hasLinkedDataRoot(ctx, engine))
 
 /**
  * Run `work` while no other command of Kovo's starts, stops or removes this engine: a second engine on the same data ends at
@@ -283,11 +284,16 @@ async function inTurn(ctx, work) {
   }
 }
 
-/** Start the installed engine, in its turn. @param {RuntimeCtx} ctx @returns {Promise<DetectResult | InstallResult>} */
-async function startStopped(ctx) {
+/**
+ * Start the installed engine, in its turn; one that answers and {@link needsNewStart} is stopped first, when nothing runs in it.
+ * @param {RuntimeCtx} ctx @returns {Promise<DetectResult | InstallResult>}
+ */
+async function startInstalled(ctx) {
   // The command that had the turn before may have started it.
   const found = await probe(ctx)
-  if (found.kind !== 'stopped') return describe(ctx, found)
+  if (found.kind === 'ready') {
+    if (!(await needsNewStart(ctx, found)) || !(await stopIdleEngine(ctx, found))) return found
+  } else if (found.kind !== 'stopped') return describe(ctx, found)
   const p = linuxPaths(ctx.homedir)
   const ident = await identity(ctx)
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
@@ -350,14 +356,14 @@ async function engineLimitsGap(ctx, engine) {
 }
 
 /**
- * Stop Kovo's own engine so it can start with other settings. Never one Kovo did not install, nor one with containers.
+ * Stop Kovo's own engine, in its turn, so it can start with other settings. Never one Kovo did not install, nor one with containers.
  * @param {RuntimeCtx} ctx @param {Ready} engine @returns {Promise<boolean>} stopped
  */
 async function stopIdleEngine(ctx, engine) {
   const own = await engineProcess(ctx)
   if (own.kind !== 'user_service' && own.kind !== 'background') return false
   const containers = await runningContainers(ctx, engine)
-  return containers !== null && containers.length === 0 && inTurn(ctx, () => stopOwnEngine(ctx, own))
+  return containers !== null && containers.length === 0 && stopOwnEngine(ctx, own)
 }
 
 /** @param {RuntimeCtx} ctx @param {Extract<Awaited<ReturnType<typeof engineProcess>>, { kind: 'user_service' | 'background' }>} own */
@@ -523,21 +529,25 @@ async function prepareEngine(ctx, pinTable) {
     const session = gap.kind === 'fixes' ? gap : noBus ? await userBusFix(ctx, (await identity(ctx)).uid) : none
     const steps = [...chromium.steps, ...session.steps]
     if (steps.length > 0) return needsHuman(ctx, [...chromium.reasons, ...session.reasons], steps)
-    if (found.kind === 'ready') {
-      if (!noBus && !(await hasLinkedDataRoot(ctx, found))) return found
-      // Kovo knows no package for the bus: its own engine starts again without container limits ({@link withLimits} says so).
-      if (!(await stopIdleEngine(ctx, found))) return noBus ? blocked(NO_USER_BUS, USER_BUS_HINT) : found
-    }
+    if (found.kind === 'ready' && !noBus && !(await hasLinkedDataRoot(ctx, found))) return found
   }
   const p = linuxPaths(ctx.homedir)
   const arch = /** @type {'x86_64' | 'aarch64'} */ (await linuxArch(ctx))
   const pins = { arch, ...pinTable[arch] }
   if (found.kind === 'needs_compose' || found.kind === 'needs_buildx') return addPlugins(ctx, p, pins, found)
-  const ident = await identity(ctx)
+  // Nothing to stop: a computer that needs a root step first is asked for it before Kovo makes anything.
+  const asked = found.kind === 'ready' ? null : await hostAsks(ctx, await identity(ctx))
+  return asked ?? inTurn(ctx, () => installAndStart(ctx, p, pins))
+}
+
+/**
+ * What this computer needs before an engine can start on it; null when that is nothing.
+ * @param {RuntimeCtx} ctx @param {{ user: string, uid: string }} ident @returns {Promise<InstallResult | null>}
+ */
+async function hostAsks(ctx, ident) {
   const fixes = await hostFixes(ctx, ident)
   if (fixes.kind === 'blocked') return blockedWithScript(ctx, fixes)
-  if (fixes.steps.length > 0) return needsHuman(ctx, fixes.reasons, fixes.steps)
-  return inTurn(ctx, () => installAndStart(ctx, p, pins, ident))
+  return fixes.steps.length > 0 ? needsHuman(ctx, fixes.reasons, fixes.steps) : null
 }
 
 /**
@@ -556,15 +566,25 @@ async function addPlugins(ctx, p, pins, found) {
 }
 
 /**
- * Install Kovo's rootless Docker as far as it is missing and start it, in its turn.
+ * Install Kovo's rootless Docker as far as it is missing and start it, in its turn; one that answers and {@link needsNewStart} is
+ * stopped first, when nothing runs in it.
  * @param {RuntimeCtx} ctx @param {ReturnType<typeof linuxPaths>} p @param {ArtifactPins & { arch: string }} pins
- * @param {{ user: string, uid: string }} ident @returns {Promise<InstallResult>}
+ * @returns {Promise<InstallResult>}
  */
-async function installAndStart(ctx, p, pins, ident) {
+async function installAndStart(ctx, p, pins) {
   // The command that had the turn before may have installed or started it.
   const found = await probe(ctx)
-  if (found.kind === 'ready' || found.kind === 'blocked') return found
+  if (found.kind === 'blocked') return found
   if (found.kind === 'needs_compose' || found.kind === 'needs_buildx') return addPlugins(ctx, p, pins, found)
+  if (found.kind === 'ready') {
+    const noBus = await lacksUserBus(ctx, found)
+    if (!noBus && !(await hasLinkedDataRoot(ctx, found))) return found
+    // Kovo knows no package for the bus: its own engine starts again without container limits ({@link withLimits} says so).
+    if (!(await stopIdleEngine(ctx, found))) return noBus ? blocked(NO_USER_BUS, USER_BUS_HINT) : found
+  }
+  const ident = await identity(ctx)
+  const asked = await hostAsks(ctx, ident)
+  if (asked !== null) return asked
   if (found.kind === 'absent') {
     const hasData = await exists(ctx, p.dataRoot)
     await installBinaries(ctx, pins, { engine: true })
