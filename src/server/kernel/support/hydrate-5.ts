@@ -388,9 +388,13 @@ function hydrateEconomicOperands(
     // R3-05: a negative baseline refund or a repeated-key baseline/final read (parser-ambiguous) fails closed
     const repeated = [c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))
     if (!totals || repeated || (totals.baseline ?? 0) < 0) return
-    const hostFinRef = totals.final,
+    // pmr-9801cf717d1d: a cumulative total meets the paid ceiling only when both reads show the same paid amount. One
+    // that moved may be net of refunds, so the ceiling already lacks what was refunded before the window.
+    const paidSteady =
+        paidCeiling([baseJson], K.paid) === hostPaid && paidCeiling([finJson], K.paid) === hostPaid,
+      hostFinRef = totals.final,
       baseRef = observedFiniteNonNeg(totals.baseline, 'baseline_refund_unobserved'),
-      finTotal = baseRef.kind === 'observed' ? hostFinRef : undefined
+      finTotal = baseRef.kind === 'observed' && paidSteady ? hostFinRef : undefined
     // qa-05ed: a refund response repeating a JSON key folds last-wins (`"amount":100,"amount":1000`), so it binds none
     const actsSealed = !refActs.some(a => repeatsJsonKey(a.body))
     const answers = refActs.map(parseRecJson),
@@ -412,21 +416,15 @@ function hydrateEconomicOperands(
         ? (rr as number[])
         : undefined
     // c60-23d9a73d48: when the window's refunds are exactly the growth of the order's own total in cents, that total also
-    // counts what was refunded before the window. A paid amount that moved may be net of refunds, so it is no ceiling.
-    const paidSteady =
-        paidCeiling([baseJson], K.paid) === hostPaid && paidCeiling([finJson], K.paid) === hostPaid,
-      explained =
-        derived !== undefined &&
-        baseRef.kind === 'observed' &&
-        finTotal !== undefined &&
-        sumNums(derived) === finTotal - baseRef.value
+    // counts what was refunded before the window.
+    const explained =
+      derived !== undefined &&
+      baseRef.kind === 'observed' &&
+      finTotal !== undefined &&
+      sumNums(derived) === finTotal - baseRef.value
     if (derived?.length && actsSealed)
       out.refundedAmounts =
-        rawRefs && sumNums(rawRefs) < sumNums(derived)
-          ? rawRefs
-          : explained && paidSteady
-            ? [finTotal]
-            : derived
+        rawRefs && sumNums(rawRefs) < sumNums(derived) ? rawRefs : explained ? [finTotal] : derived
   } else if (eq === 'balance_minting') {
     // c60-7b2d4de90b: a repeated-key baseline / final read is parser-ambiguous (a last-wins fold picks one balance)
     if ([c.baseRec, c.finRec].some(r => repeatsJsonKey(r?.body))) return
