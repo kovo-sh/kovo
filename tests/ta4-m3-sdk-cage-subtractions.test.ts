@@ -15,7 +15,7 @@ import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { normalizeFetchInit } from '../src/server/verify/coding-prove/prove-fetch-init.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-misuse.ts'
-import { preflightProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-preflight.ts'
+import { checkProofTypeScript } from '../src/server/verify/coding-prove/prove-ts-check.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { consoleNotesOf } from './helpers/console-notes.ts'
 import {
@@ -141,7 +141,7 @@ describe('1. referrerPolicy is a benign Fetch init field', () => {
 
   it('kovo.d.ts declares it', () => {
     const script = "await kovo.users.anon.fetch('/x', { referrerPolicy: 'no-referrer' })"
-    const found = preflightProofTypeScript(script, 'body', UNBOUND_PERSONAS)
+    const found = checkProofTypeScript(script, 'body', UNBOUND_PERSONAS)
     assert.deepEqual(found, { ok: true, hardErrors: [], warnings: [] })
   })
 })
@@ -412,7 +412,7 @@ describe('6. the plain kovo.control is nullable', () => {
 
   it('an unguarded read is an advisory, never a refused script', () => {
     const codes = (control: string, use: string) => {
-      const found = preflightProofTypeScript(
+      const found = checkProofTypeScript(
         `const c = await kovo.control(${control}() => kovo.users.anon.fetch('/x'))\nconsole.log(${use})`,
         'body',
         UNBOUND_PERSONAS,
