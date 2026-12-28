@@ -68,7 +68,12 @@ import { createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
 import { describeSignInFailure } from './sign-in-failure.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
-import { navigationStatus, type SignInStep } from './sign-in-observation.ts'
+import {
+  navigationStatus,
+  unfinishedPageLoad,
+  type SignInPageLoad,
+  type SignInStep,
+} from './sign-in-observation.ts'
 import { signInFactorCode, type SignInFactorRun } from './factor-custody.ts'
 import {
   awaitMailedSecret,
@@ -187,6 +192,7 @@ export async function browserLoginStrategy(
   // The step a failure happens on (set as each step starts) and the sign-in page's status (`SignInObservation`).
   let step: SignInStep = 'open_sign_in'
   let navStatus: number | null = null
+  let pageLoad: SignInPageLoad = 'finished'
   let unanswered: UnansweredNavigation | null = null
   // Every value typed into the page, so the observation can name the app's or IdP's error answer to it.
   const typed: string[] = []
@@ -302,10 +308,15 @@ export async function browserLoginStrategy(
       },
     })
     browser = fresh
-    const navRes = await fresh.page.goto(validatedLoginUrl, {
-      waitUntil: 'domcontentloaded',
-      timeout: deps.timeoutMs,
-    })
+    // A page opened again answers for itself, never with the status of the one before it.
+    navStatus = null
+    const navRes = await fresh.page
+      .goto(validatedLoginUrl, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs })
+      .catch((error: unknown) => {
+        pageLoad = unfinishedPageLoad(error)
+        throw error
+      })
+    pageLoad = 'finished'
     navStatus = navigationStatus(navRes)
     unanswered = unansweredNavigation(navRes)
     // An egress-gateway denial (`x-kovo-egress-denied`) is the login failure itself, never a page without inputs.
@@ -669,7 +680,7 @@ export async function browserLoginStrategy(
     if (browser === undefined || error instanceof KillSwitchTrippedError) throw error
     if (error instanceof PersonaAuthError && error.observation !== null) throw error
     throw await describeSignInFailure({
-      ...{ error, step, navStatus, unanswered, blocks, typed, responderOf, candidatesIn },
+      ...{ error, step, navStatus, pageLoad, unanswered, blocks, typed, responderOf, candidatesIn },
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       ...{ pass, vendorSecrets, providerSearch, emailField, passwordField, validatedLoginUrl },
     })

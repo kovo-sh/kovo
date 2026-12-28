@@ -25,6 +25,12 @@ export type SignInStep =
   | 'one_time_code'
   | 'completion'
 
+/**
+ * How opening the sign-in page went, whichever step asked for it: the page load finished (with whatever status), it ran out
+ * of the page load limit, or it ended otherwise without a page (a refused or dropped connection).
+ */
+export type SignInPageLoad = 'finished' | 'timed_out' | 'failed'
+
 /** The sign-in inputs the page rendered (present in the DOM; a one-time-code input only while visible) when the step failed. */
 export interface SignInInputs {
   readonly identifier: boolean
@@ -39,6 +45,8 @@ export interface SignInObservation {
   readonly url: string | null
   /** HTTP status of the sign-in page navigation; null when the driver returned no response. */
   readonly httpStatus: number | null
+  /** `timed_out` says nothing about the account: an app may compile the page on first use. */
+  readonly pageLoad: SignInPageLoad
   /** null when the page could no longer be read (closed or crashed), never a guess of what it rendered. */
   readonly inputs: SignInInputs | null
   /** HTTP error answers to requests that carried a typed sign-in value, in wire order (empty when there were none). */
@@ -80,6 +88,11 @@ export function navigationStatus(response: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) ? value : null
 }
 
+/** What a page load that threw `error` came to: Playwright names the error of an exceeded limit `TimeoutError`. */
+export function unfinishedPageLoad(error: unknown): SignInPageLoad {
+  return error instanceof Error && error.name === 'TimeoutError' ? 'timed_out' : 'failed'
+}
+
 /**
  * Read the page's current sign-in state for a failure at `step` (`inputs: null` when the page cannot be read).
  * `providerControl` may leave the page, so it runs last. When the page showed no control at all, a request Kovo refused is
@@ -89,6 +102,7 @@ export async function observeSignInPage(
   page: AuthBrowserPage,
   step: SignInStep,
   httpStatus: number | null,
+  pageLoad: SignInPageLoad,
   selectors: SignInSelectors,
   errorResponses: readonly SignInErrorResponse[],
   blockedRequests: readonly SignInBlockedRequest[],
@@ -126,6 +140,7 @@ export async function observeSignInPage(
     url,
     // Whatever status an app that is down seems to have is Kovo's own proxy's.
     httpStatus: notRunning === null ? httpStatus : null,
+    pageLoad,
     inputs,
     errorResponses,
     blockedRequests: blockedRequests.map(blocked =>

@@ -340,7 +340,9 @@ test('a refused request is needed when the page showed no control, not when it s
     const page = { url: () => `${APP}/login`, locator } as unknown as AuthBrowserPage
     const blocked = [refused('fetch'), refused('image')]
     const none = async () => null
-    const seen = await observeSignInPage(page, step, 200, selectors, [], blocked, none, null)
+    const seen = await observeSignInPage(
+      ...([page, step, 200, 'finished', selectors, [], blocked, none, null] as const),
+    )
     return seen.blockedRequests.map(request => request.needed)
   }
   assert.deepEqual(await needed('provider_control', ''), [true, false], 'an image hides no control')

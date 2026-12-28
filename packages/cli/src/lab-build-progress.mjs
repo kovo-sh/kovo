@@ -8,7 +8,10 @@
 // BuildKit's plain progress numbers every line of a step:
 //   #7 [builder 2/9] RUN bundle install       the step's header
 //   #7 12.33 Installing nokogiri 1.16.0       a line its command printed
-//   #7 DONE 61.2s                             its status
+//   #7 DONE 61.2s                             its status (or CACHED)
+// Once every stage's last step ended, BuildKit exports the image and buildx loads it into the engine. Those steps have
+// no brackets (`exporting to oci image format`, `importing to docker`) and print nothing while they copy the layers.
+// A step without brackets before that is a pull (`FROM nginx:1.29` of a `COPY --from=nginx:1.29`).
 // The header holds the instruction with build args EXPANDED, so only its bracketed name is ever shown. A command can
 // print any value it was given, so its lines are shown with the lab's build arg and env values masked.
 import { posix, win32 } from 'node:path'
@@ -17,6 +20,9 @@ import { ANSI_ESCAPES } from './lab-network.mjs'
 
 /** How often a running build step republishes its progress. */
 export const BUILD_HEARTBEAT_MS = 30_000
+
+/** The step shown while the finished image is exported and loaded; a Dockerfile step always reads `builder 2/9`. */
+const SAVING_STEP = 'saving the image'
 
 /** What a masked build arg or env value reads as. */
 const MASK = '[hidden value]'
@@ -29,7 +35,8 @@ const SUBSTRING_VALUE_LENGTH = 8
  * @typedef {{ image: string | null, dockerfile: string | null, services: string[] }} BuildSubject what is built: the
  *   image name the lab file gives it (null: it gives none), its Dockerfile in the repo (null: inline or not a repo
  *   path) and the services that run it
- * @typedef {{ step: string | null, output: string | null }} BuildActivity the build step at work (`builder 2/9`) and
+ * @typedef {{ step: string | null, output: string | null }} BuildActivity the build step at work (`builder 2/9`, or
+ *   {@link SAVING_STEP}) and
  *   the last line it printed, masked
  * @typedef {BuildSubject & BuildActivity} BuildStatus
  * @typedef {(ms: number, tick: () => void) => () => void} Every runs `tick` every `ms` until the returned stop is called
@@ -107,6 +114,12 @@ export function valueMask(values) {
 export function buildFollower(mask) {
   /** @type {Map<string, string>} */
   const steps = new Map()
+  // Every step's first line is its header, BuildKit's own steps included.
+  const seen = new Set()
+  /** The id of each stage's last step, null until it starts. @type {Map<string, string | null>} */
+  const lastSteps = new Map()
+  const ended = new Set()
+  const allStagesEnded = () => lastSteps.size > 0 && [...lastSteps.values()].every(id => id !== null && ended.has(id))
   let current = /** @type {string | null} */ (null)
   let output = /** @type {string | null} */ (null)
   const moveTo = id => {
@@ -118,7 +131,16 @@ export function buildFollower(mask) {
     if (line === null) return false
     const [, id, rest] = line
     // Dockerfile steps are numbered (`builder 2/9`); `internal` ones are BuildKit's own bookkeeping.
-    const header = /^\[([^\]]* )?(\d+\/\d+)\]/.exec(rest)?.[0].slice(1, -1) ?? (rest === 'exporting to image' ? rest : null)
+    const numbered = /^\[([^\]]* )?(\d+)\/(\d+)\]/.exec(rest)
+    const first = !seen.has(id)
+    seen.add(id)
+    if (numbered !== null) {
+      const [, stage = '', at, total] = numbered
+      lastSteps.set(stage, at === total ? id : (lastSteps.get(stage) ?? null))
+    }
+    if (/^(?:DONE \d|CACHED$)/.test(rest)) ended.add(id)
+    const saving = first && !rest.startsWith('[') && allStagesEnded()
+    const header = numbered?.[0].slice(1, -1) ?? (saving ? SAVING_STEP : null)
     if (header !== null) {
       const fresh = !steps.has(id)
       steps.set(id, header)
@@ -152,8 +174,11 @@ export function buildProgress(base, elapsedMs, emulate, subject, { step, output 
   const quietMinutes = Math.floor(quietMs / 60_000)
   const quiet = quietMinutes < 1
     ? ''
-    : `; no new build output for ${quietMinutes} min: if it stays here, run \`kovo lab down --json\`, then boot again ` +
-      '(the build cache is kept, so finished steps are not repeated)'
+    : step === SAVING_STEP
+      ? `; no new build output for ${quietMinutes} min: the build steps are done and a large image takes minutes to save, ` +
+        'so let it finish'
+      : `; no new build output for ${quietMinutes} min: if it stays here, run \`kovo lab down --json\`, then boot again ` +
+        '(the build cache is kept, so finished steps are not repeated)'
   const at = step === null ? '' : `; build step: ${step}`
   const printed = output === null ? '' : `; last output: ${output}`
   return { ...base, label: `${base.label} (${spent}${waits}${at}${printed}${quiet})`, build: { ...subject, step, output } }

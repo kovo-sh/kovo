@@ -17,14 +17,17 @@ import { removeEach } from './persona-test-output.mjs'
  *   it went to an origin the persona was not added with
  * @typedef {{ reason: 'lab_app_not_running', origin: string, observed: 'host_unresolved' | 'no_answer' }} LabAppNotRunning
  *   the sign-in page never opened because the lab app at `origin` is down
- * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, inputs: SignInInputs | null,
+ * @typedef {'finished' | 'timed_out' | 'failed'} SignInPageLoad how opening the sign-in page went, whichever step asked for it
+ * @typedef {{ step: SignInStep, url: string | null, httpStatus: number | null, pageLoad: SignInPageLoad | null, inputs: SignInInputs | null,
  *   errorResponses: SignInErrorResponse[], blockedRequests: SignInBlockedRequest[],
- *   providerControl: string | null, notRunning: LabAppNotRunning | null }} SignInObservation `inputs`: null when the page could no longer be read;
+ *   providerControl: string | null, notRunning: LabAppNotRunning | null }} SignInObservation `pageLoad`: null from a
+ *   server that predates it; `inputs`: null when the page could no longer be read;
  *   `providerControl`: after a refused password form, the lab's sign-in provider another control of the page leads to
  * @typedef {{ text: string, command: string | null }} Fix
  */
 
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
+const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
 const INPUT_NAMES = /** @type {const} */ ([
   ['identifier', 'email/username'],
   ['password', 'password'],
@@ -79,6 +82,7 @@ export function parseSignInObservation(raw) {
   if (!STEPS.includes(/** @type {any} */ (o.step))) return null
   const url = typeof o.url === 'string' ? o.url : null
   const httpStatus = Number.isInteger(o.httpStatus) ? /** @type {number} */ (o.httpStatus) : null
+  const pageLoad = PAGE_LOADS.find(load => load === o.pageLoad) ?? null
   const i = /** @type {Record<string, unknown> | null} */ (typeof o.inputs === 'object' ? o.inputs : null)
   const inputs = i === null || INPUT_NAMES.some(([key]) => typeof i[key] !== 'boolean')
     ? null
@@ -98,7 +102,8 @@ export function parseSignInObservation(raw) {
   const providerControl = typeof o.providerControl === 'string' && URL.canParse(o.providerControl) ? o.providerControl : null
   const notRunning = parseNotRunning(o.notRunning)
   return {
-    step: /** @type {SignInStep} */ (o.step), url, httpStatus, inputs, errorResponses, blockedRequests, providerControl, notRunning,
+    step: /** @type {SignInStep} */ (o.step), url, httpStatus, pageLoad, inputs, errorResponses, blockedRequests,
+    providerControl, notRunning,
   }
 }
 
@@ -150,6 +155,8 @@ function describeErrorResponse(r, words) {
 export function describeSignInObservation(o, words) {
   // The server's message names the app and the reason; no page opened, so there is nothing of one to describe.
   if (o.notRunning) return "Kovo's sign-in browser never reached the sign-in page."
+  // The page before the load is still a blank one.
+  if (o.pageLoad === 'timed_out') return "Kovo's sign-in browser stopped waiting for the sign-in page, which did not finish loading in time."
   const page = o.url ?? 'a non-web page'
   const status = o.step === 'open_sign_in' && o.httpStatus !== null ? ` (the sign-in page answered HTTP ${o.httpStatus})` : ''
   const answers = o.errorResponses.length === 0
@@ -183,6 +190,16 @@ function errorResponseFix(r, again) {
     command: again,
   }]
 }
+
+/**
+ * The page load did not finish, so nothing is known of the account or of --login-url: test again, then read the app's log.
+ * @param {string} what @param {string} again @returns {Fix[]}
+ */
+const loadAgain = (what, again) => [{
+  text: `${what}. An app often compiles its pages on first use, so run the same \`kovo persona test\` command again. `
+    + "If it happens again, check the app's log with `kovo lab logs`. The account is not the problem",
+  command: again,
+}]
 
 /** The refused request that stopped the sign-in: the first needed one, which the server's message names. @param {SignInObservation} o */
 const stoppedBy = o => o.blockedRequests.find(blocked => blocked.needed)
@@ -218,8 +235,9 @@ export function signInObservationFix(o, handles, projectId, update) {
         + 'the password form, remove the persona and add it again with the right secret')
   }
   // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
+  const again = `kovo persona test ${handles.join(' ')} --project ${projectId}`
   const answer = o.errorResponses.at(-1)
-  if (answer !== undefined) return errorResponseFix(answer, `kovo persona test ${handles.join(' ')} --project ${projectId}`)
+  if (answer !== undefined) return errorResponseFix(answer, again)
   const stopped = stoppedBy(o)
   if (stopped?.refusedBy === 'origin_limit') {
     const at = stopped.url !== null && URL.canParse(stopped.url) ? new URL(stopped.url).origin : 'that origin'
@@ -239,9 +257,11 @@ export function signInObservationFix(o, handles, projectId, update) {
       command,
     }]
   }
+  if (o.pageLoad === 'timed_out') return loadAgain('The sign-in page did not finish loading in time', again)
   switch (o.step) {
     case 'open_sign_in': {
       if (o.inputs === null) return [{ text: 'The sign-in browser closed before Kovo could read the page: check the Kovo server', command: 'kovo doctor' }]
+      if (o.pageLoad === 'failed') return loadAgain('The sign-in page did not load: Kovo got no HTTP answer for it', again)
       const lead = o.httpStatus !== null && o.httpStatus >= 400
         ? `The sign-in page answered HTTP ${o.httpStatus}`
         : `No email/username or password field appeared on ${o.url ?? 'the sign-in page'} within the sign-in step timeout`
