@@ -341,12 +341,12 @@ describe('mixed_op_race with a small object id that equals a request constant: c
 
   // kernel-r305-qa-gap-c-race-sm-ec9f4a7db601-p0-2619ccd319: merging order 1 into itself is a no-op, accepted each time;
   // merging order 2 into order 1 consumes it, so the second one is refused. `quantity: 1` reads the same on the wire.
-  const merge = (id: number, into: number, served = true): Slot => ({
+  const merge = (id: number, into: number | string, served = true): Slot => ({
     path: `/orders/${id}/merge`,
     body: { into },
     served,
   })
-  const merges = (id: number, into: number) =>
+  const merges = (id: number, into: number | string) =>
     twin([order(id)], merge(id, into), merge(id, into, false))
 
   test('FP 5: the burst relates an object to itself, its twins another object to that one', () => {
@@ -364,6 +364,24 @@ describe('mixed_op_race with a small object id that equals a request constant: c
   test('FP 5b: the same when only the setup of the burst relates its object to itself', () => {
     const linked = (id: number) => [order(id), patch(`/orders/${id}`, { parent: 1 })]
     assertUncovered(...claims([1, {}, linked(1)], [2, {}, linked(2)]))
+  })
+
+  test('FP 5c: the same when a longer text names the object of the burst', () => {
+    for (const ref of ['/orders/1', 'order:1', '1,9']) {
+      const self = burst([order(1)], merge(1, ref), merge(1, ref))
+      assertUncovered(self, merges(2, ref))
+      assertUncovered(self, merges(2, ref), merges(3, ref))
+    }
+    const linked = (id: number) => [order(id), patch(`/orders/${id}`, { parent: '/orders/1' })]
+    assertUncovered(...claims([1, {}, linked(1)], [2, {}, linked(2)]))
+    const account = [{ path: '/accounts', body: {}, res: { id: 'acct-7' } }]
+    const [own, other] = [merge(1, '/orders/1'), merge(2, '/orders/3')]
+    assertUncovered(burst(account, own, own), twin(account, other, { ...other, served: false }))
+  })
+
+  test('TP: beside FP 5c, the text names one third object or no object', () => {
+    for (const ref of ['/orders/9', 'order:9', 'batch 10', 'v1'])
+      assertConfirmed(burst([order(1)], merge(1, ref), merge(1, ref)), merges(2, ref))
   })
 
   test('TP: beside FP 5, every run relates its object to itself, or to one third object', () => {

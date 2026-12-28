@@ -122,11 +122,12 @@ interface Renaming {
 const NO_RENAMING: Renaming = { to: new Map(), from: new Map(), at: new Map(), ops: [] }
 
 /**
- * The two requests send one value unchanged that names a renamed object: the burst's request relates other objects than
- * the twin's. An unchanged value that names the BURST's own object is never a constant: `transfer(2, to: 2)` against
- * `transfer(1, to: 2)` reads the same as a `quantity: 2`, and the app may treat an object's request on itself apart. One
- * that names the twin's object only is another object (`cancel(1)` in both runs, beside `approve(2)` renamed to
- * `approve(1)`) unless the same request also carries that object's renaming.
+ * The two requests relate different objects. One value sent unchanged that names the BURST's own object is never a
+ * constant: `transfer(2, to: 2)` against `transfer(1, to: 2)` reads the same as a `quantity: 2`, and the app may treat an
+ * object's request on itself apart. One that names the twin's object only is another object (`cancel(1)` in both runs,
+ * beside `approve(2)` renamed to `approve(1)`) unless the same request also carries that object's renaming. A value names
+ * an object inside a longer text too ({@link wordsOf}): `to: '/accounts/2'` or `'account:2'`, sent unchanged or renamed
+ * to anything but the twin's object.
  */
 function namesAnotherObject(
   b: readonly SlotAtom[],
@@ -134,10 +135,15 @@ function namesAnotherObject(
   { to, from }: Pick<Renaming, 'to' | 'from'>,
 ): boolean {
   const carried = (y: string) => b.some((a, i) => a.value === from.get(y) && t[i]?.value === y)
-  return b.some(
-    ({ value }, i) =>
-      t[i]?.value === value && (to.has(value) || (from.has(value) && !carried(value))),
-  )
+  const apart = (x: string, y: string) =>
+    (to.get(x) ?? y) !== y || ((from.get(y) ?? x) !== x && !(x === y && carried(y)))
+  return b.some(({ value }, i) => {
+    const other = t[i]?.value
+    if (other === undefined) return false
+    const [xs, ys] = [wordsOf(value), wordsOf(other)]
+    const aligned = xs.gaps === ys.gaps
+    return apart(value, other) || (aligned && xs.words.some((x, j) => apart(x, ys.words[j]!)))
+  })
 }
 
 /** `known` extended so that `b` reads as `t`, every value pair admitted and one to one (`null`: they do not relate). */

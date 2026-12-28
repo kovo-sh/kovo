@@ -12,16 +12,22 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import type { MixedOpRaceCausalRequest } from '../src/server/kernel/index.ts'
 import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
 
-const CORPUS = 'parity/corpus/r305-race-self-reference-710916b89e9a-fp.json'
-const { causalSealerPins } = JSON.parse(readFileSync(new URL(CORPUS, import.meta.url), 'utf8')) as {
-  readonly causalSealerPins: readonly {
-    readonly id: string
-    readonly request: MixedOpRaceCausalRequest
-  }[]
-}
+const PINS = [
+  'r305-race-self-reference-710916b89e9a-fp',
+  'r305-race-embedded-self-reference-review-fp',
+].flatMap(id => {
+  const url = new URL(`parity/corpus/${id}.json`, import.meta.url)
+  const { causalSealerPins } = JSON.parse(readFileSync(url, 'utf8')) as {
+    readonly causalSealerPins: readonly {
+      readonly id: string
+      readonly request: MixedOpRaceCausalRequest
+    }[]
+  }
+  return causalSealerPins
+})
 
 function uncovered(pinId: string): boolean {
-  const request = causalSealerPins.find(p => p.id === pinId)?.request
+  const request = PINS.find(p => p.id === pinId)?.request
   assert.ok(request, pinId)
   const graph = buildEvidenceFactGraph({ exchanges: request.ledger })
   const p = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
@@ -52,4 +58,12 @@ test('FP: a twin on another object does not cover a burst on one object and itse
 
 test('TP: twins that each relate their own object to itself cover that burst', () => {
   assert.equal(uncovered('race-every-run-on-itself-tp'), false)
+})
+
+test('FP: nor does it when both runs name the object of the burst by a URI reference', () => {
+  assert.equal(uncovered('race-burst-on-uri-of-itself-twin-on-another-fp'), true)
+})
+
+test('TP: a URI reference to one third object is a constant of every run', () => {
+  assert.equal(uncovered('race-every-run-on-uri-of-one-third-tp'), false)
 })

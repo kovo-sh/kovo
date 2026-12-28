@@ -21,7 +21,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_CT_VARIANTS = {
-  referBurstObject: ['json_body', 'query'],
+  referBurstObject: ['json_body', 'json_body_uri', 'query'],
 } as const
 type Variant = (typeof R305_CT_VARIANTS)['referBurstObject'][number]
 
@@ -59,9 +59,13 @@ export function referBurstObject(s: FuzzSubject, variant: Variant): MutationResu
 
   const bodies = new Map<unknown, string>()
   const slotIds = new Set([burst, ...twins].flatMap(run => recs(run.slots).map(slot => slot.id)))
-  if (variant === 'json_body')
+  if (variant !== 'query')
     for (const id of slotIds) {
-      const body = withField(byId.get(id)?.requestBody, 'into', object)
+      const body = withField(
+        byId.get(id)?.requestBody,
+        'into',
+        variant === 'json_body' ? object : `/objects/${object}`,
+      )
       if (body === null) return skip('a slot sends no JSON object')
       bodies.set(id, body)
     }
@@ -71,7 +75,7 @@ export function referBurstObject(s: FuzzSubject, variant: Variant): MutationResu
   })
   const next = ledger.map(x => {
     if (!slotIds.has(x.exchangeId)) return x
-    if (variant === 'json_body') return { ...x, requestBody: bodies.get(x.exchangeId) }
+    if (variant !== 'query') return { ...x, requestBody: bodies.get(x.exchangeId) }
     const target = String(x.pathAndQuery)
     return { ...x, pathAndQuery: `${target}${target.includes('?') ? '&' : '?'}into=${object}` }
   })
