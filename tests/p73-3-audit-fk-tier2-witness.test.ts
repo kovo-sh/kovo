@@ -1,7 +1,7 @@
 /**
  * P73-3 (`$0`, `<5s`): a cross-tenant write whose own side effect moves the row's grant frontier (it sets an audit FK to
- * the actor, or appends an activity row: tests/state-pollution-appended-row.test.ts) keeps its witnessed row change and,
- * with a readback of it, reaches Tier 2.
+ * the actor) keeps its witnessed row change and, with a readback of it, reaches Tier 2. A row born inside the window is
+ * refused: tests/state-pollution-appended-row.test.ts.
  *   - the row delta holds the changed bracket rows alone, never a frontier row only one walk reached;
  *   - `db_row_diff_grant_frontier_moved` is no state pollution when nothing moved before or after the probe;
  *   - clean twins: a grant that moved before the probe or after it, an unread, unordered or re-cataloged bracket, a probe

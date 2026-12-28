@@ -1,7 +1,8 @@
 /**
- * `pmr-28015f524643` / `pmr-b6d3d16f6a2e` (`$0`, `<5s`): a served cross-tenant write that appends an activity row naming
- * its author or its subject reaches Tier 2 (`live_effect`), while a row born in the same window that may be a grant (it
- * joins the actor to the judged frame, or to a role or group nobody showed to be the actor's) still refuses it.
+ * `pmr-6672a17c1538` / `pmr-d24e2fdd7c19` (`$0`, `<5s`): a frontier row born inside the probe window, where the read before
+ * the probe also looked, is never credited to the probe. An activity row naming its subject or its author
+ * (`pmr-28015f524643`) is spelled exactly as a public share of that row or a text role of that actor, so both are refused;
+ * rows only the write's own audit FK led to stay a live effect.
  * Real seams: the untouched kernel's verdict over host-signed reads, its persisted capsule, the production settlement.
  */
 import assert from 'node:assert/strict'
@@ -66,6 +67,8 @@ const LINK_CATALOG: DbLinkCatalogFact = {
     table('user_roles', [fk('user_id', 'users'), fk('role_id', 'roles')]),
     table('record_groups', [fk('record_id', 'records')]),
     table('group_members', [fk('user_id', 'users')]),
+    table('record_shares', [fk('record_id', 'records')]),
+    table('staff', [fk('user_id', 'users')]),
   ],
 }
 const uuid = (v: string | null) => ['uuid', v] as const
@@ -161,23 +164,23 @@ const groupShare = row('record_groups', 'rg-1', owned(OWNER), {
   record_id: uuid(PK),
   group_ref: uuid(GROUP),
 })
+const publicShare = row('record_shares', 'sh-1', NO_OWNER, {
+  id: ['text', 'sh-1'],
+  record_id: uuid(PK),
+  visibility: ['text', 'anyone_can_edit'],
+})
+const textRole = (valueClass: 'text' | 'enum') => member('staff', { role: [valueClass, 'admin'] })
 const groupMember = member('group_members', { group_ref: uuid(GROUP) })
 
 for (const audit of ['no_audit_fk', 'audit_fk'] as const)
   describe(`a row born across the probe, ${audit}`, () => {
-    const LOGS: Readonly<Record<string, readonly DbRowObservation[]>> = {
-      'an activity row naming its author': [activity(ACTOR_USER, null)],
-      'an activity row naming the judged row': [activity(null, PK)],
-    }
-    for (const [name, born] of Object.entries(LOGS))
-      it(`TP twin: ${name} keeps the live effect`, () => {
-        const settled = settledOf(scenario(born, audit))
-        assert.equal(settled.kind, 'live_effect', JSON.stringify(settled))
-        assert.ok(settled.kind === 'live_effect')
-        assert.equal(settled.effect.kind, 'state_delta')
-      })
-
     const GRANTS: Readonly<Record<string, BracketScenario>> = {
+      'a share of the judged row naming no grantee': scenario([publicShare], audit),
+      'a text role of the actor': scenario([textRole('text')], audit),
+      'an enum role of the actor': scenario([textRole('enum')], audit),
+      // The same facts as the share and the role above: only a name would tell them apart.
+      'an activity row naming the judged row': scenario([activity(null, PK)], audit),
+      'an activity row naming its author': scenario([activity(ACTOR_USER, null)], audit),
       'the actor joined to the row project': scenario(
         [member('project_members', { project_id: uuid(PROJECT_PK) })],
         audit,
@@ -212,6 +215,23 @@ for (const audit of ['no_audit_fk', 'audit_fk'] as const)
     }
     for (const [name, o] of Object.entries(GRANTS)) it(`clean twin: ${name}`, () => refuses(o))
   })
+
+describe('rows only the audit FK the write set led to', () => {
+  /** The read before the probe held none of the actor's rows, so what stands around them was out of its reach. */
+  const reached = (born: readonly DbRowObservation[]) => scenario(born, 'audit_fk', FRONTIER)
+
+  it('TP twin: the actor row and what stands around it keep the live effect', () => {
+    for (const born of [[actorRow], [actorRow, activity(ACTOR_USER, null)]]) {
+      const settled = settledOf(reached(born))
+      assert.equal(settled.kind, 'live_effect', JSON.stringify(settled))
+      assert.ok(settled.kind === 'live_effect')
+      assert.equal(settled.effect.kind, 'state_delta')
+    }
+  })
+
+  it('clean twin: a share of the judged row beside them is refused', () =>
+    refuses(reached([actorRow, publicShare])))
+})
 
 describe('an activity row that did not come from the probe', () => {
   it('clean twin: one gone across the probe, or born before or after it, is no append', () => {
