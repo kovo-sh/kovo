@@ -6,7 +6,7 @@ description: >-
 
 # Benchmark Discipline (4-Gate Warm-Farm Practice)
 
-Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every gate separates proof-stack feasibility from LLM discovery before spending live tokens or editing production code.
+Every gate separates proof-stack feasibility from LLM discovery before spending live tokens or editing production code.
 
 ## The 4 Gates
 

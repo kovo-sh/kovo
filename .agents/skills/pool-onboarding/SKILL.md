@@ -9,7 +9,7 @@ description: >-
 Use this skill when enrolling a new headless compute worker (`kovo-worker-N`), bootstrapping a
 coordinator / developer workstation (`local`), auditing fleet drift, or reconciling credential
 custody and CLI placement rules. Public-safe contributor setup stays in `docs/` (including
-`docs/DOCKER.md`); this playbook owns internal Tailscale fleet operations.
+`docs/DOCKER.md`).
 
 ## 1. Role Comparison: Coordinator (`local`) vs Headless Worker (`kovo-worker-N`)
 
@@ -21,7 +21,7 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
 | **Pool registries**       | `~/.config/kovo/compute-pool.json` (`0600`) & `~/.config/kovo/warm-farm-topology.json`                                                                                | Coordinator-managed                                                                                                                 |
 | **Node & dev-safety**     | Node `>=24.13.1`, npm, `~/.npmrc`, `~/.config/uv/uv.toml`, `sandbox-dev` (`bwrap`)                                                                                    | Same, and reachable on non-interactive SSH PATH (`~/.local/bin`, `~/.local/share/mise/shims`)                                       |
 | **Docker & worker image** | Rootful Docker `>=26.0`, user in `docker` group, `kovo-worker:v4` matching `HEAD:worker`                                                                              | Required; `/var/run/docker.sock` must be directly writable in non-interactive SSH (no `newgrp`)                                     |
-| **KVM / QEMU**            | Needed only for local `scripts/release-smoke-vm.sh`                                                                                                                   | Needed for `kvm-cert` / OSS VMs: `/dev/kvm` R/W (`kvm` group) + `qemu-system-x86_64` + `qemu-img`                                   |
+| **KVM / QEMU**            | Needed only for local `scripts/release-smoke-vm.sh`                                                                                                                   | `/dev/kvm` R/W (`kvm` group) required to enroll; system `qemu-system-x86_64` + `qemu-img` only for `kvm-cert` / OSS VMs             |
 | **Playwright shell**      | Pinned `@playwright/test` `chromium_headless_shell-<rev>` under `~/.cache/ms-playwright/`                                                                             | Exact revision parity via `scripts/sync-warm-farm.sh --preflight`                                                                   |
 | **Coding CLIs**           | `claude` (`/login`), **`codex` (hardware-key auth)**, `opencode`                                                                                                      | `claude` (interactive `/login` per node); **`codex` only on `codexAttested` nodes**, each with its own sign-in; `opencode` optional |
 | **Systemd user slices**   | `loginctl enable-linger`, `systemd-run --user` (proportional `kovo.slice` caps: host RAM minus the interactive reserve, `scripts/lib/worker-memcap-proportional.mts`) | `loginctl enable-linger`, `systemd-run --user` (proportional caps: host RAM minus the headless reserve)                             |
@@ -45,7 +45,7 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
    On Ubuntu 24.04, apply the AppArmor unprivileged-userns note in `docs/DOCKER.md` if needed.
 3. **Tailscale & Coordinator SSH alias:** Join Tailscale (`sudo tailscale up`), copy SSH key, add a
    `Host kovo-worker-<N>` block with `User <remote-user>` in coordinator `~/.ssh/config`
-   (`scripts/pool-join.sh` forbids `user@` in `<ssh-target>`); `scripts/pool-join.sh` step 1 then re-probes Docker/KVM/QEMU/linger over BatchMode SSH and prints one combined `REMEDIATE` command for all root-only gaps (a missing system QEMU is only a `WARN`). It also prints one advisory `SANDBOX runtime=<...>` line (rootless Podman, cgroup v2 delegation, user namespaces, subuid/subgid) with one more `REMEDIATE` line for all its gaps, and pool-join step 3 places rootless Podman in `kovo-bench.slice` (`scripts/lib/kovo-bench-slice.sh`), the `SANDBOX-RULE` runtime for benchmark targets.
+   (`scripts/pool-join.sh` forbids `user@` in `<ssh-target>`); `scripts/pool-join.sh` step 1 then re-probes Docker/KVM/QEMU/linger/`kernel.keys.maxkeys` (`>=2000`) over BatchMode SSH and prints one combined `REMEDIATE` command for all root-only gaps (a missing system QEMU is only a `WARN`). It also prints one advisory `SANDBOX runtime=<...>` line (rootless Podman, cgroup v2 delegation, user namespaces, subuid/subgid) with one more `REMEDIATE` line for all its gaps, and pool-join step 3 places rootless Podman in `kovo-bench.slice` (`scripts/lib/kovo-bench-slice.sh`), the `SANDBOX-RULE` runtime for benchmark targets.
 
 ### Phase 1 — User Toolchain, Dev-Safety & Claude Auth (on the worker)
 

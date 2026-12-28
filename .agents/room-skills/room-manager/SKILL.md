@@ -105,7 +105,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
    ```
 
 1. Start/rename → `swarm(action="title", ...)`.
-2. Non-trivial edit/research → delegate to `@coordinator` (if non-coordinator room in `~/guardian`) or dispatch via [`rules/routing-ladder.md`](rules/routing-ladder.md); agent docs → `@meta-agent-docs-skills`, whose only author is Gemini Neon ([`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)).
+2. Non-trivial edit/research → delegate to `@coordinator` (if non-coordinator room in `~/guardian`) or dispatch via [`rules/routing-ladder.md`](rules/routing-ladder.md); agent docs → `@meta-agent-docs-skills` ([`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)).
 3. `exit 42` / quota / capacity → escalate that stream only; OOM `137` → auto 32G retry; split on `OOM_SPLIT_WARNING`.
 4. Live count, queue or status question, or a hard or design call → [`rules/host-model-and-consults.md`](rules/host-model-and-consults.md).
 5. Verified branch → `scripts/merge-stream.sh` / merge train; cutover → flip gate + 4-lens seam audit.

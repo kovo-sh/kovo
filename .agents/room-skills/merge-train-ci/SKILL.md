@@ -38,7 +38,7 @@ Source of truth: `~/.config/kovo/merge-train-queue.json`, `merge-logs/`, `post-m
 | gate wall time p50                                                             | ≤ 180 s                            |
 | gate wall time p90                                                             | ≤ 360 s                            |
 
-Publish them on the merge-train dashboard artifact (live, refreshed from the queue); stay silent when green, report on breach.
+Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md#write-for-pino)); stay silent when green, report on breach.
 
 - **Breach → card (same turn), one cause per card:** whenever Merge Ops sees any SLO-table breach, it **must** post a `<pino-action>` proposal card in the same turn (not just log or narrate the breach). A card covers one cause: every new `SLO_BREACH` alert (still breached after an hour, a new leading cause, or 50% worse) needs a fresh diagnosis and card in the same turn. The only exception is a cause that already has a picked fix in flight; then say so in one line.
 - **Monitor contract:** the monitor (`scratch/merge-ops/bin/mo-devbox-monitor.sh`) emits `SLO_BREACH <why>: SLO gate_p50=..s gate_p90=..s e2l_p50=..m e2l_p90=..m wait_p50=..m queued=N arrivals_1h=N landed_1h=N leading=<metric> x<ratio>` once a breach holds 15 min, then hourly, on a new leading cause, or when 50% worse; `SLO_OK` follows recovery, and `DEVBOX_CONSUMER_DOWN` fires if the systemd consumer `kovo-merge-queue-daemon.service` stays down for 2+ min. Queue truth: `merge-queue-daemon.mjs --status` (`TRAIN_STALL reasons=… holder=…`, `standing_consumer: pid=… | -`).
@@ -54,7 +54,7 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
 
 1. Drain: every failed entry gets exactly one owner (its dispatcher, the orphan sweeper, or Merge Ops).
 2. Triage by failure class, not by branch: `MAIN_RED` → fix main first; `CONFLICT` → rebase repair; `GATE_FAILED` → real
-   vs flake (re-run on main; flake → quarantine + owner ticket); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
+   vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
    `POST_MERGE_P0` → §1 auto-ownership (triage only `POST_MERGE_P0_UNOWNED`, dead claims, age breaches). A paused P0
    counts as owned only while the stream named in its pause is running; judge ownership by attempt count and last worker
    outcome, not just a live claim. Past 60 min with no running stream, Merge Ops dispatches the fix itself or posts a
