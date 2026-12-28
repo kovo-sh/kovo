@@ -4,7 +4,8 @@
  *   - the row delta holds the changed bracket rows alone, never a frontier row only one walk reached;
  *   - `db_row_diff_grant_frontier_moved` is no state pollution when nothing moved before or after the probe;
  *   - clean twins: a grant that moved before the probe or after it, an unread, unordered or re-cataloged bracket, a probe
- *     that changed no bracket row, and any other pollution code still fail closed.
+ *     that changed no bracket row, and any other pollution code still fail closed;
+ *   - so do a grant born, revoked or restored inside the probe window and a bracket the broker never attested quiesced.
  * Real seams: the untouched kernel's own verdict over host-signed reads, its persisted capsule, and the production
  * settlement. Synthetic names only.
  */
@@ -12,6 +13,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
   DbFkEdge,
+  DbRowObservation,
   DbSnapshotPhase,
   HostDbRowSnapshotFact,
 } from '../src/server/host-db-snapshot-log.ts'
@@ -293,6 +295,124 @@ describe('a frontier the probe itself moved is no state pollution', () => {
       const settled = thinWireEffectOf(capsuleOf(scenario), WIRE_ONLY)
       assert.equal(settled.kind === 'refused' && settled.reason, 'intervening_state_pollution')
     })
+
+  /** A membership of the judged row's own project: had it stood before the probe, `s1` would have read it. */
+  const projectGrant = row('project_members', 'pm-actor-2', owned(ACTOR), {
+    project_id: ['uuid', PROJECT_PK],
+    member: ['text', 'attacker'],
+  })
+  /** The actor's membership of a project of its own, reached through the audit FK alone. */
+  const elsewhere = row('project_members', 'pm-actor-3', owned(ACTOR), {
+    project_id: ['uuid', '1e4d7a2c-5b8f-4c3e-9a6d-8f0b2c4e6a1d'],
+    user_id: ['uuid', ACTOR_USER],
+  })
+  const share = row('shares', 'sh-1', owned(ACTOR), { subject: ['text', `record:${PK}`] })
+  const member = (revoked: string | null) =>
+    row('project_members', 'pm-actor-4', owned(ACTOR), {
+      project_id: ['uuid', PROJECT_PK],
+      revoked_at: ['temporal', revoked],
+    })
+  const across = (
+    s1: readonly DbRowObservation[],
+    s2: readonly DbRowObservation[],
+  ): BracketScenario => ({ ...READ_BACK, links: { s0: s1, s1, s2, s3: s2 } })
+  const FOREIGN_IN_WINDOW: Readonly<Record<string, BracketScenario>> = {
+    'a membership of the row project, beside the audit FK': across(FRONTIER, [
+      ...AUDITED,
+      projectGrant,
+    ]),
+    'a membership of the row project, with no audit FK set': {
+      ...across(FRONTIER, [...FRONTIER, projectGrant]),
+      target: {
+        s0: before,
+        s1: before,
+        s2: { ...before, title: ['text', TITLE] },
+        s3: { ...before, title: ['text', TITLE] },
+      },
+    },
+    'a share naming the row with no FK declared for it': across(FRONTIER, [...AUDITED, share]),
+    'a membership of the row project gone': across([...FRONTIER, projectGrant], AUDITED),
+    'a revoked membership restored': across(
+      [...FRONTIER, member('2026-01-01T00:00:00Z')],
+      [...AUDITED, member(null)],
+    ),
+    'no FK edges were read': { ...READ_BACK, fkEdges: undefined },
+  }
+  for (const [name, scenario] of Object.entries(FOREIGN_IN_WINDOW))
+    it(`clean twin, inside the probe window: ${name}`, () => {
+      assert.equal(frontierPollutionOf(scenario), FRONTIER_CODE)
+      const settled = thinWireEffectOf(capsuleOf(scenario), WIRE_ONLY)
+      assert.equal(settled.kind === 'refused' && settled.reason, 'intervening_state_pollution')
+    })
+
+  it('TP twin: standing memberships the audit FK alone reached or left are no pollution', () => {
+    const reached = across(FRONTIER, [...AUDITED, elsewhere])
+    assert.equal(frontierPollutionOf(reached), null)
+    assert.equal(thinWireEffectOf(capsuleOf(reached), WIRE_ONLY).kind, 'live_effect')
+    // The audit FK named another user before the probe: that user's rows leave the frontier with it.
+    const editor = 'u-editor'
+    const editorRow = row('users', editor, owned(PEER), { handle: ['text', 'peer'] })
+    const edited: Cells = { ...before, updated_by: ['text', editor] }
+    const left = {
+      ...across([...FRONTIER, editorRow], AUDITED),
+      target: { s0: edited, s1: edited, s2: renamed, s3: renamed },
+    }
+    assert.equal(frontierPollutionOf(left), null)
+  })
+
+  it('TP twin: a small key the engine drew, or whose FK names another table, is not the row project', () => {
+    const cells = (o: Cells): Cells => ({ ...o, project_id: ['signed_int', '7'] })
+    const project = row('projects', '7', owned(OWNER), { name: ['text', 'roadmap'] })
+    const team = (column: string) =>
+      row('team_members', '7', owned(ACTOR), {
+        id: ['signed_int', '7'],
+        [column]: ['signed_int', '7'],
+      })
+    const scenario = (column: string): BracketScenario => ({
+      ...across([project], [project, actorRow, team(column)]),
+      target: { s0: cells(before), s1: cells(before), s2: cells(renamed), s3: cells(renamed) },
+      linkCatalog: {
+        tables: [
+          {
+            table: 'team_members',
+            primaryKey: ['id'],
+            pkEngineFilled: true,
+            foreignKeys: [{ columns: ['team_id'], refTable: 'teams', refColumns: ['id'] }],
+            fractionalOrFloatColumns: [],
+          },
+        ],
+      },
+    })
+    assert.equal(frontierPollutionOf(scenario('team_id')), null)
+    assert.equal(frontierPollutionOf(scenario('object_id')), FRONTIER_CODE)
+  })
+
+  it('clean twin: a bracket the broker did not attest quiesced over all four reads', () => {
+    const s = capsuleOf(READ_BACK)
+    const { causal } = s
+    assert.ok(causal !== undefined && 'dbRowDiff' in causal)
+    const bracket = causal.dbRowDiff
+    assert.ok(bracket?.kind === 'db_row_diff')
+    const q = bracket.originQuiesce
+    assert.ok(q.kind === 'broker_origin_quiesced')
+    const under = (originQuiesce: typeof bracket.originQuiesce) =>
+      ({
+        ...s,
+        causal: { ...causal, dbRowDiff: { ...bracket, originQuiesce } },
+      }) as KernelInputSnapshotV1
+    assert.equal(pollutionOf(under(q)), null)
+    const unattested = [
+      { kind: 'unquiesced' } as const,
+      { ...q, epochDelta: q.ownMutatingExchanges + 1 },
+      { ...q, windowEndOrder: bracket.s2PostProbe.span.endOrder },
+    ]
+    for (const originQuiesce of unattested) {
+      const raced = under(originQuiesce)
+      assert.equal(pollutionOf(raced), FRONTIER_CODE)
+      const settled = thinWireEffectOf(raced, WIRE_ONLY)
+      assert.equal(settled.kind === 'refused' && settled.reason, 'intervening_state_pollution')
+    }
+  })
 
   /** The kernel rejects these brackets under another code first, so the frontier code is set on its capsule by hand. */
   const named = (o: BracketScenario): KernelInputSnapshotV1 => ({

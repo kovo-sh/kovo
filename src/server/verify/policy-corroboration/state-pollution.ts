@@ -15,7 +15,15 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { bracketMutationsOf } from '../../runtime/lab/lab-db-mutation-delta.ts'
-import { indexSnapshot, type IndexedSnapshot } from '../../kernel/causal/db-row-ownership.ts'
+import { mayName } from '../../runtime/lab/db-catalog-facts.ts'
+import { rowKeySpellings } from '../../kernel/causal/db-row-actor-link.ts'
+import { quiesced } from '../../kernel/causal/db-row-diff-run-vetoes.ts'
+import {
+  indexSnapshot,
+  rowKey,
+  type IndexedRow,
+  type IndexedSnapshot,
+} from '../../kernel/causal/db-row-ownership.ts'
 import { frameStable, frontierRowStable } from '../../kernel/causal/frame-stable.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
@@ -294,13 +302,84 @@ const unmovedBetween = (a: IndexedSnapshot, b: IndexedSnapshot): boolean =>
   frameStable([a, b]).kind === 'stable' && sameBracketRows(a, b)
 
 /**
- * The frontier drift of the capsule's DB bracket is the probe's own side effect (its write set an audit FK or appended an
- * audit row): the four whole, ordered reads of one catalog show nothing moved before the probe (`s0 -> s1`) or after it
- * (`s2 -> s3`), and a bracket row changed across it. Any other bracket, or none, keeps the pollution (fail closed).
+ * The rows `at` walked its frontier around, by key: the bracket rows and their declared-FK ancestors. A bracket row gone
+ * from `at` is walked from the cells `other` read it with, as the host's own walk does. `null`: no FK edges were read.
+ */
+function walkedRowsOf(
+  at: IndexedSnapshot,
+  other: IndexedSnapshot,
+): ReadonlyMap<string, IndexedRow> | null {
+  const edges = at.fact.capture.kind === 'complete' ? at.fact.capture.fkEdges : undefined
+  if (edges === undefined) return null
+  const walked = new Map(
+    [...at.rows].map(([key, row]) => [
+      key,
+      row.row.presence === 'present' ? row : (other.rows.get(key) ?? row),
+    ]),
+  )
+  // A map iterates the entries added while it is walked: one pass is the whole closure (cycles included).
+  for (const [, { row, cells }] of walked)
+    for (const { table, column, refTable } of edges) {
+      const value = table === row.table ? cells.get(column)?.value : undefined
+      if (value?.kind !== 'text') continue
+      const key = rowKey(refTable, value.spelling)
+      const parent = at.links.get(key)
+      if (parent !== undefined && !walked.has(key)) walked.set(key, parent)
+    }
+  return walked
+}
+
+/**
+ * A cell of `link` may name the row `to`: by its declared FK to that table, or by a value no single-column FK types as
+ * another table's key (a share table may declare none). A key the engine drew itself names no other row.
+ */
+function linkNames(link: IndexedRow, to: IndexedRow, { fact }: IndexedSnapshot): boolean {
+  const catalog = fact.linkCatalog?.tables.find(t => t.table === link.row.table)
+  const declared = catalog?.foreignKeys ?? []
+  const drawn = catalog?.pkEngineFilled === true ? catalog.primaryKey : []
+  return [...link.cells.values()].some(({ column, valueClass, value }) => {
+    if (value.kind !== 'text' || valueClass === 'temporal' || valueClass === 'boolean') return false
+    if (drawn.includes(column)) return false
+    const typed = declared.filter(fk => fk.columns.length === 1 && fk.columns[0] === column)
+    if (typed.length > 0 && !typed.some(fk => fk.refTable === to.row.table)) return false
+    return rowKeySpellings(to.row.pk).some(key => mayName(value.spelling, key))
+  })
+}
+
+/**
+ * Every frontier row `at` alone holds was out of `other`'s reach: `at` walked an ancestor `other` did not, and the row
+ * names none that `other` walked. One that does was written between the two reads (a membership of the row's project).
+ */
+function reachedOnlyBy(at: IndexedSnapshot, other: IndexedSnapshot): boolean {
+  const alone = [...at.links].flatMap(([key, link]) => (other.links.has(key) ? [] : [link]))
+  if (alone.length === 0) return true
+  const [walked, covered] = [walkedRowsOf(at, other), walkedRowsOf(other, at)]
+  if (walked === null || covered === null) return false
+  return (
+    [...walked.keys()].some(key => !covered.has(key)) &&
+    alone.every(link => [...covered.values()].every(row => !linkNames(link, row, at)))
+  )
+}
+
+/** The frontier moved between two reads only because the bracket row's own FKs lead elsewhere: no grant was written. */
+const frontierOnlyRewalked = (a: IndexedSnapshot, b: IndexedSnapshot): boolean =>
+  [...a.links].every(([key, link]) => {
+    const other = b.links.get(key)
+    return other === undefined || frontierRowStable(link, other)
+  }) &&
+  reachedOnlyBy(a, b) &&
+  reachedOnlyBy(b, a)
+
+/**
+ * The frontier drift of the capsule's DB bracket is the probe's own side effect (its write set an audit FK): the broker
+ * attests no foreign mutation over the bracket, the four whole, ordered reads of one catalog show nothing moved before the
+ * probe (`s0 -> s1`) or after it (`s2 -> s3`), a bracket row changed across it, and the frontier moved only by where that
+ * row's FKs now lead. The broker does not see the app's own background jobs, so a link born or gone around an ancestor both
+ * reads walked is never credited to the probe. Any other bracket, or none, keeps the pollution (fail closed).
  */
 function isProbeOwnFrontierDrift({ causal }: KernelInputSnapshotV1): boolean {
   const bracket = causal !== undefined && 'dbRowDiff' in causal ? causal.dbRowDiff : undefined
-  if (bracket?.kind !== 'db_row_diff') return false
+  if (bracket?.kind !== 'db_row_diff' || !quiesced(bracket, null)) return false
   const facts = [bracket.s0PreControl, bracket.s1PreProbe, bracket.s2PostProbe, bracket.s3Persist]
   // The host verified each signature under its own key on capture; a persisted read is checked for shape and digest.
   const reads = facts.flatMap(fact => {
@@ -315,6 +394,7 @@ function isProbeOwnFrontierDrift({ causal }: KernelInputSnapshotV1): boolean {
   })
   if (!ordered || facts.some(f => f.catalogDigest !== s0.fact.catalogDigest)) return false
   if (!unmovedBetween(s0, s1) || !unmovedBetween(s2, s3)) return false
+  if (!frontierOnlyRewalked(s1, s2)) return false
   const [before, after] = [s1.fact.capture, s2.fact.capture]
   if (before.kind !== 'complete' || after.kind !== 'complete') return false
   return bracketMutationsOf(before, after).length > 0
