@@ -446,25 +446,43 @@ describe('c60-df78002554: the tenancy canary delete settlement credits only a ho
 // ---- P2: the `tenancy_canary` causal effect `delete` mode ----
 
 describe('delete-held-one-predicate static invariant', () => {
-  test('the clean fixture passes; an ad-hoc gone status or an unrouted refused delete is flagged', () => {
-    const oracle = 'src/server/kernel/oracles/same-tenant-refused-then-done.ts'
-    const flagged = (files: FixtureFiles): number => {
-      const root = mkdtempSync(join(tmpdir(), 'kovo-delete-held-'))
-      try {
-        for (const [rel, text] of Object.entries(files)) {
-          mkdirSync(dirname(join(root, rel)), { recursive: true })
-          writeFileSync(join(root, rel), text)
-        }
-        return invariant.check(createRepoContext(root)).length
-      } finally {
-        rmSync(root, { recursive: true, force: true })
+  const PREDICATE = 'src/server/kernel/support/delete-held.ts'
+  const TWIN = 'src/server/kernel/causal/twin-delete.ts'
+  const { clean, violating } = invariant.fixtures
+  const flagged = (files: FixtureFiles): readonly string[] => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-delete-held-'))
+    try {
+      for (const [rel, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, rel)), { recursive: true })
+        writeFileSync(join(root, rel), text)
       }
+      return invariant.check(createRepoContext(root))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
-    const { clean, violating } = invariant.fixtures
-    assert.equal(flagged(clean), 0)
-    assert.ok(flagged(violating) > 0)
-    const unrouted = { ...clean, [oracle]: 'export const judge = 1\n' }
-    assert.equal(flagged(unrouted), 1)
+  }
+  test('the clean fixture passes; an ad-hoc gone status or an unrouted refused delete is flagged', () => {
+    const oracle = 'src/server/kernel/oracles/refused-delete.ts'
+    assert.deepEqual(flagged(clean), [])
+    const adHoc = flagged({ ...clean, [TWIN]: violating[TWIN]! })
+    assert.equal(adHoc.length, 1, adHoc.join('\n'))
+    assert.match(adHoc[0]!, /410 is an ad-hoc gone-status literal/)
+    const text = clean[oracle]!.replace('!transcriptDeleteHeld(g, after)', 'false')
+    const unrouted = flagged({ ...clean, [oracle]: text })
+    assert.equal(unrouted.length, 1, unrouted.join('\n'))
+    assert.ok(unrouted[0]!.startsWith(`${oracle}: evaluateRefused credits a delete`), unrouted[0])
+  })
+  test('no judge at all, or an entry that is missing or judges on its own, is flagged', () => {
+    const none = flagged({ [PREDICATE]: clean[PREDICATE]! })
+    assert.equal(none.length, 1)
+    assert.match(none[0]!, /has no delete-readback judge/)
+    const own = 'export function protocolStateDeleteHeld(c) { return true }\n'
+    for (const last of [own, '']) {
+      const source = clean[PREDICATE]!.replace(/export function protocolStateDeleteHeld.*\n/, last)
+      const found = flagged({ ...clean, [PREDICATE]: source })
+      assert.equal(found.length, 1, found.join('\n'))
+      assert.match(found[0]!, /protocolStateDeleteHeld/)
+    }
   })
   test('the checkout routes every delete-effect credit through deleteHeld', () => {
     const root = new URL('..', import.meta.url).pathname
