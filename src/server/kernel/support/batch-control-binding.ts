@@ -260,6 +260,27 @@ function soleIdempotencyKey(h: Headers): string | null {
   return typeof only === 'string' && only.trim() ? only.trim() : null
 }
 
+/**
+ * Whether `responseHeaders` holds any idempotency header other than a sole, verbatim echo of the request's own sole
+ * `Idempotency-Key` header (unrecorded headers fail closed).
+ */
+function hasNonEchoIdempotencyResponseHeader(
+  requestHeaders: Headers,
+  responseHeaders: Headers,
+): boolean {
+  if (!responseHeaders) return true
+  const hits = Object.entries(responseHeaders).filter(([k]) => namesIdempotency(k))
+  if (hits.length === 0) return false
+  const sent = soleIdempotencyKey(requestHeaders)
+  return !(
+    sent !== null &&
+    hits.length === 1 &&
+    lower(hits[0]![0]) === IDEMPOTENCY_KEY &&
+    typeof hits[0]![1] === 'string' &&
+    hits[0]![1].trim() === sent
+  )
+}
+
 /** The host transcript as the hydrator seals it (`transcript-host-view.ts`), for {@link controlIdempotencyKeyOf}. */
 export interface SealedTranscriptReader {
   readonly entries: readonly HydratableEntry[]
@@ -294,12 +315,12 @@ const keysOf = (e: HydratableEntry, t: SealedTranscriptReader): ReadonlySet<stri
 
 /**
  * Whether the response of `e` may declare an idempotent replay, in a header or a JSON member. A body that is no JSON
- * declares nothing; unrecorded headers and an unread body may.
+ * declares nothing, nor does a header echoing the request's own key; unrecorded headers and an unread body may.
  */
 function mayDeclareReplay(e: HydratableEntry): boolean {
   const headers = e.step.responseHeaders,
     answer = readBodyJson(e.step)
-  if (!headers || Object.keys(headers).some(namesIdempotency)) return true
+  if (hasNonEchoIdempotencyResponseHeader(e.step.requestHeaders, headers)) return true
   if (answer.kind !== 'parsed') return answer.kind === 'unread'
   const said = idempotencyScalars(answer.value)
   return said === null || said.flatMap(keysIn).some(v => v !== 'false')
@@ -321,7 +342,7 @@ export function controlIdempotencyKeyOf(
   const [kc, kb] = [control, batch].map(e => soleIdempotencyKey(e.step.requestHeaders)),
     differ = !!kc && !!kb && !same(keysIn(kc), keysIn(kb)),
     before = transcript.order()
-  const live = (arm: HydratableEntry, sibling: HydratableEntry): boolean => {
+  const live = (arm: HydratableEntry): boolean => {
     const own = keysOf(arm, transcript)
     // No key in sight to share. A key header beside an unread plane still counts: the binder may read a body custody
     // could not render as no body.
@@ -330,13 +351,14 @@ export function controlIdempotencyKeyOf(
     if (own === null || mayDeclareReplay(arm)) return false
     return transcript.entries.every(e => {
       if (e.exchangeId === arm.exchangeId || before(arm, e)) return true
-      // A refusal never replays as the batch's success, so arms sharing one key do not prime each other.
-      if (!differ && e.exchangeId === sibling.exchangeId) return true
+      // A refusal never replays as the batch's success, so a control sharing the batch's key does not prime it. A batch
+      // not known to follow the control may have bound that key, and the control be refused for its unlike body alone.
+      if (!differ && arm === batch && e.exchangeId === control.exchangeId) return true
       const used = keysOf(e, transcript)
       return used !== null && [...own].every(k => !used.has(k))
     })
   }
-  if (!live(control, batch) || !live(batch, control)) return 'reused'
+  if (!live(control) || !live(batch)) return 'reused'
   return differ ? 'fresh' : undefined
 }
 
@@ -353,7 +375,7 @@ function freshIdempotencyKeyBound(
 ): boolean {
   const [kc, kb] = [soleIdempotencyKey(c.requestHeaders), soleIdempotencyKey(b.requestHeaders)]
   if (controlKey !== 'fresh' || kc === null || kb === null || kc === kb) return false
-  if (!c.responseHeaders || Object.keys(c.responseHeaders).some(namesIdempotency)) return false
+  if (hasNonEchoIdempotencyResponseHeader(c.requestHeaders, c.responseHeaders)) return false
   const scoped = [...tenants, ids.own, ids.foreign].map(lower).filter(Boolean)
   if ([kc, kb].some(key => scoped.some(id => key.toLowerCase().includes(id)))) return false
   const masked = (s: BindingStep) => ({
