@@ -8,8 +8,9 @@ import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node
 import type { AddressInfo, Socket as NetSocket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { parseRawHeadersNullProto } from './gateway-headers.ts'
-import { handleLoopbackConnect, handleLoopbackHttpRequest } from './gateway-loopback-handlers.ts'
-import type { LoopbackProxyRuntime } from './gateway-loopback-handlers.ts'
+import type { LoopbackProxyRuntime } from './gateway-loopback-admission.ts'
+import { handleLoopbackConnect } from './gateway-loopback-connect.ts'
+import { handleLoopbackHttpRequest } from './gateway-loopback-handlers.ts'
 import type {
   EgressGatewayHost,
   EgressLoopbackProxy,
