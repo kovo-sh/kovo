@@ -332,10 +332,7 @@ function boardNameOf(e: RecordedProveExchange): string | null {
  * Names the writes the round was answered `2xx` on beside the one operation its verdict judged: the rejection says nothing
  * about them, and the surface ledger keeps each one open. A fact for the author only, never evidence or a verdict.
  */
-function withUnjudgedWrites(
-  state: RoundState,
-  result: RoundExecutionResult,
-): RoundExecutionResult {
+function withUnjudgedWrites(state: RoundState, result: RoundExecutionResult): RoundExecutionResult {
   const probe = roundProbeOf(state)
   const judged = probe === undefined ? null : boardNameOf(probe)
   if (judged === null) return result

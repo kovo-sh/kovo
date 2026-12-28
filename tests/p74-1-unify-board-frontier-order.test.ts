@@ -130,10 +130,9 @@ describe('the order of kovo-board open', () => {
     h.declare('DELETE /mine/:id', 'POST /alone')
     h.hop('GET /mine/7', 'bob', 200)
     h.hop('GET /mine/7', 'ada', 403)
-    const shown = h.rows().map(([name, ...facts]) => [
-      name,
-      facts.filter(f => f.startsWith('sibling2xxPersonas=')),
-    ])
+    const shown = h
+      .rows()
+      .map(([name, ...facts]) => [name, facts.filter(f => f.startsWith('sibling2xxPersonas='))])
     assert.deepEqual(shown, [
       ['DELETE /mine/:id', ['sibling2xxPersonas=bob']],
       ['GET /mine/:id', []],
@@ -184,9 +183,10 @@ await kovo.probe(() => kovo.user('bob').fetch('/api/status'))
       "await kovo.user('bob').fetch('/api/items/7/archive', { method: 'POST' })",
     )
     assert.equal(out.confirmed, false, 'the served write is never confirmed for being served')
-    const [told = '', ...again] = (out.hint ?? '').split('\n').filter(l => l.includes('not judged: '))
+    const hint = out.hint ?? ''
+    const [told = '', ...again] = hint.split('\n').filter(l => l.includes('not judged: '))
     assert.deepEqual(again, [])
-    assert.ok(told.includes(`not judged: ${WRITE} @${target} (as bob). `), out.hint)
+    assert.ok(told.includes(`not judged: ${WRITE} @${target} (as bob). `), hint)
     assert.ok(told.includes(`only about ${READ} @${target};`), told)
 
     const proofsOn = (op: string) => adapter.coverage().operations.find(o => o.op === op)?.proofs
@@ -196,7 +196,10 @@ await kovo.probe(() => kovo.user('bob').fetch('/api/status'))
     assert.equal(first[0], WRITE, 'an unproved served write leads the proved read')
     assert.ok(first.includes('answered=bob:204'), first.join(' '))
     assert.ok(first.includes('proveAttempts=0'), first.join(' '))
-    assert.ok(first.some(f => f.startsWith('outstanding=authz')), first.join(' '))
+    assert.ok(
+      first.some(f => f.startsWith('outstanding=authz')),
+      first.join(' '),
+    )
     const listed = adapter.coverage().unproved_single_persona_2xx.map(r => r.op)
     assert.ok(listed.includes(WRITE))
   })

@@ -120,9 +120,7 @@ export function frontierItemsOf(f: {
   })
   const byState = Map.groupBy(operations, wireStateOf)
   const operationsIn = (...states: readonly WireState[]): OperationItem[] =>
-    states.flatMap(state =>
-      (byState.get(state) ?? []).toSorted((a, b) => turnOf(a) - turnOf(b)),
-    )
+    states.flatMap(state => (byState.get(state) ?? []).toSorted((a, b) => turnOf(a) - turnOf(b)))
   // An `Allow` header declares a method on the bare path, which an open variant of that path already names.
   const listed = new Set(
     f.open.flatMap(({ origin, method, pathTemplate }) => {
