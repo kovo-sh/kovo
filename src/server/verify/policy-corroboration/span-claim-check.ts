@@ -270,8 +270,9 @@ one model a filter on another, or calls an edit-only guard a read guard); it res
 a base class, mixin, trait, decorator, wrapper or middleware applying to a handler (the executed one, or a sibling it
 compares with), and the cited declaration, registration or body of that handler shows that it does not inherit, carry or
 invoke it; or it says a filter withholds records from a role, and the cited branch of that filter which the claim relies on
-withholds none (an option labelled "All" whose branch adds no condition is unfiltered, whoever may select it). Check both
-against the lines themselves, never a name. A claim that a sibling has a restriction the executed handler lacks is
+withholds none (an option labelled "All" whose branch adds no condition is unfiltered, whoever may select it); or it calls a
+role-gated list or filter option an access restriction, and the cited lines offer that same role an unfiltered "All" or
+default option over a query that is itself unscoped. Check each against the lines themselves, never a name. A claim that a sibling has a restriction the executed handler lacks is
 not contradicted by the executed handler lacking it`),
   wireReview(`; it states a status, field or value that
 no PROBE exchange (the probe, a timeline step, a probedObjectDenials, probedObjectNotFound, actorIdentity or ownerIdentity entry) shows, or
