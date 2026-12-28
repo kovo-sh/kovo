@@ -48,7 +48,11 @@ async function bootedLab(t, services) {
   mkdirSync(join(repo, '.kovo'), { recursive: true })
   writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services:\n  web:\n    image: app-a\n')
   const project = labProjectName(repo)
-  const model = { name: project, services: { ...services }, networks: { default: { name: `${project}_default` } } }
+  const model = {
+    name: project,
+    services: { ...services },
+    networks: { default: { name: `${project}_default` } },
+  }
   const state = {
     rows: new Map(),
     runs: [],
@@ -248,15 +252,25 @@ for (const [what, services] of [
       const result = await restore()
       assert.equal(result.kind, 'ready', JSON.stringify(result))
       assert.deepEqual([...state.runs].sort(), ['db', 'seed', 'web'])
-      assert.deepEqual(state.ups[0], [...LAB_UP_ARGS], 'compose starts everything in dependency order')
+      assert.deepEqual(
+        state.ups[0],
+        [...LAB_UP_ARGS],
+        'compose starts everything in dependency order',
+      )
       assert.equal(refills(result).length, 1)
       assert.match(refills(result)[0].message, /seed ran again/)
     }
   })
 
 for (const [what, extra] of [
-  ['only scratch folders in memory', { tmpfs: ['/tmp', '/var/tmp:size=1m', '/run/postgresql', '/var/run/'] }],
-  ['its data in a named volume', { volumes: [{ type: 'volume', source: 'data', target: '/data' }] }],
+  [
+    'only scratch folders in memory',
+    { tmpfs: ['/tmp', '/var/tmp:size=1m', '/run/postgresql', '/var/run/'] },
+  ],
+  [
+    'its data in a named volume',
+    { volumes: [{ type: 'volume', source: 'data', target: '/data' }] },
+  ],
 ])
   test(`a database with ${what} is not seeded again after a restart`, async t => {
     const { state, reboot, restore } = await bootedLab(t, withDb(WAITED_ON, extra))
