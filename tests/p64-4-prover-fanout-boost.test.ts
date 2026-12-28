@@ -173,6 +173,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       pathTemplate: '/reports',
       origin: toCanonicalOrigin(TARGET)!,
       answeringPersonas: {},
+      personaCoverage: 'unserved',
       proveAttempts: 0,
       outstandingProofFamilies: ['authz'],
     }

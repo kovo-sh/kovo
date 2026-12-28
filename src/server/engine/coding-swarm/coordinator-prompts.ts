@@ -116,8 +116,10 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'to add facts for a running worker, message_worker it.',
     'Unowned queue: every wait_for_workers result carries unownedOperations, all operations with an outstanding proof ' +
       'family that no worker claimed a lead on: answered 2xx or 3xx, or named by source or a spec, sent or not. Each row ' +
-      'has method, pathTemplate, origin, answeringPersonas (statuses per persona; {}: never sent), proveAttempts and ' +
-      'outstandingProofFamilies. A later result lists only new or changed rows and the removed ones; every other earlier ' +
+      'has method, pathTemplate, origin, answeringPersonas (statuses per persona; {}: never sent), personaCoverage ' +
+      '(cross_persona_2xx, single_persona_2xx, redirect_only or unserved; a single_persona_2xx row only needs the same ' +
+      'request replayed as another persona), proveAttempts and outstandingProofFamilies. Several ?query variants of one ' +
+      'REST path are one row under the bare path. A later result lists only new or changed rows and the removed ones; every other earlier ' +
       'row still stands. With no worker running, wait_for_workers returns at once.',
     'Prove fan-out: while the queue has rows, idle_worker_slots > 0 and budget is left, keep spawning parallel prove ' +
       'workers on small named batches of related rows, beside the area workers still reading and ' +

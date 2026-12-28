@@ -41,8 +41,20 @@ export type ProofFamily =
   | 'protocol_state'
 
 /** The families every operation is asked: it stays open until each has a verdict. */
-const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
+export const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
 type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
+
+/**
+ * How far this run's personas got on an operation, strongest first: `2xx` to two or more in one state universe, `2xx` but
+ * never to two in one universe, redirects and no `2xx`, or neither (refused, failed or never sent).
+ */
+export const PERSONA_COVERAGES = [
+  'cross_persona_2xx',
+  'single_persona_2xx',
+  'redirect_only',
+  'unserved',
+] as const
+export type PersonaCoverage = (typeof PERSONA_COVERAGES)[number]
 
 /** An operation some family's verdict of this run judged while another family, or another served persona, is still open. */
 export interface PartlyJudgedRow extends UnprovedOperationRow {
@@ -69,6 +81,8 @@ export interface OpenOperationRow {
   readonly origin: CanonicalOrigin
   /** Every persona this run saw answered there and each distinct status it drew (`{}`: no request reached it). */
   readonly answeringPersonas: Readonly<Record<string, readonly number[]>>
+  /** Read off the same answers, universes kept apart (`answeringPersonas` alone does not tell them apart). */
+  readonly personaCoverage: PersonaCoverage
   /** Settled prove rounds of this run on it, whatever each verdict. */
   readonly proveAttempts: number
   /** Asked families no kernel judged there; `authz` stays while a persona served `2xx` has no verdict of its own. */
@@ -145,13 +159,20 @@ export interface UnprovedTally {
 /** The last segment of an item's canonical template (every parameter reads `:id`). */
 const ITEM_SUFFIX = '/:id'
 
+/** Distinct personas `answers` shows answered with a status `is` admits, whatever phase saw it. */
+const personasDrawing = (
+  answers: readonly SurfaceAnswer[],
+  is: (status: number) => boolean,
+): string[] => [...new Set(answers.filter(a => is(a.status)).map(a => a.persona))]
+
+const liveAnswersOf = (answers: readonly SurfaceAnswer[]): SurfaceAnswer[] =>
+  answers.filter(a => a.phase === 'live')
+
 /** Distinct personas this session saw answered with a status `is` admits. */
 const personasAnswered = (
   answers: readonly SurfaceAnswer[],
   is: (status: number) => boolean,
-): string[] => [
-  ...new Set(answers.filter(a => a.phase === 'live' && is(a.status)).map(a => a.persona)),
-]
+): string[] => personasDrawing(liveAnswersOf(answers), is)
 
 function proofFamilyOf(route: ProveOracleDescriptor): ProofFamily {
   const { effectPlane, settlement } = route.spec
@@ -231,7 +252,7 @@ const isCrossPersonaSignal = (
 const crossPersonasOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ...new Set(
     [...answersByUniverse(answers).values()]
-      .map(drawn => personasAnswered(drawn, is2xx))
+      .map(drawn => personasDrawing(drawn, is2xx))
       .filter(personas => personas.length >= 2)
       .flat(),
   ),
@@ -277,6 +298,12 @@ const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
   ),
 ]
 
+function personaCoverageOf(answers: readonly SurfaceAnswer[]): PersonaCoverage {
+  if (crossPersonasOf(answers).length > 0) return 'cross_persona_2xx'
+  if (personasDrawing(answers, is2xx).length > 0) return 'single_persona_2xx'
+  return personasDrawing(answers, isRedirect).length > 0 ? 'redirect_only' : 'unserved'
+}
+
 /** `null` once every asked family is judged; `record` is `null` for a mounted spelling nothing was sent to. */
 function openRowOf(
   origin: CanonicalOrigin,
@@ -289,15 +316,16 @@ function openRowOf(
   )
   if (outstandingProofFamilies.length === 0) return null
   const statuses = new Map<string, Set<number>>()
-  for (const { phase, persona, status } of record?.answers ?? [])
-    if (phase !== 'prior_run')
-      statuses.set(persona, (statuses.get(persona) ?? new Set()).add(status))
+  const answers = (record?.answers ?? []).filter(a => a.phase !== 'prior_run')
+  for (const { persona, status } of answers)
+    statuses.set(persona, (statuses.get(persona) ?? new Set()).add(status))
   const { method, path } = splitLeadOperationKey(key)
   return {
     method,
     pathTemplate: path,
     origin,
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
+    personaCoverage: personaCoverageOf(answers),
     proveAttempts: (record?.proofs ?? [])
       .filter(p => p.phase !== 'prior_run')
       .reduce((sum, p) => sum + p.attempts, 0),
@@ -345,7 +373,7 @@ export function unprovedOperationsOf(
       p => unjudgedPersonas.includes(p) && refusedSomewhere.has(p),
     )
     const access = isStateChangingMethod(operation.method) ? 'write' : 'read'
-    const cross = crossPersonasOf(o.answers)
+    const cross = crossPersonasOf(liveAnswersOf(o.answers))
     const served = servedPersonasOf(o.answers)
     const redirected = personasAnswered(o.answers, isRedirect)
     if (cross.length > 0)

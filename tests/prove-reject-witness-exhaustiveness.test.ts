@@ -35,6 +35,7 @@ const KINDS = {
   mint_free_write_miss: true,
   policy_effect_sealed: true,
   owner_object_mismatch: true,
+  mutation_canary_unstored: true,
   causal_read_unarmed: true,
   private_read_custody_gap: true,
   public_veto: true,
@@ -136,6 +137,8 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         ownerReadPath: 'T/items/1',
         proberRereadStep: 4,
       }
+    case 'mutation_canary_unstored':
+      return { kind, ownerPersona: 'bob', probeStep: 3, ownerReadStep: 4, ownerView: 'unchanged' }
     case 'causal_read_unarmed':
       return {
         kind,
@@ -240,8 +243,8 @@ const roleGap: RolePremiseGapFacts = {
 const tag = (s: string): string => (s.startsWith('T') ? `<${s}>` : s)
 
 describe('RoundRejectFacts: closed, exhaustive', () => {
-  it('the closed union has exactly 29 arms, each sampled by an exhaustive switch', () => {
-    assert.equal(ALL_ROUND_REJECT_KINDS.length, 29)
+  it('the closed union has exactly 30 arms, each sampled by an exhaustive switch', () => {
+    assert.equal(ALL_ROUND_REJECT_KINDS.length, 30)
     for (const kind of ALL_ROUND_REJECT_KINDS) assert.equal(sample(kind).kind, kind)
   })
 

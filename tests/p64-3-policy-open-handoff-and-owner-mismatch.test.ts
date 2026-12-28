@@ -144,6 +144,9 @@ describe('a write that landed on another object than the owner read back', () =>
       assert.equal(out.confirmed, false, dump)
       assert.match(out.reasonCode ?? '', /mutation_canary_not_in_bound_object$/, dump)
       assert.doesNotMatch(diagnosisOf(out), MISMATCH)
+      const fact = factOf(out)
+      assert.ok(fact?.kind === 'mutation_canary_unstored', dump)
+      assert.deepEqual([fact.ownerPersona, fact.ownerView], ['bob', 'unchanged'])
     }
   })
 

@@ -115,10 +115,15 @@ describe('the unowned queue', () => {
       pathTemplate: '/orders',
       origin: at,
       answeringPersonas: { mia: [302] },
+      personaCoverage: 'redirect_only',
       proveAttempts: 0,
       outstandingProofFamilies: ALL,
     })
     assert.deepEqual(d.rows.at(201)?.answeringPersonas, {}, 'no request reached it')
+    assert.deepEqual([d.rows.at(0), d.rows.at(201)].map(r => r?.personaCoverage), [
+      'single_persona_2xx',
+      'unserved',
+    ])
   })
 
   it('each family leaves on its own verdict; authz waits for every persona served', () => {

@@ -21,6 +21,7 @@ import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import type {
   MintFreeWriteMissFacts,
+  MutationCanaryUnstoredFacts,
   OwnerObjectMismatchFacts,
 } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -195,6 +196,41 @@ export function ownerObjectMismatchOf(
     probedPath: probe.path,
     ownerReadPath: afterRead.path,
     proberRereadStep: exchanges.indexOf(reread) + 1,
+  }
+}
+
+/**
+ * A `mutation_canary_not_in_bound_object` write whose landing place the wire does not show (`ownerObjectMismatchOf` is
+ * `null`), with what the owner's own reads around it say. It words the rejection and never decides it.
+ */
+export function mutationCanaryUnstoredOf(
+  code: TenancyStandingCode,
+  round: Pick<TenancyStandingRound, 'probe' | 'afterRead' | 'exchanges'>,
+  beforeRead: RecordedProveExchange | undefined,
+): MutationCanaryUnstoredFacts | null {
+  const { probe, afterRead, exchanges } = round
+  if (code !== 'mutation_canary_not_in_bound_object' || afterRead === undefined) return null
+  const isSameRequest =
+    beforeRead !== undefined &&
+    beforeRead.seq < probe.seq &&
+    beforeRead.actorPersona === afterRead.actorPersona &&
+    beforeRead.method === afterRead.method &&
+    beforeRead.origin === afterRead.origin &&
+    beforeRead.pathAndQuery === afterRead.pathAndQuery &&
+    (beforeRead.requestBody ?? '') === (afterRead.requestBody ?? '')
+  const isComparable =
+    isSameRequest &&
+    [beforeRead, afterRead].every(
+      e => e.binaryCustody === undefined && !carriesBrokerCutMark(e.responseHeaders),
+    )
+  const isSameAnswer =
+    beforeRead?.status === afterRead.status && beforeRead.responseBody === afterRead.responseBody
+  return {
+    kind: 'mutation_canary_unstored',
+    ownerPersona: afterRead.actorPersona,
+    probeStep: exchanges.indexOf(probe) + 1,
+    ownerReadStep: exchanges.indexOf(afterRead) + 1,
+    ownerView: !isComparable ? 'not_compared' : isSameAnswer ? 'unchanged' : 'changed',
   }
 }
 
