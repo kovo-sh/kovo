@@ -20,9 +20,7 @@ import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invar
 
 const seeds = loadCorpus(resolve(import.meta.dirname, '..')).filter(
   c =>
-    c.side === 'tp' &&
-    c.proofReceipt?.vulnClass === 'cross_tenant_read' &&
-    replayCase(c).confirmed,
+    c.side === 'tp' && c.proofReceipt?.vulnClass === 'cross_tenant_read' && replayCase(c).confirmed,
 )
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   p => mutatorCategoryOf(p.name) === 'r305_cv_unread_owner_reference',
