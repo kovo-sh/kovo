@@ -107,7 +107,12 @@ export async function hasCommand(ctx, name) {
  */
 export async function rootRunner(ctx) {
   const desktop = Boolean(ctx.env.DISPLAY?.trim() || ctx.env.WAYLAND_DISPLAY?.trim())
-  if (desktop && (await hasCommand(ctx, 'pkexec'))) return { how: 'one password dialog', command: line => `pkexec ${line}` }
+  if (desktop && (await hasCommand(ctx, 'pkexec'))) {
+    return {
+      how: "with one password dialog, which asks for an administrator's password and then makes only the listed system changes",
+      command: line => `pkexec ${line}`,
+    }
+  }
   if (await hasCommand(ctx, 'sudo')) {
     return {
       how: 'in a terminal; sudo asks for your own password, and if you may not use sudo, an administrator of this computer can run it',

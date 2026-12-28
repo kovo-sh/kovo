@@ -288,7 +288,10 @@ test('with sudo the text also covers a user who may not use it; a desktop keeps 
     commands: [...READY, 'apt-get', 'sudo', 'pkexec'],
     env: { DISPLAY: ':0' },
   })
-  assert.match(desktop.action, /^Run `pkexec sh [^`]+enable-sandbox\.sh` \(one password dialog\)/)
+  assert.match(
+    desktop.action,
+    /^Run `pkexec sh [^`]+enable-sandbox\.sh` \(with one password dialog, which asks for an administrator's password /,
+  )
   assert.equal(desktop.uninstall.command, `pkexec sh ${HOME}/.kovo-uninstall-root.sh`)
 })
 

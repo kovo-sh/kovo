@@ -5,6 +5,7 @@
 // the bus's user units in a package of its own, `dbus-user-session`. Effects go through the injected `ctx`.
 import { join } from 'node:path'
 import { LIMIT_CONTROLLERS, LIMITS_TEMPLATE, readLimits } from '../container-limits.mjs'
+import { idNamespace } from './linux-container.mjs'
 import { exists, readOrNull, run } from './linux-host.mjs'
 import { kvmAccess, kvmGroupSteps } from './linux-kvm.mjs'
 
@@ -175,12 +176,12 @@ export async function stopDockerd(ctx, pid, alive) {
 
 /**
  * The kvm-group route to the Kovo VM, when /dev/kvm exists but this user cannot open it. It needs no linger, no
- * packages and no AppArmor profiles, so callers offer it first.
+ * packages and no AppArmor profiles, so callers offer it first. Inside a container the group change cannot help.
  * @param {import('./linux-kvm.mjs').KvmCtx} ctx @param {string} user
  * @returns {Promise<{ kind: 'kvm_group', title: string, command: string } | { kind: 'none' }>}
  */
 export async function kvmGroupRoute(ctx, user) {
-  if ((await kvmAccess(ctx.fs)).kind !== 'denied') return { kind: 'none' }
+  if ((await kvmAccess(ctx.fs)).kind !== 'denied' || (await idNamespace(ctx)).kind === 'some_ids') return { kind: 'none' }
   return {
     kind: 'kvm_group',
     title: `Use the Kovo VM instead (no other system change): ${await kvmGroupSteps(ctx, user)}, then run this there`,

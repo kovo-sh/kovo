@@ -113,6 +113,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-49 [ref:troubleshooting] The user bus package, and what runs without it. «No new login or restart is needed after the script» «the `container-limits` row of `kovo doctor` fails»
 - S2-50 [ref:troubleshooting] The systemd setting for container limits, and the engine's new start. «starts Kovo's Docker engine again to use it» «Run it only when no scan is running»
 - S2-51 [ref:troubleshooting] Scans cannot run on this computer: relay the reason. «Kovo never drops these limits.» «relay the reason and the first `remediation[]` entry»
+- S2-52 [ref:troubleshooting] A read-only system gets its package through `rpm-ostree`, or an administrator. «On any other read-only system Kovo does not offer an install that cannot work»
+- S2-53 [ref:troubleshooting] Inside a container without the needed user ids: run setup outside it. «Do not run `kovo setup` again inside the container.»
 - S2-38 [ref:troubleshooting] What each setup step does. «`preflight`: checks the OS, disk space and virtualization support.» «boots a Colima VM (profile `kovo`)»
 - S2-39 [ref:troubleshooting] Linux without KVM falls back to Docker; switch runtimes on purpose. «`kovo setup --runtime native --json`» «`kovo setup --runtime vm --json`»
 - S2-40 [ref:troubleshooting] The default model. «`deepseek/deepseek-v4.1-flash-1017`»

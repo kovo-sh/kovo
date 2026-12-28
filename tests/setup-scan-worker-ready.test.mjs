@@ -139,7 +139,10 @@ test('no cpu controller for the user session: one root script allows it, togethe
     encoding: 'utf8',
   })
   assert.equal(shell.status, 0, shell.stderr)
-  assert.equal(shell.stdout, 'daemon-reload\n')
+  assert.equal(
+    shell.stdout,
+    'daemon-reload\nKovo: done. Go back to your coding agent. (No agent? Run kovo setup again.)\n',
+  )
   assert.equal(
     readFileSync(join(dir, 'user@.service.d', 'kovo-delegate.conf'), 'utf8'),
     '[Service]\nDelegate=cpu cpuset io memory pids\n',
