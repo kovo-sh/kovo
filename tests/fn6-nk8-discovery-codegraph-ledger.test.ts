@@ -132,7 +132,7 @@ describe('credentials/ holds first-party source and secret data', () => {
   })
 })
 
-describe('only a round a kernel judged proves an operation', () => {
+describe('only a confirmation or a refutation settles an operation', () => {
   const reject = (reasonCode: string) =>
     ({ confirmed: false, oracle: 'cross_tenant_read', reasonCode }) as Parameters<
       typeof recordProveVerdict
@@ -170,8 +170,19 @@ describe('only a round a kernel judged proves an operation', () => {
       assert.equal(unprovedAfter(code), 1, code)
   })
 
-  test('clean twin: an enforced, inapplicable or open kernel verdict still closes it', () => {
-    for (const code of ['enforced_control', 'not_applicable', 'terminal_oracle_rejected'])
+  test('TP: a kernel reject that refutes nothing leaves the operation unproved', () => {
+    for (const code of [
+      'enforced_control',
+      'not_applicable',
+      'terminal_oracle_rejected',
+      'baseline_already_authorized',
+      'effect_policy_open',
+    ])
+      assert.equal(unprovedAfter(code), 1, code)
+  })
+
+  test('clean twin: a refutation closes it', () => {
+    for (const code of ['public_operation_veto', 'actor_role_not_below_required'])
       assert.equal(unprovedAfter(code), 0, code)
   })
 

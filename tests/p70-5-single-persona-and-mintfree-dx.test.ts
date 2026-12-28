@@ -68,7 +68,7 @@ function surface() {
     },
     judge: (op: string, persona: string, oracle: string) => {
       const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const proof = { oracle, persona, verdict, reasonCode: null }
+      const proof = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
       assert.equal(ledger.recordProve({ ...spelled(op), ...proof }).kind, 'recorded')
     },
   }

@@ -1,10 +1,10 @@
 /**
- * The operations of the run's surface no kernel round has judged an access-control claim on yet, as five raw reads of the
+ * The operations of the run's surface no kernel round has settled an access-control claim on yet, as five raw reads of the
  * ledger's records: the routes a worker read in source, the ones two or more personas were answered `2xx` on, every other
  * one answered `2xx`, the ones answered by a redirect and never `2xx`, and the item `DELETE`s whose parent collection
- * answered `403`. An operation may sit in several. A verdict answers its own {@link ProofFamily} only, and only for the
- * persona its probe was sent as: a rejected header proof retires none of these rows, nor does a round as one persona
- * while another one served `2xx` there has had none. `partlyJudged` names what is still open on each judged operation.
+ * answered `403`. An operation may sit in several. Only a confirmation or a refutation settles (`isSettling`), its own
+ * {@link ProofFamily} only, and only for the persona its probe was sent as: a rejected header proof retires none of these
+ * rows, nor does a round as one persona while another one served `2xx` there has had none. `partlyJudged` names what is still open on each judged operation.
  * Nothing is clipped or gated (Harness Law 3), and no path is guessed: a collection is the item's own template without its
  * last parameter, on the same origin, and a source route is listed under its mounted spelling only on a mount the app
  * itself named (`mountedSpellingsOf`).
@@ -14,6 +14,7 @@ import type {
   ObservedMountFact,
   SurfaceAnswer,
   SurfaceOperationRecord,
+  SurfaceProof,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -24,6 +25,7 @@ import {
   routesOfLabel,
   type ProveOracleDescriptor,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
 import { assertNever } from './seam-contracts.ts'
 import { isRedirect, mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
 
@@ -40,7 +42,7 @@ export type ProofFamily =
   /** Whether its state machine holds (races, tokens, session ends). */
   | 'protocol_state'
 
-/** The families every operation is asked: it stays open until each has a verdict. */
+/** The families every operation is asked: it stays open until each is settled. */
 const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
 type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
 
@@ -50,11 +52,11 @@ type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
  */
 type PersonaCoverage = 'cross_persona_2xx' | 'single_persona_2xx' | 'redirect_only' | 'unserved'
 
-/** An operation some family's verdict of this run judged while another family, or another served persona, is still open. */
+/** An operation this run settled some family of while another family, or another served persona, is still open. */
 export interface PartlyJudgedRow extends UnprovedOperationRow {
   readonly judged: readonly ProofFamily[]
   readonly unproved: readonly AskedProofFamily[]
-  /** Who was answered `2xx` there and sent no access-control probe a kernel judged, first-seen order. */
+  /** Who was answered `2xx` there and sent no access-control probe that settled, first-seen order. */
   readonly unjudgedPersonas: readonly string[]
 }
 
@@ -79,7 +81,7 @@ export interface OpenOperationRow {
   readonly personaCoverage: PersonaCoverage
   /** Settled prove rounds of this run on it, whatever each verdict. */
   readonly proveAttempts: number
-  /** Asked families no kernel judged there; `authz` stays while a persona served `2xx` has no verdict of its own. */
+  /** Asked families not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
 }
 
@@ -118,8 +120,8 @@ export interface RedirectOnlyRow extends UnprovedOperationRow {
 }
 
 /**
- * An unproved item `DELETE` and the personas its parent collection answered `403`. Only a kernel verdict on `op` removes
- * the row; it names no owner, for the host assigns it to nobody (a claim lives on a board lead).
+ * An unproved item `DELETE` and the personas its parent collection answered `403`. Only a settled access claim on `op`
+ * removes the row; it names no owner, for the host assigns it to nobody (a claim lives on a board lead).
  */
 export interface RefusedCollectionRow extends UnprovedOperationRow {
   readonly collection: string
@@ -183,44 +185,55 @@ function proofFamilyOf(route: ProveOracleDescriptor): ProofFamily {
 }
 
 /**
- * Every claim of this run a kernel judged on the operation, whatever its verdict, as the family it answers and the persona
- * its probe was sent as. Another run's verdict never counts, nor does a round no kernel judged (unarmed host, transient
- * failure, missing prerequisite), and an oracle no route speaks for answers no family.
+ * Whether a verdict of this run settles its own claim: the kernel confirmed it, or its reject code is a refutation in the
+ * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). A defect of
+ * the attempt or its script, an open policy, an unarmed host and a missing or unregistered code leave the claim owed.
  */
-const judgmentsOf = (o: SurfaceOperationRecord): { family: ProofFamily; persona: string }[] =>
-  o.proofs
-    .filter(p => p.phase !== 'prior_run' && p.verdict.kind !== 'host_unarmed')
-    .flatMap(({ oracle, persona }) =>
-      routesOfLabel(oracle).map(route => ({ family: proofFamilyOf(route), persona })),
-    )
+function isSettling({ phase, verdict, reasonCode }: SurfaceProof): boolean {
+  if (phase === 'prior_run') return false
+  switch (verdict.kind) {
+    case 'confirmed':
+      return true
+    case 'host_unarmed':
+      return false
+    case 'kernel_judged':
+      return reasonCode !== null && refutedReadingOf(reasonCode) !== 'attempt_defect'
+    default:
+      return assertNever(verdict, 'ProofSettlementState')
+  }
+}
 
 const is2xx = (status: number): boolean => status >= 200 && status < 300
 
-/** What this run's verdicts answered on one operation. */
-interface JudgedCoverage {
+/** What this run's verdicts settled on one operation. */
+interface SettledCoverage {
   /** First-seen order. */
   readonly families: readonly ProofFamily[]
   /** {@link PartlyJudgedRow.unjudgedPersonas}. */
   readonly unjudgedPersonas: readonly string[]
-  /** An access-control verdict exists and every persona this run saw served has its own: the five lists drop the row. */
-  readonly isAccessSettled: boolean
+  /** {@link OpenOperationRow.outstandingProofFamilies}: the five lists hold the row while `authz` is among them. */
+  readonly outstanding: readonly AskedProofFamily[]
 }
 
-function judgedCoverageOf(o: SurfaceOperationRecord): JudgedCoverage {
-  const judgments = judgmentsOf(o)
-  const families = [...new Set(judgments.map(j => j.family))]
+/** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
+function settledCoverageOf(o: SurfaceOperationRecord): SettledCoverage {
+  const settled = o.proofs
+    .filter(isSettling)
+    .flatMap(({ oracle, persona }) =>
+      routesOfLabel(oracle).map(route => ({ family: proofFamilyOf(route), persona })),
+    )
+  const families = [...new Set(settled.map(s => s.family))]
   const probed = new Set(
-    judgments.filter(j => j.family === 'authz').map(j => canonicalPersonaId(j.persona)),
+    settled.filter(s => s.family === 'authz').map(s => canonicalPersonaId(s.persona)),
   )
   const served = o.answers.filter(a => a.phase !== 'prior_run' && is2xx(a.status))
   const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(
     p => !probed.has(canonicalPersonaId(p)),
   )
-  return {
-    families,
-    unjudgedPersonas,
-    isAccessSettled: probed.size > 0 && unjudgedPersonas.length === 0,
-  }
+  const outstanding = OPEN_ON_EVERY_OPERATION.filter(
+    family => !families.includes(family) || (family === 'authz' && unjudgedPersonas.length > 0),
+  )
+  return { families, unjudgedPersonas, outstanding }
 }
 
 /** The personas this session saw answered `2xx`, whatever state drew each answer, first-seen order. */
@@ -298,16 +311,14 @@ function personaCoverageOf(answers: readonly SurfaceAnswer[]): PersonaCoverage {
   return personasDrawing(answers, isRedirect).length > 0 ? 'redirect_only' : 'unserved'
 }
 
-/** `null` once every asked family is judged; `record` is `null` for a mounted spelling nothing was sent to. */
+/** `null` once every asked family is settled; `record` is `null` for a mounted spelling nothing was sent to. */
 function openRowOf(
   origin: CanonicalOrigin,
   key: string,
   record: SurfaceOperationRecord | null,
 ): OpenOperationRow | null {
-  const judged = record === null ? null : judgedCoverageOf(record)
-  const outstandingProofFamilies = OPEN_ON_EVERY_OPERATION.filter(family =>
-    family === 'authz' ? !judged?.isAccessSettled : !judged?.families.includes(family),
-  )
+  const outstandingProofFamilies =
+    record === null ? OPEN_ON_EVERY_OPERATION : settledCoverageOf(record).outstanding
   if (outstandingProofFamilies.length === 0) return null
   const statuses = new Map<string, Set<number>>()
   const answers = (record?.answers ?? []).filter(a => a.phase !== 'prior_run')
@@ -351,7 +362,7 @@ export function unprovedOperationsOf(
   for (const o of operations) {
     const { origin, operation } = o.identity
     const row = { op: operation.key, origin }
-    const { families: judged, unjudgedPersonas, isAccessSettled } = judgedCoverageOf(o)
+    const { families: judged, unjudgedPersonas, outstanding } = settledCoverageOf(o)
     const unproved = OPEN_ON_EVERY_OPERATION.filter(family => !judged.includes(family))
     if (judged.length > 0 && (unproved.length > 0 || unjudgedPersonas.length > 0))
       partlyJudged.push({ ...row, judged, unproved, unjudgedPersonas })
@@ -361,7 +372,7 @@ export function unprovedOperationsOf(
       const openRow = openRowOf(origin, at.key, mounted === null ? o : mounted.record)
       if (openRow !== null) open.set(placeOf(origin, at.key), openRow)
     }
-    if (isAccessSettled) continue
+    if (!outstanding.includes('authz')) continue
     // Served here, so never refused here: any refusal is another operation's.
     const refusedElsewhere = servedPersonasOf(o.answers).filter(
       p => unjudgedPersonas.includes(p) && refusedSomewhere.has(p),
@@ -379,7 +390,7 @@ export function unprovedOperationsOf(
     } else if (redirected.length > 0 && mounted === null)
       redirectOnly.push({ ...row, access, personas: redirected, locations: locationsOf(o.answers) })
     // What the source spelling stands for, unless that one is settled.
-    if (mounted?.record && judgedCoverageOf(mounted.record).isAccessSettled) continue
+    if (mounted?.record && !settledCoverageOf(mounted.record).outstanding.includes('authz')) continue
     const { key, method, template } = mounted?.operation ?? operation
     const listed = { op: key, origin }
     if (o.sources.includes('source_attested')) sourceRoutes.set(placeOf(origin, key), listed)

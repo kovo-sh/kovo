@@ -51,7 +51,7 @@ function openRows(sent: readonly Sent[], judged = true) {
       oracle: 'intra_tenant_rbac',
       persona: 'mia',
       verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
-      reasonCode: null,
+      reasonCode: 'public_operation_veto',
     })
     assert.equal(out.kind, 'recorded')
   }

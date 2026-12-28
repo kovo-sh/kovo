@@ -95,13 +95,13 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'method nobody sent), routeCoverageFile (route-coverage.json: ' +
     'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
     'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (one line: idle_worker_slots, ' +
-    'unvisited_dirs, and unproved_served_2xx, the count of operations answered 2xx to a persona with no access prove ' +
-    'there yet)}. unownedOperations is {total, unchanged, removed, rows}: every operation with an outstanding proof ' +
+    'unvisited_dirs, and unproved_served_2xx, the count of operations answered 2xx to a persona with no settled access ' +
+    'prove there yet)}. unownedOperations is {total, unchanged, removed, rows}: every operation with an outstanding proof ' +
     'family that no worker claimed a lead on, each row {method, pathTemplate, origin, answeringPersonas (persona to ' +
     'statuses), personaCoverage (cross_persona_2xx, single_persona_2xx: only a replay as another persona is missing, ' +
     'redirect_only, unserved), proveAttempts, outstandingProofFamilies (authz, input_execution, header_contract)}, ' +
     'first-seen order. rows holds the ones new or changed since your previous call (all of them on the first), unchanged counts the ones you ' +
-    'already have, removed names the ones judged or claimed since. ' +
+    'already have, removed names the ones settled or claimed since. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

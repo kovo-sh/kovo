@@ -162,6 +162,19 @@ describe('(a) unproved_single_persona_2xx order', () => {
   })
 })
 
+describe('(a) a row leaves on a refutation only', () => {
+  it('a defect of the attempt leaves the operation listed; a refutation of the same claim retires it', () => {
+    const { answer, ledger, single } = harness()
+    answer('PATCH /orders/7', 'mia', 204)
+    const op = { origin: ORIGIN, method: 'PATCH', path: '/orders/7' }
+    const by = { oracle: 'intra_tenant_rbac', persona: 'mia', verdict: judgedVerdictOf('open') }
+    ledger.recordProve({ ...op, ...by, reasonCode: 'baseline_already_authorized' })
+    assert.deepEqual(single(), ['PATCH /orders/:id'])
+    ledger.recordProve({ ...op, ...by, reasonCode: 'public_operation_veto' })
+    assert.deepEqual(single(), [])
+  })
+})
+
 describe('(b) nobody owns an unproved row', () => {
   it('the legend and the Root brief say so', () => {
     const legend = renderRootProgressLegend()

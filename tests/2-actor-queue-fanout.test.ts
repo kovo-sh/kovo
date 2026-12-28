@@ -18,6 +18,7 @@ import { renderUnvisitedDirs } from '../src/server/engine/coding-swarm/live-sour
 import { renderOpenWork } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { unprovedOperationsOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import {
   buildWorkerSystemPrompt,
   type SwarmSessionKind,
@@ -54,8 +55,14 @@ function surface() {
       const out = ledger.recordExchange({ origin: A, ...splitOp(op), ...by, ...round, universe })
       assert.equal(out.kind, 'recorded')
     },
-    judge: (op: string, persona: string, verdict = REJECTED, oracle = 'intra_tenant_rbac') => {
-      const by = { oracle, persona, verdict, reasonCode: null }
+    judge: (
+      op: string,
+      persona: string,
+      verdict = REJECTED,
+      oracle = 'intra_tenant_rbac',
+      reasonCode: string | null = 'public_operation_veto',
+    ) => {
+      const by = { oracle, persona, verdict, reasonCode }
       assert.equal(ledger.recordProve({ origin: A, ...splitOp(op), ...by }).kind, 'recorded')
     },
     declare: (...ops: string[]) =>
@@ -141,6 +148,72 @@ describe('an access verdict answers for its own persona', () => {
     assert.deepEqual(resumed.openSource(), [OP])
     resumed.judge('GET /reports/7', 'ada')
     assert.deepEqual(resumed.openSource(), [])
+  })
+})
+
+describe('only a confirmation or a refutation settles', () => {
+  const OP = 'GET /reports/:id'
+  const JUDGED_OPEN: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
+  const ALL = ['authz', 'input_execution', 'header_contract']
+  const outstanding = (s: ReturnType<typeof surface>) =>
+    s.adapter.tally().unproved.rows.open.map(r => r.outstandingProofFamilies)
+
+  for (const [reasonCode, verdict] of [
+    ['baseline_already_authorized', JUDGED_OPEN], // a refuted-table code that faults the attempt
+    ['probe_empty_data', REJECTED],
+    ['probe_not_2xx', REJECTED],
+    ['wrong_oracle', JUDGED_OPEN],
+    ['sandbox_api_misuse', JUDGED_OPEN], // the script's own defect
+    ['effect_policy_open', JUDGED_OPEN],
+    ['missing_host_victim_canary', UNARMED],
+    ['public_operation_veto', UNARMED],
+    ['never_registered_code', REJECTED],
+    [null, REJECTED],
+  ] as const)
+    it(`${verdict.kind} ${reasonCode} leaves every family open`, () => {
+      const s = surface()
+      s.source(OP)
+      s.answer('GET /reports/7', 'ada', 200)
+      for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+        s.judge('GET /reports/7', 'ada', verdict, oracle, reasonCode)
+      assert.deepEqual([s.openServed(), s.openSource(), outstanding(s)], [[OP], [OP], [ALL]])
+      assert.deepEqual(s.adapter.coverage().partly_judged, [])
+      assert.equal(s.adapter.tally().unproved.rows.open[0]?.proveAttempts, 3)
+    })
+
+  for (const [reasonCode, verdict] of [
+    ['public_operation_veto', JUDGED_OPEN], // the ledger records most refutations `open`
+    ['actor_role_not_below_required', { kind: 'kernel_judged', outcome: 'not_applicable' }],
+    [null, CONFIRMED],
+  ] as const)
+    it(`${verdict.kind} ${reasonCode} retires its own family and persona only`, () => {
+      const s = surface()
+      s.source(OP)
+      for (const persona of ['ada', 'mia']) s.answer('GET /reports/7', persona, 200)
+      s.judge('GET /reports/7', 'ada', verdict, 'intra_tenant_rbac', reasonCode)
+      assert.deepEqual([s.openServed(), s.openSource(), outstanding(s)], [[OP], [OP], [ALL]])
+      assert.deepEqual(
+        s.adapter.coverage().partly_judged.map(r => [r.judged, r.unjudgedPersonas]),
+        [[['authz'], ['mia']]],
+      )
+      s.judge('GET /reports/7', 'mia', verdict, 'intra_tenant_rbac', reasonCode)
+      assert.deepEqual([s.openServed(), s.openSource()], [[], []])
+      assert.deepEqual(outstanding(s), [['input_execution', 'header_contract']])
+    })
+
+  it("another run's refutation settles nothing here", () => {
+    const prior = surface()
+    prior.source(OP)
+    prior.judge('GET /reports/7', 'ada')
+    assert.deepEqual(prior.openSource(), [])
+    const operations = prior.ledger.snapshot().operations.map(o => ({
+      ...o,
+      proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' as const })),
+    }))
+    assert.deepEqual(
+      unprovedOperationsOf(operations, []).sourceRoutes.map(r => r.op),
+      [OP],
+    )
   })
 })
 
