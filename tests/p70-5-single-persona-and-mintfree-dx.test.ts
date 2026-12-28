@@ -88,17 +88,14 @@ describe('personaCoverage', () => {
     s.answer('POST /moved', 'mia', 302)
     s.source('GET /unsent', 'GET /refused')
     s.answer('GET /refused', 'mia', 403)
-    assert.deepEqual(
-      Object.fromEntries(s.open().map(r => [r.pathTemplate, r.personaCoverage])),
-      {
-        '/both': 'cross_persona_2xx',
-        '/split': 'single_persona_2xx',
-        '/one': 'single_persona_2xx',
-        '/moved': 'redirect_only',
-        '/unsent': 'unserved',
-        '/refused': 'unserved',
-      },
-    )
+    assert.deepEqual(Object.fromEntries(s.open().map(r => [r.pathTemplate, r.personaCoverage])), {
+      '/both': 'cross_persona_2xx',
+      '/split': 'single_persona_2xx',
+      '/one': 'single_persona_2xx',
+      '/moved': 'redirect_only',
+      '/unsent': 'unserved',
+      '/refused': 'unserved',
+    })
   })
 })
 

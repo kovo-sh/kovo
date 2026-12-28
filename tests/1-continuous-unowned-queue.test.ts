@@ -120,10 +120,10 @@ describe('the unowned queue', () => {
       outstandingProofFamilies: ALL,
     })
     assert.deepEqual(d.rows.at(201)?.answeringPersonas, {}, 'no request reached it')
-    assert.deepEqual([d.rows.at(0), d.rows.at(201)].map(r => r?.personaCoverage), [
-      'single_persona_2xx',
-      'unserved',
-    ])
+    assert.deepEqual(
+      [d.rows.at(0), d.rows.at(201)].map(r => r?.personaCoverage),
+      ['single_persona_2xx', 'unserved'],
+    )
   })
 
   it('each family leaves on its own verdict; authz waits for every persona served', () => {

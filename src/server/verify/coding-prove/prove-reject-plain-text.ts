@@ -212,10 +212,17 @@ function ownerObjectMismatchHint(f: OwnerObjectMismatchFacts): PlainRejectHint {
   }
 }
 
-const OWNER_VIEW: Record<MutationCanaryUnstoredFacts['ownerView'], string> = {
-  changed: 'though that read did change across the probe',
-  unchanged: 'and that read is the same as before the probe, so the write may have changed nothing',
-  not_compared: 'and the round holds no identical owner read from before the probe to compare it with',
+function ownerViewText(view: MutationCanaryUnstoredFacts['ownerView']): string {
+  switch (view) {
+    case 'changed':
+      return 'though that read did change across the probe'
+    case 'unchanged':
+      return 'and that read is the same as before the probe, so the write may have changed nothing'
+    case 'not_compared':
+      return 'and the round holds no identical owner read from before the probe to compare it with'
+    default:
+      return assertNever(view, 'MutationCanaryUnstoredFacts ownerView')
+  }
 }
 
 /** The mint-free causal write, in the order its lane reads it (`prove-causal-command-calibration.ts`). */
@@ -224,7 +231,7 @@ function mutationCanaryUnstoredHint(f: MutationCanaryUnstoredFacts): PlainReject
   return {
     diagnosis:
       `${owner}'s read after the probe (step ${f.ownerReadStep}) does not show the mutation canary the probe ` +
-      `(step ${f.probeStep}) sent, ${OWNER_VIEW[f.ownerView]}. If the operation stores free text, send the canary in a ` +
+      `(step ${f.probeStep}) sent, ${ownerViewText(f.ownerView)}. If the operation stores free text, send the canary in a ` +
       'field that read returns. If it stores none (an enum, a boolean, an action or a state transition), no canary can ' +
       "ever show: omit kovo.mint('mutationCanary') and prove cross_tenant_write again with the plain valid command, in " +
       'this order: (1) a user of a third tenant runs the command on an object of its own; (2) owner control on a second ' +
