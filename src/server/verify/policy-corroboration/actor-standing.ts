@@ -188,7 +188,8 @@ const isRefusedRoleLine = (denials: readonly ObservedDenialFact[], actor: string
  * The write shows only that the highest-ranked recorded persona of its tenant may run the operation: every other recorded
  * persona of that tenant ranks below the actor on the wire, at least one of them was refused this operation, and none was
  * served it. The role line then held for everyone it can be shown to restrict. Any recorded refusal of the actor itself, a
- * persona the wire did not rank, or an object of another tenant leaves the case to the reviewer.
+ * persona the wire did not rank, or an object another persona owns leaves the case to the reviewer: a rank answers who may
+ * run the operation, never whose record it may run on.
  */
 export function isHighestRankedOnly(
   snapshot: KernelInputSnapshotV1,
@@ -201,9 +202,7 @@ export function isHighestRankedOnly(
   const actor = principalOf(snapshot, probe)
   if (actor.tenant === null || isRestrictedOnWire(snapshot, probe)) return false
   if (isRefusedRoleLine(denials, probe.actorPersona)) return false
-  const tenantOf = (handle: string): string | null =>
-    snapshot.personas.find(p => p.handle === handle)?.tenantRef ?? null
-  if ([...owners].some(owner => tenantOf(owner) !== actor.tenant)) return false
+  if ([...owners].some(owner => owner !== probe.actorPersona)) return false
   const { below } = actorWireRankOf(snapshot, probe, denials)
   const peers = snapshot.personas.filter(
     p => p.handle !== probe.actorPersona && p.tenantRef === actor.tenant,
