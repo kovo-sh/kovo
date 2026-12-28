@@ -303,9 +303,6 @@ function rejectsEffortValue(errText: string, effort: string | null): boolean {
   return effort !== null && quotedTokenAfter(message, 'unsupported value:') === effort
 }
 
-// @syntactic-regex: lexer `isReasoningEffort` — whole-token split of an effort list; only protocol labels are kept
-const TOKEN_BREAK_RE = /[^a-z0-9_.-]+/
-
 /**
  * The efforts a refusal of this body's effort value lists after `Supported values`, `none` left out; `null` when it
  * refuses the parameter itself, or another reasoning option, or lists nothing.
@@ -319,10 +316,10 @@ function listedEfforts(errText: string): readonly ReasoningEffort[] | null {
   const marker = 'supported values'
   const at = message.indexOf(marker)
   if (at < 0) return null
-  const tokens = message
-    .slice(at + marker.length)
-    .split(TOKEN_BREAK_RE)
-    .map(token => (token.endsWith('.') ? token.slice(0, -1) : token))
+  const list = message.slice(at + marker.length)
+  // @syntactic-regex: lexer `isReasoningEffort` — whole-token split; only protocol effort labels are kept
+  const words = list.split(/[^a-z0-9_.-]+/)
+  const tokens = words.map(word => (word.endsWith('.') ? word.slice(0, -1) : word))
   return [...new Set(tokens.filter(isReasoningEffort))]
 }
 
