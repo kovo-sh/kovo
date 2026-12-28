@@ -103,7 +103,7 @@ async function upgradeStack(ctx, flags) {
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
   const log = flags.json ? () => {} : ctx.err
   if (config.pin.kind !== 'release') {
-    const update = await installUpdate(ctx)
+    const update = await installUpdate(ctx, { kind: 'patient', say: log })
     if (update.kind === 'current') {
       const message = `Nothing to upgrade: this Kovo is already the newest (${update.what}).`
       if (flags.json) return { kind: 'current', message }
@@ -111,7 +111,8 @@ async function upgradeStack(ctx, flags) {
       return 0
     }
     const pinned = describePin(config.pin)
-    const message = `This Kovo was installed from git and pins the server ${pinned}; \`kovo upgrade\` never pulls a different server alone.`
+    const message = `This Kovo was installed from git and pins the server ${pinned}; \`kovo upgrade\` never pulls a different server alone.` +
+      (update.kind === 'unknown' ? ` Kovo could not check for a newer one: ${update.reason}` : '')
     throw new CliError(message, {
       hint: `To upgrade${update.kind === 'available' ? ` to ${update.what}` : ''}, re-run the installer this Kovo came from ` +
         `(the CLI and its server image move together; setup progress is kept): ${update.command}`,

@@ -5,6 +5,9 @@ import { DEFAULT_IMAGE_TAG, compareVersions } from './version.mjs'
 export const RELEASES_LATEST_API = 'https://api.github.com/repos/kovo-sh/kovo/releases/latest'
 const COMMITS_API = 'https://api.github.com/repos/kovo-sh/kovo/commits'
 const LOOKUP_TIMEOUT_MS = 1_500
+/** GitHub ends its own slow requests with HTTP 504 after about 10 s; a lookup the user waits for must see that answer. */
+const PATIENT_TIMEOUT_MS = 15_000
+const RETRY_PAUSES_MS = [2_000, 4_000, 8_000]
 export const UPGRADE_COMMAND = 'npx @kovo-sh/cli@latest upgrade'
 const RELEASE_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
@@ -18,23 +21,36 @@ export function compareReleaseTags(a, b) {
 }
 
 /**
- * One anonymous GET of the public GitHub API (no tokens, no telemetry) read by `parse`, or null. Hard `timeoutMs`
- * deadline, never throws.
- * @template T @param {object} ctx @param {string} url @param {string} accept @param {number} timeoutMs
- * @param {(text: string) => T | null} parse @returns {Promise<T | null>}
+ * How long a lookup may take: a `passing` one (a hint beside other work) is a single short try; a `patient` one (the user
+ * waits for this answer) tries again after an outage and `say`s so once.
+ * @typedef {{ kind: 'passing' } | { kind: 'patient', say: (line: string) => void }} Patience
+ * @typedef {{ kind: 'answered', value: string } | { kind: 'unanswered', reason: string }} Lookup
  */
-async function githubGet(ctx, url, accept, timeoutMs, parse) {
+
+/**
+ * One try. `outage` (HTTP 500-599, no connection, no answer in time) is worth another one. The reason names the status,
+ * never the body: an outage page is HTML.
+ * @returns {Promise<Lookup | { kind: 'outage', reason: string }>}
+ */
+async function githubTry(ctx, url, accept, timeoutMs, parse) {
   const request = ctx.request ?? httpRequest
   let timer
-  const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(null), timeoutMs) })
+  const deadline = new Promise(resolve => {
+    timer = setTimeout(() => resolve({ kind: 'outage', reason: 'GitHub did not answer in time.' }), timeoutMs)
+  })
   const attempt = (async () => {
+    let res
     try {
-      const res = await request(url, { method: 'GET', headers: { accept, 'user-agent': 'kovo' }, timeoutMs })
-      if (res.status !== 200 || String(res.text ?? '').length > 512 * 1024) return null
-      return parse(res.text)
-    } catch {
-      return null
+      res = await request(url, { method: 'GET', headers: { accept, 'user-agent': 'kovo' }, timeoutMs })
+    } catch (error) {
+      return { kind: 'outage', reason: `GitHub could not be reached (${error?.message || error?.code || error}).` }
     }
+    if (res.status >= 500) return { kind: 'outage', reason: `GitHub has a problem (HTTP ${res.status}).` }
+    if (res.status === 403 || res.status === 429) {
+      return { kind: 'unanswered', reason: `GitHub limits requests from this network (HTTP ${res.status}). ${limitEnd(ctx, res.headers ?? {})}` }
+    }
+    const value = res.status === 200 && String(res.text ?? '').length <= 512 * 1024 ? parse(res.text) : null
+    return value === null ? { kind: 'unanswered', reason: `GitHub gave no usable answer (HTTP ${res.status}).` } : { kind: 'answered', value }
   })()
   try {
     return await Promise.race([attempt, deadline])
@@ -43,20 +59,57 @@ async function githubGet(ctx, url, accept, timeoutMs, parse) {
   }
 }
 
-/** Latest published Kovo release tag (`vX.Y.Z`), or null when GitHub did not say. */
-export async function fetchLatestReleaseTag(ctx, { timeoutMs = LOOKUP_TIMEOUT_MS } = {}) {
-  return githubGet(ctx, RELEASES_LATEST_API, 'application/vnd.github+json', timeoutMs, text => {
-    const body = JSON.parse(text)
+/** When to ask again: `retry-after` (seconds or a date), else the reset time of a used-up quota. */
+function limitEnd(ctx, headers) {
+  const after = headers['retry-after']
+  const reset = headers['x-ratelimit-reset']
+  let at = NaN
+  if (after) at = /^\d+$/.test(after) ? ctx.now() + Number(after) * 1000 : Date.parse(after)
+  else if (reset && (headers['x-ratelimit-remaining'] ?? '0') === '0') at = Number(reset) * 1000
+  if (Number.isNaN(new Date(at).getTime())) return 'Wait a minute, then try again.'
+  const minutes = Math.max(1, Math.ceil((at - ctx.now()) / 60_000))
+  return `Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`
+}
+
+/**
+ * Every GitHub call of the CLI's update checks: an anonymous GET of the public API (no tokens, no telemetry) read by
+ * `parse` (null: not an answer). Never throws.
+ * @param {object} ctx @param {string} url @param {string} accept @param {Patience} patience
+ * @param {(text: string) => string | null} parse @returns {Promise<Lookup>}
+ */
+async function githubGet(ctx, url, accept, patience, parse) {
+  if (patience.kind === 'passing') {
+    const answer = await githubTry(ctx, url, accept, LOOKUP_TIMEOUT_MS, parse)
+    return answer.kind === 'outage' ? { kind: 'unanswered', reason: answer.reason } : answer
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    const answer = await githubTry(ctx, url, accept, PATIENT_TIMEOUT_MS, parse)
+    if (answer.kind !== 'outage') return answer
+    if (attempt === RETRY_PAUSES_MS.length) return { kind: 'unanswered', reason: `${answer.reason} Wait a minute, then try again.` }
+    if (attempt === 0) patience.say(`[kovo] ${answer.reason} Trying again ...`)
+    await ctx.sleep(RETRY_PAUSES_MS[attempt])
+  }
+}
+
+/** Latest published Kovo release tag (`vX.Y.Z`). @param {Patience} patience */
+export async function fetchLatestReleaseTag(ctx, patience) {
+  return githubGet(ctx, RELEASES_LATEST_API, 'application/vnd.github+json', patience, text => {
+    let body
+    try {
+      body = JSON.parse(text)
+    } catch {
+      return null
+    }
     const tag = typeof body?.tag_name === 'string' ? body.tag_name.trim() : ''
     if (body?.draft === true || body?.prerelease === true || !RELEASE_TAG_RE.test(tag)) return null
     return tag.startsWith('v') ? tag : `v${tag}`
   })
 }
 
-/** The newest commit of a git ref (branch, tag or commit), or null when GitHub did not say. @param {string} ref */
-export async function fetchNewestCommit(ctx, ref) {
+/** The newest commit of a git ref (branch, tag or commit). @param {string} ref @param {Patience} patience */
+export async function fetchNewestCommit(ctx, ref, patience) {
   const url = `${COMMITS_API}/${encodeURIComponent(ref)}`
-  return githubGet(ctx, url, 'application/vnd.github.sha', LOOKUP_TIMEOUT_MS, text => {
+  return githubGet(ctx, url, 'application/vnd.github.sha', patience, text => {
     const sha = text.trim()
     return /^[0-9a-f]{40}$/.test(sha) ? sha : null
   })
@@ -81,7 +134,11 @@ export async function maybePrintUpdateHint(ctx, flags, currentTag) {
   if (!updateHintEnabled(ctx, flags)) return null
   let latest = null
   try {
-    latest = typeof ctx.latestRelease === 'function' ? await ctx.latestRelease() : await fetchLatestReleaseTag(ctx)
+    if (typeof ctx.latestRelease === 'function') latest = await ctx.latestRelease()
+    else {
+      const answer = await fetchLatestReleaseTag(ctx, { kind: 'passing' })
+      latest = answer.kind === 'answered' ? answer.value : null
+    }
   } catch {
     return null
   }

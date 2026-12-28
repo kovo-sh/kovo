@@ -231,12 +231,16 @@ function Install-Kovo {
 // Embedded verbatim in install/install.sh and install/install.ps1 (tests/cli-installer.test.ts pins the copies equal).
 // Picks the commit whose server images exist, so a git-ref install runs the server built from its own commit.
 // main and tags install the CLI from the picked commit (exact pair); any other branch keeps its tip CLI and pins the
-// nearest ancestor with images when its tip has none. argv: <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
-// stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON), line 3 only when newer
+// nearest ancestor with images when its tip has none. argv, one of:
+//   pick <ref> <owner/repo> <GitHub API base> <ghcr.io base> <walk limit>
+//   download <url> <file>   (the source archive of the picked commit, so every GitHub call has the same retry rule)
+// `pick` stdout: line 1 = the commit to install the CLI from, line 2 = install.json `server` (JSON), line 3 only when newer
 // commits were skipped = install.json `behind` (JSON). Notes go to stderr.
-const [ref, repo, apiBase, ghcrBase, walkLimit] = process.argv.slice(2)
-const owner = repo.split('/')[0]
-const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
+import { createWriteStream } from 'node:fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+
+const [command, ...args] = process.argv.slice(2)
 const manifestTypes = [
   'application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json',
@@ -251,33 +255,103 @@ const fail = msg => {
 const short = sha => sha.slice(0, 7)
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-async function request(url, init) {
+// Seconds to wait before each new try of a call that got HTTP 500-599 or lost its connection.
+const RETRY_PAUSES = [2, 4, 8]
+const AGAIN = 'Wait a minute, then run the same line again.'
+const toldRetry = new Set()
+
+// `HTTP 404: <GitHub's message>`; the status alone when the body is not JSON (an outage page is HTML).
+function statusOf(answer) {
+  let message
   try {
-    return await fetch(url, { redirect: 'error', ...init })
-  } catch (error) {
-    return fail(`could not reach ${url}: ${error?.cause?.message ?? error?.message ?? error}`)
+    message = JSON.parse(answer.body)?.message
+  } catch {
+    message = undefined
+  }
+  return typeof message === 'string' && message !== '' ? `HTTP ${answer.status}: ${message}` : `HTTP ${answer.status}`
+}
+// When a rate limit ends: `retry-after` (seconds or a date), else the reset time of a used-up quota.
+function limitEnd(headers) {
+  const after = headers.get('retry-after')
+  const reset = headers.get('x-ratelimit-reset')
+  let at = NaN
+  if (after) at = /^\d+$/.test(after) ? Date.now() + Number(after) * 1000 : Date.parse(after)
+  else if (reset && (headers.get('x-ratelimit-remaining') ?? '0') === '0') at = Number(reset) * 1000
+  const end = new Date(Math.ceil(at / 60_000) * 60_000)
+  if (Number.isNaN(end.getTime())) return AGAIN
+  const minutes = Math.max(1, Math.ceil((at - Date.now()) / 60_000))
+  const clock = `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`
+  return `Run the same line again after ${clock} (in ${plural(minutes, 'minute')}).`
+}
+
+// Every call to GitHub and ghcr.io. Resolves { status, body } for an answer the caller must judge; an outage that
+// outlasts the retries and a rate limit stop the install here. `what` starts the error message.
+async function ask(service, what, url, init = {}, read = res => res.text()) {
+  // Only a loopback fixture can shorten the pauses.
+  const secondMs = url.startsWith('http://127.0.0.1:') ? Number(process.env.KOVO_INSTALL_TEST_SECOND_MS ?? 1000) : 1000
+  const headers = { 'user-agent': 'kovo-install', ...init.headers }
+  for (let attempt = 0; ; attempt += 1) {
+    let problem
+    let advice = AGAIN
+    try {
+      const res = await fetch(url, { redirect: 'manual', ...init, headers })
+      const answer = { status: res.status, body: await read(res) }
+      // ghcr.io also answers 403 for an image that is not public.
+      if (res.status === 429 || (res.status === 403 && service === 'GitHub')) {
+        fail(`${what}: ${service} limits how many requests it takes from this network (${statusOf(answer)}). ${limitEnd(res.headers)}`)
+      }
+      if (res.status < 500) return answer
+      problem = statusOf(answer)
+    } catch (error) {
+      // fetch wraps every network error; a bare system error is this computer's (a full disk).
+      if (error?.syscall) fail(`${what}: ${error.message}`)
+      problem = `no answer from ${new URL(url).origin}: ${error?.cause?.message || error?.cause?.code || error?.message || error}`
+      advice = `Check your internet connection. ${AGAIN}`
+    }
+    if (attempt === RETRY_PAUSES.length) fail(`${what} (${problem}). ${advice}`)
+    if (!toldRetry.has(service)) say(`${service} has a problem (${problem}); trying again`)
+    toldRetry.add(service)
+    await new Promise(resolve => setTimeout(resolve, RETRY_PAUSES[attempt] * secondMs))
   }
 }
-async function errorText(res) {
-  const body = await res.text().catch(() => '')
+const isOk = answer => answer.status >= 200 && answer.status < 300
+function parsed(answer) {
   try {
-    return JSON.parse(body).message ?? body
+    return JSON.parse(answer.body)
   } catch {
-    return body
+    return null
   }
 }
 
-// One page of `git log <sha>` (newest first; GitHub's page maximum is 100), indexed by commit id.
-const commits = new Map()
-async function loadHistory(start) {
-  const url = `${apiBase}/repos/${repo}/commits?sha=${encodeURIComponent(start)}&per_page=100`
-  const res = await request(url, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
-  })
-  if (!res.ok) {
-    fail(`GitHub could not list the commits of ${start} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+if (command === 'download') {
+  const [url, file] = args
+  const what = `could not download ${url}`
+  const save = async res => {
+    if (!res.ok || res.body === null) return res.text()
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(file))
+    return ''
   }
-  const page = await res.json().catch(() => null)
+  const answer = await ask('GitHub', what, url, { headers: { 'accept-encoding': 'identity' } }, save)
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
+  process.exit(0)
+}
+
+const [ref, repo, apiBase, ghcrBase, walkLimit] = args
+const owner = repo.split('/')[0]
+const images = [`${owner}/kovo`, `${owner}/kovo-worker`]
+const githubJson = { headers: { accept: 'application/vnd.github+json' } }
+
+// One page of `git log <sha>` (newest first), indexed by commit id. A long list takes GitHub seconds, and one of the
+// newest commits nearly always has images: ask for few, and for more each time none of them fits (GitHub's maximum is 100).
+const commits = new Map()
+let pageSize = 10
+async function loadHistory(start) {
+  const url = `${apiBase}/repos/${repo}/commits?sha=${encodeURIComponent(start)}&per_page=${pageSize}`
+  pageSize = Math.min(pageSize * 3, 100)
+  const what = `GitHub could not list the commits of ${start} in ${repo}`
+  const answer = await ask('GitHub', what, url, githubJson)
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
+  const page = parsed(answer)
   if (!Array.isArray(page) || page.length === 0) fail(`GitHub listed no commits for ${start} in ${repo}.`)
   for (const commit of page) {
     if (typeof commit?.sha !== 'string' || !/^[0-9a-f]{40}$/.test(commit.sha)) {
@@ -293,9 +367,10 @@ const tokens = new Map()
 async function pullToken(image) {
   if (!tokens.has(image)) {
     const url = `${ghcrBase}/token?scope=repository:${image}:pull&service=ghcr.io`
-    const res = await request(url, { headers: { 'user-agent': 'kovo-install' } })
-    if (!res.ok) fail(`ghcr.io refused an anonymous pull token for ${image} (HTTP ${res.status}).`)
-    const body = await res.json().catch(() => null)
+    const what = `ghcr.io gave no anonymous pull token for ${image}`
+    const answer = await ask('ghcr.io', what, url)
+    if (!isOk(answer)) fail(`${what} (HTTP ${answer.status}).`)
+    const body = parsed(answer)
     if (typeof body?.token !== 'string' || body.token === '') fail(`ghcr.io sent no pull token for ${image}.`)
     tokens.set(image, body.token)
   }
@@ -303,11 +378,12 @@ async function pullToken(image) {
 }
 async function hasImage(image, tag) {
   const url = `${ghcrBase}/v2/${image}/manifests/${tag}`
-  const headers = { accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}`, 'user-agent': 'kovo-install' }
-  const res = await request(url, { method: 'HEAD', headers })
-  if (res.status === 200) return true
-  if (res.status === 404) return false
-  return fail(`ghcr.io answered HTTP ${res.status} for ghcr.io/${image}:${tag}; cannot tell whether it is published.`)
+  const headers = { accept: manifestTypes, authorization: `Bearer ${await pullToken(image)}` }
+  const what = `cannot tell whether ghcr.io/${image}:${tag} is published`
+  const { status } = await ask('ghcr.io', what, url, { method: 'HEAD', headers })
+  if (status === 200) return true
+  if (status === 404) return false
+  return fail(`${what} (HTTP ${status}).`)
 }
 const published = async sha => {
   const found = await Promise.all(images.map(image => hasImage(image, `sha-${short(sha)}`)))
@@ -315,12 +391,10 @@ const published = async sha => {
 }
 
 async function isTag(name) {
-  const url = `${apiBase}/repos/${repo}/git/ref/tags/${name}`
-  const res = await request(url, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'kovo-install' },
-  })
-  if (res.status === 404) return false
-  if (!res.ok) fail(`GitHub could not look up tag ${name} in ${repo} (HTTP ${res.status}: ${await errorText(res)}).`)
+  const what = `GitHub could not look up tag ${name} in ${repo}`
+  const answer = await ask('GitHub', what, `${apiBase}/repos/${repo}/git/ref/tags/${name}`, githubJson)
+  if (answer.status === 404) return false
+  if (!isOk(answer)) fail(`${what} (${statusOf(answer)}).`)
   return true
 }
 
@@ -372,13 +446,16 @@ if (picked === tip) {
       [System.IO.File]::WriteAllText($pickPath, $pickJs)
       Say "looking up the newest commit of $ref with published server images"
       # Native stderr must not become a terminating error under ErrorActionPreference=Stop (Windows PowerShell 5.1).
-      $previous = $ErrorActionPreference
-      $ErrorActionPreference = 'Continue'
-      $previousProxyFlag = $env:NODE_USE_ENV_PROXY
-      $env:NODE_USE_ENV_PROXY = '1'
-      try { $pick = @(& $nodeExe $pickPath $ref $GithubRepo $GithubApiUrl $GhcrUrl $ImageWalkMaxCommits); $pickCode = $LASTEXITCODE }
-      finally { $ErrorActionPreference = $previous; $env:NODE_USE_ENV_PROXY = $previousProxyFlag }
-      if ($pickCode -ne 0) { throw "kovo-install: could not pick a commit of $ref with published server images (see above)." }
+      function Invoke-Picker([string[]]$PickerArgs) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $previousProxyFlag = $env:NODE_USE_ENV_PROXY
+        $env:NODE_USE_ENV_PROXY = '1'
+        try { & $nodeExe $pickPath @PickerArgs; $pickerCode = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $previous; $env:NODE_USE_ENV_PROXY = $previousProxyFlag }
+        if ($pickerCode -ne 0) { throw 'kovo-install: the install stopped. The error line above says why and what to do.' }
+      }
+      $pick = @(Invoke-Picker @('pick', $ref, $GithubRepo, $GithubApiUrl, $GhcrUrl, $ImageWalkMaxCommits))
       $commit = if ($pick.Count -ge 1) { [string]$pick[0] } else { '' }
       $serverJson = if ($pick.Count -ge 2) { [string]$pick[1] } else { '' }
       $behindMember = if ($pick.Count -ge 3) { ",`"behind`":$([string]$pick[2])" } else { '' }
@@ -388,7 +465,7 @@ if (picked === tip) {
       $installLabel = "$ref @ $($commit.Substring(0, 12))"
       Say "downloading Kovo CLI at $installLabel"
       $srcZip = Join-Path $stage 'kovo-src.zip'
-      Invoke-WebRequest -UseBasicParsing -Uri "$CliBaseUrl/$GithubRepo/zip/$commit" -OutFile $srcZip
+      Invoke-Picker @('download', "$CliBaseUrl/$GithubRepo/zip/$commit", $srcZip)
 
       # Extract only <top>/packages/cli/** entry by entry: the full repo has paths that overflow MAX_PATH.
       $cliStage = Join-Path $stage 'cli'
