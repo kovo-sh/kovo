@@ -260,11 +260,11 @@ const runtimes = new WeakMap()
 const dockerSockByConfig = new WeakMap()
 
 /**
- * Why a stack command could not get Kovo's managed engine running (`ensureRunning` returned non-ready).
- * @param {{kind: 'missing', plan: string} | {kind: 'restart_required'} | {kind: 'blocked' | 'needs_human', reason: string}} result
+ * Why a stack command could not get Kovo's managed engine running (`ensureRunning` returned non-ready). A restart without a reason is Windows'.
+ * @param {{kind: 'missing', plan: string} | {kind: 'restart_required', reason?: string} | {kind: 'blocked' | 'needs_human', reason: string}} result
  */
 export function managedEngineError(result) {
-  const reason = result.kind === 'restart_required'
+  const reason = result.kind === 'restart_required' && result.reason === undefined
     ? 'Windows needs a restart to finish preparing the sandbox.'
     : redactText((result.kind === 'missing' ? result.plan : result.reason) ?? 'Kovo could not start its sandbox engine.')
   const command = 'kovo setup --json'

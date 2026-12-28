@@ -14,7 +14,8 @@ import {
   SERVICE_NAME, systemPath,
 } from './linux-host.mjs'
 import {
-  chromiumFix, firewallFailure, firewallTool, hostFixes, needsHuman, rootlesskitStep, userBusFix, writeRootUninstall,
+  chromiumFix, dropOfferedScript, firewallFailure, firewallTool, hostFixes, needsHuman, rootlesskitStep, userBusFix,
+  writeRootUninstall,
 } from './linux-root-fixes.mjs'
 import {
   CGROUP_INFO_ARGS, cgroupDriverArgs, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
@@ -56,8 +57,9 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {Ready
  *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string, later: Remediation[],
  *     script: { changes: { change: string, undo: string }[] } }
- *   | { kind: 'restart_required', resumeCommand: string }
- *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} InstallResult
+ *   | { kind: 'restart_required', reason: string, action: string, resumeCommand: string }
+ *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} InstallResult `restart_required`: an update removed
+ *   the running kernel's modules; only the user can restart, and setup then goes on from `resumeCommand`
  * @typedef {{ kind: 'none' }
  *   | { kind: 'needs_root', script: string, command: string, how: string, leftovers: string[] }} RootFollowUp
  *   Root-owned leftovers Kovo cannot remove itself: `script` lives OUTSIDE `~/.kovo` so a purge keeps it. `how` says where
@@ -272,7 +274,7 @@ function missingPlan(found) {
  * waited for). Every stack command resolves its runtime through this, so any `kovo` command brings the engine back. A
  * running Kovo engine that cannot start containers for lack of the user bus is started again without that bus.
  * @param {RuntimeCtx} ctx
- * @returns {Promise<DetectResult>}
+ * @returns {Promise<DetectResult | InstallResult>}
  */
 export async function ensureRunning(ctx) {
   const found = await probe(ctx)
@@ -640,6 +642,13 @@ async function engineLogTail(ctx, mode) {
  * @returns {Promise<InstallResult>}
  */
 async function installWith(ctx, pinTable) {
+  const result = await prepareEngine(ctx, pinTable)
+  if (result.kind === 'ready') await dropOfferedScript(ctx)
+  return result
+}
+
+/** @param {RuntimeCtx} ctx @param {PinTable} pinTable @returns {Promise<InstallResult>} */
+async function prepareEngine(ctx, pinTable) {
   const found = await probe(ctx)
   if (found.kind === 'blocked') return found
   if (found.kind === 'ready' || found.kind === 'needs_compose' || found.kind === 'needs_buildx') {
@@ -700,7 +709,7 @@ async function repairBuildx(ctx, p, pins) {
   }
 }
 
-/** @returns {Promise<Extract<InstallResult, { kind: 'needs_human' | 'blocked' }>>} */
+/** @returns {Promise<Extract<InstallResult, { kind: 'needs_human' | 'restart_required' | 'blocked' }>>} */
 async function engineDidNotStart(ctx, ident, mode) {
   const p = linuxPaths(ctx.homedir)
   const tail = await engineLogTail(ctx, mode)
@@ -712,7 +721,7 @@ async function engineDidNotStart(ctx, ident, mode) {
   }
   const firewall = await firewallFailure(ctx, tail)
   if (firewall.kind === 'fixes') return needsHuman(ctx, firewall.reasons, firewall.steps)
-  if (firewall.kind === 'blocked') return firewall
+  if (firewall.kind === 'blocked' || firewall.kind === 'restart_required') return firewall
   const kvm = await kvmGroupRoute(ctx, ident.user)
   return {
     kind: 'blocked',

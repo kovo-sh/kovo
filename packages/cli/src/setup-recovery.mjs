@@ -196,6 +196,10 @@ export function runtimeOutcome(result) {
         ...('script' in result ? { data: { sandboxScript: result.script } } : {}),
       }
     case 'restart_required':
+      // Linux says why, and the next setup call simply runs the step again. Only Windows gets the restart hand-off
+      // (`handleRestart`: restart choices, a logon task that resumes setup).
+      if ('reason' in result)
+        return { ...needsHuman(result.reason, result.action), fixes: [remediation(result.action, result.resumeCommand)] }
       return {
         kind: 'restart_required',
         reason: 'Windows needs a restart to finish preparing the sandbox.',

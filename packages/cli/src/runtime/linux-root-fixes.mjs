@@ -15,6 +15,9 @@ import { kvmGroupRoute, userBus } from './linux-session.mjs'
  * @typedef {{ change: string, undo: string, lines: string[], ledger?: string }} RootStep one change of the root script:
  *   its shell `lines` with the plain words the user reads before running them, and how to undo it (each a short phrase);
  *   a step that installs a package also has its `<manager>:<package>` ledger entry
+ * @typedef {{ kind: 'step', step: RootStep } | { kind: 'no_step' }
+ *   | Extract<import('./linux.mjs').InstallResult, { kind: 'restart_required' }>} ModuleFix `no_step`: the module is there, or
+ *   Kovo's script already loads it at every start
  * @typedef {'newuidmap' | 'nft' | 'userBus'} RootTool what the root script can install: a missing program, or the systemd
  *   user units of the D-Bus session bus
  * @typedef {{ name: string, distros: string[], packages: Record<RootTool, string>, install: (pkg: string) => string[],
@@ -40,7 +43,7 @@ const PACKAGE_MANAGERS = Object.freeze([
     // Never `-Sy <pkg>`: Arch does not support partial upgrades, and a full `-Syu` is the user's decision.
     install: pkg => hinted(`pacman -S --noconfirm ${pkg}`,
       `Kovo: could not install package ${pkg}. If the package list is out of date, update the whole system ` +
-        'as root (pacman -Syu), then re-run this script.'),
+        'as root (pacman -Syu). If that update installed a new kernel, restart the computer. Then re-run this script.'),
     remove: pkg => `pacman -R ${pkg}`,
   },
   {
@@ -234,8 +237,8 @@ export async function userBusFix(ctx, uid) {
 
 /**
  * Why dockerd's log says it stopped, when that is its firewall: the root step that fixes it (a missing tool, or a
- * kernel module that is not loaded, the same two checks as Docker's rootless setup tool), else a blocked result naming
- * the firewall error. `other` when the last start failed for another reason.
+ * kernel module that is not loaded, the same two checks as Docker's rootless setup tool), a restart when the running
+ * kernel's modules are gone, else a blocked result naming the firewall error. `other` when the last start failed for another reason.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} log
  */
 export async function firewallFailure(ctx, log) {
@@ -244,15 +247,11 @@ export async function firewallFailure(ctx, log) {
   const tool = await firewallToolFix(ctx)
   if (tool.kind === 'blocked' || tool.steps.length > 0) return tool
   const module = await firewallModule(ctx)
-  if (!(await moduleAvailable(ctx, module)) && !(await exists(ctx, moduleFile(module)))) {
-    const file = moduleFile(module)
-    /** @type {RootStep} */
-    const step = {
-      change: `loads firewall module ${module} at every start, to keep lab networks isolated`,
-      undo: `delete ${file}, then restart`,
-      lines: [`modprobe ${module}`, `echo ${module} > ${file}`],
-    }
-    return { kind: 'fixes', reasons: [`Docker could not set up its firewall and the kernel module ${module} is not loaded`], steps: [step] }
+  const fix = await moduleFix(ctx, module, `loads firewall module ${module} at every start, to keep lab networks isolated`)
+  if (fix.kind === 'restart_required') return fix
+  if (fix.kind === 'step') {
+    const reason = `Docker could not set up its firewall and the kernel module ${module} is not loaded`
+    return { kind: 'fixes', reasons: [reason], steps: [fix.step] }
   }
   return {
     kind: 'blocked',
@@ -270,10 +269,38 @@ async function firewallModule(ctx) {
   return version.stdout.includes('legacy') ? legacy : nft
 }
 
-/** Is the kernel module loaded, or built into the running kernel? */
-async function moduleAvailable(ctx, name) {
-  if ((await readOrNull(ctx, '/proc/modules'))?.split('\n').some(line => line.split(' ')[0] === name)) return true
+/**
+ * What the sandbox needs to get kernel module `name`. Every root step that loads a module is built here: once a system
+ * update has removed the running kernel's module folder (Arch replaces it in place), no script can load a module any
+ * more, and only a restart helps.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} name
+ * @param {string} change the plain words the user reads (one short line) @returns {Promise<ModuleFix>}
+ */
+async function moduleFix(ctx, name, change) {
   const release = (await run(ctx, 'uname', ['-r'])).stdout.trim()
+  if (await kernelFilesGone(ctx, release)) {
+    return {
+      kind: 'restart_required',
+      reason: `The system was updated, and the files of the running kernel (${release}) are gone, so Kovo's sandbox cannot start. ` +
+        `Restart the computer, then run \`${RESUME_COMMAND}\`.`,
+      action: 'Restart the computer, then continue setup',
+      resumeCommand: RESUME_COMMAND,
+    }
+  }
+  const file = moduleFile(name)
+  if ((await moduleAvailable(ctx, name, release)) || (await exists(ctx, file))) return { kind: 'no_step' }
+  const step = { change, undo: `delete ${file}, then restart`, lines: [`modprobe ${name}`, `echo ${name} > ${file}`] }
+  return { kind: 'step', step }
+}
+
+/** Other kernels' modules are installed but not the running one's. Without any `/lib/modules` a restart would change nothing. */
+async function kernelFilesGone(ctx, release) {
+  return release !== '' && (await exists(ctx, '/lib/modules')) && !(await exists(ctx, `/lib/modules/${release}`))
+}
+
+/** Is the kernel module loaded, or built into the running kernel? */
+async function moduleAvailable(ctx, name, release) {
+  if ((await readOrNull(ctx, '/proc/modules'))?.split('\n').some(line => line.split(' ')[0] === name)) return true
   return Boolean((await readOrNull(ctx, `/lib/modules/${release}/modules.builtin`))?.includes(`/${name}.ko`))
 }
 
@@ -344,7 +371,8 @@ const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; '
 
 /**
  * Write the one root-fix script and hand it to the human ({@link rootRunner}). The message and `script.changes` come from
- * the same steps as the script, so they always say what it does.
+ * the same steps as the script, so they always say what it does. The same script still on disk means it was offered before
+ * and the need is still there ({@link dropOfferedScript} removes it once the sandbox works).
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string[]} reasons @param {RootStep[]} steps
  */
 export async function needsHuman(ctx, reasons, steps) {
@@ -352,6 +380,7 @@ export async function needsHuman(ctx, reasons, steps) {
   const p = linuxPaths(ctx.homedir)
   const script = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu',
     ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]), ''].join('\n')
+  const again = (await readOrNull(ctx, p.enableScript)) === script ? ' If the script printed an error, show it to your agent.' : ''
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.writeFile(p.enableScript, script, { mode: 0o700 })
   await recordRootPackages(ctx, steps)
@@ -364,7 +393,7 @@ export async function needsHuman(ctx, reasons, steps) {
     kind: 'needs_human',
     reason:
       `The sandbox needs a one-time system change: ${reasons.join('; ')}. The script makes only the changes ` +
-      `Kovo's sandbox needs: ${numbered(steps.map(s => s.change))}. To undo them later: ${numbered(steps.map(s => s.undo))}.`,
+      `Kovo's sandbox needs: ${numbered(steps.map(s => s.change))}. To undo them later: ${numbered(steps.map(s => s.undo))}.${again}`,
     script: { changes: steps.map(({ change, undo }) => ({ change, undo })) },
     action: fix,
     resumeCommand: RESUME_COMMAND,
@@ -373,6 +402,12 @@ export async function needsHuman(ctx, reasons, steps) {
       ? [{ title: `Instead of the script, only after an admin step and a new login: ${kvm.title}`, command: kvm.command }]
       : [],
   }
+}
+
+/** The sandbox works: the root script did its job, so a later need is a new one. @param {import('./linux.mjs').RuntimeCtx} ctx */
+export async function dropOfferedScript(ctx) {
+  const { enableScript } = linuxPaths(ctx.homedir)
+  if (await exists(ctx, enableScript)) await ctx.fs.rm(enableScript, { recursive: true, force: true })
 }
 
 /** Remember which packages Kovo's script installs, so uninstall can name them (never removes them silently). */
