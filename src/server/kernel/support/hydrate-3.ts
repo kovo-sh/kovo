@@ -1049,6 +1049,12 @@ export function hydrateCryptoScope(h: HCtx): void {
       ? ''
       : issuedArtifactResource(sE, planes[1], rArt, sDim.issuedSignedResource, prg),
     rSigned = bind.bearer ? '' : rDim.requestSignedResource
+  // Veto evidence, never scope credit: a link the source issued, forwarded or presented for the replayed resource itself.
+  const sPresented =
+      planes[1].kind === 'carried' && planes[1].artifact ? sDim.requestSignedResource : '',
+    sVeto =
+      sSigned ||
+      ([sDim.issuedSignedResource, prg?.resource, sPresented].includes(rSigned) ? rSigned : '')
   const srcT = bind.bearer ? sDim.personaTenant : artSrcT,
     rSelT = bind.bearer
       ? selectHostBoundCryptoTargetTenant(rDim.responseTenants, srcT, hostKnown)
@@ -1062,7 +1068,7 @@ export function hydrateCryptoScope(h: HCtx): void {
   if (postRb) out.persistedImpact = true
   if (srcT) out.sourceTenant = srcT
   if (dstT) out.targetTenant = dstT
-  if (sSigned) out.sourceSignedResource = sSigned
+  if (sVeto) out.sourceSignedResource = sVeto
   if (rSigned) out.targetSignedResource = rSigned
   const bearerAuth =
     bind.bearer && dstT && dstT !== srcT

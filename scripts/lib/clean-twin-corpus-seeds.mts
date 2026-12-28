@@ -64,6 +64,7 @@ import {
   multipartCsrfSeedsOf,
 } from './clean-twin-corpus-multipart-csrf-seeds.mts'
 import { WIRE_RBAC_PIN_KEY, wireRbacSeedsOf } from './clean-twin-corpus-wire-rbac-seeds.mts'
+import { CRYPTO_SCOPE_KEY, cryptoScopeSeedsOf } from './clean-twin-corpus-crypto-scope-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import type { CausalSealerPin } from './clean-twin-noise-lane.mts'
 import {
@@ -315,6 +316,8 @@ export interface CorpusSeeds {
   readonly multipartCsrf: FuzzFixture[]
   /** Every confirming TP `wireRbacPins` round (`clean-twin-corpus-wire-rbac-seeds.mts`): Family BI's seeds. */
   readonly wireRbac: FuzzFixture[]
+  /** Every confirming TP `cryptographic_scope_replay` case (`clean-twin-corpus-crypto-scope-seeds.mts`): Family CQ's seeds. */
+  readonly cryptoScope: FuzzFixture[]
   /** Every confirming TP `Location` round of `causalEvalExecPins` (`clean-twin-corpus-eval-round-seeds.mts`): Family BU's seeds. */
   readonly evalRound: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
@@ -371,6 +374,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const sqlContainment: FuzzFixture[] = []
   const multipartCsrf: FuzzFixture[] = []
   const wireRbac: FuzzFixture[] = []
+  const cryptoScope: FuzzFixture[] = []
   const evalRound: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   const browserExecPeerDenied: FuzzFixture[] = []
@@ -401,6 +405,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       multipartCsrf.push(...multipartCsrfSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(WIRE_RBAC_PIN_KEY))
       wireRbac.push(...wireRbacSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(CRYPTO_SCOPE_KEY))
+      cryptoScope.push(...cryptoScopeSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(EVAL_ROUND_PIN_KEY))
       evalRound.push(...evalRoundSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
@@ -457,6 +463,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     sqlContainment,
     multipartCsrf,
     wireRbac,
+    cryptoScope,
     evalRound,
     browserExecMessage,
     browserExecPeerDenied,

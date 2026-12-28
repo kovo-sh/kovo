@@ -38,11 +38,16 @@ import {
   evaluateEither,
 } from './clean-twin-corpus-seeds.mts'
 import { judgeEvalRound } from './clean-twin-corpus-eval-round-seeds.mts'
+import { judgeCryptoScopeRound } from './clean-twin-corpus-crypto-scope-seeds.mts'
 import { judgeWireRbacRound } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import {
   WIRE_RBAC_CORE_ORACLE,
   type WireRbacRound,
 } from './clean-twin-mutators-r305-bi-wire-rbac-binding.mts'
+import {
+  CRYPTO_SCOPE_ORACLE,
+  type CryptoScopeRound,
+} from './clean-twin-mutators-r305-cq-same-resource-forwarded-link-a531203f3fa8.mts'
 import { ALGEBRAIC_EVAL_ORACLE } from './clean-twin-mutators-r305-bu-malformed-twin-location.mts'
 import { capsuleVerdict } from './clean-twin-obligation.mts'
 import {
@@ -145,6 +150,8 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       return judgeEvalRound(subject.input as AlgebraicEvalRound)
     case WIRE_RBAC_CORE_ORACLE:
       return judgeWireRbacRound(subject.input as WireRbacRound)
+    case CRYPTO_SCOPE_ORACLE:
+      return judgeCryptoScopeRound(subject.input as CryptoScopeRound)
     default:
       throw new Error(`unsupported oracle-input oracle ${JSON.stringify(subject.oracle)}`)
   }
@@ -284,6 +291,8 @@ interface ScopedLane {
  *   control whose last part a strict parser never reads);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
  *   mutators (a refusal on a non-canonical spelling; a role write that names no member; a delegating `GET`);
+ * - `crypto-scope`: the `cryptographic_scope_replay` TP cases, rewritten only by the Family CQ mutators (the source only
+ *   opens the replayed object by the link it already holds);
  * - `eval-round`: the `algebraic_eval` TP rounds that credit a `Location`, rewritten only by the Family BU mutators (a
  *   malformed twin whose own redirect names the product);
  * - `forced-logout`: the `forced_session_invalidation` TP rounds, rewritten only by the Family BL public-root mutator (a
@@ -339,6 +348,7 @@ export function fuzzScopedSeeds(
     | 'sqlContainment'
     | 'multipartCsrf'
     | 'wireRbac'
+    | 'cryptoScope'
     | 'evalRound'
     | 'clickjacking'
     | 'conservation'
@@ -408,6 +418,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.wireRbac,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_bi_wire_rbac_binding',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'crypto-scope',
+      fixtures: corpus.cryptoScope,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_cq_same_resource_link',
       ),
       evaluate: evaluateFuzzSubject,
     },
