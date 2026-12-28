@@ -27,10 +27,7 @@ import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { attestRoundOobCustody } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { proofReceiptSchema } from '../src/server/proof-receipt.ts'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
-import {
-  drainOobRound,
-  oobRoundDrainReject,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+import { oobRoundDrainReject } from '../src/server/verify/coding-prove/oob/round-attestation.ts'
 import {
   OOB_DIRECT_TARGET,
   peerAttestationAdmits,
@@ -42,9 +39,10 @@ import type {
   ProveOobMint,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
+  drainOobRound,
   openOobDrainWindow,
   PROVE_OOB_DRAIN_WINDOW,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+} from '../src/server/verify/coding-prove/oob/round-drain.ts'
 import {
   settleTerminalOracle,
   type TerminalEvidenceExchange,

@@ -24,7 +24,7 @@ import '../src/server/storage/oob-relay.ts'
 import {
   escalateOobArms,
   type OobArmMint,
-} from '../src/server/verify/coding-prove/oob/custody-session.ts'
+} from '../src/server/verify/coding-prove/oob/host-arms.ts'
 import { planOobEscalation } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
