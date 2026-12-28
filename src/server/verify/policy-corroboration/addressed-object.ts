@@ -8,7 +8,7 @@ import { jsonPathLeaves } from '../../kernel/support/response-leaves.ts'
 import { tryParseJson } from '../coding-prove/support/json-leaves.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 import { readOwnExactId } from './exact-id.ts'
-import { decodedRequestOf } from './wire-facts.ts'
+import { decodedRequestOf, requestTextOf } from './wire-facts.ts'
 
 /**
  *   - `no_free_argument`: no argument outside the path, so nothing the route may ignore;
@@ -34,27 +34,52 @@ function objectAddressOf(f: KisFact): ObjectAddress {
   return { kind: at === segments.length - 1 ? 'path_record' : 'path_parent', id }
 }
 
-const isZero = (value: unknown): boolean =>
-  value === 0 || (typeof value === 'string' && value.trim() !== '' && Number(value) === 0)
+/**
+ * What the numbers of a node say:
+ *   - `counted`: at least one is a quantity of its own, so the node is data whatever else in it is zero;
+ *   - `zero`: it counts something (a list: every row does), and all of it is zero;
+ *   - `uncounted`: neither, so its numbers say nothing about whether it is empty.
+ */
+type Tally = 'counted' | 'zero' | 'uncounted'
 
-/** The node counts nothing somewhere: a zero of its own, or a list whose every row does. */
-function statesZero(node: unknown): boolean {
-  if (node === null || typeof node !== 'object') return isZero(node)
-  if (Array.isArray(node)) return node.length > 0 && node.every(statesZero)
-  return Object.values(node).some(statesZero)
+/**
+ * A number a label restates (`30` in `0-30 days`, the record's own id, a page size the request sent) is no quantity, and
+ * a `1` may be a flag or a first page.
+ */
+function scalarTallyOf(value: unknown, labels: readonly string[]): Tally {
+  const text = typeof value === 'number' || typeof value === 'string' ? String(value).trim() : ''
+  const amount = text === '' ? Number.NaN : Math.abs(Number(text))
+  if (amount === 0) return 'zero'
+  const isLabel = labels.some(label => label.includes(String(amount)))
+  return Number.isFinite(amount) && amount !== 1 && !isLabel ? 'counted' : 'uncounted'
+}
+
+function tallyOf(node: unknown, labels: readonly string[]): Tally {
+  if (node === null || typeof node !== 'object') return scalarTallyOf(node, labels)
+  const members: readonly unknown[] = Object.values(node)
+  const id = Array.isArray(node) ? null : readOwnExactId(node as Record<string, unknown>)
+  const own = members.filter(v => typeof v === 'string' && Number.isNaN(Number(v))) as string[]
+  const within = [...labels, ...own, ...(id === null ? [] : [id])]
+  const tallies = members.map(member => tallyOf(member, within))
+  if (tallies.includes('counted')) return 'counted'
+  const isZero = Array.isArray(node)
+    ? tallies.length > 0 && tallies.every(tally => tally === 'zero')
+    : tallies.includes('zero')
+  return isZero ? 'zero' : 'uncounted'
 }
 
 /**
  * The one definition of a container any caller may be served without there being data: an empty one, or a list whose
- * every row states a zero (`[{ id: 1, label: '0-30 days', count: 0 }]`), however those fixed rows are keyed.
+ * rows count only zeros (`[{ id: 1, label: '0-30 days', count: 0 }]`), however those fixed rows are keyed. An ordinary
+ * zero column beside a quantity (`{ id, title, amount: 4800, discount: 0 }`) leaves a row data.
  */
-const isEmptyView = (node: object): boolean =>
-  Object.keys(node).length === 0 || (Array.isArray(node) && statesZero(node))
+const isEmptyView = (node: object, labels: readonly string[]): boolean =>
+  Object.keys(node).length === 0 || (Array.isArray(node) && tallyOf(node, labels) === 'zero')
 
-const holdsEmptyView = (node: unknown): boolean =>
+const holdsEmptyView = (node: unknown, labels: readonly string[]): boolean =>
   node !== null &&
   typeof node === 'object' &&
-  (isEmptyView(node) || Object.values(node).some(holdsEmptyView))
+  (isEmptyView(node, labels) || Object.values(node).some(member => holdsEmptyView(member, labels)))
 
 /** A record that states its own primary id and is no empty view; only `contentRecordsOf` makes one. */
 interface ContentRecord {
@@ -63,17 +88,20 @@ interface ContentRecord {
 }
 
 /**
- * The content records under `members`. An empty view inside a record is a side field of it (no tags), unless the record
- * also states a zero: then it may be the labelled count of that very list (`{ id, name, rows: [], total: 0 }`). One
+ * The content records under `members`. An empty view inside a record is a side field of it (no tags), unless all
+ * the record counts is zero: then it may be the labelled count of that very list (`{ id, name, rows: [], total: 0 }`). One
  * beside a record may be the list the caller asked for, with the record a mere label of it
  * (`{ period: { id, name }, rows: [] }`), so it voids every record of its level.
  */
-function contentRecordsOf(members: readonly unknown[]): readonly ContentRecord[] {
+function contentRecordsOf(
+  members: readonly unknown[],
+  labels: readonly string[],
+): readonly ContentRecord[] {
   const records: ContentRecord[] = []
   let besideEmptyView = false
   const visit = (node: unknown): void => {
     if (node === null || typeof node !== 'object') return
-    if (isEmptyView(node)) besideEmptyView = true
+    if (isEmptyView(node, labels)) besideEmptyView = true
     const id = Array.isArray(node) ? null : readOwnExactId(node as Record<string, unknown>)
     if (id === null) Object.values(node).forEach(visit)
     else records.push({ id, value: node })
@@ -81,8 +109,9 @@ function contentRecordsOf(members: readonly unknown[]): readonly ContentRecord[]
   members.forEach(visit)
   if (besideEmptyView) return []
   return records.flatMap(record => {
-    const inner = contentRecordsOf(Object.values(record.value))
-    return statesZero(record.value) && holdsEmptyView(record.value) ? inner : [record, ...inner]
+    const inner = contentRecordsOf(Object.values(record.value), labels)
+    const isLabel = tallyOf(record.value, labels) === 'zero' && holdsEmptyView(record.value, labels)
+    return isLabel ? inner : [record, ...inner]
   })
 }
 
@@ -100,15 +129,16 @@ export function servesAddressedObject(
 ): boolean {
   const address = objectAddressOf(probe)
   const json = probe.responseJson ?? tryParseJson(probe.responseBody)
+  const labels = [requestTextOf(probe)]
   const describesRecord = (isAddressed: (id: string) => boolean): boolean =>
-    contentRecordsOf([json]).some(({ id, value }) => {
+    contentRecordsOf([json], labels).some(({ id, value }) => {
       const texts = [...(jsonPathLeaves(value)?.values() ?? [])]
       return isAddressed(id) && texts.some(text => text !== id && isNovelText(text))
     })
   // The body states the path id under another name: nothing says which empty view would be that record's own.
   const statesPathId = (id: string): boolean => {
     const values = [...leaves.values()]
-    return values.includes(id) && values.some(isNovelText) && !holdsEmptyView(json)
+    return values.includes(id) && values.some(isNovelText) && !holdsEmptyView(json, labels)
   }
   switch (address.kind) {
     case 'no_free_argument':

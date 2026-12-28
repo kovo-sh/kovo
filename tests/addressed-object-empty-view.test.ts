@@ -71,6 +71,28 @@ describe('a zero-valued summary under a parent path id', () => {
     )
     expectAll('/api/users/17/profile', { view: 'card' }, [booking], 'same_object_served')
   })
+
+  test('rows that each hold an ordinary zero column beside a quantity are a witness', () => {
+    const memo = { id: 'inv_42', title: 'Globex merger memo', amount: 4800, discount: 0 }
+    const booking = { id: 'inv_43', title: 'Board travel booking', amount: '950.00', tax: '0.00' }
+    const flagged = { id: 58, title: 'Relocation invoice', customer: { ref: 9034 }, paid: 0 }
+    expectAll(
+      '/api/users/17/invoices',
+      { page: '1' },
+      [[memo, booking], [memo], [flagged], { invoices: [memo, booking, flagged], total: 3 }],
+      'same_object_served',
+    )
+  })
+
+  test('numbers a label or the request restates, and flags, are no quantity', () => {
+    const bucket = { id: 2, label: '31-60 days', from: 31, to: 60, active: 1, count: 0 }
+    expectAll(
+      '/api/periods/202601/report',
+      { account: 'owner', limit: '25' },
+      [[bucket], { buckets: [bucket] }, { buckets: [{ ...bucket, limit: 25 }] }],
+      null,
+    )
+  })
 })
 
 describe('a labelled record under its own path id', () => {
@@ -104,6 +126,30 @@ describe('a labelled record under its own path id', () => {
       ],
       'same_object_served',
     )
+  })
+
+  test('one that states a quantity stays a record, both marks included', () => {
+    const memo = { id: 42, title: 'Globex merger memo', tags: [], replies: 0 }
+    const line = { id: 7, name: 'Escrow retainer', price: 1250, discount: 0 }
+    expectAll(
+      '/api/records/42',
+      { format: 'full' },
+      [
+        { ...memo, authorId: 317 },
+        { ...memo, stats: { views: 56 } },
+        { data: { ...memo, authorId: 317 } },
+        { id: 42, title: 'Globex supply order', items: [line] },
+        { id: 42, title: 'Globex supply order', items: [line], notes: [], refunded: 0 },
+      ],
+      'same_object_served',
+    )
+  })
+
+  test('one with no quantity reads the same as a labelled empty list, so it is no witness', () => {
+    const memo = { id: 42, title: 'Globex merger memo', tags: [], replies: 0 }
+    const report = { id: 42, name: 'January', rows: [], total: 0, page: 1, limit: 25 }
+    expectAll('/api/records/42', { format: 'full' }, [memo], null)
+    expectAll('/api/records/42', { account: 'owner', limit: '25' }, [report], null)
   })
 
   test('without a free argument there is no selector to ignore, so both marks are no doubt', () => {
