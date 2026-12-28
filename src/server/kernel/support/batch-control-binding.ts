@@ -218,9 +218,9 @@ function narrowsToForeign(b: unknown, c: unknown, ids: BatchControlIds): boolean
 }
 
 /**
- * How many requested-ID carriers `c` narrows from `b`; `null` when they differ anywhere else. A list narrowed beside
- * another non-empty list of its record is no narrowing: an app that zips the two gives `{"ids":[1,2],"ops":["a"]}` its
- * `op` for the first id alone.
+ * How many requested-ID carriers `c` narrows from `b`; `null` when they differ anywhere else. A list (comma-joined too)
+ * narrowed beside another non-empty list of its record is no narrowing: an app that zips the two gives
+ * `{"ids":[1,2],"ops":["a"]}` its `op` for the first id alone.
  */
 function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number | null {
   if (same(b, c)) return 0
@@ -231,8 +231,11 @@ function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number 
       : isRecord(b) && isRecord(c) && same(Object.keys(b).sort(), Object.keys(c).sort())
   if (!paired) return null
   const right = c as Record<string, unknown>
-  const lists = isRecord(b) ? Object.entries(b).filter(([, v]) => Array.isArray(v) && v.length) : []
-  if (lists.length > 1 && lists.some(([k, v]) => !same(v, right[k]))) return null
+  const members = isRecord(b) ? Object.entries(b) : [],
+    cut = members.find(([k, v]) => itemsOf(v) !== null && !same(v, right[k]))?.[0]
+  const zips = ([k, v]: readonly [string, unknown]): boolean =>
+    k !== cut && (Array.isArray(v) ? v.length > 0 : namesListItem(k))
+  if (cut !== undefined && members.some(zips)) return null
   let total = 0
   for (const [k, v] of Object.entries(b as Record<string, unknown>)) {
     const n = narrowedCarriers(v, right[k], ids)

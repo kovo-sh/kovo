@@ -217,6 +217,10 @@ describe('a form control that is another request, or has no single reading, neve
       { body: `id=${FOREIGN}&op.0=delete` },
       { body: `id=${OWN}&id=${FOREIGN}&op.0=delete` },
     ],
+    'comma-joined ids beside a list': [
+      { body: `ids=${FOREIGN}&op[]=delete` },
+      { body: `ids=${OWN},${FOREIGN}&op[]=delete` },
+    ],
     'nested parallel lists in the query': [
       { path: `${PATH}?r[op][]=delete&r[id][]=${FOREIGN}`, body: '' },
       { path: `${PATH}?r[op][]=delete&r[id][]=${OWN}&r[id][]=${FOREIGN}`, body: '' },

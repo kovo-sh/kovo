@@ -174,6 +174,10 @@ describe('a control refused as another request never confirms', () => {
       { ids: [FOREIGN], ops: ['delete'] },
       { ids: both, ops: ['delete'] },
     ),
+    'comma-joined ids beside a list': bodies(
+      { ids: FOREIGN, ops: ['delete'] },
+      { ids: both.join(), ops: ['delete'] },
+    ),
     'nested parallel list, scalar control id': bodies(
       { batch: { ops: ['delete'], ids: FOREIGN } },
       { batch: { ops: ['delete'], ids: both } },
