@@ -195,7 +195,9 @@ export function prepareIsolatedDataDir(input: {
     )
     const profileFields =
       'p.priority, p.context_window, p.max_tokens, p.thinking_level, p.role_affinity, p.input_cost_per_mtok, ' +
-      'p.cached_input_cost_per_mtok, p.output_cost_per_mtok '
+      `p.cached_input_cost_per_mtok, p.output_cost_per_mtok, ${
+        profileColumns.has('provider_routing') ? 'p.provider_routing' : 'null as provider_routing'
+      } `
     const rows = sourceClient
       .prepare(
         profileColumns.has('provider_id')
@@ -207,7 +209,7 @@ export function prepareIsolatedDataDir(input: {
               `p.protocol, p.credential_id, ${profileFields}` +
               'from model_profiles p where p.enabled = 1 order by p.priority desc, p.updated_at desc',
       )
-      .all() as Array<Record<string, string | number>>
+      .all() as Array<Record<string, string | number | null>>
     if (!rows.length)
       throw new PreflightError(`--isolate-data-dir source has no enabled model profile: ${source}`)
 
@@ -258,8 +260,8 @@ export function prepareIsolatedDataDir(input: {
       const insert = targetClient.prepare(
         'insert into model_profiles (id, workspace_id, provider_id, name, model, priority, ' +
           'enabled, context_window, max_tokens, thinking_level, role_affinity, input_cost_per_mtok, ' +
-          'cached_input_cost_per_mtok, output_cost_per_mtok, health_state, cooldown_until, last_error, updated_at) ' +
-          'values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
+          'cached_input_cost_per_mtok, output_cost_per_mtok, provider_routing, health_state, cooldown_until, ' +
+          'last_error, updated_at) values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
       )
       for (const row of rows) {
         insertProvider.run(
@@ -285,6 +287,7 @@ export function prepareIsolatedDataDir(input: {
           Number(row.input_cost_per_mtok),
           Number(row.cached_input_cost_per_mtok),
           Number(row.output_cost_per_mtok),
+          row.provider_routing ?? null,
           'closed',
           Date.now(),
         )

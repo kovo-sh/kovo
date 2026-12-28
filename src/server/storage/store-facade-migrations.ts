@@ -360,6 +360,8 @@ export function applyAdditiveStoreTables(
     ctx.client.exec(SOURCE_EVIDENCED_FINDINGS_DDL)
     widenSourceEvidenceIntake(ctx.client)
   }
+  if (ctx.tableExists('model_profiles'))
+    ctx.ensureColumn('model_profiles', 'provider_routing', 'TEXT')
   if (ctx.tableExists('board_messages'))
     for (const [column, definition] of BOARD_MESSAGE_SOURCE_LEAD_COLUMNS)
       ctx.ensureColumn('board_messages', column, definition)

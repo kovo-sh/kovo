@@ -28,6 +28,7 @@ import {
 } from './provider-core-errors.ts'
 import {
   cacheWriteTelemetry,
+  costTelemetry,
   createTelemetryEmitter,
   defaultMaxRequestBytes,
   estimateAbortUsage,
@@ -42,6 +43,7 @@ import {
   type ProviderOptions,
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
+import { withProviderRouting } from './provider-routing.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -223,8 +225,8 @@ export function makeFetch(
         `Local provider request integrity check failed: protected protocol field "${integrityViolation}" was corrupted before egress.`,
       )
     }
-    const locallyMutated = scrubbedPayload !== payload
-    let wire = prepareOutboundPayload(settings, { raw, payload }, scrubbedPayload)
+    const routed = withProviderRouting(settings, endpointOrigin, scrubbedPayload)
+    let wire = prepareOutboundPayload(settings, { raw, payload }, routed)
     if (wire.groupedReplay === 'interleaved') noteGroupedToolReplayInterleaved()
     if (wire.body !== raw) assertRequestSize(wire.body)
     // Prompt spend of an attempt aborted before a usage frame; the session's served prefix bills at the cached rate.
@@ -401,7 +403,7 @@ export function makeFetch(
           })
           const localMutationDiagnostic =
             effectiveStatus === 400 && !typedFailure
-              ? diagnoseLocalMutation400(errText, locallyMutated, settings.key, currentSecrets)
+              ? diagnoseLocalMutation400(errText, scrubbedPayload !== payload, settings.key, currentSecrets)
               : null
           const message = localMutationDiagnostic ?? statusMessage
           attempt.failure = typedFailure ?? undefined
@@ -542,7 +544,7 @@ export function makeFetch(
                   usageProvenance: usage.costEstimated ? 'estimated' : 'measured',
                   outputTokens: usage.outputTokens,
                   reasoningTokens: usage.reasoningTokens ?? 0,
-                  costUsd: usage.costUsd,
+                  ...costTelemetry(usage),
                   outcome,
                   stalled: isStalled,
                   ...(stalled ? { stallPhase: stalled } : {}),

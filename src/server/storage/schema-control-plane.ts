@@ -118,6 +118,8 @@ export const modelProfiles = sqliteTable(
     inputCostPerMtok: real('input_cost_per_mtok').default(0.15).notNull(),
     cachedInputCostPerMtok: real('cached_input_cost_per_mtok').default(0.003).notNull(),
     outputCostPerMtok: real('output_cost_per_mtok').default(0.6).notNull(),
+    /** JSON `ProviderRouting`, `null` = none (codec: `runtime/llm/provider-routing.ts`). */
+    providerRouting: text('provider_routing'),
     healthState: text('health_state')
       .$type<'closed' | 'open' | 'half_open'>()
       .default('closed')
