@@ -29,7 +29,7 @@ import {
   type DbSchemaGraph,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { readDbScope } from '../src/server/runtime/lab/db-row-digest-stream.ts'
-import { locateAddressedRow } from '../src/server/runtime/lab/db-row-locate.ts'
+import { locateAddressedRowsAll } from '../src/server/runtime/lab/db-row-locate.ts'
 import { captureDbScopeSnapshot } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
@@ -332,7 +332,8 @@ describe('G2: a claim over every row refuses while a table is unreadable', () =>
     })
     const scope = await captureDbScopeSnapshot(plant, graph, signal)
     assert.deepEqual(scope.capture, { kind: 'refused', reason })
-    assert.deepEqual(await locateAddressedRow(plants, ['21'], signal), { kind: 'refused', reason })
+    const located = await locateAddressedRowsAll(plants, ['21'], signal)
+    assert.deepEqual(located, { kind: 'refused', reason })
     const back = await plant.readback({ table: 'notes', pk: '21', column: 'body' }, signal)
     assert.deepEqual(back, { kind: 'value', value: 'mine' })
   })

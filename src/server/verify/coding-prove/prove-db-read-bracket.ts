@@ -62,6 +62,7 @@ import {
 } from './prove-db-bracket-peer.ts'
 import { bracketPlantOf } from './prove-db-bracket-plant.ts'
 import { foreignTargetOf } from './prove-db-bracket-target.ts'
+import { readRowsOf, steerUnlinkedTarget } from './prove-db-link-steer.ts'
 import {
   buildLiveDbBracketScope,
   dbBracketRequestOf,
@@ -179,8 +180,8 @@ async function readTargetOf(
 ): Promise<LocatedTarget | null> {
   const targets = located.map(l => l.target)
   const hits = targets.filter(t => addresses(hop, t.pk))
-  const target = await foreignTargetOf(core, state, { hits, targets, located }, hop, signal)
-  return located.find(l => l.target === target) ?? null
+  const at = await foreignTargetOf(core, state, { hits, located }, hop, signal)
+  return at.kind === 'row' ? (located.find(l => l.target === at.target) ?? null) : null
 }
 
 /** The request slot the hop addresses `pk` through (a small integer key only ever rides the request target). */
@@ -527,6 +528,7 @@ async function settleOnce(
     },
   )
   const { miss, result } = held.value
+  steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, readRowsOf(sPre))
   // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
   if (miss !== null)
     noteQuietWindowRace(core, state.session, sealed.raced ? miss : null, 'kernel_input')

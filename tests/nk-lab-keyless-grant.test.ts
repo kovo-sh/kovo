@@ -3,7 +3,8 @@
  * such table neither hides a grant nor leaves the scan uncovered. pmr-baf70646dfab: a keyless row is never a hop the walk
  * can take (no cell carries its tuple key), so a keyless table joining another row by a value that keys no keyed row is
  * named uncovered (`no_primary_key`) instead of claimed whole. A real SQLite file through the production
- * `bindLabDbSnapshotPort` (`node:sqlite` stands in for `docker exec <db> sqlite3`) and the host's own grant closure.
+ * `bindLabDbSnapshotPort` (`node:sqlite` stands in for `docker exec <db> sqlite3`) and the kernel's typed walk over
+ * the whole scan (`labSnapshotOf`).
  * The full proof (confirm / `actor_linked`) over such a table: `crp-track-d3-db-bracket-preseeded.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -15,7 +16,10 @@ import { after, describe, it } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { grantClosureOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
+import type { HostDbRowSnapshotFact } from '../src/server/host-db-snapshot-log.ts'
+import { evaluateActorLink } from '../src/server/kernel/causal/db-row-actor-link.ts'
+import { rowKey } from '../src/server/kernel/causal/db-row-ownership.ts'
+import { labSnapshotOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { loneScopeOf } from './helpers/db-scope-read.ts'
@@ -76,22 +80,49 @@ const ROWS = `
   INSERT INTO invoices VALUES ('${INVOICE}', '${OWNER}');`
 const SHARE = `INSERT INTO invoice_shares VALUES ('${INVOICE}', '${ACTOR}');`
 
-/** The scan of the lab, and the rows its grant closure reaches from the invoice. */
-async function closureOf(...seeds: readonly string[]) {
+const party = (principal: string, id: string) => ({
+  owner: { principal, tenant: `tenant-${principal}` },
+  ids: {
+    ids: [id],
+    names: new Set([id]),
+    mailboxes: new Set<string>(),
+    ownMailboxes: new Set<string>(),
+  },
+})
+const [actor, owner] = [party('alice', ACTOR), party('bob', OWNER)]
+
+/** The scan of the lab, and the kernel's link of the invoice to the actor over it. */
+async function linkOf(...seeds: readonly string[]) {
   const port = labOf(...seeds)
   const at = await port.locateAddressedRows([INVOICE], signal)
-  assert.ok(at.kind === 'row', JSON.stringify(at))
-  const scan = await port.scanGrantRows(at.plantIndex, signal)
+  assert.ok(at.kind === 'complete' && at.rows.length === 1, JSON.stringify(at))
+  const [{ row, plantIndex }] = at.rows as [(typeof at.rows)[number]]
+  const scan = await port.scanGrantRows(plantIndex, signal)
   assert.ok(scan.kind === 'complete', JSON.stringify(scan))
   assert.deepEqual(scan.omittedTables, [])
-  const closure = await grantClosureOf({ rows: [at.row], links: [] }, scan.rows, signal)
-  assert.ok(closure.kind === 'complete')
-  return { scan, reached: closure.rows }
+  const judged = { row, cells: new Map(row.cells.map(c => [c.column, c] as const)) }
+  // The walk reads the scan's own catalog: the fact carries nothing else it asks for.
+  const fact = {} as HostDbRowSnapshotFact
+  const s0 = { fact, rows: new Map([[rowKey(row.table, row.pk), judged]]), links: new Map() }
+  const link = evaluateActorLink(labSnapshotOf(s0, scan), [judged], {
+    actor: actor.owner,
+    owner: owner.owner,
+    actorIds: actor.ids,
+    ownerIds: owner.ids,
+  })
+  return { scan, link }
+}
+/** The tables the walk went through from the invoice to the actor. */
+const walked = ({ link }: Awaited<ReturnType<typeof linkOf>>): string[] => {
+  assert.ok(link.kind === 'linked', 'the actor was never reached')
+  const { target, path = [], actor: end } = link.witness
+  assert.equal(end.value, ACTOR)
+  return [target, ...path, end].map(c => c.table)
 }
 
 describe('R5C-03: the grant scan over tables with no primary key', () => {
   it('TP: an unrelated keyless table is covered, its identical rows one observation', async () => {
-    const { scan, reached } = await closureOf(ROWS)
+    const { scan, link } = await linkOf(ROWS)
     const tags = scan.rows.filter(r => r.table === 'posts_tags')
     assert.deepEqual(
       tags.map(r => r.pk).sort(),
@@ -101,23 +132,18 @@ describe('R5C-03: the grant scan over tables with no primary key', () => {
       ].sort(),
     )
     // The invoice reaches its owner's row alone: nothing names the actor.
-    assert.deepEqual(
-      reached.map(r => [r.table, r.pk]),
-      [['users', OWNER]],
-    )
+    assert.deepEqual(link, { kind: 'clear' })
   })
 
-  it('clean twin: a keyless share (stored twice) reaches the closure with the actor in it', async () => {
-    const { reached } = await closureOf(ROWS + SHARE + SHARE)
-    const shares = reached.filter(r => r.table === 'invoice_shares')
+  it('clean twin: a keyless share (stored twice) links the actor', async () => {
+    const linked = await linkOf(ROWS + SHARE + SHARE)
+    const shares = linked.scan.rows.filter(r => r.table === 'invoice_shares')
     assert.equal(shares.length, 1)
-    assert.ok(shares[0]!.cells.some(c => c.value.kind === 'text' && c.value.spelling === ACTOR))
-    assert.ok(reached.some(r => r.table === 'users' && r.pk === ACTOR))
+    assert.ok(walked(linked).includes('invoice_shares'))
   })
 
   it('clean twin: a keyless share only a second database holds is reached under its own table name', async () => {
-    const { reached } = await closureOf(ROWS, SHARE)
-    const tables = reached.map(r => r.table)
+    const tables = walked(await linkOf(ROWS, SHARE))
     assert.ok(tables.includes(JSON.stringify(['lab_db', 1, 'invoice_shares'])), tables.join())
   })
 
@@ -174,13 +200,9 @@ describe('R5C-03: the grant scan over tables with no primary key', () => {
   })
 
   it('TP twin: the same team grant through a keyed team is walked to the actor', async () => {
-    const { reached } = await closureOf(
-      ROWS + TEAM('CREATE TABLE teams (id TEXT PRIMARY KEY, label TEXT)'),
+    const tables = walked(
+      await linkOf(ROWS + TEAM('CREATE TABLE teams (id TEXT PRIMARY KEY, label TEXT)')),
     )
-    assert.ok(
-      reached.some(r => r.table === 'memberships'),
-      JSON.stringify(reached),
-    )
-    assert.ok(reached.some(r => r.table === 'users' && r.pk === ACTOR))
+    assert.ok(tables.includes('shares_by_team') && tables.includes('memberships'), tables.join())
   })
 })

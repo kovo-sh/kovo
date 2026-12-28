@@ -62,6 +62,7 @@ import {
   probeDeltaMint,
 } from './prove-causal-authz-settlement.ts'
 import { seededCreateOf } from './prove-causal-seed-anchor.ts'
+import { readRowsOf, steerUnlinkedTarget } from './prove-db-link-steer.ts'
 import { armDbRowDiffRequest, buildDbRowDiffBracket } from './prove-db-row-bracket.ts'
 import { anonControlOf } from './support/cross-tenant-controls.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
@@ -303,6 +304,8 @@ export async function settleBracketedDbRowDiff(
   const result = buffer.settle(port =>
     relayDbRowDiff(port, request, exchangeIds, pathTemplate, mode),
   )
+  const s0 = readRowsOf(dbRowDiff.s0PreControl)
+  steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, s0)
   return { kind: 'settled', result }
 }
 

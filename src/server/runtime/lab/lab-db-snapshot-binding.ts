@@ -30,18 +30,18 @@ import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type { DbConnection, DbPlant, DbPlantExecutor, DbSchemaGraph } from './db-plant.ts'
 import { drainReadSessions } from './db-plant-read-session.ts'
 import { scopeDigester, unattestedDigest } from './db-row-digest-stream.ts'
-import { locateAddressedRow, locateOwnedRowKeys, scanGrantRowsOf } from './db-row-locate.ts'
+import { locateAddressedRowsAll, locateOwnedRowKeys, scanGrantRowsOf } from './db-row-locate.ts'
 import { locateDbCanaries } from './db-row-canary-locate.ts'
 import {
   captureDbRowSnapshot,
   captureDbScopeWithKeyless,
-  type AddressedRowLocation,
+  type AddressedRows,
   type CanaryLocation,
   type CreatePlant,
-  type DbRowRead,
   type DbScopeRead,
   type DbSnapshotPort,
   type DbSnapshotReadOutcome,
+  type GrantScan,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
 import {
@@ -291,11 +291,11 @@ function bindSnapshotPort(
     },
     digestScope,
     drainSessions: scope => drainReadSessions(args.exec, scope),
-    locateAddressedRows: async (pks, signal): Promise<AddressedRowLocation> => {
+    locateAddressedRows: async (pks, signal): Promise<AddressedRows> => {
       const r = await everyPlant(signal)
-      return r.kind === 'plants' ? locateAddressedRow(r.plants, pks, signal) : failedRead(r)
+      return r.kind === 'plants' ? locateAddressedRowsAll(r.plants, pks, signal) : failedRead(r)
     },
-    scanGrantRows: async (plantIndex, signal): Promise<DbRowRead> => {
+    scanGrantRows: async (plantIndex, signal): Promise<GrantScan> => {
       const r = await everyPlant(signal)
       return r.kind === 'plants' ? scanGrantRowsOf(r.plants, plantIndex, signal) : failedRead(r)
     },

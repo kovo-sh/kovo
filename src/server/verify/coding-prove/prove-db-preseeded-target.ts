@@ -3,11 +3,13 @@
  * itself: `prove-db-row-bracket.ts`), and the kernel's row-address judges read on a hop before it is sent.
  * Never branches on a route, table or column name.
  */
+import { evaluateActorLink } from '../../kernel/causal/db-row-actor-link.ts'
 import { keyPlaneNames } from '../../kernel/causal/db-row-diff-request-values.ts'
 import { foldedId, type PartyIdentities } from '../../kernel/causal/db-row-diff-parties.ts'
-import { actorLinked, indexSnapshot } from '../../kernel/causal/db-row-ownership.ts'
+import { indexSnapshot } from '../../kernel/causal/db-row-ownership.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { extractMailboxes } from '../../kernel/support/wire-identity-floor.ts'
+import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import type {
   DbPlantChoice,
   DbRowTarget,
@@ -26,7 +28,8 @@ import {
   signRoundDbRead,
 } from './prove-db-bracket-scope.ts'
 import { boundSnapshotPort } from './prove-db-universe-port.ts'
-import { grantClosureOf } from './prove-db-grant-closure.ts'
+import { labSnapshotOf } from './prove-db-grant-closure.ts'
+import { readRowsOf, steerUnlinkedTarget } from './prove-db-link-steer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreProbeHop } from './choreography/control-arm-builders.ts'
 import type { DbBracketScope } from './prove-db-bracket-ledger.ts'
@@ -49,9 +52,18 @@ export function hopAddressesOf(
         values.target.has(pk) && hopSmallIntAddresses(hop, pk)
 }
 
-type LiveScope = Pick<DbBracketScope, 'targets' | 'ownership'>
+/** Every key the hop addresses a row by, verbatim: a decoded target leaf, a map key or (Rule E) a body value leaf. */
+function addressedKeysOf(
+  hop: AddressingHop,
+  values: NonNullable<ReturnType<typeof hopRequestValues>>,
+): string[] {
+  const spelled = [...values.target, ...keyPlaneNames(values), ...values.carried]
+  return [...new Set(spelled)].filter(hopAddressesOf(hop, values))
+}
 
-/** What the host attests of one round persona, as the kernel's `actorLinked` reads a party (never a wire value). */
+type LiveScope = Pick<DbBracketScope, 'ownership'>
+
+/** What the host attests of one round persona, as the kernel's actor-link judge reads a party (never a wire value). */
 function hostPartyIdentities(
   ownership: LiveScope['ownership'],
   who: { readonly id: string; readonly principal: string; readonly tenant: string },
@@ -70,23 +82,33 @@ function hostPartyIdentities(
 }
 
 /** A pre-seeded bracket target and the lab database it was located in. */
-interface PreSeededTarget {
-  readonly target: DbRowTarget
-  readonly plant: Extract<DbPlantChoice, { readonly kind: 'pinned' }>
-}
+type PreSeededTarget =
+  | {
+      readonly kind: 'row'
+      readonly target: DbRowTarget
+      readonly plant: Extract<DbPlantChoice, { readonly kind: 'pinned' }>
+    }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'key_shared' }
+
+const NONE: PreSeededTarget = { kind: 'none' }
+
+const rowsShareKey = (a: DbRowObservation, b: DbRowObservation): boolean =>
+  foldedId(a.pk) === foldedId(b.pk)
 
 /**
- * D3: the ONE pre-seeded row the hop addresses, claimed for its live owner (`null`: none, or any guard below misses).
- * Asked only when the hop addresses no claimed row of the live scope. A planted row carries no grant older than the run;
+ * D3: the ONE pre-seeded row the hop addresses, claimed for its live owner (`none`: none, or any guard below misses).
+ * Asked only when the hop addresses no claimed row of the live scope (`resolveTargetBinding`). A planted row carries no
+ * grant older than the run;
  * a pre-seeded one may (a share, a board membership, a parent organization), so the host proves its absence first:
- *   - address: exactly one row, over every table of every lab database, has a key the hop addresses
- *     (`locateAddressedRows`: a key-scoped read, so neither the lab's size nor a second database hides it);
+ *   - address: exactly one row, over every table of every lab database, has a key the hop addresses, whole or as one
+ *     component of a composite key (`locateAddressedRows`: a key-scoped read, so neither the lab's size nor a second
+ *     database hides it). No canary says which of several rows under one key the route means: `key_shared`;
  *   - owner: the live FK walk proves the row owned by exactly one persona, of another tenant than the actor's, through
  *     walked FK links (a row with no owner FK is never `owned`; a persona's own identity row is refused);
- *   - no actor link: the kernel's own `actorLinked`, over the row's grant frontier WIDENED by every other row of the
- *     lab that `actorLinked` can reach from it (`grantClosureOf`), whichever database holds it. A capture's frontier is one declared inbound FK hop deep, so a share through a team, or a share table
- *     declaring no FK, is only seen here. An uncovered table, a truncated or refused read, or an actor with no live
- *     identity row proves nothing and refuses.
+ *   - no actor link: the kernel's own typed judge over the row's grant frontier and every other row of the lab
+ *     (`evaluateActorLink` over `labSnapshotOf`), whichever database holds it. A link names its colliding cells to the prover. An uncovered
+ *     table, a truncated or refused read, or an actor with no live identity row proves nothing and refuses.
  * It only names what the bracket reads: `s0`..`s3`, the controls and the kernel re-judge the row from signed reads.
  */
 export async function preSeededTargetOf(
@@ -95,29 +117,31 @@ export async function preSeededTargetOf(
   hop: AddressingHop,
   scope: LiveScope,
   signal: AbortSignal,
-): Promise<PreSeededTarget | null> {
+): Promise<PreSeededTarget> {
   const port = boundSnapshotPort(core, state)
   const values = hopRequestValues(hop)
-  if (port === null || values === null) return null
-  const addressed = hopAddressesOf(hop, values)
-  if (scope.targets.some(t => addressed(t.pk))) return null
+  if (port === null || values === null) return NONE
   const parties = plantedPersonasOf(core)
   const actor = parties.find(p => p.principal === norm(canonicalPersonaId(hop.persona)))
-  if (actor === undefined || parties.every(p => p.tenant === actor.tenant)) return null
-  const miss = (outcome: string): null => {
+  if (actor === undefined || parties.every(p => p.tenant === actor.tenant)) return NONE
+  const miss = (outcome: string): PreSeededTarget => {
     core.onCounter?.(`coding_prove.db_row_bracket.preseeded_target.${outcome}`)
-    return null
+    return NONE
   }
-  // The only keys the judges above can address: a decoded target leaf, a map key or (Rule E) a body value leaf, verbatim.
-  const spelled = [...values.target, ...keyPlaneNames(values), ...values.carried]
-  const keys = [...new Set(spelled)].filter(addressed)
+  const keyShared = (): PreSeededTarget => {
+    miss('address_ambiguous')
+    return { kind: 'key_shared' }
+  }
+  const keys = addressedKeysOf(hop, values)
   if (keys.length === 0) return miss('unaddressed')
   const at = await port.locateAddressedRows(keys, signal)
-  if (at.kind === 'absent') return miss('unaddressed')
-  if (at.kind === 'ambiguous') return miss('address_ambiguous')
-  if (at.kind !== 'row') return miss(`locate_${at.kind}`)
-  const { row } = at
-  const plant = { kind: 'pinned', plantIndex: at.plantIndex } as const
+  if (at.kind !== 'complete') return miss(`locate_${at.kind}`)
+  const [named, ...more] = at.rows.filter(r => r.match === 'primary_key')
+  if (named === undefined) return miss('unaddressed')
+  const { row } = named
+  if (more.length > 0)
+    return more.some(m => rowsShareKey(m.row, row)) ? keyShared() : miss('address_ambiguous')
+  const plant = { kind: 'pinned', plantIndex: named.plantIndex } as const
   // A row holding a canary drawn this round was written in-round, never pre-seeded: its owner is the canary locate's to
   // judge (an echoed canary has no one owner, CE-6), never this path's.
   const cells = row.cells.flatMap(c => (c.value.kind === 'text' ? [c.value.spelling] : []))
@@ -135,9 +159,9 @@ export async function preSeededTargetOf(
     if (plane.capture.kind !== 'complete') return miss(`custody_${plane.capture.kind}`)
     if (liveOwnedRowsOf([plane.capture]).length === 1) owned.push({ who, target, plane })
   }
-  const [only, ...more] = owned
+  const [only, ...others] = owned
   if (only === undefined) return miss('unowned')
-  if (more.length > 0) return miss('owner_not_unique')
+  if (others.length > 0) return miss('owner_not_unique')
   const { who, target, plane } = only
   if (who.tenant === actor.tenant) return miss('owned_by_actor_tenant')
   const proof = plane.ownerProofs.get(rowKey(target))
@@ -145,13 +169,10 @@ export async function preSeededTargetOf(
   if (actorUnresolved(plane, hop.persona)) return miss('actor_unresolved')
   const { capture } = plane
   if (capture.kind !== 'complete') return miss(`custody_${capture.kind}`)
-  const scan = await port.scanGrantRows(at.plantIndex, signal)
+  const scan = await port.scanGrantRows(named.plantIndex, signal)
   if (scan.kind !== 'complete') return miss(`grant_scan_${scan.kind}`)
-  const closure = await grantClosureOf(capture, scan.rows, signal)
-  if (closure.kind !== 'complete') return miss(`grant_closure_${closure.kind}`)
-  const widened = {
+  const covered = {
     ...capture,
-    links: [...capture.links, ...closure.rows],
     omittedTables: [...capture.omittedTables, ...scan.omittedTables],
   }
   // Signed only to be read back through the kernel's one snapshot integrity judge; never pushed on the round's ledger.
@@ -161,20 +182,27 @@ export async function preSeededTargetOf(
   } as const
   const signed = await signRoundDbRead(core, state, slot, 'round_tick', async () => ({
     ...plane,
-    capture: widened,
+    capture: covered,
   }))
   if (signed === null) return miss('frontier_unread')
   const s0 = indexSnapshot(signed.fact, state.dbRowSnapshots.signingKey)
   if (typeof s0 === 'string') return miss(`frontier.${s0}`)
   const r0 = s0.rows.get(rowKey(target))
   if (r0 === undefined) return miss('frontier_unread')
-  const link = {
+  const parted = {
     actor: { principal: actor.principal, tenant: actor.tenant },
     owner: { principal: who.principal, tenant: who.tenant },
     actorIds: hostPartyIdentities(scope.ownership, actor),
     ownerIds: hostPartyIdentities(scope.ownership, who),
   }
-  if (actorLinked(s0, [r0], link, target.pk)) return miss('actor_linked')
+  const link = evaluateActorLink(labSnapshotOf(s0, scan), [r0], parted)
+  if (link.kind === 'linked') {
+    steerUnlinkedTarget(core, state, link.witness, [...readRowsOf(signed.fact), ...scan.rows])
+    return miss('actor_linked')
+  }
+  // A composite key holding this one may be what the route means instead (a join row): judged after the link, whose
+  // witness says more.
+  if (at.rows.length > 1) return keyShared()
   core.onCounter?.('coding_prove.db_row_bracket.preseeded_target.found')
-  return { target, plant }
+  return { kind: 'row', target, plant }
 }

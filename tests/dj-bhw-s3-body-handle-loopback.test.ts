@@ -702,6 +702,7 @@ async function bracketRound(hop: PreProbeHop, peer: 'planted' | 'rowless') {
     status: 201,
     requestHeaders: {},
     responseHeaders: {},
+    responseBody: '',
   } as unknown as RecordedProveExchange
   state.exchanges.push(create)
   const armsSent: string[] = []

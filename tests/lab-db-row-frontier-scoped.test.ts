@@ -24,10 +24,7 @@ import {
 import { projectLinkCatalog } from '../src/server/runtime/lab/db-catalog-facts.ts'
 import { createDbPlant, type DbPlant } from '../src/server/runtime/lab/db-plant.ts'
 import { buildSchemaGraph } from '../src/server/runtime/lab/db-plant-schema-graph.ts'
-import {
-  locateAddressedRow,
-  locateAddressedRowsAll,
-} from '../src/server/runtime/lab/db-row-locate.ts'
+import { locateAddressedRowsAll } from '../src/server/runtime/lab/db-row-locate.ts'
 import {
   captureDbRowSnapshot,
   type DbReadContext,
@@ -237,7 +234,7 @@ describe('the sealed fact', () => {
 // ------------------------------------------------------------------------------------------------ key fiber
 
 describe('locateAddressedRowsAll', () => {
-  it('names every row a key addresses, whole or by a component; the ONE-row locate reads whole keys', async () => {
+  it('names every row a key addresses, whole or by a component, in every database', async () => {
     const plants = await Promise.all(
       [
         `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);
@@ -267,18 +264,19 @@ describe('locateAddressedRowsAll', () => {
         [0, 'key_component', 'shares', share('72', '71')],
       ].sort(),
     )
-    const one = await locateAddressedRow(plants, ['71'], signal)
-    assert.equal(one.kind === 'row' && one.row.table, 'notes')
-    const ambiguous = (cause: string) => ({ kind: 'ambiguous', cause })
-    assert.deepEqual(
-      await locateAddressedRow(plants, ['71', '72'], signal),
-      ambiguous('multiple_databases'),
-    )
-    assert.deepEqual(
-      await locateAddressedRow(plants.slice(0, 1), ['71', '72'], signal),
-      ambiguous('multiple_rows'),
-    )
-    assert.deepEqual(await locateAddressedRow(plants, ['5'], signal), { kind: 'absent' })
+    const whole = async (keys: readonly string[]) => {
+      const read = await locateAddressedRowsAll(plants, keys, signal)
+      if (read.kind !== 'complete') return assert.fail(JSON.stringify(read))
+      const rows = read.rows.filter(r => r.match === 'primary_key')
+      return rows.map(r => [r.plantIndex, r.row.table, r.row.pk])
+    }
+    assert.deepEqual(await whole(['71']), [[0, 'notes', '71']])
+    assert.deepEqual(await whole(['71', '72']), [
+      [0, 'notes', '71'],
+      [0, 'notes', '72'],
+      [1, 'copies', '72'],
+    ])
+    assert.deepEqual(await whole(['5']), [])
   })
 })
 

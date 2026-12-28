@@ -158,11 +158,14 @@ export type AddressedRows =
   | { readonly kind: 'complete'; readonly rows: readonly AddressedRow[] }
   | DbLocateFailure
 
-/** Where the ONE row a request's keys address sits across every lab database (`locateAddressedRow`). */
-export type AddressedRowLocation =
-  | { readonly kind: 'row'; readonly plantIndex: number; readonly row: DbRowObservation }
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'ambiguous'; readonly cause: 'multiple_rows' | 'multiple_databases' }
+/**
+ * Every row of every lab database (`scanGrantRowsOf`). `linkCatalog` types the cells of the home database's tables alone:
+ * a row of another database keeps every cell open, since a key there may be a copy of one here.
+ */
+export type GrantScan =
+  | (Extract<DbRowRead, { readonly kind: 'complete' }> & {
+      readonly linkCatalog: DbLinkCatalogFact
+    })
   | DbLocateFailure
 
 /** The keys of one table's rows a persona's live anchors reach through declared FKs (`locateOwnedRowKeys`). */
@@ -207,13 +210,13 @@ export type DbSnapshotPort =
       readonly digestScope: (signal: AbortSignal) => Promise<DbScopeDigest>
       /** Ends the port's read sessions in scope, settling once their clients are gone: before its DBs are reset or removed. */
       readonly drainSessions: (scope: DrainScope) => Promise<void>
-      /** D3: the ONE row keyed by any of `pks`, over every table of every lab database (key-scoped, no row ceiling). */
+      /** Every row a key column of which holds any of `pks`, over every lab database (key-scoped, no row ceiling). */
       readonly locateAddressedRows: (
         pks: readonly string[],
         signal: AbortSignal,
-      ) => Promise<AddressedRowLocation>
+      ) => Promise<AddressedRows>
       /** D3: every row of every lab database, host-side only: never sealed whole, so no row ceiling applies. */
-      readonly scanGrantRows: (plantIndex: number, signal: AbortSignal) => Promise<DbRowRead>
+      readonly scanGrantRows: (plantIndex: number, signal: AbortSignal) => Promise<GrantScan>
       /** The rows of `table` the persona `owner` may live-own: candidates only, each re-proved by a `capture`. */
       readonly locateOwnedRows: (
         at: { readonly table: string; readonly owner: string; readonly plant: DbPlantChoice },
