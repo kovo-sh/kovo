@@ -18,6 +18,9 @@
  * lease-less job or a brief without a manifest is `unverified` (exit 1): tree equality or a bare claim never settles.
  * A CI heal has no lease (any file may hold the fix), so the host proves the cited commit IS the fix: the manifest
  * fails on its first parent (which must hold the failed head) and passes on that commit and the integration branch.
+ * On a host whose registry parks `local`, a manifest with `exit_commands` never runs here: each of those runs goes to a
+ * pool worker through the host deliverable gate's own runner (host-deliverable-gate.mts `runPinnedDeliverableCheck`). A
+ * run that was never placed, timed out or was killed (status null) proves neither green nor red.
  * An unreadable brief, an invalid manifest, a failed check, or a git error is `empty_unexpected`
  * (exit 1, fail closed). The other stop markers only name WHY the worker stopped; they stay failures.
  */
@@ -25,12 +28,24 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
+  type DeliverableManifest,
   EXIT_COMMAND_NOT_RULED,
   manifestToWire,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
+import {
+  deliverableLeavesHost,
+  pinnedCheckerBase,
+  runPinnedDeliverableCheck,
+} from './host-deliverable-gate.mts'
+import type { JobDoneHeavyRunner } from './job-done-offload.mts'
+import type { RunResult } from './post-job-remote-offload.mts'
 import { integrationBranch, type ImplementBranchJob } from './empty-implement-branch.mts'
-import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
+import {
+  formatWorktreeAddFailure,
+  withScratchWorktree,
+  type WorktreeAddFailure,
+} from './with-scratch-worktree.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { LEASE_WIDEN_PREFIX, parseLeaseWidenRequest } from './post-merge-review-p0.mts'
 
@@ -75,6 +90,9 @@ export interface NoCommitsDeps {
   readonly env: Record<string, string | undefined>
   /** Lease glob matcher (kovo-dispatch-greening.mjs `fileInLease`). */
   readonly inLease: (file: string, lease: readonly string[]) => boolean
+  readonly say: (line: string) => void
+  /** The heavy placement port (production: `jobDoneHeavyRunner()`). */
+  readonly runHeavy: JobDoneHeavyRunner
 }
 
 /** Result `detail` slug of every failing outcome kind (`<slug>: <why>`): the one table producer and decoder share. */
@@ -401,39 +419,70 @@ async function deliverableHolds(
     default:
       return assertNever(parsed)
   }
-  // A scratch checkout with the installed dependencies linked (exit_commands may run node / tsx), checked by the
-  // dispatcher's own checker CLI (withScratchWorktree is synchronous: the check runs as one child process).
-  const { repoRoot, git, env } = deps
-  const b64 = Buffer.from(JSON.stringify(manifestToWire(parsed.manifest)), 'utf8').toString(
-    'base64',
-  )
-  const scratch = { repoRoot, sha, env, git, prefix: 'no-commits-deliverable-' }
-  const run = withScratchWorktree(scratch, (wt, runEnv) => {
-    const { NODE_TEST_CONTEXT: _parent, ...childEnv } = runEnv
-    return spawnSync(process.execPath, [DELIVERABLE_CHECKER, '--manifest-b64', b64, '--repo', wt], {
-      cwd: wt,
-      env: childEnv,
-      encoding: 'utf8',
-      maxBuffer: CHECKER_MAX_BUFFER_BYTES,
-    })
-  })
+  const { manifest } = parsed
+  let run: RunResult | WorktreeAddFailure
+  // Whether the checker that ran marks an exit command that never ran to its own exit (EXIT_COMMAND_NOT_RULED).
+  let marksUnruled = true
+  if (deliverableLeavesHost(manifest, deps.env)) {
+    const base = pinnedCheckerBase(deps.repoRoot, sha, deps.git)
+    if (!base)
+      return { kind: 'fails', why: `no merge-base of main and ${sha}: no base checker to pin` }
+    // The node runs the checker of `base`; one older than the marker reports a killed test like a failed one.
+    const marker = ['grep', '-q', '-F', '-e', EXIT_COMMAND_NOT_RULED, base, '--', CHECKER_RULES]
+    marksUnruled = deps.git(deps.repoRoot, marker).code === 0
+    run = runPinnedDeliverableCheck({ sha, base, stream: job.branch, manifest }, deps)
+  } else run = checkHere(manifest, sha, deps)
   if ('failed' in run)
     return {
       kind: 'fails',
       why: `deliverable checkout of ${sha} failed: ${formatWorktreeAddFailure(run)}`,
     }
-  if (run.status === 0 && !run.error) return { kind: 'holds' }
-  const failed = lines(String(run.stderr ?? ''))
+  if (run.status === 0) return { kind: 'holds' }
+  const failed = lines(run.stderr)
     .filter(l => /\bDELIVERABLE_[A-Z_]+\b/.test(l))
     .map(l => l.replace(/^\[check-cutover-manifest\]\s*/, ''))
   const why = failed.length
     ? failed.join('; ')
-    : `exit=${run.status ?? run.signal} ${run.error?.message ?? ''}`.trim()
+    : `exit=${run.status ?? 'none'} ${lines(run.stderr).slice(-6).join(' | ')}`.trim()
   const failure = { kind: 'fails', why: `deliverable check failed: ${why}` } as const
   const ruled = failed.length > 0 && !failed.some(l => l.includes(EXIT_COMMAND_NOT_RULED))
-  return run.status === 1 && ruled ? { ...failure, checked: true } : failure
+  if (run.status !== 1 || !ruled) return failure
+  return marksUnruled
+    ? { ...failure, checked: true }
+    : { ...failure, why: `${failure.why} (its checker predates ${EXIT_COMMAND_NOT_RULED}: no proof of red)` }
 }
 
+/**
+ * The dispatcher's own checker CLI on a scratch checkout of `sha` with the installed dependencies linked (exit_commands
+ * may run node / tsx). withScratchWorktree is synchronous: the check runs as one child process.
+ */
+function checkHere(
+  manifest: DeliverableManifest,
+  sha: string,
+  { repoRoot, git, env }: NoCommitsDeps,
+): RunResult | WorktreeAddFailure {
+  const b64 = Buffer.from(JSON.stringify(manifestToWire(manifest)), 'utf8').toString('base64')
+  const scratch = { repoRoot, sha, env, git, prefix: 'no-commits-deliverable-' }
+  return withScratchWorktree(scratch, (wt, runEnv): RunResult => {
+    const { NODE_TEST_CONTEXT: _parent, ...childEnv } = runEnv
+    const args = [DELIVERABLE_CHECKER, '--manifest-b64', b64, '--repo', wt]
+    const r = spawnSync(process.execPath, args, {
+      cwd: wt,
+      env: childEnv,
+      encoding: 'utf8',
+      maxBuffer: CHECKER_MAX_BUFFER_BYTES,
+    })
+    const fault = r.error?.message ?? (r.signal ? `killed by ${r.signal}` : '')
+    return {
+      status: r.error ? null : r.status,
+      stdout: String(r.stdout ?? ''),
+      stderr: [r.stderr, fault].filter(Boolean).join('\n'),
+    }
+  })
+}
+
+/** The checker module that writes EXIT_COMMAND_NOT_RULED. */
+const CHECKER_RULES = 'scripts/lib/cutover-manifest-check.mts'
 const DELIVERABLE_CHECKER = fileURLToPath(new URL('../check-cutover-manifest.mts', import.meta.url))
 /** spawnSync capture ceiling of the checker child (overflow = spawn error = fails closed). */
 const CHECKER_MAX_BUFFER_BYTES = 64 << 20
