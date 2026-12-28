@@ -5,7 +5,7 @@
  * release.yml `publish-cli` can gate the npm publish on it before `npm ci`.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PKG_DIR = join(ROOT, 'packages', 'cli')
@@ -163,36 +164,54 @@ test('package.json: @kovo-sh/cli, ESM, Node >=20.11, zero deps, no lifecycle scr
   for (const f of pkg.files) assert.ok(existsSync(join(PKG_DIR, f)), `published path ${f} must exist`)
 })
 
-test('npm pkg fix: packages/cli/package.json has nothing for npm to auto-correct (hermetic, no registry auth)', t => {
+test('npm pkg fix: packages/cli/package.json has nothing for npm to auto-correct (hermetic, no registry)', async t => {
   // `npm publish --dry-run` warns "requires you to be logged in" on unauthenticated CI runners, so run
   // npm's manifest fixer (the same normalizer publish uses) on a temp copy with an empty HOME/userconfig.
+  // `--offline` does not cover npm's own update check, which asks the registry in a new HOME: it is off, and a registry on
+  // this computer that npm would ask instead counts what still tries.
   const tmpHome = mkdtempSync(join(tmpdir(), 'kovo-cli-npm-home-'))
   const tmpPkg = mkdtempSync(join(tmpdir(), 'kovo-cli-npm-pkg-'))
   t.after(() => {
     rmSync(tmpHome, { recursive: true, force: true })
     rmSync(tmpPkg, { recursive: true, force: true })
   })
-  const env = { ...process.env, HOME: tmpHome, NPM_CONFIG_USERCONFIG: '/dev/null' }
+  let asked = 0
+  const registry = createServer((_req, res) => res.writeHead(404).end())
+  registry.on('connection', () => (asked += 1))
+  await new Promise<void>(done => registry.listen(0, '127.0.0.1', done))
+  t.after(() => {
+    registry.closeAllConnections()
+    registry.close()
+  })
+  const { port } = registry.address() as { port: number }
+  // npm checks for updates only outside CI: the count means the same on every computer.
+  const { CI: _ci, ...outsideCi } = process.env
+  const env = {
+    ...outsideCi,
+    ...{ HOME: tmpHome, NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_REGISTRY: `http://127.0.0.1:${port}/` },
+    ...{ NPM_CONFIG_NOPROXY: '127.0.0.1', NPM_CONFIG_CACHE: join(tmpHome, 'npm-cache') },
+  }
   const original = readFileSync(join(PKG_DIR, 'package.json'), 'utf8')
   mkdirSync(join(tmpPkg, 'bin'))
   writeFileSync(join(tmpPkg, 'bin', 'kovo.mjs'), readFileSync(BIN))
   const manifest = join(tmpPkg, 'package.json')
-  const pkgFix = () => {
-    const res = spawnSync('npm', ['pkg', 'fix', '--offline', '--ignore-scripts'], { cwd: tmpPkg, env, encoding: 'utf8', timeout: 60_000 })
-    assert.equal(res.error, undefined, `npm pkg fix could not run: ${res.error?.message}`)
-    assert.equal(res.status, 0, `npm pkg fix failed:\n${res.stdout ?? ''}\n${res.stderr ?? ''}`)
+  const pkgFix = async () => {
+    const args = ['pkg', 'fix', '--offline', '--no-update-notifier', '--ignore-scripts']
+    // Rejects when npm cannot run, ends with another code than 0, or takes too long; the error has its output.
+    await promisify(execFile)('npm', args, { cwd: tmpPkg, env, timeout: 60_000 })
+    assert.equal(asked, 0, 'npm pkg fix asked the registry')
   }
 
   // 1+2. The real manifest survives `npm pkg fix` unchanged (byte-for-byte and structurally).
   writeFileSync(manifest, original)
-  pkgFix()
+  await pkgFix()
   const fixed = readFileSync(manifest, 'utf8')
   assert.deepEqual(JSON.parse(fixed), pkg, 'npm pkg fix rewrote packages/cli/package.json fields')
   assert.equal(fixed, original, 'npm pkg fix changed packages/cli/package.json bytes')
 
   // Sensitivity check: a leading `./` on bin.kovo IS rewritten, so the assertion above is meaningful.
   writeFileSync(manifest, JSON.stringify({ ...pkg, bin: { kovo: './bin/kovo.mjs' } }, null, 2) + '\n')
-  pkgFix()
+  await pkgFix()
   assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')).bin, { kovo: 'bin/kovo.mjs' }, 'npm pkg fix must normalize ./bin/kovo.mjs')
 })
 

@@ -84,6 +84,8 @@ function fakeHost(t, { bin = [], sbin = [], files = {}, engineLog = '' } = {}) {
         contents.set(p.dockerdLog, engineLog)
         return ok('4242\n')
       }
+      if (args.includes(p.docker) && args.includes('--version'))
+        return ok('Docker version 29.0.0\n')
       return failed
     },
   }

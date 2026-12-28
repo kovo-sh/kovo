@@ -9,9 +9,12 @@
 // Files are compared by what changes when one is written, not by their content, and no change is guessed to be harmless: at
 // worst the lab starts once more. The files count as they are right before the engine gets them, so an edit made while the lab
 // starts is a change too.
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+//
+// A link counts as itself and as what it leads to, since a start follows it. A folder outside the app is not walked: a start
+// reads only the files there that the lab file names, so those count, and the folder can be as large as a whole home folder.
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { peekJob } from './background-job.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { readyServices } from './lab-boot.mjs'
@@ -21,6 +24,7 @@ import { readLabRecord } from './lab-record.mjs'
 import { readManifestObject } from './lab-repo-config.mjs'
 import { savedLabEntry, saveLabEntry } from './lab-state.mjs'
 import { serviceStates } from './lab-up-failure.mjs'
+import { pathWithin } from './path-containment.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import { labJobName } from './setup-job-poll.mjs'
 import { CLI_VERSION, installSource } from './version.mjs'
@@ -42,33 +46,103 @@ const kovoWrites = () => new Set([MANIFEST, '.kovo/.gitignore', '.kovo/runs', ..
 /** @param {string} home @param {string} project */
 const standingFile = (home, project) => join(home, 'labs', `${project}.standing.json`)
 
-/** What changes when the file is written, replaced or given other rights. @param {string} path */
-function stampOf(path) {
-  const { ino, size, mode, mtimeNs, ctimeNs } = lstatSync(path, { bigint: true })
-  return [ino, size, mode, mtimeNs, ctimeNs].join(' ')
+/** What changes when the file is written, replaced or given other rights. @param {import('node:fs').BigIntStats} stats */
+const stampOf = ({ ino, size, mode, mtimeNs, ctimeNs }) => [ino, size, mode, mtimeNs, ctimeNs].join(' ')
+
+/** The code of a file system error, which is then all that Kovo can say about a path. @param {any} error */
+function codeOf(error) {
+  if (typeof error?.code !== 'string') throw error
+  return /** @type {string} */ (error.code)
 }
 
-/** A hash over every file of the app folder. @param {string} repo */
-function filesHash(repo) {
+/**
+ * Where a path leads with every link followed. `nowhere`: a link that is broken or leads back to itself, or a path that is not there.
+ * @param {string} path
+ * @returns {{ kind: 'there', real: string, stats: import('node:fs').BigIntStats } | { kind: 'nowhere', code: string }}
+ */
+function follow(path) {
+  try {
+    const real = realpathSync(path)
+    return { kind: 'there', real, stats: statSync(real, { bigint: true }) }
+  } catch (error) {
+    return { kind: 'nowhere', code: codeOf(error) }
+  }
+}
+
+/** Every value in a YAML text that can be a path, and some that are none. @param {string} text */
+const yamlValues = text => new Set(text.split(/:\s|-\s|\s#|[\n"'[\]{},]/).map(value => value.trim()).filter(Boolean))
+
+/**
+ * The files outside the app that the lab file names, or a file it includes: through a link out of the app, a start reads these.
+ * @param {string} root the app folder, links followed @param {string} composeFile host path @returns {[string, string][]}
+ */
+function namedOutside(root, composeFile) {
+  /** @type {[string, string][]} */
+  const found = []
+  // A set visits what is added to it meanwhile.
+  const paths = new Set([composeFile])
+  for (const path of paths) {
+    const at = follow(path)
+    if (at.kind === 'nowhere' || !at.stats.isFile()) continue
+    if (!pathWithin(root, at.real, process.platform)) found.push([path, `${at.real} ${stampOf(at.stats)}`])
+    if (path !== composeFile && !/\.ya?ml$/.test(path)) continue
+    try {
+      const names = [...yamlValues(readFileSync(at.real, 'utf8'))].filter(name => !isAbsolute(name))
+      for (const name of names) paths.add(resolve(dirname(path), name))
+    } catch (error) {
+      found.push([path, codeOf(error)])
+    }
+  }
+  return found
+}
+
+/** A hash over every file of the app folder, and what its links lead to. @param {string} repo @param {string} composeFile host path */
+function filesHash(repo, composeFile) {
   const hash = createHash('sha256')
-  const skipped = kovoWrites()
-  /** @param {string} at */
-  const visit = at => {
-    const entries = readdirSync(join(repo, at), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
+  /** @param {string} name @param {string} state */
+  const count = (name, state) => hash.update(`${name}\0${state}\0`)
+  const root = realpathSync(repo)
+  const labLink = join(root, '.kovo')
+  const lab = follow(labLink)
+  const labDir = lab.kind === 'there' ? lab.real : labLink
+  const skipped = new Set([...kovoWrites()].map(rel => join(labDir, relative('.kovo', rel))))
+  const visited = new Set()
+
+  /** What a link leads to, unless that is counted where it lies. @param {string} path @param {string} name */
+  const visitTarget = (path, name) => {
+    const to = follow(path)
+    if (to.kind === 'nowhere') return count(name, to.code)
+    count(name, to.real)
+    if ([...skipped].some(own => to.real === own || to.real.startsWith(own + sep))) return
+    if (to.stats.isFile()) return count(name, stampOf(to.stats))
+    if (!to.stats.isDirectory()) return
+    const inApp = pathWithin(root, to.real, process.platform)
+    const walkedAnyway = inApp && !relative(root, to.real).split(sep).some(part => NOT_THE_APP.has(part))
+    if (!walkedAnyway && (inApp || path === labLink)) visit(to.real, name)
+  }
+  /** @param {string} dir links followed @param {string} at its name in the app */
+  const visit = (dir, at) => {
+    if (visited.has(dir)) return
+    visited.add(dir)
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
     for (const entry of entries) {
-      const rel = at === '' ? entry.name : `${at}/${entry.name}`
-      if (NOT_THE_APP.has(entry.name) || skipped.has(rel)) continue
+      const path = join(dir, entry.name)
+      const name = at === '' ? entry.name : `${at}/${entry.name}`
+      if (NOT_THE_APP.has(entry.name) || skipped.has(path)) continue
       try {
-        if (entry.isDirectory()) visit(rel)
-        else hash.update(`${rel}\0${stampOf(join(repo, rel))}\0`)
+        if (entry.isDirectory()) visit(path, name)
+        else {
+          count(name, stampOf(lstatSync(path, { bigint: true })))
+          if (entry.isSymbolicLink()) visitTarget(path, name)
+        }
       } catch (error) {
-        // Gone meanwhile, or a folder only the lab's containers may read: that is what Kovo can say about it.
-        if (typeof (/** @type {any} */ (error).code) !== 'string') throw error
-        hash.update(`${rel}\0${/** @type {any} */ (error).code}\0`)
+        // Gone meanwhile, or a folder only the lab's containers may read.
+        count(name, codeOf(error))
       }
     }
   }
-  visit('')
+  visit(root, '')
+  for (const [name, state] of namedOutside(root, composeFile)) count(name, state)
   return hash.digest('hex')
 }
 
@@ -79,10 +153,11 @@ function filesHash(repo) {
 export function labMadeOf(ctx, { repo, composeFile }) {
   const manifest = readManifestObject(repo)
   const { buildHosts = null, ...rest } = manifest.kind === 'object' ? manifest.value : { invalid: manifest.reason }
+  const labFile = resolve(repo, composeFile)
   return {
     kovo: JSON.stringify([CLI_VERSION, (ctx.installSource ?? installSource)()]),
-    composeFile: relative(repo, resolve(repo, composeFile)),
-    files: filesHash(repo),
+    composeFile: relative(repo, labFile),
+    files: filesHash(repo, labFile),
     manifest: JSON.stringify(rest),
     buildHosts: JSON.stringify(buildHosts),
   }

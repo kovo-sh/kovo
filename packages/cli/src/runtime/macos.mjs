@@ -42,7 +42,9 @@ const SIGKILL_EXIT = 137
 
 /**
  * @typedef {'arm64' | 'x86_64'} MacArch
- * @typedef {{ kind: 'raw', name: string } | { kind: 'tar', stripComponents: number }} AssetLayout
+ * @typedef {{ kind: 'raw', name: string }
+ *   | { kind: 'tar', stripComponents: number, program: { path: string, sha256: string } }} AssetLayout
+ *   `program`: the file in the tarball that Kovo runs, by its path below `dest`; the SHA-256 of a `raw` asset is the program's own
  * @typedef {{ id: string, version: string, url: string, sha256: string, layout: AssetLayout, dest: (p: MacPaths) => string }} PinnedAsset
  * @typedef {{ root: string, bin: string, dockerConfig: string, plugins: string, downloads: string, colima: string,
  *   limactl: string, docker: string, compose: string, buildx: string, userDockerConfig: string,
@@ -90,7 +92,8 @@ const BUILDX_VERSION = '0.39.1'
 /**
  * Pinned official release assets per arch. Hashes come from each project's published checksum file (Colima
  * `*.sha256sum`, Lima `SHA256SUMS`, compose `checksums.txt`); download.docker.com publishes none, so the docker
- * CLI tarball hashes were computed from the official download. buildx `checksums.txt` lists no darwin assets and the
+ * CLI tarball hashes were computed from the official download. The hash of the program in a tarball was computed from the
+ * tarball with the pinned hash. buildx `checksums.txt` lists no darwin assets and the
  * darwin binaries are code-signed after the build (provenance subject digests differ), so the buildx hashes are the
  * SHA-256 digests GitHub recorded for the release assets (`gh api repos/docker/buildx/releases/tags/v0.39.1`, field
  * `digest`).
@@ -99,15 +102,19 @@ const BUILDX_VERSION = '0.39.1'
 export const PINNED_ASSETS = Object.freeze({
   arm64: [
     colimaAsset('arm64', '980ad8bf61a4ca370243f4cb41401a61276dcd2c2502bee7b9b86f9250169f34'),
-    limaAsset('arm64', '79d2b6c357cfd1c4a93ead440d7f545c5b5e159d1c2090c4a2b418cfa4198bc1'),
-    dockerAsset('aarch64', 'd014808f55a299eb8f61c8c13c47fc673bf8092a92ff87c48b33dc975fe895f6'),
+    limaAsset('arm64', '79d2b6c357cfd1c4a93ead440d7f545c5b5e159d1c2090c4a2b418cfa4198bc1',
+      'c0ab2565f52ec47429e1137a80eaae2f7e2746b3a331f2433a4b1be71e955bd9'),
+    dockerAsset('aarch64', 'd014808f55a299eb8f61c8c13c47fc673bf8092a92ff87c48b33dc975fe895f6',
+      '9fcb22e996a63a6c26d5218f6833ba61959e8975447845803984387ebd16dca8'),
     composeAsset('aarch64', '775ddf9cfad37b21a29dd83707481d3806c2a83ed2139bc5f19543857d341d81'),
     buildxAsset('arm64', '7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4'),
   ],
   x86_64: [
     colimaAsset('x86_64', '3082737fe8a98afda11cba7d9a20b6e56fe80c6153464beda04bec630758770b'),
-    limaAsset('x86_64', '56a2c9f6a78267d333ebd48da3e254898dc5dce81eb16757e8908404de909baf'),
-    dockerAsset('x86_64', '9c6e016313cca6e838e902a8506e3da2aed0ebcbe0f1d40ca483e65e5523a14d'),
+    limaAsset('x86_64', '56a2c9f6a78267d333ebd48da3e254898dc5dce81eb16757e8908404de909baf',
+      '5cec83c92565cd7d7518dd0ffc76451b56f9cb2d74d3f06053ea497cb1947406'),
+    dockerAsset('x86_64', '9c6e016313cca6e838e902a8506e3da2aed0ebcbe0f1d40ca483e65e5523a14d',
+      '4aac3385288def7ef8350b082cfaa4065533282d4917dde68ca220f5039dbd4d'),
     composeAsset('x86_64', '59ddcb7f6a077b2b11b361fca4c62a1de20fd44054ec6c98188c9bb993db4fbb'),
     buildxAsset('amd64', '52f6c18ba57d1d103aaaecd9c38087af124909c83aa8aa66fd6f130fc6c0619d'),
   ],
@@ -118,13 +125,15 @@ function colimaAsset(arch, sha256) {
   return { id: 'colima', version: COLIMA_VERSION, url, sha256, layout: { kind: 'raw', name: 'colima' }, dest: p => p.bin }
 }
 // The Lima tarball is a `bin/` + `share/lima/` prefix tree; limactl finds its guest agents at `../share/lima`.
-function limaAsset(arch, sha256) {
+function limaAsset(arch, sha256, limactl) {
   const url = `https://github.com/lima-vm/lima/releases/download/v${LIMA_VERSION}/lima-${LIMA_VERSION}-Darwin-${arch}.tar.gz`
-  return { id: 'lima', version: LIMA_VERSION, url, sha256, layout: { kind: 'tar', stripComponents: 0 }, dest: p => p.root }
+  const program = { path: 'bin/limactl', sha256: limactl }
+  return { id: 'lima', version: LIMA_VERSION, url, sha256, layout: { kind: 'tar', stripComponents: 0, program }, dest: p => p.root }
 }
-function dockerAsset(arch, sha256) {
+function dockerAsset(arch, sha256, docker) {
   const url = `https://download.docker.com/mac/static/stable/${arch}/docker-${DOCKER_VERSION}.tgz`
-  return { id: 'docker', version: DOCKER_VERSION, url, sha256, layout: { kind: 'tar', stripComponents: 1 }, dest: p => p.bin }
+  const program = { path: 'docker', sha256: docker }
+  return { id: 'docker', version: DOCKER_VERSION, url, sha256, layout: { kind: 'tar', stripComponents: 1, program }, dest: p => p.bin }
 }
 function composeAsset(arch, sha256) {
   const url = `https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-darwin-${arch}`
@@ -147,8 +156,6 @@ const CLIENT_PROGRAMS = Object.freeze({
   compose: `docker compose ${COMPOSE_VERSION}`,
   buildx: `docker buildx v${BUILDX_VERSION}`,
 })
-/** Exit codes for a program that is missing or cannot be executed, from the CLI's runner and from `env` alike. */
-const NOT_RUN = new Set([126, 127])
 
 /** @param {RuntimeCtx} ctx @returns {MacPaths} */
 export function macPaths(ctx) {
@@ -287,6 +294,19 @@ async function candidateEndpoints(ctx) {
 }
 
 /**
+ * Does this docker client run at all? It says its version without an engine. A damaged one has no exit code of its own: the shell
+ * that `env` falls back to runs an empty file as a script that succeeds, and macOS kills a program that is cut off.
+ * @param {RuntimeCtx} ctx @param {string} cmd @param {string[]} base
+ */
+async function clientRuns(ctx, cmd, base) {
+  const res = await run(ctx, cmd, [...base, '--version'])
+  return res.code === 0 && res.stdout.trim() !== ''
+}
+
+/** What a failed command of a docker client said. @param {ExecResult} res */
+const said = res => firstLine(res.stderr) || firstLine(res.stdout) || (res.code === 0 ? 'it says nothing' : `exit ${res.code}`)
+
+/**
  * @typedef {{ kind: 'needs_program', program: keyof typeof CLIENT_PROGRAMS, endpoint: Endpoint, why: string }} NeedsProgram
  *   Not the engine is the problem but a program on this Mac: no client has a `program` that runs (`why`: what it said).
  * @typedef {Ready | NeedsProgram | { kind: 'none' }} EngineProbe `none`: no engine answers
@@ -307,13 +327,13 @@ async function probeEngine(ctx, paths, clis) {
     let lacks = null
     let asked = false
     const needs = (program, res) => {
-      lacks = { kind: 'needs_program', program, endpoint, why: firstLine(res.stderr) || firstLine(res.stdout) || `exit ${res.code}` }
+      lacks = { kind: 'needs_program', program, endpoint, why: said(res) }
     }
     for (const cli of clis) {
       const [cmd, ...base] = cliArgv(cli, endpoint.host)
       const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'])
-      if (info.code !== 0) {
-        if (!NOT_RUN.has(info.code)) asked = true
+      if (info.code !== 0 || info.stdout.trim() === '') {
+        if (await clientRuns(ctx, cmd, base)) asked = true
         else if (lacks === null) needs('docker', info)
         continue
       }
@@ -414,7 +434,7 @@ export async function detect(ctx) {
       return {
         kind: 'missing',
         plan: found.program === 'docker'
-          ? `The docker program that Kovo runs is missing; Kovo will install ${CLIENT_PROGRAMS.docker} into ${paths.bin}.`
+          ? `The docker program that Kovo runs is missing or damaged; Kovo will install ${CLIENT_PROGRAMS.docker} into ${paths.bin}.`
           : `Docker works (${found.endpoint.source}) but the docker client Kovo runs has no working ${found.program}; Kovo will ` +
             `install docker buildx v${BUILDX_VERSION} and compose ${COMPOSE_VERSION} into ${paths.plugins} (never ~/.docker).`,
       }
@@ -601,39 +621,60 @@ async function installAsset(ctx, paths, asset) {
   return res.kind === 'extracted' ? null : `extracting ${asset.id} into ${dest} failed: ${firstLine(res.reason)}`
 }
 
-/**
- * Download and place `assets` in order, skipping one whose marker (and raw target) already exists. Returns null on
- * success, else the first failure in plain words; nothing is placed from a download that fails its SHA-256 check.
- * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {PinnedAsset[]} assets @returns {Promise<string | null>}
- */
-async function installAssets(ctx, paths, assets) {
-  await ctx.fs.mkdir(paths.downloads, { recursive: true })
-  for (const asset of assets) {
-    const target = asset.layout.kind === 'raw' ? join(asset.dest(paths), asset.layout.name) : null
-    const marker = join(paths.downloads, `${asset.id}-${asset.version}-${asset.sha256.slice(0, 12)}.ok`)
-    if ((await exists(ctx, marker)) && (target === null || (await exists(ctx, target)))) {
-      log(ctx, `${asset.id} ${asset.version} already installed`)
-      continue
-    }
-    const failure = await installAsset(ctx, paths, asset)
-    if (failure) return failure
-    await ctx.fs.writeFile(marker, `${asset.url}\n`)
+/** Says that an asset was placed; without it the asset is fetched again. @param {MacPaths} paths @param {PinnedAsset} asset */
+const markerOf = (paths, { id, version, sha256 }) => join(paths.downloads, `${id}-${version}-${sha256.slice(0, 12)}.ok`)
+
+/** The program of an asset that Kovo runs, and its pinned hash. @param {MacPaths} paths @param {PinnedAsset} asset */
+function programOf(paths, { layout, sha256, dest }) {
+  switch (layout.kind) {
+    case 'raw':
+      return { file: join(dest(paths), layout.name), sha256 }
+    case 'tar':
+      return { file: join(dest(paths), layout.program.path), sha256: layout.program.sha256 }
+    default:
+      throw new Error(`unknown asset layout ${JSON.stringify(layout)}`)
   }
-  return null
 }
 
 /**
- * Make {@link installAssets} fetch a program that does not run once more: a tarball's program that is gone, or a file that is not
- * the pinned one. A pinned file that macOS does not run stays: another download would bring the same one.
- * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {PinnedAsset[]} assets @param {NeedsProgram['program']} program
+ * Download and place `assets` in order, skipping one whose marker and program already exist. Nothing is placed from a download that
+ * fails its SHA-256 check.
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {PinnedAsset[]} assets
+ * @returns {Promise<{ kind: 'in_place', installed: PinnedAsset[] } | { kind: 'failed', reason: string }>} `installed`: those placed
+ *   by this call; `reason`: the first failure in plain words
  */
-async function dropBroken(ctx, paths, assets, program) {
-  for (const { id, version, sha256 } of assets.filter(a => a.id === program)) {
-    const there = await exists(ctx, paths[program])
-    if (there && program === 'docker') continue
-    if (there && createHash('sha256').update(await ctx.fs.readFile(paths[program])).digest('hex') === sha256) continue
-    await ctx.fs.rm(join(paths.downloads, `${id}-${version}-${sha256.slice(0, 12)}.ok`), { force: true })
+async function installAssets(ctx, paths, assets) {
+  await ctx.fs.mkdir(paths.downloads, { recursive: true })
+  const installed = []
+  for (const asset of assets) {
+    const marker = markerOf(paths, asset)
+    if ((await exists(ctx, marker)) && (await exists(ctx, programOf(paths, asset).file))) {
+      log(ctx, `${asset.id} ${asset.version} already installed`)
+      continue
+    }
+    const reason = await installAsset(ctx, paths, asset)
+    if (reason) return { kind: 'failed', reason }
+    await ctx.fs.writeFile(marker, `${asset.url}\n`)
+    installed.push(asset)
   }
+  return { kind: 'in_place', installed }
+}
+
+/**
+ * {@link installAssets} that also puts back each of `suspects` (one of them does not run) that is not the pinned program. A pinned
+ * file that macOS does not run stays: another download would bring the same one.
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {PinnedAsset[]} assets @param {PinnedAsset[]} suspects
+ * @returns {ReturnType<typeof installAssets>}
+ */
+async function replaceBroken(ctx, paths, assets, suspects) {
+  for (const asset of suspects) {
+    const { file, sha256 } = programOf(paths, asset)
+    if (!(await exists(ctx, file))) continue
+    if (createHash('sha256').update(await ctx.fs.readFile(file)).digest('hex') === sha256) continue
+    log(ctx, `${file} is not the pinned ${asset.id} ${asset.version}`)
+    await ctx.fs.rm(markerOf(paths, asset), { force: true })
+  }
+  return installAssets(ctx, paths, assets)
 }
 
 /**
@@ -645,30 +686,39 @@ async function dropBroken(ctx, paths, assets, program) {
  */
 async function repairClient(ctx, paths, assets, found) {
   const { source, host } = found.endpoint
-  const wanted = CLIENT_PROGRAMS[found.program]
   const name = found.program === 'docker' ? 'docker' : `docker ${found.program}`
   const problem = found.program === 'buildx'
     ? '' : `Docker in Kovo's VM works; what does not is the program \`${name}\` on this Mac (${found.why.replace(/\.$/, '')}). `
-  log(ctx, `${source} (${host}): installing Kovo's pinned ${wanted} into ${paths.root}`)
-  const pinned = assets[await hardwareArch(ctx)]
-  if (found.program !== 'buildx') await dropBroken(ctx, paths, pinned, found.program)
+  log(ctx, `${source} (${host}): checking Kovo's pinned ${CLIENT_PROGRAMS[found.program]} in ${paths.root}`)
   const ids = found.program === 'docker' ? ['docker', ...CLIENT_PLUGIN_IDS] : CLIENT_PLUGIN_IDS
-  const failure = await installAssets(ctx, paths, pinned.filter(a => ids.includes(a.id)))
-  if (failure) return blocked(paths, `${problem}Installing ${name} for ${source} failed: ${failure}.`)
+  // {@link probeEngine} asks docker, then compose, then buildx: what comes before the one that failed does run.
+  const order = Object.keys(CLIENT_PROGRAMS)
+  const unproven = order.slice(order.indexOf(found.program))
+  const pinned = assets[await hardwareArch(ctx)]
+  const suspects = pinned.filter(a => unproven.includes(a.id))
+  const placed = await replaceBroken(ctx, paths, pinned.filter(a => ids.includes(a.id)), suspects)
+  if (placed.kind === 'failed') return blocked(paths, `${problem}Installing ${name} for ${source} failed: ${placed.reason}.`)
+  const names = placed.installed.map(a => CLIENT_PROGRAMS[a.id]).join(', ')
   const again = await probeEngine(ctx, paths, await availableClis(ctx, paths))
   switch (again.kind) {
     case 'ready':
       return again
     case 'needs_program': {
       const check = again.program === 'docker' ? 'docker info' : `docker ${again.program} version`
+      const did = names === ''
+        ? `Kovo installed nothing, because its files in ${paths.root} are the right ones, and`
+        : `Kovo installed ${names} into ${paths.root}, but`
       return blocked(
         paths,
-        `${problem}Kovo installed ${CLIENT_PROGRAMS[again.program]} into ${again.program === 'docker' ? paths.bin : paths.plugins}, ` +
-          `but \`${check}\` still fails through the docker client for ${again.endpoint.source} (${again.endpoint.host}): ${again.why}`,
+        `${problem}${did} \`${check}\` still fails through the docker client for ${again.endpoint.source} ` +
+          `(${again.endpoint.host}): ${again.why}`,
       )
     }
     case 'none':
-      return blocked(paths, `Docker at ${host} (${source}) stopped answering while Kovo installed ${name}.`)
+      return blocked(
+        paths,
+        `Docker at ${host} (${source}) stopped answering while Kovo ${names === '' ? `checked ${name}` : `installed ${names}`}.`,
+      )
     default:
       throw new Error(`unknown engine probe ${JSON.stringify(again)}`)
   }
@@ -692,7 +742,7 @@ async function verifyBinaries(ctx, paths, env) {
   ]
   for (const [bin, args] of checks) {
     const res = await run(ctx, bin, args, { env })
-    if (res.code === 0) {
+    if (res.code === 0 && res.stdout.trim() !== '') {
       log(ctx, `ok: ${bin} ${args.join(' ')} -> ${firstLine(res.stdout)}`)
       continue
     }
@@ -778,11 +828,15 @@ async function installWith(ctx, assets) {
   const arch = await hardwareArch(ctx)
   log(ctx, `arch: ${arch}`)
 
-  if (existing.kind === 'needs_program') await dropBroken(ctx, paths, assets[arch], existing.program)
-  const failure = await installAssets(ctx, paths, assets[arch])
-  if (failure) return blocked(paths, failure)
+  const placed = await installAssets(ctx, paths, assets[arch])
+  if (placed.kind === 'failed') return blocked(paths, placed.reason)
 
-  const binaryFailure = await verifyBinaries(ctx, paths, kovoEnv(ctx, paths))
+  let binaryFailure = await verifyBinaries(ctx, paths, kovoEnv(ctx, paths))
+  if (binaryFailure) {
+    const replaced = await replaceBroken(ctx, paths, assets[arch], assets[arch])
+    if (replaced.kind === 'failed') return blocked(paths, `${binaryFailure}\nInstalling it again failed: ${replaced.reason}`)
+    if (replaced.installed.length > 0) binaryFailure = await verifyBinaries(ctx, paths, kovoEnv(ctx, paths))
+  }
   if (binaryFailure) return blocked(paths, binaryFailure)
 
   // `colima start` on an existing profile boots the old VM and reattaches its data disk instead of creating one.
