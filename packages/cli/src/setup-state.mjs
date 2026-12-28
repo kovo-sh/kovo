@@ -201,7 +201,7 @@ export function validateSetupState(value) {
 
 /**
  * Pure transition: record `outcome` for `step`. Steps complete strictly in order; an earlier unfinished step throws.
- * A `restart_required` outcome parks the step as `needs_human` and sets `restartPending`; the next outcome for that
+ * A `restart_required` outcome (Windows only; a Linux restart is a plain `needs_human`) parks the step as `needs_human` and sets `restartPending`; the next outcome for that
  * step clears it. A `pending` outcome (the step waits for the agent's own next move) clears an earlier failure.
  * @param {SetupState} state @param {SetupStep} step @param {StepOutcome} outcome @param {number} nowMs
  * @returns {SetupState}

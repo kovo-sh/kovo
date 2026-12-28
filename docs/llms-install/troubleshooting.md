@@ -91,7 +91,12 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
 The script installs missing packages with the distro's own package manager: `apt-get` (Debian, Ubuntu), `dnf` (Fedora,
 RHEL family), `pacman` (Arch) or `zypper` (openSUSE). With any other one, setup stops and names what is missing. On Arch
 the script never updates the system. If its package list is out of date, the install fails and the script says so: the
-user decides when to run the full update (`pacman -Syu` as root), then runs the script again.
+user decides when to run the full update (`pacman -Syu` as root). If that update installed a new kernel, they restart
+the computer. Then they run the script again.
+
+If setup says the system was updated and the files of the running kernel are gone, no script can help: the update removed
+the kernel modules the sandbox needs. Ask the user to restart the computer, then run `kovo setup --json`; setup carries
+on by itself. The same message again means the computer has not restarted yet.
 
 One of the changes can be the package `nftables`, on a computer that has neither `iptables` nor `nft` (common on minimal
 AlmaLinux, Rocky and RHEL). Docker needs one of them to keep the lab networks isolated. Never hand the user your own

@@ -179,10 +179,11 @@ async function checkOs(ctx) {
       }
     }
     case 'linux':
+      // Only the plan: the runtime step chooses, and its own record (`details.engine`) names the choice.
       return {
         osVersion: ctx.osRelease,
         backend: 'docker',
-        check: ok('os', `Linux ${ctx.osRelease}; sandbox: Docker (existing or rootless)`),
+        check: ok('os', `Linux ${ctx.osRelease}; planned sandbox: the Kovo VM, or Docker on this machine without KVM`),
       }
     default:
       return {
