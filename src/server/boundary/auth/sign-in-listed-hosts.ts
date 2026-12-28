@@ -5,8 +5,9 @@
  *
  * - Reads only: `GET`, without a body and without a credential header.
  * - Never what a script asked for: the browser tells what started each request. A script can also make the page ask in its
- *   place (`document.write`, an inline module or a style rule it adds), which the browser does not tell. So every part of the
- *   address must stand in the file that named it, as that file's server sent it: an address with data in it never does.
+ *   place (`document.write`, an inline module or a style rule it adds), which the browser does not tell. So the file that
+ *   named the address must hold it as one whole reference, as that file's server sent it: an address with data in it never
+ *   does, whichever words of the file it is put together from.
  * - Without cookies: the jar's cookies for the host are deleted right before each request. One request per site is under way
  *   at a time, so that none can take a cookie another one's answer has just set.
  *
@@ -67,12 +68,37 @@ const withoutFragment = (raw: string): string => {
   return url.href
 }
 
-/** Whether every part of `address` stands in `text`, or in the address of the file `text` is (a relative reference). */
+/** What ends a reference in HTML, a style sheet and a script. */
+// @syntactic-regex: wire-grammar WHATWG HTML attribute values, CSS url() and ECMA-262 string delimiters
+const REFERENCE_END = /[\s"'`<>()]+/
+/** The name of an HTML attribute whose value has no quotes. */
+// @syntactic-regex: wire-grammar WHATWG HTML unquoted attribute-value syntax
+const BARE_ATTRIBUTE = /^[^=/:]*=/
+/** A reference that says by itself that it is one: absolute, or from `/`, `./` or `../`. */
+// @syntactic-regex: rfc RFC 3986 §4 absolute URI, or a relative reference with a slash or dot segment first
+const REFERENCE = /^(?:https?:|\.{0,2}\/)/i
+/** Any other word is a reference only where a style sheet takes one, or a script could spell data in a file's words. */
+// @syntactic-regex: wire-grammar W3C CSS Values url() and CSS Cascade @import
+const STYLE_REFERENCE = /(?:url\(\s*["']?|@import\s*["'])([^\s"')]+)/gi
+
+/** The browser may ask over https for what a file names over http (HSTS, `upgrade-insecure-requests`). */
+const withoutScheme = (address: string): string => address.slice(address.indexOf(':'))
+
+/** Whether one whole reference in `text`, the file at `file`, leads to `address`. */
 function namesAddress(text: string, file: string, address: string): boolean {
-  const { hostname, pathname, search } = new URL(address)
   // As HTML and a script's string write the characters of an address.
-  const said = `${file}\n${text.replaceAll('&amp;', '&').replaceAll('\\/', '/')}`
-  return [hostname, ...pathname.split('/'), search].every(part => said.includes(part))
+  const said = text.replaceAll('&amp;', '&').replaceAll('\\/', '/')
+  const leadsThere = (reference: string): boolean => {
+    const url = URL.parse(reference, file)
+    return url !== null && withoutScheme(withoutFragment(url.href)) === withoutScheme(address)
+  }
+  return (
+    said
+      .split(REFERENCE_END)
+      .map(word => word.replace(BARE_ATTRIBUTE, ''))
+      .some(word => REFERENCE.test(word) && leadsThere(word)) ||
+    [...said.matchAll(STYLE_REFERENCE)].some(([, reference = '']) => leadsThere(reference))
+  )
 }
 
 export class ListedHostGate {

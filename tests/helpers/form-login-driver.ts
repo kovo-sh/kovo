@@ -50,6 +50,8 @@ export interface DriveOptions {
   readonly resolveHost?: (hostname: string) => Promise<string[]>
   /** `https://<host>` of each outside host the lab file lists. */
   readonly listedOrigins?: readonly string[]
+  /** The origins of the lab's registered sign-in providers. */
+  readonly idpOrigins?: readonly string[]
   /** Where the browser's proxy dials an outside host of a test. */
   readonly upstreams?: VirtualUpstreamMap
   /** The lab's gateway, one more origin of the account, and its public client headers. */
@@ -85,7 +87,7 @@ export async function signInAt(
       },
       ...{ targetOrigin: origin, plaintext, afterSignIn: CLOSE_AFTER_SIGN_IN },
       signIn: {
-        ...{ idpOrigins: [], assetOrigins: [], vendorRoutes },
+        ...{ idpOrigins: options.idpOrigins ?? [], assetOrigins: [], vendorRoutes },
         listedOrigins: options.listedOrigins ?? [],
         publicHeaders: gateway?.publicHeaders ?? [],
         emailCode: mail ?? { kind: 'vendor_test_code', code: '424242' },
