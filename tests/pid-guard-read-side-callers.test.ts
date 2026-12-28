@@ -15,7 +15,7 @@ import { dagRunsDir } from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
 const pulseUrl = pathToFileURL(
   join(import.meta.dirname, '..', 'scripts', 'lib', 'pulse-cluster.mjs'),
 ).href
-const { computeLeaseLiveness } = await import(pulseUrl)
+const { computeLeaseLiveness, computeUnderutilizedAlert } = await import(pulseUrl)
 
 const onLinux = { skip: process.platform !== 'linux' && 'needs /proc start times' }
 const live = bootIdentity(process.pid)
@@ -78,3 +78,16 @@ test(
     )
   },
 )
+
+test('CLUSTER_UNDERUTILIZED suggests the Proof-GT replay, not the retired --no-llm sweep', () => {
+  const node = { online: true, interactive: false, hasDocker: false, effectiveHeadroom: 90 }
+  const nodes = [
+    { ...node, name: 'node-a' },
+    { ...node, name: 'node-b' },
+  ]
+  const alert = computeUnderutilizedAlert(nodes, { headlessJobs: 0 })
+  assert.ok(alert, 'two idle headless nodes with no jobs must raise the alert')
+  assert.match(alert.line, /^ACTION CLUSTER_UNDERUTILIZED: /)
+  assert.ok(alert.line.includes('node scripts/proof-gt-replay.mts --fail-on-fp'))
+  assert.doesNotMatch(alert.line, /--no-llm|idle Docker nodes/)
+})
