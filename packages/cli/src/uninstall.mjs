@@ -9,7 +9,7 @@ import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
-import { retireLinuxSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
+import { retireSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
@@ -48,8 +48,8 @@ const POSIX_RC_FILES = Object.freeze([
  *   name: string,
  *   run: (opts: { purge: boolean }) => Promise<StepResult>,
  * }} CleanupHook
- *   Runtime cleanup supplied by the glue: Windows = unregister the `kovo` WSL distro + delete the logon task;
- *   Linux = stop the rootless dockerd Kovo started. Hooks run after the stack is stopped.
+ *   Runtime cleanup supplied by the glue: with `purge` it removes Kovo's own sandbox, else it stops it and keeps its data.
+ *   Hooks run after the stack is stopped.
  *
  * @typedef {{
  *   kovoHome: string,
@@ -313,7 +313,7 @@ async function removeTree(ctx, path) {
     : { kind: 'failed', detail: `Could not schedule removal of ${path}.` }
 }
 
-/** @typedef {{ name: string, data: string }} KeptSandbox a sandbox Kovo made on Linux, and where its data is */
+/** @typedef {{ name: string, data: string }} KeptSandbox a sandbox Kovo made, and where its data is */
 
 /** @param {string} homedir @returns {KeptSandbox[]} */
 function linuxSandboxes(homedir) {
@@ -324,10 +324,30 @@ function linuxSandboxes(homedir) {
   ]
 }
 
+/** Kovo's own sandboxes on this computer whose data is there. @param {object} ctx @returns {KeptSandbox[]} */
+function ownSandboxes(ctx) {
+  switch (ctx.platform) {
+    case 'linux':
+      return linuxSandboxes(ctx.homedir)
+    case 'darwin': {
+      const { dataDisk, colimaLogDir } = macPaths({ homedir: () => ctx.homedir })
+      // Docker's data is on a disk of its own; without one it is in the VM's folder.
+      const data = [dataDisk, colimaLogDir].find(path => existsSync(path))
+      return data === undefined ? [] : [{ name: 'the Kovo VM', data }]
+    }
+    case 'win32': {
+      const data = join(ctx.homedir, '.kovo', 'wsl', 'ext4.vhdx')
+      return existsSync(data) ? [{ name: 'the Kovo WSL distro', data }] : []
+    }
+    default:
+      return []
+  }
+}
+
 function hasOwnedRuntime(ctx) {
   switch (ctx.platform) {
     case 'linux':
-      return linuxSandboxes(ctx.homedir).length > 0
+      return ownSandboxes(ctx).length > 0
     case 'darwin':
       return existsSync(macPaths({ homedir: () => ctx.homedir }).colima)
     case 'win32':
@@ -406,7 +426,7 @@ function labFolders(apps, home, platform) {
  * Wire the uninstaller to the selected local runtime and stack lifecycle. `keptPackages`: system packages Kovo's root
  * script installed on Linux, which the user may remove. `kvmGroup`: the kvm group change Kovo asked for, which they may undo.
  * `wsl`: `kept` when the sandbox is gone but WSL, which Kovo turned on, stays and no other distro uses it.
- * `keptSandboxes`: what an uninstall without `purge` stopped and turned off on Linux, and kept with its data.
+ * `keptSandboxes`: what an uninstall without `purge` stopped and turned off, and kept with its data.
  * `labFolders`: the `.kovo/` folders in the user's apps, which stay. `docker`: what stays in the user's own Docker.
  */
 export async function uninstallLocal(ctx, home, purge) {
@@ -469,17 +489,11 @@ export async function uninstallLocal(ctx, home, purge) {
           name: ctx.platform,
           run: async () => {
             if (preserveRuntime) {
-              if (ctx.platform === 'linux') {
-                const stopped = await retireLinuxSandbox(ctx)
-                if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(stopped.reason) }
-                keptSandboxes = linuxSandboxes(ctx.homedir)
-                const kept = keptSandboxes.map(({ name, data }) => `${name} (data: ${data})`).join(', ')
-                return { kind: 'done', detail: `Stopped and turned off, and kept with its data: ${kept}.` }
-              }
-              return {
-                kind: 'skipped',
-                reason: 'The managed sandbox contains Kovo data. Use --purge to remove it.',
-              }
+              const stopped = await retireSandbox(ctx)
+              if (stopped.kind === 'failed') return { kind: 'failed', detail: redactText(stopped.reason) }
+              keptSandboxes = ownSandboxes(ctx)
+              const kept = keptSandboxes.map(({ name, data }) => `${name} (data: ${data})`).join(', ')
+              return { kind: 'done', detail: `Stopped and turned off, and kept with its data: ${kept || "Kovo's sandbox"}.` }
             }
             if (docker.needsRuntime())
               return { kind: 'skipped', reason: 'Kept until the rest is gone: the next try needs it to reach your Docker.' }

@@ -30,6 +30,7 @@ export const COLIMA_START_ARGS = Object.freeze([
 
 const PROBE_TIMEOUT_MS = 15_000
 const COLIMA_START_TIMEOUT_MS = 20 * 60_000
+const COLIMA_STOP_TIMEOUT_MS = 5 * 60_000
 const COLIMA_DELETE_TIMEOUT_MS = 5 * 60_000
 /** Exit code of a SIGKILLed process: how macOS kills a binary Gatekeeper / code signing refuses to run. */
 const SIGKILL_EXIT = 137
@@ -658,6 +659,25 @@ async function installWith(ctx, assets) {
   }
   log(ctx, `ready: Docker ${info.stdout.trim()} at ${paths.kovoSocket}`)
   return readyFor(endpoint, kovoCli, reuse)
+}
+
+/**
+ * Uninstall without --purge: stop the Kovo Colima VM and keep it, its data disk and its programs, so a later install starts the
+ * same VM. Nothing else starts it: Kovo makes no login item or launch agent on macOS.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
+ */
+export async function retire(ctx) {
+  const paths = macPaths(ctx)
+  const colima = command =>
+    run(ctx, paths.colima, [command, '--profile', COLIMA_PROFILE], { env: kovoEnv(ctx, paths), timeoutMs: COLIMA_STOP_TIMEOUT_MS })
+  const stop = await colima('stop')
+  if (stop.code !== 0) {
+    const why = stop.stderr.trim().split('\n').at(-1) || `colima exited with code ${stop.code}`
+    return { kind: 'failed', reason: `Kovo could not stop its VM: ${why}` }
+  }
+  // `colima status` succeeds only while the VM runs.
+  if ((await colima('status')).code === 0) return { kind: 'failed', reason: 'Kovo could not stop its VM: it is still running.' }
+  return { kind: 'stopped' }
 }
 
 /**
