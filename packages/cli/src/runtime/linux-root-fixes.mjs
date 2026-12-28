@@ -22,8 +22,9 @@ import { kvmGroupRoute, userBus } from './linux-session.mjs'
  * @typedef {'newuidmap' | 'nft' | 'userBus'} RootTool what the root script can install: a missing program, or the systemd
  *   user units of the D-Bus session bus
  * @typedef {{ name: string, distros: string[], packages: Record<RootTool, string>, install: (pkg: string) => string[],
- *   remove: (pkg: string) => string, installed: (pkg: string) => string }} PackageManager `name` is its command, `distros` the os-release ids whose own
- *   manager it is, `packages` the package providing each tool, `remove` the undo command (it asks before removing),
+ *   remove: (pkg: string) => string, installed: (pkg: string) => string }} PackageManager `name` is its command, `distros`
+ *   the os-release ids whose own manager it is, `packages` the package providing each tool, `remove` the undo command (it
+ *   asks before removing),
  *   `installed` the shell test that the package is there
  */
 
