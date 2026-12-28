@@ -5,6 +5,7 @@ import { readLabRecord } from './lab-boot.mjs'
 import { personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { resolveProject } from './project-resolve.mjs'
 import { resolveConnection, resolveHome } from './rpc.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -64,7 +65,7 @@ export function noPositionals(positionals) {
 
 export function personaRef(positionals, sub) {
   const ref = positionals[0]
-  if (!ref) throw usage(`Name the persona: kovo persona ${sub} <handle|id>.`, 'kovo persona list --json')
+  if (!ref) throw usage(`Name the persona: ${kovoCommand(['persona', sub])} <handle|id>.`, 'kovo persona list --json')
   return String(ref)
 }
 
@@ -75,7 +76,7 @@ export function pickPersona(detail, project, ref) {
   if (resolved.kind === 'unknown') {
     const known = personas.map(p => p.handle).join(', ') || 'none yet'
     throw usage(`No persona "${ref}" in project ${project.projectId} (its personas: ${known}).`,
-      `kovo persona list --project ${project.projectId} --json`)
+      kovoCommand(['persona', 'list', '--project', project.projectId, '--json']))
   }
   return resolved.personas[0]
 }

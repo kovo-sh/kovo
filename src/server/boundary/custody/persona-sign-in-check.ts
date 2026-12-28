@@ -3,7 +3,11 @@
  * whose last check was `ok`, whichever client (CLI or dashboard) ran it.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { PersonaSignInCheck, PersonaVerifyRequest } from '../../../domain.ts'
+import {
+  isPrintablePath,
+  type PersonaSignInCheck,
+  type PersonaVerifyRequest,
+} from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 
 /** What a sign-in check asks the app: a page opened with `GET`, or the read-only `POST` a coding agent named. */
@@ -33,7 +37,8 @@ export function storedCheckRequestOf(
 /**
  * Keep the request a check at `origin` just passed on, so the next check that names none sends it again. Only for the
  * origin the saved one applies to ({@link storedCheckRequestOf}): one of another origin would not fit a plain check. A
- * `POST` is kept apart from the verify path, which other readers open with `GET`.
+ * `POST` is kept apart from the verify path, which other readers open with `GET`. The signed-in page may have chosen the path
+ * and the CLI prints it, so one with a control character is not kept.
  */
 export function saveCheckRequest(
   storage: Store,
@@ -42,6 +47,7 @@ export function saveCheckRequest(
   origin: CanonicalOrigin,
   request: PersonaCheckRequest,
 ): void {
+  if (!isPrintablePath(request.path)) return
   const row = storage.boundaryRows.findProjectPersona(projectId, personaId)
   if (!row || (row.loginConfig?.verifyOrigin ?? row.originAllowlist[0]) !== origin) return
   const patch =

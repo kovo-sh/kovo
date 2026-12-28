@@ -59,7 +59,7 @@ const LAB_COMMAND = /^kovo lab (boot|down|logs|mail|vendor)(?=\s|$)/
 export function labCommand(lab, command) {
   if (lab.repo === lab.selectedRepo || typeof command !== 'string' || /\s--repo(\s|=)/.test(command)) return command
   const head = LAB_COMMAND.exec(command)
-  return head ? `${head[0]} --repo ${userShellQuote(lab, lab.repo)}${command.slice(head[0].length)}` : command
+  return head ? `${head[0]} --repo ${userShellQuote(lab, lab.repo, '--repo')}${command.slice(head[0].length)}` : command
 }
 
 /** A `kovo lab …` command quoted in prose (`` `kovo lab boot --json` ``). */

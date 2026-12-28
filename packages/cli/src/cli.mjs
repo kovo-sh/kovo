@@ -18,6 +18,7 @@ import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stac
 import { cmdLabLogs } from './lab-logs.mjs'
 import { cmdLabMail } from './lab-mail.mjs'
 import { cmdLabVendor } from './lab-vendors.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
 import { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, installSource, nodeRuntimeLabel, versionLabel } from './version.mjs'
 
@@ -389,7 +390,7 @@ Options:
   --origin <url>        Origins the account may sign in to (add: repeatable, default every project origin; test: one)
   --verify-path <path>  A page only signed-in users can open (checked by every later test; test saves it when it passes)
   --verify <request>    Method and path to check with instead, for an API that takes only POST (test; saved when it passes)
-  --verify-body <json>  JSON body of that POST (default {}; never put a secret in it)
+  --verify-body <json>  JSON body of that POST (default {}; - reads it from stdin; never put a secret in it)
   --verify-read-only    You read the app's code and that POST changes nothing: Kovo sends no POST check without it
   --fresh               Sign in again instead of reusing the session Kovo holds (test)
   --storage-state <f>   Playwright storageState.json of a signed-in browser session
@@ -497,7 +498,7 @@ export async function runCli(argv, overrides = {}) {
         return sub === undefined ? 1 : 0
       }
       const subSpec = spec.subcommands[sub]
-      if (!subSpec) throw new CliError(`Unknown subcommand "${command} ${sub}".`, { hint: `Run \`kovo ${command} --help\`.` })
+      if (!subSpec) throw new CliError(`Unknown subcommand "${command} ${sub}".`, { hint: `Run \`${kovoCommand([command, '--help'])}\`.` })
       const { values, positionals } = parse(subArgs, subSpec.options, command !== 'lab' || ['logs', 'vendor'].includes(sub))
       if (values.help) {
         ctx.out(spec.help)

@@ -4,8 +4,8 @@
 // main and release image) must name the image this CLI pins (`serverPin` in version.mjs); anything else stops with
 // both versions and the exact fix. A container whose labels cannot be read is a mismatch too (fail closed).
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION } from './agent-envelope.mjs'
-import { shellQuote } from './fix-prompt.mjs'
 import { compose, runStackDocker } from './stack.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, readState } from './util.mjs'
 import { CLI_VERSION, KOVO_IMAGE_REPOSITORY, installSource, serverPin } from './version.mjs'
 
@@ -112,8 +112,7 @@ function overrides(ctx, config, flags) {
 
 /** `kovo up --pull --json` for this stack dir: recreates the stack on the freshly pulled pinned image. */
 export function serverFixCommand(dir) {
-  const quoted = dir && (/^[\w./~-]+$/.test(dir) ? dir : shellQuote(dir))
-  return quoted ? `kovo up --dir ${quoted} --pull --json` : 'kovo up --pull --json'
+  return kovoCommand(['up', ...(dir ? ['--dir', dir] : []), '--pull', '--json'])
 }
 
 /**

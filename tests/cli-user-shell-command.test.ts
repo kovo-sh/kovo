@@ -33,26 +33,29 @@ const ctxFor = (home: string, env: Record<string, string>, platform = 'linux') =
 test('bash with the PATH block in ~/.bashrc reloads it, then runs plain kovo', t => {
   const home = tempHome(t)
   write(join(home, '.bashrc'), `${BLOCK}case $- in *i*) ;; *) return;; esac\n`)
-  assert.deepEqual(userKovoCommand(ctxFor(home, { SHELL: '/bin/bash' }), 'setup --key-prompt'), {
-    kind: 'reload',
-    shell: 'bash',
-    command: 'source ~/.bashrc && kovo setup --key-prompt',
-  })
+  assert.deepEqual(
+    userKovoCommand(ctxFor(home, { SHELL: '/bin/bash' }), ['setup', '--key-prompt']),
+    {
+      kind: 'reload',
+      shell: 'bash',
+      command: 'source ~/.bashrc && kovo setup --key-prompt',
+    },
+  )
 })
 
 test('zsh reloads ~/.zshrc, or the ZDOTDIR .zshrc the installer wrote to', t => {
   const home = tempHome(t)
   write(join(home, '.zshrc'), `alias ll='ls -l'\n\n${BLOCK}`)
   assert.equal(
-    userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/zsh' }), 'setup --key-prompt').command,
+    userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/zsh' }), ['setup', '--key-prompt']).command,
     'source ~/.zshrc && kovo setup --key-prompt',
   )
   write(join(home, '.config', 'zsh', '.zshrc'), BLOCK)
   assert.deepEqual(
-    userKovoCommand(
-      ctxFor(home, { SHELL: '/bin/zsh', ZDOTDIR: join(home, '.config', 'zsh') }),
-      'setup --key-prompt',
-    ),
+    userKovoCommand(ctxFor(home, { SHELL: '/bin/zsh', ZDOTDIR: join(home, '.config', 'zsh') }), [
+      'setup',
+      '--key-prompt',
+    ]),
     {
       kind: 'reload',
       shell: 'zsh',
@@ -63,10 +66,10 @@ test('zsh reloads ~/.zshrc, or the ZDOTDIR .zshrc the installer wrote to', t => 
   const other = tempHome(t)
   write(join(other, '.zshrc'), BLOCK)
   assert.deepEqual(
-    userKovoCommand(
-      ctxFor(other, { SHELL: '/bin/zsh', ZDOTDIR: join(other, 'zdot') }),
-      'setup --key-prompt',
-    ),
+    userKovoCommand(ctxFor(other, { SHELL: '/bin/zsh', ZDOTDIR: join(other, 'zdot') }), [
+      'setup',
+      '--key-prompt',
+    ]),
     ABSOLUTE,
   )
 })
@@ -78,7 +81,7 @@ test('fish sources the conf.d snippet with fish syntax', t => {
     '# >>> kovo >>>\nfish_add_path -g "$HOME/.kovo/bin"\n# <<< kovo <<<\n',
   )
   assert.deepEqual(
-    userKovoCommand(ctxFor(home, { SHELL: '/usr/local/bin/fish' }), 'setup --key-prompt'),
+    userKovoCommand(ctxFor(home, { SHELL: '/usr/local/bin/fish' }), ['setup', '--key-prompt']),
     {
       kind: 'reload',
       shell: 'fish',
@@ -97,21 +100,21 @@ test('unknown, POSIX-only or unset SHELL keeps the absolute path', t => {
     {},
   ]
   for (const env of envs) {
-    assert.deepEqual(userKovoCommand(ctxFor(home, env), 'setup --key-prompt'), ABSOLUTE)
+    assert.deepEqual(userKovoCommand(ctxFor(home, env), ['setup', '--key-prompt']), ABSOLUTE)
   }
 })
 
 test('a missing rc file, one without the block, or an unterminated block keeps the absolute path', t => {
   const home = tempHome(t)
   const ctx = ctxFor(home, { SHELL: '/bin/bash' })
-  assert.deepEqual(userKovoCommand(ctx, 'setup --key-prompt'), ABSOLUTE)
+  assert.deepEqual(userKovoCommand(ctx, ['setup', '--key-prompt']), ABSOLUTE)
   write(join(home, '.bashrc'), 'export PATH="$HOME/.kovo/bin:$PATH"\n')
-  assert.deepEqual(userKovoCommand(ctx, 'setup --key-prompt'), ABSOLUTE)
+  assert.deepEqual(userKovoCommand(ctx, ['setup', '--key-prompt']), ABSOLUTE)
   write(join(home, '.bashrc'), '# >>> kovo >>>\nexport PATH="$HOME/.kovo/bin:$PATH"\n')
-  assert.deepEqual(userKovoCommand(ctx, 'setup --key-prompt'), ABSOLUTE)
+  assert.deepEqual(userKovoCommand(ctx, ['setup', '--key-prompt']), ABSOLUTE)
   write(join(home, '.config', 'fish', 'conf.d', 'other.fish'), BLOCK)
   assert.deepEqual(
-    userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/fish' }), 'setup --key-prompt'),
+    userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/fish' }), ['setup', '--key-prompt']),
     ABSOLUTE,
   )
 })
@@ -120,7 +123,7 @@ test('win32 always uses the PowerShell absolute path, even with a bash SHELL and
   const home = tempHome(t)
   write(join(home, '.bashrc'), BLOCK)
   assert.deepEqual(
-    userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/bash' }, 'win32'), 'setup --key-prompt'),
+    userKovoCommand(ctxFor(home, { SHELL: '/usr/bin/bash' }, 'win32'), ['setup', '--key-prompt']),
     {
       kind: 'absolute',
       command: '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt',

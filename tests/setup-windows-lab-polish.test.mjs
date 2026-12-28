@@ -125,7 +125,7 @@ test('`--repo` in lab remediation is quoted for PowerShell on Windows and for PO
   }
   assert.equal(
     labCommand(windows, 'kovo lab boot --json'),
-    "kovo lab boot --repo 'C:\\Users\\a\\it''s app' --json",
+    "kovo lab boot --repo '\"C:\\Users\\a\\it''s app\"' --json",
   )
   const plainWindows = { ...windows, repo: 'C:\\Users\\a\\app' }
   assert.equal(
@@ -140,7 +140,7 @@ test('`--repo` in lab remediation is quoted for PowerShell on Windows and for PO
   // The same shell the key prompt line is shaped for.
   const ctx = { env: {}, homedir: '/nowhere', platform: 'win32', readTextFile: () => '' }
   assert.match(keyPromptCommand(ctx), /^& "\$HOME/)
-  assert.equal(userShellQuote(ctx, "it's"), "'it''s'")
+  assert.equal(userShellQuote(ctx, "it's"), `'"it''s"'`)
 })
 
 test('a Windows `kovo lab boot` for a repo other than the setup app keeps a PowerShell-quoted --repo', async t => {
@@ -154,5 +154,5 @@ test('a Windows `kovo lab boot` for a repo other than the setup app keeps a Powe
   const commands = out.envelope.remediation.map(r => r.command).filter(Boolean)
   assert.ok(commands.length > 0)
   for (const command of commands)
-    assert.ok(command.includes(`--repo '${other.replace(/'/g, "''")}'`), command)
+    assert.ok(command.includes(`--repo '"${other.replace(/'/g, "''")}"'`), command)
 })

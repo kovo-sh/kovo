@@ -1,6 +1,7 @@
 // What `kovo persona test` answers: accounts with the same outcome and the same advice are one group, said once with all
 // their handles, and each account's entry carries only what the next step needs (the whole account view stays in
 // `kovo persona list`). Leaf module: no I/O.
+import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
@@ -25,7 +26,7 @@ export const subject = handles => (handles.length === 1 ? `Persona ${handles[0]}
  */
 export function removeEach(handles, projectId, text) {
   return handles.map((handle, i) => ({
-    text: i === 0 ? text : `Do the same for ${handle}`, command: `kovo persona remove ${handle} --project ${projectId}`,
+    text: i === 0 ? text : `Do the same for ${handle}`, command: kovoCommand(['persona', 'remove', handle, '--project', projectId]),
   }))
 }
 

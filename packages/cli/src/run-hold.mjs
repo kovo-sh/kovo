@@ -1,6 +1,7 @@
 // What holds a run, from its `runData`: pending step approvals, a spent budget or an operator pause. Pure helpers shared
 // by `kovo scan` (waits until a hold), `kovo runs inspect` and the `kovo runs approve|deny|budget|...` controls.
 import { redactText } from './fix-prompt.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /** The server's `raise_budget` / `scope` schema ceiling for `budgetUsd` (src/domain/run.ts). */
 export const MAX_BUDGET_USD = 500
@@ -121,33 +122,37 @@ export function holdQuestion(runId, hold) {
  * @param {string} runId @param {string | undefined} status @param {RunHold} hold @returns {NextCommand[]}
  */
 export function nextCommands(runId, status, hold) {
-  const stop = { text: 'Stop the run (keeps its findings)', command: `kovo runs stop ${runId}` }
+  const stop = { text: 'Stop the run (keeps its findings)', command: kovoCommand(['runs', 'stop', runId]) }
   switch (hold.kind) {
     case 'awaiting_approval': {
       const [first] = hold.approvals
       const out = [
-        { text: `If the user allows step ${first.id}`, command: `kovo runs approve ${runId} ${first.id}` },
+        { text: `If the user allows step ${first.id}`, command: kovoCommand(['runs', 'approve', runId, first.id]) },
         {
           text: `If the user allows step ${first.id} and similar requests to the same route`,
-          command: `kovo runs approve ${runId} ${first.id} --scope route`,
+          command: kovoCommand(['runs', 'approve', runId, first.id, '--scope', 'route']),
         },
-        { text: `If the user denies step ${first.id}`, command: `kovo runs deny ${runId} ${first.id}` },
+        { text: `If the user denies step ${first.id}`, command: kovoCommand(['runs', 'deny', runId, first.id]) },
       ]
-      if (hold.approvals.length > 1) out.push({ text: 'If the user allows every listed step', command: `kovo runs approve ${runId} --all` })
+      if (hold.approvals.length > 1)
+        out.push({ text: 'If the user allows every listed step', command: kovoCommand(['runs', 'approve', runId, '--all']) })
       return out
     }
     case 'budget_paused': {
       const next = suggestedBudgetUsd(hold)
-      const raise = { text: 'If the user agrees to the higher cap', command: `kovo runs budget ${runId} --budget-usd ${next} --resume` }
+      const raise = {
+        text: 'If the user agrees to the higher cap',
+        command: kovoCommand(['runs', 'budget', runId, '--budget-usd', String(next), '--resume']),
+      }
       return next === null ? [stop] : [raise, stop]
     }
     case 'paused':
-      return [{ text: 'If the user wants it to go on', command: `kovo runs resume ${runId}` }, stop]
+      return [{ text: 'If the user wants it to go on', command: kovoCommand(['runs', 'resume', runId]) }, stop]
     case 'none':
       if (ENDED.includes(String(status))) {
-        return [{ text: 'Write the readable report into the repo', command: `kovo runs export ${runId}` }]
+        return [{ text: 'Write the readable report into the repo', command: kovoCommand(['runs', 'export', runId]) }]
       }
-      return [{ text: 'Check on the run again', command: `kovo runs inspect ${runId}` }, stop]
+      return [{ text: 'Check on the run again', command: kovoCommand(['runs', 'inspect', runId]) }, stop]
     default:
       throw new Error(`unknown run hold ${JSON.stringify(hold)}`)
   }

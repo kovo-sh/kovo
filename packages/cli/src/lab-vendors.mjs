@@ -42,6 +42,7 @@ import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { loadSetupState } from './setup-state.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -280,13 +281,16 @@ function vendorReport(name, spec, uses, use, by) {
   }
 }
 
+/** The command that picks a vendor's test mode. @param {string} name */
+const useTest = name => kovoCommand(['lab', 'vendor', name, '--use', 'test'])
+
 /**
  * The fake / test / off options for a vendor question. @param {LabVendor} v @param {string} fakeText the fake's option
  * @returns {VendorOption[]}
  */
 function vendorOptions(v, fakeText) {
   const { label, testKey } = v.spec
-  const command = use => `kovo lab vendor ${v.name} --use ${use} --json`
+  const command = use => kovoCommand(['lab', 'vendor', v.name, '--use', use, '--json'])
   /** @type {VendorOption[]} */
   const options = [{ use: 'fake', text: fakeText, command: command('fake') }]
   if (testKey !== null)
@@ -453,7 +457,7 @@ function fakedButListed(manifest, faked) {
     if (hosts.length === 0) continue
     const { label } = v.spec
     const shown = hosts.join(', ')
-    const test = v.spec.testKey === null ? '' : `; to call the real ${label} test mode instead, the user runs \`kovo lab vendor ${v.name} --use test\``
+    const test = v.spec.testKey === null ? '' : `; to call the real ${label} test mode instead, the user runs \`${useTest(v.name)}\``
     const builds = hosts.filter(h => v.spec.runtimeOnlyHosts.includes(h))
     const build = builds.length === 0 ? '' : ` (when an image build downloads from ${builds.join(', ')}, list it in buildHosts instead)`
     const reason =
@@ -669,12 +673,12 @@ export async function chooseVendor(repo, name, use, promptKey) {
   if (use === 'test') {
     if (testKey === null) return { kind: 'refused', reason: `${label} has no test-mode keys: choose fake or off.` }
     const typed = await promptKey(`${label} test key: `)
-    const relay = `Run \`kovo lab vendor ${name} --use test\` in your own terminal and type the ${label} test key there.`
+    const relay = `Run \`${useTest(name)}\` in your own terminal and type the ${label} test key there.`
     if (typed.kind === 'no_tty')
       return {
         kind: 'needs_human',
         reason: `The ${label} test key is typed at a hidden prompt, so the user runs this in their own terminal (agents: ` +
-          `relay it, never ask for the key in chat): kovo lab vendor ${name} --use test`,
+          `relay it, never ask for the key in chat): ${useTest(name)}`,
       }
     if (typed.kind === 'cancelled') return { kind: 'needs_human', reason: `Cancelled: no ${label} key was entered. ${relay}` }
     const key = typed.kind === 'line' ? typed.text.trim() : ''
@@ -705,12 +709,12 @@ export async function chooseVendor(repo, name, use, promptKey) {
  */
 async function chooseOwnKeys(repo, name, spec, promptKey) {
   const { label } = spec
-  const relay = `Run \`kovo lab vendor ${name} --use test\` in your own terminal and type both ${label} development keys there.`
+  const relay = `Run \`${useTest(name)}\` in your own terminal and type both ${label} development keys there.`
   const own = readLabSecrets(repo).some(s => s.name === CLERK_ENV.secret)
   const kovo = own
     ? `The lab uses the ${label} keys already in ${LAB_ENV_FILE}; delete ${CLERK_ENV.secret} there to use the app's own keys or a ${label} development app Kovo creates instead.`
     : `The next boot uses the ${label} development keys in the app's local env files (such as .env.local); without any, Kovo creates ` +
-      `a ${label} development app for this lab (no ${label} account needed). To use other ${label} development keys, run \`kovo lab vendor ${name} --use test\` in your own terminal.`
+      `a ${label} development app for this lab (no ${label} account needed). To use other ${label} development keys, run \`${useTest(name)}\` in your own terminal.`
   const secret = await promptKey(`${label} secret key (sk_test_...; press Enter to use the app's own development keys, or an app Kovo creates): `)
   if (secret.kind === 'no_tty' || (secret.kind === 'line' && secret.text.trim() === '')) return { kind: 'chosen', keys: [], message: kovo }
   if (secret.kind !== 'line') return { kind: 'needs_human', reason: `Cancelled: no ${label} key was entered. ${relay}` }
@@ -758,7 +762,7 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
         return emit('ok', chosen.message, {}, [remediation('Boot the lab again', 'kovo lab boot')])
       case 'needs_human':
         return emit('needs_human', chosen.reason, {}, [remediation('The user runs this in their own terminal',
-          `kovo lab vendor ${name} --use ${flags.use}`)])
+          kovoCommand(['lab', 'vendor', name, '--use', flags.use]))])
       case 'refused':
         return emit('error', chosen.reason, {}, [])
       default:

@@ -5,8 +5,8 @@ import { isAbsolute, resolve } from 'node:path'
 import { MAIL_SIGN_INS } from './lab-idp.mjs'
 import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { usage } from './persona-context.mjs'
-import { checkVerifyPath } from './persona-verify-request.mjs'
-import { userKovoCommand, userShellQuote } from './user-command.mjs'
+import { checkPrintable, checkVerifyPath } from './persona-verify-request.mjs'
+import { kovoCommand, userKovoCommand, userShellQuote } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -45,20 +45,20 @@ export const PROCESS_IO = {
   fetch: (url, init) => fetch(url, init),
 }
 
-/** The arguments of the same `persona add`, without a secret source, quoted for the user's shell. @returns {string} */
-function sameAdd(ctx, flags, project) {
-  const parts = ['persona', 'add', '--project', project.projectId]
+/** The arguments of the same `persona add`, without a secret source. @returns {string[]} */
+function sameAdd(flags, project) {
+  const args = ['persona', 'add', '--project', project.projectId]
   for (const name of ['handle', 'kind', 'email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
     'verify-path']) {
-    if (flags[name] !== undefined) parts.push(`--${name}`, userShellQuote(ctx, String(flags[name])))
+    if (flags[name] !== undefined) args.push(`--${name}`, String(flags[name]))
   }
-  for (const origin of flags.origin ?? []) parts.push('--origin', userShellQuote(ctx, origin))
-  return parts.join(' ')
+  for (const origin of flags.origin ?? []) args.push('--origin', origin)
+  return args
 }
 
 /** The same `persona add` the agent ran, with `--secret-prompt`, for the user to run in their own terminal. */
 export const userPromptCommand = (ctx, flags, project) =>
-  userKovoCommand(ctx, `${sameAdd(ctx, flags, project)} --secret-prompt`).command
+  userKovoCommand(ctx, [...sameAdd(flags, project), '--secret-prompt']).command
 
 /**
  * The same `persona add` for an account without a password, which the agent runs itself: the app mails a link or a code to
@@ -69,7 +69,7 @@ export function mailSignInFixes(ctx, flags, project) {
   if (flags.kind !== 'login' || flags.email === undefined || flags['sign-in-via'] !== undefined || flags.adapter === 'json') return []
   return MAIL_SIGN_INS.map(via => ({
     text: `If the app has no passwords and mails a sign-in ${via === 'mail-link' ? 'link' : 'code'}, run this instead: there is no secret`,
-    command: `kovo ${sameAdd(ctx, flags, project)} --sign-in-via ${via}`,
+    command: kovoCommand([...sameAdd(flags, project), '--sign-in-via', via], ctx),
   }))
 }
 
@@ -88,6 +88,23 @@ export function mailAccountSecret(flags, from) {
 }
 
 /**
+ * What was piped in, without what the shell added: the line ending of `echo` or of a PowerShell pipe (CRLF), and the byte
+ * order mark Windows PowerShell 5.1 writes first when its output encoding is UTF-8. @param {string} text
+ */
+const pipedText = text => text.replace(/^\ufeff/, '').replace(/\r?\n$/, '')
+
+/**
+ * `--verify-body -`: the JSON comes on stdin, where no shell reads its quotes. Any other flags pass through.
+ * @param {Record<string, any>} flags @param {SecretIo} io
+ */
+export async function withPipedBody(flags, io) {
+  if (flags['verify-body'] !== '-') return flags
+  const read = await io.readStdin()
+  if (read.kind === 'tty') throw usage('--verify-body - reads the JSON from a pipe, not the keyboard.', 'kovo persona test --help')
+  return { ...flags, 'verify-body': pipedText(read.text) }
+}
+
+/**
  * Read the persona secret from exactly one source: stdin or the hidden prompt.
  * @param {Record<string, any>} flags @param {SecretIo} io @returns {Promise<SecretRead>}
  */
@@ -98,7 +115,7 @@ export async function readSecret(flags, io) {
       throw usage('--secret-stdin reads a piped secret (kovo persona add … --secret-stdin < file), not the keyboard. '
         + 'To type it, run the command with --secret-prompt instead.', 'kovo persona add --help')
     }
-    const value = read.text.replace(/\r?\n$/, '')
+    const value = pipedText(read.text)
     if (!value.trim()) throw usage('--secret-stdin read an empty secret.', 'kovo persona add --help')
     return { kind: 'secret', value }
   }
@@ -174,6 +191,7 @@ export function checkAddFlags(flags) {
       throw usage('--kind login needs the account to sign in as: --email, or --username when the app signs in by username.', example)
     }
     const loginUrl = flags['login-url']
+    checkPrintable('--login-url', loginUrl, example)
     if (loginUrl !== undefined && !(URL.canParse(loginUrl) && ['http:', 'https:'].includes(new URL(loginUrl).protocol))) {
       throw usage(`--login-url must be the sign-in page's absolute URL (got "${loginUrl}"). Pass it only when the sign-in `
         + 'page is not at the app root: the lab origin (data.origin of kovo lab boot --json) plus its path, for example '
@@ -208,15 +226,16 @@ export function checkAddFlags(flags) {
 /**
  * Kovo signs in only on the persona's origins (the server's credential-target allowlist), so a `--login-url` on any
  * other origin is refused here instead of at `persona test`, naming the origin to use.
- * @param {string | undefined} loginUrl checked by {@link checkAddFlags} @param {string[]} origins the persona's origins
+ * @param {{ platform: string }} ctx @param {string | undefined} loginUrl checked by {@link checkAddFlags}
+ * @param {string[]} origins the persona's origins
  */
-export function checkLoginUrlOrigin(loginUrl, origins) {
+export function checkLoginUrlOrigin(ctx, loginUrl, origins) {
   if (loginUrl === undefined) return
   const url = new URL(loginUrl)
   if (origins.includes(url.origin)) return
   const expected = origins.join(' or ')
-  const fixed = `--login-url ${origins[0]}${url.pathname}${url.search}`
-  throw usage(`--login-url ${loginUrl} is not on this persona's origin (${expected}), so Kovo would never sign in there. `
+  const fixed = `--login-url ${userShellQuote(ctx, `${origins[0]}${url.pathname}${url.search}`, '--login-url')}`
+  throw usage(`--login-url is on ${url.origin}, not on this persona's origin (${expected}), so Kovo would never sign in there. `
     + `Use the lab origin from data.origin of kovo lab boot --json: ${fixed}`, `kovo persona add … ${fixed}`)
 }
 

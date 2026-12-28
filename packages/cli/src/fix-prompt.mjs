@@ -1,6 +1,7 @@
 // Pure helpers that turn a Kovo finding (+ replay spec, proof receipt, retest history) into
 // secret-redacted structured facts, a redacted cURL reproduction, and a Markdown fix brief for
 // coding agents. No I/O: every input is plain data from the `runData` Web-RPC projection.
+import { kovoCommand } from './user-command.mjs'
 import { CliError, redactSecrets } from './util.mjs'
 
 export const SEVERITY_RANK = Object.freeze({ informational: 0, low: 1, medium: 2, high: 3, critical: 4 })
@@ -403,8 +404,8 @@ export function proofFacts(finding, spec) {
 
 // --- cURL reproduction ----------------------------------------------------------------------------
 
-/** POSIX single-quote a shell argument. */
-export function shellQuote(value) {
+/** Single-quote an argument of the cURL command, which the prompt shows as a `bash` block on every OS. */
+function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`
 }
 
@@ -612,7 +613,7 @@ export function formatFixPrompt(detail) {
   const verifyArgs = JSON.stringify({ findingId: detail.id, runId: detail.runId })
   sections.push(detail.replayable
     ? `## Verify the fix\n\nDeploy the fix to the scanned environment, then call the \`kovo_verify_fix\` tool with ${code(verifyArgs)}. Kovo re-runs its recorded replay spec server-side and reports \`fixed: true\` when the issue no longer reproduces. If it is fixed, mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`
-    : `## Verify the fix\n\n${detail.status === 'confirmed' ? 'This finding has no declarative replay spec' : 'Kovo has not confirmed this finding'}, so one-click \`kovo_verify_fix\` is unavailable. Re-scan the origin (\`kovo scan --origin ${detail.origin ?? '<origin>'}\`) after deploying the fix, then mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`)
+    : `## Verify the fix\n\n${detail.status === 'confirmed' ? 'This finding has no declarative replay spec' : 'Kovo has not confirmed this finding'}, so one-click \`kovo_verify_fix\` is unavailable. Re-scan the origin (\`${kovoCommand(['scan', '--origin', detail.origin ?? '<origin>'])}\`) after deploying the fix, then mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`)
 
   // Final defense-in-depth pass: every interpolated field (endpoint, origin, proof lines, cURL) is scrubbed again.
   return `${redactText(sections.join('\n\n'), { max: Number.POSITIVE_INFINITY })}\n`

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { approvalLine, holdQuestion, nextCommands, pendingApprovals, runHold, suggestedBudgetUsd, MAX_BUDGET_USD } from './run-hold.mjs'
 import { rpcCall } from './rpc.mjs'
 import { agentCommand, connect, requireRunId } from './runs.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError, parseNumberOption, table } from './util.mjs'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -69,12 +70,13 @@ function decide(decision) {
   return (ctx, flags, positionals) => agentCommand(ctx, flags, `runs ${verb}`, async emit => {
     const runId = requireRunId(positionals[0])
     const approvalId = positionals[1]
-    const listCmd = `kovo runs approvals ${runId}`
+    const listCmd = kovoCommand(['runs', 'approvals', runId])
     if (approvalId !== undefined && flags.all) throw usage('Pass one approval id or --all, not both.', listCmd)
     if (approvalId === undefined && !flags.all) throw usage(`Name the approval id to ${verb}, or pass --all.`, listCmd)
     if (approvalId !== undefined && !UUID_RE.test(approvalId)) throw usage(`"${approvalId}" is not an approval id (UUID).`, listCmd)
     if (flags.scope !== undefined && !APPROVE_SCOPES.includes(flags.scope)) {
-      throw usage(`--scope must be one of ${APPROVE_SCOPES.join('|')} (got "${flags.scope}").`, `kovo runs approve ${runId} ${approvalId ?? '--all'}`)
+      throw usage(`--scope must be one of ${APPROVE_SCOPES.join('|')} (got "${flags.scope}").`,
+        kovoCommand(['runs', 'approve', runId, approvalId ?? '--all']))
     }
     if (flags.scope !== undefined && flags.all) throw usage('--scope needs one approval id; --all approves each step once.', listCmd)
     const conn = connect(ctx, flags)
@@ -106,7 +108,7 @@ function lifecycle(action) {
       const next = hold.kind === 'budget_paused' ? suggestedBudgetUsd(hold) : null
       if (hold.kind === 'budget_paused' && next !== null) {
         throw new CliError(`Run ${runId} spent its $${hold.budgetUsd} budget; raise it to resume (only with the user's OK).`, {
-          hint: `kovo runs budget ${runId} --budget-usd ${next} --resume`,
+          hint: kovoCommand(['runs', 'budget', runId, '--budget-usd', String(next), '--resume']),
         })
       }
     }
@@ -123,7 +125,7 @@ export const cmdRunsResume = lifecycle('resume')
 export function cmdRunsBudget(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'runs budget', async emit => {
     const runId = requireRunId(positionals[0])
-    const hint = `kovo runs budget ${runId} --budget-usd 50 --resume`
+    const hint = kovoCommand(['runs', 'budget', runId, '--budget-usd', '50', '--resume'])
     if (flags['budget-usd'] === undefined) throw usage('Pass the new spend cap with --budget-usd <n>.', hint)
     const budgetUsd = parseNumberOption('budget-usd', flags['budget-usd'], { min: 0.1, max: MAX_BUDGET_USD })
     const conn = connect(ctx, flags)

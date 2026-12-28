@@ -5,6 +5,7 @@
 // concrete next step, owned by whoever answered: an error answer is the app's or the provider's, never the secret's.
 
 import { removeEach } from './persona-test-output.mjs'
+import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
 
 /**
  * @typedef {'open_sign_in' | 'provider_control' | 'identifier' | 'password' | 'mail' | 'one_time_code' | 'completion'} SignInStep
@@ -217,9 +218,10 @@ export const blockedByKovo = o => {
  * credentials, which `rejected` already handles).
  * @param {SignInObservation} o @param {string[]} handles every persona that stopped this way @param {string} projectId
  * @param {import('./install-update.mjs').InstallUpdate} update whether a newer Kovo exists, for a failure that is Kovo's
+ * @param {{ platform: string }} [ctx] the shell its commands are for
  * @returns {Fix[] | null}
  */
-export function signInObservationFix(o, handles, projectId, update) {
+export function signInObservationFix(o, handles, projectId, update, ctx = THIS_COMPUTER) {
   if (o.notRunning) {
     return [{
       text: `Restore the lab app at ${o.notRunning.origin}, then test again. The persona, its secret and --login-url are not the problem`,
@@ -235,16 +237,19 @@ export function signInObservationFix(o, handles, projectId, update) {
         + 'the password form, remove the persona and add it again with the right secret')
   }
   // The last error answer is the one the sign-in stopped on; it names its owner's fix at any step.
-  const again = `kovo persona test ${handles.join(' ')} --project ${projectId}`
+  const again = kovoCommand(['persona', 'test', ...handles, '--project', projectId], ctx)
   const answer = o.errorResponses.at(-1)
   if (answer !== undefined) return errorResponseFix(answer, again)
   const stopped = stoppedBy(o)
   if (stopped?.refusedBy === 'origin_limit') {
-    const at = stopped.url !== null && URL.canParse(stopped.url) ? new URL(stopped.url).origin : 'that origin'
+    // The tested app chose this origin, and a host may hold `&` or `;`.
+    const origin = stopped.url !== null && URL.canParse(stopped.url) ? new URL(stopped.url).origin : null
+    const at = origin ?? 'that origin'
+    const flag = `--origin ${origin === null ? '<that origin>' : userShellQuote(ctx, origin, '--origin')}`
     return removeEach(handles, projectId,
       `The secret is not the problem: the persona was added without ${at}, where the app sends it. Remove the persona, then add `
         + 'it again without --origin (Kovo then uses every origin of the project), or with --origin for the app first and another '
-        + `--origin ${at}`)
+        + flag)
   }
   // Kovo's own proxy refused a request of the page, and the app answered no error: nothing in the persona can fix that.
   if (blockedByKovo(o)) {

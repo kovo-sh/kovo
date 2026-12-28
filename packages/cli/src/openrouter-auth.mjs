@@ -87,7 +87,7 @@ export const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').t
  * The one line a remote user types in their own terminal, shaped for their shell (see user-command.mjs).
  * @param {Parameters<typeof userKovoCommand>[0]} ctx
  */
-export const keyPromptCommand = ctx => userKovoCommand(ctx, 'setup --key-prompt').command
+export const keyPromptCommand = ctx => userKovoCommand(ctx, ['setup', '--key-prompt']).command
 
 /** Remote key route: the keys page, the hidden-prompt line, then the OPENROUTER_API_KEY fallback. */
 export const remoteKeySteps = ctx =>

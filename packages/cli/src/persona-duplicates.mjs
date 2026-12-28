@@ -2,6 +2,7 @@
 // `kovo persona list`'s own (`accountGroups`), never the words of a server error. Leaf module: no I/O.
 import { createHash } from 'node:crypto'
 import { accountGroups, sharedIdentity } from './persona-scan.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./persona-scan.mjs').PersonaView} PersonaView
@@ -83,6 +84,6 @@ export function duplicateSentence(handle, dup) {
 export function duplicateFix(handle, dup, projectId) {
   return dup.kind === 'repeat'
     ? [{ text: `Remove ${handle}, then add an account of a different user`,
-      command: `kovo persona remove ${handle} --project ${projectId}` }]
+      command: kovoCommand(['persona', 'remove', handle, '--project', projectId]) }]
     : []
 }
