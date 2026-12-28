@@ -304,6 +304,11 @@ export class SourceRouteSink {
     if (this.state.kind === 'bound') this.state.run.routeLedger.recordLeadFile(anchor.path)
   }
 
+  /** Whether a posted lead kept a verified anchor (reads no source). */
+  isAnchoredLead(leadSeq: number): boolean {
+    return this.leadAnchors.has(leadSeq)
+  }
+
   /** The directories verified anchors name, sorted: where the run has shown it read, not a list of what is left. */
   anchoredDirs(): readonly string[] {
     return [...this.dirs].sort()

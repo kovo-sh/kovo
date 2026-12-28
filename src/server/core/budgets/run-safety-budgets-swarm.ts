@@ -34,8 +34,9 @@ export const SWARM_ROOT_EMPTY_RESPONSE_RESETS = 2
 
 /**
  * Operations one Root footer segment names beside its exact total (`unproved_cross_persona_2xx`,
- * `unproved_single_persona_2xx`, `unproved_redirect_only`, `unsent_mutating_ops`): the footer is resent every turn. Never silent: the rest read `+N more`, and
- * `route-coverage.json` holds every row.
+ * `unproved_single_persona_2xx`, `unproved_redirect_only`, `unsent_mutating_ops`, the `served_2xx` leads of `open_leads`):
+ * the footer is resent every turn. Never silent: the rest read `+N more`, and
+ * `route-coverage.json` holds every operation row (`finish-facts.json` every lead).
  */
 // kovo-cap: render:lane=root_host_facts (a sample of a complete on-disk list)
-export const ROOT_FOOTER_SAMPLE_OPS = 5
+export const ROOT_FOOTER_SAMPLE_OPS = 10

@@ -176,6 +176,7 @@ const ZERO: RootFooterFacts = {
   secondsLeft: 300,
   activeChildren: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+  servedLeads: [],
   maxChildren: 3,
   idleSlots: 3,
   uncollectedReports: 0,

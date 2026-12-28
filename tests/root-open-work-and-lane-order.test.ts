@@ -45,6 +45,7 @@ const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
   secondsLeft: null,
   activeChildren: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+  servedLeads: [],
   maxChildren: 2,
   idleSlots: 2,
   uncollectedReports: 0,

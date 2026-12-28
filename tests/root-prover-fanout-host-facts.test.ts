@@ -157,6 +157,7 @@ describe('the unproved facts', () => {
       ...{ budgetUsd: 10, spendUsd: 0, secondsLeft: null },
       ...{ maxChildren: 0, activeChildren: 0, idleSlots: 0 },
       openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+      servedLeads: [],
       uncollectedReports: 0,
       provesRun: { authz: 0, nonAuthz: 0 },
       confirmed: { authz: 0, nonAuthz: 0 },

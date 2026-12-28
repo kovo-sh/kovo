@@ -61,6 +61,7 @@ export const emptySurfaceHost = (): Pick<
   | 'anchoredDirs'
   | 'liveSourceDirs'
   | 'surfaceTally'
+  | 'servedLeads'
   | 'routeCoverage'
 > => ({
   workerLeases: () => ({ containerless: 0, opensIn: 'sticky_workspace' }),
@@ -68,6 +69,7 @@ export const emptySurfaceHost = (): Pick<
   anchoredDirs: () => [],
   liveSourceDirs: () => ({ kind: 'black_box' }),
   surfaceTally: () => EMPTY_TALLY,
+  servedLeads: () => [],
   routeCoverage: () => EMPTY_COVERAGE,
 })
 

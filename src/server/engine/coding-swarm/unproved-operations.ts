@@ -61,8 +61,8 @@ export interface RefusedCollectionRow extends UnprovedOperationRow {
 }
 
 /**
- * The five lists, each in first-seen operation order; `singlePersona2xx` lists the ones nobody else tried first and
- * `redirectOnly` the writes.
+ * The five lists, each in first-seen operation order; `singlePersona2xx` lists the ones whose answers already set
+ * personas side by side first (`isCrossPersonaSignal`) and `redirectOnly` the writes.
  */
 export interface UnprovedOperations {
   readonly sourceRoutes: readonly UnprovedOperationRow[]
@@ -111,6 +111,25 @@ const keepsMethod = (status: number, method: string): boolean =>
 /** An answer the live target itself gave this session (never a lab fork's, nor one of an unknown universe). */
 const isLiveTarget = (a: SurfaceAnswer): boolean =>
   a.phase === 'live' && a.universe.kind === 'canonical'
+
+/** The personas this session saw answered `2xx`, whatever state drew each answer, first-seen order. */
+export const servedPersonasOf = (answers: readonly SurfaceAnswer[]): string[] =>
+  personasAnswered(answers, is2xx)
+
+/**
+ * Whether an operation's answers, whatever state drew each, set personas side by side: several answered `2xx`, or an
+ * authenticated one never served answered `403` beside them (an anonymous refusal tells no two accounts apart). It
+ * orders open work only: answers of two states are no evidence about each other (`crossPersonasOf`).
+ */
+const isCrossPersonaSignal = (
+  answers: readonly SurfaceAnswer[],
+  served: readonly string[],
+): boolean =>
+  served.length > 1 ||
+  personasAnswered(
+    answers.filter(a => a.authenticated),
+    status => status === 403,
+  ).some(p => !served.includes(p))
 
 /** The personas answered `2xx` in a universe that so answered two or more: a fork's answer never pairs with a live one. */
 const crossPersonasOf = (answers: readonly SurfaceAnswer[]): string[] => [
@@ -183,7 +202,8 @@ export function unprovedOperationsOf(
   // Keyed by operation: a route the source spells both unmounted and mounted is one row.
   const sourceRoutes = new Map<string, UnprovedOperationRow>()
   const crossPersona2xx: CrossPersonaRow[] = []
-  const singlePersona2xx: SinglePersonaRow[] = []
+  const signalled: SinglePersonaRow[] = []
+  const oneSided: SinglePersonaRow[] = []
   const redirectOnly: RedirectOnlyRow[] = []
   const deleteBesideCollection403: RefusedCollectionRow[] = []
   for (const o of operations) {
@@ -199,12 +219,13 @@ export function unprovedOperationsOf(
     }
     const access = isStateChangingMethod(method) ? 'write' : 'read'
     const cross = crossPersonasOf(o.answers)
-    const served = personasAnswered(o.answers, is2xx)
+    const served = servedPersonasOf(o.answers)
     const redirected = personasAnswered(o.answers, isRedirect)
     if (cross.length > 0) crossPersona2xx.push({ ...row, access, personas: cross })
     else if (served.length > 0) {
       const otherPersonas = personasAnswered(o.answers, () => true).filter(p => !served.includes(p))
-      singlePersona2xx.push({ ...row, access, personas: served, otherPersonas })
+      const rows = isCrossPersonaSignal(o.answers, served) ? signalled : oneSided
+      rows.push({ ...row, access, personas: served, otherPersonas })
     } else if (redirected.length > 0 && mounted === null)
       redirectOnly.push({ ...row, access, personas: redirected, locations: locationsOf(o.answers) })
     if (method !== 'DELETE' || !template.endsWith(ITEM_SUFFIX)) continue
@@ -217,13 +238,12 @@ export function unprovedOperationsOf(
         refusedPersonas: [...refused],
       })
   }
-  // Stable: first-seen order within each half.
-  singlePersona2xx.sort((a, b) => Number(isTriedByOthers(a)) - Number(isTriedByOthers(b)))
+  // Stable: first-seen order among the writes and among the reads.
   redirectOnly.sort((a, b) => Number(a.access === 'read') - Number(b.access === 'read'))
   return {
     sourceRoutes: [...sourceRoutes.values()],
     crossPersona2xx,
-    singlePersona2xx,
+    singlePersona2xx: [...signalled, ...oneSided],
     redirectOnly,
     deleteBesideCollection403,
   }

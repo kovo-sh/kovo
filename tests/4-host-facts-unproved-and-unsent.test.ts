@@ -111,7 +111,7 @@ const word = (i: number): string =>
 describe('unproved_single_persona_2xx', () => {
   const KEY = 'unproved_single_persona_2xx'
 
-  it('names what one persona was served and no kernel judged, untried by others first', () => {
+  it('names what one persona was served and no kernel judged, a 2xx beside a 403 first', () => {
     const { adapter, answer, prove, root } = rootOver()
     assert.ok(!root.hostFacts().includes(KEY), root.hostFacts())
     answer('GET /reports', 'mia', 200)
@@ -124,13 +124,13 @@ describe('unproved_single_persona_2xx', () => {
         .hostFacts()
         .includes(
           ` unproved_cross_persona_2xx=1 (reads=1 writes=0) [GET /both] ` +
-            `${KEY}=2 (reads=1 writes=1 untried_by_others=1) [PATCH /orders/:id; GET /reports] `,
+            `${KEY}=2 (reads=1 writes=1 untried_by_others=1) [GET /reports; PATCH /orders/:id] `,
         ),
       root.hostFacts(),
     )
     assert.deepEqual(adapter.coverage().unproved_single_persona_2xx, [
-      { op: 'PATCH /orders/:id', origin: A, access: 'write', personas: ['ada'], otherPersonas: [] },
       { op: 'GET /reports', origin: A, access: 'read', personas: ['mia'], otherPersonas: ['max'] },
+      { op: 'PATCH /orders/:id', origin: A, access: 'write', personas: ['ada'], otherPersonas: [] },
     ])
     prove('PATCH /orders/7')
     prove('GET /reports')
@@ -192,9 +192,8 @@ describe('unsent_mutating_ops', () => {
         ['DELETE /by-scope', []],
       ],
     )
-    const shown = rows.slice(0, ROOT_FOOTER_SAMPLE_OPS).map(r => r.op)
-    const rest = rows.length - ROOT_FOOTER_SAMPLE_OPS
-    const text = ` unsent_mutating_ops=7 (sibling_2xx=2) [${shown.join('; ')}; +${rest} more] `
+    assert.ok(rows.length <= ROOT_FOOTER_SAMPLE_OPS, 'the sample names every row')
+    const text = ` unsent_mutating_ops=7 (sibling_2xx=2) [${rows.map(r => r.op).join('; ')}] `
     assert.ok(root.hostFacts().includes(text), root.hostFacts())
     answer('PUT /items/7', 'mia', 403)
     assert.ok(root.hostFacts().includes(' unsent_mutating_ops=6 (sibling_2xx=1) [DELETE /by-odd; '))
@@ -215,6 +214,8 @@ describe('the footer stays compact', () => {
       assert.match(footer, new RegExp(` unvisited_dirs=${count} `))
       assert.ok(!footer.includes('src/'), footer)
       assert.equal(footer.split('POST /').length - 1, ROOT_FOOTER_SAMPLE_OPS)
+      const rest = count - ROOT_FOOTER_SAMPLE_OPS
+      assert.match(footer, new RegExp(` unsent_mutating_ops=${count} [^\\]]+; \\+${rest} more\\] `))
       return footer.replaceAll(/\d+/g, 'N')
     }
     assert.equal(over(400), over(40))

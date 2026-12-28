@@ -12,6 +12,7 @@ import {
 import type { LoopTimeline } from '../../src/server/observability/loop-timeline.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import type { KovoConcurrencyTopology } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RouteCoverageFacts } from '../../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { createSeamSurface } from '../../src/server/engine/coding-swarm/seam-surface.ts'
@@ -32,7 +33,7 @@ export const bash = (command: string): RootCall => ['bash', { command }]
 
 /**
  * Run the production engine over the checkout at `rootDir`; the Root plays `turns`, one call each. No other session is
- * scripted, so the Root must spawn none; an open lead starts nobody.
+ * scripted, so the Root must spawn none; an open lead starts nobody. `surfaceLedger` holds what the wire answered already.
  */
 export async function runRootOverCorpus(
   rootDir: string,
@@ -40,6 +41,7 @@ export async function runRootOverCorpus(
   timeline: Turn0Timeline = UNRECORDED_TURN0,
   concurrencyTopology: KovoConcurrencyTopology = {},
   loopTimeline: LoopTimeline = UNRECORDED_LOOP,
+  surfaceLedger: RunSurfaceLedger = new RunSurfaceLedger(),
 ) {
   const surface = createSeamSurface({
     timeline,
@@ -88,6 +90,7 @@ export async function runRootOverCorpus(
   }
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
+    surfaceLedger,
     timeline,
     loopTimeline,
     hostRuntime: liveHostRuntime,

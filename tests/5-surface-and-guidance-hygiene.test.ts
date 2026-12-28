@@ -127,10 +127,12 @@ describe('unproved_delete_beside_collection_403', () => {
     assert.deepEqual(spilled(), names.slice(1).map(rowOf))
   })
 
-  it('the Root legend names the count an open assigned formal prove', () => {
+  it('the Root legend says nobody owns the rows', () => {
+    const legend = renderRootProgressLegend()
     assert.match(
-      renderRootProgressLegend(),
-      /unproved_delete_beside_collection_403: open assigned formal proves: /,
+      legend,
+      /unproved_delete_beside_collection_403: unowned: [^;]+; no worker is assigned to any unproved_\* row until you spawn one; /,
     )
+    assert.doesNotMatch(legend, /open assigned/)
   })
 })

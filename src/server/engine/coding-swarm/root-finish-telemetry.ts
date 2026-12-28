@@ -40,6 +40,7 @@ import type {
   UnvisitedGraphTally,
 } from './seam-surface-adapter.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
+import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import {
   isTriedByOthers,
@@ -79,11 +80,17 @@ export function openLeadSplitOf(oracles: readonly (string | null)[]): OpenLeadSp
   return { authz: tagged.length - nonAuthz, nonAuthz, untagged: oracles.length - tagged.length }
 }
 
-/** `open_leads=N (authz=A non_authz=B untagged=C)`, elided (lossless) at zero. */
-function openLeadSegment(s: OpenLeadSplit): RootFooterSegment[] {
+/** ` served_2xx=N [#<lead> <op>; ...; +M more]`, `''` at zero. */
+function servedLeadSample(rows: readonly ServedLeadRow[]): string {
+  if (rows.length === 0) return ''
+  return ` served_2xx=${rows.length} ${renderOpSample(rows.map(r => ({ ...r, op: `#${r.seq} ${r.op}` })))}`
+}
+
+/** `open_leads=N (authz=A non_authz=B untagged=C)` and its `served_2xx` sample, elided (lossless) at zero. */
+function openLeadSegment(s: OpenLeadSplit, served: readonly ServedLeadRow[]): RootFooterSegment[] {
   const total = splitTotal(s) + s.untagged
   const text = `open_leads=${total} (authz=${s.authz} non_authz=${s.nonAuthz} untagged=${s.untagged})`
-  return total === 0 ? [] : [{ key: 'open_leads', text }]
+  return total === 0 ? [] : [{ key: 'open_leads', text: `${text}${servedLeadSample(served)}` }]
 }
 
 /** Prove keys (`oracle` + `opId`, else `pathTemplate`) whose LATEST verdict is a transport failure (`http_error`). */
@@ -192,6 +199,8 @@ export interface RootFooterFacts {
   readonly activeChildren: number
   /** Board leads in state `open`: not claimed, acquitted or confirmed (raw counts, never a gate). */
   readonly openLeads: OpenLeadSplit
+  /** The open leads with a verified source line on an operation answered `2xx` (`served_2xx`), every one. */
+  readonly servedLeads: readonly ServedLeadRow[]
   readonly maxChildren: number
   /** Spawns still admitted (`idle_worker_slots`). */
   readonly idleSlots: number
@@ -342,7 +351,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   return [
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
-    ...openLeadSegment(f.openLeads),
+    ...openLeadSegment(f.openLeads, f.servedLeads),
     ...unprovedSegments(f.surface.unproved),
     ...siblingSegments(f.surface.siblings),
     { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
