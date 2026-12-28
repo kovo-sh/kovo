@@ -224,7 +224,9 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (keyChoice === 'skip') deps.stopSignInListener(home)
   const chosen = await chooseLinuxRuntime(ctx, flags, deps, home, state)
   state = chosen.state
-  let emit = withNote(recordEmit, chosen.note)
+  // Read at each answer: what the sandbox says can make the note untrue.
+  let { note } = chosen
+  let emit = (...answer) => withNote(recordEmit, note)(...answer)
   /** What a lab boot this call finished learned about its build hosts, for the final message. */
   let learned = ''
   /** What the check of a scan worker has to say although setup is ready. */
@@ -259,15 +261,20 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
    * no call blocks for minutes.
    */
   const installSandbox = async () => {
-    if (ctx.platform === 'win32' || ctx.platform === 'linux') return installRuntimeJob(local, home, deps, deadline, reader)
+    if (ctx.platform === 'win32' || ctx.platform === 'linux') {
+      const job = await installRuntimeJob(local, home, deps, deadline, reader)
+      // "So Kovo uses Docker on this machine instead" is wrong when that cannot work; the refusal has the KVM reason too.
+      if (job.kind === 'finished' && 'because' in job.result && job.result.because === 'no_systemd') note = null
+      return job
+    }
     const result = await runtime.install()
     if (result.kind === 'ready') local.stackRuntime = result
     return { kind: 'finished', result }
   }
   /** Tell the user at once, and again in this call's final message. */
-  const say = note => {
-    ctx.err(`[kovo] ${note}`)
-    emit = withNote(emit, note)
+  const say = text => {
+    ctx.err(`[kovo] ${text}`)
+    emit = withNote(emit, text)
   }
   let recovered = false
   /** A start that found no sandbox, once per call: what setup does about it. Any other end of a start passes through. */
