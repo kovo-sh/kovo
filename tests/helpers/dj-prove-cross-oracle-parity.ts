@@ -34,8 +34,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { describe, test } from 'node:test'
+import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { type Context, type RunningCodeOptions, Script } from 'node:vm'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import {
@@ -373,6 +374,30 @@ const candidateConfirmed = (r: RoundRow): boolean =>
   )
 
 /**
+ * Evaluate without the V8 watchdog while the enclosing suite runs. `node:vm` starts and joins one OS thread per
+ * evaluation with a `timeout` (~14 a round, ~23k a shard), each a wait on the host's run queue: about a fifth of a
+ * shard's wall time on a quiet host and up to a third on a loaded one, against the runner's file deadline. The replay
+ * scripts are finite loops this harness generates ({@link replayScript}); the round clock stays armed, and a hang still
+ * fails at the runner's deadline. `tests/esa-sandbox-microtask-and-quiesce.test.ts` pins the watchdog itself.
+ */
+function withoutVmWatchdogThreads(): void {
+  const original = Script.prototype.runInContext
+  before(() => {
+    Script.prototype.runInContext = function (
+      this: Script,
+      realm: Context,
+      options: RunningCodeOptions = {},
+    ): unknown {
+      const { timeout: _watchdog, ...rest } = options
+      return original.call(this, realm, rest)
+    }
+  })
+  after(() => {
+    Script.prototype.runInContext = original
+  })
+}
+
+/**
  * Register shard `shardFileUrl`'s pins: one replay test per FP fixture, then one test per variant over the replayed
  * rows, all in-process and in sequence (rounds are CPU-bound; interleaving them on one thread only stretches each round
  * against its round clock). A replay test runs every variant of its fixture in a row: they share its script, so the
@@ -386,6 +411,7 @@ export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const shards = SHARD_COUNT
   const own = loadFpFixtures(f => shardOf(f, shards) === shard)
   describe(`DJ-PROVE S4 shard ${shard} / ${shards}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`, () => {
+    withoutVmWatchdogThreads()
     test('shard is one of the contiguous discovered shards and owns FP fixtures', () => {
       assert.ok(Number.isInteger(shard) && shard < shards, `${file}: shard ${shard} of ${shards}`)
       assert.ok(own.length > 0, `${file}: owns no FP corpus fixture`)
