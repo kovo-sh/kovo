@@ -54,7 +54,7 @@ Before patching a bad telemetry number (`high tokens`, `0 proofs`, `budget hit`,
 
 Every harness change is judged empirically by scaling recall without false positives:
 
-- Preserve or steepen `confirmed(4x) > confirmed(2x) > confirmed(1x) > confirmed(--no-llm)` at strict `0.0%` clean-twin FP with green arena fairness ([`landing-and-cutover.md`](../../room-skills/room-manager/rules/landing-and-cutover.md)).
+- Preserve or steepen `confirmed(4x) > confirmed(2x) > confirmed(1x)` at strict `0.0%` clean-twin FP with green arena fairness ([`landing-and-cutover.md`](../../room-skills/room-manager/rules/landing-and-cutover.md)).
 - Anything that flattens or inverts that scaling curve — or adds net complexity without moving live recall at `0` FP — gets deleted in the same cutover.
 
 ## Anti-Patterns Checklist (Reject on Sight)
