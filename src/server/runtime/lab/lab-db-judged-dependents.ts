@@ -6,6 +6,11 @@
  *   - it holds no declared reference: a row sharing a parent with the judged one is in the frontier by that key anyway;
  *   - every other text is the judged row's key or a copy of one of its cells. Any text of its own keeps the row held: a
  *     grantee's name, a group's (known to the lab or only to an identity provider), a list, a token, a role;
+ *   - a number of its own is a revision count or a group only an identity provider knows, and no single read tells which.
+ *     Such a row is left out on watch (`UpkeepRow.counts`): every later read must find it unchanged, or with every such
+ *     number advanced in place, as a count is and a group's name never is (`upkeepStands`). A row gone, or changed around
+ *     a number that stayed, may be a grant the write consumed: the read is refused. The judged row's key held once, and a
+ *     number its same-named column holds too, are no number of its own;
  *   - no number, copy or engine-drawn key of it stands in a row naming the actor (their identity rows, the rows
  *     referencing or spelling one of those rows' keys, or a unique cell of one). A group reached through a further
  *     container is not seen, as everywhere in this frontier (`lab-db-row-frontier.ts`).
@@ -34,6 +39,12 @@ export interface JudgedCells {
   readonly cells: ReadonlyMap<string, string | null>
 }
 
+/** One row a bracket's first read left out as upkeep, and its columns holding a number of its own (module doc). */
+export interface UpkeepRow {
+  readonly row: DbRowObservation
+  readonly counts: readonly string[]
+}
+
 /** The actor's identity rows, as keys and as read, and the rows referencing them (`inboundRowsOf`). */
 export interface ActorRows {
   readonly refs: readonly DbRowRef[]
@@ -50,15 +61,20 @@ const isFlag = (v: string): boolean => {
   return t === '0' || t === '1' || 'true'.startsWith(t) || 'false'.startsWith(t)
 }
 
+interface Restated {
+  readonly values: readonly string[]
+  readonly counts: readonly string[]
+}
+
 /**
- * The values of `row` that must name nothing of the actor's for it to be upkeep of `judged`, or `null` when a cell already
- * says something the judged row does not (module doc).
+ * The values of `row` that must name nothing of the actor's for it to be upkeep of `judged`, with the columns holding a
+ * number of its own, or `null` when a cell already says something the judged row does not (module doc).
  */
 function restatedValues(
   graph: DbSchemaGraph,
   judged: JudgedCells,
   row: DbRowObservation,
-): readonly string[] | null {
+): Restated | null {
   const t = graph.tables.get(row.table)
   const home = graph.tables.get(judged.target.table)
   if (t === undefined || home === undefined) return null
@@ -71,6 +87,8 @@ function restatedValues(
   )
   const key = joinFold(judged.target.pk)
   const values: string[] = []
+  const counts: string[] = []
+  const keyed: string[] = []
   for (const c of row.cells) {
     const v = spelledOf(c)
     if (v === '') continue
@@ -80,13 +98,33 @@ function restatedValues(
       if (!isDecimal(v) && joinFold(v) === key) continue
       if (!isDecimal(v) && !copied.has(v)) return null
       values.push(v)
+      if (!isDecimal(v) || judged.cells.get(c.column) === v) continue
+      if (v === judged.target.pk) keyed.push(c.column)
+      else counts.push(c.column)
     } else if (t.primaryKey.includes(c.column)) {
       values.push(v)
     } else if (c.valueClass === 'boolean' && !isFlag(v)) {
       return null
     }
   }
-  return values
+  // The key standing twice: either cell may be a group numbered alike.
+  return { values, counts: keyed.length > 1 ? [...counts, ...keyed] : counts }
+}
+
+/** Whether `now`, a later read of the row `opened` left out, still shows only upkeep (`undefined`: it is gone). */
+export function upkeepStands(
+  { row: opened, counts }: UpkeepRow,
+  now: DbRowObservation | undefined,
+): boolean {
+  if (counts.length === 0) return true
+  if (now === undefined) return false
+  const before = new Map(opened.cells.map(c => [c.column, spelledOf(c)] as const))
+  const after = new Map(now.cells.map(c => [c.column, spelledOf(c)] as const))
+  if ([...before].every(([column, v]) => after.get(column) === v)) return true
+  return counts.every(column => {
+    const [from, to] = [before.get(column) ?? '', after.get(column) ?? '']
+    return isDecimal(from) && isDecimal(to) && BigInt(to) > BigInt(from)
+  })
 }
 
 /** Every row naming the actor (module doc), or `null` when some table could not be read for one. */
@@ -103,21 +141,18 @@ async function rowsNaming(
     )
     return r.cells
       .filter(c => unique.has(c.column) && joinsThrough(c.valueClass) && spelledOf(c) !== '')
-      .map(c => ({ table: r.table, pk: spelledOf(c) }))
+      .map(spelledOf)
   })
+  // Looked for as values of no one table: a table declaring an FK to the identity table for another reason (who added a
+  // member) may still name the actor in a column declaring none, and `softLinkedRowsOf` skips it for a ref of that table.
+  const spellings = [...actor.refs.map(r => r.pk), ...aliases].map(pk => ({ table: '', pk }))
   const omitted: DbOmittedTable[] = []
-  const spelling = await softLinkedRowsOf(
-    plant,
-    graph,
-    [...actor.refs, ...aliases],
-    signal,
-    omitted,
-  )
+  const spelling = await softLinkedRowsOf(plant, graph, spellings, signal, omitted)
   if (omitted.length > 0) return null
   return [...actor.identity, ...[...actor.inbound, ...spelling].map(f => f.row)]
 }
 
-/** The keys of the rows among `soft` that are only upkeep of `judged` (module doc). */
+/** The rows among `soft` that are only upkeep of `judged`, by key (module doc). */
 export async function upkeepRowsOf(
   plant: DbPlant,
   graph: DbSchemaGraph,
@@ -125,16 +160,16 @@ export async function upkeepRowsOf(
   actor: ActorRows,
   soft: readonly FrontierRow[],
   signal: AbortSignal,
-): Promise<ReadonlySet<string>> {
+): Promise<ReadonlyMap<string, UpkeepRow>> {
   if (actor.identity.length === 0 || compositePkComponents(judged.target.pk) !== null)
-    return new Set()
+    return new Map()
   const candidates = soft.flatMap(({ key, row }) => {
-    const values = restatedValues(graph, judged, row)
-    return values === null ? [] : [{ key, values }]
+    const restated = restatedValues(graph, judged, row)
+    return restated === null ? [] : [{ key, row, ...restated }]
   })
-  if (candidates.length === 0) return new Set()
+  if (candidates.length === 0) return new Map()
   const naming = await rowsNaming(plant, graph, actor, signal)
-  if (naming === null) return new Set()
+  if (naming === null) return new Map()
   const judgedKey = rowKey(judged.target)
   const texts = naming
     .filter(r => rowKey(r) !== judgedKey)
@@ -142,7 +177,9 @@ export async function upkeepRowsOf(
   const theirs = (v: string): boolean => texts.some(text => mayName(text, v))
   // A row spelling the actor is one of `naming` itself, whatever its values meet.
   const names = new Set(naming.map(rowKey))
-  return new Set(
-    candidates.filter(c => !names.has(c.key) && !c.values.some(theirs)).map(c => c.key),
+  return new Map(
+    candidates
+      .filter(c => !names.has(c.key) && !c.values.some(theirs))
+      .map(({ key, row, counts }) => [key, { row, counts }] as const),
   )
 }

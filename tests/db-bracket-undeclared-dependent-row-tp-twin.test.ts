@@ -4,7 +4,8 @@
  *   - TP twins: a search copy, a revision counter or a join row that names no actor is the app's upkeep: the
  *     unauthorized write still confirms;
  *   - clean twins: the same upkeep in an owner-only app, and a one-use share the write consumes, naming the actor by key,
- *     by address, through a group or by a token of its own, never confirm.
+ *     by address, through a group (the lab's or an identity provider's, named or numbered) or by a token of its own,
+ *     never confirm.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -88,6 +89,12 @@ const SHARES: Readonly<Record<string, Beside>> = {
       INSERT INTO shares VALUES (1, '${record}', 40);
       INSERT INTO members VALUES (40, 'alice@tenant-alice.test');`,
   ),
+  'through a numbered group whose members table references users for another reason': share(
+    ({ record }) => `CREATE TABLE shares (id INTEGER PRIMARY KEY, record_id TEXT, team INTEGER);
+      CREATE TABLE members (team INTEGER, member TEXT, added_by TEXT REFERENCES users(id));
+      INSERT INTO shares VALUES (1, '${record}', 40);
+      INSERT INTO members VALUES (40, 'alice@tenant-alice.test', NULL);`,
+  ),
   "through a row naming the share's own drawn key": share(
     ({ record, users }) => `CREATE TABLE shares (id INTEGER PRIMARY KEY, record_id TEXT);
       CREATE TABLE guests (share INTEGER, guest TEXT REFERENCES users(id));
@@ -98,6 +105,24 @@ const SHARES: Readonly<Record<string, Beside>> = {
     ({ record }) => `CREATE TABLE shares (record_id TEXT, team TEXT);
       INSERT INTO shares VALUES ('${record}', 'team-x');`,
   ),
+  'by a numbered group only an identity provider knows': share(
+    ({ record }) => `CREATE TABLE shares (id INTEGER PRIMARY KEY, record_id TEXT, team INTEGER);
+      INSERT INTO shares VALUES (1, '${record}', 40);`,
+  ),
+  'by an all-digit group name only an identity provider knows': share(
+    ({ record }) => `CREATE TABLE shares (record_id TEXT, team TEXT);
+      INSERT INTO shares VALUES ('${record}', '40');`,
+  ),
+  'by a numbered group only an identity provider knows, its use counted in place': {
+    seed: ({ record }) => `
+      CREATE TABLE shares (id INTEGER PRIMARY KEY, record_id TEXT, team INTEGER, used INTEGER);
+      INSERT INTO shares VALUES (1, '${record}', 40, 0);`,
+    onWrite: (db, record) =>
+      db.prepare('UPDATE shares SET used = used + 1 WHERE record_id = ?').run(record),
+    grants: (db, record, by) =>
+      by === 'alice' &&
+      db.prepare('SELECT 1 FROM shares WHERE record_id = ? AND used = 0').get(record) !== undefined,
+  },
 }
 
 describe('a one-use share the write consumes', () => {

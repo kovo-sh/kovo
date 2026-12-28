@@ -27,7 +27,7 @@ import type {
 } from '../../runtime/lab/db-row-snapshot.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
-import { norm } from './prove-db-bracket-scope.ts'
+import { norm, type ReadPlane } from './prove-db-bracket-scope.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { boundSnapshotPort } from './prove-db-universe-port.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -48,7 +48,7 @@ export const bracketReadOf = (
     readonly ownership: DbSnapshotOwnershipContext
     readonly actor: string
   },
-  first: HostDbRowSnapshotFact | undefined,
+  first: { readonly fact: HostDbRowSnapshotFact; readonly plane: ReadPlane } | undefined,
   lastPresent: DbBracketReadContext['lastPresent'],
 ): DbBracketReadContext => ({
   ...at.ownership,
@@ -56,7 +56,10 @@ export const bracketReadOf = (
     kind: 'judged_row',
     target: at.target,
     actor: canonicalPersonaId(at.actor),
-    opening: first?.capture.kind === 'complete' ? (first.capture.links ?? []) : null,
+    opening:
+      first?.fact.capture.kind === 'complete'
+        ? { links: first.fact.capture.links ?? [], upkeep: first.plane.upkeep }
+        : null,
   },
   lastPresent,
 })

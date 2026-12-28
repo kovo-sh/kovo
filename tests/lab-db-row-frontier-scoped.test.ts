@@ -32,6 +32,7 @@ import {
   type DbSnapshotReadOutcome,
 } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
+import type { BracketOpening } from '../src/server/runtime/lab/lab-db-row-frontier-batch.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -310,9 +311,10 @@ async function linksOf(plant: DbPlant, context: DbReadContext) {
   const out = await captureDbRowSnapshot(plant, TARGETS, context, signal, graph)
   const { capture } = out
   if (capture.kind !== 'complete') return assert.fail(JSON.stringify(capture))
-  return { out, links: capture.links, keys: capture.links.map(l => `${l.table}:${l.pk}`) }
+  const opening: BracketOpening = { links: capture.links, upkeep: out.upkeep }
+  return { out, opening, links: capture.links, keys: capture.links.map(l => `${l.table}:${l.pk}`) }
 }
-const judged = (opening: readonly DbRowObservation[] | null): DbReadContext => ({
+const judged = (opening: BracketOpening | null): DbReadContext => ({
   personas: PERSONAS,
   judged: { kind: 'judged_row', target: TARGETS[0]!, actor: 'alice', opening },
   lastPresent: [],
@@ -357,7 +359,7 @@ describe('the frontier of one judged row', () => {
     assert.ok(!before.keys.includes(role))
     exec(`INSERT INTO user_roles VALUES (9101, 'admin'), (9103, 'admin');
       INSERT INTO shares VALUES (1, 'note', '${VICTIM}', 9101);`)
-    const later = await linksOf(plant, judged(before.links))
+    const later = await linksOf(plant, judged(before.opening))
     assert.ok(later.keys.includes(role))
     assert.ok(later.keys.includes('shares:1'), 'a polymorphic share born mid-bracket')
     assert.ok(!later.keys.some(k => k.startsWith('user_roles') && k.includes('9103')))
@@ -380,13 +382,82 @@ describe('the frontier of one judged row', () => {
     const first = await linksOf(plant, judged(null))
     assert.equal(first.out.softLinksBorn, 0)
     exec(`INSERT INTO request_log VALUES (1, '/notes/${VICTIM}');`)
-    const second = await linksOf(plant, judged(first.links))
+    const second = await linksOf(plant, judged(first.opening))
     assert.deepEqual(second.links, first.links)
     assert.equal(second.out.softLinksBorn, 1)
     const born = 'coding_prove.db_snapshot.soft_link_born_in_bracket'
     assert.ok(signed(second.out).counters.includes(born))
     exec('DELETE FROM loose_shares;')
-    const third = await linksOf(plant, judged(first.links))
+    const third = await linksOf(plant, judged(first.opening))
     assert.ok(!third.keys.some(k => k.startsWith('loose_shares')))
+  })
+
+  it('holds a share through a group whose member row references the identity table for another reason', async () => {
+    const { plant } = lab(`${SCHEMA}
+      CREATE TABLE members (team INTEGER, member TEXT, added_by INTEGER REFERENCES users(id));
+      CREATE TABLE team_shares (id INTEGER PRIMARY KEY, target_id TEXT, team INTEGER);
+      INSERT INTO members VALUES (40, '9101', NULL), (41, '9103', 9102);
+      INSERT INTO team_shares VALUES (71, '${VICTIM}', 40), (72, '${VICTIM}', 41);`)
+    const { keys, out } = await linksOf(plant, judged(null))
+    assert.ok(keys.includes('team_shares:71'), "the actor's group")
+    assert.ok(!keys.includes('team_shares:72'), 'a number naming no group of the actor')
+    assert.deepEqual(
+      out.upkeep.map(u => [u.row.pk, u.counts]),
+      [['72', ['team']]],
+    )
+  })
+
+  it('a row left out with a number of its own may only stand still or count up', async () => {
+    const seed = `${SCHEMA}
+      CREATE TABLE counters (id INTEGER PRIMARY KEY, target_id TEXT, revisions INTEGER, stale BOOLEAN);
+      INSERT INTO counters VALUES (71, '${VICTIM}', 9, 0);`
+    const after = async (sql: string) => {
+      const { plant, exec } = lab(seed)
+      const { opening, keys } = await linksOf(plant, judged(null))
+      assert.ok(!keys.includes('counters:71'))
+      exec(sql)
+      const graph = await plant.introspect(signal)
+      return (await captureDbRowSnapshot(plant, TARGETS, judged(opening), signal, graph)).capture
+    }
+    for (const upkeep of ['SELECT 1;', 'UPDATE counters SET revisions = 10, stale = 1;'])
+      assert.equal((await after(upkeep)).kind, 'complete', upkeep)
+    for (const consumed of [
+      'DELETE FROM counters;',
+      'UPDATE counters SET stale = 1;',
+      'UPDATE counters SET revisions = 8;',
+      'UPDATE counters SET revisions = NULL;',
+    ])
+      assert.deepEqual(
+        await after(consumed),
+        { kind: 'refused', reason: 'undeclared_grant_moved:counters' },
+        consumed,
+      )
+  })
+
+  it('a numeric copy of the judged row is no number of its own; its key standing twice is', async () => {
+    const { plant } = lab(`
+      CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL);
+      CREATE TABLE notes (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id));
+      CREATE TABLE copies (note_id INTEGER, user_id INTEGER, PRIMARY KEY (note_id, user_id));
+      CREATE TABLE note_teams (note_id INTEGER, team INTEGER, PRIMARY KEY (note_id, team));
+      INSERT INTO users VALUES (9101, 'alice'), (9102, 'bob'), (9103, 'carol');
+      INSERT INTO notes VALUES (501, 9102), (502, 9103);
+      INSERT INTO copies VALUES (501, 9102);
+      INSERT INTO note_teams VALUES (501, 501);`)
+    const targets = [target('501', 'bob', 'tenant_b'), target('502', 'carol', 'tenant_c')]
+    const context = {
+      personas: PERSONAS,
+      judged: { kind: 'judged_row', target: targets[0]!, actor: 'alice', opening: null },
+      lastPresent: [],
+    } as const
+    const graph = await plant.introspect(signal)
+    const { upkeep } = await captureDbRowSnapshot(plant, targets, context, signal, graph)
+    assert.deepEqual(
+      new Map(upkeep.map(u => [u.row.table, u.counts])),
+      new Map([
+        ['copies', []],
+        ['note_teams', ['note_id', 'team']],
+      ]),
+    )
   })
 })
