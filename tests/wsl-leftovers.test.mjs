@@ -14,7 +14,7 @@ import { labProjectName, RELAY_LABEL } from '../packages/cli/src/lab-engine.mjs'
 import { trackLabWrites } from '../packages/cli/src/lab-files.mjs'
 import { PROJECT_LABEL } from '../packages/cli/src/lab-network.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
-import { rootRunner } from '../packages/cli/src/runtime/linux-host.mjs'
+import { rootRunner } from '../packages/cli/src/runtime/linux-root-runner.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { stackPaths } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -54,6 +54,10 @@ function linuxProcess({ env, cgroup, display = '', agents = [], programs = ['pke
     exec: async (cmd, args) => {
       if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
       if (cmd === 'sh') return programs.includes(args.at(-1)) ? ok() : fail()
+      if (cmd === 'loginctl' && args[0] === 'show-session') {
+        const remote = /^localhost:/.test(env.DISPLAY ?? '') ? 'yes' : 'no'
+        return ok(`Remote=${remote}\nActive=yes\nLockedHint=no\nIdleHint=no\nSeat=seat0\n`)
+      }
       if (cmd === 'loginctl') {
         assert.deepEqual(args, ['show-user', '1000', '--property=Display', '--value'])
         return ok(`${display}\n`)

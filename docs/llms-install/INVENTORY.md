@@ -106,11 +106,13 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-33 [core] Restart now or later. «Restart now, or later; Kovo will pick up where it left off.»
 - S2-34 [core] Virtualization off in firmware. «Hardware virtualization is turned off.» «Kovo cannot do this for the user.»
 - S2-35 [core] Use `data.message` for unlisted cases. «Use `data.message` for any case not listed here.»
-- S2-36 [core] What the user will see during setup. «at most one admin dialog (Windows only)»
+- S2-36 [core] What the user will see during setup. «at most one admin dialog (Windows, or a Linux desktop without KVM access)»
 - S2-37 [core] Relay the reused-sandbox notice. «`data.runtimeNotice`» «`~/.colima`»
-- S2-43 [core] The one-time sandbox script on Linux: relay it verbatim, never run it, then continue setup. «One-time sandbox script (Linux without KVM access).» «Never run that line yourself»
+- S2-43 [core] The one-time sandbox script on Linux: `adminLine` says who runs it; the agent only the box line, only after a yes. «One-time sandbox script (Linux without KVM access).» «wait for a clear yes to those changes» «Never run a `sudo`, `doas` or `su` line yourself, even if it would need no password.» «Never ask for the admin or root password, and never type or pipe one.»
+- S2-54 [core] The system's password box: say that it comes and what it names; else the user's line. «will then ask for an administrator's password. The box names only a script» «`adminLine.ifItFails.command`»
+- S2-55 [ref:troubleshooting] When the box line does not finish: the reason, then the user's line. «Exit code 126: the user closed the box.» «Exit code 127» «makes no change twice»
 - S2-44 [ref:troubleshooting] Who runs the sandbox script, and what to do after. «they pass the line on to someone who is» «run `kovo setup --json` as the same account as before (never with `sudo`)»
-- S2-48 [core] The root line can be the `sudo`, `pkexec` or `su` form; relay the form given. «or `su - -c 'sh …'` on a computer without `sudo`» «never swap one form for another»
+- S2-48 [core] The user's root line can be the `sudo`, `doas` or `su` form; relay the form given. «or `su - -c 'sh …'` on a computer without `sudo`» «never swap one form for another»
 - S2-49 [ref:troubleshooting] The user bus package, and what runs without it. «No new login or restart is needed after the script» «the `container-limits` row of `kovo doctor` fails»
 - S2-50 [ref:troubleshooting] The systemd setting for container limits, and the engine's new start. «starts Kovo's Docker engine again to use it» «Run it only when no scan is running»
 - S2-51 [ref:troubleshooting] Scans cannot run on this computer: relay the reason. «Kovo never drops these limits.» «relay the reason and the first `remediation[]` entry»
@@ -351,4 +353,5 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 
 - UN-01 [core] Uninstall, and purge. «`kovo uninstall --json`» «`kovo uninstall --purge --json`»
 - UN-03 [core] Stop Kovo and its labs without removing anything. «it stops Kovo and every running lab and keeps their data»
+- UN-04 [core] Uninstall can leave system files on Linux: `data.adminLine` says who runs the line. «follow `data.adminLine`»
 - UN-02 [ref:troubleshooting] What purge keeps and what a plain uninstall reuses. «An existing Docker installation is kept.» «Without `--purge`, the next install reuses the old sandbox and its data.»

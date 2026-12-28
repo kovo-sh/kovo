@@ -20,7 +20,7 @@ import {
 import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
 import { keptDataResult, leftDataResult, refusesData, setDataAside, sideDataFolders } from './linux-engine-data.mjs'
 import {
-  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, runtimeDir, SERVICE_NAME, shQuote,
+  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, run, runtimeDir, SERVICE_NAME, shQuote,
 } from './linux-host.mjs'
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import { forgetRestart, mayAskRestart } from './linux-restart.mjs'
@@ -29,6 +29,7 @@ import {
   blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, keptPackages, limitsGap, needsHuman,
   rootlesskitStep, userBusFix, userThenSetup, writeRootUninstall,
 } from './linux-root-fixes.mjs'
+import { terminalRunner } from './linux-root-runner.mjs'
 import {
   CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
 } from './linux-session.mjs'
@@ -82,21 +83,25 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  * @typedef {import('./linux-clients.mjs').ArtifactPins} ArtifactPins
  * @typedef {Ready | { kind: 'missing', plan: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[], because?: 'no_systemd' }} DetectResult
+ * @typedef {{ changes: { change: string, undo: string }[], adminLine: AdminLine }} RootScript what the root script changes, and
+ *   who runs its line
+ * @typedef {import('./linux-root-runner.mjs').AdminLine} AdminLine
  * @typedef {Ready
  *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string, later: Remediation[],
- *     script: { changes: { change: string, undo: string }[] } }
+ *     script: RootScript }
  *   | { kind: 'restart_required', reason: string, action: string, resumeCommand: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[], because?: 'no_systemd',
- *     script?: { changes: { change: string, undo: string }[] } }}
+ *     script?: RootScript }}
  *   InstallResult `restart_required`: an update removed the running kernel's modules; only the user can restart, and setup
  *   then goes on from `resumeCommand`. `blocked` has a `script` when Kovo's root script does part of what is missing.
  *   `because: 'no_systemd'`: Kovo's own Docker can never scan here, and the text says so with every way out
  * @typedef {{ name: string, remove: string }} KeptPackage a system package Kovo's root script installed; uninstall keeps it.
  *   `remove` is the optional step, in plain words with the exact command
  * @typedef {{ kind: 'none', packages: KeptPackage[] } | { kind: 'needs_root', script: string, command: string, how: string,
- *   leftovers: string[], packages: KeptPackage[] }} RootFollowUp
+ *   note: string, adminLine: AdminLine, leftovers: string[], packages: KeptPackage[] }} RootFollowUp
  *   Root-owned leftovers Kovo cannot remove itself: `script` lives OUTSIDE `~/.kovo` so a purge keeps it. `how` says where
- *   to run `command` and which password it asks for.
+ *   to run `command` and which password it asks for, `note` what the words for the user add
+ *   ({@link import('./linux-root-runner.mjs').rootLine}).
  * @typedef {{ kind: 'none' } | { kind: 'added', user: string, remove: string }} KvmGroupChange `added`: an admin put `user` in
  *   the kvm group because Kovo asked; `remove` is the optional undo, like {@link KeptPackage}'s
  * @typedef {{ kind: 'cleaned', removed: string[], rootFollowUp: RootFollowUp, kvmGroup: KvmGroupChange }
@@ -148,6 +153,9 @@ const PODMAN_NOTE =
   'Podman is installed but Kovo cannot use it yet (it rejects Kovo\'s seccomp profile); Kovo installs rootless Docker side by side.'
 
 /**
+ * @typedef {{ changes: { change: string, undo: string }[], adminLine: AdminLine }} RootScript what the root script changes, and
+ *   who runs its line
+ * @typedef {import('./linux-root-runner.mjs').AdminLine} AdminLine
  * @typedef {Ready
  *   | { kind: 'needs_compose' | 'needs_buildx', engine: Ready['engine'], endpoint: string | null, client: string }
  *   | { kind: 'stopped' }
@@ -756,7 +764,7 @@ async function removeWithoutRootlesskit(ctx, path) {
   try {
     await ctx.fs.rm(path, { recursive: true, force: true })
   } catch (error) {
-    const root = await rootRunner(ctx)
+    const root = await terminalRunner(ctx)
     const command = root.command(`rm -rf ${shQuote(path)}`)
     throw new Error(`could not delete ${path} (${error?.code ?? error}). Run \`${command}\` (${root.how}), then uninstall again`)
   }

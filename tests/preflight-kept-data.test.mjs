@@ -25,7 +25,8 @@ const { sandboxOnDisk, SERVER_IMAGE_BYTES, WORKER_IMAGE_BYTES } = await load('sa
 const { createContext } = await load('util.mjs')
 const { recordPulledImage, resolveStackConfig } = await load('stack.mjs')
 const { initialSetupState, saveSetupState } = await load('setup-state.mjs')
-const { linuxPaths, rootRunner } = await load('runtime/linux-host.mjs')
+const { linuxPaths } = await load('runtime/linux-host.mjs')
+const { rootRunner } = await load('runtime/linux-root-runner.mjs')
 const { startEngine } = await load('runtime/linux-engine.mjs')
 const { retireEngine } = await load('runtime/linux.mjs')
 
@@ -256,10 +257,17 @@ test('the pkexec text says to type the command in a terminal, like the others', 
   const runner = programs =>
     rootRunner({
       env: { PATH: '/usr/bin', DISPLAY: ':0' },
-      fs: { readFile: async () => '0::/user.slice/session-2.scope\n' },
+      fs: {
+        readFile: async path => {
+          if (path === '/proc/self/cgroup') return '0::/user.slice/session-2.scope\n'
+          throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
+        },
+      },
       exec: async (cmd, args) => {
         if (cmd === 'sh')
           return programs.includes(args.at(-1)) ? ok(`/usr/bin/${args.at(-1)}\n`) : failed()
+        if (cmd === 'loginctl')
+          return ok('Remote=no\nActive=yes\nLockedHint=no\nIdleHint=no\nSeat=seat0\n')
         if (cmd === 'busctl')
           return failed('An authentication agent already exists for the given subject')
         return failed()
