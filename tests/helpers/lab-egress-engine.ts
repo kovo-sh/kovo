@@ -3,8 +3,8 @@
  * list and the engine host's routes; `lab-build.mjs` / `lab-egress.mjs`: the sealed build network, the build gate's
  * `docker run` / `logs` / `inspect` / `rm`, the buildx builder, the lab network seal check, the runtime gate's
  * `compose logs`; `lab-base-images.mjs`: `docker pull` and `docker save -o`, which writes an OCI layout tar), and the
- * ones that place the lab's own fakes in Kovo's data volume (`lab-ext-state.mjs`), and hands every other call to the
- * wrapped fake. No Docker, no network.
+ * ones that place the lab's own fakes in Kovo's data volume (`lab-ext-state.mjs`), and the liveness question a failed
+ * boot asks (`lab-boot-diagnostics.mjs`), and hands every other call to the wrapped fake. No Docker, no network.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -121,6 +121,8 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
           ),
         )
       if (args[0] === 'exec' && args.at(-1)?.startsWith('/data/lab-ext/')) return mine(ok())
+      // A failed boot asks whether the engine still answers (`engineAnswers`): this one is alive.
+      if (args[0] === 'version') return mine(ok('29.1.3\n'))
       const networks = options.networks ?? []
       if (cmd === 'network ls --quiet')
         return mine(ok(networks.map((_, i) => `net${i}\n`).join('')))

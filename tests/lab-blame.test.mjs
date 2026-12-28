@@ -5,7 +5,15 @@
  * Fake engine and temp dirs only.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -36,7 +44,11 @@ async function failedStart(t, { upError, dies }) {
   const { root, repo } = tempRepo(t)
   const project = labProjectName(repo)
   const web = { image: 'app-a', expose: ['3000'], networks: { default: null } }
-  const model = { name: project, services: { web }, networks: { default: { name: `${project}_default` } } }
+  const model = {
+    name: project,
+    services: { web },
+    networks: { default: { name: `${project}_default` } },
+  }
   let dead = false
   const asked = []
   const fakes = withEgressFakes({
@@ -47,7 +59,9 @@ async function failedStart(t, { upError, dies }) {
         dead = dies
         return fail(upError)
       }
-      return ok(args.includes('ps') ? JSON.stringify({ Service: 'web', State: 'exited', ExitCode: 1 }) : '')
+      return ok(
+        args.includes('ps') ? JSON.stringify({ Service: 'web', State: 'exited', ExitCode: 1 }) : '',
+      )
     },
     docker: async args => {
       if (args.join(' ').startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
@@ -60,7 +74,12 @@ async function failedStart(t, { upError, dies }) {
     return dead ? fail(upError) : run(args, options)
   }
   const engine = { ...fakes, docker: alive(fakes.docker), compose: alive(fakes.compose) }
-  const ctx = { cwd: repo, now: () => 0, sleep: async () => {}, runner: async () => assert.fail('a plain folder never runs git') }
+  const ctx = {
+    cwd: repo,
+    now: () => 0,
+    sleep: async () => {},
+    runner: async () => assert.fail('a plain folder never runs git'),
+  }
   const result = await labBoot(ctx, {
     ...{ repo, labRoot: repo, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000, engine },
     rpc: async name => assert.fail(name),
@@ -76,7 +95,7 @@ async function failedStart(t, { upError, dies }) {
 
 const EOF = 'error during connect: Post "http://engine/v1.51/containers/create": EOF'
 
-test('an engine that died while the lab started is Kovo\'s problem, never the lab file\'s', async t => {
+test("an engine that died while the lab started is Kovo's problem, never the lab file's", async t => {
   const { result, asked } = await failedStart(t, { upError: EOF, dies: true })
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'start')
@@ -88,11 +107,14 @@ test('an engine that died while the lab started is Kovo\'s problem, never the la
   assert.ok(asked[0].timeoutMs > 0, 'an engine that hangs is not waited for forever')
 })
 
-test('a failed start on a live engine stays the lab file\'s problem, whatever its error says', async t => {
+test("a failed start on a live engine stays the lab file's problem, whatever its error says", async t => {
   for (const upError of ['container web exited (1)', EOF]) {
     const { result, asked } = await failedStart(t, { upError, dies: false })
     assert.equal(result.fixBy, 'compose_file', upError)
-    assert.match(result.hint, /^The lab did not start: .*Fix \.kovo\/lab\.compose\.yml using the log tails/)
+    assert.match(
+      result.hint,
+      /^The lab did not start: .*Fix \.kovo\/lab\.compose\.yml using the log tails/,
+    )
     assert.equal(asked.length, 1)
   }
 })
@@ -115,7 +137,9 @@ function settledRepo(t, manifest) {
   }
   if (manifest !== undefined) edit(manifest, STARTED - MIN)
   return {
-    repo, file, edit,
+    repo,
+    file,
+    edit,
     read: () => JSON.parse(readFileSync(file, 'utf8')),
     consent: () => labBootConsent(initialSetupState(STARTED), repo),
   }
@@ -145,7 +169,7 @@ test('a vendor choice recorded through Kovo raises no consent question', async t
   assert.deepEqual(lab.consent(), { kind: 'boot' })
 })
 
-test('an edit made before Kovo\'s writes is still asked about, however many follow', async t => {
+test("an edit made before Kovo's writes is still asked about, however many follow", async t => {
   const lab = settledRepo(t, { externalServices: [] })
   lab.edit(STRIPE, STARTED + MIN)
   recordBuildHosts(lab.repo, ['files.example.com'])
@@ -154,7 +178,7 @@ test('an edit made before Kovo\'s writes is still asked about, however many foll
   asksAboutManifest(lab.consent())
 })
 
-test('an edit less than a millisecond after setup started survives Kovo\'s write', t => {
+test("an edit less than a millisecond after setup started survives Kovo's write", t => {
   const lab = settledRepo(t, {})
   utimesSync(lab.file, (STARTED + 0.5) / 1000, (STARTED + 0.5) / 1000)
   assert.ok(statSync(lab.file).mtimeMs > STARTED)
@@ -162,7 +186,7 @@ test('an edit less than a millisecond after setup started survives Kovo\'s write
   asksAboutManifest(lab.consent())
 })
 
-test('an edit made while Kovo waits for the user\'s test key is still asked about', async t => {
+test("an edit made while Kovo waits for the user's test key is still asked about", async t => {
   const lab = settledRepo(t, STRIPE)
   const chosen = await chooseVendor(lab.repo, 'stripe', 'test', async () => {
     lab.edit({ ...STRIPE, buildHosts: ['other.example.com'] }, STARTED + MIN)
@@ -172,7 +196,7 @@ test('an edit made while Kovo waits for the user\'s test key is still asked abou
   asksAboutManifest(lab.consent())
 })
 
-test('an edit made after Kovo\'s write is still asked about', t => {
+test("an edit made after Kovo's write is still asked about", t => {
   const lab = settledRepo(t, {})
   recordBuildHosts(lab.repo, ['files.example.com'])
   assert.deepEqual(lab.consent(), { kind: 'boot' })
