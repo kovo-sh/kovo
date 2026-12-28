@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
+import { downloadErrorText } from './download-error.mjs'
 import { mirrorRegistryLogins } from './docker-registry-logins.mjs'
 import { exists, linuxArch, linuxPaths, run } from './linux-host.mjs'
 
@@ -67,9 +68,12 @@ export async function buildxWorks(ctx, p) {
 }
 
 async function download(ctx, url, sha256) {
-  const res = await ctx.fetch(url)
+  const unreachable = error => {
+    throw new Error(downloadErrorText(url, error), { cause: error })
+  }
+  const res = await ctx.fetch(url).catch(unreachable)
   if (!res.ok) throw new Error(`download failed: ${url} -> HTTP ${res.status}`)
-  const bytes = new Uint8Array(await res.arrayBuffer())
+  const bytes = new Uint8Array(await res.arrayBuffer().catch(unreachable))
   const got = createHash('sha256').update(bytes).digest('hex')
   if (got !== sha256) throw new Error(`SHA-256 mismatch for ${url}: expected ${sha256}, got ${got}`)
   return bytes

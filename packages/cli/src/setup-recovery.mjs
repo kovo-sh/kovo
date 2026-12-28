@@ -1,3 +1,4 @@
+// @ts-check
 // `kovo setup` step helpers: remediation shapes, the model_key step (piped key or background browser sign-in) and
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-jobs.mjs`).
 import { existsSync } from 'node:fs'
@@ -8,7 +9,7 @@ import { resolveConnection } from './rpc.mjs'
 import { SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack.mjs'
-import { CliError } from './util.mjs'
+import { assertNever, CliError } from './util.mjs'
 
 export const STEP_COMMAND_RESUME = 'kovo setup --json'
 export const RESUME = 'kovo setup --json --resume'
@@ -23,9 +24,9 @@ export function withJsonFlag(command) {
 }
 export const normalizeRemediation = items =>
   items.map(item => remediation(item.text ?? item.title ?? item.why, item.command))
-export const completed = details => ({ kind: 'done', details })
-export const failed = (reason, fixes) => ({ kind: 'failed', reason, remediation: fixes })
-export const needsHuman = (reason, action) => ({ kind: 'needs_human', reason, action })
+export const completed = details => ({ kind: /** @type {const} */ ('done'), details })
+export const failed = (reason, fixes) => ({ kind: /** @type {const} */ ('failed'), reason, remediation: fixes })
+export const needsHuman = (reason, action) => ({ kind: /** @type {const} */ ('needs_human'), reason, action })
 export const FINISH_MODEL_KEY = SKIPPABLE_STEPS.model_key
 export function skippedFixes(state) {
   return state.steps.model_key.status === 'skipped'
@@ -46,7 +47,8 @@ const modelKeyFixes = command => [
 /**
  * The URL of a browser sign-in listener that is still waiting, else null. Over SSH (without `--browser-signin`) a
  * localhost link would open on the wrong computer, so none is offered.
- * @param {object} ctx @param {string} home @param {object} flags @returns {string | null}
+ * @param {import('./setup-jobs.mjs').JobCtx} ctx @param {string} home @param {object} flags
+ * @returns {string | null}
  */
 export function liveSignInUrl(ctx, home, flags) {
   if (isRemoteSession(ctx.env) && !flags['browser-signin']) return null
@@ -183,28 +185,47 @@ export async function connectModel(ctx, home, flags, deps) {
   }
 }
 
-/** Map a non-ready runtime result to the envelope of `step` (shared by `start` and live-state recovery). */
+/**
+ * @typedef {Awaited<ReturnType<typeof import('./runtime/linux.mjs').install | typeof import('./runtime/macos.mjs').install
+ *   | typeof import('./runtime/windows.mjs').install
+ *   | ReturnType<typeof import('./runtime/linux-vm-runtime.mjs').createVmRuntime>['install']>>} InstallResult every sandbox's
+ * @typedef {Exclude<InstallResult, { kind: 'ready' }> | { kind: 'missing', plan: string }} RuntimeIssue why the sandbox does
+ *   not run; `missing`: starting it found it not installed
+ * @typedef {{ kind: 'ready', engine: string, reuse?: import('./runtime/macos.mjs').Reuse }} RuntimeReady
+ */
+
+/**
+ * Map a non-ready runtime result to the envelope of `step` (shared by `start` and live-state recovery).
+ * @param {Function} emit @param {import('./setup-state.mjs').SetupState} state @param {import('./setup-state.mjs').SetupStep} step
+ * @param {RuntimeIssue} result
+ */
 export function emitRuntimeIssue(emit, state, step, result) {
   const issue = runtimeOutcome(result)
+  if (issue.kind === 'done') throw new CliError('Unexpected ready sandbox: it is no issue.')
   const command = STEP_COMMANDS[step]
   const next =
     issue.kind === 'failed'
-      ? { kind: 'run', step, command }
-      : { kind: 'needs_human', step, reason: issue.reason, action: issue.action, command }
+      ? { kind: /** @type {const} */ ('run'), step, command }
+      : { kind: /** @type {const} */ ('needs_human'), step, reason: issue.reason, action: issue.action, command }
   return emit(
     issue.kind === 'failed' ? 'env_missing' : 'needs_human',
     issue.reason,
-    { ...stoppedData(state, next), ...issue.data },
-    issue.fixes ?? issue.remediation ?? [remediation(issue.action)],
+    { ...stoppedData(state, next), ...('data' in issue ? issue.data : {}) },
+    issue.kind === 'failed' ? issue.remediation : 'fixes' in issue ? issue.fixes : [remediation(issue.action)],
   )
 }
 
+/**
+ * A sandbox result as a setup step outcome: what an install returned, what its background job stored, or why the engine
+ * did not start.
+ * @param {RuntimeReady | RuntimeIssue | import('./setup-jobs.mjs').JobError} result
+ */
 export function runtimeOutcome(result) {
   switch (result.kind) {
     case 'ready':
       // A runtime that reused a sandbox from an earlier install says so (`details.notice`), never silently.
       return completed(
-        result.reuse?.kind === 'reused' ? { engine: result.engine, notice: result.reuse.notice } : { engine: result.engine },
+        'reuse' in result && result.reuse?.kind === 'reused' ? { engine: result.engine, notice: result.reuse.notice } : { engine: result.engine },
       )
     case 'blocked':
       // With a root script the reason lists its changes and their undo: never cut short.
@@ -226,12 +247,22 @@ export function runtimeOutcome(result) {
       if ('reason' in result)
         return { ...needsHuman(result.reason, result.action), fixes: [remediation(result.action, result.resumeCommand)] }
       return {
-        kind: 'restart_required',
+        kind: /** @type {const} */ ('restart_required'),
         reason: 'Windows needs a restart to finish preparing the sandbox.',
         action: 'Restart now or later.',
       }
+    case 'missing':
+      return failed(`Kovo's sandbox is not installed on this computer. ${result.plan}`, [
+        remediation('Finish preparing the sandbox', STEP_COMMAND_RESUME),
+      ])
+    case 'error':
+      // The background job threw. Never cut: the cause is at the end of its message.
+      return failed(redactText(result.reason, { max: Number.POSITIVE_INFINITY }), [
+        ...(result.fixes ?? []),
+        remediation('Try again', STEP_COMMAND_RESUME),
+      ])
     default:
-      throw new CliError('Unexpected sandbox runtime result.')
+      return assertNever(result, 'sandbox runtime result')
   }
 }
 
@@ -240,7 +271,7 @@ export function localConnection(ctx, home) {
   // Setup installs a local stack. Do not send its provider key to a KOVO_URL override.
   const config = resolveStackConfig(ctx, home)
   return {
-    ...resolveConnection({ ...ctx, env: {} }, { home, url: config.url }),
+    ...resolveConnection({ ...ctx, env: {} }, { home, url: config.url, token: undefined }),
     origin: config.origin,
   }
 }
