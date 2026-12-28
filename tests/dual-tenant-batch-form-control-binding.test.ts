@@ -205,6 +205,18 @@ describe('a form control that is another request, or has no single reading, neve
       { body: `id[]=${FOREIGN}&op[]=delete` },
       { body: `id[]=${OWN}&id[]=${FOREIGN}&op[]=delete` },
     ],
+    'parallel list with an explicit index': [
+      { body: `id[]=${FOREIGN}&op[0]=delete` },
+      { body: `id[]=${OWN}&id[]=${FOREIGN}&op[0]=delete` },
+    ],
+    'nested parallel list with an explicit index': [
+      { body: `r[id][]=${FOREIGN}&r[op][0]=delete` },
+      { body: `r[id][]=${OWN}&r[id][]=${FOREIGN}&r[op][0]=delete` },
+    ],
+    'dotted parallel list with an explicit index': [
+      { body: `id=${FOREIGN}&op.0=delete` },
+      { body: `id=${OWN}&id=${FOREIGN}&op.0=delete` },
+    ],
     'nested parallel lists in the query': [
       { path: `${PATH}?r[op][]=delete&r[id][]=${FOREIGN}`, body: '' },
       { path: `${PATH}?r[op][]=delete&r[id][]=${OWN}&r[id][]=${FOREIGN}`, body: '' },

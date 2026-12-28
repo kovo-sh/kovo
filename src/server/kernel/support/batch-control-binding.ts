@@ -21,6 +21,7 @@ import type { BindingStep } from './impact-target.ts'
 import { readBodyJson, stableCanonicalJson } from './json-leaves.ts'
 import { sameRecordOperation } from './observed-operation.ts'
 import {
+  idempotencyHeaders,
   idempotencyScalars,
   keysIn,
   namesIdempotency,
@@ -65,17 +66,27 @@ function recordStem(key: string): string | null {
   return at < 0 ? null : [...key].slice(0, at + 1).join('')
 }
 
+/** Whether `key` spells a list position (`op[]`, `op[0]`, `r[op][0]`, `op.0`), so its value belongs to one item. */
+const namesListItem = (key: string): boolean =>
+  key
+    .replaceAll(']', '')
+    .replaceAll('.', '[')
+    .split('[')
+    .slice(1)
+    .some(part => [...part].every(c => c >= '0' && c <= '9'))
+
 /**
  * Whether a repeated key of `text` may pair with a sibling by wire order, as record-list decoders read
  * `i[][id]=1&i[][op]=a&i[][id]=2`: two or more keys repeat, another key stands between the copies, another key is a
- * member of the same record ({@link recordStem}), however often that one is sent, or another key is itself spelled as a
- * list, which index-pairing decoders zip with this one (`id[]=1&id[]=2&op[]=a` gives `op` to the first id alone).
+ * member of the same record ({@link recordStem}), however often that one is sent, or another key itself names
+ * a list position, which index-pairing decoders zip with this one (`id[]=1&id[]=2&op[]=a`, or `op[0]=a`, gives `op` to
+ * the first id alone).
  */
 function pairsByWireOrder(text: string, byKey: ReadonlyMap<string, readonly string[]>): boolean {
   const repeated = [...byKey].flatMap(([k, values]) => (values.length > 1 ? [k] : [])),
     [key] = repeated
   if (key === undefined) return false
-  if (repeated.length > 1 || [...byKey.keys()].some(k => k !== key && k.endsWith('[]'))) return true
+  if (repeated.length > 1 || [...byKey.keys()].some(k => k !== key && namesListItem(k))) return true
   const stem = recordStem(key)
   if (stem !== null && [...byKey.keys()].some(k => k !== key && k.startsWith(stem))) return true
   const wire = text
@@ -206,7 +217,11 @@ function narrowsToForeign(b: unknown, c: unknown, ids: BatchControlIds): boolean
   )
 }
 
-/** How many requested-ID carriers `c` narrows from `b`; `null` when they differ anywhere else. */
+/**
+ * How many requested-ID carriers `c` narrows from `b`; `null` when they differ anywhere else. A list narrowed beside
+ * another non-empty list of its record is no narrowing: an app that zips the two gives `{"ids":[1,2],"ops":["a"]}` its
+ * `op` for the first id alone.
+ */
 function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number | null {
   if (same(b, c)) return 0
   if (narrowsToForeign(b, c, ids)) return 1
@@ -216,6 +231,8 @@ function narrowedCarriers(b: unknown, c: unknown, ids: BatchControlIds): number 
       : isRecord(b) && isRecord(c) && same(Object.keys(b).sort(), Object.keys(c).sort())
   if (!paired) return null
   const right = c as Record<string, unknown>
+  const lists = isRecord(b) ? Object.entries(b).filter(([, v]) => Array.isArray(v) && v.length) : []
+  if (lists.length > 1 && lists.some(([k, v]) => !same(v, right[k]))) return null
   let total = 0
   for (const [k, v] of Object.entries(b as Record<string, unknown>)) {
     const n = narrowedCarriers(v, right[k], ids)
@@ -303,8 +320,10 @@ export function controlIdempotencyKeyOf(
     before = transcript.order()
   const live = (arm: HydratableEntry, sibling: HydratableEntry): boolean => {
     const own = keysOf(arm, transcript)
-    // No readable key to share: the binder itself refuses an arm whose target or body has no reading.
-    if (!differ && !own?.size) return true
+    // No key in sight to share. A key header beside an unread plane still counts: the binder may read a body custody
+    // could not render as no body.
+    if (!differ && !own?.size && idempotencyHeaders(arm.step.requestHeaders).length === 0)
+      return true
     if (own === null || mayDeclareReplay(arm)) return false
     return transcript.entries.every(e => {
       if (e.exchangeId === arm.exchangeId || before(arm, e)) return true

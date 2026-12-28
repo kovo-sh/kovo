@@ -288,6 +288,20 @@ describe('a key both arms share must not replay a third exchange either', () => 
     const res = judge({ control: {}, batch: {}, earlier: { [KEY]: 'k-old-0' } })
     assert.equal(res.confirmed, true, res.reason)
   })
+  test('a shared key header is scanned beside a body custody holds in the host carrier only', () => {
+    const over = { requestBody: undefined, requestJson: undefined }
+    const arm = (id: string, status: number, at: number): HostTranscriptEntry => {
+      const e = entryOf(stepOf(id, status, [OWN, FOREIGN], shared.control), at)
+      return {
+        ...e,
+        carrierText: `POST ${PATH}\nx: 1\n\n{"ids":[]}`,
+        step: { ...e.step, ...over },
+      }
+    }
+    const [c, b] = [arm('c', 403, 1), arm('b', 200, 2)]
+    const primer = entryOf(stepOf('e', 403, [FOREIGN], shared.control, JSON_TYPE, 'delete'), 0)
+    assert.equal(scanKeys(c, b, [primer, c, b]), 'reused')
+  })
   test('a shared key in another header or the body is scanned too', () => {
     const x = { 'X-Idempotency-Key': 'k-same' }
     assert.equal(judge({ control: x, batch: x }).confirmed, true)
