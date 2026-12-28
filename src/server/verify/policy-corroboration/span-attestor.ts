@@ -236,6 +236,17 @@ export function verifyCitedSpans(
   return citations.map((cite, i) => verifyOne(liveness, repo, cite, i))
 }
 
+/** Which lines of a file a verified span cites are executable (read at the pinned commit; throws if gone). */
+export function liveLinesAt(
+  liveness: SourceLiveness,
+  repo: PinnedRepo,
+  path: RepoRelativePath,
+): readonly boolean[] {
+  const blob = readCommittedBlob(repo, path)
+  if (blob.kind === 'rejected') throw new Error(`cited file unreadable: ${blob.reason}`)
+  return liveness.liveLines(path, blob.bytes.toString('utf8'))
+}
+
 /** A verified span's lines with every non-executable part masked (read again at the pinned commit; throws if gone). */
 export function maskedSpanText(
   liveness: SourceLiveness,

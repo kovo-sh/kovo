@@ -12,6 +12,7 @@ import type {
 export const pairedDenials = (denials: readonly SiblingDenialFact[]): readonly RouteDenialFact[] =>
   denials.map(d => {
     assert.ok(d.kind !== 'unpaired_denial', `${d.method} ${d.routeTemplate} has no served side`)
+    assert.ok(d.kind !== 'redirect_denial', `${d.method} ${d.routeTemplate} was redirected`)
     return d
   })
 
