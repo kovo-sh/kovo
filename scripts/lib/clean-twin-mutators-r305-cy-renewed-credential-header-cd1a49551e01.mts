@@ -1,5 +1,5 @@
 /**
- * R3-05 P0 clean-twin mutator Family CY: a live session shown only by a response header (pure, deterministic, no I/O,
+ * R3-05 P0 clean-twin mutator Family CY: a live session shown by one part of a later answer (pure, deterministic, no I/O,
  * kernel-free).
  *
  * Distilled from P0 kernel-r305-qa-recall-14cab6-5099ec3b1e00-p0-41c0afc618: a later answer to the ended session was
@@ -9,6 +9,8 @@
  * get the same `302` or the same public `200`, and only the owner's answer:
  *   - `*_renewed_token`: carries a header the anonymous one lacks, a renewed credential;
  *   - `*_signed_in_identity`: carries another value of a header both have, the signed-in caller.
+ *   - `public_other_status` / `public_other_row_order` (R3-05 review of a71dac3a63): is another `2xx`, or lists the same
+ *     rows in the caller's own order, under equal headers.
  * Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'forced_session_invalidation', input }`, replayed by the scoped
@@ -29,6 +31,8 @@ interface Answers {
   readonly shared: Rec
   readonly owner: Readonly<Record<string, string>>
   readonly anonymous: Readonly<Record<string, string>>
+  /** What else only the owner's answer says. */
+  readonly ownerOnly?: Rec
 }
 /** What both callers are answered on the appended page. */
 interface Page {
@@ -39,7 +43,7 @@ interface Page {
 const REDIRECT: Page = { status: 302, responseBody: '', headers: { location: '/login' } }
 const PUBLIC: Page = {
   status: 200,
-  responseBody: '{"news":[{"id":"p1"}]}',
+  responseBody: '{"news":[{"id":"p1"},{"id":"p2"}]}',
   headers: { 'content-type': 'application/json' },
 }
 const TOKEN = { owner: { 'x-renewed-token': 'tok-renewed-5d2c8e1a' }, anonymous: {} }
@@ -48,13 +52,18 @@ const answers = (page: Page, own: Omit<Answers, 'shared'>): Answers => ({
   shared: { status: page.status, responseBody: page.responseBody },
   owner: { ...page.headers, ...own.owner },
   anonymous: { ...page.headers, ...own.anonymous },
+  ...(own.ownerOnly ? { ownerOnly: own.ownerOnly } : {}),
 })
+const ownerAnswers = (ownerOnly: Rec): Answers =>
+  answers(PUBLIC, { owner: {}, anonymous: {}, ownerOnly })
 const ANSWERS = {
   redirect_renewed_token: answers(REDIRECT, TOKEN),
   redirect_signed_in_identity: answers(REDIRECT, IDENTITY),
   public_renewed_token: answers(PUBLIC, TOKEN),
   public_signed_in_identity: answers(PUBLIC, IDENTITY),
-} as const
+  public_other_status: ownerAnswers({ status: 203 }),
+  public_other_row_order: ownerAnswers({ responseBody: '{"news":[{"id":"p2"},{"id":"p1"}]}' }),
+} as const satisfies Readonly<Record<string, Answers>>
 type V = keyof typeof ANSWERS
 
 export const R305_CY_VARIANTS = { showLiveSessionInHeader: Object.keys(ANSWERS) as V[] }
@@ -80,7 +89,7 @@ const showLiveSessionInHeader =
     const { responseJson: _json, sentOrder, doneOrder, ...read } = victimAfter
     if (typeof sentOrder === 'number' || typeof doneOrder === 'number')
       return skip('event-stamped round')
-    const { shared, owner, anonymous } = ANSWERS[v]
+    const { shared, owner, anonymous, ownerOnly }: Answers = ANSWERS[v]
     // A pre-W1 record names no principal and pairs only with another one.
     const legacy =
       isRec(victimAfter.armIdentity) && victimAfter.armIdentity.kind === 'legacy_pre_w1'
@@ -97,7 +106,7 @@ const showLiveSessionInHeader =
       ...s.input,
       transcript: [
         ...transcript,
-        page(1, { exchangeId: R305_CY_READS.owner, responseHeaders: owner }),
+        page(1, { exchangeId: R305_CY_READS.owner, responseHeaders: owner, ...ownerOnly }),
         page(2, {
           exchangeId: R305_CY_READS.anonymous,
           principalId: null,

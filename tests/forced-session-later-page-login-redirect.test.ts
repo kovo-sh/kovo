@@ -340,6 +340,14 @@ describe('forced_session_invalidation over 127.0.0.1 with a later redirect of an
       res.writeHead(200, [...JSON_LINE, ...(live ? ['X-Renewed-Token', 'tok-next-5d2c8e1a'] : [])])
       res.end('{"news":[{"id":"p1"}]}')
     },
+    'another 2xx status of the same public page': (res, live) => {
+      res.writeHead(live ? 203 : 200, [...JSON_LINE])
+      res.end('{"news":[{"id":"p1"}]}')
+    },
+    'another row order of the same public page': (res, live) => {
+      res.writeHead(200, [...JSON_LINE])
+      res.end(JSON.stringify({ news: live ? ['p2', 'p1'] : ['p1', 'p2'] }))
+    },
     'a second raw Location line for the live session': (res, live) =>
       redirect(res, ['Location', '/login'], ...(live ? [['Location', '/dashboard'] as const] : [])),
     'a Location that differs past the header ceiling': (res, live) =>

@@ -1,6 +1,6 @@
 // @kernel @fixes kernel-r305-qa-recall-14cab6-5099ec3b1e00-p0-41c0afc618
 /**
- * R3-05 closed loop: a later answer that differs from the anonymous one in any response header shows the session alive, so
+ * R3-05 closed loop: a later answer that differs from the anonymous one in any response header, its status or body shows the session alive, so
  * one transient `401` never reads as an ended session. Family `r305_cy_renewed_credential_header` builds that clean twin
  * from every confirming round; the same two answers without the difference confirm.
  */
@@ -44,19 +44,20 @@ for (const p of corpus.publicDataPins)
     assert.equal(v.rejectedBy ?? null, p.expectedRejectedBy, v.reason)
   })
 
-/** `input` with the owner's appended answer carrying exactly the anonymous one's headers. */
+/** `input` with the owner's appended answer carrying exactly the anonymous one's status, body and headers. */
 function withoutDifference(input: ForcedSessionInvalidationInput): ForcedSessionInvalidationInput {
   const transcript = input.transcript as readonly ProtocolReadArm[]
-  const { responseHeaders } = transcript.find(x => x.exchangeId === R305_CY_READS.anonymous)!
+  const anon = transcript.find(x => x.exchangeId === R305_CY_READS.anonymous)!
+  const { status, responseBody, responseHeaders } = anon as Required<ProtocolReadArm>
   return {
     ...input,
     transcript: transcript.map(x =>
-      x.exchangeId === R305_CY_READS.owner ? { ...x, responseHeaders: responseHeaders! } : x,
+      x.exchangeId === R305_CY_READS.owner ? { ...x, status, responseBody, responseHeaders } : x,
     ),
   }
 }
 
-test('family r305_cy_renewed_credential_header: only the header difference rejects a confirming round', () => {
+test('family r305_cy_renewed_credential_header: only the difference rejects a confirming round', () => {
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     p => mutatorCategoryOf(p.name) === 'r305_cy_renewed_credential_header',
   )

@@ -66,7 +66,6 @@ import {
   type ReadArmDecode,
   type WireLivenessBaseline,
   type WireResponse,
-  wireResponseContinued,
 } from '../support/protocol-state-arms-view.ts'
 import { protocolStateDeleteHeld } from '../support/delete-held.ts'
 import { armIdentitiesAdmit, armIdentityOfRecord } from '../support/arm-identity-relation.ts'
@@ -921,13 +920,15 @@ function anonymousReplays(
     .map(x => ({ x, sameState: sameState(x) }))
 }
 
-/** Both answers carry the same body, each value and row. */
-const sameBody = (a: WireResponse, b: WireResponse): boolean =>
-  wireResponseContinued(a, b) && wireResponseContinued(b, a)
+/**
+ * R3-05 a71dac3a63: both answers carry the same raw body text. A decoded comparison pairs rows in any order and rounds long
+ * numbers, and either may be all that a page shows of its signed-in caller.
+ */
+const sameBody = (a: WireResponse, b: WireResponse): boolean => a.responseText === b.responseText
 
 /**
  * c60-aadc08342f: the round proves `later` read a public page, which an ended session is served too. Every anonymous
- * replay of it was served, and one of them got the very same answer (each value and row, and {@link sameHeaders}: a
+ * replay of it was served, and one of them got the very same answer (status, {@link sameBody} and {@link sameHeaders}: a
  * personalized page or a refreshed session shows the credential alive) in the same state.
  */
 function isProvenPublicRead(
@@ -950,6 +951,7 @@ function isProvenPublicRead(
       a =>
         a.planes !== null &&
         a.headers !== null &&
+        a.x.status === later.status &&
         sameBody(a.planes, planes) &&
         sameHeaders(a.headers, headers) &&
         a.sameState,
