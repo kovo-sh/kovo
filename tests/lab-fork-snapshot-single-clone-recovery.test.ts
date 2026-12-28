@@ -21,6 +21,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { promisify } from 'node:util'
@@ -113,7 +114,9 @@ describe('a run over one sealed template', () => {
 
   it('blames the clone, not the template, when the host ran out of file handles', async t => {
     const { input, starts } = await scripted(t, HEALTHY)
-    const short = Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' })
+    const short = Object.assign(new Error('EMFILE: too many open files'), {
+      errno: -constants.errno.EMFILE,
+    })
     const template = {
       ...input.template,
       get dir(): string {
@@ -181,7 +184,9 @@ it(
     const served = published(t, 'lab.fork.vm_clone_served')
     const runId = `vmrecover-${process.pid}-${Date.now().toString(36)}`
     const events: { kind: string; detail: Record<string, unknown> }[] = []
-    t.after(recordRunForkLaunches(runId, (kind, _text, detail) => void events.push({ kind, detail })))
+    t.after(
+      recordRunForkLaunches(runId, (kind, _text, detail) => void events.push({ kind, detail })),
+    )
     const [image, net] = [`kovo-vm-recover-app:${runId}`, `${runId}-net`]
     const dir = mkdtempSync(join(VM_CACHE, 'app-'))
     t.after(async () => {

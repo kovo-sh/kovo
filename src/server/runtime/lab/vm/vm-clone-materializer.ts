@@ -14,6 +14,7 @@
 import { randomUUID } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { connect } from 'node:net'
+import { constants } from 'node:os'
 import { join } from 'node:path'
 import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
 import { RunScope } from '../../../core/fx/run-scope.ts'
@@ -34,11 +35,7 @@ import {
   qmpValue,
   vmStepSignal,
 } from './vm-guest-engine.ts'
-import type {
-  VmGuestEngine,
-  VmHealthBudget,
-  VmHostPorts,
-} from './vm-guest-engine.ts'
+import type { VmGuestEngine, VmHealthBudget, VmHostPorts } from './vm-guest-engine.ts'
 import { topologyDigestOf } from './vm-machine-spec.ts'
 import { checkTemplate, templateFiles } from './vm-template-store.ts'
 import type { TemplateBinding, VmTemplate } from './vm-template-store.ts'
@@ -170,13 +167,19 @@ export interface CloneFailed {
   readonly reason: string
 }
 
-/** What `open(2)` and `read(2)` answer when this host is short of something: they say nothing about the file. */
-const HOST_SHORTAGE: ReadonlySet<unknown> = new Set(['EMFILE', 'ENFILE', 'ENOMEM'])
+/** Whether `open(2)` or `read(2)` failed because this host is short of handles or memory: that says nothing of the file. */
+function isHostShortage(err: unknown): boolean {
+  const { EMFILE, ENFILE, ENOMEM } = constants.errno
+  const errno = -((err as NodeJS.ErrnoException).errno ?? 0) // libuv negates it
+  return errno === EMFILE || errno === ENFILE || errno === ENOMEM
+}
 
 /** Whether the template is still what was sealed, and what this fork is asked for. Starts nothing. */
-async function checkedTemplate(
-  { template, binding, signal }: RestoreCloneInput,
-): Promise<
+async function checkedTemplate({
+  template,
+  binding,
+  signal,
+}: RestoreCloneInput): Promise<
   | { readonly kind: 'usable'; readonly vmstateSha256: string }
   | Exclude<CloneRestore, { readonly kind: 'restored' }>
 > {
@@ -188,9 +191,7 @@ async function checkedTemplate(
     return { kind: 'template_unusable', reason }
   } catch (err) {
     signal.throwIfAborted()
-    const kind = HOST_SHORTAGE.has((err as NodeJS.ErrnoException).code)
-      ? 'clone_failed'
-      : 'template_unusable'
+    const kind = isHostShortage(err) ? 'clone_failed' : 'template_unusable'
     return { kind, reason: `VM clone restore: template: ${errorText(err)}` }
   }
 }
