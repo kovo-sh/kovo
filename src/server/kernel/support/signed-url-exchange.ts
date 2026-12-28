@@ -194,7 +194,8 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
           writeHintReason = 's3_presigned_post_fields'
         }
       }
-      deferred.push(child)
+      // A member name is response text too: escaped (`https:\/\/`), only its decoded reading shows the URL it holds.
+      deferred.push(k, child)
     }
     for (let i = deferred.length - 1; i >= 0; i--) pending.push(deferred[i])
   }
