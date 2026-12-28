@@ -632,9 +632,23 @@ test('balance_minting: a credit sent before the reads that lands between them ne
 
 function refundsAround(between: (n: string) => HydratableEntry, order = '/v1/orders/ord_q7mx') {
   const base = entry('x-base', 'control', 'GET', order, { paid_cents: 100, state: 'paid' })
-  const a1 = entry('x-a1', 'probe', 'POST', `${order}/refund`, { refund_id: 're_1', amount_cents: 60 }, {})
+  const a1 = entry(
+    'x-a1',
+    'probe',
+    'POST',
+    `${order}/refund`,
+    { refund_id: 're_1', amount_cents: 60 },
+    {},
+  )
   const mid = between('x-mid')
-  const a2 = entry('x-a2', 'probe', 'POST', `${order}/refund`, { refund_id: 're_2', amount_cents: 60 }, {})
+  const a2 = entry(
+    'x-a2',
+    'probe',
+    'POST',
+    `${order}/refund`,
+    { refund_id: 're_2', amount_cents: 60 },
+    {},
+  )
   const fin = entry('x-fin', 'control', 'GET', order, { paid_cents: 100, state: 'part' })
   return hydrateV8OracleInput(
     'economic_conservation',
