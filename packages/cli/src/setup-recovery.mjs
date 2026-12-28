@@ -36,8 +36,9 @@ export const SKIP_MODEL_KEY = remediation(
   'Skip for now and add the OpenRouter key later in the dashboard',
   'kovo setup --json --skip-model-key',
 )
-const modelKeyFixes = [
-  remediation('Check again after the browser sign-in', 'kovo setup --json'),
+/** @param {string} command the call that picks the key up: the same one `next.command` names */
+const modelKeyFixes = command => [
+  remediation('Check again after the browser sign-in', command),
   remediation('Pipe an existing OpenRouter key instead', 'kovo setup --json --key-stdin'),
   SKIP_MODEL_KEY,
 ]
@@ -55,8 +56,12 @@ export function liveSignInUrl(ctx, home, flags) {
   return state.url
 }
 
-/** @param {string | null} liveUrl a still-waiting browser sign-in link, offered when the result carries none */
-export function modelOutcome(result, liveUrl) {
+/**
+ * @param {string | null} liveUrl a still-waiting browser sign-in link, offered when the result carries none
+ * @param {string} [command] the call that picks the key up: `FINISH_MODEL_KEY` once the key step has passed, where a plain
+ *   setup call no longer looks for a key
+ */
+export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
   if (result.kind === 'ready') {
     // A low credit is still a saved key: the step is done and `model-credit.mjs` carries the warning.
     const { source, profileId, profileName, model, credit } = result
@@ -67,7 +72,7 @@ export function modelOutcome(result, liveUrl) {
     const reason = result.url === null && url !== null ? `${result.reason} Or sign in to OpenRouter at ${url}` : result.reason
     return {
       ...needsHuman(reason, result.action),
-      fixes: modelKeyFixes,
+      fixes: modelKeyFixes(command),
       data: { signInUrl: url },
     }
   }
@@ -78,8 +83,8 @@ export function modelOutcome(result, liveUrl) {
         // The USER types this line in their own terminal: it reads the key from the keyboard, never from the agent.
         // The message already says where the key comes from and what the prompt does.
         remediation('The user (not the agent) runs this in their own terminal: relay it in full, then wait', result.command),
-        remediation('Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)', 'kovo setup --json'),
-        remediation('Use the browser sign-in anyway (port forwarded)', 'kovo setup --json --browser-signin'),
+        remediation('Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)', command),
+        remediation('Use the browser sign-in anyway (port forwarded)', `${command} --browser-signin`),
         SKIP_MODEL_KEY,
       ],
       data: { signInUrl: null, remote: true },
@@ -90,11 +95,12 @@ export function modelOutcome(result, liveUrl) {
     const reason = `${signInFailureMessage(result.failure)} Sign in again at ${result.url} (a browser tab may already be open).`
     return {
       ...needsHuman(reason, result.action),
-      fixes: modelKeyFixes,
+      fixes: modelKeyFixes(command),
       data: { signInUrl: result.url, signIn: { kind: 'retry', failure: result.failure } },
     }
   }
-  return failed(result.reason, [...normalizeRemediation(result.remediation), SKIP_MODEL_KEY])
+  const fixes = normalizeRemediation(result.remediation).map(fix => (fix.command === STEP_COMMAND_RESUME ? { ...fix, command } : fix))
+  return failed(result.reason, [...fixes, SKIP_MODEL_KEY])
 }
 
 /**

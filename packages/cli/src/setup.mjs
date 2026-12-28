@@ -3,7 +3,6 @@ import { rmSync } from 'node:fs'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { JOB_STARTING } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
@@ -15,7 +14,6 @@ import {
   advance,
   applyOutcome,
   isPassed,
-  labProjectId,
   loadSetupState,
   modelKeyChoice,
   nextStep,
@@ -48,6 +46,7 @@ import {
   connectModel,
   emitRuntimeIssue,
   failed,
+  FINISH_MODEL_KEY,
   keyRedoData,
   localConnection,
   liveSignInUrl,
@@ -68,7 +67,6 @@ import {
   installRuntimeJob,
   JOB_WAIT_MS,
   LAB_BOOT,
-  labBootTask,
   labData,
   kovoFixes,
   labBootFixes,
@@ -77,9 +75,9 @@ import {
   pollLabTask,
   pollTask,
   progressText,
-  rebootLab,
   reviveLab,
   reviveStack,
+  setupLabBoot,
   startRevival,
 } from './setup-jobs.mjs'
 import { CliError } from './util.mjs'
@@ -248,13 +246,13 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const live = await reviveStack(local, home, state, deps, deadline, announce, reader)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
-  const lab = live.lab === 'proven' ? live : await reviveOrRebootLab(ctx, local, home, state, deps, deadline, announce, reader)
+  const lab = live.lab === 'proven' ? live : await reviveLab(local, home, state, deps, deadline, announce, reader)
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
   const finishSkipped = flags['model-key'] || flags['key-stdin']
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
   if (finishSkipped && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)) {
     show('model_key', true)
-    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags))
+    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags), FINISH_MODEL_KEY)
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
     if (outcome.kind !== 'done' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
     if (outcome.kind !== 'done') {
@@ -396,7 +394,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
   // before the lab answers again.
   if (!revivedOnly) {
-    const after = await reviveOrRebootLab(ctx, local, home, state, deps, deadline, announce, reader)
+    const after = await reviveLab(local, home, state, deps, deadline, announce, reader)
     if (after.kind !== 'live') return emitLabRevival(emit, state, after)
   }
   if (revivedOnly) {
@@ -443,8 +441,7 @@ function emitStopped(emit, state, step, outcome) {
   )
 }
 
-/** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>
- *   | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>} lab */
+/** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' }>} lab */
 function emitLabRevival(emit, state, lab) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
   const stopped = stoppedData(state, { kind: 'run', step: 'lab_boot', command: LAB_BOOT })
@@ -467,28 +464,6 @@ function emitLabRevival(emit, state, lab) {
     remediation('Boot the lab again', LAB_BOOT),
   ])
 }
-
-/**
- * Restore a booted lab that went down; boot it again (reusing setup's project) when Kovo has no record of it, or join
- * the reboot already under way.
- * @param {import('./setup-jobs.mjs').JobReader} reader
- * @returns {Promise<Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'unrecorded' }>
- *   | Extract<import('./lab-boot-consent.mjs').LabBootConsent, { kind: 'ask' }>>} `ask`: its files changed since that boot
- */
-async function reviveOrRebootLab(ctx, local, home, state, deps, deadline, announce, reader) {
-  const lab = await reviveLab(local, home, state, deps, deadline, announce, reader)
-  if (lab.kind !== 'unrecorded') return lab
-  const repo = state.app.path
-  const consent = liveLabBoot(home, repo, ctx.now()) ? { kind: 'boot' } : labBootConsent(state, repo)
-  if (consent.kind === 'ask') return consent
-  return rebootLab(local, home, setupLabBoot(state, repo), deps, deadline, announce, reader)
-}
-
-/** The boot setup itself starts: the default lab file and entry, in the project setup already registered. */
-const setupLabBoot = (state, repo) =>
-  labBootTask(repo, {
-    composeFile: LAB_COMPOSE_FILE, service: null, port: null, projectId: labProjectId(state, repo), learnBuildHosts: false,
-  })
 
 /** A start job that did not leave Kovo live. @param {import('./setup-jobs.mjs').StackRevival} started */
 function emitStart(emit, state, step, started) {

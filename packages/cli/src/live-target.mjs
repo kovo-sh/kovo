@@ -4,10 +4,10 @@
 // first scan against it stops with `needs_human` until the user's own answer is recorded by `kovo target confirm`.
 // One confirmation is kept, for one origin: confirming another URL replaces it, so changing the URL clears it.
 // The same answer records how the user wants risky requests handled during the scan (`--approvals review|auto`).
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
-import { readLabRecord } from './lab-boot.mjs'
+import { bootedLabs } from './lab-record.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { resolveHome } from './rpc.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -129,16 +129,6 @@ function readStoredTarget(home) {
 /** The server approval policy for a confirmed live target (never `yolo`). @param {LiveConfirmation} confirmation */
 export function liveApprovalPolicy(confirmation) {
   return LIVE_APPROVAL_POLICIES[confirmation.approvals]
-}
-
-/** The labs Kovo booted (`<kovoHome>/labs/*.json`). @returns {import('./lab-boot.mjs').LabRecord[]} */
-function bootedLabs(home) {
-  const dir = join(home, 'labs')
-  if (!existsSync(dir)) return []
-  return readdirSync(dir)
-    .filter(name => name.endsWith('.json'))
-    .map(name => readLabRecord(home, name.slice(0, -'.json'.length)))
-    .filter(rec => rec !== null)
 }
 
 /**

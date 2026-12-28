@@ -1,6 +1,6 @@
 // The record of a booted lab (`<kovoHome>/labs/<project>.json`): the Kovo project it registered, its origin, how to
 // restart it and the ports forwarded to it.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { isProjectId } from './lab-register.mjs'
@@ -44,6 +44,15 @@ export function readLabRecord(home, project) {
   const ports = Array.isArray(parsed.hostPorts) ? parsed.hostPorts : []
   const hostPorts = ports.filter(p => Number.isInteger(p) && p > 0 && p < 65536)
   return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts }
+}
+
+/** The labs Kovo booted (`<kovoHome>/labs/*.json`). @param {string} home @returns {LabRecord[]} */
+export function bootedLabs(home) {
+  if (!existsSync(labsDir(home))) return []
+  return readdirSync(labsDir(home))
+    .filter(name => name.endsWith('.json'))
+    .map(name => readLabRecord(home, name.slice(0, -'.json'.length)))
+    .filter(rec => rec !== null)
 }
 
 /**

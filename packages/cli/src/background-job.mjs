@@ -185,6 +185,34 @@ export function dropOutdatedReady(home, name, now) {
 }
 
 /**
+ * Take job `name` for this process, which goes on with it after the job it runs now: whoever polls sees the next job
+ * running before this one ends. False when the job has a record (it runs, or its end is unread) or is being started.
+ * @param {string} home @param {string} name @param {object} task @param {number} startedAt @returns {boolean}
+ */
+export function takeJob(home, name, task, startedAt) {
+  const release = claim(home, name, startedAt)
+  if (release === null) return false
+  try {
+    if (readJob(home, name) !== null) return false
+    recordStarted(home, name, task, startedAt, process.pid)
+    return true
+  } finally {
+    release()
+  }
+}
+
+/** Write the first record of a job, unless its process already published its own (call under the job's claim). */
+function recordStarted(home, name, task, startedAt, pid) {
+  const owner = { schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt }
+  const record = /** @type {RunningRecord} */ ({ ...owner, kind: 'running', progress: JOB_STARTING })
+  try {
+    writeFileSync(jobPath(home, name), `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' })
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error
+  }
+}
+
+/**
  * Start job `name` unless one is live, then wait until it finishes or `deadline` passes.
  * @param {JobClock} ctx @param {string} home @param {string} name @param {object} task JSON-safe task description
  * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean,
@@ -226,14 +254,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
           const startedAt = ctx.now()
           const pid = await spawnJob(home, name, task, startedAt)
           startedHere = true
-          const owner = { schema: JOB_SCHEMA, pid, identity: identityOf(pid), task, startedAt }
-          const record = /** @type {RunningRecord} */ ({ ...owner, kind: 'running', progress: JOB_STARTING })
-          try {
-            writeFileSync(jobPath(home, name), `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' })
-          } catch (error) {
-            // The job already published its own first record.
-            if (error?.code !== 'EEXIST') throw error
-          }
+          recordStarted(home, name, task, startedAt, pid)
         }
       } finally {
         release()

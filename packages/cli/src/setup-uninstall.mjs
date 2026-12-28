@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { pendingKeyFile } from './openrouter-signin.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -20,12 +20,32 @@ function kvmGroupNote(change) {
   return ` Optional: ${change.user} is still in the kvm group, which Kovo's setup asked for. To undo that, ${change.remove}.`
 }
 
+/**
+ * What is still on this computer although Kovo is gone, and why; '' when nothing is.
+ * @param {{ wsl: 'kept' | 'none', labFolders: { path: string, env: boolean }[] }} kept
+ * @param {string | null} dataFolder Kovo's own folder when it was kept
+ */
+function stillHereNote({ wsl, labFolders }, dataFolder) {
+  const things = [
+    ...(dataFolder === null ? [] : [`${dataFolder} (Kovo's settings and scan data, for a later install)`]),
+    ...labFolders.map(({ path, env }) =>
+      `${path} (the lab files of your app${env ? ', with the lab\'s secrets in its .env' : ''}: they are part of your ` +
+        'project, so only you can decide to delete them)'),
+    ...(wsl === 'none' ? [] : [
+      'Windows Subsystem for Linux (WSL), which Kovo turned on (other software may use it by now; if nothing does, ' +
+        '`wsl --uninstall` removes it)',
+    ]),
+  ]
+  return things.length === 0 ? '' : ` Still on this computer: ${things.join('; ')}.`
+}
+
 export async function cmdUninstall(ctx, flags) {
   return onboardingCommand(ctx, flags, 'uninstall', async emit => {
     const home = resolveHome(ctx)
-    const { result, preserveRuntime, keptPackages, kvmGroup } = await uninstallLocal(ctx, home, Boolean(flags.purge))
-    const data = { ...result, keptPackages, kvmGroup }
-    const note = `${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
+    const { result, preserveRuntime, keptPackages, kvmGroup, ...kept } = await uninstallLocal(ctx, home, Boolean(flags.purge))
+    const data = { ...result, keptPackages, kvmGroup, ...kept }
+    const dataFolder = !flags.purge && existsSync(home) ? home : null
+    const note = `${stillHereNote(kept, dataFolder)}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     if (result.kind === 'uninstalled') {
       // A future reinstall must start the stopped stack again.
       if (!flags.purge) {
