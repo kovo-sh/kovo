@@ -233,7 +233,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
   }
   const signal = new AbortController().signal
 
-  it('a reply that filed no report is asked once more; a second silence is decode_failed', async () => {
+  it('a reply that filed no report is asked again; a third silence is decode_failed', async () => {
     const recovered = checkOver(
       () => silent,
       () => filed('consistent'),
@@ -242,9 +242,10 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     const mute = checkOver(
       () => silent,
       () => silent,
+      () => silent,
     )
     assert.equal((await mute.verify('a', signal)).kind, 'decode_failed')
-    assert.equal(mute.calls(), 2)
+    assert.equal(mute.calls(), 3)
   })
 
   it('a contradiction is never re-asked; neither is a self-contradicting report', async () => {

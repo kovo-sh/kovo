@@ -152,9 +152,10 @@ describe('2. a check that gives no usable report says which way it failed', () =
     assert.deepEqual(end, abstains('span_claim_self_inconsistent', 2, 0))
   })
 
-  test('CLEAN: an unreadable check is asked once more, never the reviewer', async t => {
-    const { end } = await reviewed(t, [WRONG, UNREADABLE, UNREADABLE, RIGHT, CONSISTENT])
-    assert.deepEqual(end, abstains('span_claim_decode_failed', 3, 0))
+  test('CLEAN: an unreadable check is asked twice more, never the reviewer', async t => {
+    const unread = [UNREADABLE, UNREADABLE, UNREADABLE]
+    const { end } = await reviewed(t, [WRONG, ...unread, RIGHT, CONSISTENT])
+    assert.deepEqual(end, abstains('span_claim_decode_failed', 4, 0))
   })
 })
 

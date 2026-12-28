@@ -4,13 +4,14 @@
  * model; Flash-only policy enforced by `attorneyPoolOf`), with a system prompt + one user message and the single
  * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label.
  *
- * A reply no single report can be read from (`decode_failed`) settled nothing, so the same claims are asked once more in a
- * fresh context, and that reply is final. Every report that could be read is final at once: asking again would re-roll a
- * verdict until it passes.
+ * A reply no single report can be read from (`decode_failed`) settled nothing, so the same claims are asked again in a
+ * fresh context, with `REPORT_FORMAT_REMINDER` after them, until `SWARM_EMPTY_RESPONSE_RETRIES` re-asks are spent. Every
+ * report that could be read is final at once: asking again would re-roll a verdict until it passes.
  * A claim is held only while its call is live: an identical overlapping claim is refused `decode_failed`, and a failed,
  * aborted or unsettled one releases its hold, so a later retry is served.
  */
 import { assertNever } from '../../shared/run-status.ts'
+import { SWARM_EMPTY_RESPONSE_RETRIES } from '../core/budgets/run-safety-budgets-swarm.ts'
 import type { FactCheckWatch } from '../observability/post-loop-verdict-records.ts'
 import type {
   SwarmLlmPort,
@@ -51,6 +52,16 @@ export interface SpanClaimMessages {
 export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaimMessages => ({
   system: spanClaimSystemPromptOf(input.review, input.scope),
   user: spanClaimUserMessageOf(input),
+})
+
+/** Ends a re-asked check's user message. It states the reply's form alone, so it favors no verdict. */
+const REPORT_FORMAT_REMINDER = `\
+REPLY FORMAT: reply with exactly one ${SPAN_CLAIM_TOOL_NAME} tool call and no other text. Its arguments are one complete
+JSON object that matches the tool's schema, with no other keys.`
+
+const remindedOf = ({ system, user }: SpanClaimMessages): SpanClaimMessages => ({
+  system,
+  user: `${user}\n\n${REPORT_FORMAT_REMINDER}`,
 })
 
 type FiledReports = SwarmLlmResponse['toolCalls']
@@ -118,18 +129,23 @@ export function liveSpanClaimCheckOf<Input>(
       return { kind: 'decode_failed', detail: 'an identical span claim is already being checked' }
     live.add(claim)
     try {
-      const first = await ask(messages, signal, watch)
-      switch (first.kind) {
-        case 'consistent':
-        case 'contradicted':
-        case 'self_inconsistent':
-        case 'not_established':
-          return first
-        case 'decode_failed':
-          return signal.aborted ? first : await ask(messages, signal, watch)
-        default:
-          return assertNever(first, 'SpanClaimFinding')
+      let finding = await ask(messages, signal, watch)
+      for (let retry = 0; retry < SWARM_EMPTY_RESPONSE_RETRIES; retry += 1) {
+        switch (finding.kind) {
+          case 'consistent':
+          case 'contradicted':
+          case 'self_inconsistent':
+          case 'not_established':
+            return finding
+          case 'decode_failed':
+            if (signal.aborted) return finding
+            finding = await ask(remindedOf(messages), signal, watch)
+            break
+          default:
+            return assertNever(finding, 'SpanClaimFinding')
+        }
       }
+      return finding
     } finally {
       live.delete(claim)
     }

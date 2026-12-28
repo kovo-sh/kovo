@@ -30,7 +30,7 @@
  *      a report that contradicts itself abstains at once (`span_claim_self_inconsistent`). A claim the evidence contradicts
  *      or does not establish goes back once, word for word, into the still open conversation, and the whole check runs again
  *      on the corrected call; a second such finding abstains (`span_claim_mismatch`, `span_claim_not_established`). An
- *      unreadable report is asked of the check once more, never of the reviewer (`span_claim_decode_failed`). The mint
+ *      unreadable report is asked of the check again, never of the reviewer (`span_claim_decode_failed`). The mint
  *      requires its finding, so no conviction settles unchecked.
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.

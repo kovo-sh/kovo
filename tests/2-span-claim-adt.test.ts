@@ -2,7 +2,7 @@
  * Rung 1 (<5s, `$0`, loopback only): the five findings of the span-claim check, and what each one still allows.
  *   - `self_inconsistent`: final. No second check call, nothing back to the reviewer, no fresh conversation;
  *   - `contradicted`, `not_established`: back to the reviewer once, then the whole check again;
- *   - `decode_failed`: the check alone is asked once more.
+ *   - `decode_failed`: the check alone is asked again, at most twice.
  * Only `consistent` convicts. The check also reads which fork each recorded exchange ran on.
  * Whether the live model picks the right verdict is a live property, not measured here.
  */
@@ -66,7 +66,7 @@ function allowedBy(kind: Kind): { readonly checks: number; readonly sentBack: nu
     case 'not_established':
       return { checks: 2, sentBack: 1 }
     case 'decode_failed':
-      return { checks: 2, sentBack: 0 }
+      return { checks: 3, sentBack: 0 }
     default:
       return assertNever(kind, 'SpanClaimFinding')
   }
@@ -228,10 +228,10 @@ describe('2. what each finding still allows, over the real close and provider tr
         [NOT_ESTABLISHED, 'span_claim_not_established', 2],
         [CONTRADICTED, 'span_claim_mismatch', 2],
         [SELF_INCONSISTENT, 'span_claim_self_inconsistent', 2],
-        // The check's own one retry, still nothing to the reviewer.
-        [UNKNOWN_VERDICT, 'span_claim_decode_failed', 3],
+        // The check's own two retries, still nothing to the reviewer.
+        [UNKNOWN_VERDICT, 'span_claim_decode_failed', 4],
       ] as const) {
-        const rest = checks === 3 ? [checked(again), checked(again)] : [checked(again)]
+        const rest = Array.from({ length: checks - 1 }, () => checked(again))
         const r = await reviewed(t, [
           ...[submits(FIRST), checked(report), submits(CORRECTED), ...rest],
           ...[submits(FIRST), checked(CONSISTENT)],
@@ -241,13 +241,14 @@ describe('2. what each finding still allows, over the real close and provider tr
       }
     })
 
-  test('decode_failed: one more check call, never the reviewer', async t => {
+  test('decode_failed: at most two more check calls, never the reviewer', async t => {
     const kept = await reviewed(t, [
       ...[submits(FIRST), checked(UNKNOWN_VERDICT), checked(CONSISTENT)],
     ])
     assert.deepEqual([kept.outcomes, kept.sentBack, kept.bodies.length], [{ judged: 1 }, 0, 3])
     const lost = await reviewed(t, [
       ...[submits(FIRST), checked(UNKNOWN_VERDICT), checked(UNKNOWN_VERDICT)],
+      checked(UNKNOWN_VERDICT),
       ...[checked(CONSISTENT), submits(CORRECTED), checked(CONSISTENT)],
     ])
     const { checks, sentBack } = allowedBy('decode_failed')
