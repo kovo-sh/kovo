@@ -2,7 +2,7 @@
 // Kovo pulls (and records as its own) only what is missing, and an image that cannot be used is reported, not replaced.
 // The engine is an in-memory fake, except in the last test, which uses a throwaway image on this computer's Docker.
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -71,7 +71,8 @@ function fakeDocker(t, { images = {}, runs = ['linux/amd64', 'linux/386'], damag
     }
     if (verb === 'version') return ok('linux/amd64\n')
     if (verb === 'context') return ok('desktop-linux\n')
-    if (verb === 'buildx' && ref === 'desktop-linux') return ok(`Name: x\nPlatforms: ${runs.join(', ')}\n`)
+    if (verb === 'buildx' && ref === 'desktop-linux')
+      return ok(`Name: x\nPlatforms: ${runs.join(', ')}\n`)
     return assert.fail(`unexpected docker ${args.join(' ')}`)
   }
   const runner = async (_command, args) => {
@@ -96,7 +97,11 @@ async function stage(t, docker, ref, home = temp(t)) {
       composeArgv: args => ['docker', 'compose', ...args],
     },
   })
-  const result = await stageBaseImages(labEngine(ctx, home), { home, project: PROJECT, plan: plan(ref) })
+  const result = await stageBaseImages(labEngine(ctx, home), {
+    home,
+    project: PROJECT,
+    plan: plan(ref),
+  })
   return { result, home }
 }
 const builtOn = (result, ref) =>
@@ -114,7 +119,9 @@ test('an image the engine has is built on as it is: no pull, its tag stays, and 
 })
 
 test("a missing image is pulled once and recorded as Kovo's; the next boot uses it", async t => {
-  const docker = fakeDocker(t, { images: { 'node:20': { id: sha('other'), platform: 'linux/amd64' } } })
+  const docker = fakeDocker(t, {
+    images: { 'node:20': { id: sha('other'), platform: 'linux/amd64' } },
+  })
   const { result, home } = await stage(t, docker, NODE)
   assert.equal(result.kind, 'staged', JSON.stringify(result))
   assert.deepEqual(pulledImages(home), [NODE])
@@ -144,7 +151,10 @@ test('an image for a processor type this Docker cannot run: the message says so 
   const docker = fakeDocker(t, { images: { [NODE]: { ...users } } })
   const { result, home } = await stage(t, docker, NODE)
   assert.equal(result.kind, 'failed')
-  assert.match(result.reason, /node:22-bookworm-slim in your Docker is for linux\/arm64\/v8, but this Docker runs linux\/amd64/)
+  assert.match(
+    result.reason,
+    /node:22-bookworm-slim in your Docker is for linux\/arm64\/v8, but this Docker runs linux\/amd64/,
+  )
   assert.match(result.reason, /`docker pull --platform linux\/amd64 node:22-bookworm-slim`/)
   assert.deepEqual(docker.pulls(), [])
   assert.deepEqual(docker.images[NODE], users)
@@ -183,7 +193,10 @@ test('a damaged image, or one Docker cannot describe, is reported with what to d
   ]) {
     const { result, home } = await stage(t, docker, NODE)
     assert.equal(result.kind, 'failed')
-    assert.match(result.reason, /could not read the base image node:22-bookworm-slim .*content digest not found/)
+    assert.match(
+      result.reason,
+      /could not read the base image node:22-bookworm-slim .*content digest not found/,
+    )
     assert.match(result.reason, /`docker pull node:22-bookworm-slim`/)
     assert.deepEqual(docker.pulls(), [])
     assert.deepEqual(pulledImages(home), [])
@@ -197,11 +210,14 @@ test('kovo upgrade pulls only the Kovo images that are missing', async t => {
   const out = []
   const runner = async (_command, args) => {
     if (args[0] === 'pull') pulls.push(args[1])
-    if (args[0] === 'version') return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
+    if (args[0] === 'version')
+      return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
     if (args[0] === 'compose' && args[1] === 'version') return ok('v2.40.0\n')
-    if (args[0] === 'image') return args.at(-1) === DEFAULT_KOVO_IMAGE ? ok('sha256:1\n') : no('No such image')
+    if (args[0] === 'image')
+      return args.at(-1) === DEFAULT_KOVO_IMAGE ? ok('sha256:1\n') : no('No such image')
     if (args.includes('ps')) return ok('kovoid\n')
-    if (args[0] === 'inspect') return ok(JSON.stringify({ 'org.opencontainers.image.version': DEFAULT_IMAGE_TAG }))
+    if (args[0] === 'inspect')
+      return ok(JSON.stringify({ 'org.opencontainers.image.version': DEFAULT_IMAGE_TAG }))
     return ok()
   }
   const ctx = createContext({
@@ -212,7 +228,7 @@ test('kovo upgrade pulls only the Kovo images that are missing', async t => {
     fetch: async () => {
       throw new TypeError('fetch failed')
     },
-    write: text => out.push(text),
+    stdout: text => out.push(text),
     installSource: () => ({ kind: 'package' }),
   })
   const code = await cmdUpgrade(ctx, { dir: home, wait: false, json: true })
@@ -220,41 +236,43 @@ test('kovo upgrade pulls only the Kovo images that are missing', async t => {
   assert.deepEqual(pulls, [DEFAULT_WORKER_IMAGE])
 })
 
-const dockerHere = await new Promise(done => {
-  execFile('docker', ['version', '--format', '{{.Server.Version}}'], { timeout: 10_000 }, error => done(!error))
-})
+const realDocker = args => {
+  const res = spawnSync('docker', args, { encoding: 'utf8', timeout: 60_000 })
+  return { code: res.status ?? 1, stdout: res.stdout ?? '', stderr: res.stderr ?? '' }
+}
+const dockerHere = realDocker(['version', '--format', '{{.Server.Version}}']).code === 0
 
-test('on a real Docker: a tag that is there is exported as it is and still names the same image', { skip: !dockerHere && 'no Docker here' }, async t => {
-  const run = args =>
-    new Promise(done => {
-      execFile('docker', args, { timeout: 60_000 }, (error, stdout, stderr) =>
-        done({ code: error ? 1 : 0, stdout, stderr }))
-    })
-  // A registry name that never resolves: a pull could only fail.
-  const ref = `kovo-test.invalid/throwaway:${randomUUID()}`
-  const home = temp(t)
-  const rootfs = temp(t)
-  writeFileSync(join(rootfs, 'hello'), 'hello\n')
-  const tar = join(temp(t), 'rootfs.tar')
-  execFileSync('tar', ['-cf', tar, '-C', rootfs, 'hello'])
-  t.after(() => run(['image', 'rm', ref]))
-  const made = await run(['import', tar, ref])
-  assert.equal(made.code, 0, made.stderr)
-  const idOf = async () => (await run(['image', 'inspect', '--format', '{{.Id}}', ref])).stdout.trim()
-  const before = await idOf()
+test(
+  'on a real Docker: a tag that is there is exported as it is and still names the same image',
+  { skip: !dockerHere && 'no Docker here' },
+  async t => {
+    // A registry name that never resolves: a pull could only fail.
+    const ref = `kovo-test.invalid/throwaway:${randomUUID()}`
+    const home = temp(t)
+    const rootfs = temp(t)
+    writeFileSync(join(rootfs, 'hello'), 'hello\n')
+    const tar = join(temp(t), 'rootfs.tar')
+    execFileSync('tar', ['-cf', tar, '-C', rootfs, 'hello'])
+    t.after(() => realDocker(['image', 'rm', ref]))
+    const made = realDocker(['import', tar, ref])
+    assert.equal(made.code, 0, made.stderr)
+    const idOf = () =>
+      (realDocker(['image', 'inspect', '--format', '{{.Id}}', ref])).stdout.trim()
+    const before = idOf()
 
-  const calls = []
-  const runner = async (_command, args) => {
-    calls.push(args[0])
-    return run(args)
-  }
-  const { result } = await stage(t, { runner }, ref, home)
-  assert.equal(result.kind, 'staged', JSON.stringify(result))
-  assert.ok(!calls.includes('pull'))
-  const layout = join(home, 'lab-images', PROJECT, '0')
-  const manifest = builtOn(result, ref).split('@sha256:')[1]
-  assert.ok(readdirSync(join(layout, 'blobs', 'sha256')).includes(manifest))
-  assert.ok(JSON.parse(readFileSync(join(layout, 'index.json'), 'utf8')).manifests.length === 1)
-  assert.equal(await idOf(), before)
-  assert.deepEqual(pulledImages(home), [])
-})
+    const calls = []
+    const runner = async (_command, args) => {
+      calls.push(args[0])
+      return realDocker(args)
+    }
+    const { result } = await stage(t, { runner }, ref, home)
+    assert.equal(result.kind, 'staged', JSON.stringify(result))
+    assert.ok(!calls.includes('pull'))
+    const layout = join(home, 'lab-images', PROJECT, '0')
+    const manifest = builtOn(result, ref).split('@sha256:')[1]
+    assert.ok(readdirSync(join(layout, 'blobs', 'sha256')).includes(manifest))
+    assert.ok(JSON.parse(readFileSync(join(layout, 'index.json'), 'utf8')).manifests.length === 1)
+    assert.equal(idOf(), before)
+    assert.deepEqual(pulledImages(home), [])
+  },
+)
