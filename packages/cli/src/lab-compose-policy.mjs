@@ -69,6 +69,54 @@ const isUnset = v =>
   (Array.isArray(v) && v.length === 0) ||
   (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0)
 
+const always = () => true
+/**
+ * The only settings of a lab network a lab file may give, with the values that are fine. Kovo owns the rest: it seals the
+ * network on a fixed subnet, and the wall that keeps labs off the engine's machine (`runtime/lab-wall.mjs`) knows it by
+ * the bridge name Docker makes. So another driver, any `driver_opts` (bridge name, `enable_icc`, `gateway_mode_*`), IPv6
+ * and any key a newer Compose adds are refused. `external` / `name` have their own check below, `ipam.config` one in
+ * `egressViolations`.
+ * @type {ReadonlyMap<string, (value: unknown) => boolean>}
+ */
+const LAB_NETWORK_SETTINGS = new Map([
+  ['name', always],
+  ['external', always],
+  ['internal', always],
+  ['attachable', always],
+  ['labels', always],
+  ['driver', v => v === 'bridge'],
+  ['enable_ipv4', v => v === true],
+  ['enable_ipv6', v => v === false],
+  ['ipam.config', always],
+  ['ipam.driver', v => v === 'default'],
+])
+/** The same for how one service joins a lab network: no address of its own (the gate has a fixed one), no driver options. */
+const LAB_ENDPOINT_SETTINGS = new Map(
+  ['aliases', 'priority', 'gw_priority', 'interface_name', 'mac_address'].map(key => [key, always]),
+)
+/** Settings that hold settings: each key inside is judged, and named, on its own. */
+const NESTED_NETWORK_SETTINGS = Object.freeze(['driver_opts', 'ipam'])
+
+/**
+ * The settings in `config` that `allowed` does not list, as `{ path, key, value }` (`key`: the last name in `path`).
+ * @param {any} config a normalized network, or a service's entry for one @param {typeof LAB_NETWORK_SETTINGS} allowed
+ */
+function refusedNetworkSettings(config, allowed) {
+  const settings = Object.entries(config ?? {}).flatMap(([key, value]) =>
+    NESTED_NETWORK_SETTINGS.includes(key) && value !== null && typeof value === 'object'
+      ? Object.entries(value).map(([inner, v]) => ({ path: `${key}.${inner}`, key: inner, value: v }))
+      : [{ path: key, key, value }],
+  )
+  return settings.filter(({ path, value }) => {
+    // Not `isUnset`: `false` is a choice here (`enable_ipv4: false`).
+    const empty = value === null || value === undefined || (typeof value === 'object' && Object.keys(value).length === 0)
+    return !empty && allowed.get(path)?.(value) !== true
+  })
+}
+const KOVO_SETS_NETWORKS = 'but Kovo sets up the lab networks itself'
+/** @param {unknown} value */
+const shownSetting = value => (typeof value === 'object' ? '' : `: ${value}`)
+
 /** Engine paths are POSIX, except Windows drive paths from Docker Desktop. */
 const pathApi = p => (/^[A-Za-z]:[\\/]/.test(p) ? win32 : posix)
 
@@ -292,6 +340,17 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         )
       }
     }
+    for (const [net, joined] of Object.entries(svc.networks ?? {})) {
+      for (const { path, key, value } of refusedNetworkSettings(joined, LAB_ENDPOINT_SETTINGS)) {
+        add(
+          name,
+          at(`networks.${net}.${path}`),
+          `sets \`${key}${shownSetting(value)}\` on network ${net}, ${KOVO_SETS_NETWORKS}`,
+          `Remove \`${key}\` (allowed here: ${[...LAB_ENDPOINT_SETTINGS.keys()].join(', ')}).`,
+          [key, 'networks'],
+        )
+      }
+    }
     const build = svc.build
     if (build && typeof build === 'object') {
       for (const key of Object.keys(build).sort()) {
@@ -388,6 +447,15 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
         `joins network ${net?.name ?? key} owned outside this lab`,
         'Remove `external` / `name` so the network belongs to the lab project.',
         [key],
+      )
+    }
+    for (const { path, key: setting, value } of refusedNetworkSettings(net, LAB_NETWORK_SETTINGS)) {
+      add(
+        null,
+        `networks.${key}.${path}`,
+        `sets \`${setting}${shownSetting(value)}\`, ${KOVO_SETS_NETWORKS}`,
+        `Remove \`${setting}\`; a plain \`${key}:\` under \`networks\` is enough.`,
+        [setting, key],
       )
     }
   }
