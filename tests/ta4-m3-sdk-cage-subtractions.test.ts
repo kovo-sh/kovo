@@ -171,8 +171,7 @@ describe('2. reads after a returned write', () => {
       assert.deepEqual(slotsOf(r, 'PATCH /api/records/700'), ['control'], r.dump)
       // Host order: the control's read is the round's first GET of the record.
       assert.equal(slotsOf(r, 'GET /api/records/700')[0], '-', r.dump)
-      if (ret.includes(HEAD))
-        assert.deepEqual(slotsOf(r, 'HEAD /api/records/700'), ['-'], r.dump)
+      if (ret.includes(HEAD)) assert.deepEqual(slotsOf(r, 'HEAD /api/records/700'), ['-'], r.dump)
       assert.equal(String(consoleNotesOf(r.out)['status']), '200', r.dump)
       assert.ok(sent(r, 'p'), r.dump)
     })
