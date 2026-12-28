@@ -43,7 +43,6 @@ import { evaluateMustBeNonPublicStage } from '../../../proof-kernel/publicness.t
 import { bodyProbeAdditions } from '../../../proof-kernel/reflection.ts'
 import type { MintedCanaryInput, RawFactExchangeInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
-import { evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { KernelHandleUniverse } from '../../primitives/obligation-types.ts'
 import { decodeUrlencodedPlane, type DecodedPair } from '../../support/decoded-request-plane.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
@@ -61,11 +60,12 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
-import { addedCodes, codeSource } from './auth-bypass-code-source.ts'
 import {
   addedCarriers,
-  addedHeaderValues,
+  addedCodes,
   carriesIdGradeRun,
+  codeSource,
+  isBefore,
   isReplay,
   isWrite,
   leafReadings,
@@ -342,6 +342,12 @@ function queryAdditions(control: string, probe: string): boolean | null {
   return added
 }
 
+/** Each non-transport header value, or cookie pair value, the probe sends and the control does not. */
+const addedHeaderValues = (control: RunEntry, probe: RunEntry): readonly string[] =>
+  addedCarriers(control, probe).flatMap(({ plane, value }) =>
+    plane === 'cookie' || (plane === 'header' && value !== '') ? [value] : [],
+  )
+
 function differentialOf(control: ArmEntry, probe: ArmEntry): AuthBypassDifferential | null {
   const query = queryAdditions(control.arm.fact.pathAndQuery, probe.arm.fact.pathAndQuery)
   const body = bodyProbeAdditions(control.step, probe.step)
@@ -394,14 +400,6 @@ function addedValues(control: ArmEntry, probe: ArmEntry): readonly string[] {
   const base = requestValues(control).values
   return [...requestValues(probe).values].filter(v => !base.has(v))
 }
-
-const FIRST = need({ kind: 'before', a: 'first', b: 'then' }, 'not_before')
-/** The host order proves `first` was answered before `then` was sent (`false` on any doubt). */
-const isBefore = (p: FactEvidenceProjection, first: ArmEntry, then: ArmEntry): boolean =>
-  evaluateObligationTree(FIRST, p.view, {
-    arms: { first: first.exchangeId, then: then.exchangeId },
-    groups: {},
-  }).ok
 
 /** A served answer the seal cannot read whole: it may have issued the very value the probe adds. */
 function mayHideIssuedValue({ servedText, step }: ArmEntry): boolean {

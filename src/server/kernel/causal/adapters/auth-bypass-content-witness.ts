@@ -12,7 +12,7 @@
  * A disclosed value counts only when the probe's side never sent it and no denied or anonymous answer shows it.
  */
 import { isBodilessReadMethod, isStateChangingMethod } from '../../../core/http/method-semantics.ts'
-import { decodeHtmlWireCharRefs } from '../../../core/http/html-wire-codec.ts'
+import { decodeHtmlWireCharRefs, setCookiePairs } from '../../../core/http/html-wire-codec.ts'
 import { isNonTransportRequestHeader } from '../../../core/http/rfc-transport-headers.ts'
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import {
@@ -26,6 +26,7 @@ import {
   type WireCredentialProvenance,
 } from '../../../core/ports/kernel-host-ports.ts'
 import { differentialCookiePairs } from '../../../proof-kernel/control-legitimacy.ts'
+import { isTransportResponseHeaderKey } from '../../fact-graph/transport-response-headers.ts'
 import type { MintedCanaryInput } from '../../fact-graph/types.ts'
 import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
 import {
@@ -65,7 +66,7 @@ export interface RunEntry {
 }
 
 /** One filled slot of a request. A body slot is a JSON leaf path or a form field (`''`: the text as a whole). */
-export type AddedCarrier =
+type AddedCarrier =
   | { readonly plane: 'header'; readonly name: string; readonly value: string }
   | { readonly plane: 'cookie'; readonly name: string; readonly value: string }
   | { readonly plane: 'query'; readonly name: string; readonly value: string }
@@ -88,7 +89,7 @@ type JsonWire = Parameters<typeof spelledJsonReading>[0]
  * The scalar leaves of a JSON text as spelled; `whole` is `false` past a walk ceiling or at a leaf without a spelling.
  * `scope`: every scalar, or the strings and numbers alone (a boolean or `null` is a state, never a code).
  */
-export function leafSlots(wire: JsonWire, scope: 'every_scalar' | 'text_and_number'): SpelledSlots {
+function leafSlots(wire: JsonWire, scope: 'every_scalar' | 'text_and_number'): SpelledSlots {
   const slots: AddedCarrier[] = []
   let isSpelled = true
   const walk = walkJsonLeavesBounded(spelledJsonReading(wire), ({ path, value }) => {
@@ -105,8 +106,6 @@ const valuesOf = ({ slots, whole }: SpelledSlots): SpelledValues => ({
   values: new Set(slots.map(s => s.value)),
   whole,
 })
-
-const spelledLeaves = (wire: JsonWire): SpelledValues => valuesOf(leafSlots(wire, 'every_scalar'))
 
 // @syntactic-regex: rfc RFC 8259 number: signed integer part, fraction, exponent
 const JSON_NUMERAL = /^(-?(?:0|[1-9][0-9]*)(?:\.([0-9]+))?)(?:[eE]([+-]?[0-9]+))?$/
@@ -129,7 +128,7 @@ export function leafReadings(spelled: string): readonly string[] {
 }
 
 /** Every query and body slot of a request as spelled, each urlencoded plane under both `+` readings. */
-export function payloadSlots(e: RunEntry): SpelledSlots {
+function payloadSlots(e: RunEntry): SpelledSlots {
   const slots: AddedCarrier[] = []
   let whole = true
   const readPlane = (text: string, plane: 'query' | 'body'): void => {
@@ -161,34 +160,25 @@ export function payloadSlots(e: RunEntry): SpelledSlots {
 export const requestValues = (e: RunEntry): SpelledValues => valuesOf(payloadSlots(e))
 
 /** Every non-transport header of a request, its cookies pair by pair. */
-export const headerSlots = ({ step }: RunEntry): readonly AddedCarrier[] =>
+const headerSlots = ({ step }: RunEntry): readonly AddedCarrier[] =>
   Object.entries(step.requestHeaders ?? {}).flatMap(([raw, text]): AddedCarrier[] => {
     const name = raw.trim().toLowerCase()
     if (!isNonTransportRequestHeader(name)) return []
     if (name !== 'cookie') return [{ plane: 'header', name, value: text.trim() }]
-    return differentialCookiePairs(undefined, text).map(([k, value]) => ({
-      ...{ plane: 'cookie', name: k, value },
-    }))
+    const pairs = differentialCookiePairs(undefined, text)
+    return pairs.map(([k, v]) => ({ plane: 'cookie', name: k, value: v }))
   })
 
 const isSameSlot = (a: AddedCarrier, b: AddedCarrier): boolean =>
   a.plane === b.plane && a.name === b.name
-const isSameCarrier = (a: AddedCarrier, b: AddedCarrier): boolean =>
-  isSameSlot(a, b) && a.value === b.value
-export const isIn = (of: readonly AddedCarrier[], c: AddedCarrier): boolean =>
-  of.some(o => isSameCarrier(o, c))
+const isIn = (of: readonly AddedCarrier[], c: AddedCarrier): boolean =>
+  of.some(o => isSameSlot(o, c) && o.value === c.value)
 
 /** Every slot of `crossed` that `denied` lacks or fills with another value. */
 export function addedCarriers(denied: RunEntry, crossed: RunEntry): readonly AddedCarrier[] {
   const base = [...headerSlots(denied), ...payloadSlots(denied).slots]
   return [...headerSlots(crossed), ...payloadSlots(crossed).slots].filter(c => !isIn(base, c))
 }
-
-/** Each non-transport header value, or cookie pair value, the probe sends and the control does not. */
-export const addedHeaderValues = (control: RunEntry, probe: RunEntry): readonly string[] =>
-  addedCarriers(control, probe).flatMap(({ plane, value }) =>
-    plane === 'cookie' || (plane === 'header' && value !== '') ? [value] : [],
-  )
 
 const isSameAddition = (a: readonly AddedCarrier[], b: readonly AddedCarrier[]): boolean =>
   a.every(c => isIn(b, c)) && b.every(c => isIn(a, c))
@@ -204,7 +194,7 @@ function carriesExactAdded(e: RunEntry, added: readonly AddedCarrier[]): boolean
   )
 }
 
-export const isAnonymousHop = ({ step }: RunEntry): boolean =>
+const isAnonymousHop = ({ step }: RunEntry): boolean =>
   step.actor.handle === null || isUnauthenticatedPersonaId(step.actor.handle)
 
 /** An anonymous request with no header or cookie that may carry a credential or a bypass. */
@@ -289,7 +279,7 @@ const authoredValues = (hop: ArmEntry): readonly string[] => [
 ]
 
 // @syntactic-regex: wire-grammar kernel entity-id alphabet (`value-provenance.ts` BASELINE_ID_RE)
-export const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
+const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
 // @syntactic-regex: rfc RFC 4648 characters outside both base64 alphabets
 const NON_BASE64_CHARS = /[^A-Za-z0-9_+/-]+/
 // @syntactic-regex: rfc RFC 3986 §2.1 a run of pct-encoded octets
@@ -297,7 +287,7 @@ const PERCENT_RUN = /(?:%[0-9A-Fa-f]{2})+/g
 // @syntactic-regex: rfc RFC 8259 §7 a run of string escapes
 const JSON_ESCAPES = /(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))+/g
 
-export const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 /** A letter that no ISO 8601 date or time spells (`T`, `W` and `Z` are its designators). */
 const isNamingLetter = (ch: string): boolean =>
   ch.toLowerCase() !== ch.toUpperCase() && !'TWZ'.includes(ch.toUpperCase())
@@ -315,7 +305,7 @@ const isNamingValue = (value: string): boolean =>
 export const carriesIdGradeRun = (value: string): boolean =>
   value.split(NON_ID_CHARS).some(isValidBaselineObjectId)
 
-// ---- Reject-only: a value of the probe that an earlier request already sent (codes: `auth-bypass-code-source.ts`). ----
+// ---- Reject-only: a value of the probe that an earlier request already sent. ----
 
 // @syntactic-regex: rfc RFC 8259 runs of characters no number holds
 const NON_NUMERAL_CHARS = /[^0-9eE.+-]+/
@@ -329,11 +319,179 @@ export function resendsValue(e: RunEntry, added: readonly string[]): boolean {
   return added.some(v => seen.has(v) || raw.includes(v))
 }
 
+// ---- Reject-only: a code the probe adds that an earlier request sent, or an earlier answer issued. ----
+
+/** Below this a value is a flag or a counter (`1`, `v2`), short enough to guess: nobody needs it issued. */
+const MIN_ISSUED_CODE_CHARS = 4
+/** A dotted IPv4 address (`x-forwarded-for: 127.0.0.1`): it names a host, and no answer issues one as a key. */
+function isIpv4(run: string): boolean {
+  const octets = run.split('.')
+  return (
+    octets.length === 4 &&
+    octets.every(o => o !== '' && o.length <= 3 && [...o].every(isDigit) && Number(o) <= 255)
+  )
+}
+
+/**
+ * The value, on any request plane, may be a key or code an answer issued: an id-grade run, or a shorter or all-digit one
+ * (an access code, a one-time code), however it is grouped (`482 139`, `482/139`). A plain name (`qa-reviewer`), a flag,
+ * an IP address and a rooted path of short segments (`/admin/v2`) are none.
+ */
+function mayBeIssued(value: string): boolean {
+  const isCode = (run: string): boolean =>
+    run.length >= MIN_ISSUED_CODE_CHARS && [...run].some(isDigit)
+  const segments = value.trim().startsWith('/') ? value.split('/') : [value]
+  return segments.some(segment => {
+    const runs = segment.split(NON_ID_CHARS).filter(run => !isIpv4(run))
+    return isCode(runs.join('')) || runs.some(isValidBaselineObjectId)
+  })
+}
+
+/** The value may be a code an owner chose: also a plain word (`sunrise`), but no IP address or rooted short path. */
+function mayBeOwnerCode(value: string): boolean {
+  const text = value.trim()
+  const hasWord = text.split(NON_ID_CHARS).some(run => run !== '' && !isIpv4(run))
+  const isWord = hasWord && text.length >= MIN_ISSUED_CODE_CHARS && !text.startsWith('/')
+  return isWord || mayBeIssued(value)
+}
+
+// @syntactic-regex: rfc RFC 9110 §5.6.3 whitespace between a scheme and its credential
+const HEADER_WHITESPACE = /[ \t]+/
+/** A header value whole, and each token of it (`Bearer <code>`). */
+const headerReadings = (v: string): readonly string[] => [v, ...v.split(HEADER_WHITESPACE)]
+
+/**
+ * The codes among the added query and body values, and the added header values and their tokens: `requestCodes` are
+ * sought in earlier requests, `responseCodes` in earlier answers, any of which may show a plain word (`"role":"admin"`).
+ */
+export function addedCodes(payload: readonly string[], headers: readonly string[]) {
+  // The first of several tokens is a scheme (`Bearer`), a word every authenticated request repeats.
+  const words = headers.flatMap(value => [value, ...value.split(HEADER_WHITESPACE).slice(1)])
+  const readings = new Set([...payload, ...headers.flatMap(headerReadings)])
+  const responseCodes = [...readings].filter(mayBeIssued)
+  const owned = [...payload, ...words].filter(mayBeOwnerCode)
+  return { requestCodes: [...new Set([...responseCodes, ...owned])], responseCodes }
+}
+
+// @syntactic-regex: rfc RFC 2046 §5.1.1 the line breaks around the content of a multipart part
+const LINE_BREAK = /\r?\n/
+// @syntactic-regex: rfc RFC 8259 §3 the literal names, which are no string unless quoted
+const JSON_LITERAL_NAME = /^(?:true|false|null)$/
+/** The hop rides the probe's own caller. */
+const isSameCaller = ({ probe }: ContentRound, e: ArmEntry): boolean =>
+  e.arm.fact.canonicalActor === probe.arm.fact.canonicalActor ||
+  (isAnonymousHop(e) && isAnonymousHop(probe))
+
+/** The added codes the probe's own caller already sent in `e`, each in the very slot where the probe adds it. */
+function triedCodes(round: ContentRound, e: ArmEntry): ReadonlySet<string> {
+  if (!isSameCaller(round, e)) return new Set()
+  const filled = [...headerSlots(e), ...payloadSlots(e).slots]
+  const tried = round.added.filter(c => isIn(filled, c))
+  const isHeader = ({ plane }: AddedCarrier): boolean => plane === 'header' || plane === 'cookie'
+  return new Set(tried.flatMap(c => (isHeader(c) ? headerReadings : leafReadings)(c.value)))
+}
+
+/** A write body holds one of the codes as a whole string or number, form field, multipart part or line. */
+function writesCode(e: ArmEntry, codes: readonly string[], body: string): boolean {
+  const wire = parseWireJsonText(body.trim())
+  const isJson = wire.kind === 'unique'
+  const { slots, whole } = isJson
+    ? leafSlots(wire, 'text_and_number')
+    : payloadSlots({ ...e, sentText: body, step: { ...e.step, pathAndQuery: '' } })
+  const parts = (hostPartFields(body) ?? []).map(part => part.value)
+  const lines = isJson ? [] : body.split(LINE_BREAK)
+  const written = new Set([...slots.map(s => s.value), ...parts, ...lines].flatMap(leafReadings))
+  // A body without one whole reading (a repeated key) shows no list of its values, only where one stands in the text.
+  const stands = (code: string): boolean =>
+    JSON_LITERAL_NAME.test(code) ? body.includes(`"${code}"`) : standsIn(body, code)
+  return codes.some(code => written.has(code) || (!whole && stands(code)))
+}
+
+/**
+ * An earlier request sent one of the codes as a whole value of its write body (`body`, as the host recorded it), a header
+ * or a cookie. A path, a query and a longer value are never searched: a forged `x-user-id` names a user whose number
+ * stands there. The probe's own caller filling the same header on a read, or on the same request, only tried the bypass
+ * before; so did one that sent the same plain word in the same slot of the bypass again (an earlier proof round).
+ */
+function resendsCode(round: ContentRound, e: ArmEntry, codes: readonly string[], body: string) {
+  const isTry = isRead(round.p, e) || isReplay(round.probe, e)
+  const tried = isTry && isSameCaller(round, e) ? headerSlots(round.probe) : []
+  const headers = headerSlots(e).filter(slot => !isIn(tried, slot))
+  const sent = new Set(headers.flatMap(slot => headerReadings(slot.value)))
+  const tries = !isTry && isBypassAgain(round, e) ? triedCodes(round, e) : new Set<string>()
+  const sought = codes.filter(code => mayBeIssued(code) || !tries.has(code))
+  return sought.some(code => sent.has(code)) || (!isTry && writesCode(e, sought, body))
+}
+
+// @syntactic-regex: wire-grammar id-alphabet separators that end a word or label one (`code:482913.`)
+const EDGE_SEPARATORS = /[.:_-]+(?![A-Za-z0-9])|:/g
+/** The text shows the code between delimiters: as written, or under the HTML references or percent escapes of a link. */
+function showsCode(text: string, code: string): boolean {
+  const unescaped = [text, decodeHtmlWireCharRefs(text)]
+  return [...unescaped, ...unescaped.map(percentDecoded)].some(
+    t => standsIn(t, code) || standsIn(t.replace(EDGE_SEPARATORS, ' '), code),
+  )
+}
+
+/** The texts of one header that may issue a code. The host of a redirect names where it points, which is no code. */
+function headerTexts(name: string, value: string, origin: string): readonly string[] {
+  if (name === 'set-cookie') return setCookiePairs(value).map(([, cookie]) => cookie)
+  if (name !== 'location') return isTransportResponseHeaderKey(name) ? [] : [value]
+  if (!URL.canParse(value, origin)) return [value]
+  const { pathname, search, hash } = new URL(value, origin)
+  const planes = [search.slice(1), hash.slice(1)]
+  return [...pathname.split('/'), ...planes, ...planes.map(text => text.replaceAll('+', ' '))]
+}
+
+/** Every text of an answer that may issue a code: the strings and numbers of its JSON, else its body, and its headers. */
+function servedTexts({ origin, servedText, step }: ArmEntry): readonly string[] {
+  const body = servedText ?? step.body ?? ''
+  const wire = parseWireJsonText(body)
+  const leaves = wire.kind === 'unique' ? leafSlots(wire, 'text_and_number') : null
+  const inBody = leaves?.slots.flatMap(slot => leafReadings(slot.value)) ?? []
+  const headers = Object.entries(step.responseHeaders ?? {}).flatMap(([name, value]) =>
+    headerTexts(name.trim().toLowerCase(), value, origin),
+  )
+  return [...inBody, ...(leaves?.whole ? [] : [body]), ...headers]
+}
+
+/** An earlier `2xx` or `3xx` answer issued one of the codes, and did not merely echo an earlier try of the bypass. */
+function servesCode(round: ContentRound, e: ArmEntry, codes: readonly string[]): boolean {
+  const status = foldStatus(e.step.status)
+  if (!outcomeIsOk(status) && !outcomeIsRedirect(status)) return false
+  const echoed = triedCodes(round, e)
+  const sought = codes.filter(code => !echoed.has(code))
+  return sought.length > 0 && servedTexts(e).some(text => sought.some(c => showsCode(text, c)))
+}
+
+/**
+ * The exchange that already sent ({@link resendsCode}) or issued ({@link servesCode}) one of the codes: on the probe's
+ * origin and not provably after it. A denied request set nothing. `keptRequests`: the body text the seal does not show.
+ */
+export function codeSource(
+  round: ContentRound,
+  { requestCodes, responseCodes }: ReturnType<typeof addedCodes>,
+  keptRequests: ReadonlyMap<string, string>,
+): ArmEntry | undefined {
+  const { p, probe, ledger, prior, unanswered, isDenied } = round
+  const answered = [...prior, ...ledger].filter(e => e.origin === probe.origin)
+  const unread = unanswered.filter(u => mayShareOrigin(u, probe)).map(u => u.entry)
+  const sends = (e: ArmEntry): boolean =>
+    resendsCode(round, e, requestCodes, e.sentText ?? keptRequests.get(e.exchangeId) ?? '')
+  return [...answered, ...unread].find(
+    e =>
+      e.exchangeId !== probe.exchangeId &&
+      !isBefore(p, probe, e) &&
+      ((!isDenied(e) && sends(e)) || servesCode(round, e, responseCodes)),
+  )
+}
+
 /** The one whole reading the host holds of an answer: its JSON wire, else its uncut text (`null`: none). */
 function servedReading({ servedText, step }: ArmEntry): ServedReading | null {
   if (servedText === null || carriesBrokerCutMark(step.responseHeaders)) return null
   const wire = parseWireJsonText(servedText)
-  if (wire.kind === 'unique') return { kind: 'json', values: spelledLeaves(wire).values }
+  if (wire.kind === 'unique')
+    return { kind: 'json', values: valuesOf(leafSlots(wire, 'every_scalar')).values }
   return wire.kind === 'invalid_or_truncated' && wire.reason === 'malformed'
     ? { kind: 'text', text: servedText }
     : null
@@ -346,7 +504,7 @@ type ServedReading =
 const isIdChar = (ch: string | undefined): boolean => ch !== undefined && !NON_ID_CHARS.test(ch)
 
 /** `value` stands verbatim in the text, and no id character touches either end (`x-12a34` is not in `x-12a3456`). */
-export function standsIn(text: string, value: string): boolean {
+function standsIn(text: string, value: string): boolean {
   for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1))
     if (!isIdChar(text[at - 1]) && !isIdChar(text[at + value.length])) return true
   return false
@@ -369,7 +527,7 @@ const percentUnescaped = (text: string): string =>
   text.replace(PERCENT_RUN, run => Buffer.from(run.replaceAll('%', ''), 'hex').toString('utf8'))
 
 /** {@link percentUnescaped}, however often the escapes were nested. */
-export function percentDecoded(text: string): string {
+function percentDecoded(text: string): string {
   const next = percentUnescaped(text)
   return next === text ? text : percentDecoded(next)
 }
@@ -437,6 +595,7 @@ function shows(text: string, value: string): boolean {
 // ---- Order, outcome and identity of a hop. ----
 
 const FIRST = need({ kind: 'before', a: 'first', b: 'then' }, 'not_before')
+/** The host order proves `first` was answered before `then` was sent (`false` on any doubt). */
 export const isBefore = (p: FactEvidenceProjection, first: ArmEntry, then: ArmEntry): boolean =>
   evaluateObligationTree(FIRST, p.view, {
     arms: { first: first.exchangeId, then: then.exchangeId },
@@ -449,7 +608,7 @@ const isAccepted = (hop: RunEntry): boolean => {
   return outcomeIsOk(o) || (outcomeIsRedirect(o) && !outcomeIsAuthDenial(o))
 }
 
-export const isRead = (p: FactEvidenceProjection, { arm }: ArmEntry): boolean => {
+const isRead = (p: FactEvidenceProjection, { arm }: ArmEntry): boolean => {
   const op = p.view.decodedOperation(arm.ref)
   return op.ok && op.value.isReadOperation
 }
@@ -499,7 +658,7 @@ function isGatedSibling(round: ContentRound, e: ArmEntry): boolean {
  * shows what the bypass reaches, not what is public. A bare anonymous read of the probe's own operation is refused before
  * any witness is asked, by the adapter's publicness guard.
  */
-export function isBypassAgain(round: ContentRound, e: ArmEntry): boolean {
+function isBypassAgain(round: ContentRound, e: ArmEntry): boolean {
   if (round.isSameOperation(e)) return true
   if (round.added.length === 0 || !carriesExactAdded(e, round.added)) return false
   // The decoded operation folds object ids (`GET /notes/:id`).
