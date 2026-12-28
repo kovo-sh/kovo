@@ -62,7 +62,14 @@ export const variant: ProtocolVariant = {
     ]
     const tokenState =
       control && probe
-        ? csrfTokenStateOf({ state, control, probe, canary, resourceData: [before, after] })
+        ? csrfTokenStateOf({
+            state,
+            armOf: ex => csrfArmOf(core, state, ex),
+            control,
+            probe,
+            canary,
+            resourceData: [before, after],
+          })
         : undefined
     if (tokenState === null) {
       const subGap = { gap: 'credential_unbound', persona: control!.actorPersona } as const

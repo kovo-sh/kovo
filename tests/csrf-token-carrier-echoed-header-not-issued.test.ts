@@ -41,6 +41,7 @@ const ex = (seq: number, o: Hop) => ({
 function stateOf(earlier: readonly Hop[], control: Hop, probe: Hop) {
   const exchanges = [...earlier, control, probe].map((h, i) => ex(i + 1, h))
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges } as never,
     control: exchanges.at(-2) as never,
     probe: exchanges.at(-1) as never,

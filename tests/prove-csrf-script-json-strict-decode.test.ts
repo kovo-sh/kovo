@@ -45,6 +45,7 @@ const droppedLabel = (page: string, presented: string) => {
   const control = ex(2, { body: '{"bio":"hello"}', headers: { 'x-anti-forgery': presented } })
   const probe = ex(3, { body: `{"bio":"${CANARY}"}` })
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges: [issuer, control, probe] } as never,
     control: control as never,
     probe: probe as never,

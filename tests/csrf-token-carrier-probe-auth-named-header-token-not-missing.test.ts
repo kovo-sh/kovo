@@ -45,6 +45,7 @@ function stateOf(probeHeaders: Record<string, string>): ReturnType<typeof csrfTo
   const control = ex(2, { form: `_csrf=${TOKEN}&bio=hello` })
   const probe = ex(3, { form: `bio=${CANARY}`, headers: probeHeaders })
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges: [form, control, probe] } as never,
     control: control as never,
     probe: probe as never,

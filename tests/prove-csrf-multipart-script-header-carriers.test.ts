@@ -59,6 +59,7 @@ const label = (
   probe: ReturnType<typeof ex>,
 ) =>
   csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges: [issuer, control, probe] } as never,
     control: control as never,
     probe: probe as never,

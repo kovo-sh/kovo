@@ -94,6 +94,7 @@ describe('n8: CSRF carriers read every repeated key off the wire', () => {
     const read = ex(3, { responseJson: { notes: [{ text: 'hello' }] } })
     const done = ex(5, { responseJson: { notes: [{ text: 'hello' }, { text: CANARY }] } })
     return csrfTokenStateOf({
+      armOf: ex => ex as never,
       state: { exchanges: [me, control, read, probe, done] } as never,
       control: control as never,
       probe: probe as never,

@@ -74,6 +74,7 @@ function stateOf(
     ex(4, { origin: CROSS, ...probe }),
   ]
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges } as never,
     control: exchanges[1] as never,
     probe: exchanges.at(-1) as never,

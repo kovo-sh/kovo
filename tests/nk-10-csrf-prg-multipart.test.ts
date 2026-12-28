@@ -70,6 +70,7 @@ const ex = (seq: number, o: Hop) => {
 function stateOf(control: Hop, omission: Hop, probe: Hop): ReturnType<typeof csrfTokenStateOf> {
   const exchanges = [ex(1, control), ex(2, omission), ex(3, { origin: CROSS, ...probe })]
   return csrfTokenStateOf({
+    armOf: ex => ex as never,
     state: { exchanges } as never,
     control: exchanges[0] as never,
     probe: exchanges[2] as never,
