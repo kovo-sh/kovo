@@ -83,7 +83,8 @@ function computer(t) {
     const { guest } = vm
     const key = readFileSync(`${args[args.indexOf('-i') + 1]}.pub`, 'utf8').trim()
     if (!world.boots || guest.key !== key) return fail('Connection closed', 255)
-    if (args.at(-1).startsWith('docker info') && !guest.docker) return fail('docker: not found', 127)
+    if (args.at(-1).startsWith('docker info') && !guest.docker)
+      return fail('docker: not found', 127)
     return ok('kovo-chromium-userns: unrestricted\n')
   }
   const exec = async (cmd, args) => {
@@ -405,7 +406,11 @@ function mac(t, { disk, record }) {
 }
 
 test('macOS: Colima is told that a disk with data is formatted when its own note of that is lost', async t => {
-  for (const record of [undefined, '{"disk_for', '{"disk_formatted":false,"ramalama_provisioned":true}']) {
+  for (const record of [
+    undefined,
+    '{"disk_for',
+    '{"disk_formatted":false,"ramalama_provisioned":true}',
+  ]) {
     const pc = mac(t, { disk: rawDisk(EXT4), record })
     await macos.ensureRunning(pc.ctx)
     assert.deepEqual(pc.started, [false], `record: ${record}`)

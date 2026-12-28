@@ -400,7 +400,7 @@ async function elevate(ctx, { enableFeatures, msi }) {
  */
 async function adoptDistro(ctx) {
   const disk = distroDisk(ctx)
-  ctx.log(`windows: registering the kovo distro again from ${disk}`)
+  ctx.log(`windows: ${disk} is there but not registered: registering it again`)
   const added = await run(ctx, 'wsl', ['--import-in-place', DISTRO, disk])
   if (added.code !== 0) {
     return blocked(`The disk of Kovo's WSL distro is still at ${disk}, but WSL could not use it: ${wslFailure(added)}. Setup left it ` +
