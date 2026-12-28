@@ -135,7 +135,7 @@ describe('a search route proved as a tenancy read', () => {
 describe('the documented role probe of a search route', () => {
   const prove = (roleChecked: boolean) =>
     proveOnForks({
-      ...{ oracle: 'intra_tenant_rbac', script: LIST_ROLE_PROBE_RECIPE.join('\n') },
+      ...{ oracle: 'intra_tenant_rbac', script: LIST_ROLE_PROBE_RECIPE },
       ...{ guard: 'none', tenants: ONE_WORKSPACE, serve: searchApp(roleChecked) },
     })
 
@@ -279,7 +279,7 @@ describe('the SDK pages show both patterns', () => {
   it('in phase blocks, as the scripts run above', () => {
     const users = pages.get('02-users-and-fetch.md') ?? ''
     assert.match(users, /## List and search routes \(no object id\)/)
-    assert.ok(users.includes(LIST_ROLE_PROBE_RECIPE.join('\n')))
+    assert.ok(users.includes(LIST_ROLE_PROBE_RECIPE))
     const browser = pages.get('07-browser-playwright.md') ?? ''
     assert.ok(browser.includes(REJECT_EXAMPLES.stored_form_script))
     assert.match(browser, /read the form in `kovo\.setup`/)
@@ -299,7 +299,7 @@ describe('the SDK pages show both patterns', () => {
     const shown = [
       ...facts.map(f => plainRejectHintOf(f)?.diagnosis ?? ''),
       REJECT_EXAMPLES.stored_form_script,
-      ...LIST_ROLE_PROBE_RECIPE,
+      LIST_ROLE_PROBE_RECIPE,
     ].join('\n')
     assert.doesNotMatch(shown, /\bkovo\.(prove|diff|bind|http|browser|note|adopt|get|post|login)\b/)
   })

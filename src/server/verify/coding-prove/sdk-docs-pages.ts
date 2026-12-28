@@ -184,7 +184,7 @@ const usersAndFetch = (): readonly string[] =>
     'one tenant instead (`--oracle intra_tenant_rbac`). A lower role that is served the planted record settles as an open',
     'policy for the source review; it confirms only on a refusal of its own:',
     '',
-    ...fence(...LIST_ROLE_PROBE_RECIPE),
+    ...fence(LIST_ROLE_PROBE_RECIPE),
     '',
     '## Login transitions on one jar (`kovo.jar`)',
     '',
