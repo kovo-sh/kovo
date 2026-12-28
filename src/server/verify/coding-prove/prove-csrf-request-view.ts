@@ -64,10 +64,7 @@ type BodyExchange = Pick<
   'requestJson' | 'requestBody' | 'requestHeaders' | 'wireRequestBody'
 >
 
-const headerOf = (
-  ex: Pick<BodyExchange, 'requestHeaders'>,
-  name: string,
-): string | undefined =>
+const headerOf = (ex: Pick<BodyExchange, 'requestHeaders'>, name: string): string | undefined =>
   Object.entries(ex.requestHeaders).find(([k]) => k.toLowerCase() === name)?.[1]
 
 /**
