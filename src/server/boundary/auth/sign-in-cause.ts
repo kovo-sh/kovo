@@ -30,6 +30,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 export type SignInStop =
   | { readonly kind: 'told'; readonly code: PersonaAuthErrorCode; readonly message: string }
   | { readonly kind: 'headers_unproven'; readonly message: string }
+  | { readonly kind: 'mail_not_requested'; readonly message: string }
   | {
       readonly kind: 'rate_limited'
       readonly limit: Pick<SignInRateLimit, 'message' | 'retryAfterSec'>
@@ -127,10 +128,11 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *  4. A code step Kovo has no code for, whatever the app answered on the way there.
  *  5. A rate limit that any request ran into, except at a code step.
  *  6. A completed sign-in whose headers proved nothing.
- *  7. What became of the typed values and the provider: no answer, accepted, refused, an error answer. The last answer counts.
- *  8. A page load that failed, or a page that cannot be read.
- *  9. A form that stayed: whether the app had the secret to judge says if that is a refusal.
- * 10. What the step was still waiting for.
+ *  7. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account.
+ *  8. What became of the typed values and the provider: no answer, accepted, refused, an error answer. The last answer counts.
+ *  9. A page load that failed, or a page that cannot be read.
+ * 10. A form that stayed: whether the app had the secret to judge says if that is a refusal.
+ * 11. What the step was still waiting for.
  */
 export function signInCause(facts: SignInFacts): SignInCause {
   const { step, stop, opening, secret, provider, limited } = facts
@@ -155,6 +157,8 @@ export function signInCause(facts: SignInFacts): SignInCause {
 
   const answer = facts.errorResponses.at(-1)
   if (answer?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: answer }
+  if (stop.kind === 'mail_not_requested')
+    return { kind: 'mail_not_requested', ...missedScripts(facts.blockedRequests) }
   if (provider === 'accepted' && step === 'completion' && code !== null)
     return { kind: 'no_session_after_provider' }
   if (provider === 'asked' && code === 'INVALID_CREDENTIALS')

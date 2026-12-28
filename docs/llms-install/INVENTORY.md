@@ -315,6 +315,9 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - PA-40 [ref:test-accounts] Admins an app names by Clerk user id: add, set, boot again. «add the account, put its id (`data.clerkUserId` in the answer) in that setting»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»
+- PA-43 [ref:test-accounts] An agency with client companies: companies are tenants, staff one `superadmin` inside one of them. «name each **company** as a tenant» «Kovo compares roles only inside one tenant»
+- PA-44 [ref:test-accounts] Compare the role the app says with the label. «`data.checks[].appSays`» «get the same answer about themselves»
+- PA-45 [ref:test-accounts] A mailed-link account on a page that also has a password form. «Kovo sends the one that takes the address alone»
 
 ## Live app (reference)
 

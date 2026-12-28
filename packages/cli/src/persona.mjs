@@ -243,7 +243,7 @@ export function cmdPersonaTest(ctx, flags, positionals, io = PROCESS_IO) {
       : await checkInTurn(ctx, personas, known, check)
     const after = personaViews(await rpcCall(ctx, conn, 'projectData', { projectId: project.projectId }))
     const done = markDuplicates(before, after, checked, project.projectId)
-    const report = personaTestReport(done, project.projectId, agentEmit === null ? 'terminal' : 'envelope')
+    const report = personaTestReport(done, project.projectId, agentEmit === null ? 'terminal' : 'envelope', ctx)
     return emit(report.status, report.message, report.data, report.fixes)
   })
 }

@@ -5,7 +5,8 @@
  *   - an app that refuses the made-up one, or takes it for nobody, passes as before;
  *   - an app that answers 200 to all is told by its steady answers to nobody, never by a page that changes by itself;
  *   - the made-up one keeps the outer form, names nobody, is the same read, sent only to the account's app, and once when
- *     its first answer settles it;
+ *     the app refuses it; when only the pages differ, six of them, each another one, must be told from the account
+ *     (`made-up-credential-rule-simulated.test.ts` has the whole rule);
  *   - a refusal by an app that limits attempts proves nothing;
  *   - two accounts the app takes for one user are still one account.
  */
@@ -134,14 +135,14 @@ test('an app that takes any token and repeats it back still answers the made-up 
 test('an app that checks tokens passes as before, and refuses the made-up one however it likes', async t => {
   const token = 'tok_9fK2mQ7xLp4RzW8s'
   const shell: Answer = { body: { page: 'Welcome' } }
-  const answers: Answer[] = [
-    unauthorized,
-    { status: 403, body: { error: 'unknown token' } },
-    { status: 500, body: { error: 'invalid token' } }, // a token library that throws
-    { status: 302, headers: { location: '/login' } },
-    shell, // takes it for nobody
+  const answers: [Answer, number][] = [
+    [unauthorized, 1],
+    [{ status: 403, body: { error: 'unknown token' } }, 1],
+    [{ status: 500, body: { error: 'invalid token' } }, 6], // a token library that throws, or a broken server
+    [{ status: 302, headers: { location: '/login' } }, 1],
+    [shell, 6], // takes it for nobody
   ]
-  for (const refusal of answers) {
+  for (const [refusal, sent] of answers) {
     const app = await lab(t, (req, n) => {
       const sent = bearerOf(req)
       if (sent === token) return { body: { id: 'ada', at: refusal === shell ? 0 : n } }
@@ -150,8 +151,9 @@ test('an app that checks tokens passes as before, and refuses the made-up one ho
     const { outcome, madeUp, authHint } = await app.check(app.add('ada', 'bearer', token))
     assert.deepEqual([outcome, madeUp], ['ok', 'differs'], `${refusal.status}: ${authHint}`)
     const others = app.madeUp(`Bearer ${token}`)
-    assert.equal(others.length, 1, 'one request with a made-up token')
-    assert.match(others[0]!, /^Bearer tok_[A-Za-z0-9]{16}$/)
+    assert.equal(others.length, sent, `made-up tokens sent, answered ${refusal.status}`)
+    assert.equal(new Set(others).size, sent, 'each one is another token')
+    for (const other of others) assert.match(other, /^Bearer tok_[A-Za-z0-9]{16}$/)
   }
 })
 
@@ -272,11 +274,11 @@ test('an app that checks tokens and answers 200 to all counts, also when the sig
   const unknown = () => ({ error: 'unknown token' })
   const changing = await always200(t, { account: n => ({ id: 'ada', at: n }), unknown })
   assert.deepEqual(changing.verdict, ['ok', 'differs'], changing.authHint)
-  assert.equal(new Set(changing.madeUps).size, 2, 'two different made-up tokens, one answer')
+  assert.equal(new Set(changing.madeUps).size, 6, 'six different made-up tokens, one answer')
 
   const steady = await always200(t, { account: () => ({ id: 'ada' }), unknown })
   assert.deepEqual(steady.verdict, ['ok', 'differs'], steady.authHint)
-  assert.equal(steady.madeUps.length, 1)
+  assert.equal(steady.madeUps.length, 6)
 })
 
 test('an error that changes each time tells a steady account, and leaves a changing one undecided', async t => {

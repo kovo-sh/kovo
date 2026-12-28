@@ -5,7 +5,7 @@
  * differs. Every check, `GET` or `POST`, is judged here.
  *
  * An answer that differs from the signed-out one is no proof yet: an app may take any credential at all, so the same request
- * goes out once more with a made-up one (`compareMadeUp`). That holds for a cookie the app issued itself as well, because
+ * goes out with made-up ones too (`compareMadeUp`). That holds for a cookie the app issued itself as well, because
  * issuing one is not checking it: a stand-in in a lab may sign anybody in and take every cookie for its administrator.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -49,11 +49,17 @@ type Unreadable =
       readonly said: string
     }
 
+/** The answers a check got so far, each list in the order they came. */
+export interface AnswersSeen {
+  readonly account: readonly CheckAnswer[]
+  readonly nobody: readonly [CheckAnswer, ...CheckAnswer[]]
+}
+
 export type SignedOutDifferential =
   | {
       readonly kind: 'differs'
       readonly by: 'status' | 'redirect' | 'body'
-      readonly signedOut: CheckAnswer
+      readonly seen: AnswersSeen
     }
   | { readonly kind: 'same' }
   /** Repeated requests are answered differently whoever asks: the difference proves no session. */
@@ -96,69 +102,134 @@ export async function compareSignedOut(
       return { kind: 'same' }
     case 'status':
     case 'redirect': {
-      const between = differenceOf(signedOut, await ask.signedOut())
+      const control = await ask.signedOut()
+      const between = differenceOf(signedOut, control)
       if (typeof between === 'object' && between.why === 'throttled') return between
       // A status that repeats is proof whatever its redirect carries (`/login?rid=<random>`).
       const repeats = between !== 'status' && (by === 'status' || between !== 'redirect')
-      return repeats ? { kind: 'differs', by, signedOut } : { kind: 'varies' }
+      const seen: AnswersSeen = { account: [signedIn], nobody: [signedOut, control] }
+      return repeats ? { kind: 'differs', by, seen } : { kind: 'varies' }
     }
     case 'body': {
-      const again = differenceOf(await ask.signedIn(), signedOut)
+      const second = await ask.signedIn()
+      const again = differenceOf(second, signedOut)
       if (typeof again === 'object') return again
       if (again !== 'body') return { kind: 'varies' }
-      const between = differenceOf(signedOut, await ask.signedOut())
+      const control = await ask.signedOut()
+      const between = differenceOf(signedOut, control)
       if (typeof between === 'object') return between
-      return between === 'none' ? { kind: 'differs', by, signedOut } : { kind: 'varies' }
+      const seen: AnswersSeen = { account: [signedIn, second], nobody: [signedOut, control] }
+      return between === 'none' ? { kind: 'differs', by, seen } : { kind: 'varies' }
     }
     default:
       return assertNever(by)
   }
 }
 
-/** How the app answered a made-up credential of the account's own form. */
+/** How the app answered made-up credentials of the account's own form. */
 export type MadeUpDifferential =
-  | { readonly kind: 'differs' }
-  /** The app answers it like the account: it does not check the credential, so the account proves nobody. */
+  /** The app told the account from them; `account`: every answer it gave the account. */
+  | { readonly kind: 'differs'; readonly account: readonly CheckAnswer[] }
+  /** The app answers them like the account, which it always answers the same: it does not check the credential. */
   | { readonly kind: 'same' }
-  /** The account's own answers change, and no steady answer to nobody stands against them: the difference proves nothing. */
+  /** Nothing in the answers goes with the credential alone, so they prove nothing. */
   | { readonly kind: 'varies' }
   | Unreadable
 
 /**
- * Whether the app tells the account from a made-up one. That request is the same read, with a value nobody was issued
- * (`made-up-credential.ts`), so it is no failed attempt on anybody's account. The account is asked again after it: an app
- * that limits attempts may refuse everybody from then on, with or without saying so. A made-up credential the app refuses by
- * status or redirect, or takes for nobody (the signed-out answer), settles it. When only the bodies differ, one more read
- * does, because a page that changes by itself differs from the made-up one's too:
- * - the account's two answers are equal: it is asked a third time, right after the second, since a page that alternates
- *   (two servers in turn) is equal only at every other request;
- * - they are not: another made-up credential must get the first one's answer, and the account's answer BETWEEN the two must
- *   not be that one. An app that takes any credential shows its changing page to both, so theirs differ as well.
+ * How many answers to the account and to made-up credentials the bodies must keep apart. Were the credential nothing to the
+ * app, its pages would fall to either side by chance. Two servers that answer at random keep the two sides apart in 1 of 4,096
+ * checks, and the worst mix found by simulation (three servers, one of them seldom) in about 1 of 1,800.
+ */
+const JUDGED = { account: 7, madeUp: 6 } as const
+/**
+ * Who asks after the first made-up credential and the account's answer to it, until each has its number. Uneven on purpose:
+ * servers that take strict turns never fall in with it.
+ */
+const TURNS = ['madeUp', 'madeUp', 'account', 'account', 'madeUp', 'account'] as const
+
+/** Every answer equals the first one. */
+const steady = ([first, ...rest]: readonly CheckAnswer[]): boolean =>
+  first !== undefined && rest.every(answer => differenceOf(first, answer) === 'none')
+const share = (some: readonly CheckAnswer[], others: readonly CheckAnswer[]): boolean =>
+  some.some(answer => others.some(other => differenceOf(answer, other) === 'none'))
+
+/**
+ * What all answers of a check say of the app, by the first row that fits. A made-up credential is refused when its status or
+ * redirect is another one than the account's, and is no server error: those come from a broken server too.
+ *
+ * | the account                              | made-up credentials                    | nobody               | so      |
+ * | ---------------------------------------- | -------------------------------------- | -------------------- | ------- |
+ * | another status or redirect than before   | any                                    | any                  | varies  |
+ * | the same status before and after         | the first one is refused               | any                  | differs |
+ * | always the same page                     | one gets that page                     | any                  | same    |
+ * | changing pages                           | one gets one of them                   | any                  | varies  |
+ * | one of its pages                         | any                                    | gets that page       | varies  |
+ * | changing pages                           | changing pages                         | any                  | varies  |
+ * | always the same page, 7 times            | 6 times other pages, whichever         | other pages          | differs |
+ * | 7 times other pages, whichever           | always the same page, 6 times          | other pages          | differs |
+ * | fewer answers than that                  | fewer answers than that                | other pages          | null: ask on |
+ */
+function judgeMadeUp(
+  { account, nobody }: AnswersSeen,
+  madeUp: readonly CheckAnswer[],
+): 'differs' | 'same' | 'varies' | null {
+  const [own] = account
+  const [first] = madeUp
+  if (own === undefined || first === undefined) return null
+  const moved = (answer: CheckAnswer): boolean =>
+    answer.status !== own.status || answer.redirectPath !== own.redirectPath
+  if (account.some(moved)) return 'varies'
+  if (moved(first) && first.status < 500) return 'differs'
+  if (share(madeUp, account)) return steady(account) ? 'same' : 'varies'
+  if (share(nobody, account)) return 'varies'
+  if (!steady(account) && !steady(madeUp)) return 'varies'
+  const enough = account.length >= JUDGED.account && madeUp.length >= JUDGED.madeUp
+  return enough ? 'differs' : null
+}
+
+/** The first answer that cannot be compared; a body that was cut short matters only where bodies decide. */
+function unreadableIn(answers: readonly CheckAnswer[], bodies: boolean): Unreadable | null {
+  for (const answer of answers) {
+    const read = differenceOf(answer, answer)
+    if (typeof read === 'object' && (bodies || read.why === 'throttled')) return read
+  }
+  return null
+}
+
+/**
+ * Whether the app tells the account from made-up ones. Each is the same read, with a value nobody was issued
+ * (`made-up-credential.ts`), so it is no failed attempt on anybody's account. The account is asked again after the first one:
+ * an app that limits attempts may refuse everybody from then on, with or without saying so. All answers together decide
+ * (`judgeMadeUp`), those `seen` before included. A whole check gets at most 15 answers (a page that redirects takes two
+ * requests for each): 7 to the account, 6 to made-up credentials and 2 to nobody. One the app refuses takes 5.
  */
 export async function compareMadeUp(
-  signedIn: CheckAnswer,
-  signedOut: CheckAnswer,
+  seen: AnswersSeen,
   ask: {
     readonly signedIn: () => Promise<CheckAnswer>
     readonly madeUp: () => Promise<CheckAnswer>
   },
 ): Promise<MadeUpDifferential> {
-  const madeUp = await ask.madeUp()
-  const by = differenceOf(signedIn, madeUp)
-  if (typeof by === 'object') return by
-  if (by === 'none') return { kind: 'same' }
-  const between = await ask.signedIn()
-  const again = differenceOf(signedIn, between)
-  if (typeof again === 'object' && again.why === 'throttled') return again
-  if (again === 'status' || again === 'redirect') return { kind: 'varies' }
-  if (by !== 'body' || differenceOf(signedOut, madeUp) === 'none') return { kind: 'differs' }
-  const steady =
-    again === 'none'
-      ? differenceOf(between, await ask.signedIn())
-      : differenceOf(madeUp, await ask.madeUp())
-  if (typeof steady === 'object') return steady
-  const told = steady === 'none' && differenceOf(between, madeUp) === 'body'
-  return { kind: told ? 'differs' : 'varies' }
+  const madeUp = [await ask.madeUp()]
+  const limited = unreadableIn(madeUp, false)
+  if (limited !== null) return limited
+  const account = [...seen.account]
+  // The app does not check it: nothing the account is answered now can change that.
+  if (steady(account) && share(madeUp, account)) return { kind: 'same' }
+  account.push(await ask.signedIn())
+  for (let turn = 0; ; turn += 1) {
+    const stopped = unreadableIn([...account, ...madeUp], false)
+    if (stopped !== null) return stopped
+    const judged = judgeMadeUp({ account, nobody: seen.nobody }, madeUp)
+    if (judged === 'differs') return { kind: judged, account }
+    if (judged !== null) return { kind: judged }
+    const cut = unreadableIn([...account, ...madeUp], true)
+    if (cut !== null) return cut
+    if (TURNS[turn % TURNS.length] === 'madeUp') {
+      if (madeUp.length < JUDGED.madeUp) madeUp.push(await ask.madeUp())
+    } else if (account.length < JUDGED.account) account.push(await ask.signedIn())
+  }
 }
 
 /** What the made-up credential showed, as the check's hint; null when the app told it from the account. */
@@ -174,8 +245,8 @@ export function describeMadeUp(
       return `Inconclusive: the app gave a made-up credential the same answer to ${method} ${page}, so it does not check it there`
     case 'varies':
       return (
-        `Inconclusive: ${method} ${page} does not answer the account the same each time, so Kovo cannot tell whether the app ` +
-        'checks the credential — test against a path that shows who is signed in, such as /api/me'
+        `Inconclusive: the answers to ${method} ${page} change by themselves, so Kovo cannot tell whether the app checks the ` +
+        'credential — test against a path that shows who is signed in, such as /api/me'
       )
     case 'unreadable':
       return compared.why === 'truncated'
@@ -229,7 +300,8 @@ export function describeDifferential(
             NOTHING_TYPED,
           )
     case 'differs': {
-      const { by, signedOut } = compared
+      const { by, seen } = compared
+      const [signedOut] = seen.nobody
       switch (by) {
         case 'status':
           return `diff vs anonymous (HTTP ${signedOut.status})`

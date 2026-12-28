@@ -44,17 +44,20 @@ export interface SignInBrowserRequest {
   readonly signal: AbortSignal
 }
 
+const NEVER_ASKED =
+  "it is a private address or a local name, where Kovo's sign-in browser loads nothing; serve that file from the app in the lab"
+
 /** Open an empty browser that has not gone anywhere yet; its refused requests are told to `blocks`. */
 export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<SignInBrowser> {
   const { deps, loginUrl, declaredHeaders, vendorSecrets, blocks, signal } = opening
   const { persona, targetOrigin, plaintext, tenantId, signIn } = opening.request
   // What a sign-in provider's own widget loads keeps that provider's rule.
-  const listed = signIn.listedOrigins.filter(
-    origin =>
-      !signIn.assetOrigins.includes(origin) &&
-      // A lab may list a host that no browser of a sign-in ever asks (a private address): it is just not loaded from.
-      validateAndNormalizeOriginEntry(origin, false, 'listed host', false) === origin,
+  const named = signIn.listedOrigins.filter(origin => !signIn.assetOrigins.includes(origin))
+  // The lab's containers may need a private address or local name it lists; no browser of a sign-in ever asks one.
+  const listed = named.filter(
+    origin => validateAndNormalizeOriginEntry(origin, false, 'listed host', false) === origin,
   )
+  const neverAsked = new Set(named.filter(origin => !listed.includes(origin)))
   const assetOrigins = [...signIn.assetOrigins, ...listed]
   // The persona's own origins carry its credentials; the host-registered lab sign-in providers are auth-only.
   const policy = resolveAuthOriginPolicy({
@@ -110,7 +113,12 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
         return await installFormLoginRouteGuard(deps, context, {
           ...{ policy, pinnedHosts, observer, declaredHeaders },
           vendor: { routes: signIn.vendorRoutes, session: vendorSession, secrets: vendorSecrets },
-          ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
+          onRefusedWrite: blocks.onRefusedWrite,
+          // Whoever listed the host must not be told to list it.
+          onRefusedHop: hop =>
+            hop.refusedBy === 'origin_limit' && !hop.carriesSecret && neverAsked.has(hop.url.origin)
+              ? blocks.onRefusedWrite({ kind: 'listed_host', url: hop.url, reason: NEVER_ASKED })
+              : blocks.onRefusedHop(hop),
           listedOrigins: new Set(pagePartsOnly),
         })
       },

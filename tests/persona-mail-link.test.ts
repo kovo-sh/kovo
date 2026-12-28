@@ -77,7 +77,7 @@ describe('Kovo refuses', () => {
     test(`a stale ${secret}: the message came before Kovo asked`, async t => {
       const app = await mailSignInApp(t, secret, () => [])
       app.deliverEarlier(ACCOUNT.email)
-      assert.match(await refusal(app.origin, app.mail()), /sent no message to alice@lab\.test/)
+      assert.match(await refusal(app.origin, app.mail()), /sent no message to ada after/)
       assert.deepEqual(app.used, [])
     })
 
@@ -85,7 +85,7 @@ describe('Kovo refuses', () => {
       const elsewhere = ['bob@lab.test']
       const app = await mailSignInApp(t, secret, normal => [{ ...normal, to: elsewhere }])
       const message = await refusal(app.origin, app.mail())
-      assert.match(message, /sent no message to alice@lab\.test.*1 to another address/)
+      assert.match(message, /sent no message to ada after.*1 to another address/)
       assert.deepEqual(app.used, [])
     })
   }

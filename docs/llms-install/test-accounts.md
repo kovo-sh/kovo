@@ -20,6 +20,20 @@ Learn whether the app has tenants (organizations, teams, workspaces) and roles (
   its role with `--privilege viewer|member|editor|admin|owner`.
 - Roles but no tenants: two accounts with different roles (for example an admin and a member), both with the same
   `--tenant` (for example `--tenant app`), each with its `--privilege`.
+- Two levels, such as an agency whose staff serve several client companies: `--tenant` is one flat name, so name each
+  **company** as a tenant, and add one staff account inside one of the companies with `--role superadmin`. That role tells Kovo
+  that staff may see every company. For companies A and B, four accounts test both borders (pass each password as below):
+
+  ```sh
+  kovo persona add --handle staff --tenant client-a --privilege owner --role superadmin --kind login --email staff@app-a.test --json
+  kovo persona add --handle admin-a --tenant client-a --privilege admin --kind login --email admin-a@app-a.test --json
+  kovo persona add --handle member-a --tenant client-a --privilege member --kind login --email member-a@app-a.test --json
+  kovo persona add --handle admin-b --tenant client-b --privilege admin --kind login --email admin-b@app-a.test --json
+  ```
+
+  A against B is the border between companies, and `admin-a` against `staff` the one between a client's admin and the agency. Do
+  not give staff a tenant of their own: Kovo compares roles only inside one tenant. With several agencies in the app, Kovo does
+  not test this way whether the staff of one reach the companies of another: tell the user so.
 - Paid plans (the app sells subscriptions through Stripe): one of these accounts gets a paid plan and at least one
   stays free, so Kovo can check that paid features are closed to free accounts. See "Give one account a paid plan".
 
@@ -182,6 +196,9 @@ after that, and opens its link or types its code. This works only in a lab: Kovo
 URL (such as `AUTH_URL` or `NEXT_PUBLIC_APP_URL`) to `data.origin`. Create the user in the seed, unless the app signs up
 whoever asks for a link.
 
+The page may have a form for a password too: Kovo sends the one that takes the address alone. When every form there also asks for a
+password, name the page whose form does not with `--login-url`.
+
 You can mark the accounts in `.kovo/lab.json` instead of passing the flag. Give a `hint` when the mail has more than one link
 to the app, or more than one word that could be the code: a part of the link that signs in, or the words right before the code
 (`kovo lab mail --to ada@app-a.test --latest` shows them):
@@ -322,13 +339,22 @@ kovo persona test alice --json
 ```
 
 `ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
+
+**Compare the role too.** When the check page says who is signed in, the answer has one line per account in the app's own words, next
+to how you added it: `ada (added as org-a, admin): email: ada, role: MEMBER` (in `message` for one account, in
+`data.checks[].appSays` for several). A wrong seed shows here and nowhere else, and a scan would then compare the wrong roles, so test
+all accounts in one command and correct the seed or the labels first. `message` warns when accounts you added with different
+tenants or privileges get the same answer about themselves. When it says that the page does not show who is signed in, name one that
+does.
+
 Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that
 named one and was `ok`), else it opens `/`. When `/` looks the same signed out, it tries the requests the signed-in page sent
 itself and saves the first one the app answers differently signed in.
 `inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
 (`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. Find it in the app's code
 and replace `<path>` in the suggested command; ask the user for one if the code does not tell you.
-Kovo also tries the request with a made-up credential of the same form, because an app that takes any credential proves no account.
+Kovo also tries the request with made-up credentials of the same form, because an app that takes any credential proves no account. One
+is enough when the app refuses it. When only the pages differ, a check takes up to 15 answers of the app, 6 of them to made-up ones.
 When the app gives that one the same answer, name a path that shows who is signed in or, if every path answers it, make the lab
 check credentials (its real sign-in service, or an emulator that refuses unknown ones), then boot it and test again.
 Testing again without a new request answers the same, so Kovo then reuses the session of its last sign-in instead of signing in again. Another request, a

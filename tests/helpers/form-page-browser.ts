@@ -32,6 +32,7 @@ export async function formPageBrowser(): Promise<AuthBrowserDriver> {
         ...{ url: () => sentTo, method: () => sentBy, resourceType: () => 'document' },
         ...{ headers: () => headers, allHeaders: async () => headers, frame: () => null },
         ...{ postData: () => sent, isNavigationRequest: () => false },
+        postDataBuffer: () => (sent === null ? null : Buffer.from(sent)),
       }
       emit('request', request)
       const res = await fetch(url, { method, headers, body, redirect: 'manual' })
@@ -43,6 +44,7 @@ export async function formPageBrowser(): Promise<AuthBrowserDriver> {
         ...{ text: async () => text, frame: () => null },
       }
       emit('response', response)
+      emit('requestfinished', request)
       for (const line of res.headers.getSetCookie()) {
         const pair = line.split(';')[0] ?? ''
         jar.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1))
@@ -89,7 +91,7 @@ export async function formPageBrowser(): Promise<AuthBrowserDriver> {
     }))
   const context = {
     ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
-    storageState: async () => ({ cookies: [], origins: [] }),
+    ...{ on, storageState: async () => ({ cookies: [], origins: [] }) },
     ...{ newPage: async () => page, cookies, close: async () => {} },
   }
   return {
