@@ -102,13 +102,12 @@ describe('what the model is told', () => {
     const { description } = SPAN_CLAIM_TOOL.parameters.properties.contradictions
     assert.match(description, /MUST be \[\] when verdict is "consistent"/)
     assert.match(description, /ONLY when verdict is "contradicted"/)
-    for (const kind of ['sealed_effect', 'recorded_wire_unproved', 'source_claim'] as const)
-      for (const scope of ['access_control', 'not_access_control'] as const) {
-        const prompt = flat(spanClaimSystemPromptOf({ kind }, scope))
-        assert.ok(prompt.includes('contradictions MUST be [] whenever verdict is consistent'))
-        assert.ok(prompt.includes('never put a confirming note'))
-        assert.equal(prompt.includes('config_tenant'), kind !== 'source_claim', `${kind} ${scope}`)
-      }
+    for (const scope of ['access_control', 'not_access_control'] as const) {
+      const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
+      assert.ok(prompt.includes('contradictions MUST be [] whenever verdict is consistent'))
+      assert.ok(prompt.includes('never put a confirming note'))
+      assert.ok(prompt.includes('config_tenant'), scope)
+    }
   })
 
   test('a harness tenant label is no application ID, and only the naming is excused', () => {

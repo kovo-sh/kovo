@@ -10,6 +10,7 @@ import type {
   CaseParty,
   DefenseCaseDoc,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { NO_SIBLING_SPANS } from '../src/server/verify/policy-corroboration/sibling-policy-reopen.ts'
 import {
   spanClaimSystemPromptOf,
   spanClaimProbeOf,
@@ -35,6 +36,7 @@ const leadDoc: DefenseCaseDoc = {
   actor: P1,
   counterparty: P2,
   preWriteOwner: 'none',
+  siblingSpans: NO_SIBLING_SPANS,
   timeline: [
     {
       step: 1,

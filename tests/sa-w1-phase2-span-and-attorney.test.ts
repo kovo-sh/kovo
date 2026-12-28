@@ -42,6 +42,7 @@ import type { FactScope } from '../src/server/verify/policy-corroboration/verdic
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
+import { BARE_PROBE } from './helpers/review-offer.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
@@ -52,9 +53,6 @@ const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
 )
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const SEALED = { kind: 'sealed_effect' } as const
-const SOURCE_CLAIM = { kind: 'source_claim', operation: 'GET /search' } as const
-const RECORDED = { kind: 'recorded_wire_unproved' } as const
 const ESTABLISHES_CHECK = 'no cited span holds executable code that establishes the check;'
 
 const CONTROLLER = [
@@ -96,7 +94,7 @@ async function pinned(t: TestContext): Promise<PinnedRepo> {
 }
 
 const inputOf = (scope: FactScope): SpanClaimCheckInput => ({
-  review: SOURCE_CLAIM,
+  review: { kind: 'sealed_effect', probe: BARE_PROBE },
   scope,
   violationCase: 'The query string reaches the raw statement.',
   steelmanDefense: 'The driver might escape it; the cited call does not.',
@@ -116,20 +114,15 @@ describe('span-claim prompt', () => {
     assert.match(sink, /carries the untrusted input into the sink/)
     assert.match(sink, /or a cited line sanitizes, validates or parameterizes that input/)
     // Nothing asks a sink class for an access-control fact.
-    const sealed = flat(spanClaimSystemPromptOf(SEALED, 'not_access_control'))
-    assert.ok(flat(spanClaimSystemPromptOf(RECORDED, 'not_access_control')).startsWith(sealed))
     for (const authz of ['restricted_or_bypassed', 'same_entity_', 'authority flag'])
       assert.ok(!sink.includes(authz), authz)
   })
 
   test('F-02: a refuted steelman is no contradiction; a factual concession still is', () => {
-    for (const review of [SEALED, RECORDED, SOURCE_CLAIM]) {
-      const prompt = flat(spanClaimSystemPromptOf(review, 'access_control'))
-      assert.match(prompt, /a hypothetical defense it raises and the CITED SPANS refute is NOT a/)
-      assert.match(prompt, /steelmanDefense concedes the executed branch is a deliberate open over/)
-    }
-    const sourceOnly = flat(spanClaimSystemPromptOf(SOURCE_CLAIM, 'access_control'))
-    assert.match(sourceOnly, /steelmanDefense concedes as fact that a real guard/)
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    assert.match(prompt, /a hypothetical defense it raises and the CITED SPANS refute is NOT a/)
+    assert.match(prompt, /steelmanDefense concedes the executed branch is a deliberate open over/)
+    assert.match(prompt, /Only its factual concession that a real guard/)
   })
 })
 

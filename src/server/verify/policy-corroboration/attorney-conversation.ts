@@ -32,7 +32,7 @@ export interface ReviewTally {
   readonly retried: () => void
 }
 
-type Adjudication = AdjudicatedOutcome | ReviewWallEnd | HostReviewFault
+export type Adjudication = AdjudicatedOutcome | ReviewWallEnd | HostReviewFault
 
 /**
  * One submission, decoded fail closed, every citation resolved at the pinned intake commit, with the check its mint
@@ -172,6 +172,13 @@ async function converse(
   const end = await settled()
   return { end, challenged: refuted !== null || sentBack }
 }
+
+/** The second review of a reopened acquittal (`sibling-policy-reopen.ts`): one conversation, and no retry of it. */
+export const adjudicateReopened = async (
+  pass: Tier2JudgedPass,
+  reopened: BriefedCase,
+  tally: ReviewTally,
+): Promise<Adjudication> => (await converse(pass, reopened, tally)).end
 
 /** The review of one case: its conversation, and the one fresh retry a well-cited `INSUFFICIENT_EVIDENCE` earns. */
 export async function adjudicate(

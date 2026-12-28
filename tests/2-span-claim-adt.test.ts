@@ -384,15 +384,11 @@ describe('3. every recorded exchange names the fork it ran on', () => {
 
   test('the check is told how to read a fork, and when a claim is only not established', () => {
     const flat = (text: string): string => text.replace(/\s+/g, ' ')
-    for (const kind of ['sealed_effect', 'recorded_wire_unproved', 'source_claim'] as const)
-      for (const scope of ['access_control', 'not_access_control'] as const) {
-        const prompt = flat(spanClaimSystemPromptOf({ kind }, scope))
-        const onWire = kind !== 'source_claim'
-        assert.equal(prompt.includes('Exchanges on different forks are separate'), onWire)
-        assert.ok(
-          prompt.includes('Report not_established, never contradicted, when nothing refutes'),
-        )
-        assert.ok(prompt.includes('any contradiction makes the verdict contradicted'))
-      }
+    for (const scope of ['access_control', 'not_access_control'] as const) {
+      const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
+      assert.ok(prompt.includes('Exchanges on different forks are separate'))
+      assert.ok(prompt.includes('Report not_established, never contradicted, when nothing refutes'))
+      assert.ok(prompt.includes('any contradiction makes the verdict contradicted'))
+    }
   })
 })

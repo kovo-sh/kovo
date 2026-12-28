@@ -3,6 +3,7 @@ import type {
   SealedEffectSource,
   ThinWireSettlement,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import type { SpanClaimProbe } from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { SpanCitation } from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { VerdictOffer } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
 import {
@@ -29,6 +30,25 @@ export const bothRoles = (cite: SpanCitation): RoledCitation[] =>
 
 /** A run no DB / OS sensor is bound to. */
 export const WIRE_ONLY: SealedEffectSource = { runId: 'run', port: { kind: 'wire_only' } }
+
+/** SYNTHETIC: one served read with no body, for a check whose claims are about the source. */
+export const BARE_PROBE: SpanClaimProbe = {
+  operation: 'GET /search',
+  actor: { persona: 'P1', tenant: 'T1' },
+  counterparty: 'none',
+  method: 'GET',
+  path: '/search',
+  status: 200,
+  party: { persona: 'P1', tenant: 'T1' },
+  fork: 'live_target',
+  request: { kind: 'none' },
+  response: { kind: 'none' },
+  timeline: [],
+  probedObjectDenials: [],
+  probedObjectNotFound: [],
+  actorIdentity: [],
+  ownerIdentity: [],
+}
 
 /** A settled live effect (a whole served read). */
 export const LIVE_EFFECT: ThinWireSettlement = {

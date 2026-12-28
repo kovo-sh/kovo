@@ -85,9 +85,7 @@ export function requestObjectOf(
     bindings.set(key, values)
   }
   const tpl = erasedRoute(template).split('/')
-  const { path, opId } = splitOperationSuffix(template)
-  // A call its path already names (tRPC) adds nothing to it.
-  const call = splitOperationSuffix(withOperationSuffix(path, opId)).opId
+  const call = multiplexedCallOf(template)
   const scope = `${resourceScopeOf(tpl)}${call === '' ? '' : `#${call}`}`
   const putQuery = (name: string, value: string): void =>
     eachLeaf(name, value, (leaf, v) => put(`${scope}?${leaf}`, v))
@@ -137,18 +135,35 @@ export const namesSameObject = (object: RequestObject, other: RequestObject): bo
  * The resources a route names: the collection of each placeholder, and what its last literal segment addresses (an RPC
  * procedure: its namespace). A mount prefix every route shares (`/api/v1`) is none.
  */
-function resourceSegmentsOf(template: string): ReadonlySet<string> {
+function resourceSegmentsOf(template: string): readonly string[] {
   const segments = erasedRoute(template).split('/')
   const last = segments.at(-1)
   const named = segments.filter((_, i) => segments[i + 1] === '{id}')
   if (last !== undefined && last !== '{id}') named.push(resourceScopeOf([last]))
-  return new Set(named.filter(segment => segment !== '' && segment !== '{id}'))
+  return named.filter(segment => segment !== '' && segment !== '{id}')
 }
 
 /** Two routes name a resource in common. */
 export function sharesResourceSegment(a: string, b: string): boolean {
-  const named = resourceSegmentsOf(b)
-  return [...resourceSegmentsOf(a)].some(segment => named.has(segment))
+  const named = new Set(resourceSegmentsOf(b))
+  return resourceSegmentsOf(a).some(segment => named.has(segment))
+}
+
+/** The call a route of a multiplexed endpoint names; `''`: none, or one its path already names (tRPC). */
+function multiplexedCallOf(template: string): string {
+  const { path, opId } = splitOperationSuffix(template)
+  return splitOperationSuffix(withOperationSuffix(path, opId)).opId
+}
+
+/**
+ * One route addresses the very resource the other is about: the innermost one it names. A shared container is not enough
+ * (`/orgs/{id}/items` and `/orgs/{id}/users`), and two calls of one multiplexed endpoint name no resource in common.
+ */
+export function namesSameResource(a: string, b: string): boolean {
+  if (multiplexedCallOf(a) !== multiplexedCallOf(b)) return false
+  const [ofA, ofB] = [resourceSegmentsOf(a), resourceSegmentsOf(b)]
+  const [ownA, ownB] = [ofA.at(-1), ofB.at(-1)]
+  return (ownA !== undefined && ofB.includes(ownA)) || (ownB !== undefined && ofA.includes(ownB))
 }
 
 /** One recorded request on a route: the path the broker saw and its status. */

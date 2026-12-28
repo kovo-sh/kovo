@@ -123,42 +123,36 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
       assert.ok(!message.includes(raw), raw)
   })
 
-  test('both wire prompts say how to read the three fields; a source claim, with no probe, is not told', () => {
+  test('the prompt of either scope says how to read the three fields', () => {
     for (const scope of ['access_control', 'not_access_control'] as const) {
-      for (const kind of ['sealed_effect', 'recorded_wire_unproved'] as const) {
-        const prompt = flat(spanClaimSystemPromptOf({ kind }, scope))
-        assert.ok(prompt.includes("each step's exchangeId, slot, party"))
-        assert.ok(
-          prompt.includes('actor is the party that sent the probe, counterparty the other party'),
-        )
-        assert.ok(prompt.includes('means the timeline step with that exchangeId'))
-      }
-      const source = spanClaimSystemPromptOf({ kind: 'source_claim' }, scope)
-      assert.doesNotMatch(source, /exchangeId|counterparty/)
+      const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
+      assert.ok(prompt.includes("each step's exchangeId, slot, party"))
+      assert.ok(
+        prompt.includes('actor is the party that sent the probe, counterparty the other party'),
+      )
+      assert.ok(prompt.includes('means the timeline step with that exchangeId'))
     }
   })
 })
 
 describe('2. the overturning rules stand', () => {
   test('deliberate-open, conceded and baseless convictions are still contradicted', () => {
-    for (const kind of ['sealed_effect', 'recorded_wire_unproved', 'source_claim'] as const) {
-      const prompt = flat(spanClaimSystemPromptOf({ kind }, 'access_control'))
-      for (const rule of [
-        'executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or ' +
-          'widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a ' +
-          'deliberate open override',
-        'when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a different entity or ' +
-          'only writes, or the operation is a create and no cited restriction is a create rule for that entity or container;',
-        'when restrictionBasis is same_entity_same_operation_restricted yet',
-        'every cited restriction guards a different entity, only reads, a write that covers more fields or actions than ' +
-          'the unguarded_path lines change',
-        'when requirementBasis is executable_production_code yet no cited span holds executable code that establishes ' +
-          'the check',
-        'Only its factual concession that a real guard, filter, configuration or deliberate open override applies to the ' +
-          'executed branch contradicts the violation',
-      ])
-        assert.ok(prompt.includes(rule), `${kind}: ${rule}`)
-    }
+    const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
+    for (const rule of [
+      'executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or ' +
+        'widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a ' +
+        'deliberate open override',
+      'when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a different entity or ' +
+        'only writes, or the operation is a create and no cited restriction is a create rule for that entity or container;',
+      'when restrictionBasis is same_entity_same_operation_restricted yet',
+      'every cited restriction guards a different entity, only reads, a write that covers more fields or actions than ' +
+        'the unguarded_path lines change',
+      'when requirementBasis is executable_production_code yet no cited span holds executable code that establishes ' +
+        'the check',
+      'Only its factual concession that a real guard, filter, configuration or deliberate open override applies to the ' +
+        'executed branch contradicts the violation',
+    ])
+      assert.ok(prompt.includes(rule), rule)
   })
 
   test('a reported contradiction overturns, and one beside a consistent verdict verifies nothing', () => {

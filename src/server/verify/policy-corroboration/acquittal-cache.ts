@@ -9,11 +9,15 @@
  * its own review; a denial the case file leaves out (another object, a repeat of a shown one) changes nothing. No other
  * abstain (insufficient evidence, an unverified span, a failed conversation) carries a key, and a lead the operator asked
  * to re-verify is always argued again.
+ *
+ * A key is looked up from a review's evidence (`sealedAcquittalKeyOf`) and sealed only from a `SettledTier2Outcome`
+ * (`sealAcquittal`): an acquittal its siblings may still reopen has no key.
  */
 import { createHash } from 'node:crypto'
 import { alternateWitnessRefsOf } from '../../../lead.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import type { SettledTier2Outcome } from './sibling-policy-reopen.ts'
 import type { ReviewIntake, SealedReviewRef } from './unified-intake.ts'
 import { reviewTermsOf } from './verdict-facts-shared.ts'
 
@@ -47,6 +51,23 @@ export function sealedAcquittalKeyOf(
       ]),
     )
     .digest('hex')
+}
+
+declare const sealedKeyBrand: unique symbol
+/** The key a settled acquittal is stored under. */
+export type SealedAcquittalKey = string & { readonly [sealedKeyBrand]: true }
+
+/** The one seal; `null`: no acquittal, or one whose second review answered nothing. */
+export function sealAcquittal(
+  intakeHeadSha: string,
+  ref: SealedReviewRef,
+  { review: { verdict }, siblingSpans }: SettledTier2Outcome,
+): SealedAcquittalKey | null {
+  return verdict.tier === 'abstain' &&
+    verdict.reason === 'label_intentionally_open' &&
+    siblingSpans === 'covered'
+    ? (sealedAcquittalKeyOf(intakeHeadSha, ref) as SealedAcquittalKey)
+    : null
 }
 
 const reverifyRequested = (lead: StoredVerificationLead): boolean =>

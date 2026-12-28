@@ -33,7 +33,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
-import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { BARE_PROBE, NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 
 const ORIGIN = 'http://app-a.test'
 const ITEM = '/api/items/7'
@@ -369,7 +369,7 @@ describe('triple-quoted strings', () => {
   test('the claim check is told how to read a tagged line, and only then', () => {
     const message = (text: string) =>
       spanClaimUserMessageOf({
-        ...{ review: { kind: 'source_claim', operation: 'GET /x' }, scope: 'not_access_control' },
+        ...{ review: { kind: 'sealed_effect', probe: BARE_PROBE }, scope: 'not_access_control' },
         ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'not_applicable' },
         ...{ executedBranchData: 'not_applicable', executedBranchPolicy: 'not_applicable' },
         ...{ restrictionBasis: 'not_applicable', requirementBasis: 'executable_production_code' },

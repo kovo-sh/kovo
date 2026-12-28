@@ -185,6 +185,15 @@ export function findPassStep(
   return null
 }
 
+/** Every packet one planned review was argued under: its own, and the one it was reopened under. */
+export const packetsOfReview = (bodies: Bodies, packetSha256: string): ReadonlySet<string> =>
+  new Set([
+    packetSha256,
+    ...allOf(bodies, 'review_reopened').flatMap(body =>
+      body.reopens === packetSha256 ? [body.packetSha256] : [],
+    ),
+  ])
+
 /** `live`: this close is still under way, so a review without an end is running. */
 export function leadRows(attemptId: string, bodies: Bodies, live: boolean): LeadReviewRow[] {
   const settled = new Map(allOf(bodies, 'review_settled').map(body => [body.packetSha256, body]))
@@ -209,7 +218,9 @@ export function leadRows(attemptId: string, bodies: Bodies, live: boolean): Lead
       advisoryFlaw: advisoryFlawOf(result.kind),
       ...(end?.timing.kind === 'ran' ? timesOf(end.timing) : { startedAt, durationMs: null }),
       factCheck: end?.factCheck ?? null,
-      turns: (turns.get(packetSha256) ?? []).map(turn => turn.transcript),
+      turns: [...packetsOfReview(bodies, packetSha256)].flatMap(packet =>
+        (turns.get(packet) ?? []).map(turn => turn.transcript),
+      ),
     }
   })
 }

@@ -163,7 +163,7 @@ describe('3. a create is restricted only by a create rule', () => {
     'when restrictionBasis is same_entity_read_restricted yet every cited restriction guards a different entity or only ' +
     'writes, or the operation is a create and no cited restriction is a create rule for that entity or container;'
 
-  test('the reviewer and every access-control check are told', () => {
+  test('the reviewer and the access-control check are told', () => {
     const reviewer = flat(defenseAttorneySystemPromptOf('access_control'))
     for (const rule of [
       'this operation returns, updates or deletes (existing records; a create requires ' +
@@ -171,8 +171,8 @@ describe('3. a create is restricted only by a create rule', () => {
       'e.g. reading, updating or deciding existing records is guarded while creating is not',
     ])
       assert.ok(reviewer.includes(rule), rule)
-    for (const kind of ['sealed_effect', 'recorded_wire_unproved', 'source_claim'] as const)
-      assert.ok(flat(spanClaimSystemPromptOf({ kind }, 'access_control')).includes(CHECK_RULE))
+    const check = spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control')
+    assert.ok(flat(check).includes(CHECK_RULE))
   })
 
   const UNGUARDED_CREATE = 'export const create = (req, res) => res.json(insert(req.body))\n'
