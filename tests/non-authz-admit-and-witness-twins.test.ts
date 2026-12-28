@@ -234,8 +234,11 @@ test('CE-6: an anonymous probe opens a lead for a sink claim, never for an acces
 })
 
 test('CE-6: an anonymous bypass opens a lead only beside an anonymous denial of the same object', () => {
-  const bypass = (oracle: string, deniedPath: string | null) => {
-    const code = 'auth_bypass_content_unproven'
+  const bypass = (
+    oracle: string,
+    deniedPath: string | null,
+    code = 'auth_bypass_content_unproven',
+  ) => {
     const lone = attempt({ oracle, code, persona: null })
     const [probe] = lone.facts
     assert.ok(probe)
@@ -247,6 +250,11 @@ test('CE-6: an anonymous bypass opens a lead only beside an anonymous denial of 
   }
   const dropped = { probe_anonymous_on_access_control: 1 }
   assert.deepEqual(bypass('auth_bypass', ITEM), ['premise_gap'])
+  // A value the wire cannot tell from an access code reaches review; the prober's own replayed credential does not.
+  const shared = 'auth_bypass_shared_value_ambiguous'
+  assert.deepEqual(bypass('auth_bypass', ITEM, shared), ['premise_gap'])
+  assert.deepEqual(bypass('auth_bypass', null, shared), dropped)
+  assert.ok(!Array.isArray(bypass('auth_bypass', ITEM, 'auth_bypass_own_credential')))
   assert.deepEqual(bypass('auth_bypass', null), dropped)
   assert.deepEqual(bypass('auth_bypass', '/api/items/8'), dropped, 'a sibling object')
   // An object served to anyone refutes a tenancy or role claim, so the same denial never lifts their drop.

@@ -23,8 +23,10 @@ import {
   type Hop,
   type Over,
 } from './helpers/auth-bypass-round.ts'
+import { CAUSAL_PROOF_REJECT_CODES } from '../src/server/verify/leads/reject-codes/causal-proof.ts'
 
 const OWN = 'auth_bypass_own_credential'
+const SHARED = 'auth_bypass_shared_value_ambiguous'
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
 const MULTIPART = { 'content-type': 'multipart/form-data; boundary=form-a' }
 const owner = as('owner-a')
@@ -126,7 +128,11 @@ describe('FP: the probe presents a code its owner set', () => {
     ]
     for (const [where, earlier] of written)
       test(`${code} set in ${where}`, () => {
-        for (const [how, prb] of presented) assert.equal(run([earlier], prb), OWN, how)
+        for (const [how, prb] of presented) {
+          // An id-grade query value a request body already sent is refused earlier, as the prober's own credential.
+          const isReplayed = code === 'sec-991a' && how === 'a query value' && !!earlier.requestBody
+          assert.equal(run([earlier], prb), isReplayed ? OWN : SHARED, how)
+        }
       })
   }
 
@@ -137,8 +143,8 @@ describe('FP: the probe presents a code its owner set', () => {
 
   test('the code is a JSON number, or stands in a body with a repeated key', () => {
     const prb = header('x-access-code', '482913')
-    assert.equal(run([sets(482913)], prb), OWN)
-    assert.equal(run([write('{"accessCode":"482913","accessCode":"482913"}')], prb), OWN)
+    assert.equal(run([sets(482913)], prb), SHARED)
+    assert.equal(run([write('{"accessCode":"482913","accessCode":"482913"}')], prb), SHARED)
   })
 
   test('the code was sent in an earlier round, or by a read that got no answer', () => {
@@ -147,7 +153,55 @@ describe('FP: the probe presents a code its owner set', () => {
     const requestHeaders = { ...owner.requestHeaders, 'x-access-code': '482913' }
     const dropped = hop({ requestHeaders, status: null, responseBody: '' })
     for (const earlier of [sets('482913'), dropped])
-      assert.equal(judge(round, { priorRun: [{ ...seat(earlier, 0), ...at }] }), OWN)
+      assert.equal(judge(round, { priorRun: [{ ...seat(earlier, 0), ...at }] }), SHARED)
+  })
+})
+
+describe('FP: clean twins the wire cannot tell from a forged identity number', () => {
+  test('two owners each set a code, and the caller presents either in the access-code header', () => {
+    const other = write('{"accessCode":"917204"}', JSON_TYPE, {
+      ...as('owner-b'),
+      ...{ exchangeId: 'earlier-b', pathAndQuery: '/fixture-a/notes/18' },
+    })
+    for (const code of ['482913', '917204'])
+      assert.equal(
+        judge([
+          sets('482913'),
+          other,
+          seed(),
+          ownerRead(),
+          control(),
+          header('x-access-code', code),
+        ]),
+        SHARED,
+      )
+  })
+
+  test('an anonymous caller sets the ticket pin itself, in a body or a header, and presents it', () => {
+    const patch = { exchangeId: 'earlier', method: 'PATCH', pathAndQuery: '/tickets/1' }
+    const pin = { 'x-ticket-pin': '482913' }
+    const inBody: Hop = { ...patch, requestHeaders: JSON_TYPE, requestBody: '{"pin":"482913"}' }
+    const inHeader: Hop = {
+      ...patch,
+      requestHeaders: { ...JSON_TYPE, ...pin },
+      requestBody: '{"open":true}',
+    }
+    for (const earlier of [inBody, inHeader])
+      assert.equal(run([earlier], header('x-ticket-pin', '482913')), SHARED)
+  })
+
+  test("stated limit: an identity header the owner's client also sends stays out of Tier 1", () => {
+    for (const name of ['x-tenant-id', 'x-user-id']) {
+      const sent = hop({ requestHeaders: { ...owner.requestHeaders, [name]: '482913' } })
+      for (const earlier of [sent, sets('482913')])
+        assert.equal(run([earlier], header(name, '482913')), SHARED, name)
+    }
+  })
+
+  test('the refusal is an open premise for policy review; a replayed own credential is not', () => {
+    const { kernel } = CAUSAL_PROOF_REJECT_CODES
+    assert.equal(kernel[SHARED], 'premise_gap')
+    assert.equal(kernel[OWN], 'flash_suppliable')
   })
 })
 
@@ -184,6 +238,6 @@ test('the public receipt judge reads a write the receipt does not cite', () => {
         ...(h === earlier ? { cited: false as const } : {}),
       })),
     )
-  assert.equal(verdict(sets('482913'), header('x-access-code', '482913')), OWN)
+  assert.equal(verdict(sets('482913'), header('x-access-code', '482913')), SHARED)
   assert.equal(verdict(sets('771204'), header('x-user-id', '482913')), 'confirmed')
 })
