@@ -1,3 +1,4 @@
+// @ts-check
 // Detached background jobs for slow setup work (starting Kovo, booting or restoring a lab).
 //
 // A coding agent's tool call times out after about two minutes, so no `--json` call may block on a multi-minute boot.
@@ -35,24 +36,32 @@ const BOOT_SLACK_MS = 5_000
 /**
  * @typedef {{ label: string, step: number, total: number | null }} StageProgress
  * @typedef {StageProgress | (StageProgress & { build: import('./lab-build-progress.mjs').BuildStatus })} JobProgress
- * @typedef {{ schema: typeof JOB_SCHEMA, pid: number, identity: string | null, task: object, startedAt: number }} JobOwner
+ * @typedef {import('./setup-jobs.mjs').JobTask} JobTask
+ * @typedef {import('./setup-jobs.mjs').JobResult} JobResult every result a job stores: writers and readers share this one type
+ * @typedef {{ schema: typeof JOB_SCHEMA, pid: number, identity: string | null, task: JobTask, startedAt: number }} JobOwner
  *   `identity`: which process instance `pid` is (`process-identity.mjs`); null when the OS did not tell, or in a
  *   record an older CLI wrote
  * @typedef {JobOwner & { kind: 'running', progress: JobProgress }} RunningRecord
- * @typedef {JobOwner & { kind: 'finished', result: object }} FinishedRecord
+ * @typedef {JobOwner & { kind: 'finished', result: JobResult }} FinishedRecord
  * @typedef {RunningRecord | FinishedRecord} JobRecord
- * @typedef {{ kind: 'absent' } | { kind: 'running' | 'crashed', record: RunningRecord }
+ * @typedef {{ kind: 'absent' } | { kind: 'running', record: RunningRecord } | { kind: 'crashed', record: RunningRecord }
  *   | { kind: 'finished', record: FinishedRecord }} JobView
- * @typedef {{ kind: 'finished', result: any }
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} JobClock
+ * @typedef {(home: string, name: string, task: JobTask, startedAt: number) => Promise<number>} SpawnJob starts the
+ *   job and returns its pid; the job itself publishes progress and its result with {@link publishJob}
+ */
+
+/**
+ * @template {JobResult} [R=JobResult]
+ * @typedef {{ kind: 'finished', result: R }
  *   | { kind: 'running', progress: JobProgress, startedAt: number }
  *   | { kind: 'crashed', reason: string }} JobPoll
- * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void> }} JobClock
- * @typedef {(home: string, name: string, task: object, startedAt: number) => Promise<number>} SpawnJob starts the
- *   job and returns its pid; the job itself publishes progress and its result with {@link publishJob}
  */
 
 const jobPath = (home, name) => join(runDir(home), `${name}.json`)
 const claimPath = (home, name) => join(runDir(home), `${name}.claim`)
+/** The Node error code of a caught `error`, if any. @param {any} error @returns {string | undefined} */
+const errorCode = error => error?.code
 const isJobName = name => /^[a-z0-9][a-z0-9-]{0,120}$/.test(name)
 
 /** @returns {JobRecord | null} */
@@ -62,7 +71,7 @@ export function readJob(home, name) {
     parsed = JSON.parse(readPrivateFile(jobPath(home, name)))
   } catch (error) {
     // Missing, or caught between create and write: no record yet.
-    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return null
+    if (errorCode(error) === 'ENOENT' || error instanceof SyntaxError) return null
     throw error
   }
   const known = parsed?.schema === JOB_SCHEMA && ['running', 'finished'].includes(parsed?.kind)
@@ -187,7 +196,7 @@ export function dropOutdatedReady(home, name, now) {
 /**
  * Take job `name` for this process, which goes on with it after the job it runs now: whoever polls sees the next job
  * running before this one ends. False when the job has a record (it runs, or its end is unread) or is being started.
- * @param {string} home @param {string} name @param {object} task @param {number} startedAt @returns {boolean}
+ * @param {string} home @param {string} name @param {JobTask} task @param {number} startedAt @returns {boolean}
  */
 export function takeJob(home, name, task, startedAt) {
   const release = claim(home, name, startedAt)
@@ -208,13 +217,15 @@ function recordStarted(home, name, task, startedAt, pid) {
   try {
     writeFileSync(jobPath(home, name), `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' })
   } catch (error) {
-    if (error?.code !== 'EEXIST') throw error
+    if (errorCode(error) !== 'EEXIST') throw error
   }
 }
 
 /**
  * Start job `name` unless one is live, then wait until it finishes or `deadline` passes.
- * @param {JobClock} ctx @param {string} home @param {string} name @param {object} task JSON-safe task description
+ * @template {JobTask} T
+ * @param {JobClock} ctx @param {string} home @param {string} name the job of `task`: one name only ever runs tasks that store
+ *   the same results @param {T} task JSON-safe task description
  * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean,
  *   keep: (end: Exclude<JobPoll, { kind: 'running' }>) => boolean, onRunning: 'report' | 'wait' }} options
  *   `onRunning`: what a caller does with a job an earlier call started. `report` (a `--json` poll): give its progress
@@ -222,7 +233,7 @@ function recordStarted(home, name, task, startedAt, pid) {
  *   which re-polls in a loop). The call that starts a job always waits. `yieldOn`: a progress that waits on a
  *   person (a permission dialog) ends the wait at once, so the caller can say so right away. `keep`: an end this
  *   caller only shows stays in the record for the next caller (which reads it, and consumes it unless it keeps it too)
- * @returns {Promise<JobPoll>}
+ * @returns {Promise<JobPoll<import('./setup-jobs.mjs').JobResultOf<T>>>}
  */
 export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yieldOn, keep, onRunning }) {
   if (!isJobName(name)) throw new Error(`invalid job name ${name}`)
@@ -232,7 +243,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
   for (;;) {
     const view = viewJob(home, name, ctx.now())
     if (view.kind === 'finished' || view.kind === 'crashed') {
-      const end = jobEnd(view)
+      const end = /** @type {Exclude<JobPoll<import('./setup-jobs.mjs').JobResultOf<T>>, { kind: 'running' }>} */ (jobEnd(view))
       if (keep(end)) return end
       // Hand the end to one caller; a concurrent caller sees no record and starts a fresh job.
       const removal = removeEnded(home, name, view.record, ctx.now())
@@ -285,13 +296,14 @@ export function stopAllJobs(home, port) {
   try {
     entries = readdirSync(runDir(home))
   } catch (error) {
-    if (error?.code === 'ENOENT') return []
+    if (errorCode(error) === 'ENOENT') return []
     throw error
   }
   const stopped = []
   for (const file of entries.filter(f => f.endsWith('.json'))) {
     const name = file.slice(0, -'.json'.length)
-    const view = isJobName(name) ? viewJob(home, name, Date.now(), port.isAlive) : { kind: 'absent' }
+    if (!isJobName(name)) continue
+    const view = viewJob(home, name, Date.now(), port.isAlive)
     if (view.kind === 'absent') continue
     if (view.kind === 'running') {
       signalJob(view.record.pid, port.kill)
@@ -313,7 +325,7 @@ export function signalJob(pid, kill) {
       kill(target)
       return
     } catch (error) {
-      if (error?.code === 'ESRCH') continue
+      if (errorCode(error) === 'ESRCH') continue
       throw error
     }
   }

@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { extractTarGz } from '../extract-tgz.mjs'
+import { downloadErrorText } from './download-error.mjs'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
 import { mirrorRegistryLogins, userDockerConfigDir } from './docker-registry-logins.mjs'
 
@@ -428,7 +429,7 @@ async function installAsset(ctx, paths, asset) {
     if (!res.ok) return `downloading ${asset.id} failed: HTTP ${res.status} from ${asset.url}`
     bytes = Buffer.from(await res.arrayBuffer())
   } catch (err) {
-    return `downloading ${asset.id} failed (${errText(err)}) from ${asset.url}`
+    return downloadErrorText(asset.url, err)
   }
   const actual = createHash('sha256').update(bytes).digest('hex')
   if (actual !== asset.sha256) {

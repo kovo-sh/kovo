@@ -143,6 +143,14 @@ export function createContext(overrides = {}) {
   }
 }
 
+/**
+ * The default case of a switch over a closed set of kinds: a kind without its own case is a type error here.
+ * @param {never} value @param {string} what names the set in the error of an unknown kind that arrives anyway @returns {never}
+ */
+export function assertNever(value, what) {
+  throw new CliError(`Unexpected ${what}: ${String(/** @type {any} */ (value)?.kind ?? value)}.`)
+}
+
 /** Render rows as an aligned plain-text table. */
 export function table(rows, headers) {
   const all = [headers, ...rows].map(r => r.map(c => String(c ?? '')))

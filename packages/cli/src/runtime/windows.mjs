@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { windowsExe } from '../windows-exe.mjs'
+import { downloadErrorText } from './download-error.mjs'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
@@ -265,9 +266,14 @@ export function ensureRunning(ctx) {
 /** Fetch a pinned artifact into ~/.kovo/downloads/windows, verifying SHA-256 before it is written or used. */
 async function download(ctx, pin) {
   const dest = join(downloadsDir(ctx), basename(new URL(pin.url).pathname))
-  const res = await ctx.fetch(pin.url)
-  if (!res.ok) return { kind: 'failed', reason: `Download failed (${res.status}) for ${pin.url}` }
-  const bytes = new Uint8Array(await res.arrayBuffer())
+  let bytes
+  try {
+    const res = await ctx.fetch(pin.url)
+    if (!res.ok) return { kind: 'failed', reason: `Download failed (${res.status}) for ${pin.url}` }
+    bytes = new Uint8Array(await res.arrayBuffer())
+  } catch (error) {
+    return { kind: 'failed', reason: downloadErrorText(pin.url, error) }
+  }
   const actual = createHash('sha256').update(bytes).digest('hex')
   if (actual !== pin.sha256) return { kind: 'failed', reason: `SHA-256 mismatch for ${pin.url}: got ${actual}` }
   await ctx.fs.mkdir(downloadsDir(ctx), { recursive: true })
