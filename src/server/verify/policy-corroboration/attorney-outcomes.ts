@@ -5,6 +5,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ReviewEnd, SettledReview } from '../../observability/post-loop-review.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import type { SealedAcquittalKey } from './acquittal-cache.ts'
 import type { HostReviewFault } from './host-review-fault.ts'
 import type { DefenseAttorneyReply } from './reviewer-reply.ts'
 import type { SourceReviewExclusion } from './unified-intake.ts'
@@ -17,8 +18,8 @@ export interface LeadAbstention {
   readonly reply: DefenseAttorneyReply | null
   /** The observed denials its case file showed the reviewer (`null`: no case file was built). */
   readonly observedDenialCount: number | null
-  /** The cache key of a `label_intentionally_open` acquittal; `null` for any other abstain. */
-  readonly acquittalKey: string | null
+  /** The cache key of a sealed `label_intentionally_open` acquittal; `null` for any other abstain. */
+  readonly acquittalKey: SealedAcquittalKey | null
 }
 
 /** The host error that ended one lead's review: which lead, the step that threw, and what it threw. */

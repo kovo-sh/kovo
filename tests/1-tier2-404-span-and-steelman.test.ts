@@ -160,19 +160,15 @@ describe('1. a 404 note overturns only a conviction that rests on it alone', () 
     assert.equal(await check([HIDDEN], [UNGUARDED, WRITE_GUARD]), 'contradicted')
   })
 
-  test('the exception excuses the 404 note alone, and only a review with a wire is told', () => {
-    for (const kind of ['sealed_effect', 'recorded_wire_unproved'] as const) {
-      const prompt = flat(spanClaimSystemPromptOf({ kind }, 'access_control'))
-      for (const rule of [
-        ...EXCEPTION,
-        'That excuses the 404 note alone: every other rule here still applies, to the 403 and the span too.',
-        "when it calls a peer's refusal the refusal of the probe's own party",
-        'yet every cited restriction guards a different entity or only writes',
-      ])
-        assert.ok(prompt.includes(rule), `${kind}: ${rule}`)
-    }
-    const source = spanClaimSystemPromptOf({ kind: 'source_claim' }, 'access_control')
-    assert.ok(!/probedObjectNotFound|404 note/.test(source))
+  test('the exception excuses the 404 note alone', () => {
+    const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
+    for (const rule of [
+      ...EXCEPTION,
+      'That excuses the 404 note alone: every other rule here still applies, to the 403 and the span too.',
+      "when it calls a peer's refusal the refusal of the probe's own party",
+      'yet every cited restriction guards a different entity or only writes',
+    ])
+      assert.ok(prompt.includes(rule), rule)
   })
 })
 

@@ -338,8 +338,6 @@ test('the span-claim check is told how to read both facts and what the wire cann
     'treats a probedObjectNotFound 404 as an authorization denial',
   ])
     assert.ok(prompt.includes(phrase), phrase)
-  const sourceOnly = spanClaimSystemPromptOf({ kind: 'source_claim' }, 'access_control')
-  assert.ok(!sourceOnly.includes('actorIdentity'), 'a claim without a wire is told of none')
 })
 
 describe('a run closed for real', () => {

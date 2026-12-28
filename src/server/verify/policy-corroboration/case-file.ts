@@ -22,6 +22,8 @@
  *   owner identity reads (host-shuffled order; omitted when none): the same for another recorded persona whose own account
  *     record states an id the probed record held (before the write, for a write probe), with the references that state it.
  *     Raw facts alone: that a record has such an owner, or no group, restricts nothing by itself
+ *   committed source locations (sorted; a second review's alone): what every first review of the resource cited, whatever
+ *     it concluded (`sibling-policy-reopen.ts`)
  *
  * Claim-referenced facts only: an exchange the snapshot carries ONLY as a run-wide sibling (`claims.priorRunGrants`,
  * the kernel's veto timeline) and that no other claim field cites is left out (a run can seal hundreds of them per
@@ -62,6 +64,7 @@ import {
   type ReviewerFacts,
   type ReviewerIdentityRead,
   type ReviewerPersona,
+  type SymmetricSiblingSpanPool,
   type WithholdsPriorJudgment,
 } from './blindness.ts'
 import {
@@ -71,6 +74,7 @@ import {
   type ExchangeBodySpillPolicy,
 } from './prior-exchange-bodies.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
+import { NO_SIBLING_SPANS, siblingSpanLines } from './sibling-policy-reopen.ts'
 import {
   buildReviewPrompt,
   everyReview,
@@ -101,16 +105,18 @@ import {
   type ObservedExchangeFact,
   type RoutedCaseLead,
   type SelectedDenial,
+  type ShownSiblings,
 } from './sibling-facts.ts'
 
 export type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 export { WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
-export { probeObjectSiblingDenied, shownDenialKeysOf } from './sibling-facts.ts'
+export { probeObjectSiblingDenied, shownDenialKeysOf, shownSiblingsOf } from './sibling-facts.ts'
 export type {
   CaseLead,
   ObservedDenialFact,
   ObservedExchangeFact,
   RoutedCaseLead,
+  ShownSiblings,
 } from './sibling-facts.ts'
 
 /**
@@ -365,6 +371,8 @@ export interface DefenseCaseDoc {
   readonly ownerIdentity: readonly CaseOwnerIdentityRead[]
   /** Whose record a write probe changed, as the step before it stated; `none`: a read, or nothing certain was recorded. */
   readonly preWriteOwner: CasePreWriteOwner | 'none'
+  /** Empty in every first review (`sibling-policy-reopen.ts`). */
+  readonly siblingSpans: SymmetricSiblingSpanPool
 }
 
 export interface CasePreWriteOwner {
@@ -459,9 +467,15 @@ const requestTargetOf = (f: ReviewerFact): string => {
   return pairs.length === 0 ? f.path : `${f.path}?${pairs.join('&')}`
 }
 
-/** Build the blinded case document from one lead's sealed snapshot (pure over the host draw). */
-export const defenseCaseDocOf = ({ snapshot, ...context }: DefenseCaseInput): DefenseCaseDoc =>
-  caseDocOf(reviewerFactsOf(snapshot), context, blindedSiblingsOf({ snapshot, ...context }))
+/**
+ * Build the blinded case document from one lead's sealed snapshot (pure over the host draw). `shown`: what
+ * `shownSiblingsOf` selects from the same input, which the intake computes once for the document and its acquittal key.
+ */
+export const defenseCaseDocOf = (
+  { snapshot, ...context }: DefenseCaseInput,
+  shown: ShownSiblings = shownSiblingsOf({ snapshot, ...context }),
+): DefenseCaseDoc =>
+  caseDocOf(reviewerFactsOf(snapshot), context, blindedSiblingsOf(snapshot, shown))
 
 /** The selected sibling facts, their recorded reads already under the reviewer's projection. */
 interface BlindedSiblings {
@@ -476,10 +490,9 @@ interface BlindedSiblings {
 }
 
 function blindedSiblingsOf(
-  input: Pick<DefenseCaseInput, 'lead' | 'snapshot' | 'observedDenials'>,
+  snapshot: KernelInputSnapshotV1,
+  { denials, identityReads, ownerIdentity, preWrite }: ShownSiblings,
 ): BlindedSiblings {
-  const { snapshot } = input
-  const { denials, identityReads, ownerIdentity, preWrite } = shownSiblingsOf(input)
   return {
     denials,
     preWrite,
@@ -651,6 +664,7 @@ function caseDocOf(
             exchangeId: `x${statedAt + 1}`,
             references: referencesOf(preWrite.references),
           },
+    siblingSpans: NO_SIBLING_SPANS,
   }
 }
 
@@ -787,5 +801,6 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...observedDenialLines(doc.observedDenials),
     ...identityLines(doc.actorIdentity),
     ...ownerIdentityLines(doc.ownerIdentity),
+    ...siblingSpanLines(doc.siblingSpans),
   ].join('\n')
 }

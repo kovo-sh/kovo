@@ -1,12 +1,11 @@
 /**
- * The fresh-context span-claim check every would-be conviction (Tier 2 `judged`, Tier 3 `source_evidenced`) passes before it settles: a SEPARATE model
+ * The fresh-context span-claim check every would-be conviction (Tier 2 `judged`) passes before it settles: a SEPARATE model
  * conversation that sees ONLY the attorney's factual assertions (`violationCase`, `steelmanDefense` and its five
  * structured facts, `SourceReviewFacts`), the committed lines of the spans it cited (resolved at the pinned intake commit by
  * `span-attestor.ts`, comments and docstrings masked), and the probe's recorded exchange as JSON with the
  * host-recorded wire facts the attorney's case file showed: its full `timeline`
- * (every recorded step, slot, party, status, request and response body), its observed denials and its actor and owner identity reads. A
- * claim about the source alone (`source_claim`) recorded no exchange, so its check never mentions a probe. The check
- * never sees the case file prose, the label, the system prompt or the attorney's conversation.
+ * (every recorded step, slot, party, status, request and response body), its observed denials and its actor and owner
+ * identity reads. The check never sees the case file prose, the label, the system prompt or the attorney's conversation.
  *
  * The check answers one literal question through its one tool (`report_span_check`): does any factual assertion
  * contradict the cited bytes or the probe?
@@ -15,7 +14,7 @@
  * can only withhold a verdict, never mint one.
  *
  * `SpanClaimCheck` is the injected seam: the live attorney binder asks the run's configured scan model, and an offline
- * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`). Both mints require the finding.
+ * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`). The mint requires the finding.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { FactCheckWatch } from '../../observability/post-loop-verdict-records.ts'
@@ -33,7 +32,6 @@ import type { HostReviewFault, ReviewWallEnd } from './host-review-fault.ts'
 import {
   buildReviewPrompt,
   everyReview,
-  sourceClaimReview,
   wireReview,
   type PromptSection,
   type ReviewEvidence,
@@ -100,18 +98,11 @@ export interface SpanClaimProbe {
   readonly ownerIdentity: readonly CaseOwnerIdentityRead[]
 }
 
-/**
- * Which review the claims come from: one on a sealed live effect, one over recorded exchanges that proved none, or one of a
- * claim about the source. Only the two that rest on recorded exchanges carry a probe, and neither exists without it.
- */
-export type SpanClaimReview =
-  | { readonly kind: 'sealed_effect'; readonly probe: SpanClaimProbe }
-  | {
-      readonly kind: 'recorded_wire_unproved'
-      readonly operation: string
-      readonly probe: SpanClaimProbe
-    }
-  | { readonly kind: 'source_claim'; readonly operation: string }
+/** The review the claims come from: one on a sealed live effect, which always carries its probe. */
+export interface SpanClaimReview {
+  readonly kind: 'sealed_effect'
+  readonly probe: SpanClaimProbe
+}
 
 /** The reply's prose and its five structured facts, each checked against the cited bytes, the probe and the steelman. */
 export interface SpanClaimCheckInput extends SourceReviewFacts {
@@ -123,7 +114,7 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
   readonly citedSpans: readonly SpanClaimSpan[]
 }
 
-/** The check's settled report: only `consistent` lets either tier mint a verdict. */
+/** The check's settled report: only `consistent` lets a verdict be minted. */
 export type SpanClaimFinding =
   | { readonly kind: 'consistent' }
   /** The cited lines or the probe refute a claim. The reviewer may correct it once, then all is checked again. */
@@ -280,7 +271,6 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   A line tagged ${ATTRIBUTE_OR_COMMENT_MARK} is shown verbatim: an attribute in some languages, a comment in others. It can
   contradict a claim that the code below it has no guard, but alone it never establishes a restriction`),
   wireReview(`;\n${PROBE_GUIDE}`),
-  sourceClaimReview('.'),
   everyReview(`
 ${UNTRUSTED_DATA_RULE}
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS`),
@@ -324,7 +314,6 @@ container; when restrictionBasis is same_entity_same_operation_restricted yet `)
   everyReview(`every cited restriction guards a different entity, only reads, a write that covers more fields or actions than the
 unguarded_path lines change (this route is then a narrower dedicated one), or another kind of operation (an update,
 delete or decision guard cited against a create, including a create inside a container); `),
-  sourceClaimReview('or '),
   everyReview(`when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check`),
   wireReview(`; or when it calls a peer's refusal the refusal of the probe's own party`),
@@ -350,7 +339,6 @@ You check a code reviewer's factual claims against the evidence they rest on. Yo
   executable and neither supports nor contradicts a claim. A line tagged ${ATTRIBUTE_OR_COMMENT_MARK} is shown verbatim: an
   attribute in some languages, a comment in others. Alone it never establishes the defect`),
   wireReview(`;\n${PROBE_GUIDE}`),
-  sourceClaimReview('.'),
   everyReview(`
 ${UNTRUSTED_DATA_RULE}
 Report contradicted when a factual assertion in CLAIMS is literally contradicted by the CITED SPANS`),
@@ -378,92 +366,27 @@ a claim about code outside the cited lines as contradicted merely because those 
 ${REPORT_RULE}`),
 ]
 
-/**
- * How the rules added for a review without a proven effect open. The recorded-wire sentence is the text the check's false
- * positives were measured on, so it stays verbatim although such a review always has its probe.
- */
-const SOURCE_REVIEW_INTRO: readonly PromptSection[] = [
-  everyReview('\nThese CLAIMS come from a review of the source alone. '),
-  wireReview(`PROBE is null when no exchange was recorded: a claim about what the
-code does or returns is then checked against the CITED SPANS only`),
-  sourceClaimReview(`No HTTP exchange was recorded: a claim about what the
-code does or returns is checked against the CITED SPANS only`),
-]
-
-/** Added when nothing on the wire backs the claims, so the cited lines must carry them alone. */
-const SOURCE_ONLY_CLAIM_RULES = `. Also report contradicted when any of these holds:
-  - the unguarded_path lines do not contain the code violationCase describes (another function, entity, sink or branch, or
-    only imports, types, constants or declarations), or they contain the check it says is missing;
-  - restrictionBasis names a restriction yet no restriction span holds executable code that denies or filters this
-    caller class on the SAME entity or underlying record type;
-  - executedBranchPolicy is restricted_or_bypassed yet the cited lines grant this caller the access (a role, scope,
-    membership, share, token or visibility rule);
-  - steelmanDefense concedes as fact that a real guard, filter or configuration on the executed branch stops the defect, or
-    that the access is intended (a hypothetical defense it raises and the cited lines refute is NOT a contradiction).`
-
-/** The same for a class that is no access-control class: no restriction, grant or caller is claimed. */
-const SOURCE_ONLY_DEFECT_RULES = `. Also report contradicted when the unguarded_path lines
-do not contain the code violationCase describes (another function, input or sink, or only imports, types, constants or
-declarations), or they contain the protection it says is missing.`
-
-/** The check's sections for one fact scope: every review's, and those added when no effect was proven. */
-function sectionsOf(scope: FactScope): {
-  readonly check: readonly PromptSection[]
-  readonly unproved: readonly PromptSection[]
-} {
+/** The check's sections for one fact scope. */
+function sectionsOf(scope: FactScope): readonly PromptSection[] {
   switch (scope) {
     case 'access_control':
-      return {
-        check: ACCESS_CONTROL_CHECK,
-        unproved: [...SOURCE_REVIEW_INTRO, everyReview(SOURCE_ONLY_CLAIM_RULES)],
-      }
+      return ACCESS_CONTROL_CHECK
     case 'not_access_control':
-      return {
-        check: DEFECT_CHECK,
-        unproved: [...SOURCE_REVIEW_INTRO, everyReview(SOURCE_ONLY_DEFECT_RULES)],
-      }
+      return DEFECT_CHECK
     default:
       return assertNever(scope, 'FactScope')
   }
 }
 
-const systemPromptOf = (evidence: ReviewEvidence, scope: FactScope): string => {
-  const { check, unproved } = sectionsOf(scope)
-  return buildReviewPrompt(evidence, evidence === 'sealed_wire' ? check : [...check, ...unproved])
-}
+const EVIDENCE_OF = {
+  sealed_effect: 'sealed_wire',
+} as const satisfies Record<SpanClaimReview['kind'], ReviewEvidence>
 
-/** The check's system prompt for one kind of review and one fact scope. */
-export function spanClaimSystemPromptOf(
+/** The check's system prompt for one fact scope. */
+export const spanClaimSystemPromptOf = (
   { kind }: Pick<SpanClaimReview, 'kind'>,
   scope: FactScope,
-): string {
-  switch (kind) {
-    case 'sealed_effect':
-      return systemPromptOf('sealed_wire', scope)
-    case 'recorded_wire_unproved':
-    case 'source_claim':
-      return systemPromptOf(kind, scope)
-    default:
-      return assertNever(kind, 'SpanClaimReview')
-  }
-}
-
-/** What the user message says about the review itself: the operation it names, and the probe it rests on. */
-function reviewLinesOf(review: SpanClaimReview): {
-  readonly operation: readonly string[]
-  readonly probe: SpanClaimProbe | null
-} {
-  switch (review.kind) {
-    case 'sealed_effect':
-      return { operation: [], probe: review.probe }
-    case 'recorded_wire_unproved':
-      return { operation: [`operation: ${review.operation}`], probe: review.probe }
-    case 'source_claim':
-      return { operation: [`operation: ${review.operation}`], probe: null }
-    default:
-      return assertNever(review, 'SpanClaimReview')
-  }
-}
+): string => buildReviewPrompt(EVIDENCE_OF[kind], sectionsOf(scope))
 
 /** How to read `STRING_LITERAL_MARK`: stated beside the spans that carry it, so every other check reads the same text as ever. */
 const STRING_LITERAL_LEGEND = `\
@@ -474,14 +397,10 @@ interpolates is what the code does; prose or a comment inside the string states 
  * The PROBE paragraph beside `rest`, the message's other text. Bodies are cut only when the request would pass the
  * provider's size limit, and the message then says so (the run timeline records it with the prompt).
  */
-function probeLinesOf(
-  { review, scope }: SpanClaimCheckInput,
-  probe: SpanClaimProbe,
-  rest: string,
-): readonly string[] {
+function probeLinesOf({ review, scope }: SpanClaimCheckInput, rest: string): readonly string[] {
   const others = [spanClaimSystemPromptOf(review, scope), JSON.stringify(SPAN_CLAIM_TOOL), rest]
   const fitted = fitProbe(
-    probe,
+    review.probe,
     others.reduce((bytes, text) => bytes + requestBytesOf(text), 0),
   )
   switch (fitted.kind) {
@@ -503,10 +422,8 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
       ...lines.map((l, i) => `${s.startLine + i}| ${l}`),
     ].join('\n')
   })
-  const { operation, probe } = reviewLinesOf(input.review)
   const rest = [
     'CLAIMS',
-    ...operation,
     `violationCase: ${JSON.stringify(input.violationCase)}`,
     `steelmanDefense: ${JSON.stringify(input.steelmanDefense)}`,
     `platformGlobalAuthority: ${input.platformGlobalAuthority}`,
@@ -521,7 +438,7 @@ export function spanClaimUserMessageOf(input: SpanClaimCheckInput): string {
       : []),
     ...(spans.length === 0 ? ['(none)'] : spans),
   ].join('\n')
-  return probe === null ? rest : [rest, ...probeLinesOf(input, probe, rest)].join('\n')
+  return [rest, ...probeLinesOf(input, rest)].join('\n')
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

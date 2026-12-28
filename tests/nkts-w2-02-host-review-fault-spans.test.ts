@@ -1,6 +1,6 @@
 /**
  * A host error of a review (a thrown sandbox, provider or budget fault) settles `faulted.lead_fault`, never an abstain the
- * model gave; and the span-claim check reads a probe exactly when the review rests on recorded exchanges.
+ * model gave; and the span-claim check always reads the probe its review rests on.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
@@ -182,24 +182,11 @@ describe('the probe of a span-claim check', () => {
     assert.match(system, /PROBE: the recorded HTTP exchange under review/)
     assert.match(system, /states a status, field or value that\s+no PROBE exchange/)
     assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(input.review.probe, null, 2)}`))
-    const { probe } = input.review
-    const unproved = { kind: 'recorded_wire_unproved', operation: 'GET /claimed', probe } as const
-    const over = messagesOf({ ...input, review: unproved })
-    assert.match(over.system, /PROBE: the recorded HTTP exchange under review/)
-    assert.ok(over.user.endsWith(`\nPROBE\n${JSON.stringify(probe, null, 2)}`))
-  })
-
-  test('a source claim is never told of a probe, in either scope', async () => {
-    const [input] = (await passOf(submits)).checked
-    const review = { kind: 'source_claim', operation: 'GET /claimed' } as const
+    // Either scope is told of the probe, and keeps the rules that need none.
     for (const scope of ['access_control', 'not_access_control'] as const satisfies FactScope[]) {
-      const { system, user } = messagesOf({ ...input!, review, scope })
-      assert.doesNotMatch(system + user, /probe/i, scope)
-      assert.match(system, /No HTTP exchange was recorded/)
-      // The rules that need no probe stay: a claim the cited lines refute is still contradicted.
-      assert.match(system, /literally contradicted by the CITED SPANS:\n/)
-      assert.match(system, /the unguarded_path lines\s+do not contain the code violationCase/)
-      assert.ok(user.includes('\noperation: GET /claimed\n'))
+      const told = messagesOf({ ...input, scope }).system
+      assert.match(told, /PROBE: the recorded HTTP exchange under review/, scope)
+      assert.match(told, /literally contradicted by the CITED SPANS or the PROBE:\n/, scope)
     }
   })
 
@@ -212,15 +199,11 @@ describe('the probe of a span-claim check', () => {
     assert.equal(run.summary.leads, 1, JSON.stringify(run.summary.outcomes))
   })
 
-  test('by type, no review over recorded exchanges exists without a probe, and no claim has one', () => {
-    const operation = 'GET /x'
+  test('by type, no review exists without a probe', () => {
     // @ts-expect-error a sealed effect names its probe
-    const sealed: SpanClaimReview = { kind: 'sealed_effect', probe: null }
-    // @ts-expect-error so does a review over exchanges that proved nothing
-    const recorded: SpanClaimReview = { kind: 'recorded_wire_unproved', operation }
-    const probe = {} as SpanClaimProbe
-    // @ts-expect-error a claim about the source has none
-    const claim: SpanClaimReview = { kind: 'source_claim', operation, probe }
-    assert.equal(new Set([sealed, recorded, claim]).size, 3)
+    const without: SpanClaimReview = { kind: 'sealed_effect' }
+    // @ts-expect-error and `null` is none
+    const none: SpanClaimReview = { kind: 'sealed_effect', probe: null }
+    assert.notEqual(without, none)
   })
 })

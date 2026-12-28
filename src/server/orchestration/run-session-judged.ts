@@ -239,6 +239,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.span_claim.sent_back', summary.spanClaimsSentBack)
   trace.count('policy.review.insufficient.clarified', summary.insufficientClarified)
   trace.count('policy.review.insufficient.retried', summary.insufficientRetried)
+  trace.count('policy.review.sibling_spans.reopened', summary.siblingReopened)
   trace.count('policy.tier2_live_verified.persisted', summary.judged)
   trace.count('policy.tier3_source_evidenced.persisted', summary.sourceEvidenced)
 }

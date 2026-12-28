@@ -165,6 +165,7 @@ const SEAM_COUNTERS = [
   'policy.review.span_claim.sent_back',
   'policy.review.insufficient.clarified',
   'policy.review.insufficient.retried',
+  'policy.review.sibling_spans.reopened',
   'policy.tier2_live_verified.persisted',
   'policy.tier3_source_evidenced.persisted',
   'policy.review.candidates_argued',
