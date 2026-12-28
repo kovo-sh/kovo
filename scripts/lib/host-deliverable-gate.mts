@@ -24,6 +24,7 @@ import { readFileSync } from 'node:fs'
 import { basePinnedGraderArgv } from './base-pinned-grader.mts'
 import { CUTOVER_MANIFEST_EXITS } from './check-cutover-manifest-exits.mts'
 import {
+  type DeliverableManifest,
   deliverableCheckRequirement,
   deliverableTimeoutMs,
   manifestToWire,
@@ -32,7 +33,11 @@ import {
 import type { JobDoneHeavyRunner } from './job-done-offload.mts'
 import { gateVerdict } from './merge-infra-verdict.mts'
 import { isLocalNodeDisabled, type RunResult } from './post-job-remote-offload.mts'
-import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
+import {
+  formatWorktreeAddFailure,
+  withScratchWorktree,
+  type WorktreeAddFailure,
+} from './with-scratch-worktree.mts'
 
 type Env = Record<string, string | undefined>
 type Git = (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
@@ -95,6 +100,57 @@ function lastLines(text: string): string {
   return text.trim().split('\n').filter(Boolean).slice(-6).join(' | ')
 }
 
+/** The base commit the checker of `sha` is pinned to: its merge-base with main (in the history of `sha`); '' = none. */
+export function pinnedCheckerBase(repoRoot: string, sha: string, git: Git): string {
+  const fork = git(repoRoot, ['merge-base', MAIN_REF, sha])
+  return fork.code === 0 ? fork.stdout.trim() : ''
+}
+
+/** A manifest whose exit_commands must leave this host (its registry parks `local`). */
+export function deliverableLeavesHost(manifest: DeliverableManifest, env: Env): boolean {
+  return manifest.exit_commands.length > 0 && isLocalNodeDisabled(undefined, env)
+}
+
+/**
+ * Run the checker of `base` on a scratch checkout of `sha`: placed on the pool when `deliverableLeavesHost`, else here.
+ * The raw result (status null: timed out, killed, or never placed), graded by the caller.
+ */
+export function runPinnedDeliverableCheck(
+  check: {
+    readonly sha: string
+    readonly base: string
+    readonly stream: string
+    readonly manifest: DeliverableManifest
+  },
+  deps: HostDeliverableDeps,
+): RunResult | WorktreeAddFailure {
+  const { sha, base, stream, manifest } = check
+  const b64 = Buffer.from(JSON.stringify(manifestToWire(manifest)), 'utf8').toString('base64')
+  const argv = basePinnedGraderArgv({
+    base,
+    entry: CHECK_SCRIPT,
+    args: ['--manifest-b64', b64, '--repo', '.', '--stream', stream],
+    subject: [],
+  })
+  const offload = deliverableLeavesHost(manifest, deps.env)
+  const { repoRoot, env, git } = deps
+  const scratch = { repoRoot, sha, env, git, prefix: 'kovo-deliverable-' }
+  return withScratchWorktree(scratch, (wt, runEnv): RunResult => {
+    // A parent `node --test` context would make a node child report into it instead of exiting on its own verdict.
+    const { NODE_TEST_CONTEXT: _parent, ...childEnv } = runEnv
+    if (!offload) return localRun(argv, wt, childEnv)
+    return deps.runHeavy({
+      kind: 'deliverableExitCmd',
+      cwd: wt,
+      argv,
+      timeoutMs: deliverableTimeoutMs(childEnv),
+      env: childEnv,
+      runLocal: (a, cwd) => localRun(a, cwd, childEnv),
+      say: deps.say,
+    })
+  })
+}
+
 /**
  * The brief's deliverable verdict on the branch tip (logs `DELIVERABLE_CHECK_FAILED` on a branch verdict,
  * `DELIVERABLE_CHECK_INFRA_FAULT` when the checker run named none).
@@ -132,7 +188,6 @@ export function runHostDeliverableGate(
       : { ok: true, why: 'no ## Deliverable Check block' }
   }
   const manifest = parsed.manifest
-  const b64 = Buffer.from(JSON.stringify(manifestToWire(manifest)), 'utf8').toString('base64')
   const tip = deps.git(deps.repoRoot, [
     'rev-parse',
     '--verify',
@@ -141,37 +196,9 @@ export function runHostDeliverableGate(
   ])
   const sha = tip.code === 0 ? tip.stdout.trim() : ''
   if (!sha) return fail(`branch refs/heads/${job.branch} unresolvable`)
-  const fork = deps.git(deps.repoRoot, ['merge-base', MAIN_REF, sha])
-  const base = fork.code === 0 ? fork.stdout.trim() : ''
+  const base = pinnedCheckerBase(deps.repoRoot, sha, deps.git)
   if (!base) return fail(`no merge-base of ${MAIN_REF} and ${job.branch}: no base checker to pin`)
-  const argv = basePinnedGraderArgv({
-    base,
-    entry: CHECK_SCRIPT,
-    args: ['--manifest-b64', b64, '--repo', '.', '--stream', job.stream],
-    subject: [],
-  })
-  const offload = manifest.exit_commands.length > 0 && isLocalNodeDisabled(undefined, deps.env)
-  const scratch = {
-    repoRoot: deps.repoRoot,
-    sha,
-    env: deps.env,
-    git: deps.git,
-    prefix: 'kovo-deliverable-',
-  }
-  const run = withScratchWorktree(scratch, (wt, runEnv): RunResult => {
-    // A parent `node --test` context would make a node child report into it instead of exiting on its own verdict.
-    const { NODE_TEST_CONTEXT: _parent, ...childEnv } = runEnv
-    if (!offload) return localRun(argv, wt, childEnv)
-    return deps.runHeavy({
-      kind: 'deliverableExitCmd',
-      cwd: wt,
-      argv,
-      timeoutMs: deliverableTimeoutMs(childEnv),
-      env: childEnv,
-      runLocal: (a, cwd) => localRun(a, cwd, childEnv),
-      say: deps.say,
-    })
-  })
+  const run = runPinnedDeliverableCheck({ sha, base, stream: job.stream, manifest }, deps)
   if ('failed' in run) return fault(`scratch checkout failed: ${formatWorktreeAddFailure(run)}`)
   const out = lastLines(`${run.stderr}\n${run.stdout}`)
   // status null: the checker timed out, died on a signal, or was never placed: no exit, so no verdict.

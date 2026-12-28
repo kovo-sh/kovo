@@ -15,12 +15,16 @@ import {
   alreadyOnMainLine,
   classifyNoCommits,
   noCommitsResult,
+  type NoCommitsDeps,
   type NoCommitsJob,
 } from '../scripts/lib/no-commits-outcome.mts'
 import { isEmptyImplementBranch } from '../scripts/lib/empty-implement-branch.mts'
 import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
 import { formatPreExitChecklist } from '../scripts/lib/dispatch-preflight.mts'
+import type { JobDoneHeavyCall } from '../scripts/lib/job-done-offload.mts'
+import type { RunResult } from '../scripts/lib/post-job-remote-offload.mts'
 import { fileInLease } from './helpers/no-commits-fixture.ts'
+import { checkerClosure, seedGraderTree } from './helpers/pinned-grader-fixture.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const roots: string[] = []
@@ -92,8 +96,12 @@ const job = (base: string, promptFile: string | null): NoCommitsJob => ({
 const deps = (f: ReturnType<typeof fixture>) => ({
   repoRoot: f.repo,
   git,
-  env: { KOVO_TMPDIR: f.tmp },
+  env: { KOVO_TMPDIR: f.tmp, KOVO_POOL_OFF: '1' },
   inLease: fileInLease,
+  say: () => {},
+  runHeavy: (): RunResult => {
+    throw new Error('pool off: nothing is offloaded')
+  },
 })
 
 describe('no-commits outcome', () => {
@@ -258,6 +266,150 @@ describe('no-commits outcome', () => {
     assert.match(noCommitsResult(off).detail, /failed run head .* is not an ancestor of main/)
     const uncited = await classifyNoCommits(f.heal, `ALREADY_ON_MAIN: ${offMain}`, deps(f))
     assert.match(noCommitsResult(uncited).detail, /not an ancestor of main/)
+  })
+
+  /**
+   * A lease-less CI heal whose check is a real exit command, on a history of base (with the real checker) -> failed head
+   * -> `fix` (adds src/fix.mjs). `mode` is how src/check.mjs ends while src/fix.mjs is absent.
+   */
+  function healExitCommand(mode: string, seedChecker: (repo: string) => void = () => {}) {
+    const f = fixture()
+    write(f.repo, '.gitignore', '/node_modules/\n')
+    seedChecker(f.repo)
+    const check = `import { existsSync } from 'node:fs'
+const mode = existsSync('src/fix.mjs') ? '0' : ${JSON.stringify(mode)}
+if (mode === 'kill') process.kill(process.pid, 'SIGKILL')
+else if (mode === 'hang') setInterval(() => {}, 1000)
+else process.exitCode = Number(mode)
+`
+    const failed = commit(f.repo, 'src/check.mjs', check, 'failed head')
+    const fix = commit(f.repo, 'src/fix.mjs', 'export const ok = true\n', 'cited')
+    const claim = (
+      cmd: string[],
+      over: Partial<NoCommitsDeps> = {},
+      env: Record<string, string | undefined> = {},
+      sha = fix,
+    ) => {
+      const promptFile = brief(f.root, { exit_commands: [{ id: 'tests', cmd }] })
+      const heal = { ...job(sh(f.repo, 'rev-parse', 'main'), promptFile), lease: null }
+      const d = deps(f)
+      return classifyNoCommits(
+        { ...heal, alreadyFixedAfterSha: failed },
+        `ALREADY_ON_MAIN: ${sha}`,
+        { ...d, ...over, env: { ...process.env, ...d.env, ...env } },
+      )
+    }
+    return { ...f, failed, fix, claim }
+  }
+  const CHECK = [process.execPath, 'src/check.mjs']
+
+  it('(e) a killed, timed-out or unspawnable parent run is no proof the test was red', async () => {
+    assert.equal((await healExitCommand('1').claim(CHECK)).kind, 'already_on_main', 'TP twin')
+    for (const [mode, why, env] of [
+      ['kill', /killed by SIGKILL/, {}],
+      ['hang', /timed out after/, { KOVO_DELIVERABLE_TIMEOUT_MS: '700' }],
+    ] as const) {
+      const out = await healExitCommand(mode).claim(CHECK, {}, env)
+      assert.equal(out.kind, 'empty_unexpected', mode)
+      assert.match(noCommitsResult(out).detail, why)
+    }
+    const f = healExitCommand('1')
+    writeFileSync(join(f.repo, 'tool'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    sh(f.repo, 'add', '-A')
+    sh(f.repo, 'commit', '-q', '-m', 'adds the tool')
+    const out = await f.claim(['./tool'], {}, {}, sh(f.repo, 'rev-parse', 'HEAD'))
+    assert.equal(out.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(out).detail, /spawn failed/)
+  })
+
+  it('(e) a side-branch commit whose parent never held the failed head (no test file there) is no proof', async () => {
+    const f = fixture()
+    sh(f.repo, 'checkout', '-q', '-b', 'side')
+    const side = commit(f.repo, 'src/x.mjs', 'export const x = 1\n', 'stream commit')
+    sh(f.repo, 'checkout', '-q', 'main')
+    const failed = commit(f.repo, 'src/check.mjs', 'process.exit(0)\n', 'adds the flaky test')
+    sh(f.repo, 'merge', '-q', '--no-ff', '--no-edit', 'side')
+    const promptFile = brief(f.root, { exit_commands: [{ id: 'tests', cmd: CHECK }] })
+    const out = await classifyNoCommits(
+      { ...job(failed, promptFile), lease: null, alreadyFixedAfterSha: failed },
+      `ALREADY_ON_MAIN: ${side}`,
+      deps(f),
+    )
+    assert.equal(out.kind, 'empty_unexpected')
+    assert.match(noCommitsResult(out).detail, /first parent .* does not contain failed head/)
+  })
+
+  describe('(f) on a host that parks `local`, exit_commands run on a pool worker', () => {
+    const seedChecker = (repo: string) => seedGraderTree(repo, checkerClosure())
+    /** The registry env of a parked host, and a `runHeavy` that records each call and answers with `place`. */
+    function parked(root: string, place: (s: JobDoneHeavyCall, n: number) => RunResult) {
+      const state = join(root, 'state')
+      mkdirSync(state)
+      const nodes = [{ name: 'local', disabled: true }, 'kovo-test-nohost-1']
+      writeFileSync(join(state, 'compute-pool.json'), JSON.stringify({ nodes }))
+      const calls: { kind: string; head: string }[] = []
+      const runHeavy = (s: JobDoneHeavyCall): RunResult => {
+        calls.push({ kind: s.kind, head: sh(s.cwd, 'rev-parse', 'HEAD') })
+        return place(s, calls.length)
+      }
+      const env = { KOVO_POOL_OFF: undefined, KOVO_COMPUTE_POOL: undefined, KOVO_STATE_DIR: state }
+      return { calls, runHeavy, env }
+    }
+    const onNode = (s: JobDoneHeavyCall) => s.runLocal(s.argv, s.cwd)
+    const unplaced: RunResult = { status: null, stdout: '', stderr: 'deliverable-exit-cmd not run' }
+
+    it('tip and parent both go through runHeavy, and an observed red then green settles', async () => {
+      const f = healExitCommand('1', seedChecker)
+      const p = parked(f.root, onNode)
+      const out = await f.claim(CHECK, { runHeavy: p.runHeavy }, p.env)
+      assert.equal(out.kind, 'already_on_main', JSON.stringify(out))
+      assert.deepEqual(p.calls, [
+        { kind: 'deliverableExitCmd', head: f.fix },
+        { kind: 'deliverableExitCmd', head: f.failed },
+      ])
+    })
+
+    it('an unplaced tip run is not green; an unplaced, transport-failed or killed parent run is not red', async () => {
+      const f = healExitCommand('1', seedChecker)
+      const tip = parked(f.root, () => unplaced)
+      const notGreen = await f.claim(CHECK, { runHeavy: tip.runHeavy }, tip.env)
+      assert.equal(notGreen.kind, 'empty_unexpected')
+      assert.match(noCommitsResult(notGreen).detail, /exit=none deliverable-exit-cmd not run/)
+      assert.equal(tip.calls.length, 1)
+
+      const ruledRed = 'DELIVERABLE_EXIT_COMMAND_FAILED tests: exit 1 (want 0)'
+      for (const parentRun of [
+        unplaced,
+        { ...unplaced, stderr: ruledRed },
+        { status: 1, stdout: '', stderr: 'ssh: connection reset' },
+        { status: 75, stdout: '', stderr: ruledRed },
+      ]) {
+        const g = healExitCommand('1', seedChecker)
+        const p = parked(g.root, (s, n) => (n === 1 ? onNode(s) : parentRun))
+        const out = await g.claim(CHECK, { runHeavy: p.runHeavy }, p.env)
+        assert.equal(out.kind, 'empty_unexpected', JSON.stringify(parentRun))
+        assert.equal(p.calls.length, 2)
+      }
+
+      const k = healExitCommand('kill', seedChecker)
+      const p = parked(k.root, onNode)
+      const killed = await k.claim(CHECK, { runHeavy: p.runHeavy }, p.env)
+      assert.equal(killed.kind, 'empty_unexpected')
+      assert.match(noCommitsResult(killed).detail, /EXIT_COMMAND_NOT_RULED killed by SIGKILL/)
+    })
+
+    it('a parent whose own checker cannot mark a killed test is no proof of red', async () => {
+      const f = healExitCommand('kill', repo => {
+        seedChecker(repo)
+        const rel = 'scripts/lib/cutover-manifest-check.mts'
+        const old = readFileSync(join(repo, rel), 'utf8')
+        write(repo, rel, old.replaceAll('EXIT_COMMAND_NOT_RULED', 'OLD_CHECKER'))
+      })
+      const p = parked(f.root, onNode)
+      const out = await f.claim(CHECK, { runHeavy: p.runHeavy }, p.env)
+      assert.equal(out.kind, 'empty_unexpected')
+      assert.match(noCommitsResult(out).detail, /checker predates EXIT_COMMAND_NOT_RULED/)
+    })
   })
 
   it('(c) blocked_lease / blocked_missing_prereq / non_repro surface typed reasons, exit 1', async () => {

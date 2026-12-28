@@ -67,8 +67,13 @@ export function noCommitsFixture(): NoCommitsFixture {
     deps: {
       repoRoot: repo,
       git,
-      env: { KOVO_TMPDIR: join(root, 'kovo-tmp') },
+      // Pool off: the checks run here whatever registry the test host has.
+      env: { KOVO_TMPDIR: join(root, 'kovo-tmp'), KOVO_POOL_OFF: '1' },
       inLease: fileInLease,
+      say: () => {},
+      runHeavy: () => {
+        throw new Error('pool off: nothing is offloaded')
+      },
     },
     brief(manifest) {
       const p = join(root, `brief-${(n += 1)}.md`)

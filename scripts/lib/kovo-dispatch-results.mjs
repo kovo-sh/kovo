@@ -455,6 +455,8 @@ export async function runJobDone(argv, deps = {}) {
       git: deps.git ?? defaultGit,
       env,
       inLease: fileInLease,
+      say,
+      runHeavy: jobDoneHeavyRunner(), // the brief's exit_commands leave a `local`-disabled host (job-done-offload.mts)
     }
     const outcome = await classifyNoCommits(
       {
