@@ -92,6 +92,13 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
     else a.walk.nodes += 1
     return !a.walk.clipped
   }
+  // `dom` only grows and three domain leaves are never a stub at any status, so the count settles the scan even if a
+  // later node clips the walk.
+  const addDom = (n: number): boolean => {
+    a.dom += n
+    if (a.dom > 2) a.f |= S_SUB
+    return a.dom > 2
+  }
   if (Array.isArray(node)) {
     for (const x of node) {
       if (!spend()) return
@@ -140,6 +147,7 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
       ) {
         const c: StubScan = { n: 0, dom: 0, f: 0, walk: a.walk }
         scanStub(v, d + 1, c)
+        if (addDom(c.dom)) return
         // A clipped child is unread: a missing anchor or signal proves nothing, only substance it already saw counts.
         if (a.walk.clipped && !(c.f & S_SUB)) return
         if (c.f & S_SUB || (c.n > 0 && (!(c.f & S_ANCHOR) || !(c.f & S_SIGNAL)))) {
@@ -147,7 +155,6 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
           return
         }
         a.n += c.n
-        a.dom += c.dom
         a.f |= c.f & (S_ANCHOR | S_SIGNAL)
       } else scanStub(v, d + 1, a)
       continue
@@ -155,7 +162,7 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
     a.n += 1
     if (typeof v === 'boolean') {
       a.f |= S_BOOL
-      if (!isMetaKey(k)) a.dom += 1
+      if (!isMetaKey(k) && addDom(1)) return
       continue
     }
     if (typeof v === 'number') {
@@ -196,10 +203,10 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
       }
       if (isH || isUrl || isMetaKey(k)) continue
       if (SCOPE_KEY_RE.test(k)) {
-        if (/^(?:email|roles?|origin)$/i.test(k) && !ownH) a.dom += 1
+        if (/^(?:email|roles?|origin)$/i.test(k) && !ownH && addDom(1)) return
         continue
       }
-      a.dom += 1
+      if (addDom(1)) return
     }
   }
 }
