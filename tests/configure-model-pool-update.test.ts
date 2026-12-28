@@ -3,7 +3,6 @@
  * profile updates, credential re-pinning on a protocol change, fail-closed refusals, and no key bytes in any output.
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -15,6 +14,7 @@ import type { PublicModelProfile } from '../src/domain.ts'
 import { openProviderKeyReader } from '../src/server/runtime/llm/model-providers.ts'
 import { listModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'configure-model-pool.ts')
@@ -66,27 +66,17 @@ async function seed(dir: string, names: readonly string[], endpoint = ENDPOINT):
   })
 }
 
-interface RunResult {
-  readonly code: number
-  readonly stdout: string
-  readonly stderr: string
-}
-
 /** Run the real script; every run in this file also asserts that the key never reaches stdout or stderr. */
 async function run(
+  t: test.TestContext,
   dir: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv = {},
-): Promise<RunResult> {
-  const result = await new Promise<RunResult>(done => {
-    execFile(
-      process.execPath,
-      [SCRIPT, '--data-dir', dir, ...args],
-      { cwd: REPO_ROOT, env: { ...process.env, HOME: dir, ...env }, encoding: 'utf8' },
-      (err, stdout, stderr) => {
-        done({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr })
-      },
-    )
+): Promise<SpawnAsyncResult> {
+  const result = await spawnAsync(t, process.execPath, [SCRIPT, '--data-dir', dir, ...args], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, HOME: dir, ...env },
+    signal: t.signal,
   })
   assert.ok(!`${result.stdout}${result.stderr}`.includes(KEY), 'the key is never printed')
   return result
@@ -102,14 +92,15 @@ async function snapshot(dir: string) {
 }
 
 async function assertRefused(
+  t: test.TestContext,
   dir: string,
   args: readonly string[],
   message: RegExp,
   env: NodeJS.ProcessEnv = {},
 ) {
   const before = await snapshot(dir)
-  const result = await run(dir, args, env)
-  assert.equal(result.code, 1, `${args.join(' ')} must fail`)
+  const result = await run(t, dir, args, env)
+  assert.equal(result.status, 1, `${args.join(' ')} must fail`)
   assert.match(result.stderr, message)
   assert.deepEqual(await snapshot(dir), before, `${args.join(' ')} must not write`)
 }
@@ -147,14 +138,14 @@ test('an update changes only the named fields and re-pins the key on the new pro
 
   const routing = { order: ['provider-a'], allow_fallbacks: false }
   const flags = ['--protocol', 'chat-completions', '--priority', '310', '--thinking-level', 'max']
-  const updated = await run(dir, [
+  const updated = await run(t, dir, [
     '--name',
     'pool model',
     ...flags,
     '--provider-routing',
     JSON.stringify(routing),
   ])
-  assert.equal(updated.code, 0, updated.stderr)
+  assert.equal(updated.status, 0, updated.stderr)
   assert.match(updated.stdout, /310 +yes +closed +chat-completions +xhigh +true +vendor\/model-x/)
   assert.ok(updated.stdout.includes(JSON.stringify(routing)))
 
@@ -183,7 +174,7 @@ test('an update changes only the named fields and re-pins the key on the new pro
   })
 
   // An omitted --provider-routing keeps the stored routing; `none` clears it.
-  const disabled = await run(dir, [
+  const disabled = await run(t, dir, [
     '--profile-id',
     id,
     '--enabled',
@@ -191,13 +182,13 @@ test('an update changes only the named fields and re-pins the key on the new pro
     '--thinking-level',
     'none',
   ])
-  assert.equal(disabled.code, 0, disabled.stderr)
+  assert.equal(disabled.status, 0, disabled.stderr)
   const kept = only((await snapshot(dir)).profiles, id)
   assert.deepEqual(
     [kept.enabled, kept.thinkingLevel, kept.priority, kept.providerRouting],
     [false, 'off', 310, routing],
   )
-  const cleared = await run(dir, [
+  const cleared = await run(t, dir, [
     '--profile-id',
     id,
     '--enabled',
@@ -205,7 +196,7 @@ test('an update changes only the named fields and re-pins the key on the new pro
     '--provider-routing',
     'none',
   ])
-  assert.equal(cleared.code, 0, cleared.stderr)
+  assert.equal(cleared.status, 0, cleared.stderr)
   const final = only((await snapshot(dir)).profiles, id)
   assert.deepEqual([final.enabled, final.providerRouting], [true, null])
 })
@@ -216,8 +207,8 @@ test('--list reports pin validity per enabled profile and upserts nothing', asyn
   await withStore(dir, storage =>
     storage.modelProfileRows.update(disabledId, { enabled: false, priority: 10 }),
   )
-  const healthy = await run(dir, ['--list'])
-  assert.equal(healthy.code, 0, healthy.stderr)
+  const healthy = await run(t, dir, ['--list'])
+  assert.equal(healthy.status, 0, healthy.stderr)
   const header = healthy.stdout.split('\n')[0]
   for (const column of [
     'PRIORITY',
@@ -239,11 +230,12 @@ test('--list reports pin validity per enabled profile and upserts nothing', asyn
     const { providerId } = only(listModelProfiles(storage), id)
     storage.modelProviderRows.update(providerId, { protocol: 'chat-completions' })
   })
-  const broken = await run(dir, ['--list'])
-  assert.equal(broken.code, 0, broken.stderr)
+  const broken = await run(t, dir, ['--list'])
+  assert.equal(broken.status, 0, broken.stderr)
   assert.match(broken.stdout, /120 +yes +closed +chat-completions +medium +false /)
   assert.match(broken.stdout, /\[pin invalid\] Pool Model: .*pinned to a different/)
   await assertRefused(
+    t,
     dir,
     ['--profile-id', id, '--protocol', 'responses', '--force-shared-provider'],
     /pinned to a different/,
@@ -255,15 +247,15 @@ test('missing and ambiguous targets fail closed', async t => {
   const dir = tempDir(t)
   const [, second] = await seed(dir, ['Pool Model', 'Other Model'])
   const change = ['--priority', '5']
-  await assertRefused(dir, ['--name', 'Absent', ...change], /no model profile named "Absent"/)
-  await assertRefused(dir, ['--profile-id', 'absent', ...change], /no model profile with id/)
+  await assertRefused(t, dir, ['--name', 'Absent', ...change], /no model profile named "Absent"/)
+  await assertRefused(t, dir, ['--profile-id', 'absent', ...change], /no model profile with id/)
   await withStore(dir, storage =>
     storage.modelProfileRows.update(second, { name: 'POOL MODEL', priority: 90 }),
   )
-  await assertRefused(dir, ['--name', 'pool model', ...change], /ambiguous.*--profile-id/)
+  await assertRefused(t, dir, ['--name', 'pool model', ...change], /ambiguous.*--profile-id/)
   // An exact name still wins over a case-insensitive twin.
-  const exact = await run(dir, ['--name', 'POOL MODEL', ...change])
-  assert.equal(exact.code, 0, exact.stderr)
+  const exact = await run(t, dir, ['--name', 'POOL MODEL', ...change])
+  assert.equal(exact.status, 0, exact.stderr)
   assert.equal(only((await snapshot(dir)).profiles, second).priority, 5)
 })
 
@@ -271,12 +263,19 @@ test('changing the protocol of a shared provider needs --force-shared-provider',
   const dir = tempDir(t)
   const [id] = await seed(dir, ['Pool Model', 'Sibling Model'])
   const args = ['--profile-id', id, '--protocol', 'chat-completions']
-  await assertRefused(dir, args, /Sibling Model.*--force-shared-provider/)
+  await assertRefused(t, dir, args, /Sibling Model.*--force-shared-provider/)
   // The blast radius is the protocol only: other fields of a shared-provider profile update freely.
-  const same = await run(dir, ['--profile-id', id, '--protocol', 'responses', '--priority', '130'])
-  assert.equal(same.code, 0, same.stderr)
-  const forced = await run(dir, [...args, '--force-shared-provider'])
-  assert.equal(forced.code, 0, forced.stderr)
+  const same = await run(t, dir, [
+    '--profile-id',
+    id,
+    '--protocol',
+    'responses',
+    '--priority',
+    '130',
+  ])
+  assert.equal(same.status, 0, same.stderr)
+  const forced = await run(t, dir, [...args, '--force-shared-provider'])
+  assert.equal(forced.status, 0, forced.stderr)
   assert.deepEqual(
     (await snapshot(dir)).profiles.map(p => [p.name, p.protocol, p.priority]),
     [
@@ -307,8 +306,8 @@ test('invalid values and flag mixes are refused before the protocol change commi
   ]
   await Promise.all(
     cases.map(async ([args, message]) => {
-      const result = await run(dir, args)
-      assert.equal(result.code, 1, args.join(' '))
+      const result = await run(t, dir, args)
+      assert.equal(result.status, 1, args.join(' '))
       assert.match(result.stderr, message)
     }),
   )
@@ -317,11 +316,11 @@ test('invalid values and flag mixes are refused before the protocol change commi
 
   const override = join(dir, 'override-credentials')
   mkdirSync(override, { mode: 0o700 })
-  await assertRefused(dir, protocol, /KOVO_CREDENTIALS_DIR/, { KOVO_CREDENTIALS_DIR: override })
+  await assertRefused(t, dir, protocol, /KOVO_CREDENTIALS_DIR/, { KOVO_CREDENTIALS_DIR: override })
 
   const absent = join(dir, 'absent')
-  const missing = await run(absent, ['--list'])
-  assert.equal(missing.code, 1)
+  const missing = await run(t, absent, ['--list'])
+  assert.equal(missing.status, 1)
   assert.match(missing.stderr, /no kovo\.sqlite/)
   assert.ok(!existsSync(absent), 'a mistyped data dir is not created')
 })
@@ -336,10 +335,15 @@ test('--verify dials the new protocol first; a rejection keeps the old one and h
     res.end(JSON.stringify({ error: { message: `bad credential ${req.headers.authorization}` } }))
   })
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => new Promise<void>(done => server.close(() => done())))
+  t.after(async () => {
+    const closed = new Promise<void>(done => server.close(() => done()))
+    server.closeAllConnections()
+    await closed
+  })
   const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
   const [id] = await seed(dir, ['Loopback Model'], endpoint)
   await assertRefused(
+    t,
     dir,
     ['--profile-id', id, '--protocol', 'chat-completions', '--verify'],
     /configure-model-pool failed: .*(?:401|credential|API key)/i,
