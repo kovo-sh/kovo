@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Install the run viewer on a machine that also holds private logins: a sandboxed SYSTEM unit for the viewer, and a USER
-# timer that fetches runs from the workers. It needs no root itself; it prints the commands that do. Running it again
-# rewrites the units and keeps the access token, when there is one.
+# Install the run viewer on a machine that also holds private logins: a sandboxed SYSTEM unit for the viewer, and USER
+# timers that fetch runs from the workers and keep the viewer up to date with main. It needs no root itself; it prints the
+# commands that do. Running it again rewrites the units and keeps the access token, when there is one.
 #
 # Usage: tools/run-viewer/deploy/install-devbox.sh --roots <dir1,dir2,...> [--workers <w1,w2,...>] [--dest <dir>]
 #          [--staging <dir>] [--min-free-gb <n>] [--remote-repo <path>] [--dry-run]
@@ -131,19 +131,22 @@ elif [[ "$AUTH" == none ]]; then
 fi
 [[ "$DEST" == '~' || "$DEST" == '~/'* ]] && DEST="$HOME${DEST:1}"
 DEST="$(realpath -m -- "$DEST")"
+# The viewer's releases, made by update-devbox.mts.
+APP="$(realpath -m -- "$HOME/.local/share/kovo-run-viewer/app")"
 
 CONFIG="$(realpath -m -- "${XDG_CONFIG_HOME:-$HOME/.config}")"
 USER_UNIT_DIR="$CONFIG/systemd/user"
 VIEWER_DIR="$CONFIG/kovo-run-viewer"
 TOKEN_FILE="$VIEWER_DIR/token.env"
 # These also stand in lists, where a space or a colon would split them.
-for value in "$REPO" "$NODE" "$DEST" "$TOKEN_FILE"; do
+for value in "$REPO" "$NODE" "$DEST" "$TOKEN_FILE" "$APP"; do
   [[ "$value" =~ ^/[A-Za-z0-9_@+=,./-]+$ ]] || fail "a path holds a character systemd would read differently: $value"
 done
 for value in "$STAGING" "$REMOTE_REPO"; do
   [[ "$value" =~ ^(~/|/)?[A-Za-z0-9_./-]+$ ]] || fail "not a plain path on the workers: $value"
 done
 [[ "$ROOTS" != *[\"\\%\$[:cntrl:]]* ]] || fail "--roots holds a character systemd would read differently: $ROOTS"
+[[ "$USER" =~ ^[A-Za-z0-9_.@-]+$ ]] || fail "a user name polkit would read differently: $USER"
 case "$HOME/" in
   /home/* | /root/*) ;;
   *) echo "warning: ProtectHome only hides /home and /root, not $HOME" >&2 ;;
@@ -152,7 +155,7 @@ esac
 render() {
   local text name
   text="$(<"$HERE/$1")"
-  for name in REPO NODE DEST TOKEN_FILE USER GROUP WORKERS ROOTS STAGING MIN_FREE_GB REMOTE_REPO \
+  for name in REPO NODE DEST APP TOKEN_FILE USER GROUP AUTH SERVE_TARGET LIVE_HOST WORKERS ROOTS STAGING MIN_FREE_GB REMOTE_REPO \
     ALLOWED_DOMAINS ALLOWED_ACCOUNTS ALLOWED_HOSTS; do
     text="${text//"@$name@"/"${!name}"}"
   done
@@ -169,20 +172,30 @@ case "$AUTH" in
     SERVE_TARGET=http://127.0.0.1:4180
     ;;
 esac
-PULL_UNITS=(kovo-run-viewer-pull.service kovo-run-viewer-pull.timer)
+# A name the viewer answers to, for the updater's look at it after a switch.
+LIVE_HOST=localhost
+[[ "$AUTH" != none ]] || LIVE_HOST="${ALLOWED_HOSTS%%,*}"
+USER_UNITS=(
+  kovo-run-viewer-pull.service kovo-run-viewer-pull.timer
+  kovo-run-viewer-update.service kovo-run-viewer-update.timer
+)
+RESTART_RULE=kovo-run-viewer-update.rules
+RULE_TARGET=/etc/polkit-1/rules.d/49-kovo-run-viewer-update.rules
 
 if [[ "$DRY_RUN" == 1 ]]; then
   echo 'dry run: nothing is written'
   echo "--- /etc/systemd/system/$VIEWER_UNIT"
   render "$VIEWER_TEMPLATE"
-  for unit in "${PULL_UNITS[@]}"; do
+  echo "--- $RULE_TARGET"
+  render "$RESTART_RULE"
+  for unit in "${USER_UNITS[@]}"; do
     echo "--- $USER_UNIT_DIR/$unit"
     render "$unit"
   done
 else
   umask 077
-  mkdir -p "$USER_UNIT_DIR" "$VIEWER_DIR" "$DEST"
-  chmod 700 "$VIEWER_DIR" "$DEST"
+  mkdir -p "$USER_UNIT_DIR" "$VIEWER_DIR" "$DEST" "$APP"
+  chmod 700 "$VIEWER_DIR" "$DEST" "$APP"
   if [[ "$AUTH" == token ]]; then
     if [[ ! -s "$TOKEN_FILE" ]]; then
       "$NODE" -p '"KOVO_RUN_VIEWER_TOKEN=" + crypto.randomBytes(32).toString("base64url")' >"$TOKEN_FILE"
@@ -190,13 +203,17 @@ else
     chmod 600 "$TOKEN_FILE"
   fi
   render "$VIEWER_TEMPLATE" >"$VIEWER_DIR/$VIEWER_UNIT"
-  for unit in "${PULL_UNITS[@]}"; do render "$unit" >"$USER_UNIT_DIR/$unit"; done
-  echo "written to $VIEWER_DIR and $USER_UNIT_DIR"
+  render "$RESTART_RULE" >"$APP/$RESTART_RULE"
+  for unit in "${USER_UNITS[@]}"; do render "$unit" >"$USER_UNIT_DIR/$unit"; done
+  echo "written to $VIEWER_DIR, $APP and $USER_UNIT_DIR"
   [[ "$AUTH" != token ]] || echo "the access token is in $TOKEN_FILE"
 fi
 
-echo 'To start the viewer:'
-[[ -f "$REPO/tools/run-viewer/dist/index.html" ]] || echo "  (cd \"$REPO\" && npx vite build tools/run-viewer)"
+echo 'To let the updater restart the viewer, and nothing else:'
+echo "  sudo install -m 0644 \"$APP/$RESTART_RULE\" $RULE_TARGET"
+echo 'To build the first release from main and start the viewer:'
+echo '  systemctl --user daemon-reload'
+echo '  systemctl --user start kovo-run-viewer-update.service'
 echo "  sudo install -m 0644 \"$VIEWER_DIR/$VIEWER_UNIT\" /etc/systemd/system/$VIEWER_UNIT"
 echo '  sudo systemctl daemon-reload'
 echo "  sudo systemctl enable --now $VIEWER_UNIT"
@@ -207,6 +224,9 @@ if [[ "$AUTH" != token && -e "$TOKEN_FILE" ]]; then
   echo 'Once the viewer opens without the old access token, remove it:'
   echo "  rm \"$TOKEN_FILE\""
 fi
+echo 'To update the viewer after each change to it on main, also while logged out:'
+echo '  systemctl --user enable --now kovo-run-viewer-update.timer'
+echo '  loginctl enable-linger'
 echo 'To fetch runs every 30 minutes, also while logged out:'
 echo '  systemctl --user daemon-reload'
 echo '  systemctl --user enable --now kovo-run-viewer-pull.timer'

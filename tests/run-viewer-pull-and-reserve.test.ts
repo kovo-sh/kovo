@@ -454,9 +454,9 @@ test('the token viewer unit serves this machine only and sees no home folder but
   const values = (name: string) =>
     lines.filter(line => line.startsWith(`${name}=`)).map(line => line.slice(name.length + 1))
   assert.deepEqual(values('BindReadOnlyPaths').sort(), [
+    '@APP@',
     '@DEST@',
     '@NODE@',
-    '@REPO@',
     '@TOKEN_FILE@',
   ])
   assert.deepEqual(values('BindPaths').concat(values('ReadWritePaths')), [])
@@ -533,6 +533,8 @@ test('the devbox installer refuses other addresses and unsafe values, and keeps 
   assert.deepEqual(readdirSync(join(home, '.config/systemd/user')).sort(), [
     'kovo-run-viewer-pull.service',
     'kovo-run-viewer-pull.timer',
+    'kovo-run-viewer-update.service',
+    'kovo-run-viewer-update.timer',
   ])
   assert.equal(installDevbox(home, []).status, 0)
   assert.equal(readFileSync(tokenFile, 'utf8'), token)

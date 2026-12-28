@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
@@ -36,9 +38,30 @@ function withoutServerFunctions(): Plugin {
   }
 }
 
+/**
+ * For a release only: names its commit in the page, and lists the modules the pages were built from in `ui-modules.json`
+ * beside `dist/`, so that the updater knows which changes concern them.
+ */
+function releaseStamp(commit: string): Plugin {
+  const repo = join(import.meta.dirname, '../..')
+  return {
+    name: 'run-viewer:release-stamp',
+    transformIndexHtml: () => [
+      { tag: 'meta', attrs: { name: 'kovo-viewer-commit', content: commit }, injectTo: 'head' },
+    ],
+    generateBundle() {
+      const modules = [...this.getModuleIds()]
+        .filter(id => id.startsWith(`${repo}/`) && !id.includes('/node_modules/'))
+        .map(id => relative(repo, id.replace(/\?.*$/, '')))
+      writeFileSync(join(import.meta.dirname, 'ui-modules.json'), JSON.stringify(modules))
+    },
+  }
+}
+const commit = process.env.KOVO_RUN_VIEWER_COMMIT
+
 export default defineConfig({
   root: import.meta.dirname,
   publicDir: false,
-  plugins: [withoutServerFunctions(), react(), tailwindcss()],
+  plugins: [withoutServerFunctions(), react(), tailwindcss(), commit ? releaseStamp(commit) : null],
   build: { outDir: 'dist', emptyOutDir: true },
 })

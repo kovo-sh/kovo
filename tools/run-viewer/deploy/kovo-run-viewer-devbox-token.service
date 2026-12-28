@@ -10,7 +10,8 @@ Description=Kovo run viewer (sandboxed)
 [Service]
 User=@USER@
 Group=@GROUP@
-WorkingDirectory=@REPO@
+# The release in use: its server and its pages come from one commit. kovo-run-viewer-update.service changes the link.
+WorkingDirectory=@APP@/current
 # Holds KOVO_RUN_VIEWER_TOKEN, readable by its owner only. Without it the service does not start.
 EnvironmentFile=@TOKEN_FILE@
 # Private work copies; the usual folder for them is in the home folder, which is hidden here.
@@ -20,10 +21,10 @@ Environment=KOVO_TMPDIR=%C/kovo-run-viewer
 ExecStart="@NODE@" tools/run-viewer/server.mts --roots "@DEST@" --host 127.0.0.1 --port 4180
 UMask=0077
 
-# Every home folder is empty but for these: the viewer's code, Node, the token and the collected runs.
+# Every home folder is empty but for these: the viewer's releases, Node, the token and the collected runs.
 ProtectSystem=strict
 ProtectHome=tmpfs
-BindReadOnlyPaths=@REPO@
+BindReadOnlyPaths=@APP@
 BindReadOnlyPaths=@NODE@
 BindReadOnlyPaths=@TOKEN_FILE@
 BindReadOnlyPaths=@DEST@

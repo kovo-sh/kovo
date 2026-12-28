@@ -1,0 +1,16 @@
+# Written by tools/run-viewer/deploy/install-devbox.sh, which fills in the names between @ signs.
+# A user unit, apart from the viewer: it needs the network and its owner's git login, which the viewer itself never sees.
+# It fails when a new release could not be built, did not pass its check or had to be taken back; status.json says why.
+[Unit]
+Description=Build, check and switch to a new release of the Kovo run viewer
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+ExecStart="@NODE@" tools/run-viewer/deploy/update-devbox.mts --app "@APP@" --roots "@DEST@" --auth "@AUTH@" \
+  --live "@SERVE_TARGET@" --live-host "@LIVE_HOST@"
+UMask=0077
+NoNewPrivileges=yes
+Nice=10
+# A download that hangs must not keep later updates from starting.
+TimeoutStartSec=30min
