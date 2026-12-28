@@ -3,11 +3,22 @@
 // `exec` / `fetch` / `statfs` so tests run hermetically. Proxy values are never reported (they may embed credentials).
 import { statfs } from 'node:fs/promises'
 import { arch, release, totalmem } from 'node:os'
+import { sandboxOnDisk } from './sandbox-disk.mjs'
+import { assertNever } from './util.mjs'
 
 export const MIN_WINDOWS_BUILD = 19045
 export const WINDOWS_11_BUILD = 22000
 export const RECOMMENDED_RAM_BYTES = 8 * 1024 ** 3
+/**
+ * A whole new install. Kovo's two images take 5.4 GiB of it (measured, `sandbox-disk.mjs`); the rest is an estimate for the
+ * sandbox's own system and the images, build cache and data of a lab. An install with one lab was seen to take 8.6 GB.
+ */
 export const REQUIRED_DISK_BYTES = 12 * 1024 ** 3
+/**
+ * Below this nothing works, also when all images are there. An estimate: Docker's programs or the VM's system image (0.2 GiB,
+ * `runtime/vm-manifests.mjs`) may have to come back, and containers, logs and Kovo's database need room to write.
+ */
+export const MIN_DISK_BYTES = 1024 ** 3
 export const REACHABILITY_TIMEOUT_MS = 5000
 export const REACHABILITY_TARGETS = Object.freeze([
   { host: 'ghcr.io', url: 'https://ghcr.io/v2/', purpose: 'Kovo container images' },
@@ -60,7 +71,8 @@ const TLS_TRUST_CODES = new Set([
  * @typedef {{platform:string, arch:string, osRelease:string, totalMemBytes:number, kovoHome:string,
  *   env:Record<string,string|undefined>, exec:Exec, fetch:(url:string, init:{method:string, signal:AbortSignal}) =>
  *   Promise<{status:number}>, statfs:(path:string) => Promise<{bavail:number|bigint, bsize:number|bigint}>,
- *   timeoutMs?:number}} PreflightContext
+ *   sandbox:() => Promise<import('./sandbox-disk.mjs').SandboxOnDisk>, timeoutMs?:number}} PreflightContext
+ *   `sandbox`: what is already here of the sandbox; asked only when the disk has no room for a new install
  */
 
 const ok = (id, summary) => ({ kind: 'ok', id, summary })
@@ -222,12 +234,46 @@ function checkRam(ctx) {
   )
 }
 
+/** @param {PreflightContext} ctx @param {string} path @returns {Promise<number>} */
+async function freeBytes(ctx, path) {
+  const st = await ctx.statfs(path)
+  return Number(st.bavail) * Number(st.bsize)
+}
+
+/**
+ * What this install still needs: setup stops below `need`, and warns below `want`.
+ * @param {import('./sandbox-disk.mjs').SandboxOnDisk} sandbox @returns {{need:number, want:number}}
+ */
+function diskNeed(sandbox) {
+  switch (sandbox.kind) {
+    case 'new': {
+      const need = Math.max(MIN_DISK_BYTES, REQUIRED_DISK_BYTES - sandbox.bytes)
+      return { need, want: need }
+    }
+    case 'kept': {
+      // Only the missing images are certain. What labs still take is not: the kept data may have them already.
+      const need = MIN_DISK_BYTES + sandbox.missingImageBytes
+      return { need, want: Math.max(need, REQUIRED_DISK_BYTES - sandbox.bytes) }
+    }
+    case 'unknown':
+      return { need: MIN_DISK_BYTES, want: REQUIRED_DISK_BYTES }
+    default:
+      return assertNever(sandbox, 'sandbox on disk')
+  }
+}
+
+/** @param {import('./sandbox-disk.mjs').SandboxOnDisk} sandbox @param {number} want @returns {string} */
+function lowDiskReason(sandbox, want) {
+  return sandbox.kind === 'unknown'
+    ? `Kovo could not tell how much of it is already on this computer (${sandbox.reason}). A new install needs about ${gib(want)}.`
+    : `Kovo can start with the data it kept here, but a new lab may need more: about ${gib(want)} free is safe.`
+}
+
 /** @param {PreflightContext} ctx @returns {Promise<{check:PreflightCheck, freeDiskBytes:number|null}>} */
 async function checkDisk(ctx) {
-  let free
+  let home
   try {
-    const st = await ctx.statfs(ctx.kovoHome)
-    free = Number(st.bavail) * Number(st.bsize)
+    home = await freeBytes(ctx, ctx.kovoHome)
   } catch (error) {
     return {
       freeDiskBytes: null,
@@ -239,21 +285,28 @@ async function checkDisk(ctx) {
       ),
     }
   }
-  if (free >= REQUIRED_DISK_BYTES)
-    return { freeDiskBytes: free, check: ok('disk', `${gib(free)} free disk`) }
-  return {
-    freeDiskBytes: free,
-    check: blocked(
+  const result = check => ({ freeDiskBytes: home, check })
+  // Enough for everything: no need to look at what is there, which can take a while.
+  if (home >= REQUIRED_DISK_BYTES) return result(ok('disk', `${gib(home)} free disk`))
+  const sandbox = await ctx.sandbox()
+  const { need, want } = diskNeed(sandbox)
+  // The sandbox may grow on another disk than the home folder (`/var/lib/docker`). A folder this computer does not have is in
+  // the VM of that Docker, whose disk is in the home folder.
+  const elsewhere = sandbox.folder === null ? null : await freeBytes(ctx, sandbox.folder).catch(() => null)
+  const free = elsewhere ?? home
+  const stop = (has, needs, where) =>
+    result(blocked(
       'disk',
-      `${gib(free)} free disk`,
-      `Kovo needs about ${gib(REQUIRED_DISK_BYTES)} free in your home folder for the sandbox and images.`,
-      [
-        manual(
-          `Free up at least ${gib(REQUIRED_DISK_BYTES - free)} of disk space, then run setup again.`,
-        ),
-      ],
-    ),
-  }
+      `${gib(has)} free disk`,
+      `Kovo needs about ${gib(needs)} free in ${where} for the sandbox and images.`,
+      [manual(`Free up at least ${gib(needs - has)} of disk space, then run setup again.`)],
+    ))
+  if (free < need) return stop(free, need, free === home ? 'your home folder' : sandbox.folder)
+  if (home < MIN_DISK_BYTES) return stop(home, MIN_DISK_BYTES, 'your home folder')
+  if (free >= want) return result(ok('disk', `${gib(free)} free disk`))
+  return result(warn('disk', `${gib(free)} free disk`, lowDiskReason(sandbox, want), [
+    manual('Setup goes on. If the disk gets full, free some space and run setup again.'),
+  ]))
 }
 
 // One non-admin PowerShell call: firmware virtualization per CPU, whether a hypervisor already runs (Windows reports
@@ -446,7 +499,7 @@ export async function preflight(ctx) {
 
 /**
  * Real host probes for `preflight`, built from the CLI context (`createContext`): its runner, env and platform.
- * @param {{platform:string, env:Record<string,string|undefined>, runner:Exec}} cliCtx @param {string} kovoHome
+ * @param {ReturnType<typeof import('./util.mjs').createContext>} cliCtx @param {string} kovoHome
  * @returns {PreflightContext}
  */
 export function hostPreflightContext(cliCtx, kovoHome) {
@@ -460,5 +513,6 @@ export function hostPreflightContext(cliCtx, kovoHome) {
     exec: cliCtx.runner,
     fetch: (url, init) => globalThis.fetch(url, init),
     statfs: path => statfs(path),
+    sandbox: () => sandboxOnDisk(cliCtx, kovoHome),
   }
 }

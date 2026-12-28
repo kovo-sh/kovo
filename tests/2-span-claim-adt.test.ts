@@ -7,7 +7,7 @@
  * Whether the live model picks the right verdict is a live property, not measured here.
  */
 import assert from 'node:assert/strict'
-import { describe, test, type TestContext } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 import { spanClaimEndOf } from '../scripts/lib/tier2-span-claim-end.mts'
 import { factCheckSchema } from '../src/server/observability/post-loop-verdict-records.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
@@ -42,6 +42,7 @@ import {
   scripted,
   verdict,
 } from './helpers/post-loop-close.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 type Kind = SpanClaimFinding['kind']
 
@@ -189,7 +190,21 @@ async function reviewed(t: TestContext, replies: Parameters<typeof modelServer>[
   return { ...end, bodies, count }
 }
 
-describe('2. what each finding still allows, over the real close and provider transport', () => {
+const REAL_CLOSE = '2. what each finding still allows, over the real close and provider transport'
+/**
+ * Every run owns its data dir, store, repo, loopback server and session, so one goes on while another waits for its
+ * `git` children. The two opt-ins each run sets are held for the whole group: a run that ends first restores the same
+ * values the others still need.
+ */
+const SIDE_BY_SIDE = { concurrency: true }
+
+describe(REAL_CLOSE, SIDE_BY_SIDE, () => {
+  let env: Disposable
+  before(() => {
+    env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
+  })
+  after(() => env[Symbol.dispose]())
+
   test('consistent: final after one check call', async t => {
     const r = await reviewed(t, [
       ...[submits(FIRST), checked(CONSISTENT), submits(CORRECTED), checked(CONSISTENT)],
