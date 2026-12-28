@@ -9,7 +9,9 @@ import { awaitJob, detachedSpawner, dropOutdatedReady, JOB_SCHEMA, peekJob, publ
 import { redactText } from './fix-prompt.mjs'
 import { loadPrefetchedImages } from './image-prefetch.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
-import { connectedLabRpc, labBoot, labEngine, labProjectName, LAB_COMPOSE_FILE, LAB_PROJECT_PREFIX, recordLabHostPorts } from './lab-boot.mjs'
+import {
+  connectedLabRpc, labBoot, labEngine, labProjectName, LAB_COMPOSE_FILE, LAB_PROJECT_PREFIX, recordLabHostPorts,
+} from './lab-boot.mjs'
 import { labBootConsent } from './lab-boot-consent.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { labVmDeps } from './lab-vm.mjs'

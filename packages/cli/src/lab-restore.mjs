@@ -208,7 +208,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const up = await lab(['-f', '-', ...LAB_UP_ARGS], stdin)
   if (up.code !== 0) {
     const why = await diagnoseFailedUp(engine, {
-      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, boot, secrets, signIn, supabase,
+      attempt: 'restart', home: input.home, repo: hostRoot, shown: spec.composeFile, model, override, lab, up, boot,
+      secrets, signIn, supabase,
     })
     return { ...fail(why.stage, why.fixBy, why.services, why.hint), fixes: why.fixes }
   }

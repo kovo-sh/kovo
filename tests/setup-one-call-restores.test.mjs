@@ -224,15 +224,25 @@ test('a lab without a record whose files changed is not booted: setup asks, as b
   const asked = await h.runSetup()
   assert.equal(asked.envelope.status, 'ok', asked.stdout)
   assert.match(asked.data.message, /did not boot the lab on its own.*\.kovo\/lab\.compose\.yml/)
-  assert.deepEqual(asked.data.next, { kind: 'run', step: 'lab_boot', command: 'kovo lab boot --json' })
-  assert.deepEqual(h.calls.filter(call => call === 'lab_boot'), [])
+  assert.deepEqual(asked.data.next, {
+    kind: 'run',
+    step: 'lab_boot',
+    command: 'kovo lab boot --json',
+  })
+  assert.deepEqual(
+    h.calls.filter(call => call === 'lab_boot'),
+    [],
+  )
   assert.deepEqual(h.world.spawned, ['start'])
 })
 
 test('a lab without a record whose files are unchanged is booted again by the same job', async t => {
   const h = await afterRestart(t, { lab: 'unrecorded' })
   await recovered(h)
-  assert.deepEqual(h.calls.filter(call => call === 'lab_boot'), ['lab_boot'])
+  assert.deepEqual(
+    h.calls.filter(call => call === 'lab_boot'),
+    ['lab_boot'],
+  )
   assert.deepEqual(h.world.spawned, ['start'])
   assert.equal((await h.status()).data.complete, true)
 })
@@ -243,7 +253,10 @@ test('a `kovo lab boot` after the recovery boots the lab, and never answers with
   assert.equal(readJob(h.home, h.labJob).result.kind, 'ready')
   const boot = await h.cli(['lab', 'boot', '--json'])
   assert.equal(boot.envelope.status, 'ok', boot.stdout)
-  assert.deepEqual(h.calls.filter(call => call === 'lab_boot'), ['lab_boot'])
+  assert.deepEqual(
+    h.calls.filter(call => call === 'lab_boot'),
+    ['lab_boot'],
+  )
 })
 
 // ---- `--model-key`
@@ -252,9 +265,23 @@ test('every way to check the key again after `--model-key` keeps `--model-key`',
   const h = harness(t)
   await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
   const WITH_KEY = `${SETUP} --model-key`
-  const remote = { kind: 'remote', reason: 'No browser here.', action: 'Run it.', command: 'kovo setup --key-prompt' }
-  const blocked = { kind: 'blocked', reason: 'It broke.', remediation: [{ title: 'Retry the sign-in', command: SETUP }] }
-  for (const signIn of [await waitingSignIn(), { ...(await waitingSignIn()), url: signInUrl }, remote, blocked]) {
+  const remote = {
+    kind: 'remote',
+    reason: 'No browser here.',
+    action: 'Run it.',
+    command: 'kovo setup --key-prompt',
+  }
+  const blocked = {
+    kind: 'blocked',
+    reason: 'It broke.',
+    remediation: [{ title: 'Retry the sign-in', command: SETUP }],
+  }
+  for (const signIn of [
+    await waitingSignIn(),
+    { ...(await waitingSignIn()), url: signInUrl },
+    remote,
+    blocked,
+  ]) {
     h.setup.browserSignIn = async () => signIn
     const out = await h.cli(['setup', '--json', '--model-key'])
     const commands = out.envelope.remediation.map(fix => fix.command)
@@ -279,7 +306,8 @@ const YES = { code: 0, stdout: '', stderr: '' }
 
 async function installed(t, platform, { env = true } = {}) {
   const h = harness(t, platform)
-  if (platform === 'win32') h.setup.preflight = async () => ({ kind: 'ready', facts: {}, checks: [], warnings: [] })
+  if (platform === 'win32')
+    h.setup.preflight = async () => ({ kind: 'ready', facts: {}, checks: [], warnings: [] })
   const done = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
   assert.equal(done.data.complete, true, done.stdout)
   mkdirSync(join(h.repo, '.kovo'), { recursive: true })
@@ -293,13 +321,19 @@ test('an uninstall names the lab files it leaves in the app, and only when they 
     const h = await installed(t, platform)
     const out = await h.cli(['uninstall', '--purge', '--json'], { runner })
     assert.equal(out.envelope.status, 'ok', out.stdout)
-    assert.ok(out.data.message.includes(`${join(h.repo, '.kovo')} (the lab files of your app`), out.data.message)
+    assert.ok(
+      out.data.message.includes(`${join(h.repo, '.kovo')} (the lab files of your app`),
+      out.data.message,
+    )
     assert.match(out.data.message, /secrets in its \.env/)
     assert.doesNotMatch(out.data.message, /WSL/)
     assert.ok(existsSync(join(h.repo, '.kovo', '.env')) && !existsSync(h.home))
 
     const plain = await installed(t, platform, { env: false })
-    assert.doesNotMatch((await plain.cli(['uninstall', '--purge', '--json'], { runner })).data.message, /\.env/)
+    assert.doesNotMatch(
+      (await plain.cli(['uninstall', '--purge', '--json'], { runner })).data.message,
+      /\.env/,
+    )
 
     const bare = await installed(t, platform)
     rmSync(join(bare.repo, '.kovo'), { recursive: true })
@@ -365,11 +399,21 @@ async function refusedRestart(t, stderr) {
     docker: async args => ok(args.join(' ').startsWith('ps -q --filter') ? 'kovo0000f00d\n' : ''),
   })
   const restore = {
-    ...{ args: ['-p', project], override: '{"services":{}}', service: 'web', network: `${project}_default` },
+    ...{
+      args: ['-p', project],
+      override: '{"services":{}}',
+      service: 'web',
+      network: `${project}_default`,
+    },
     ...{ alias: 'app-a-web', root: repo, composeFile: '.kovo/lab.compose.yml' },
   }
   const projectId = '00000000-0000-4000-8000-0000000000eb'
-  writeLabRecord(home, project, { projectId, origin: 'http://app-a-web:3000', restore, hostPorts: [] })
+  writeLabRecord(home, project, {
+    projectId,
+    origin: 'http://app-a-web:3000',
+    restore,
+    hostPorts: [],
+  })
   const clock = { now: () => 0, sleep: async () => {} }
   const labSource = async () => ({ kind: 'host', path: repo })
   const result = await labRestore(clock, { repo, labSource, engine, home, onProgress: () => {} })
@@ -379,13 +423,24 @@ async function refusedRestart(t, stderr) {
 
 test("a restart whose container cannot start names the service and shows Docker's error", async t => {
   const { result, log } = await refusedRestart(t, project =>
-    [` Container ${project}-web-1 Started `, ` Container ${project}-db-1 Starting `, `${CPU_ERROR} ${SECRET}`, 'see the docs'].join('\n'),
+    [
+      ` Container ${project}-web-1 Started `,
+      ` Container ${project}-db-1 Starting `,
+      `${CPU_ERROR} ${SECRET}`,
+      'see the docs',
+    ].join('\n'),
   )
   assert.equal(result.stage, 'start')
   assert.equal(result.fixBy, 'compose_file')
-  assert.ok(result.hint.startsWith('Creating or starting the container of db failed (exit 1): '), result.hint)
+  assert.ok(
+    result.hint.startsWith('Creating or starting the container of db failed (exit 1): '),
+    result.hint,
+  )
   assert.ok(result.hint.includes(CPU_ERROR), result.hint)
-  assert.match(result.hint, /Fix db in \.kovo\/lab\.compose\.yml, then run `kovo lab boot --json`\./)
+  assert.match(
+    result.hint,
+    /Fix db in \.kovo\/lab\.compose\.yml, then run `kovo lab boot --json`\./,
+  )
   assert.deepEqual(
     result.services.map(s => s.name),
     ['db'],
@@ -396,7 +451,10 @@ test("a restart whose container cannot start names the service and shows Docker'
 })
 
 test("a restart that fails on one of Kovo's own containers is not blamed on the lab file", async t => {
-  const { result } = await refusedRestart(t, project => ` Container ${project}-kovo-ext-1 Starting \n${CPU_ERROR}`)
+  const { result } = await refusedRestart(
+    t,
+    project => ` Container ${project}-kovo-ext-1 Starting \n${CPU_ERROR}`,
+  )
   assert.equal(result.fixBy, 'kovo')
   assert.match(result.hint, /container of kovo-ext failed .*NanoCPUs/)
 })

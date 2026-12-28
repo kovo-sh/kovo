@@ -87,7 +87,9 @@ export async function diagnoseFailedUp(engine, failure) {
   // Images without a `build:` are pulled by `compose up` itself.
   const fault = unhealthy ? null : diagnoseRegistryFault('Starting the lab', up.stderr)
   if (fault?.kind === 'network') return known('start', 'network', services, fault.hint)
-  const hint = `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}. Fix ${shown} using the log tails, ${retry}.`
+  const hint =
+    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}. ` +
+    `Fix ${shown} using the log tails, ${retry}.`
   return { stage, fixBy: 'compose_file', services, hint, fixes: [], known: false }
 }
 

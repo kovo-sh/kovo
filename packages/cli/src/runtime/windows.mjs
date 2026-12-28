@@ -549,7 +549,8 @@ export async function notify(ctx, title, body, url) {
  * Remove only what Kovo installed: the `kovo` distro, the resume logon task, the toast Start-menu shortcut,
  * ~/.kovo/wsl and the pinned downloads. The WSL package and Windows features stay (other software may rely on them);
  * `wsl` says so when Kovo turned them on and WSL is still there.
- * @param {RuntimeCtx} ctx @param {{ purge: boolean }} opts @returns {Promise<{ kind: 'cleaned', removed: string[], wsl: 'kept' | 'none' } | Blocked>}
+ * @param {RuntimeCtx} ctx @param {{ purge: boolean }} opts
+ * @returns {Promise<{ kind: 'cleaned', removed: string[], wsl: 'kept' | 'none' } | Blocked>}
  */
 export async function cleanup(ctx, { purge }) {
   const removed = []
