@@ -346,7 +346,7 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
 const SHARD_FILE = /^dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
 
 /** Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). */
-export const SHARD_COUNT = 48
+export const SHARD_COUNT = 72
 
 /** The shard indices present in `tests/`, ascending (the partition pin requires them to be exactly 0..N-1). */
 export function discoverShardIndices(): readonly number[] {
