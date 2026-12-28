@@ -397,7 +397,8 @@ async function heartbeatAt36Min(printedAt) {
 
 test('a heartbeat carries the last output line in the label and the JSON progress, and says when output stalled', async () => {
   const stalled =
-    'no new build output for 36 min: if it stays here, run `kovo lab down --json`, then boot again ' +
+    'no new build output for 36 min: installs can print nothing for several minutes, so waiting is right; ' +
+    'only as a last resort, run `kovo lab down --json`, then boot again ' +
     '(the build cache is kept, so finished steps are not repeated)'
   assert.deepEqual(await heartbeatAt36Min(0), {
     label:

@@ -1,9 +1,10 @@
 // What a lab image build is doing. A first build can take an hour (native extensions), so while `docker compose build`
 // runs the boot job republishes its progress every BUILD_HEARTBEAT_MS and whenever BuildKit starts another step: the
 // image being built (not just the first service that uses it), the time spent so far, the build step and the last line
-// it printed. When the build has printed nothing new for a minute or more, it says for how long and how to start over
-// (a stalled download looks like a slow one otherwise). An Emulate sidecar's build also says what it waits on (its npm
-// install from the registry). Progress only: the build keeps the boot's own wall clock.
+// it printed. When the build has printed nothing new for a minute or more, it says for how long, that waiting is
+// right (a healthy `npm ci` can be silent for minutes) and, as the last resort, how to start over. An Emulate sidecar's
+// build also says what it waits on (its npm install from the registry). Progress only: the build keeps the boot's own
+// wall clock.
 //
 // BuildKit's plain progress numbers every line of a step:
 //   #7 [builder 2/9] RUN bundle install       the step's header
@@ -177,7 +178,8 @@ export function buildProgress(base, elapsedMs, emulate, subject, { step, output 
     : step === SAVING_STEP
       ? `; no new build output for ${quietMinutes} min: the build steps are done and a large image takes minutes to save, ` +
         'so let it finish'
-      : `; no new build output for ${quietMinutes} min: if it stays here, run \`kovo lab down --json\`, then boot again ` +
+      : `; no new build output for ${quietMinutes} min: installs can print nothing for several minutes, so waiting is right; ` +
+        'only as a last resort, run `kovo lab down --json`, then boot again ' +
         '(the build cache is kept, so finished steps are not repeated)'
   const at = step === null ? '' : `; build step: ${step}`
   const printed = output === null ? '' : `; last output: ${output}`

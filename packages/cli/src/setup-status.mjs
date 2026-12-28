@@ -6,7 +6,7 @@ import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
-import { restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
+import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { JOB_WAIT_MS, labLiveness, setupJobStatus, setupRunStatus, stepJobStatus } from './setup-jobs.mjs'
 import { serverStatus } from './server-pin.mjs'
@@ -106,7 +106,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       : (data.next.reason ?? `Next setup step: ${data.next.step}.`)
     if (state.restartPending) {
       // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.
-      const restart = restartStatusWithSignIn(state, message, restartChoices)
+      const restart = restartStatusWithSignIn(state, RESTART_QUESTION, restartChoices)
       const signIn = waitingRestartSignIn(home, state, ctx.now())
       if (signIn.kind === 'none') return emit('ok', restart.message, data, restart.fixes)
       return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, signInUrl: signIn.url }, restart.fixes)

@@ -181,7 +181,7 @@ test('a build that prints nothing new says for how long and how to start over, w
   const [, talking, stalled, again] = reports
   assert.doesNotMatch(talking, /no new build output/)
   assert.match(stalled, /16 min so far.*downloaded 1134\/1135; no new build output for 14 min/)
-  assert.match(stalled, /if it stays here, run `kovo lab down --json`, then boot again/)
+  assert.match(stalled, /installs can print nothing for several minutes, so waiting is right; only as a last resort, run `kovo lab down --json`, then boot again/)
   assert.doesNotMatch(again, /no new build output/)
 })
 

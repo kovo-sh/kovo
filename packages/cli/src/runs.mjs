@@ -114,10 +114,29 @@ export function requireRunId(raw) {
   return String(raw)
 }
 
-/** Refuse a placeholder of a printed command (`userShellQuote`) passed back as it is. @param {Record<string, unknown>} flags */
-function checkFilledIn(flags) {
+/**
+ * What to do about a value Kovo left out of a printed command. On Windows no quoting is safe for it (`windowsQuote`): typed
+ * there, part of it can run as a command, so the answer is another value, or stdin where the flag reads it.
+ * @param {string} platform @param {string} flag
+ */
+function leftOutAdvice(platform, flag) {
+  if (platform !== 'win32') {
+    return `Replace the <placeholder> of --${flag} with the value in single quotes, and inside them write each ' as ` +
+      "'\\'' and each \\ as '\\\\'."
+  }
+  const instead = flag === 'verify-body'
+    ? 'Pipe the JSON to the command and pass --verify-body - instead.'
+    : 'Use another path, URL or value, without ", % or invisible characters.'
+  return `The value of --${flag} cannot be typed safely on Windows: part of it could run as a command, so do not type it. ${instead}`
+}
+
+/**
+ * Refuse a placeholder of a printed command (`userShellQuote`) passed back as it is.
+ * @param {{ platform: string }} ctx @param {Record<string, unknown>} flags
+ */
+function checkFilledIn(ctx, flags) {
   const left = Object.keys(flags).find(name => [flags[name]].flat().some(isLeftOut))
-  if (left !== undefined) throw usage(`Replace the <placeholder> of --${left} with the value itself.`, 'Kovo prints it for a value a shell could misread.')
+  if (left !== undefined) throw usage(leftOutAdvice(ctx.platform, left), 'Kovo prints a <placeholder> for a value a shell could misread.')
 }
 
 /**
@@ -129,12 +148,12 @@ function checkFilledIn(flags) {
  */
 export async function agentCommand(ctx, flags, command, body) {
   if (!flags.json) {
-    checkFilledIn(flags)
+    checkFilledIn(ctx, flags)
     return body(null)
   }
   return onboardingCommand(ctx, flags, command, async emit => {
     try {
-      checkFilledIn(flags)
+      checkFilledIn(ctx, flags)
       return await body(emit)
     } catch (error) {
       // A hint that is a `kovo …` command becomes the remediation command (onboardingCommand keeps hints as text).
