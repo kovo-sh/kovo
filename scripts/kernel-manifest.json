@@ -1525,8 +1525,10 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessPublicness",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
@@ -2719,7 +2721,10 @@
         "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -3022,8 +3027,10 @@
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -3043,7 +3050,10 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -3081,7 +3091,10 @@
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -3100,6 +3113,7 @@
         "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
@@ -3137,7 +3151,10 @@
         "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -3164,7 +3181,10 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4502,6 +4522,8 @@
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -4734,7 +4756,11 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -4751,6 +4777,8 @@
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
@@ -4916,7 +4944,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -4941,6 +4970,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
@@ -5006,6 +5036,8 @@
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -5594,7 +5626,11 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -5927,7 +5963,10 @@
         "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -6366,7 +6405,10 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -6685,7 +6727,10 @@
       "reachableFrom": [
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -6804,7 +6849,10 @@
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -7014,6 +7062,8 @@
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -7130,7 +7180,10 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -7198,6 +7251,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",

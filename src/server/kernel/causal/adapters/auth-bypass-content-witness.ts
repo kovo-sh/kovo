@@ -3,7 +3,8 @@
  * served body or readback proves about whose data the bypass reached. It never reads what a body looks like. It credits
  * one of three wire facts of the sealed round, and `none` is no refutation:
  *  - `state_delta`: a value the probe wrote is absent from an authenticated read before it and present in the same read
- *    after it, and no other accepted exchange that may lie between the two reads sent it.
+ *    after it, and no other accepted exchange that may lie between the two reads sent it. The value must hold: a queued
+ *    write shows as pending once and is then dropped (`confirmReadbackEffect`).
  *  - `canary`: a host mint an authenticated persona planted before the probe is in the probe's body.
  *  - `owner_read`: an authenticated persona read the same operation, and one id-grade value of that answer, which the
  *    same persona itself sent in an earlier write, is in the probe's body. A value the target alone authored (a build id
@@ -48,6 +49,12 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
+import {
+  canaryRowIdsOf,
+  confirmReadbackEffect,
+  sealedEffect,
+  type ConfirmedReadbackEffect,
+} from '../../support/write-held.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 
 // ---- The request plane: each value is bound to its slot, so a short one (`x-admin: 1`) is never found in another's path. ----
@@ -280,6 +287,7 @@ const authoredValues = (hop: ArmEntry): readonly string[] => [
 const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
 // @syntactic-regex: rfc RFC 4648 characters outside both base64 alphabets
 const NON_BASE64_CHARS = /[^A-Za-z0-9_+/-]+/
+
 // @syntactic-regex: rfc RFC 3986 §2.1 a run of pct-encoded octets
 const PERCENT_RUN = /(?:%[0-9A-Fa-f]{2})+/g
 // @syntactic-regex: rfc RFC 8259 §7 a run of string escapes
@@ -745,6 +753,30 @@ function servesOwnerValue(round: ContentRound): boolean {
   })
 }
 
+/** The written value `v` that `after` shows, held over every later answer to that read (`null`: it was dropped). */
+function heldValue(
+  { p, probe, control, ledger, prior }: ContentRound,
+  before: ArmEntry,
+  after: ArmEntry,
+  v: string,
+): ConfirmedReadbackEffect<CustodyArm> | null {
+  const readingOf = (arm: CustodyArm): ServedReading | null => {
+    const entry = [...ledger, ...prior].find(e => e.arm === arm)
+    return entry === undefined ? null : servedReading(entry)
+  }
+  const rows = canaryRowIdsOf(after.arm.fact, v, null)
+  const effect = sealedEffect(p, {
+    ...{ probe: probe.arm, before: before.arm, read: after.arm, controls: [control.arm] },
+    leakedRowId: rows?.length === 1 ? rows[0]! : null,
+    shows: x => {
+      const reading = readingOf(x)
+      return reading !== null && servesValue(reading, v)
+    },
+    readable: x => readingOf(x) !== null,
+  })
+  return effect && confirmReadbackEffect(effect)
+}
+
 function changesState(round: ContentRound): boolean {
   const { p, probe, ledger, prior, unanswered } = round
   if (!isWrite(p, probe)) return false
@@ -780,7 +812,8 @@ function changesState(round: ContentRound): boolean {
                   (e.exchangeId !== before.exchangeId && isBefore(p, e, before)) ||
                   (e.exchangeId !== after.exchangeId && isBefore(p, after, e)) ||
                   !sentElsewhere(e, v),
-              ),
+              ) &&
+              heldValue(round, before, after, v) !== null,
           ),
       )
     })

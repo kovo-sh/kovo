@@ -13,11 +13,24 @@
  * escape host order beside stamped peers. The negative control itself stays `verifyRepeatedTransitionControl`'s (the
  * caller runs it on this finding); this module only holds it to the citation's custody.
  *
- * Imports only k2 leaves (`primitives`, the IR types): the impact-step readings and the seal arrive through the one
+ * The double effect must hold (c60-6da250952a): an idempotency job may reverse the duplicate, so a later readable answer
+ * to the same read, cited or not, that lost it refutes the transition, unless an accepted write in between explains the
+ * change (`confirmReadbackEffect`).
+ *
+ * Imports only k2 leaves (`primitives`, `support`, the IR types): the impact-step readings and the seal arrive through the one
  * required `RepeatedTransitionReadings` port, so the module never joins the `oracle-invariants` file SCC.
  */
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { all, evaluateObligationTree, need, type ObligationView } from '../primitives/index.ts'
+import { readStepJson } from '../support/json-leaves.ts'
+import {
+  answeredWhole,
+  type ConfirmedReadbackEffect,
+  confirmReadbackEffect,
+  recordedFact,
+  statesMove,
+  writesCreditedTarget,
+} from '../support/write-held.ts'
 
 /**
  * The unique array `value` holds at the flat path `target` (the `flattenJson` grammar: `a.b`, `a[0]`), or `null` when
@@ -142,6 +155,8 @@ export interface RepeatedTransitionReadings {
   readonly probeView: (steps: Steps, probe: ImpactStep, read: ImpactStep) => unknown
   readonly normalizedReadTarget: (s: ImpactStep) => string
   readonly sameReadTarget: (a: ImpactStep, b: ImpactStep) => boolean
+  /** Both steps are one principal (actor handle, else credentials). */
+  readonly samePrincipal: (a: ImpactStep, b: ImpactStep) => boolean
   readonly stepBodyFields: (s: ImpactStep) => unknown
   readonly flattenJson: (value: unknown) => ReadonlyMap<string, string>
 }
@@ -309,6 +324,81 @@ function wholeReadbacks(sealBody: RepeatedTransitionReadings['sealBody']) {
   }
 }
 
+/** The double effect as later reads must still show it. */
+type DoubleEffect =
+  | { readonly kind: 'removed' }
+  | {
+      readonly kind: 'moved'
+      readonly numbers: readonly RepeatedNumericDelta[]
+      readonly arrays: readonly RepeatedArrayDelta[]
+    }
+
+/** `after` with the double effect it shows, held over every later answer to the same read (`null`: it was reversed). */
+function heldDoubleEffect(
+  rd: RepeatedTransitionReadings,
+  round: Steps,
+  arms: { readonly first: ImpactStep; readonly mid: ImpactStep; readonly after: ImpactStep },
+  effect: DoubleEffect,
+  precedes: (a: ImpactStep, b: ImpactStep) => boolean,
+  whole: (read: ImpactStep) => boolean,
+  viewOf: (read: ImpactStep) => unknown,
+): ConfirmedReadbackEffect<ImpactStep> | null {
+  const { first, mid, after } = arms
+  const isValue = (s: ImpactStep): boolean => rd.isSuccess(s.status) && !rd.isNoContent(s.status)
+  const numberAt = (s: ImpactStep, path: string): number | null =>
+    rd.parseFiniteNumber(rd.flattenJson(viewOf(s)).get(path))
+  /** The moves `s` lost: how far each number is from the double effect, on the side it came from. */
+  const lostMoves = (s: ImpactStep, of: readonly RepeatedNumericDelta[]): readonly number[] =>
+    of.flatMap(({ path, after: was, delta2 }) => {
+      const now = numberAt(s, path)
+      if (now === null) return [Number.NaN]
+      const lost = now - was
+      const isLost = lost * Math.sign(delta2) < -1e-9 * Math.max(1, Math.abs(delta2))
+      return isLost ? [lost] : []
+    })
+  const keepsArrays = (s: ImpactStep, of: readonly RepeatedArrayDelta[]): boolean =>
+    of.every(a => rd.arrayLengthForParent(rd.flattenJson(viewOf(s)), a.parentPath) >= a.afterCount)
+  const shows = (s: ImpactStep): boolean => {
+    switch (effect.kind) {
+      case 'removed':
+        return !isValue(s)
+      case 'moved':
+        return lostMoves(s, effect.numbers).length === 0 && keepsArrays(s, effect.arrays)
+      default:
+        return assertNeverEffect(effect)
+    }
+  }
+  const factOf = (s: ImpactStep) => recordedFact(s)
+  const [probe, before, readback] = [first, mid, after].map(factOf)
+  const id = rd.normalizedReadTarget(after).split('?')[0]!.split('/').at(-1) || null
+  const cited = probe &&
+    before &&
+    readback && { probe, before, readback, targetId: id, leakedRowId: null }
+  return confirmReadbackEffect({
+    read: after,
+    shows,
+    window: {
+      round: round.filter(s => s.id !== after.id),
+      precedes,
+      mayReread: s =>
+        rd.sameReadTarget(s, after) && rd.stepReadsState(s) && rd.samePrincipal(s, after),
+      readable: s =>
+        isValue(s) && readStepJson(s).kind === 'parsed' && answeredWhole(s) && whole(s),
+      explains: (w, later) => {
+        const fact = factOf(w)
+        if (!cited || fact === null) return false
+        if (writesCreditedTarget(fact, cited)) return true
+        if (effect.kind !== 'moved' || !keepsArrays(later, effect.arrays)) return false
+        return lostMoves(later, effect.numbers).every(move => statesMove(fact, cited, move))
+      },
+    },
+  })
+}
+
+function assertNeverEffect(e: never): never {
+  throw new TypeError(`unknown repeated-transition effect ${JSON.stringify(e)}`)
+}
+
 /**
  * The first verified repeated transition among `steps` (`R4-C-4`): a cited write confounding the window, or an
  * incomplete window against the host transcript, rejects the candidate (the latter reported as `citedWindowIncomplete`).
@@ -349,6 +439,8 @@ export function findVerifiedRepeatedTransition(
   if (custody.kind === 'unsealable') return empty()
   const hostOrder = rd.hostOrderFor(steps, allTranscriptSteps)
   const whole = wholeReadbacks(rd.sealBody)
+  const round = allTranscriptSteps?.length ? allTranscriptSteps : steps
+  const precedes = (a: ImpactStep, b: ImpactStep): boolean => hostOrder(a, b) === 'before'
 
   for (let i = 0; i < steps.length; i += 1) {
     const first = steps[i]!
@@ -463,6 +555,16 @@ export function findVerifiedRepeatedTransition(
             continue
           }
 
+          const held = (effect: DoubleEffect) =>
+            heldDoubleEffect(
+              rd,
+              round,
+              { first, mid: midRead, after: afterSecond },
+              effect,
+              precedes,
+              whole,
+              view,
+            )
           const afterView = view(afterSecond)
           const d2 = stateDelta(midView, afterView, afterSecond.status, deltaOpts)
 
@@ -477,7 +579,11 @@ export function findVerifiedRepeatedTransition(
             const d1InvariantFields = [...d1.changed, ...d1.added, ...d1.removed].filter(path =>
               isBusinessInvariantField(path, hostInvariantFields),
             )
-            if (midIsSameObject && (d1InvariantFields.length > 0 || oracleDeclared)) {
+            const removed =
+              midIsSameObject && (d1InvariantFields.length > 0 || oracleDeclared)
+                ? held({ kind: 'removed' })
+                : null
+            if (removed) {
               return {
                 verified: true,
                 changedFields: d1InvariantFields,
@@ -486,7 +592,7 @@ export function findVerifiedRepeatedTransition(
                 secondStep: second,
                 beforeFirst,
                 midRead,
-                afterSecond,
+                afterSecond: removed.read,
                 numericTransitions: [],
                 arrayTransitions: [],
                 citedWindowIncomplete: false,
@@ -591,7 +697,11 @@ export function findVerifiedRepeatedTransition(
             }
           }
 
-          if (semanticChanged.length > 0) {
+          const moved =
+            semanticChanged.length > 0
+              ? held({ kind: 'moved', numbers: numericTransitions, arrays: arrayTransitions })
+              : null
+          if (moved) {
             return {
               verified: true,
               changedFields: [...new Set(semanticChanged)],
@@ -600,7 +710,7 @@ export function findVerifiedRepeatedTransition(
               secondStep: second,
               beforeFirst,
               midRead,
-              afterSecond,
+              afterSecond: moved.read,
               numericTransitions,
               arrayTransitions,
               citedWindowIncomplete: false,

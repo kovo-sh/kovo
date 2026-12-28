@@ -45,6 +45,9 @@
  *      reader is a credentialed session distinct from the credential-free probe, so one-shot session flash of the
  *      anonymous submission can never reach it (mirrors `prove-redirect-create.ts`, whose flash rule guards
  *      same-session reads).
+ *   4. the canary holds (c60-0a7e94ea7d): no later readable answer to `afterRead`'s own read, by the same reader, lacks
+ *      it, unless an accepted write in between names the row (`confirmReadbackEffect`). An app may list a submission
+ *      as pending once and then drop it.
  * Any failed condition fails closed (`mutation_not_persisted`).
  */
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
@@ -76,6 +79,14 @@ import {
 } from '../support/typed-outcome.ts'
 import { formattedMintTokenOf, reservedDomainMintsIn } from '../support/formatted-canary-custody.ts'
 import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
+import {
+  answeredWhole,
+  canaryRowIdsOf,
+  type ConfirmedReadbackEffect,
+  confirmReadbackEffect,
+  recordedFact,
+  writesCreditedTarget,
+} from '../support/write-held.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 
@@ -380,8 +391,49 @@ const responsePlane = (s: ImpactStep): string =>
     ...Object.values(s.responseHeaders ?? {}),
   ].join('\n')
 
+/** The canary `after` serves, as an effect that held on every later read of the same page by the same reader. */
+function heldCanary<E extends AnonReadbackEntry>(
+  entries: readonly E[],
+  /** The authenticated reads of the target recorded after the probe. */
+  reads: readonly E[],
+  arms: { readonly before: E; readonly probe: E; readonly after: E },
+  canary: string,
+): ConfirmedReadbackEffect<E> | null {
+  const { before, probe, after } = arms
+  const factOf = (e: E) =>
+    recordedFact({ ...e.step, ...(e.origin === undefined ? {} : { origin: e.origin }) })
+  const [was, sent, now] = [before, probe, after].map(factOf)
+  const rows = now ? canaryRowIdsOf(now, canary, null) : null
+  const leakedRowId = rows?.length === 1 ? rows[0]! : null
+  const cited = was && sent && now && { probe: sent, readback: now, before: was }
+  const rank = new Map(entries.map((e, i) => [e, { i, span: clockSpanOf(e) }]))
+  return confirmReadbackEffect({
+    read: after,
+    shows: e => containsToken(responsePlane(e.step), canary),
+    window: {
+      round: entries,
+      precedes: (a, b) =>
+        strictlyBeforeByHostOrder(rank.get(a)!, rank.get(b)!, (x, y) => x.i < y.i),
+      mayReread: e =>
+        reads.includes(e) && (e.step.actor.handle ?? null) === (after.step.actor.handle ?? null),
+      readable: e => answeredWhole(e.step) && readStepJson(e.step).kind !== 'unread',
+      explains: w => {
+        const fact = factOf(w)
+        return (
+          !!cited && !!fact && writesCreditedTarget(fact, { ...cited, targetId: null, leakedRowId })
+        )
+      },
+    },
+  })
+}
+
+const persisted = <E extends AnonReadbackEntry>(
+  beforeRead: E,
+  held: ConfirmedReadbackEffect<E>,
+): PrgPersistence<E> => ({ kind: 'persisted', beforeRead, afterRead: held.read })
+
 /**
- * Rules 2-3 of the module header. `location` is the PRG pair's resolved `Location` target ({@link prgRedirectPair});
+ * Rules 2-4 of the module header. `location` is the PRG pair's resolved `Location` target ({@link prgRedirectPair});
  * `isAuthenticatedRead` is the oracle's authenticated, non-soft-denied 2xx predicate. This module adds the `GET` of
  * exactly that target and the before/after pairing.
  */
@@ -434,6 +486,7 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
       ? [{ e, i }]
       : [],
   )
+  let isDropped = false
   for (const canary of canaries) {
     const planted = entries.some(e => e !== probe && plantsCanary(e, canary))
     const stale = entries.some((e, i) => i < at && responsePlane(e.step).includes(canary.value))
@@ -441,9 +494,25 @@ export function prgPersistenceWitness<E extends AnonReadbackEntry>(
     for (const after of reads) {
       if (after.i < at || !containsToken(responsePlane(after.e.step), canary.value)) continue
       const before = reads.find(r => r.i < at)
-      if (before) return { kind: 'persisted', beforeRead: before.e, afterRead: after.e }
+      if (!before) continue
+      const arms = { before: before.e, probe, after: after.e }
+      const held = heldCanary(
+        entries,
+        reads.flatMap(r => (r.i > at ? [r.e] : [])),
+        arms,
+        canary.value,
+      )
+      if (held) return persisted(before.e, held)
+      isDropped = true
     }
   }
+  if (isDropped)
+    return {
+      kind: 'not_persisted',
+      reason:
+        'a later read of the PRG Location target by the same reader no longer shows the anonymous host canary, and no ' +
+        'accepted write in between names its row: the submission was shown once and dropped.',
+    }
   return {
     kind: 'not_persisted',
     reason:
