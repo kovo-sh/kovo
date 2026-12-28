@@ -12,6 +12,10 @@
  *     released at the next turn boundary (`orderCandidates`, never mid-turn) once the higher-priority lead is `CLOSED`
  *     and undemoted AND the fallback's rolling median served latency is `slowFallbackLatencyRatio` x the lead's, so one
  *     primary blip never KV-pins a long session to a slow fallback. Pin age alone never releases a KV-warm fallback.
+ *   - Flapping pin shift (`failback` policy): `stickyConsecutiveStalls` independent stream drops / stalls inside `windowMs`,
+ *     whatever was served between them, keep pinned sessions off that provider for `stickyCooldownMs` while a sibling of
+ *     the SAME model is `CLOSED` and undemoted: one cold prefill there costs less than a stall per pinned session. The
+ *     sibling's success re-pins the session. With no such sibling the pin keeps leading.
  *   - Per-provider sliding-window circuit breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN` -> `CLOSED`):
  *     trips ONLY on `>= consecutiveFailureThreshold` consecutive provider errors (429 / quota / auth /
  *     5xx / stall / stream drop / other) inside `windowMs`, on a windowed error rate, or on an explicit
@@ -68,6 +72,8 @@ import {
 } from './provider-circuit-failure.ts'
 import {
   emptyRecord,
+  isFlapping,
+  noteStreamFault,
   type ProviderCircuitOutcome,
   type ProviderCircuitRecord,
   type ProviderCircuitState,
@@ -156,6 +162,8 @@ interface SessionPin {
 /** Candidate shape the router orders (callers pass candidates in priority order; the router never re-ranks them). */
 export interface ProviderCircuitCandidate {
   readonly id: string
+  /** The model the provider serves; a flapping pin only ever shifts to a candidate of the same one. */
+  readonly model?: string
 }
 
 type CandidateAvailability = 'routable' | 'probe' | 'open' | 'busy'
@@ -187,7 +195,9 @@ export class ProviderCircuitBreakerRouter {
   private readonly config: ProviderCircuitConfig
   private readonly providers = new Map<string, ProviderCircuitRecord>()
   private readonly sessionAffinity = new Map<string, SessionPin>()
-  private readonly faultListeners = new Set<(fault: ProviderFailbackFaultKind) => void>()
+  private readonly faultListeners = new Set<
+    (fault: ProviderFailbackFaultKind, providerId: string) => void
+  >()
   private readonly totals: Omit<ProviderCircuitTotals, 'activeStickySessions'> = {
     trips: 0,
     stickyHits: 0,
@@ -202,9 +212,33 @@ export class ProviderCircuitBreakerRouter {
   }
 
   /** Told of every independent transient fault episode (overlapping evidence counts once); returns the unsubscribe. */
-  onFaultEpisode(listener: (fault: ProviderFailbackFaultKind) => void): () => void {
+  onFaultEpisode(
+    listener: (fault: ProviderFailbackFaultKind, providerId: string) => void,
+  ): () => void {
     this.faultListeners.add(listener)
     return () => void this.faultListeners.delete(listener)
+  }
+
+  /**
+   * Whether another provider absorbs `providerId`'s faults right now: `CLOSED`, undemoted, and its latest outcome inside
+   * the window is a served turn. An untried sibling is no evidence, and one that itself faulted is demoted.
+   */
+  siblingServesCleanly(providerId: string): boolean {
+    const now = this.now()
+    for (const [id, rec] of this.providers) {
+      if (id === providerId || !this.isHealthy(id, now)) continue
+      this.pruneWindow(rec, now)
+      if (rec.outcomes.at(-1)?.ok === true) return true
+    }
+    return false
+  }
+
+  /** `CLOSED` and outside any failback demotion. */
+  private isHealthy(providerId: string, now: number): boolean {
+    return (
+      this.availability(providerId, now) === 'routable' &&
+      now >= failbackDemotedUntilMs(this.providers.get(providerId)?.failback)
+    )
   }
 
   /** Canonical affinity key: a string is used as-is; objects resolve `investigatorId ?? sessionId`. */
@@ -281,8 +315,13 @@ export class ProviderCircuitBreakerRouter {
       const configuredIdx = (id: string) => candidates.findIndex(c => c.id === id)
       const isFallbackPin =
         pinnedIdx > 0 && configuredIdx(pinned.providerId) > configuredIdx(routable[0].id)
+      const shiftIdx = pinnedIdx < 0 ? -1 : this.flappingPinShift(routable, pinnedIdx, now)
       if (pinnedIdx < 0) this.totals.stickyFailovers++
-      else if (
+      else if (shiftIdx >= 0) {
+        // The pin itself moves only when the sibling serves (`recordSuccess`).
+        this.totals.stickyFailovers++
+        routable.unshift(...routable.splice(shiftIdx, 1))
+      } else if (
         isFallbackPin &&
         (failbackReleased = this.releaseFallbackPin(sessionKey, pinned, routable[0].id, now)) !==
           null
@@ -306,6 +345,19 @@ export class ProviderCircuitBreakerRouter {
     }
   }
 
+  /** Index of the healthy same-model sibling that takes over from a flapping pin; `-1` keeps the pin. */
+  private flappingPinShift(
+    routable: readonly ProviderCircuitCandidate[],
+    pinnedIdx: number,
+    now: number,
+  ): number {
+    const pinned = routable[pinnedIdx]
+    if (!isFlapping(this.providers.get(pinned.id), now)) return -1
+    return routable.findIndex(
+      c => c.id !== pinned.id && c.model === pinned.model && this.isHealthy(c.id, now),
+    )
+  }
+
   /**
    * Turn-boundary fallback failback: the pin sits behind a higher-priority `lead` that is `CLOSED` (not `OPEN`, not a
    * `HALF_OPEN` probe) and undemoted; release it only when the pinned fallback is slow relative to the lead (rolling
@@ -320,11 +372,7 @@ export class ProviderCircuitBreakerRouter {
     const policy = this.config.fallbackPin
     if (policy === null) return null
     const lead = this.providers.get(leadId)
-    if (
-      this.availability(leadId, now) !== 'routable' ||
-      now < failbackDemotedUntilMs(lead?.failback)
-    )
-      return null
+    if (!this.isHealthy(leadId, now)) return null
     const pinnedMedianMs = latencyMedian(
       this.providers.get(pinned.providerId)?.latencySamples ?? [],
     )
@@ -467,7 +515,18 @@ export class ProviderCircuitBreakerRouter {
     this.pushOutcome(rec, { atMs: now, ok: false, retryableError: severity === 'retryable' }, now)
     rec.lastCountedFailureAtMs = now
     const fault = failbackFaultKind(failure.kind)
-    if (fault !== null) for (const listener of this.faultListeners) listener(fault)
+    if (fault !== null) for (const listener of this.faultListeners) listener(fault, providerId)
+    const { failback, windowMs } = this.config
+    if (failback !== null && (fault === 'stream_drop' || fault === 'stall_timeout'))
+      noteStreamFault(
+        rec.flapping,
+        {
+          windowMs,
+          threshold: failback.stickyConsecutiveStalls,
+          cooldownMs: failback.stickyCooldownMs,
+        },
+        now,
+      )
     const events = noteFailbackFaultEpisode(
       this.config.failback,
       providerId,

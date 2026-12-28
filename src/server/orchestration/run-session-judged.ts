@@ -288,18 +288,21 @@ export const attorneyLanesOf = (pass: {
 
 /**
  * The stream drops and stalls of the run's provider circuit, which the reviewer's turn drivers record on even when a
- * failover hides them from the conversation. Subscribe after the bind: it opens Phase 2's fresh circuit.
+ * failover hides them from the conversation. A fault a sibling provider absorbs (it is healthy and serving) is no strain:
+ * the turn moves there, so a narrower pass would relieve nothing. Once the sibling faults too, every fault counts again.
+ * Subscribe after the bind: it opens Phase 2's fresh circuit.
  */
 export const providerStrainOf =
   (session: Pick<Tier2JudgedSession, 'run' | 'graph'>): ProviderStrainFeed =>
-  listener =>
-    runProviderCircuit(session.run.id, {
+  listener => {
+    const circuit = runProviderCircuit(session.run.id, {
       now: session.graph.runtime.monotonicNow,
-    }).onFaultEpisode(fault => {
+    })
+    return circuit.onFaultEpisode((fault, providerId) => {
       switch (fault) {
         case 'stream_drop':
         case 'stall_timeout':
-          return listener(fault)
+          return circuit.siblingServesCleanly(providerId) ? undefined : listener(fault)
         case 'rate_limited': // the governor's own signal
         case 'server':
           return
@@ -307,6 +310,7 @@ export const providerStrainOf =
           return assertNever(fault, 'ProviderFailbackFaultKind')
       }
     })
+  }
 
 /** Everything one review pass decides on: the run's open leads, and every stored board lead (excluded, one timeline row each). */
 export interface Tier2JudgedPlan extends ReviewedRun {
