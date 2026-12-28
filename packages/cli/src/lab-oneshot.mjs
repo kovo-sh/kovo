@@ -11,7 +11,7 @@
  */
 import { posix } from 'node:path'
 import { TRUST_SERVICE } from './lab-egress.mjs'
-import { LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
+import { LAB_PROBE_PAUSE_MS, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 
 /** Compose label (value `"true"`) marking a one-shot service no other service waits on. */
 export const ONE_SHOT_LABEL = 'sh.kovo.one-shot'
@@ -20,6 +20,10 @@ const COMPLETED = 'service_completed_successfully'
 
 /**
  * @typedef {ReturnType<typeof import('./stack.mjs').parseComposePs>[number]} ServiceState
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {import('./lab-network.mjs').RunResult} RunResult
+ * @typedef {{ service: string, state: string, exitCode: number, startedAt: number, finishedAt: number }} ServiceRun
+ *   a container's last run (epoch ms)
  * @typedef {{ kind: 'seeded', waitFor: string[] } | { kind: 'failed' }} OneShotOutcome `seeded`: every stopped
  *   service is a one-shot that exited 0; `waitFor` lists the long-running services still to wait for
  * @typedef {{ services?: Record<string, { depends_on?: Record<string, { condition?: string }>,
@@ -56,7 +60,8 @@ export function oneShotServices(model) {
 export const runsOneShots = (model, override) =>
   [...oneShotServices(model)].some(name => Object.hasOwn(model.services ?? {}, name)) || override.includes(`"${COMPLETED}"`)
 
-/** A one-shot that ran to completion. @param {ServiceState} state @param {Set<string>} oneShots */
+/** A one-shot that ran to completion. @param {Pick<ServiceState, 'service' | 'state' | 'exitCode'>} state
+ * @param {Set<string>} oneShots */
 export const completedOneShot = (state, oneShots) =>
   oneShots.has(state.service) && state.state === 'exited' && state.exitCode === 0
 
@@ -72,23 +77,67 @@ function keepsDataInMemory(service) {
   return [...short, ...long].some(path => !isScratch(posix.normalize(path)))
 }
 
+/** Whether `service` starts only after `target`, through any chain of `depends_on`. @param {OneShotModel} model */
+function startsAfter(model, service, target, seen = new Set()) {
+  if (seen.has(service)) return false
+  seen.add(service)
+  const needs = Object.keys(model.services?.[service]?.depends_on ?? {})
+  return needs.includes(target) || needs.some(name => startsAfter(model, name, target, seen))
+}
+
+/** One line per container; the times are the engine's own, so they compare with each other whatever the host clock says. */
+const RUN_FORMAT =
+  `{{index .Config.Labels "${SERVICE_LABEL}"}} {{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}} {{.State.FinishedAt}}`
+
 /**
- * The finished one-shots a restart must run again. A `tmpfs` is emptied when its container stops, so what a seed wrote
- * there is gone although the seed reads as finished: left alone, the lab would come back healthy without users or data.
- * Kovo cannot see which seed filled which folder, so all of them run again, as on every boot. A service that still runs
- * kept its memory and asks for nothing. `kovo-trust` stays finished: it writes only to its own volume.
- * @param {OneShotModel} model @param {ServiceState[]} states `compose ps --all` rows from before the restart
- * @returns {string[]}
+ * The containers of a lab with the times of their last run (without the ones of `docker compose run`).
+ * @param {LabEngine} engine @param {string} project
+ * @returns {Promise<{ kind: 'known', runs: ServiceRun[] } | { kind: 'unknown', said: RunResult }>}
  */
-export function oneShotsToRefill(model, states) {
+async function serviceRuns(engine, project) {
+  const filters = [`label=${PROJECT_LABEL}=${project}`, 'label=com.docker.compose.oneoff=False']
+  const ids = await engine.docker(['ps', '-aq', ...filters.flatMap(filter => ['--filter', filter])])
+  if (ids.code !== 0) return { kind: 'unknown', said: ids }
+  const list = ids.stdout.split(/\s+/).filter(Boolean)
+  if (list.length === 0) return { kind: 'known', runs: [] }
+  const said = await engine.docker(['inspect', '--type', 'container', '--format', RUN_FORMAT, ...list])
+  if (said.code !== 0) return { kind: 'unknown', said }
+  const rows = said.stdout.split(/\r?\n/).map(line => line.trim().split(/\s+/)).filter(row => row.length === 5)
+  const runs = rows.map(([service, state, exitCode, startedAt, finishedAt]) => ({
+    service, state, exitCode: Number(exitCode), startedAt: Date.parse(startedAt), finishedAt: Date.parse(finishedAt),
+  }))
+  return { kind: 'known', runs }
+}
+
+/** Whether what `service` had in memory when `seed` finished is gone: it stopped, or was started since. */
+const forgotSince = (service, seed) =>
+  !['running', 'paused'].includes(service.state) || service.startedAt > seed.finishedAt
+
+/**
+ * The finished one-shots that must run again. A `tmpfs` is emptied when its container stops, so what a seed wrote there is
+ * gone although the seed reads as finished: left alone, the lab would come back healthy without users or data. Whether the
+ * service runs now says nothing: under a `restart:` policy Docker starts it again before Kovo looks. So its start is
+ * compared with the seed's end. A service that waits for a seed always starts after it, and that seed cannot have filled
+ * it. Kovo cannot see which seed filled which folder, so once one lost its data all of them run again, as on every boot.
+ * `kovo-trust` stays finished: it writes only to its own volume.
+ * @param {LabEngine} engine @param {string} project @param {OneShotModel} model with the services Kovo's override adds
+ * @returns {Promise<{ kind: 'known', services: string[] } | { kind: 'unknown', said: RunResult }>}
+ */
+export async function oneShotsToRefill(engine, project, model) {
+  const services = model.services ?? {}
   const oneShots = oneShotServices(model)
-  const stopped = new Set(states.filter(s => s.state === 'exited' || s.state === 'dead').map(s => s.service))
-  const cleared = Object.entries(model.services ?? {}).some(
-    ([name, service]) => !oneShots.has(name) && stopped.has(name) && keepsDataInMemory(service),
+  const seeds = [...oneShots].filter(name => name !== TRUST_SERVICE && Object.hasOwn(services, name))
+  const inMemory = Object.keys(services).filter(name => !oneShots.has(name) && keepsDataInMemory(services[name]))
+  if (seeds.length === 0 || inMemory.length === 0) return { kind: 'known', services: [] }
+  const seen = await serviceRuns(engine, project)
+  if (seen.kind === 'unknown') return seen
+  const finished = seen.runs.filter(run => seeds.includes(run.service) && completedOneShot(run, oneShots))
+  const emptied = seen.runs.some(
+    run =>
+      inMemory.includes(run.service) &&
+      finished.some(seed => forgotSince(run, seed) && !startsAfter(model, run.service, seed.service)),
   )
-  if (!cleared) return []
-  const finished = states.filter(s => s.service !== TRUST_SERVICE && completedOneShot(s, oneShots)).map(s => s.service)
-  return [...new Set(finished)].filter(name => Object.hasOwn(model.services, name)).sort()
+  return { kind: 'known', services: emptied ? [...new Set(finished.map(seed => seed.service))].sort() : [] }
 }
 
 /**

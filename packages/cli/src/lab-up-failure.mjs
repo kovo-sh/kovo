@@ -37,16 +37,18 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
 /**
  * Start the lab's containers and wait for them. `compose up --wait` can report a one-shot that exited 0 as a failure: then
  * only the other services are waited for. A boot runs every one-shot; a restart leaves the finished ones alone (a plain
- * `up` would run a seed again on the data it already seeded), unless the stop emptied data kept in memory
+ * `up` would run a seed again on the data it already seeded), unless data kept in memory was emptied since
  * ({@link oneShotsToRefill}). `--no-deps` drops only the waits on services left out.
  * @param {{ now: () => number }} ctx
- * @param {{ attempt: UpAttempt, lab: import('./lab-egress.mjs').LabCompose, override: string, deadline: number,
+ * @param {({ attempt: 'boot' } | { attempt: 'restart', engine: import('./lab-network.mjs').LabEngine, project: string }) & {
+ *   lab: import('./lab-egress.mjs').LabCompose, override: string, deadline: number,
  *   model: import('./lab-oneshot.mjs').OneShotModel }} start `model`: with the services Kovo's `override` adds, when any
  *   service is a one-shot
  * @returns {Promise<{ kind: 'up', refilled: boolean } | { kind: 'failed', up: RunResult }>} `up`: the compose call that
- *   failed; `refilled`: finished one-shots ran again to fill data the stop had emptied
+ *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied
  */
-export async function bringLabUp(ctx, { attempt, lab, override, deadline, model }) {
+export async function bringLabUp(ctx, start) {
+  const { attempt, lab, override, deadline, model } = start
   const oneShots = oneShotServices(model)
   const labelled = labelledOneShots(model)
   const stdin = { input: Buffer.from(override) }
@@ -54,21 +56,18 @@ export async function bringLabUp(ctx, { attempt, lab, override, deadline, model 
   const declared = Object.keys(model.services ?? {})
   let first = attempt === 'boot' ? [...LAB_UP_ARGS, '--remove-orphans'] : [...LAB_UP_ARGS]
   let refilled = false
-  if (attempt === 'restart' && declared.some(name => oneShots.has(name))) {
+  if (start.attempt === 'restart' && declared.some(name => oneShots.has(name))) {
     const ps = await lab(PS_ARGS)
     // Without the states Kovo cannot tell a finished seed: never run one again on a guess.
     if (ps.code !== 0) return { kind: 'failed', up: ps }
     const before = parseComposePs(ps.stdout)
-    const refill = oneShotsToRefill(model, before)
-    if (refill.length > 0) {
-      // Removed, not just started: should this restart fail once the emptied service runs, the next one still sees that
-      // the seed has to run.
-      const removed = await compose(['rm', '-f', '-v', ...refill])
-      if (removed.code !== 0) return { kind: 'failed', up: removed }
-      refilled = true
-    }
+    // Should this restart fail before the seed runs, its old end is still before the emptied service's start, so the next
+    // one runs it.
+    const refill = await oneShotsToRefill(start.engine, start.project, model)
+    if (refill.kind === 'unknown') return { kind: 'failed', up: refill.said }
+    refilled = refill.services.length > 0
     const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
-    for (const name of refill) unfinished.add(name)
+    for (const name of refill.services) unfinished.add(name)
     const finished = new Set(before.map(s => s.service).filter(name => !unfinished.has(name)))
     const left = declared.filter(name => !finished.has(name)).sort()
     if (finished.size > 0) first = [...LAB_UP_ARGS, '--no-deps', ...left]

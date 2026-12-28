@@ -36,7 +36,7 @@ import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { readLabSignIn, signInReports } from './lab-idp.mjs'
-import { awaitLabelledOneShots, labelledOneShots, runsOneShots } from './lab-oneshot.mjs'
+import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
 import { mintLabSupabase, recordsSupabase, supabaseProbe, supabaseReports, SUPABASE_NAME } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
@@ -83,7 +83,7 @@ export const LAB_LIVENESS_GRACE_MS = 60_000
 /**
  * Probe the registered lab origin from inside the Kovo server (retrying within {@link LAB_LIVENESS_GRACE_MS} while its
  * entry service runs, and never past the calling command's `deadline`: an agent's call must not block for a minute),
- * then one connect to each recorded host port. No side effects. A lab still unanswered at the deadline is down, and
+ * then one connect to each recorded host port, then whether data its seeds wrote to memory is still there. No side effects. A lab still unanswered at the deadline is down, and
  * setup restores it in a background job.
  * @param {Clock} ctx @param {LabEngine} engine @param {string} home @param {string} repo host repo path
  * @param {HostPortOpen} hostPortOpen @param {number} deadline @returns {Promise<LabLiveness>}
@@ -103,7 +103,22 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
   for (const port of record.hostPorts)
     if (!(await hostPortOpen(port)))
       return { kind: 'down', reason: `The lab port 127.0.0.1:${port} is no longer forwarded from the Kovo VM.` }
+  if (record.restore !== null && (await lostSeededData(engine, labProjectName(repo), record.restore)))
+    return { kind: 'down', reason: 'Part of the lab was restarted, which emptied the data it keeps in memory.' }
   return { kind: 'live' }
+}
+
+/**
+ * Whether a lab that answers lost what its seeds wrote: under a `restart:` policy Docker brings the whole lab back after a
+ * computer restart, so without this nothing would ever restore it. When compose or the engine does not say, the answer of
+ * the app stands. @param {LabEngine} engine @param {string} project
+ * @param {NonNullable<NonNullable<ReturnType<typeof readLabRecord>>['restore']>} spec
+ */
+async function lostSeededData(engine, project, spec) {
+  const config = await engine.compose([...spec.args, '-f', '-', 'config', '--format', 'json'], { input: Buffer.from(spec.override) })
+  if (config.code !== 0 || config.stdout.trim() === '') return false
+  const refill = await oneShotsToRefill(engine, project, JSON.parse(config.stdout))
+  return refill.kind === 'known' && refill.services.length > 0
 }
 
 /** Production {@link HostPortOpen}: one TCP connect to host 127.0.0.1. @type {HostPortOpen} */
@@ -221,7 +236,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const boot = { project, before: await containerStops(engine, project) }
   // It never builds: a `build:` service added since the boot fails here (reboot builds it in the gate).
-  const started = await bringLabUp(ctx, { attempt: 'restart', lab, override, deadline, model: full })
+  const started = await bringLabUp(ctx, { attempt: 'restart', engine, project, lab, override, deadline, model: full })
   if (started.kind === 'failed') {
     const { up } = started
     const why = await diagnoseFailedUp(engine, {

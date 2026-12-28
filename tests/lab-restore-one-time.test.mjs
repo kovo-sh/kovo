@@ -2,8 +2,9 @@
  * Restarting a lab that has one-time containers (a seed, a migration). Docker Compose 5.6 was seen to do two things when
  * `up --wait` runs on a stopped lab: it starts every finished one-time container again, and it exits 1 when one nobody
  * waits on exits 0. So a restart starts only what has not finished, and shares the boot's decision on whether `up` worked.
- * A seed whose data was in memory does run again: the stop emptied it.
- * The fake engine keeps container states and copies that behaviour. No Docker, no network.
+ * A seed whose data was in memory does run again when the service holding it was started after the seed finished: that start
+ * emptied it, also when Docker started the service by itself (a `restart:` policy) and it runs by now.
+ * The fake engine keeps container states and times and copies that behaviour. No Docker, no network.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,7 +14,7 @@ import test from 'node:test'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { LAB_UP_ARGS } from '../packages/cli/src/lab-engine.mjs'
 import { ONE_SHOT_LABEL } from '../packages/cli/src/lab-oneshot.mjs'
-import { labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -60,10 +61,23 @@ async function bootedLab(t, services) {
     seedExits: 0,
     slowSeed: false,
     psFails: false,
+    inspectFails: false,
     refuses: null,
     removed: [],
   }
-  const seedEnds = () => state.rows.set('seed', { State: 'exited', ExitCode: state.seedExits })
+  // The engine's clock: every start and stop is a second after the one before.
+  let seconds = 0
+  const tick = () => new Date(Date.UTC(2026, 0, 1) + ++seconds * 1000).toISOString()
+  const NEVER = '0001-01-01T00:00:00Z'
+  const starts = name => {
+    const FinishedAt = state.rows.get(name)?.FinishedAt ?? NEVER
+    state.rows.set(name, { State: 'running', ExitCode: 0, StartedAt: tick(), FinishedAt })
+  }
+  const ends = (name, ExitCode) => {
+    const StartedAt = state.rows.get(name)?.StartedAt ?? NEVER
+    state.rows.set(name, { State: 'exited', ExitCode, StartedAt, FinishedAt: tick() })
+  }
+  const seedEnds = () => ends('seed', state.seedExits)
 
   const up = args => {
     state.ups.push(args)
@@ -73,7 +87,7 @@ async function bootedLab(t, services) {
     for (const name of names) {
       if (state.rows.get(name)?.State === 'running') continue
       state.runs.push(name)
-      state.rows.set(name, { State: 'running', ExitCode: 0 })
+      starts(name)
     }
     if (!names.includes('seed') || state.slowSeed) return ok()
     seedEnds()
@@ -105,6 +119,16 @@ async function bootedLab(t, services) {
     },
     docker: async args => {
       const cmd = args.join(' ')
+      if (cmd.startsWith('ps -aq --filter')) return ok([...state.rows.keys()].join('\n'))
+      if (args[0] === 'inspect' && cmd.includes('.State.StartedAt')) {
+        if (state.inspectFails) return fail('inspect broke')
+        const lines = [...state.rows].map(([name, row]) =>
+          [name, row.State, row.ExitCode, row.StartedAt ?? NEVER, row.FinishedAt ?? NEVER].join(
+            ' ',
+          ),
+        )
+        return ok(lines.join('\n'))
+      }
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
@@ -145,10 +169,19 @@ async function bootedLab(t, services) {
   /** The computer restarts: what still ran was killed. */
   const reboot = () => {
     for (const [name, row] of state.rows)
-      if (row.State === 'running') state.rows.set(name, { State: 'exited', ExitCode: 137 })
+      if (row.State === 'running') ends(name, 137)
     Object.assign(state, { runs: [], ups: [], removed: [] })
   }
-  return { state, model, reboot, restore: () => labRestore(clock, shared) }
+  /** Docker stops and starts `names` by itself. */
+  const restarted = (...names) => {
+    for (const name of names) {
+      ends(name, 137)
+      starts(name)
+    }
+    Object.assign(state, { runs: [], ups: [], removed: [] })
+  }
+  const live = () => labLive(clock, engine, home, repo, async () => true, 0)
+  return { state, model, reboot, restarted, live, restore: () => labRestore(clock, shared) }
 }
 
 for (const [what, services] of [
@@ -298,12 +331,65 @@ test('restoring a lab that still runs with data in memory runs nothing', async t
 })
 
 test('when a restart fails after the emptied database started, the next one still fills it', async t => {
-  const { state, reboot, restore } = await bootedLab(t, withDb(WAITED_ON, { tmpfs: ['/data'] }))
+  const { state, reboot, restarted, restore } = await bootedLab(t, withDb(WAITED_ON, { tmpfs: ['/data'] }))
   reboot()
   state.refuses = 'web'
   assert.equal((await restore()).kind, 'failed')
-  state.rows.set('db', { State: 'running', ExitCode: 0 })
-  Object.assign(state, { refuses: null, runs: [] })
+  restarted('db')
+  Object.assign(state, { refuses: null })
   assert.equal((await restore()).kind, 'ready')
   assert.deepEqual(state.runs, ['seed', 'web'])
+})
+
+for (const [what, services, names] of [
+  ['the app waits for', WAITED_ON, ['db', 'web']],
+  ['nobody waits for', LABELLED, ['db', 'web']],
+  ['the app waits for, when only the database was restarted', WAITED_ON, ['db']],
+])
+  test(`a database in memory that Docker started again by itself gets the seed ${what}`, async t => {
+    const lab = await bootedLab(t, withDb(services, { tmpfs: ['/data'] }))
+    assert.equal((await lab.live()).kind, 'live')
+    for (let restart = 0; restart < 2; restart++) {
+      lab.restarted(...names)
+      const down = await lab.live()
+      assert.equal(down.kind, 'down', 'the app answers, but its data is gone')
+      assert.match(down.reason, /emptied the data/)
+      const result = await lab.restore()
+      assert.equal(result.kind, 'ready', JSON.stringify(result))
+      assert.deepEqual(lab.state.runs, ['seed'], 'what runs is left running')
+      assert.equal(refills(result).length, 1)
+      assert.equal((await lab.live()).kind, 'live', 'filled once, not on every look')
+    }
+  })
+
+test('a service that keeps nothing in memory may be started again without a seed run', async t => {
+  const lab = await bootedLab(t, withDb(WAITED_ON, { tmpfs: ['/data'] }))
+  lab.restarted('web')
+  assert.equal((await lab.live()).kind, 'live')
+  const result = await lab.restore()
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+  assert.deepEqual([lab.state.runs, refills(result)], [[], []])
+})
+
+test('an app that waits for the seed starts after it, so its own memory asks for no seed run', async t => {
+  const web = { ...WAITED_ON.web, tmpfs: ['/app/cache'] }
+  const lab = await bootedLab(t, { ...WAITED_ON, web })
+  assert.equal((await lab.live()).kind, 'live')
+  for (const again of [() => lab.restarted('web'), lab.reboot]) {
+    again()
+    const result = await lab.restore()
+    assert.equal(result.kind, 'ready', JSON.stringify(result))
+    assert.ok(!lab.state.runs.includes('seed'))
+    assert.deepEqual(refills(result), [])
+  }
+})
+
+test('when the times cannot be read, a restart fails instead of guessing whether the data is there', async t => {
+  const lab = await bootedLab(t, withDb(WAITED_ON, { tmpfs: ['/data'] }))
+  lab.reboot()
+  lab.state.inspectFails = true
+  const result = await lab.restore()
+  assert.equal(result.kind, 'failed')
+  assert.match(result.hint, /inspect broke/)
+  assert.deepEqual(lab.state.ups, [])
 })
