@@ -25,6 +25,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { extractPlainTar } from './extract-tgz.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
+import { GATE_IMAGE } from './node-image.mjs'
 import { pulledImages } from './stack-files.mjs'
 import { printedCommand } from './user-command.mjs'
 
@@ -481,12 +482,13 @@ export async function stageBaseImages(engine, { home, project, plan }) {
     const pulled = image.kind === 'missing' ? await engine.docker(['pull', ref]) : null
     if (pulled !== null && pulled.code !== 0) {
       const tail = boundedLogTail(output(pulled))
-      return fail(
-        `Kovo could not pull the base image ${ref} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. ` +
-          'Check the image name and tag in the Dockerfile (a private image needs the engine signed in to its ' +
-          'registry), then retry `kovo lab boot --json`.',
-        tail,
-      )
+      const why = `Kovo could not pull the base image ${ref} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. `
+      const fix = ref === GATE_IMAGE
+        ? "It is the base of Kovo's own fake vendor container, so the lab file is not wrong: check that this computer can " +
+          `download from Docker Hub, ${RETRY}`
+        : 'Check the image name and tag in the Dockerfile (a private image needs the engine signed in to its ' +
+          `registry), ${RETRY}`
+      return fail(why + fix, tail)
     }
     const archive = join(dir, `${i}.tar`)
     const saved = await saveImage(engine, archive, ref, platform)

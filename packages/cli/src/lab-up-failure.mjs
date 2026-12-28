@@ -11,7 +11,8 @@ import {
   sandboxHost,
   stoppedBeforeBoot,
 } from './lab-boot-diagnostics.mjs'
-import { TRUST_SERVICE } from './lab-egress.mjs'
+import { EGRESS_SERVICE, TRUST_SERVICE } from './lab-egress.mjs'
+import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { boundedLogTail, lastLine, LAB_BOOT_LOG_TAIL_LINES, output } from './lab-network.mjs'
@@ -127,6 +128,12 @@ export async function diagnoseFailedUp(engine, failure) {
     const said = dockerFailure(`Creating or starting the container of ${names}`, { code: up.code, stderr: refused.error }).message
     if (refused.services.some(name => Object.hasOwn(model.services, name)))
       return known('start', 'compose_file', down, `${said} Fix ${names} in ${shown}, ${retry}.`)
+    const port = refused.services.includes(EGRESS_SERVICE) ? refusedLabPort(model, refused.error) : null
+    if (port !== null) {
+      const hint = `${said} ${port.service} publishes port ${port.published} in ${shown}, and Docker could not open it on this ` +
+        `computer: publish another port there, or stop what uses this one, ${retry}.`
+      return known('start', 'compose_file', down, hint)
+    }
     const own = `${said} Kovo adds ${names} to the lab, so this is not your lab file: update Kovo with \`kovo setup --json\`, ${retry}.`
     return known('start', 'kovo', down, own)
   }
@@ -140,15 +147,34 @@ export async function diagnoseFailedUp(engine, failure) {
   const ext = states.find(s => s.service === LAB_EXT_SERVICE)
   const extStopped = ext !== undefined && ext.state !== 'running' && ext.state !== 'created'
   if (ext?.health === 'unhealthy' || (extStopped && !(await stoppedBeforeBoot(engine, boot, LAB_EXT_SERVICE)))) {
+    const logTail = await ownLogTail(LAB_EXT_SERVICE)
+    const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail }]
+    // All the lab file gives it is `signIn`, and the check of its settings names the value by its path.
+    if (!logTail.some(line => line.includes('signIn')))
+      return known('start', 'kovo', down, kovoFault("Kovo's mail catcher and sign-in provider", again, retry))
     const hint = "Kovo's mail catcher and sign-in provider did not start. If its log tail names a value of `signIn` in " +
       `.kovo/lab.json, fix that, ${retry}; if not, update Kovo with \`kovo setup --json\`.`
-    const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail: await ownLogTail(LAB_EXT_SERVICE) }]
     return known('start', signIn.kind === 'on' ? 'compose_file' : 'kovo', down, hint)
   }
   const unhealthy = states.some(s => s.health === 'unhealthy')
   const stage = unhealthy ? 'health' : 'start'
   const oom = await outOfMemory([output(up), ...services.map(s => s.logTail.join('\n'))], boot)
   if (oom.kind === 'out_of_memory') return known(stage, oom.fixBy, services, oom.hint)
+  for (const [name, what] of OWN_HELPERS) {
+    const state = states.find(s => s.service === name)
+    if (state === undefined || !helperFailed(state) || (await stoppedBeforeBoot(engine, boot, name))) continue
+    return known('start', 'kovo', [{ name, healthy: false, logTail: await ownLogTail(name) }], kovoFault(what, again, retry))
+  }
+  for (const state of states.filter(s => runsKovoEmulate(model.services[s.service]) && helperFailed(s))) {
+    const name = state.service
+    if (await stoppedBeforeBoot(engine, boot, name)) continue
+    const down = services.filter(s => s.name === name)
+    const fault = emulateFault(state, down.flatMap(s => s.logTail))
+    if (fault.kind === 'kovo') return known(stage, 'kovo', down, kovoFault(`Kovo's fake vendor container (${name})`, again, retry))
+    const hint = `The fake vendor container (${name}) did not start${again}: ${fault.why}. Fix what the lab gives it (the seed ` +
+      `.kovo/emulate.config.json, or ${name} in ${shown}), ${retry}.`
+    return known(stage, 'compose_file', down, hint)
+  }
   const stack = await diagnoseSupabaseStart(states, ownLogTail, () => (supabase.kind === 'on' ? skippedMigrations(repo, supabase) : []))
   if (stack.kind === 'failed')
     return known('start', stack.fixBy, [{ name: stack.service, healthy: false, logTail: stack.logTail }], stack.hint, stack.fixes)
@@ -159,6 +185,39 @@ export async function diagnoseFailedUp(engine, failure) {
     `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}. ` +
     `Fix ${shown} using the log tails, ${retry}.`
   return { stage, fixBy: 'compose_file', services, hint, fixes: [], known: false }
+}
+
+/** The containers only Kovo's override defines, besides `kovo-ext` and the Supabase stack, which have their own diagnosis. */
+const OWN_HELPERS = Object.freeze([
+  Object.freeze([EGRESS_SERVICE, "Kovo's network gate for the lab"]),
+  Object.freeze([TRUST_SERVICE, "Kovo's container that hands the lab its certificates"]),
+])
+
+/** Whether a container that must run, or must exit 0 (the trust helper), did not. @param {ReturnType<typeof parseComposePs>[number]} s */
+function helperFailed(s) {
+  if (s.state === 'running') return s.health === 'unhealthy' || s.health === 'starting'
+  if (s.state === 'created') return false
+  return !(s.service === TRUST_SERVICE && s.state === 'exited' && s.exitCode === 0)
+}
+
+/** @param {string} what @param {string} again @param {string} retry */
+const kovoFault = (what, again, retry) =>
+  `${what} did not start${again}. Its log tail shows the error. This is not a mistake in the lab file: change nothing there. ` +
+  `Update Kovo with \`kovo setup --json\`, ${retry}.`
+
+/**
+ * The published lab port Docker names in its error: the gate publishes the lab's ports, so a port it cannot open is one the
+ * lab file asked for. @param {FailedUp['model']} model @param {string} error
+ * @returns {{ service: string, published: string } | null}
+ */
+function refusedLabPort(model, error) {
+  const named = new Set([...error.matchAll(/:(\d+)(?!\d)/g)].map(m => m[1]))
+  for (const service of Object.keys(model.services).sort())
+    for (const port of model.services[service].ports ?? []) {
+      const published = String(port?.published ?? '')
+      if (named.has(published)) return { service, published }
+    }
+  return null
 }
 
 /**
