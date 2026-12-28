@@ -19,6 +19,9 @@ import { CliError } from './util.mjs'
 export const PATH_BLOCK_BEGIN = '# >>> kovo >>>'
 export const PATH_BLOCK_END = '# <<< kovo <<<'
 
+/** The shell rc files install.sh made itself (one absolute path per line), in `~/.kovo`. */
+const CREATED_RC_FILES = 'created-rc-files'
+
 /** Every rc file install.sh may have written a PATH block into, relative to the user's home. */
 const POSIX_RC_FILES = Object.freeze([
   '.zshrc', '.zprofile', '.bashrc', '.bash_profile', '.profile', join('.config', 'fish', 'conf.d', 'kovo.fish'),
@@ -159,25 +162,37 @@ async function runStep(fn) {
 
 /**
  * Strip every `# >>> kovo >>>` … `# <<< kovo <<<` block (plus the blank line install.sh put before it) from the
- * rc files install.sh may have edited. Deletes `kovo.fish`, which install.sh owns outright.
+ * rc files install.sh may have edited. Deletes `kovo.fish`, which install.sh owns outright, and any other file install.sh
+ * made when nothing else is in it; an empty file the user already had stays.
  *
  * @param {string} userHome
  * @returns {StepResult}
  */
 export function removePosixPathBlocks(userHome) {
   const edited = []
+  const deleted = []
+  const record = join(userHome, '.kovo', CREATED_RC_FILES)
+  const created = existsSync(record) ? readFileSync(record, 'utf8').split('\n') : []
   for (const rel of POSIX_RC_FILES) {
     const file = join(userHome, rel)
     if (!existsSync(file)) continue
     const before = readFileSync(file, 'utf8')
     const after = stripPathBlock(before)
-    if (after === before) continue
-    if (rel.endsWith('kovo.fish') && after.trim() === '') rmSync(file, { force: true })
-    else writeFileSync(file, after)
-    edited.push(rel)
+    const ours = created.includes(file) || (rel.endsWith('kovo.fish') && after !== before)
+    if (after !== before) edited.push(rel)
+    if (ours && after.trim() === '') {
+      rmSync(file, { force: true })
+      deleted.push(rel)
+    } else if (after !== before) writeFileSync(file, after)
   }
-  return edited.length
-    ? { kind: 'done', detail: `removed the PATH block from ~/${edited.join(', ~/')}` }
+  // A later install records its own files: what the user makes in between is theirs.
+  rmSync(record, { force: true })
+  const done = [
+    ...(edited.length ? [`removed the PATH block from ~/${edited.join(', ~/')}`] : []),
+    ...(deleted.length ? [`deleted ~/${deleted.join(', ~/')} (made by the installer, nothing else in it)`] : []),
+  ]
+  return done.length
+    ? { kind: 'done', detail: done.join('; ') }
     : { kind: 'skipped', reason: 'no Kovo PATH block in any shell rc file' }
 }
 
@@ -387,18 +402,19 @@ export async function uninstallLocal(ctx, home, purge) {
             }
             const result = await runtimeFor(ctx, false).cleanup({ purge })
             if (result.kind === 'blocked') return { kind: 'failed', detail: redactText(result.reason) }
-            const detail = result.removed.join(', ') || 'No Kovo runtime files to remove.'
+            const removed = result.removed.join(', ')
             if ('rootFollowUp' in result) keptPackages = result.rootFollowUp.packages
             if ('kvmGroup' in result) kvmGroup = result.kvmGroup
             if ('rootFollowUp' in result && result.rootFollowUp.kind === 'needs_root') {
               const { leftovers, command, how } = result.rootFollowUp
               return {
                 kind: 'needs_root',
-                detail: `${detail}. Root-owned leftovers Kovo cannot remove itself: ${leftovers.join(', ')}. Run the command ${how}.`,
+                detail: 'These system files were added by the one-time root script of Kovo setup, and only an administrator can ' +
+                  `remove them: ${leftovers.join(', ')}. Run the command ${how}.${removed && ` Kovo already removed: ${removed}.`}`,
                 command,
               }
             }
-            return { kind: 'done', detail }
+            return { kind: 'done', detail: removed || 'No Kovo runtime files to remove.' }
           },
         },
       ],

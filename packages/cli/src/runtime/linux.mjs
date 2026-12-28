@@ -16,7 +16,8 @@ import {
 } from './linux-host.mjs'
 import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
 import {
-  chromiumFix, dropOfferedScript, firewallFailure, hostFixes, needsHuman, rootlesskitStep, userBusFix, writeRootUninstall,
+  blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, needsHuman, rootlesskitStep,
+  userBusFix, userThenSetup, writeRootUninstall,
 } from './linux-root-fixes.mjs'
 import {
   CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, stopDockerd, USER_BUS_HINT, userBus,
@@ -52,7 +53,7 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   log(line: string): void,
  *   interactive: boolean,
  * }} RuntimeCtx
- * @typedef {{ title: string, command: string }} Remediation
+ * @typedef {{ title: string, command: string | null }} Remediation `command: null`: the user has to do what `title` says
  * @typedef {{ kind: 'ready', engine: 'docker' | 'kovo-rootless-docker', dockerHost: string | null,
  *   composeArgv(args: string[]): string[], dockerArgv(args: string[]): string[] }} Ready
  * @typedef {import('./linux-clients.mjs').ClientReady} ClientReady
@@ -64,8 +65,9 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   | { kind: 'needs_human', reason: string, action: string, resumeCommand: string, later: Remediation[],
  *     script: { changes: { change: string, undo: string }[] } }
  *   | { kind: 'restart_required', reason: string, action: string, resumeCommand: string }
- *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} InstallResult `restart_required`: an update removed
- *   the running kernel's modules; only the user can restart, and setup then goes on from `resumeCommand`
+ *   | { kind: 'blocked', reason: string, remediation: Remediation[], script?: { changes: { change: string, undo: string }[] } }}
+ *   InstallResult `restart_required`: an update removed the running kernel's modules; only the user can restart, and setup
+ *   then goes on from `resumeCommand`. `blocked` has a `script` when Kovo's root script does part of what is missing
  * @typedef {{ name: string, remove: string }} KeptPackage a system package Kovo's root script installed; uninstall keeps it.
  *   `remove` is the optional step, in plain words with the exact command
  * @typedef {{ kind: 'none', packages: KeptPackage[] } | { kind: 'needs_root', script: string, command: string, how: string,
@@ -186,7 +188,7 @@ async function describe(ctx, found) {
       // Report every one-time root step up front, before any download or engine start.
       const engineRuns = found.kind === 'needs_compose' || found.kind === 'needs_buildx'
       const fixes = engineRuns ? await chromiumFix(ctx) : await hostFixes(ctx, await identity(ctx))
-      if (fixes.kind === 'blocked') return fixes
+      if (fixes.kind === 'blocked') return describeBlocked(fixes)
       const plan = missingPlan(found)
       if (fixes.steps.length === 0) return { kind: 'missing', plan }
       return { kind: 'missing', plan: `${plan} One-time root step first (one script, one password): ${fixes.reasons.join('; ')}.` }
@@ -254,7 +256,7 @@ export async function ensureRunning(ctx) {
   const endpoint = `unix://${join(started.xdg, 'docker.sock')}`
   const how = alive && recorded === current ? `found dockerd pid ${pid}` : `started dockerd (${started.mode})`
   ctx.log(`linux runtime: ensureRunning ${how}; waiting for ${endpoint}`)
-  if (!(await waitForEngine(ctx, endpoint))) return engineDidNotStart(ctx, ident, started.mode)
+  if (!(await waitForEngine(ctx, endpoint, started.mode))) return engineDidNotStart(ctx, ident, started.mode)
   if (!(await buildxWorks(ctx, p)))
     return describe(ctx, { kind: 'needs_buildx', engine: 'kovo-rootless-docker', endpoint, client: p.docker })
   return ready('kovo-rootless-docker', endpoint, managedDocker(p))
@@ -304,7 +306,7 @@ function assertNever(value) {
 }
 
 function blocked(reason, title) {
-  return { kind: 'blocked', reason, remediation: [{ title, command: RESUME_COMMAND }] }
+  return { kind: 'blocked', reason, remediation: userThenSetup(title) }
 }
 
 /**
@@ -350,7 +352,7 @@ async function prepareEngine(ctx, pinTable) {
   }
   const ident = await identity(ctx)
   const fixes = await hostFixes(ctx, ident)
-  if (fixes.kind === 'blocked') return fixes
+  if (fixes.kind === 'blocked') return blockedWithScript(ctx, fixes)
   if (fixes.steps.length > 0) return needsHuman(ctx, fixes.reasons, fixes.steps)
 
   if (found.kind === 'absent') {
@@ -360,7 +362,7 @@ async function prepareEngine(ctx, pinTable) {
   const { mode, xdg } = await startEngine(ctx, ident)
   const endpoint = `unix://${join(xdg, 'docker.sock')}`
   ctx.log(`linux runtime: dockerd started (${mode}); waiting for ${endpoint}`)
-  if (!(await waitForEngine(ctx, endpoint))) return engineDidNotStart(ctx, ident, mode)
+  if (!(await waitForEngine(ctx, endpoint, mode))) return engineDidNotStart(ctx, ident, mode)
   return (await repairBuildx(ctx, p, pins)) ?? ready('kovo-rootless-docker', endpoint, managedDocker(p))
 }
 
@@ -393,7 +395,8 @@ async function engineDidNotStart(ctx, ident, mode) {
   }
   const firewall = await firewallFailure(ctx, tail)
   if (firewall.kind === 'fixes') return needsHuman(ctx, firewall.reasons, firewall.steps)
-  if (firewall.kind === 'blocked' || firewall.kind === 'restart_required') return firewall
+  if (firewall.kind === 'blocked') return blockedWithScript(ctx, firewall)
+  if (firewall.kind === 'restart_required') return firewall
   const kvm = await kvmGroupRoute(ctx, ident.user)
   await recordKvmGroupAsk(ctx, ident.user)
   return {

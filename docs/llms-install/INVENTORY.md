@@ -35,6 +35,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-09 [core] One setup at a time; after losing one, check status first. «Only one `kovo setup` runs at a time» «run `kovo status --json` before starting another»
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
+- GR-12 [core] A remediation without a command is for the user, and comes before the command after it. «An entry whose `command` is `null`»
 
 ## Step 1: installer
 
