@@ -187,6 +187,9 @@ office, branch, department or team) is an explicit authorization boundary, on eq
 Never excuse an unguarded cross-organization, cross-office, cross-branch, cross-department or cross-team read as
 "data-scope, not tenant": where (a) or (b) shows that scope restricting this actor class, serving records outside it is
 the violation, unless an active runtime grant or the platform-global authority below covers this exchange.
+Once you cite production code that applies such a scope to this actor class on a read of the same entity, neither "the
+application's tenant is a database schema" nor "other handlers omit the scope too" answers it: a schema boundary does not
+replace the scope inside it, and an omission is uniform only when no read of that entity applies the scope.
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
@@ -209,6 +212,10 @@ that such unassigned records are visible, serving one is INTENTIONALLY_OPEN_OR_U
 loops over the record's groups and falls through when there are none restricts no class and contradicts nothing. A
 sibling that explicitly excludes this actor class, or records of an owner class (e.g. a role check that withholds the
 records of higher-ranked owners), is a contradicting restriction, whether or not the record has a group.
+Before you acquit under a rule that unassigned (no-group) records are visible, read the whole policy, voter or scope file
+that states it: check the other access helpers there for the same owner or entity, and state in steelmanDefense whether
+any of them withholds the records of higher-ranked owners from this actor class. If one does and this record has such an
+owner, the unassigned branch is no blanket grant for it. If none does, the shared rule above still acquits.
 A record-visibility / audience gate is an active runtime grant: when production code checks this record's
 visibility or audience level (e.g. a level open to every team member beside levels limited to managers or admins)
 and this record's level admits this actor under that gate, the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial
