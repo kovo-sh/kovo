@@ -553,9 +553,15 @@ function assertNeverOutcome(o: never): never {
   throw new Error(`unhandled outcome: ${JSON.stringify(o)}`)
 }
 type CreditItem = { entry: HEntry; amt: number; echoed: boolean }
+/**
+ * `bound` is what the total is used for. `at_least_authorized`: the balance may rise this far, so a deep echo raises it
+ * (an over-count only withholds a confirmation). `proven`: the cap a conserving control must stay within to license a
+ * confirmation, so a deep echo, which may be an unrelated amount, never adds to it (fe69ed3fc4).
+ */
 function authorizedCreditTotal(
   entries: readonly HEntry[],
   all: EntryMap,
+  bound: 'at_least_authorized' | 'proven',
   preCtrl?: readonly string[],
 ): { total: number; keyOf: (e: HEntry) => string | null; unread: readonly HEntry[] } {
   const authCaps = new Set(
@@ -601,7 +607,9 @@ function authorizedCreditTotal(
       asked = echoedAmt ?? requestCredit(req),
       named = asked === undefined && namesAnAmount(e.step, req),
       // c60-81b2cc5c18: a deep echo (`edges[0].node.fee.amount`) never lowers or explains away what the request names
-      deepAmt = echo.deep && !named ? Math.max(echo.amt ?? NaN, asked ?? 0) : asked,
+      ceiling = echo.deep && !named ? Math.max(echo.amt ?? NaN, asked ?? 0) : asked,
+      // R3-05 review: an unreadable (NaN) deep echo is unread under either bound, so it never licenses as `proven`
+      deepAmt = bound === 'at_least_authorized' || Number.isNaN(ceiling) ? ceiling : asked,
       amt = isInternalTransferRequest(req) ? NaN : deepAmt
     if (amt === undefined && named) unread.push(e)
     if (amt === undefined || amt <= 0) continue
@@ -677,7 +685,11 @@ export function deriveBalanceConservationOperands(params: {
       inWin(e)
     )
       win.set(e.exchangeId, e)
-  const { total: authDep, keyOf, unread } = authorizedCreditTotal([...win.values()], all, preCtrl)
+  const {
+    total: authDep,
+    keyOf,
+    unread,
+  } = authorizedCreditTotal([...win.values()], all, 'at_least_authorized', preCtrl)
   const probeMut = actions.filter(e => e.step.arm === 'probe' && isRealMut(e)),
     probeOk = probeMut.filter(e => is2xx(e.step.status)).sort(compareChronoAsc)
   const bound = bE !== undefined && ctlRead(bE, fE) // BH61: every license reads one account
@@ -759,7 +771,7 @@ export function deriveBalanceConservationOperands(params: {
       .sort(compareChronoAsc)
     const bal = (e: HEntry, r = params.toRecord(e)): number | null =>
       repeatsJsonKey(r.body) ? null : sumBalance(extractBalanceMap(r)) // qa-05ed: a repeated key reads no balance
-    const credit = (es: readonly HEntry[]): number => authorizedCreditTotal(es, all).total
+    const credit = (es: readonly HEntry[]): number => authorizedCreditTotal(es, all, 'proven').total
     for (const ctrl of entries) {
       if (
         actIds.has(ctrl.exchangeId) ||
