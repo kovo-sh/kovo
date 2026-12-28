@@ -4,10 +4,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { userInfo } from 'node:os'
+import { composeHiding, quotableSecrets } from './compose-secrets.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
-import { dotenvProblemText, readDotenv } from './dotenv-read.mjs'
+import { dotenvProblemText, dotenvValuesToHide, parseDotenv, readDotenv } from './dotenv-read.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
+import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { runtimeCommandContext, runtimeFor, systemDocker } from './runtime/index.mjs'
 import { isUserBusFailure, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
@@ -76,6 +78,12 @@ export function composeEnv(ctx, config, dockerSock) {
     KOVO_WORKER_SCRATCH_VOLUME: config.scratchVolume,
   }
 }
+
+/** The settings of the stack's own compose file, and so no secrets. */
+const STACK_SETTINGS = Object.freeze([
+  'KOVO_VERSION', 'KOVO_IMAGE', 'KOVO_WORKER_IMAGE', 'KOVO_PORT', 'KOVO_BIND_HOST', 'KOVO_DOCKER_SOCK',
+  'KOVO_PUBLIC_ORIGIN', 'KOVO_TELEMETRY', 'KOVO_WORKER_SCRATCH_VOLUME', 'DO_NOT_TRACK',
+])
 
 /** The engines Kovo installs for itself (`ReadyRuntime.engine`). */
 const OWN_ENGINES = new Set([VM_ENGINE, 'kovo-rootless-docker', 'wsl-kovo', KOVO_ENGINE_SOURCE])
@@ -166,10 +174,7 @@ async function engineRuntime(ctx, config) {
 /** @param {import('./runtime/index.mjs').ReadyRuntime} runtime */
 function runtimeEnv(runtime, env) {
   if (runtime.engine === 'wsl-kovo') {
-    const names = [
-      'KOVO_VERSION', 'KOVO_IMAGE', 'KOVO_WORKER_IMAGE', 'KOVO_PORT', 'KOVO_BIND_HOST', 'KOVO_DOCKER_SOCK',
-      'KOVO_PUBLIC_ORIGIN', 'KOVO_TELEMETRY', 'KOVO_WORKER_SCRATCH_VOLUME', 'DO_NOT_TRACK',
-    ].filter(name => env[name] !== undefined)
+    const names = STACK_SETTINGS.filter(name => env[name] !== undefined)
     const windowsOnly = new Set([...names, 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG'])
     const forwarded = (env.WSLENV ?? '').split(':').filter(entry => entry && !windowsOnly.has(entry.split('/')[0]))
     return { ...env, WSLENV: [...forwarded, ...names].join(':') }
@@ -241,6 +246,18 @@ function stackEnvProblem(home) {
   return refusal === null ? null : `Docker Compose cannot read Kovo's settings: ${dotenvProblemText(refusal, file)}, then retry`
 }
 
+/**
+ * Everything of the `.env` of the Kovo home that Compose's own words can hold. A plain value of Kovo's own settings stays readable
+ * (`port 8000 is already allocated`). @param {string} home @returns {import('./compose-secrets.mjs').Secret[]}
+ */
+function stackSecrets(home) {
+  const file = stackPaths(home).env
+  if (!existsSync(file)) return []
+  const text = readFileSync(file, 'utf8')
+  const secrets = dotenvValuesToHide(text).filter(({ name, value }) => value.includes('$') || !STACK_SETTINGS.includes(name))
+  return quotableSecrets(secrets, parseDotenv(text))
+}
+
 /** The Kovo home as the engine's compose sees it (its path inside the `kovo` WSL distro). */
 export const engineHome = async (ctx, config) => (await stackRuntime(ctx, config)).composeArgv([config.home]).at(-1)
 
@@ -252,12 +269,25 @@ export const engineHome = async (ctx, config) => (await stackRuntime(ctx, config
  */
 export async function compose(ctx, config, args, options = {}) {
   const env = composeEnv(ctx, config, await stackDockerSocket(ctx, config))
-  const onFiles = async (command, more) => {
-    const problem = stackEnvProblem(config.home)
-    if (problem === null) return runCompose(ctx, config, [...composeProjectArgs(config), ...command], { ...more, env })
-    // With the terminal as its output, nobody reads what the call answers.
-    if (more.stdio === 'inherit') ctx.err(`[kovo] ${problem}`)
-    return { code: 1, stdout: '', stderr: problem }
+  const { home } = config
+  const onFiles = (command, more) => {
+    const streams = more.stdio === 'inherit'
+    const hide = secrets => labSecretScrub(secrets.map(secret => ({ ...secret, from: stackPaths(home).env })))
+    const call = async (words, given) => {
+      const result = await runCompose(ctx, config, [...composeProjectArgs(config), ...words], { ...given, env })
+      // The terminal has it already.
+      return streams ? { ...result, stderr: '' } : result
+    }
+    const problem = () => {
+      const found = stackEnvProblem(home)
+      // With the terminal as its output, nobody reads what the call answers.
+      if (found !== null && streams) ctx.err(`[kovo] ${found}`)
+      return found
+    }
+    // Compose writes to the terminal itself only when it can say nothing secret there; else its errors pass through Kovo.
+    const terminal = streams && stackSecrets(home).length > 0 ? { stdio: 'inherit-stdout', onLine: line => ctx.err(line) } : {}
+    const run = composeHiding(call, { problem, secrets: () => stackSecrets(home), hide, hideLine: hide })
+    return run(command, { ...more, ...terminal })
   }
   const run = () => onFiles(args, options)
   if (!['up', 'stop', 'down'].includes(args[0])) return run()
