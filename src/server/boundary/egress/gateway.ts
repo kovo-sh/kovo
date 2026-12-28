@@ -25,7 +25,8 @@
  * `gateway-address.ts` (classification, pinned DNS, pre-dial validation), `gateway-headers.ts`
  * (wire helpers), `gateway-http1.ts` (HTTP/1.1 exchanges), `wire-body-reader.ts` (response bodies),
  * `wire-stream.ts` (pre-dial floor, proxy tunnels, TLS / mTLS sockets),
- * `gateway-loopback-proxy.ts` + `gateway-loopback-handlers.ts` (Chromium loopback proxy).
+ * `gateway-loopback-proxy.ts` + `gateway-loopback-handlers.ts` (plain HTTP) + `gateway-loopback-connect.ts` (`CONNECT`)
+ * (Chromium loopback proxy).
  */
 import { request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders } from 'node:http'
