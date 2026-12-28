@@ -17,7 +17,7 @@ export function RunFilesView({
   file: string | null
   onOpen: (path: string) => void
 }) {
-  const state = useJson<RunFiles>(filesPath(runId), null)
+  const state = useJson<RunFiles>(filesPath(runId))
   if (state.kind === 'loading') return <p className={`${NOTE} p-[18px]`}>Loading…</p>
   if (state.kind === 'failed') return <p className={`${NOTE} p-[18px]`}>{state.message}</p>
   const { text, files } = state.data
@@ -70,7 +70,7 @@ export function RunFilesView({
 /** One file's text, or why there is none. `path` is under the run's data folder. */
 export function FileView({ runId, path }: { runId: string; path: string }) {
   const query = new URLSearchParams({ path })
-  const state = useJson<FileContent>(`${filesPath(runId)}?${query}`, null)
+  const state = useJson<FileContent>(`${filesPath(runId)}?${query}`)
   if (state.kind === 'loading') return <p className={NOTE}>Loading…</p>
   if (state.kind === 'failed') return <p className={NOTE}>{state.message}</p>
   const { data } = state

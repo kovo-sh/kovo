@@ -39,7 +39,27 @@ export interface DiskReserve {
   readonly checkedAt: string
 }
 
+/** The values the runs have, for the filter menus: of every run, not only those on the page. */
+export interface RunFacets {
+  readonly app: readonly string[]
+  readonly benchmark: readonly string[]
+  readonly result: readonly string[]
+}
+
+/** One page of the runs that match the filters. */
 export interface RunsList extends FoundRuns {
+  readonly page: number
+  readonly pageCount: number
+  readonly pageSize: number
+  /** Runs that match the filters, on all pages. */
+  readonly total: number
+  /** Runs without any filter. */
+  readonly allRuns: number
+  readonly facets: RunFacets
+  /** The list is as it was at this moment; asking for the same moment again keeps every row in its place. */
+  readonly asOf: number
+  /** Matching runs that came in after `asOf`, and so are on no page. */
+  readonly newRuns: number
   /** The commit the viewer was built from. Null: the build did not record it. */
   readonly viewerCommit: string | null
 }
@@ -119,19 +139,25 @@ export function splitCaseVariant(app: string | null): {
   return { name: `${name}${setup}`, variant: label === 'clean_twin' ? 'clean' : 'vulnerable' }
 }
 
+export const FILTER_NAMES = ['app', 'benchmark', 'result', 'since', 'until'] as const
+
 export interface RunFilters {
   readonly app?: string
   readonly benchmark?: string
   readonly result?: string
-  /** Local calendar days, `YYYY-MM-DD`, both included. */
+  /**
+   * Local calendar days, `YYYY-MM-DD`, both included; or exact times, `since` included and `until` not. The pages ask for
+   * times, because the server's days may start at another hour.
+   */
   readonly since?: string
   readonly until?: string
 }
 
-/** Midnight at the start of a local day, `plusDays` later; null when it is not a date. */
+/** Midnight at the start of a local day, `plusDays` later, or the exact time given; null when it is neither. */
 function dayStart(day: string, plusDays: number): number | null {
-  const date = new Date(`${day}T00:00:00`)
-  date.setDate(date.getDate() + plusDays)
+  const isTime = day.includes('T')
+  const date = new Date(isTime ? day : `${day}T00:00:00`)
+  if (!isTime) date.setDate(date.getDate() + plusDays)
   const at = date.getTime()
   return Number.isNaN(at) ? null : at
 }
@@ -149,4 +175,55 @@ export function filterRuns(runs: readonly RunRow[], filters: RunFilters): RunRow
       (since === null || (run.startedAt !== null && run.startedAt >= since)) &&
       (until === null || (run.startedAt !== null && run.startedAt < until)),
   )
+}
+
+/** What the address of the runs list says. No page: the first. */
+export interface RunsSearch extends RunFilters {
+  readonly page?: number
+}
+
+/** Other filters give another list, which starts at its first page. */
+export const withFilters = (search: RunsSearch, change: RunFilters): RunsSearch => ({
+  ...search,
+  ...change,
+  page: undefined,
+})
+
+/** The question the server is asked for what the address says. */
+export function runsQuery(search: RunsSearch): URLSearchParams {
+  const query = new URLSearchParams()
+  for (const name of ['app', 'benchmark', 'result'] as const)
+    if (search[name]) query.set(name, search[name])
+  for (const [name, plusDays] of [
+    ['since', 0],
+    ['until', 1],
+  ] as const) {
+    const at = search[name] ? dayStart(search[name], plusDays) : null
+    if (at !== null) query.set(name, new Date(at).toISOString())
+  }
+  if ((search.page ?? 1) > 1) query.set('page', String(search.page))
+  return query
+}
+
+const count = (n: number): string => n.toLocaleString('en-US')
+
+/** `Runs 51–100 of 1,816`. */
+export function rangeText({
+  page,
+  pageSize,
+  total,
+}: Pick<RunsList, 'page' | 'pageSize' | 'total'>): string {
+  if (total === 0) return 'Runs 0 of 0'
+  const first = (page - 1) * pageSize + 1
+  return `Runs ${count(first)}–${count(Math.min(page * pageSize, total))} of ${count(total)}`
+}
+
+/** The page numbers to offer: the first, the last and those around `page`. Null: a gap of two pages or more. */
+export function pageNumbers(page: number, pageCount: number): (number | null)[] {
+  const near = [1, page - 1, page, page + 1, pageCount]
+  const shown = [...new Set(near)].filter(n => n >= 1 && n <= pageCount).sort((a, b) => a - b)
+  return shown.flatMap((n, i) => {
+    const skipped = n - (shown[i - 1] ?? 0) - 1
+    return skipped === 0 ? [n] : [skipped === 1 ? n - 1 : null, n]
+  })
 }

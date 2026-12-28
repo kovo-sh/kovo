@@ -30,8 +30,8 @@ import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import type { RunHeader, RunPage as RunAnswer } from '../shared.ts'
 import { runTitleOf } from './run-title.ts'
 import { FileView, RunFilesView } from './run-files.tsx'
-import { lastSeenFilters } from './runs-page.tsx'
 import { useJson } from './use-json.ts'
+import { lastSeenSearch } from './use-runs-list.ts'
 
 /**
  * `open`: the open rows. `agent`: whose chat is open. `turn`: the 1-based place of the turn in view in that chat. `step`:
@@ -58,7 +58,7 @@ const stepHrefOf = (runId: string, stepId: string, search: RunSearch): string =>
 const PLAIN_LINK = 'flex-none text-fg-subtle hover:text-fg'
 /** To the list as it was left. A link and not a step back in history, where the list may be far away or missing. */
 const RunsLink = () => (
-  <Link to="/" search={lastSeenFilters()} className={PLAIN_LINK}>
+  <Link to="/" search={lastSeenSearch()} className={PLAIN_LINK}>
     <span aria-hidden="true">← </span>
     All runs
   </Link>
@@ -72,7 +72,7 @@ export function WithRun({
   runId: string
   children: (run: RunHeader) => ReactNode
 }) {
-  const state = useJson<RunAnswer>(`/api/runs/${encodeURIComponent(runId)}`, null)
+  const state = useJson<RunAnswer>(`/api/runs/${encodeURIComponent(runId)}`)
   if (state.kind === 'ready' && state.data.kind === 'open') return children(state.data)
   if (state.kind === 'loading')
     return <p className="m-0 px-[18px] py-4 text-[12.5px] text-fg-subtle">Loading…</p>
