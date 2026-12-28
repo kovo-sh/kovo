@@ -2,13 +2,13 @@
 // again, and a refused `loginctl enable-linger` is said once in setup.log and shown by `kovo doctor`.
 // Stubbed commands and requests over temp homes: no Docker, systemd, network or real home dir.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const src = join(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const load = file => import(pathToFileURL(join(src, file)).href)
@@ -113,9 +113,7 @@ test('a command outside the runs/persona family also turns that hint into the co
 /** A process whose command line names Kovo's engine dir, as the background dockerd's does. */
 function engineStandIn(t, homedir) {
   const script = 'setInterval(() => {}, 1000)'
-  const child = spawn(process.execPath, ['-e', script, linux.linuxPaths(homedir).root], { stdio: 'ignore' })
-  t.after(() => child.kill('SIGKILL'))
-  return child.pid
+  return spawnDisposable(t, process.execPath, ['-e', script, linux.linuxPaths(homedir).root]).child.pid
 }
 
 /** Kovo's engine is installed but stopped; `linger` decides `loginctl enable-linger`. The engine answers once started. */
@@ -139,7 +137,8 @@ function engineHost(t, { linger, pid }) {
       background = true
       return ok(`${pid(homedir)}\n`)
     }
-    if ([cmd, ...args].includes(p.docker)) return service || background ? ok('29.0.0\n') : failed('not running')
+    if ([cmd, ...args].includes(p.docker))
+      return service || background ? ok('29.0.0\n') : failed('not running')
     return failed()
   }
   const files = {
@@ -199,7 +198,10 @@ test('linger denied: one setup.log line however often setup runs, and doctor sho
 
   const lines = lingerLines(host.homedir)
   assert.equal(lines.length, 1, lines.join('\n'))
-  assert.match(lines[0], /linger=denied engine=background reason="Could not enable linger: Access denied"/)
+  assert.match(
+    lines[0],
+    /linger=denied engine=background reason="Could not enable linger: Access denied"/,
+  )
 
   const row = await engineRow(host)
   assert.equal(row.status, 'PASS')
@@ -209,7 +211,10 @@ test('linger denied: one setup.log line however often setup runs, and doctor sho
 })
 
 test('linger granted: no log line, and doctor shows the systemd user service', async t => {
-  const host = engineHost(t, { linger: true, pid: () => assert.fail('no background dockerd expected') })
+  const host = engineHost(t, {
+    linger: true,
+    pid: () => assert.fail('no background dockerd expected'),
+  })
   const result = await linux.install(host.ctx)
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   assert.deepEqual(lingerLines(host.homedir), [])
@@ -221,5 +226,8 @@ test('linger granted: no log line, and doctor shows the systemd user service', a
 test('doctor has no engine row when Kovo did not install its own Docker', async t => {
   const envelope = await cliJson(tempHome(t), ['doctor'])
   assert.ok(envelope.data.checks.length > 0)
-  assert.equal(envelope.data.checks.find(c => c.id === 'engine-process'), undefined)
+  assert.equal(
+    envelope.data.checks.find(c => c.id === 'engine-process'),
+    undefined,
+  )
 })
