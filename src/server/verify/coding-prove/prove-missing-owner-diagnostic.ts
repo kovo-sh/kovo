@@ -36,9 +36,10 @@ const PRG_READBACK_NEEDED =
 
 /**
  * Where a read with nothing to plant goes instead. It names the routable oracle: `access_control` is only the class that
- * oracle seals as, and `--oracle access_control` is refused `oracle_not_routable`.
+ * oracle seals as, and `--oracle access_control` is refused `oracle_not_routable`. The round close replaces it when the
+ * round created the probed object itself (`prove-host-gap.ts`).
  */
-const READ_ONLY_SEEDED_PIVOT =
+export const READ_ONLY_SEEDED_PIVOT =
   'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via access_control ' +
   '(--oracle intra_tenant_rbac, with owner read + sibling denial contrast) so it hands off to Tier-2'
 

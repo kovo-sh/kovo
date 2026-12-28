@@ -14,6 +14,7 @@ import {
   kisFactOf,
   type OracleExchange,
 } from '../replay/kernel-input-snapshot.ts'
+import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
@@ -24,14 +25,23 @@ import {
   type NonCodecClaim,
 } from '../replay/kis-host-gap-capsule.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
-import { liveIntakeOf } from './projector/authz-core-lane.ts'
+import {
+  liveIntakeHintOf,
+  liveIntakeOf,
+  namesReviewStanding,
+  PLANT_CANARY_MOVE,
+  type LiveIntake,
+} from './projector/authz-core-lane.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
+import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { rejectingOracleOf } from './prove-rejection-diagnostics.ts'
+import { isHttp2xx, isReadOperationRequest, requestTargetsOf } from './prove-request-targets.ts'
 import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
 import {
@@ -217,20 +227,72 @@ function hostGapOf(
 }
 
 /**
- * An open policy whose capsule the Tier 2 review admits says so in its typed facts, so its author stops proving the same
- * route. The capsule is read by the review's own predicate (`liveIntakeOf`). Another settlement's own witness is kept,
- * except a mint-free lane's miss and an unborn address: the sealed effect answers both. The verdict is never touched.
+ * Whether the round itself created the object its probe addresses: an accepted write before the probe was answered with a
+ * value the probe addresses and the write never sent (in its body or its created `Location`).
  */
-function withSealedEffect(
-  core: ProveHostCore,
+function createdProbedObject({ exchanges }: RoundState, probeId: string): boolean {
+  const at = exchanges.findIndex(e => e.exchangeId === probeId)
+  const probe = exchanges[at]
+  if (probe === undefined) return false
+  const addressed = new Set(requestTargetsOf(probe).filter(v => v !== ''))
+  return exchanges.slice(0, at).some(e => {
+    if (isReadOperationRequest(e)) return false
+    if (mintedLocationSegmentsOf(e).some(({ value }) => addressed.has(value))) return true
+    if (!isHttp2xx(e.status)) return false
+    const sent = new Set(requestTargetsOf(e))
+    let isNamed = false
+    // A walk past its ceiling before the value is seen keeps the settlement's own words.
+    walkJsonBounded(
+      e.responseJson,
+      leafVisitor(leaf => {
+        isNamed ||= addressed.has(String(leaf)) && !sent.has(String(leaf))
+      }),
+    )
+    return isNamed
+  })
+}
+
+/**
+ * The one place a refused capsule's next move is worded for a round no AuthZ core worded. A round told to treat its object
+ * as read-only seeded, though it created that object (`isOwnCreate`), is told how to plant the canary instead.
+ */
+function withNextMove(
   result: RoundExecutionResult,
+  intake: LiveIntake,
+  isOwnCreate: boolean,
+): RoundExecutionResult {
+  const { hint = '' } = result
+  const isWorded = namesReviewStanding(hint)
+  const refusal = intake.kind === 'refused' && !isWorded ? liveIntakeHintOf(intake) : null
+  if (isOwnCreate) {
+    const move = refusal ?? `Next move: ${PLANT_CANARY_MOVE}.`
+    return { ...result, hint: hint.replace(READ_ONLY_SEEDED_PIVOT, () => move) }
+  }
+  if (refusal === null) return result
+  return { ...result, hint: hint === '' ? refusal : `${hint}\n${refusal}` }
+}
+
+/**
+ * Tells the round's author what the Tier 2 review makes of its capsule, read by the review's own predicate
+ * (`liveIntakeOf`): a refused one names its next move ({@link withNextMove}), and an open policy it admits says so in the
+ * typed facts, so the author stops proving the same route. Another settlement's own witness is kept, except a mint-free
+ * lane's miss and an unborn address: the sealed effect answers both. The verdict is never touched.
+ */
+function withReviewStanding(
+  core: ProveHostCore,
+  state: RoundState,
+  settled: RoundExecutionResult,
   gap: RejectedRoundGap | null,
 ): RoundExecutionResult {
-  if (gap === null || gap.openClaim === null || result.reasonCode !== EFFECT_POLICY_OPEN)
-    return result
-  const claim = { ...gap, oracle: gap.openClaim }
+  if (gap === null) return settled
+  const isOwnCreate =
+    settled.hint?.includes(READ_ONLY_SEEDED_PIVOT) === true &&
+    createdProbedObject(state, gap.claims.probe)
+  if (gap.openClaim === null && !isOwnCreate) return settled
+  const claim = { ...gap, oracle: gap.openClaim ?? gap.oracle }
   const intake = liveIntakeOf(() => captureHostGapSnapshot(claim), core.runId)
-  if (intake.kind !== 'live_effect') return result
+  const result = withNextMove(settled, intake, isOwnCreate)
+  if (result.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return result
   const { facts } = result
   switch (facts?.kind) {
     case 'role_premise_gap':
@@ -260,7 +322,7 @@ export function closeSettledRound(
   if (core.kernelSnapshots.kind === 'unavailable') return { result, hostGap: null }
   try {
     const hostGap = hostGapOf(core, state, input, result)
-    return { result: withSealedEffect(core, result, hostGap), hostGap }
+    return { result: withReviewStanding(core, state, result, hostGap), hostGap }
   } catch (err) {
     // Diagnostic custody never decides a round: an unprojectable transcript is counted, and the verdict stands.
     core.onCounter?.(
