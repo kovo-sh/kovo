@@ -384,14 +384,39 @@ function paidShownInCents(roots: readonly unknown[]): boolean {
   const complete = roots.every(root => walkJsonBounded(root, visitor).kind === 'complete')
   return complete && shown && agrees
 }
+const holdsPaid = (o: object): boolean =>
+  Object.entries(o).some(([k, v]) => Number.isFinite(v) && ECON_KEYS.paid.includes(k.toLowerCase()))
+/**
+ * 4b09d2eeeccb: whether a refund total held in `node` belongs to the record whose paid amount is the ceiling: `node`
+ * holds a paid amount itself, or encloses every paid amount of `root` (tender rows). Where `root` shows no paid amount,
+ * only `root` itself owns a total. An embedded customer's lifetime total is none of these.
+ */
+function ownsRefundTotal(root: unknown, node: object): boolean {
+  if (node === root || holdsPaid(node)) return true
+  const paidIn = (r: unknown): number => {
+    let n = 0
+    const onObjectEnd = (o: object): void => void (n += holdsPaid(o) ? 1 : 0)
+    walkJsonBounded(
+      r,
+      leafVisitor(() => undefined, { onObjectEnd }),
+    )
+    return n
+  }
+  const enclosed = paidIn(node)
+  return enclosed > 0 && enclosed === paidIn(root)
+}
 /**
  * abc622cd1070: how an `over_refund` window reads its refund totals, so that they share the paid ceiling's unit. Each
- * record is read at its shallowest object holding a refund total. A `refunded_cents` total counts only when every paid
- * amount shows cents too (`paidShownInCents`); otherwise the totals without a unit label count. `undefined` (fail
- * closed): a record totals its refunds in cents alone while the paid ceiling is not known to be in cents.
+ * record is read at its shallowest object owning a refund total (`ownsRefundTotal`), else at its shallowest total. A
+ * `refunded_cents` total counts only when every paid amount shows cents too (`paidShownInCents`); otherwise the totals
+ * without a unit label count. `undefined` (fail closed): a record totals its refunds in cents alone while the paid
+ * ceiling is not known to be in cents.
  *
  * recall-60c5d5d1cf: refund responses in cents alone keep the unlabelled order totals when they prove those are in major
  * units: both reads show one, the largest response total is exactly 100x the final one, and so is every twin pair.
+ *
+ * 4b09d2eeeccb: when a read shows only another record's total, the baseline total is unobserved, so no total meets the
+ * paid ceiling and the final one only caps the refund amounts; a response total beside it refuses (fail closed).
  *
  * Stated limit (recall-4bb063fc47, fail closed): `{ paid: 100, paid_amount_cents: 10000, refunded: 140 }` counts in
  * cents, since on the wire it is the same as a conserved 1.40 refund (140 cents) beside a major-unit display `paid`.
@@ -402,18 +427,32 @@ export function refundTotalReader(
   responses: readonly unknown[],
 ): ((root: unknown) => number | undefined) | undefined {
   const K = ECON_KEYS
-  const read = (root: unknown, all: readonly string[], keys: readonly string[]) => {
-    const node = findBfsField(root, all, (v, n) => (Number.isFinite(v) ? n : undefined), true)
-    const own = Object.entries(node ?? {}).filter(([, v]) => Number.isFinite(v))
+  const nodeWhere = (root: unknown, accept: (n: object) => boolean) =>
+    findBfsField(
+      root,
+      K.refTotal,
+      (v, n) => (Number.isFinite(v) && accept(n) ? n : undefined),
+      true,
+    )
+  const ownNode = (root: unknown) => nodeWhere(root, n => ownsRefundTotal(root, n)),
+    anyNode = (root: unknown) => nodeWhere(root, () => true)
+  const owned = (root: unknown) => ownNode(root) !== undefined || anyNode(root) === undefined
+  const read = (root: unknown, keys: readonly string[]) => {
+    const node = ownNode(root) ?? anyNode(root) ?? {}
+    const own = Object.entries(node).filter(([, v]) => Number.isFinite(v))
     return findNumericField(Object.fromEntries(own), keys)
   }
-  const cents = (root: unknown) => read(root, K.refTotal, K.refundedCents),
-    unlabelled = (root: unknown) => read(root, K.refTotal, K.refunded)
+  const cents = (root: unknown) => read(root, K.refundedCents),
+    unlabelled = (root: unknown) => read(root, K.refunded)
+  const readsOwned = [baseJson, finJson].every(owned)
+  if (!readsOwned && responses.some(r => anyNode(r) !== undefined)) return undefined
+  const scoped = (reader: (root: unknown) => number | undefined) =>
+    readsOwned ? reader : (root: unknown) => (root === baseJson ? undefined : reader(root))
   if (paidShownInCents([baseJson, finJson]))
-    return cents(finJson) === undefined ? unlabelled : cents
+    return scoped(cents(finJson) === undefined ? unlabelled : cents)
   const centsOnly = (r: unknown) => cents(r) !== undefined && unlabelled(r) === undefined
   if ([baseJson, finJson].some(centsOnly)) return undefined
-  if (!responses.some(centsOnly)) return unlabelled
+  if (!responses.some(centsOnly)) return scoped(unlabelled)
   const isHundredfold = (major: number | undefined, minor: number | undefined): boolean =>
     major !== undefined && minor !== undefined && Math.abs(major * 100 - minor) <= 1e-6
   const twinsAgree = [baseJson, finJson, ...responses].every(
@@ -425,6 +464,7 @@ export function refundTotalReader(
   const largest = Math.max(...responses.flatMap(r => cents(r) ?? []))
   return unlabelled(baseJson) !== undefined &&
     twinsAgree &&
+    responses.every(owned) &&
     isHundredfold(unlabelled(finJson), largest)
     ? unlabelled
     : undefined
