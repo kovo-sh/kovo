@@ -88,7 +88,7 @@ import {
 import { checkStreamDropEpisode } from './provider-contracts.ts'
 import {
   compareFallbackLatency,
-  type FallbackLatencyVerdict,
+  type FallbackLatencyReason,
   latencyP99,
 } from './provider-latency.ts'
 
@@ -370,7 +370,7 @@ export class ProviderCircuitBreakerRouter {
     fallbackId: string,
     leadId: string,
     now: number,
-  ): FallbackLatencyVerdict | null {
+  ): FallbackLatencyReason | null {
     const { fallbackPin, probeLeaseMs } = this.config
     if (fallbackPin === null) return null
     const lead = this.providers.get(leadId)

@@ -25,7 +25,7 @@ export function recentLatencyMedian(
 }
 
 /** Why a session should leave a measured fallback for its higher-priority lead. */
-export type FallbackLatencyVerdict =
+export type FallbackLatencyReason =
   | {
       readonly reason: 'slow_fallback'
       readonly pinnedMedianMs: number
@@ -42,7 +42,7 @@ export function compareFallbackLatency(
   fallbackSamples: readonly number[],
   leadSamples: readonly number[],
   ratio: number,
-): FallbackLatencyVerdict | null {
+): FallbackLatencyReason | null {
   const pinnedMedianMs = recentLatencyMedian(fallbackSamples)
   if (pinnedMedianMs === null) return null
   const leadMedianMs = recentLatencyMedian(leadSamples)

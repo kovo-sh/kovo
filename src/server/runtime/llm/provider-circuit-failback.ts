@@ -10,7 +10,7 @@
  */
 import type { PROVIDER_FAILBACK_BACKOFF_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { ProviderCircuitFailureKind } from './provider-circuit-failure.ts'
-import type { FallbackLatencyVerdict } from './provider-latency.ts'
+import type { FallbackLatencyReason } from './provider-latency.ts'
 
 /** Transient, circuit-tripping provider-health faults that open a failback demotion episode. */
 export type ProviderFailbackFaultKind = 'stall_timeout' | 'rate_limited' | 'server' | 'stream_drop'
@@ -44,7 +44,7 @@ export interface ProviderFailbackDemotedLead {
 }
 
 /** A session's fallback pin released at a turn boundary in favor of its higher-priority lead. */
-export type ProviderFailbackRelease = FallbackLatencyVerdict & {
+export type ProviderFailbackRelease = FallbackLatencyReason & {
   readonly sessionKey: string
   readonly fromProfileId: string
   readonly toProfileId: string
