@@ -17,12 +17,15 @@ import { hasAmbiguousQuerySyntax } from './shared-authz-bedrock.ts'
 import { decodeUrlencodedPlane } from './decoded-request-plane.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
 import { decodeHtmlAndNumericEntities } from './wire-carrier-primitives.ts'
+import { assertNever } from '../wire-body-dispatch.ts'
 import {
   HTTPS_URL_CANDIDATE_RE,
   REDACTED_PLACEHOLDER_RE,
   readSignedCloudUrl,
   type ParsedSignedCloudUrl,
+  type SignedCloudUrlAmbiguityKind,
   type SignedCloudUrlExtraction,
+  type SignedCloudUrlReading,
   type SignedUrlMintExchange,
 } from './signed-url-parse.ts'
 
@@ -154,6 +157,49 @@ function stringEscapesResolved(text: string): string {
   return out.reverse().join('')
 }
 
+/**
+ * Readings of `decoded` with an apostrophe as a URL character (RFC 3986 sub-delims: legal in an object key). The same
+ * character also closes a JS string, so each URL is read whole, and with every query value ended at its first apostrophe:
+ * no signature holds one, so that single reading covers each quote that can end a signed URL. Two adjacent single-quoted
+ * URLs are never one ambiguous URL: each is read from its own start. The joined text still counts when it reads as
+ * signed, so no signed URL is lost to that split.
+ */
+function apostropheReadings(decoded: string): SignedCloudUrlReading[] {
+  const read = (raw: string) => readSignedCloudUrl(raw.replaceAll("'", '%27'))
+  const readings: SignedCloudUrlReading[] = []
+  // @syntactic-regex: rfc RFC 3986 §2.2 — a URL run, apostrophe included, from every scheme start (one may sit inside another)
+  const starts = decoded.matchAll(/(?=(https:\/\/[^\s"<>\\`]{16,4096}))/gi)
+  for (const [, raw = ''] of starts) {
+    if (!raw.includes("'")) continue
+    // @syntactic-regex: lexer ECMA-262 §12.9.4 — closing quote, separator, then the next literal's opening quote and URL
+    const next = raw.search(/'[^']*'https:\/\//i)
+    const own = next < 0 ? raw : raw.slice(0, next)
+    const [path = '', ...query] = own.split('?')
+    // @syntactic-regex: rfc RFC 3986 §3.4 — the rest of one query value
+    const closed = query.join('?').replace(/'[^&]*/g, '')
+    readings.push(read(own), read(`${path}?${closed}`))
+    const joined = next < 0 ? null : read(raw)
+    if (joined?.kind === 'signed') readings.push(joined)
+  }
+  return readings
+}
+
+/** The cause a reading outside the plain body text and `Location` gives its arm. */
+function ambiguityKindOf(
+  reading: Exclude<SignedCloudUrlReading, { kind: 'not_signed' }>,
+): SignedCloudUrlAmbiguityKind {
+  switch (reading.kind) {
+    case 'signed':
+      return 'decoded_or_header_carrier'
+    case 'ambiguous_dot_segment_key':
+      return 'dot_segment_key'
+    case 'ambiguous_repeated_query_key':
+      return 'repeated_query_key'
+    default:
+      return assertNever(reading)
+  }
+}
+
 export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedCloudUrlExtraction {
   const candidates: string[] = []
   const seen = new Set<string>()
@@ -231,6 +277,7 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
 
   const urls: ParsedSignedCloudUrl[] = []
   const ambiguousKeyUrls: string[] = []
+  const ambiguousKinds = new Set<SignedCloudUrlAmbiguityKind>()
   const seenUrls = new Set<string>()
   for (const raw of candidates) {
     const reading = readSignedCloudUrl(raw)
@@ -239,25 +286,38 @@ export function extractSignedCloudUrls(exchange: SignedUrlMintExchange): SignedC
     if (seenUrls.has(rawUrl)) continue
     seenUrls.add(rawUrl)
     if (reading.kind === 'signed') urls.push(reading.url)
-    else ambiguousKeyUrls.push(rawUrl)
+    else {
+      ambiguousKeyUrls.push(rawUrl)
+      ambiguousKinds.add(ambiguityKindOf(reading))
+    }
   }
   // R3-05: a signed URL only the decoded text shows (JSON held in a string, NDJSON, script or HTML text), or one another
   // response header carries (`Link`, a custom field), is still in the response. Its exact spelling is a guess, so it is
   // never evidence, but an arm holding one is never clean: fail closed. An apostrophe either ends a URL or is a legal
-  // character of its object key (RFC 3986 sub-delims), so the text is read both ways.
+  // character of its object key, so the text is read both ways.
   const shown = [response.text ?? '', ...Object.values(exchange.responseHeaders ?? {})].join('\n')
   const decoded = decodeHtmlAndNumericEntities(stringEscapesResolved(shown))
   const signatures = new Set(urls.map(u => u.signature))
-  for (const raw of [decoded, decoded.replaceAll("'", '%27')].flatMap(httpsCandidates)) {
-    const reading = readSignedCloudUrl(raw)
+  const readings = [
+    ...httpsCandidates(decoded).map(readSignedCloudUrl),
+    ...apostropheReadings(decoded),
+  ]
+  for (const reading of readings) {
     if (reading.kind === 'not_signed') continue
     if (reading.kind === 'signed' && signatures.has(reading.url.signature)) continue
     const rawUrl = reading.kind === 'signed' ? reading.url.rawUrl : reading.rawUrl
     if (seenUrls.has(rawUrl)) continue
     seenUrls.add(rawUrl)
     ambiguousKeyUrls.push(rawUrl)
+    ambiguousKinds.add(ambiguityKindOf(reading))
   }
-  return { urls, ambiguousKeyUrls, hasWriteEnvelopeHint, writeHintReason }
+  return {
+    urls,
+    ambiguousKeyUrls,
+    ambiguousKinds: [...ambiguousKinds],
+    hasWriteEnvelopeHint,
+    writeHintReason,
+  }
 }
 
 /** Request-plane text (target, headers, raw wire body); `null` when the body is unobserved (a lossy record only). */
