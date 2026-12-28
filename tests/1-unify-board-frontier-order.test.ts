@@ -96,10 +96,10 @@ describe('the order of kovo-board open', () => {
       'PUT /shared/:id',
       'POST /drafts', // one persona served, never proved: the write first
       'GET /mine/:id',
-      'POST /alone', // everything else unsent
+      'POST /refused', // everything else nobody was served, refused or unsent
+      'POST /alone',
       'GET /unsent',
       'PATCH /declares',
-      'POST /refused', // sent, and open still
     ])
   })
 
@@ -126,7 +126,7 @@ describe('the order of kovo-board open', () => {
     assert.deepEqual(h.names(), ['GET /shared/:id', 'GET /unsent'])
   })
 
-  it('an unsent write prints who got a 2xx on its path, and no other row does', t => {
+  it('an unsent write prints who got a 2xx on its path, and a row nothing else on the path served does not', t => {
     const h = harness(t)
     h.declare('DELETE /mine/:id', 'POST /alone')
     h.hop('GET /mine/7', 'bob', 200)

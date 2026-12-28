@@ -119,6 +119,7 @@ export class RunSurfaceAdapter {
   private readonly priors: RoutePriorIndex
   private readonly codeGraph: CodeGraphFrontier
   private readonly siblings: MethodSiblingFrontier
+  private readonly personas: readonly string[]
   private readonly graphql = new DeclaredGraphqlSurface()
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
@@ -141,6 +142,7 @@ export class RunSurfaceAdapter {
     this.codeGraph = new CodeGraphFrontier(o.counter)
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.siblings = new MethodSiblingFrontier(o.personas)
+    this.personas = o.personas.map(p => p.id)
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.onAnomaly = o.onAnomaly
   }
@@ -397,6 +399,8 @@ export class RunSurfaceAdapter {
       ...this.siblings.read(operations, mounts),
       open: unprovedOperationsOf(operations, mounts).open,
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
+      sibling2xxOf: this.siblings.sibling2xxOf(operations),
+      personas: this.personas,
     })
   }
 

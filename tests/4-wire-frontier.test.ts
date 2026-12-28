@@ -273,7 +273,7 @@ describe('an unsent form action on the frontier', () => {
 })
 
 describe('an operation answered only by a redirect', () => {
-  it('has its own wire state for a read and for a write, a read ahead of a refused one', () => {
+  it('has its own wire state for a read and for a write, and a refused read keeps the rank of an unsent one', () => {
     const s = surface()
     s.adapter.declareSource([
       { method: 'GET', pathTemplate: '/refused' },
@@ -292,9 +292,9 @@ describe('an operation answered only by a redirect', () => {
         ['POST /served-write', 'single_persona_write_unproved'],
         ['POST /moved-write', 'redirected_write_unproved'],
         ['GET /served', 'single_persona_read_unproved'],
+        ['GET /refused', 'unsent_read'],
         ['GET /unsent', 'unsent_read'],
         ['GET /moved', 'redirected_read_unproved'],
-        ['GET /refused', 'other'],
       ],
     )
   })

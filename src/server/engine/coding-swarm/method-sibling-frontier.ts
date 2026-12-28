@@ -112,6 +112,9 @@ type OperationPlace = Pick<OperationIdentity, 'origin' | 'operation'>
 
 const placeOf = ({ origin, operation }: OperationPlace): string => `${origin} ${operation.template}`
 
+/** The personas another operation on the same origin and path template answered `2xx`, first-seen order. */
+export type Sibling2xxReader = (at: OperationPlace) => readonly string[]
+
 /** One unsent write and what ranks it. */
 interface UnsentWrite extends OperationPlace {
   /** The host read the route's words in the source file a worker anchored it at (`spelledInSource`). */
@@ -205,6 +208,27 @@ export class MethodSiblingFrontier {
     })
   }
 
+  /**
+   * Who another operation on a path answered `2xx` this run, for any operation on it: unsent, refused or served itself.
+   * Personas declared admin are left out, and so is what the operation asked about answered.
+   */
+  sibling2xxOf(operations: readonly SurfaceOperationRecord[]): Sibling2xxReader {
+    const served = new Map<string, { readonly key: string; readonly persona: string }[]>()
+    for (const { identity, answers } of operations)
+      for (const { persona, status, phase } of answers) {
+        if (phase === 'prior_run' || status < 200 || status >= 300 || this.admins.has(persona))
+          continue
+        const sighting = { key: identity.operation.key, persona }
+        const known = served.get(placeOf(identity))
+        if (known === undefined) served.set(placeOf(identity), [sighting])
+        else known.push(sighting)
+      }
+    return at => {
+      const siblings = (served.get(placeOf(at)) ?? []).filter(s => s.key !== at.operation.key)
+      return [...new Set(siblings.map(s => s.persona))]
+    }
+  }
+
   /** The four lists over the ledger's operations; the operations multiplexed on one path count as that path. */
   read(
     operations: readonly SurfaceOperationRecord[],
@@ -213,7 +237,7 @@ export class MethodSiblingFrontier {
     const mountedSpellingOf = mountedSpellingsOf(operations, mounts)
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
-    const served = new Map<string, Set<string>>()
+    const sibling2xxOf = this.sibling2xxOf(operations)
     const unsent = new Map<string, UnsentWrite>()
     for (const o of operations) {
       const { origin, operation } = o.identity
@@ -229,22 +253,19 @@ export class MethodSiblingFrontier {
       }
       const place = placeOf(o.identity)
       sent.set(place, (sent.get(place) ?? new Set()).add(operation.method))
-      for (const { persona, status, phase } of o.answers)
-        if (phase !== 'prior_run' && status >= 200 && status < 300 && !this.admins.has(persona))
-          served.set(place, (served.get(place) ?? new Set()).add(persona))
       if (operation.method !== 'GET') continue
       const row = gets.get(place) ?? { path: operation.template, origin, statuses: new Set() }
       for (const { status } of o.answers) row.statuses.add(status)
       gets.set(place, row)
     }
-    const rankOf = (at: UnsentWrite): number => unsentRankOf(at, served.has(placeOf(at)))
+    const rankOf = (at: UnsentWrite): number => unsentRankOf(at, sibling2xxOf(at).length > 0)
     const ranked = [...unsent.values()].sort((a, b) => rankOf(a) - rankOf(b))
     const unsentMutating = [ranked.filter(w => w.spelled), ranked.filter(w => !w.spelled)]
       .flatMap(half => interleaveFamilies(half))
       .map((at): UnsentMutatingRow => ({
         op: at.operation.key,
         origin: at.origin,
-        sibling2xxPersonas: [...(served.get(placeOf(at)) ?? [])],
+        sibling2xxPersonas: sibling2xxOf(at),
       }))
     const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
       [...(sent.get(place) ?? [])].some(isStateChangingMethod)
