@@ -625,9 +625,13 @@ async function bootLab(ctx, input, secrets, egress) {
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
   const restore = { args: base, override, service, network: network.name, alias, root: labRoot, composeFile: shown }
-  writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
+  const record = { projectId: registered.projectId, origin, restore, hostPorts: [] }
+  // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
+  // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.
+  writeLabRecord(input.home, project, { ...record, origin: '' })
   const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
+  writeLabRecord(input.home, project, record)
 
   const services = readyServices(await serviceStates(lab))
   const warnings = [...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile)]

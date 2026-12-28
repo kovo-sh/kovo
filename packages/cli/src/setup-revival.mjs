@@ -181,8 +181,8 @@ export const setupLabBoot = (state, repo) =>
 
 /**
  * The one rule for the lab of `repo` while it is not known to run, however the user comes back to it (another app before, a new
- * install, `kovo down`): Kovo restores a lab it has a record of, because a boot runs the seeds again on the data that was
- * kept, and boots one it has none of. A lab whose files changed since its last boot is somebody's work: only `kovo lab boot`
+ * install, `kovo down`): Kovo restores a lab whose record says that a boot completed, because a boot runs the seeds again on the
+ * data that was kept, and boots any other. A lab whose files changed since its last boot is somebody's work: only `kovo lab boot`
  * says that it is ready. A job at work goes on.
  * @param {string} home @param {SetupState} state @param {string} repo @param {number} now
  * @returns {{ kind: 'restore' } | { kind: 'boot' } | AskFirst}
