@@ -8,6 +8,8 @@ import { userDockerConfigDir } from './docker-registry-logins.mjs'
 
 export const RESUME_COMMAND = 'kovo setup --json'
 export const SERVICE_NAME = 'kovo-docker.service'
+/** The slice of the engine's containers. No `-` in the name: that would put it in another slice, which a shutdown stops with it. */
+export const LAB_SLICE = 'kovodocker.slice'
 export const APPARMOR_PROFILE_NAME = 'kovo-rootlesskit'
 
 const ARCH_ALIASES = Object.freeze({ x86_64: 'x86_64', amd64: 'x86_64', aarch64: 'aarch64', arm64: 'aarch64' })
@@ -77,6 +79,11 @@ export function linuxPaths(home, env) {
     uninstallRootScript: join(home, '.kovo-uninstall-root.sh'),
     dockerdLog: join(kovo, 'logs', 'dockerd.log'),
     unit: join(home, '.config', 'systemd', 'user', SERVICE_NAME),
+    /** The slice its containers run in, and the script that stops the labs before the engine (`linux-lab-shutdown.mjs`). */
+    sliceUnit: join(home, '.config', 'systemd', 'user', LAB_SLICE),
+    labsScript: join(root, 'bin', 'kovo-labs'),
+    /** The containers that script stopped and starts again. */
+    labsToStart: join(run, 'labs-to-start'),
     /** What `systemctl --user enable` makes: the link that starts the unit with the user manager. */
     unitLink: join(home, '.config', 'systemd', 'user', 'default.target.wants', SERVICE_NAME),
   }

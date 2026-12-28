@@ -237,7 +237,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
     const docker = (args, options) => runStackDocker(ctx, config, args, options)
     const state = isOwnEngine(runtime) ? null : await readEngine(docker)
     const scope = state === null ? ALL_LABS : labScope(state, names)
-    const stopped = await stopAndKeepLabs(ctx, docker, home, project => inScope(scope, own => own === project))
+    const stopped = await stopAndKeepLabs(ctx, labEngine(ctx, home, config), home, project => inScope(scope, own => own === project))
     if (stopped.kind === 'failed')
       return { kind: 'failed', detail: `Kovo could not stop the labs, because Docker did not list them: ${redactText(stopped.reason)}` }
     const { labs } = stopped
