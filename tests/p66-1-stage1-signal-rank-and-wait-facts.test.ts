@@ -222,6 +222,7 @@ describe('a source method nobody sent on a served path', () => {
       const s = rootOver()
       s.servedAt('/api')
       s.source('DELETE /users/{id}')
+      s.answer('GET /users/7', 'mia', 404)
       arrange(s)
       assert.ok(s.ops().source.includes('DELETE /users/:id'), arrange.toString())
     }
