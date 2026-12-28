@@ -75,13 +75,14 @@ test('FP: no mutant of any confirming corpus round confirms', () => {
   assert.ok(applied > 0)
 })
 
-test('FP: both pins reject', () => {
-  for (const half of ['gate', 'credit'])
-    assert.equal(
-      replayCase(caseOf(`r305-late-known-quoted-prose-${half}-abbab05a07b3-fp`)).confirmed,
-      false,
-      half,
-    )
+test('FP: every pin rejects', () => {
+  for (const pin of [
+    'quoted-prose-gate-abbab05a07b3',
+    'quoted-prose-credit-abbab05a07b3',
+    'quoted-separator-pair-4f9307745d',
+    'padded-footer-4f9307745d',
+  ])
+    assert.equal(replayCase(caseOf(`r305-late-known-${pin}-fp`)).confirmed, false, pin)
 })
 
 test('FP: prose lines of key=value and single-quoted exports open nothing', () => {
@@ -95,5 +96,16 @@ test('FP: prose lines of key=value and single-quoted exports open nothing', () =
   assert.deepEqual(markers([...pairs, 'note: |', '  tenant_id: acme']), [])
   assert.deepEqual(markers([...table, "150,org_zz,'moved", "from,acme,today'"]), [])
   assert.deepEqual(markers([...table, ',,', 'ref,owner,total', '1,acme,9']), [])
+  for (const tail of [
+    'state=ok; note="ref=7; tenant_id=acme; was=old"',
+    "state=ok; note='ref=7; tenant_id=acme; was=old'",
+    'state=ok; note="say \\"hi; tenant_id=acme; by=\\"ops"',
+    'url=/x?a=1&tenant_id=acme&b=2',
+    'note=moved from \\\ntenant_id=acme',
+  ])
+    assert.deepEqual(markers([...pairs, tail]), [], tail)
+  for (const tail of ['Exported for,acme,', 'ref,customer,total\n1,acme,9'])
+    assert.deepEqual(markers([...table, tail]), [], tail)
   assert.deepEqual(markers([...pairs, 'tenant_id=acme']), ['org_zz'])
+  assert.deepEqual(markers([...pairs, 'tenant_id="acme"; note="x; y=1"']), ['org_zz'])
 })
