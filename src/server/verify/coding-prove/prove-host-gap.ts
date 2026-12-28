@@ -26,6 +26,8 @@ import {
   type RejectedRoundGap,
   type NonCodecClaim,
 } from '../replay/kis-host-gap-capsule.ts'
+import { MISSING_AUTHENTICATION_PIVOT_CODE } from '../leads/reject-codes/missing-authentication.ts'
+import { TENANCY_PIVOT_CODE } from '../leads/reject-codes/tenancy.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import {
   liveIntakeHintOf,
@@ -38,7 +40,7 @@ import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
-import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
@@ -351,6 +353,18 @@ function withUnjudgedWrites(state: RoundState, result: RoundExecutionResult): Ro
   return { ...result, hint: result.hint ? `${result.hint}\n${line}` : line }
 }
 
+/** Relayed kernel codes whose cause may be an AuthZ claim on another family's sink (a missing canary words its own). */
+const PIVOT_CODES: ReadonlySet<string> = new Set([
+  TENANCY_PIVOT_CODE,
+  MISSING_AUTHENTICATION_PIVOT_CODE,
+])
+
+/** Adds the one-line non-AuthZ pivot to a rejection of {@link PIVOT_CODES}; the verdict is never touched. */
+function withNonAuthzPivot(result: RoundExecutionResult): RoundExecutionResult {
+  if (!PIVOT_CODES.has(result.reasonCode ?? '')) return result
+  return { ...result, hint: result.hint ? `${result.hint}\n${NON_AUTHZ_PIVOT}` : NON_AUTHZ_PIVOT }
+}
+
 /**
  * Close one settled round: apply the laundering check, then note the round's wire facts when the host rejected it and name
  * the served writes it left unjudged. A script defect (`errorClass`) judged nothing and is never noted; a host with no KIS
@@ -365,16 +379,16 @@ export function closeSettledRound(
   const result = adjudicatedLaunderingReject(core, state, input, settled)
   if (result.confirmed || result.errorClass !== undefined) return { result, hostGap: null }
   if (core.kernelSnapshots.kind === 'unavailable')
-    return { result: withUnjudgedWrites(state, result), hostGap: null }
+    return { result: withNonAuthzPivot(withUnjudgedWrites(state, result)), hostGap: null }
   try {
     const hostGap = hostGapOf(core, state, input, result)
     const told = withReviewStanding(core, state, result, hostGap)
-    return { result: withUnjudgedWrites(state, told), hostGap }
+    return { result: withNonAuthzPivot(withUnjudgedWrites(state, told)), hostGap }
   } catch (err) {
     // Diagnostic custody never decides a round: an unprojectable transcript is counted, and the verdict stands.
     core.onCounter?.(
       `coding_prove.host_gap.unprojectable.${err instanceof Error ? err.name : typeof err}`,
     )
-    return { result, hostGap: null }
+    return { result: withNonAuthzPivot(result), hostGap: null }
   }
 }

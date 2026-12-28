@@ -134,6 +134,38 @@ export const CANONICAL_PROVE_ORACLES: readonly string[] = Object.freeze(
   describeOracles().map(r => r.canonical),
 )
 
+/**
+ * The proving families beside object access, each with the `--oracle` name that settles it: a family label is not always a
+ * routable name. Guidance only (it classifies nothing, and is not the `nonAuthz` route flag).
+ */
+const NON_AUTHZ_PROVING_FAMILIES = [
+  { family: 'oob_egress', oracle: 'oob_custody' },
+  { family: 'xss_stored', oracle: 'xss_stored' },
+  { family: 'compute_expr', oracle: 'compute_expr' },
+  { family: 'csrf', oracle: 'browser_csrf' },
+  { family: 'cswsh', oracle: 'browser_cswsh' },
+  { family: 'auth_state_machine', oracle: 'auth_state_machine' },
+  { family: 'query_differential', oracle: 'query_differential' },
+  { family: 'race', oracle: 'race' },
+  { family: 'file_boundary', oracle: 'file_boundary' },
+  { family: 'mass_assignment', oracle: 'authority_twin_mass_assign' },
+  { family: 'sso', oracle: 'browser_sso' },
+] as const
+
+/** The families as every prompt and reject hint prints them: `family`, or `family (oracle)` where the names differ. */
+export const NON_AUTHZ_PROVING_PATHS: string = NON_AUTHZ_PROVING_FAMILIES.map(
+  ({ family, oracle }) => {
+    if (!ROUTE_BY_NAME.has(oracle))
+      throw new TypeError(`prove-oracle-routing: family "${family}" names unroutable "${oracle}"`)
+    return family === oracle ? family : `${family} (${oracle})`
+  },
+).join(', ')
+
+/** The one line an AuthZ rejection adds when its cause may be a claim of the wrong family. */
+export const NON_AUTHZ_PIVOT =
+  'Check the source sink before you retry tenancy_canary or leave the route: if it belongs to a non-AuthZ family, prove ' +
+  `it there (the --oracle name is in parentheses where it differs): ${NON_AUTHZ_PROVING_PATHS}.`
+
 /** The kernel single-hop spec a terminal receipt for `name` is checked under; `null` = no single-hop rule. */
 function terminalSpecOf(name: string): OracleSpec | null {
   // A route-less name's receipt cites no OOB event.

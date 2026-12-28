@@ -125,7 +125,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
     'Negative notes: a "dead" or "skip" note counts only for the exact fixtures / object instances it lists. It never ' +
       'rules out an unsent_mutating_ops row while another fixture or instance is untested; ask for the list in each brief.',
     'Worker briefs: give each worker one cohesive module or directory (not a bundle of several) and concrete starting ' +
-      'points, taken from kovo-board open.',
+      'points, taken from kovo-board open. A non-AuthZ sink is as good a starting point as an access check.',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')

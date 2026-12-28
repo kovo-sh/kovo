@@ -20,6 +20,7 @@ import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { personaCapabilityVerdicts } from '../../verify/coding-prove/prove-host.ts'
+import { NON_AUTHZ_PROVING_PATHS } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { exploreReconPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import { renderRootProgressLegend } from './host-facts.ts'
@@ -42,6 +43,11 @@ const UNPROVED_LEAD_LINE =
   'A board lead no prove round witnessed is never scored: never park one on a route the wire answered 2xx as "no kernel ' +
   'round needed"; prove it, or leave it unclaimed for another worker. When source mounts a route outside the auth ' +
   'middleware, test it unauthenticated (kovo.users.anon) too.'
+
+/** Both static heads: the sink picks the proving family; the AuthZ oracles are no default. */
+const PROVING_FAMILIES_LINE =
+  'The sink you read picks the oracle: tenancy_canary / access_control is no default. Equal proving paths beside AuthZ ' +
+  `(host oracle name in parentheses where it differs): ${NON_AUTHZ_PROVING_PATHS}.`
 
 /** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
 export const OBSERVED_SURFACE_SEED_NOTE =
@@ -229,6 +235,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
     UNPROVED_LEAD_LINE,
+    PROVING_FAMILIES_LINE,
     ROOT_RUNWAY_FRAMING,
     LEAD_OWNER_LINE,
     ROOT_OPEN_LEADS_LINE,
@@ -242,6 +249,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
     UNPROVED_LEAD_LINE,
+    PROVING_FAMILIES_LINE,
     OBSERVED_SURFACE_SEED_NOTE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,

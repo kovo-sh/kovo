@@ -4,6 +4,7 @@
  * redirect create (`setup_prg_readback_missing`: its status shows no failure, so the missing readback is spelled out),
  * and a seed that never reached the wire, since a read-only resource has no create to plant one through.
  */
+import { NON_AUTHZ_PIVOT } from './prove-oracle-routing.ts'
 import { prgSetupsOf, redirectCreatedSetupOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -64,7 +65,8 @@ function carriesMangledHandle(ex: RecordedProveExchange): boolean {
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - no seed mint at all, with no bound adopted value (`missing_host_victim_canary`).
+ *   - no seed mint at all, with no bound adopted value (`missing_host_victim_canary`): the round may claim the wrong
+ *     family, so this one adds `NON_AUTHZ_PIVOT`.
  */
 export function missingOwnerCanaryDiagnostic(
   canaries: readonly ProveCanaryMint[],
@@ -108,5 +110,6 @@ export function missingOwnerCanaryDiagnostic(
       ? broken('victim_owner_not_tenant_attributed', untenanted)
       : broken('victim_canary_not_owner_sent', seedSends)
   }
-  return unplanted('missing_host_victim_canary', [])
+  const { reasonCode, hint } = unplanted('missing_host_victim_canary', [])
+  return { reasonCode, hint: `${hint}\n${NON_AUTHZ_PIVOT}` }
 }
