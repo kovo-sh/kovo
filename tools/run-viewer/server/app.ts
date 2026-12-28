@@ -10,6 +10,8 @@ import { connect } from 'node:net'
 import { extname, join, relative, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
+import { brotliCompress, brotliCompressSync, constants, gzip, gzipSync } from 'node:zlib'
 import { runTimelineResponse } from '../../../src/server/api/routes/run-timeline.ts'
 import { TEXT_WITHHELD } from '../../../src/server/observability/step-record.ts'
 import { redact, redactExactValues } from '../../../src/server/redact.ts'
@@ -63,6 +65,60 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2',
 }
 
+/** Vite names every file in this folder by a hash of its content, so a browser may keep it for good. Nothing else may be kept. */
+const HASHED_FILES = '/assets/'
+const KEEP_FOREVER = 'public, max-age=31536000, immutable'
+
+type Encoding = 'br' | 'gzip'
+
+const brotliAsync = promisify(brotliCompress)
+const gzipAsync = promisify(gzip)
+/** For answers made per request: zlib's default, the slowest level, is for the built files, compressed once. */
+const FAST_BROTLI = { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }
+
+/** Text, except the live event stream, which must reach the browser as it is written. */
+const isCompressible = (type: string): boolean =>
+  /^(text\/(?!event-stream)|application\/json|image\/svg\+xml)/.test(type)
+
+/** Brotli if the browser takes it, else gzip, else null: the bytes as they are. */
+function encodingFor(accepted: string): Encoding | null {
+  const weights = new Map(
+    accepted.split(',').map(item => {
+      const [name = '', ...params] = item.split(';').map(part => part.trim().toLowerCase())
+      const weight = params.find(param => param.startsWith('q='))
+      return [name, weight === undefined ? 1 : Number(weight.slice(2))]
+    }),
+  )
+  const takes = (name: Encoding) => (weights.get(name) ?? weights.get('*') ?? 0) > 0
+  return takes('br') ? 'br' : takes('gzip') ? 'gzip' : null
+}
+
+const VARY = { vary: 'Accept-Encoding' }
+
+function bodyHeaders(bytes: Uint8Array, encoding: Encoding | null): Record<string, string> {
+  return {
+    ...(encoding && { 'content-encoding': encoding }),
+    'content-length': String(bytes.length),
+  }
+}
+
+/** Compresses an answer made for this request. A built file already has its length, and passes through. */
+async function compressed(answer: Response, encoding: Encoding | null): Promise<Response> {
+  const { body, headers, status } = answer
+  if (!body || headers.has('content-length')) return answer
+  if (!isCompressible(headers.get('content-type') ?? '')) return answer
+  const plain = new Uint8Array(await answer.arrayBuffer())
+  const used = plain.length === 0 ? null : encoding
+  const bytes =
+    used === null
+      ? plain
+      : new Uint8Array(await (used === 'br' ? brotliAsync(plain, FAST_BROTLI) : gzipAsync(plain)))
+  const sent = new Headers(headers)
+  for (const [name, value] of Object.entries({ ...VARY, ...bodyHeaders(bytes, used) }))
+    sent.set(name, value)
+  return new Response(bytes, { status, headers: sent })
+}
+
 const problem = (status: number, error: string): Response => Response.json({ error }, { status })
 const NOT_FOUND = 'Not found.'
 
@@ -105,16 +161,41 @@ async function cleanAnswer(response: Response, rule: TextRule): Promise<Response
   }
 }
 
-/** Every built file by its URL path, read once, so no request path ever names a file on disk. */
-function loadPages(dir: string): ReadonlyMap<string, { type: string; bytes: Buffer }> {
+interface BuiltFile {
+  readonly headers: Readonly<Record<string, string>>
+  readonly plain: Buffer
+  /** Null: a format that is compressed already. */
+  readonly encoded: Readonly<Record<Encoding, Buffer>> | null
+}
+
+/** Every built file by its URL path, read and compressed once, so no request path ever names a file on disk. */
+function loadPages(dir: string): ReadonlyMap<string, BuiltFile> {
   const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile())
   return new Map(
     files.map(({ parentPath, name }) => {
       const path = join(parentPath, name)
+      const urlPath = `/${relative(dir, path).split(sep).join('/')}`
       const type = CONTENT_TYPES[extname(name)] ?? 'application/octet-stream'
-      return [`/${relative(dir, path).split(sep).join('/')}`, { type, bytes: readFileSync(path) }]
+      const plain = readFileSync(path)
+      const headers = {
+        'content-type': type,
+        ...(urlPath.startsWith(HASHED_FILES) && { 'cache-control': KEEP_FOREVER }),
+      }
+      const encoded =
+        plain.length > 0 && isCompressible(type)
+          ? { br: brotliCompressSync(plain), gzip: gzipSync(plain) }
+          : null
+      return [urlPath, { headers, plain, encoded }]
     }),
   )
+}
+
+function builtFileAnswer({ headers, plain, encoded }: BuiltFile, wanted: Encoding | null) {
+  const encoding = encoded && wanted
+  const bytes = encoded && wanted ? encoded[wanted] : plain
+  return new Response(new Uint8Array(bytes), {
+    headers: { ...headers, ...(encoded && VARY), ...bodyHeaders(bytes, encoding) },
+  })
 }
 
 type SignIn = TokenSignIn | TailscaleSignIn | OpenAccessGuard
@@ -204,9 +285,10 @@ export class RunViewer {
   }
 
   private async serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const encoding = encodingFor(String(request.headers['accept-encoding'] ?? ''))
     let answer: Response
     try {
-      answer = await this.answer(request)
+      answer = await compressed(await this.answer(request, encoding), encoding)
     } catch (error) {
       // The message may name a folder, so it goes to the person running the viewer only.
       console.error('run viewer:', error)
@@ -227,7 +309,7 @@ export class RunViewer {
     }
   }
 
-  private async answer(request: IncomingMessage): Promise<Response> {
+  private async answer(request: IncomingMessage, encoding: Encoding | null): Promise<Response> {
     const { signIn } = this
     const isRead = request.method === 'GET' || request.method === 'HEAD'
     if (signIn.kind === 'none' && !isRead) return problem(405, 'Read only.')
@@ -279,7 +361,7 @@ export class RunViewer {
     const page =
       this.pages.get(pathname) ?? (extname(pathname) ? null : this.pages.get('/index.html'))
     if (!page) return problem(404, NOT_FOUND)
-    return new Response(new Uint8Array(page.bytes), { headers: { 'content-type': page.type } })
+    return builtFileAnswer(page, encoding)
   }
 
   private async runAnswer(
