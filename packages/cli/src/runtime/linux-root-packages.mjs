@@ -8,17 +8,27 @@ import {
  * @typedef {import('./linux-root-results.mjs').RootStep} RootStep
  * @typedef {'newuidmap' | 'nft' | 'userBus'} RootTool what the root script can install: a missing program, or the systemd
  *   user units of the D-Bus session bus
- * @typedef {{ reasons: string[], steps: RootStep[], missing: RootTool[] }} ToolNeed `missing`: Kovo knows no package manager
- *   here, so an administrator has to install these by hand
+ * @typedef {{ reasons: string[], steps: RootStep[], missing: RootTool[], waiting: string[] }} ToolNeed `missing`: Kovo knows no
+ *   package manager here, so an administrator has to install these by hand; `waiting`: packages that are installed, but only in
+ *   the next version of this system, so a restart brings them and no script can
  * @typedef {'writable' | 'ostree' | 'read_only'} SystemFiles how packages get into /usr: the normal way, as a layer that
  *   rpm-ostree adds to a read-only system image, or in no way Kovo knows
  * @typedef {{ name: string, installsOn: Exclude<SystemFiles, 'read_only'>, distros: string[],
  *   packages: Record<RootTool, string>, install: (pkg: string) => string[],
- *   remove: (pkg: string) => string, installed: (pkg: string) => string }} PackageManager `name` is its command, `distros`
+ *   remove: (pkg: string) => string, installed: (pkg: string) => string,
+ *   waits: ((pkg: string) => string) | null }} PackageManager `name` is its command, `distros`
  *   the os-release ids whose own manager it is, `packages` the package providing each tool, `remove` the undo command (it
  *   asks before removing),
- *   `installed` the shell test that the package is there
+ *   `installed` the shell test that the package is there, `waits` the one that it is there only from the next start of the
+ *   computer on (null: a package is always there at once)
  */
+
+/**
+ * Shell: can each of these programs be started? The folders of the system programs count too, as they do for Kovo's engine.
+ * @param {...string} programs
+ */
+const startable = (...programs) =>
+  `(PATH="$PATH:/usr/sbin:/sbin"; ${programs.map(name => `command -v ${name} >/dev/null`).join(' && ')})`
 
 /** What the root script says before it installs a package: every package manager waits here for the one that runs now. */
 const WAITS_FOR_UPDATES =
@@ -28,6 +38,18 @@ const WAITS_FOR_UPDATES =
 const waitWhile = busy => `while ${busy}; do sleep 2; done`
 
 const rpmInstalled = pkg => `rpm -q ${pkg} >/dev/null 2>&1`
+
+/**
+ * Shell: does the next version of an rpm-ostree system have `pkg`, and does this computer still run another version? The first
+ * deployment of `rpm-ostree status --json` is the one the next start uses. Each has `requested-packages`, also an empty one
+ * (rust/src/daemon.rs), and `booted`. Every user may ask. Without `grep`, so that it reads the first of each and no other.
+ * @param {string} pkg
+ */
+const ostreeWaits = pkg => [
+  "{ kovo_all=$(rpm-ostree status --json 2>/dev/null | tr -d '[:space:]')",
+  `kovo_pkgs=\${kovo_all#*'"requested-packages":['}; kovo_pkgs=\${kovo_pkgs%%]*}; kovo_booted=\${kovo_all#*'"booted":'}`,
+  `case "\${kovo_booted%%[,\\}]*} ,$kovo_pkgs," in 'false '*',"${pkg}",'*) true;; *) false;; esac; }`,
+].join('; ')
 
 /**
  * Every package manager Kovo's root script can use; a new one is one entry here. The order only decides on a host whose
@@ -54,6 +76,7 @@ const PACKAGE_MANAGERS = Object.freeze([
         'as root (pacman -Syu). If that update installed a new kernel, restart the computer. Then re-run this script.'),
     remove: pkg => `pacman -R ${pkg}`,
     installed: pkg => `pacman -Q ${pkg} >/dev/null 2>&1`,
+    waits: null,
   },
   {
     name: 'zypper',
@@ -68,6 +91,7 @@ const PACKAGE_MANAGERS = Object.freeze([
         `then run ${RESUME_COMMAND} again as your normal user.`),
     remove: pkg => `zypper remove ${pkg}`,
     installed: rpmInstalled,
+    waits: null,
   },
   {
     name: 'apt-get',
@@ -77,7 +101,11 @@ const PACKAGE_MANAGERS = Object.freeze([
     // `DPkg::Lock::Timeout=-1` waits for dpkg's locks without a limit (apt-pkg/deb/debsystem.cc, `GetLockMaybeWait`). It does
     // not cover the lock of the package lists, which `apt-get update` takes (apt-pkg/acquire.cc, `pkgAcquire::GetLock`), so the
     // script waits for that one itself: proc_locks(5) lists each held lock with its file's inode.
+    // `-y` answers apt's own questions only. debconf (also the one that needrestart asks on Ubuntu) reads DEBIAN_FRONTEND, and
+    // dpkg asks about a configuration file that is there already: `confold` keeps the user's. DPKG_FORCE replaces dpkg's
+    // defaults, so they are named too (dpkg(1); src/common/force.c).
     install: pkg => hinted([
+      'export DEBIAN_FRONTEND=noninteractive DPKG_FORCE=security-mac,downgrade,confold',
       waitWhile('kovo_lock=$(stat -c %i /var/lib/apt/lists/lock 2>/dev/null) && grep -q ":$kovo_lock " /proc/locks'),
       'apt-get update',
       `apt-get install -y -o DPkg::Lock::Timeout=-1 ${pkg}`,
@@ -86,6 +114,7 @@ const PACKAGE_MANAGERS = Object.freeze([
     remove: pkg => `apt-get remove ${pkg}`,
     // `dpkg -s` alone also succeeds for a removed package whose configuration files are still there.
     installed: pkg => `dpkg -s ${pkg} 2>/dev/null | grep -q '^Status: install ok installed'`,
+    waits: null,
   },
   {
     name: 'dnf',
@@ -96,6 +125,7 @@ const PACKAGE_MANAGERS = Object.freeze([
     install: pkg => [`dnf install -y ${pkg}`],
     remove: pkg => `dnf remove ${pkg}`,
     installed: rpmInstalled,
+    waits: null,
   },
   {
     // Commands from Gentoo's own documentation:
@@ -117,47 +147,65 @@ const PACKAGE_MANAGERS = Object.freeze([
     ].join('\n'), `Kovo: could not install package ${pkg}. The emerge output above says why. Fix that as root, then re-run this script.`),
     remove: pkg => `emerge --ask --depclean ${pkg}`,
     installed: pkg => `portageq has_version / ${pkg} >/dev/null 2>&1`,
+    waits: null,
   },
   {
     // Fedora's own documentation (Silverblue and the other Atomic Desktops):
     // - https://docs.fedoraproject.org/en-US/fedora-silverblue/technical-information/: /usr is read-only, /etc is writable.
     // - https://docs.fedoraproject.org/en-US/fedora-silverblue/getting-started/: `rpm-ostree install` adds a package with its
     //   standard Fedora name; `--apply-live` also applies it to the running system, else it needs a restart.
+    // `--apply-live` applies the whole next version. When a system update waits in it, that would replace packages of the running
+    // system, and rpm-ostree refuses (rust/src/live.rs) after it added the package to the next version. Kovo never allows the
+    // replacement: the package then comes with the next start. A second run changes nothing, and so reports no error.
     // rpm-ostree(1), https://github.com/coreos/rpm-ostree/blob/main/man/rpm-ostree.xml: `--idempotent` accepts a package that
     // was requested before, `--allow-inactive` one that the image already has; `uninstall` makes a new deployment, which
-    // the next start uses.
+    // the next start uses. In a terminal `--apply-live` asks before it goes on, unless there is `--assumeyes`
+    // (src/app/rpmostree-pkg-builtins.cxx).
     name: 'rpm-ostree',
     installsOn: 'ostree',
     distros: ['fedora', 'rhel', 'centos'],
     packages: { newuidmap: 'shadow-utils', nft: 'nftables', userBus: 'dbus-broker' },
     // It has no option to wait: a second change fails with "Transaction in progress" (rpmostreed-sysroot.cxx). Its status
     // says `State: busy` until the running one ends (rpmostree-builtin-status.cxx).
-    install: pkg => [waitWhile("rpm-ostree status | grep -q '^State: busy'"),
-      `rpm-ostree install --idempotent --allow-inactive --apply-live ${pkg}`],
+    install: pkg => hinted([
+      waitWhile("rpm-ostree status | grep -q '^State: busy'"),
+      'set +e',
+      `rpm-ostree install --idempotent --allow-inactive --assumeyes --apply-live ${pkg}`,
+      'kovo_rc=$?',
+      'set -e',
+      `[ "$kovo_rc" -eq 0 ] || ${ostreeWaits(pkg)} || exit "$kovo_rc"`,
+    ].join('\n'), `Kovo: could not install package ${pkg}. The rpm-ostree output above says why. Fix that as root, then re-run ` +
+      'this script.'),
     remove: pkg => `rpm-ostree uninstall ${pkg}`,
-    installed: rpmInstalled,
+    installed: pkg => `{ ${rpmInstalled(pkg)} || ${ostreeWaits(pkg)}; }`,
+    waits: ostreeWaits,
   },
 ])
 
 /**
  * What the sandbox needs from the distro: why (`missing`), the program an administrator looks for when Kovo knows no
- * package manager here, and the plain words for the root step that installs it (one short line).
- * @type {Readonly<Record<RootTool, { missing: string, program: string, change: (pkg: string, manager: string) => string }>>}
+ * package manager here, the shell test that it can be started (`runs`), and the plain words for the root step that installs it
+ * (one short line).
+ * @type {Readonly<Record<RootTool, { missing: string, program: string, runs: string,
+ *   change: (pkg: string, manager: string) => string }>>}
  */
 export const TOOLS = Object.freeze({
   newuidmap: {
     missing: 'newuidmap/newgidmap are missing',
     program: 'newuidmap and newgidmap',
+    runs: startable('newuidmap', 'newgidmap'),
     change: (pkg, manager) => `installs the system package ${pkg} (newuidmap, newgidmap) with ${manager}`,
   },
   nft: {
     missing: "no firewall tool (iptables or nft) is installed, and Docker needs one to keep Kovo's lab networks isolated",
     program: 'nft',
+    runs: startable('nft'),
     change: (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox keep lab networks isolated`,
   },
   userBus: {
     missing: "the D-Bus session bus Docker needs to limit each container's memory and CPU is not installed",
     program: 'the systemd user unit dbus.socket',
+    runs: '[ -e /usr/lib/systemd/user/dbus.socket ] || [ -e /lib/systemd/user/dbus.socket ]',
     change: (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox limit each container's memory and CPU`,
   },
 })
@@ -178,12 +226,15 @@ function hinted(commands, hint) {
 }
 
 /** @type {ToolNeed} */
-export const NO_NEED = Object.freeze({ reasons: [], steps: [], missing: [] })
+export const NO_NEED = Object.freeze({ reasons: [], steps: [], missing: [], waiting: [] })
 
-/** What a missing `tool` needs: the root step that installs it, or an administrator. @returns {Promise<ToolNeed>} */
+/** What a missing `tool` needs: the root step that installs it, an administrator, or only a restart. @returns {Promise<ToolNeed>} */
 export async function toolNeed(ctx, tool) {
-  const step = await packageStep(ctx, tool, TOOLS[tool].change)
-  return step === null ? { ...NO_NEED, missing: [tool] } : { reasons: [TOOLS[tool].missing], steps: [step], missing: [] }
+  const manager = await packageManager(ctx)
+  if (manager === null) return { ...NO_NEED, missing: [tool] }
+  const pkg = manager.packages[tool]
+  if (manager.waits !== null && (await run(ctx, 'sh', ['-c', manager.waits(pkg)])).code === 0) return { ...NO_NEED, waiting: [pkg] }
+  return { ...NO_NEED, reasons: [TOOLS[tool].missing], steps: [await packageStep(ctx, manager, tool)] }
 }
 
 /**
@@ -218,18 +269,17 @@ async function packageManager(ctx) {
 }
 
 /**
- * Install the package providing `tool` with this host's package manager; null when Kovo does not know that. The script itself
- * records the package, and only when it was missing before and is there after: only the script knows who added it.
- * @param {import('./linux.mjs').RuntimeCtx} ctx @param {RootTool} tool
- * @param {(pkg: string, manager: string) => string} change the plain words the user reads (one short line)
- * @returns {Promise<RootStep | null>}
+ * Install the package providing `tool`. The script itself records the package, and only when it was missing before and is there
+ * after: only the script knows who added it. It goes on only when the program can be started, now or after a restart
+ * (`kovo_restart`, which the end of the script reads).
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {PackageManager} manager @param {RootTool} tool @returns {Promise<RootStep>}
  */
-async function packageStep(ctx, tool, change) {
-  const manager = await packageManager(ctx)
-  if (manager === null) return null
+async function packageStep(ctx, manager, tool) {
+  const { change, program, runs } = TOOLS[tool]
   const pkg = manager.packages[tool]
   const root = await rootRunner(ctx)
   const ledger = `${manager.name}:${pkg}`
+  const nothing = `Kovo: ${manager.name} reported no error, but ${program} cannot be found. Show this to your agent.`
   const record = `echo ${ledger} >> ${shQuote(linuxPaths(ctx.homedir).rootLedger)}`
   return {
     change: change(/** @type {string} */ (shortName(pkg)), manager.name),
@@ -240,14 +290,31 @@ async function packageStep(ctx, tool, change) {
       `echo ${shQuote(WAITS_FOR_UPDATES)}`,
       ...manager.install(pkg),
       'kovo_record',
+      `if ${runs}; then :`,
+      ...(manager.waits === null ? [] : [
+        `elif ${manager.waits(pkg)}; then`,
+        `  echo ${shQuote(`Kovo: ${pkg} is in the next version of this system. An ${manager.name} error above needs no repair.`)}`,
+        '  kovo_restart=yes',
+      ]),
+      `else echo ${shQuote(nothing)} >&2; exit 1`,
+      'fi',
     ],
     ledger,
   }
 }
 
 /** @param {Awaited<ReturnType<typeof rootRunner>>} root @param {PackageManager} manager @param {string} pkg */
-export const removeStep = (root, manager, pkg) =>
+const removeStep = (root, manager, pkg) =>
   `run \`${root.command(manager.remove(pkg))}\` if nothing else needs it${manager.installsOn === 'ostree' ? ', then restart' : ''}`
+
+/**
+ * The packages Kovo's root script added that are still installed, with the optional step that removes each.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @returns {Promise<import('./linux.mjs').KeptPackage[]>}
+ */
+export async function keptPackages(ctx) {
+  const root = await rootRunner(ctx)
+  return (await addedPackages(ctx)).map(({ manager, pkg }) => ({ name: pkg, remove: removeStep(root, manager, pkg) }))
+}
 
 /**
  * The packages Kovo's root script added that are still installed.

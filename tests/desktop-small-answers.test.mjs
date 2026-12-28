@@ -69,6 +69,7 @@ function runBusy(t, script, busy) {
   tool('stat', 'echo 4242')
   tool('ls', ':')
   for (const name of ['dpkg', 'rpm']) tool(name, 'exit 1')
+  for (const name of ['newuidmap', 'newgidmap']) tool(name, ':') // what the install brings
   // Every wait ends in a `grep` for the one that is at work; each look counts one of them down.
   const left = join(dir, 'left')
   writeFileSync(left, 'x'.repeat(busy))
@@ -83,7 +84,8 @@ function runBusy(t, script, busy) {
 
 const APT_INSTALL = 'apt-get install -y -o DPkg::Lock::Timeout=-1 uidmap'
 const PACMAN_INSTALL = 'pacman -S --noconfirm shadow'
-const OSTREE_INSTALL = 'rpm-ostree install --idempotent --allow-inactive --apply-live shadow-utils'
+const OSTREE_INSTALL =
+  'rpm-ostree install --idempotent --allow-inactive --assumeyes --apply-live shadow-utils'
 const OSTREE = { '/proc/self/mountinfo': READ_ONLY_USR, '/run/ostree-booted': '' }
 
 describe('the root script while this computer installs its own updates', () => {

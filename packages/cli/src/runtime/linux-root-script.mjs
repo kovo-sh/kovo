@@ -7,7 +7,7 @@ import {
 } from './linux-host.mjs'
 import { recordKvmGroupAsk } from './linux-kvm.mjs'
 import { moduleFile, profileFile, ROOT_MODULES, SYSCTL_FIXES, sysctlFile } from './linux-root-kernel.mjs'
-import { addedPackages, removeStep } from './linux-root-packages.mjs'
+import { addedPackages, keptPackages } from './linux-root-packages.mjs'
 import { kvmGroupRoute } from './linux-session.mjs'
 
 /**
@@ -17,6 +17,8 @@ import { kvmGroupRoute } from './linux-session.mjs'
 
 /** The root script's last line. It cannot know who runs setup: an agent, or a person in a terminal. */
 const SCRIPT_DONE = 'Kovo: done. Go back to your coding agent. (No agent? Run kovo setup again.)'
+/** The last line instead, when a program the script installed is there only from the next start of the computer on. */
+const SCRIPT_RESTART = 'Kovo: one step is left. Restart the computer, then run setup again (tell your coding agent, or run kovo setup).'
 /** The last line of the script that undoes it. */
 const UNDO_DONE = 'Kovo: done. The system changes of Kovo setup are removed, and so is this script.'
 
@@ -32,7 +34,8 @@ export const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).jo
 export async function writeRootScript(ctx, reasons, steps) {
   const p = linuxPaths(ctx.homedir)
   const text = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu',
-    ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]), `echo ${shQuote(SCRIPT_DONE)}`, ''].join('\n')
+    ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]),
+    `if [ -n "\${kovo_restart:-}" ]; then echo ${shQuote(SCRIPT_RESTART)}`, `else echo ${shQuote(SCRIPT_DONE)}; fi`, ''].join('\n')
   const again = (await readOrNull(ctx, p.enableScript)) === text ? ' If the script printed an error, show it to your agent.' : ''
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await ctx.fs.writeFile(p.enableScript, text, { mode: 0o700 })
@@ -109,9 +112,8 @@ export async function writeRootUninstall(ctx) {
     lines.push(`rm -f ${DELEGATE_FILE}`, 'systemctl daemon-reload || true')
   }
   const root = await rootRunner(ctx)
-  const packages = []
+  const packages = await keptPackages(ctx)
   for (const { manager, pkg } of await addedPackages(ctx)) {
-    packages.push({ name: pkg, remove: removeStep(root, manager, pkg) })
     lines.push(`# ${manager.remove(pkg)}  # uncomment if nothing else needs it`)
   }
   if (leftovers.length === 0) {
