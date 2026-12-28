@@ -3,6 +3,7 @@
  * c60-59a598eac0 guard suite (< 1s): a `POST` body the codec leaves opaque (`oversized_body` past the JSON parse bound,
  * or `json_duplicate_key`) decodes off the GraphQL transport, so `graphqlPostStateEffect` called it a proven `write`:
  * a padded GraphQL read lost its `stepMayReadState` veto and earned `stepMutatesState` credit. It is now `unknown`.
+ * pmr-4b2c1d9debb5: a padded body that is a REST write or a GraphQL mutation is still a `write`.
  * Defensive QA framing: pure in-memory differential verification fixtures only.
  */
 import assert from 'node:assert/strict'
@@ -64,12 +65,11 @@ const opaqueReason = (req: Post): string | null => {
 }
 
 describe('c60-59a598eac0: an opaque POST body is no proven write', () => {
-  test('an oversized body is unknown whichever document, batch or leading whitespace it carries', () => {
+  test('an oversized body that may carry a read is unknown, whichever batch or whitespace it carries', () => {
     const cases: ReadonlyArray<readonly [string, Post]> = [
       ['JSON GraphQL read', post(OVERSIZED_READ)],
       ['JSON GraphQL read, surrounding whitespace', post(`\n  ${OVERSIZED_READ}  \n`)],
       ['JSON GraphQL batch of reads', post(`[${OVERSIZED_READ}]`)],
-      ['JSON GraphQL mutation', post(paddedEnvelope(MUTATION_DOC, PARSE_BOUND + 1))],
       ['raw `{ ... }` document', post(`{ ${'note '.repeat(60_000)}}`, RAW_CT)],
     ]
     for (const [label, req] of cases) {
@@ -77,6 +77,13 @@ describe('c60-59a598eac0: an opaque POST body is no proven write', () => {
       assert.equal(opaqueReason(req), 'oversized_body', label)
       assertEffect(label, req, 'unknown')
     }
+  })
+
+  // pmr-4b2c1d9debb5: `unknown` here let an owner's own padded mutation be credited as a post-mutation readback.
+  test('an oversized GraphQL mutation still writes, as it does at the parse bound', () => {
+    const req = post(paddedEnvelope(MUTATION_DOC, PARSE_BOUND + 1))
+    assert.equal(opaqueReason(req), 'oversized_body')
+    assertEffect('oversized JSON GraphQL mutation', req, 'write')
   })
 
   test('a raw application/graphql `query ...` past the document bound stays unknown', () => {
