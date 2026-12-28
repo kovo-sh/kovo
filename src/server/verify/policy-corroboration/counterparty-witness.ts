@@ -8,8 +8,8 @@
  *     host attests as per-request (`isPerRequestLeaf`). Either it is of another known tenant (whether that record is meant
  *     to be shared is the reviewer's question; where only a non-path argument names the object, a selector the route may
  *     ignore, the actor's own baseline must lack some of the leaves, or two empty exports match; a path id names it
- *     whatever arguments ride along), or the request names no object at all and the route draws a role line: a same-tenant principal the wire ranks above the actor (`dominatesOnWire`)
- *     was served it and another was refused;
+ *     whatever arguments ride along), or the request names no object at all and the route draws a role line: a
+ *     same-tenant principal the wire ranks above the actor (`dominatesOnWire`) was served it and another was refused;
  *   - `counterparty_written_value`: the probe shows a value another principal wrote, which the actor never sent, which its
  *     own later read of the same operation does not show, and which no write on the actor's side (its own, a same-tenant
  *     or an anonymous one) since that read sent itself or may have produced as a server default (`statesField`);
