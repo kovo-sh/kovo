@@ -337,6 +337,90 @@ export function mayBeIssued(value: string): boolean {
   })
 }
 
+// ---- Reject-only: a value or code of the probe that an earlier request already sent. ----
+
+// @syntactic-regex: rfc RFC 8259 runs of characters no number holds
+const NON_NUMERAL_CHARS = /[^0-9eE.+-]+/
+// @syntactic-regex: rfc RFC 9110 §5.6.3 whitespace between a scheme and its credential
+const HEADER_WHITESPACE = /[ \t]+/
+// @syntactic-regex: rfc RFC 2046 §5.1.1 the line breaks around the content of a multipart part
+const LINE_BREAK = /\r?\n/
+
+/** An id-grade value of the probe's query or body occurs in the request, whichever plane or path carries it. */
+export function resendsValue(e: RunEntry, added: readonly string[]): boolean {
+  // The raw text too: a repeated-key or lossy body has no leaves, and an embedded document is one opaque leaf.
+  const raw = `${e.step.pathAndQuery ?? ''}\n${e.sentText ?? ''}\n${e.carrierText ?? ''}`
+  const seen = new Set(
+    [...requestValues(e).values, ...raw.split(NON_NUMERAL_CHARS)].flatMap(leafReadings),
+  )
+  return added.some(v => seen.has(v) || raw.includes(v))
+}
+
+/** A header value whole, and each token of it (`Bearer <code>`). */
+const headerReadings = (value: string): readonly string[] => [
+  value,
+  ...value.split(HEADER_WHITESPACE),
+]
+
+/** Every added value, and every token of an added header, that {@link mayBeIssued}. */
+export const issuedCodes = (
+  payload: readonly string[],
+  headers: readonly string[],
+): readonly string[] =>
+  [...new Set([...payload, ...headers.flatMap(headerReadings)])].filter(mayBeIssued)
+
+/**
+ * An earlier request sent one of the codes as a whole value of its write body or of a header or cookie. A path, a query
+ * and a longer value that contains the code are never searched: a forged `x-user-id` names a user whose number stands
+ * there. The probe's own caller filling the same header on a read, or on the same request, only tried the bypass before.
+ * `body`: the text the host recorded of the request body.
+ */
+function resendsCode(
+  { p, probe }: ContentRound,
+  e: ArmEntry,
+  codes: readonly string[],
+  body: string,
+): boolean {
+  const isSameCaller =
+    e.arm.fact.canonicalActor === probe.arm.fact.canonicalActor ||
+    (isAnonymousHop(e) && isAnonymousHop(probe))
+  const isEarlierTry = isSameCaller && (isRead(p, e) || isReplay(probe, e))
+  const tried = isEarlierTry ? headerSlots(probe) : []
+  const headers = headerSlots(e).filter(slot => !isIn(tried, slot))
+  const sent = new Set(headers.flatMap(slot => headerReadings(slot.value)))
+  if (codes.some(code => sent.has(code))) return true
+  if (isRead(p, e) || isReplay(probe, e)) return false
+  const { values, whole } = requestValues({
+    ...e,
+    sentText: body,
+    step: { ...e.step, pathAndQuery: '' },
+  })
+  const parts = (hostPartFields(body) ?? []).map(part => part.value)
+  const written = new Set([...values, ...parts, ...body.split(LINE_BREAK)].flatMap(leafReadings))
+  // A body without one whole reading (a repeated key) shows no list of its values, only where one stands in the text.
+  return codes.some(code => written.has(code) || (!whole && standsIn(body, code)))
+}
+
+/**
+ * The exchange that already sent one of the codes ({@link resendsCode}): on the probe's origin, neither denied nor provably
+ * after the probe. A hop without a status was sent all the same. `keptRequests`: the body text the seal does not show.
+ */
+export function codeSource(
+  round: ContentRound,
+  codes: readonly string[],
+  keptRequests: ReadonlyMap<string, string>,
+): ArmEntry | undefined {
+  const { p, probe, ledger, prior, unanswered, isDenied } = round
+  const answered = [...prior, ...ledger].filter(e => e.origin === probe.origin && !isDenied(e))
+  const unread = unanswered.filter(u => mayShareOrigin(u, probe)).map(u => u.entry)
+  return [...answered, ...unread].find(
+    e =>
+      e.exchangeId !== probe.exchangeId &&
+      !isBefore(p, probe, e) &&
+      resendsCode(round, e, codes, e.sentText ?? keptRequests.get(e.exchangeId) ?? ''),
+  )
+}
+
 /** The one whole reading the host holds of an answer: its JSON wire, else its uncut text (`null`: none). */
 function servedReading({ servedText, step }: ArmEntry): ServedReading | null {
   if (servedText === null || carriesBrokerCutMark(step.responseHeaders)) return null
