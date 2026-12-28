@@ -161,7 +161,7 @@ type FakeGit = { ref: string; tag: boolean; log: FakeCommit[] }
 type Mode = { tamperTarball?: boolean; latest?: string; git?: FakeGit }
 const modes = new Map<string, Mode>()
 const BOTH = ['kovo', 'kovo-worker']
-/** Smaller than the installer's per_page=100, so a walk past the first page must ask GitHub again. */
+/** Smaller than the installer's first per_page=10, so a walk past the first page must ask GitHub again. */
 const FAKE_GITHUB_PAGE = 4
 
 const fakeSha = (label: string) => createHash('sha1').update(label).digest('hex')
@@ -192,8 +192,11 @@ function serveGit(
     return true
   }
   if (path === `${repo}/commits`) {
-    assert.equal(url.searchParams.get('per_page'), '100')
     const start = url.searchParams.get('sha')
+    // The first list is short; only a walk that leaves it asks for longer ones, up to GitHub's maximum.
+    const perPage = url.searchParams.get('per_page') ?? ''
+    const isWalk = /^[0-9a-f]{40}$/.test(start ?? '')
+    assert.ok(isWalk ? ['30', '90', '100'].includes(perPage) : perPage === '10', perPage)
     const at = start === git.ref ? 0 : git.log.findIndex(c => c.sha === start)
     if (at < 0) json({ message: `No commit found for SHA: ${start}` }, 404)
     else
