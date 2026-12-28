@@ -16,6 +16,7 @@ import { connectedLabRpc, labBoot, labEngine, labProjectName, recordLabHostPorts
 import { refreshLabCopy } from './lab-copy.mjs'
 import { clearKeptByUninstall, clearStoppedByDown, labsToBringBack } from './lab-folders.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
+import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
 import { removeOlderImages } from './older-images.mjs'
@@ -292,6 +293,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
   if (task.kind === 'lab_boot') clearKeptByUninstall(home, labProjectName(task.repo))
   switch (task.kind) {
     case 'lab_boot': {
+      forgetStanding(home, task.repo)
       if (serverOutdated(ctx, home)) {
         const say = label => onProgress({ label, step: 0, total: null })
         const moving = () => say('moving Kovo to the server image this CLI pins')
@@ -300,11 +302,17 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         const moved = await enableLocalLabAnswering(local, home, deps)
         if (moved.kind === 'failed') return { kind: 'error', reason: moved.reason, fixes: moved.fixes }
       }
-      return withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
+      /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, source: import('./setup-windows.mjs').LabCopy }[]} */
+      const read = []
+      const booted = await withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
         labSource: async () => {
+          const madeOf = labMadeOf(ctx, task)
           const source = await copyForEngine(ctx, deps, task.repo, onProgress)
-          if (source.kind !== 'blocked') onSource(source)
+          if (source.kind !== 'blocked') {
+            onSource(source)
+            read.push({ madeOf, source })
+          }
           return source
         },
         composeFile: task.composeFile,
@@ -319,6 +327,8 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         learnBuildHosts: task.learnBuildHosts,
         fetch: (url, init) => fetch(url, init),
       }))
+      if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
+      return booted
     }
     case 'lab_restore': {
       const restored = await deps.labRestore(ctx, {

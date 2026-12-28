@@ -161,7 +161,7 @@ export function repoTar(repo, files, { prefix, uid, gid }) {
  * A file's bytes. One read of a large file can fail with ENOMEM on a Windows drive inside WSL, so it is read in pieces.
  * @param {string} path @param {string} name how the user knows the file @param {number} size @returns {Buffer}
  */
-function readInPieces(path, name, size) {
+export function readInPieces(path, name, size) {
   try {
     const data = Buffer.alloc(size)
     const fd = openSync(path, 'r')

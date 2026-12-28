@@ -3,7 +3,7 @@
 // Kovo's overrides therefore name every image it builds after the lab: `<lab project>-<service>`, as Compose does for a
 // service without `image:`.
 //
-//   build      each built service gets the lab's name and no `build.tags`
+//   build      each built service gets the lab's name, no `build.tags`, and Kovo's copy of its Dockerfile (`lab-build-folder.mjs`)
 //   up         the services that use a built image, by `build:` or only by the same `image:`, run it under the lab's name and
 //              never pull it (no registry has it)
 //   the rest   a service with only `image:` uses what is there; Compose pulls what is missing, also when the lab file asks
@@ -24,8 +24,8 @@ import { recordPulledImage } from './stack-files.mjs'
 const NAME_PART = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/
 /** The pull policies that leave an image that is there alone. */
 const KEEPS_IMAGE = new Set([undefined, null, '', 'missing', 'if_not_present', 'never'])
-/** Stands for the tag that empties a list an override could only add to; no JSON string holds it unescaped. */
-const NO_TAGS = '\u0000no-tags'
+/** Stands for the YAML tag that drops what the lab file has, where an override could only add; no JSON string holds it unescaped. */
+const DROPPED = '\u0000dropped'
 
 /** @param {string} project @param {string} service */
 function ownName(project, service) {
@@ -54,19 +54,25 @@ export function labImageNames(model, project) {
 }
 
 /**
- * The `docker compose build` override: the lab's image names, added to the base images' build contexts.
+ * The `docker compose build` override: the lab's image names and Dockerfiles, added to the base images' build contexts.
  * @param {string | null} contexts `stageBaseImages` JSON @param {LabModel} model @param {LabImageNames} names
+ * @param {Record<string, string>} dockerfiles per service: the path of the one to build from instead (`stageBuildFolders`)
  * @returns {string} YAML
  */
-export function labBuildOverride(contexts, model, names) {
+export function labBuildOverride(contexts, model, names, dockerfiles) {
   const doc = contexts === null ? { services: {} } : JSON.parse(contexts)
   for (const [name, { build }] of Object.entries(model.services)) {
     if (!build) continue
     const own = (doc.services[name] ??= {})
     own.image = names[name]
-    if (build.tags?.length > 0) own.build = { ...own.build, tags: NO_TAGS }
+    if (build.tags?.length > 0) own.build = { ...own.build, tags: DROPPED }
+    const dockerfile = dockerfiles[name]
+    if (dockerfile === undefined) continue
+    // Compose fills in `$` variables in an override too, and refuses a Dockerfile given both as a path and as text.
+    own.build = { ...own.build, dockerfile: dockerfile.replaceAll('$', '$$$$') }
+    if (build.dockerfile_inline !== undefined) own.build.dockerfile_inline = DROPPED
   }
-  return JSON.stringify(doc).replaceAll(JSON.stringify(NO_TAGS), '!reset []')
+  return JSON.stringify(doc).replaceAll(JSON.stringify(DROPPED), '!reset []')
 }
 
 /**

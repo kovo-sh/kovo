@@ -6,6 +6,7 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { planLab } from './lab-plan.mjs'
+import { standingLab } from './lab-standing.mjs'
 import { saveLabEntry } from './lab-state.mjs'
 import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
@@ -95,8 +96,13 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const task = labBootTask(repo, {
       composeFile, service: flags.service ?? null, port, projectId, learnBuildHosts: flags['learn-build-hosts'] ?? false,
     })
+    // One call too many after "healthy" must not start the lab again; what asks for a new start always gets one.
+    const anew = flags.force || task.learnBuildHosts
+    const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
-    const poll = await pollLabTask(ctx, home, task, deps, deadline, 'agent')
+    const poll = standing !== null
+      ? { kind: /** @type {const} */ ('finished'), result: standing }
+      : await pollLabTask(ctx, home, task, deps, deadline, 'agent')
     const source = bootSource(home, repo, ctx.now(), poll)
     if (poll.kind === 'running') {
       return emit(
@@ -124,7 +130,10 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
     const routes = result.vendors.flatMap(v => v.routes)
     const routed = routes.length ? ` Routed inside the lab: ${routes.join(', ')}.` : ''
-    const notes = `${openHereText(result)}${vendors}${routed}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
+    const still = standing === null
+      ? ''
+      : ' It still runs as the last boot left it, so nothing was started; to start it again anyway, add `--force`.'
+    const notes = `${still}${openHereText(result)}${vendors}${routed}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
     return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
       remediation('Continue setup'),
     ])

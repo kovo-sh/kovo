@@ -8,7 +8,8 @@
 //   build     the engine pulls the Dockerfiles' base images on its normal network (`lab-base-images.mjs`), then
 //             `docker compose build <service>` per built service (failures carry that service's build log), with
 //             Kovo's buildx builder on a sealed build network (`lab-build.mjs`: package registries and listed hosts
-//             only; the first build learns its hosts, `lab-build-hosts.mjs`) reading those images as named build contexts
+//             only; the first build learns its hosts, `lab-build-hosts.mjs`) reading those images as named build contexts;
+//             files in `.kovo/` that a build does not use stay out of its build folder (`lab-build-folder.mjs`)
 //   start     `docker compose up -d --wait` in the lab's own project networks, made internal on fixed subnets
 //             (`lab-dns.mjs`): Kovo's egress gate is the only way out and the lab's name server, to hosts listed in
 //             `.kovo/lab.json`; the result reports every blocked host
@@ -63,6 +64,7 @@ import { buildHostsNote, buildReach, settleBuildHosts } from './lab-build-hosts.
 import { baseImagesLabel, planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { labBuildOverride, labImageNames, recordingPulls, withLabImages } from './lab-image-names.mjs'
 import { diagnoseBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
+import { stageBuildFolders } from './lab-build-folder.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn } from './lab-clerk.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
@@ -109,6 +111,7 @@ import {
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
+import { toWslPath } from './runtime/windows-engine.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 
 export {
@@ -400,6 +403,13 @@ async function bootLab(ctx, input, secrets, egress) {
     return failed('build', pulled.fixBy, services, pulled.reason)
   }
   egress.registries = baseImages.registries
+  const dir = join(pulled.dir, 'dockerfiles')
+  const engineDir = source.kind === 'distro' ? toWslPath(dir) : dir
+  const folders = await stageBuildFolders(model, { root: labRoot, hostRoot: repoDir, shown, git, dir, engineDir })
+  if (folders.kind === 'failed') {
+    rmSync(pulled.dir, { recursive: true, force: true })
+    return failed('build', folders.fixBy, [], redactText(folders.reason))
+  }
   const reach = buildReach(prepared.buildHosts, input.learnBuildHosts)
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
     project, externalServices, reach, fakedHosts: [...faked], net,
@@ -410,10 +420,10 @@ async function bootLab(ctx, input, secrets, egress) {
     const logs = gate.logTail.length === 0 ? [] : [{ name: 'kovo-builder', healthy: false, logTail: gate.logTail }]
     return failed('build', 'kovo', logs, gate.reason)
   }
-  // The base images' layouts as named build contexts (`lab-base-images.mjs`) and the lab's own names for what is built
-  // (`lab-image-names.mjs`), on stdin like the `up` override.
+  // The base images' layouts as named build contexts (`lab-base-images.mjs`), the Dockerfiles with their ignore files and the
+  // lab's own names for what is built (`lab-image-names.mjs`), on stdin like the `up` override.
   const names = labImageNames(model, project)
-  const buildInput = Buffer.from(labBuildOverride(pulled.override, model, names))
+  const buildInput = Buffer.from(labBuildOverride(pulled.override, model, names, folders.dockerfiles))
   let ended = /** @type {{ report: EgressReport, hosts: BuildHostsReport } | null} */ (null)
   /** Remove the builder and its gate and settle the build hosts, once. @param {boolean} completed every image was built */
   const endBuild = async completed => {
@@ -456,7 +466,12 @@ async function bootLab(ctx, input, secrets, egress) {
         const fault = diagnoseRegistryFault(`Building ${name}`, buildkitErrors(output(built)))
         if (fault.kind === 'network') return failed('build', 'network', services, fault.hint)
         if (own) return ownBuildFailed(ctx, name, services)
-        const hint = `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.`
+        // A path the build put together itself (`$DIR/build.sh`) is one that Kovo could not see.
+        const unseen = folders.dockerfiles[name] !== undefined && output(built).includes('.kovo/')
+          ? ' If the log misses a file in .kovo/: an image gets only those whose path (`.kovo/<file>`) the Dockerfile, the lab ' +
+            "file or the app's code names, and never Kovo's own (`.env`, `lab.json`, the lab file)."
+          : ''
+        const hint = `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.${unseen}`
         return failed('build', 'compose_file', services, hint)
       }
     }
