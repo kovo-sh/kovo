@@ -452,9 +452,12 @@ describe('the frontier of one judged row', () => {
     } as const
     const graph = await plant.introspect(signal)
     const { upkeep } = await captureDbRowSnapshot(plant, targets, context, signal, graph)
-    assert.deepEqual(new Map(upkeep.map(u => [u.row.table, u.counts])), new Map([
-      ['copies', []],
-      ['note_teams', ['note_id', 'team']],
-    ]))
+    assert.deepEqual(
+      new Map(upkeep.map(u => [u.row.table, u.counts])),
+      new Map([
+        ['copies', []],
+        ['note_teams', ['note_id', 'team']],
+      ]),
+    )
   })
 })

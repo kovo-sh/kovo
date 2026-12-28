@@ -33,7 +33,12 @@ import type { DrainScope } from './db-plant-read-session.ts'
 import { linkIntegrityOf, projectLinkCatalog, upwardFkEdgesOf } from './db-catalog-facts.ts'
 import { unreadableTablesOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
-import { classifyLocated, type Classified, type Located, type ReadFocus } from './lab-db-row-frontier-batch.ts'
+import {
+  classifyLocated,
+  type Classified,
+  type Located,
+  type ReadFocus,
+} from './lab-db-row-frontier-batch.ts'
 import { keyedRowSelect, readRowKey, type ObservedRowTarget } from './lab-db-row-frontier.ts'
 import {
   observeRow,
