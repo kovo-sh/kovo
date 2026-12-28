@@ -28,10 +28,12 @@ const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in '
  * What the checked page refused after Kovo signed in: the `session` (401: it may not read the browser's), or this
  * `account` (403: it knows who asks and says no). `none`: the sign-in itself failed, or nothing proves it worked. The
  * server opens that page (and so reports its status) only after the sign-in step succeeded, and a sign-in that failed on a
- * step carries what the browser saw there. A stored credential (cookie, header, imported session) never signed in here.
+ * step carries what the browser saw there. A stored credential (cookie, header, imported session) never signed in here, so
+ * only the server's own proof (`stillGoodAt`) says so of one.
  * @param {SignInCheck} check @param {PersonaView} persona @returns {'none' | 'session' | 'account'}
  */
 function refusedAfterSignIn(check, persona) {
+  if (check.stillGoodAt !== null) return 'account'
   if (persona.authKind !== 'login' || persona.accountKey === null) return 'none'
   const seen = check.signIn
   const signedIn = seen === null || (seen.step === 'completion' && seen.errorResponses.length === 0
@@ -94,12 +96,13 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
 /**
  * @typedef {{ outcome: string, origin: string | null, path: string | null, method: 'GET' | 'POST' | null, httpStatus: number | null,
  *   retryAfterSec: number | null, session: 'reused' | 'signed_in' | null,
- *   signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null }} SignInCheck
+ *   signIn: import('./persona-sign-in-observed.mjs').SignInObservation | null, stillGoodAt: string | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
  *   has its page and status in `signIn`); `outcome` is the server's, `page_refused`
  *   ({@link refusedAfterSignIn} `account`) or `page_missing` (404 or 405); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none;
  *   `session`: whether the check reused the session Kovo held or signed in, null for neither (a stored cookie or token, a
- *   sign-in that failed, or a server that does not say)
+ *   sign-in that failed, or a server that does not say); `stillGoodAt`: the page of the last good check, when it still
+ *   answers the session this page refused, so that check still counts
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
@@ -117,8 +120,9 @@ const SESSION_TEXT = Object.freeze({
 })
 
 /** A check that never opened a page. @param {string} outcome @returns {SignInCheck} */
-const unopenedCheck = outcome =>
-  ({ outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, session: null, signIn: null })
+const unopenedCheck = outcome => ({
+  outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, session: null, signIn: null, stillGoodAt: null,
+})
 
 /**
  * The verdict of a persona whose sign-in email or username another persona already has: Kovo asks for no sign-in, which
@@ -176,6 +180,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     retryAfterSec: typeof result?.retryAfterSec === 'number' ? result.retryAfterSec : null,
     session: result?.session === 'reused' || result?.session === 'signed_in' ? result.session : null,
     signIn: parseSignInObservation(result?.signIn),
+    stillGoodAt: typeof result?.stillGoodAt === 'string' ? result.stillGoodAt : null,
   }
   // The server's observation (`authHint`) is said once, in the message.
   const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
@@ -256,7 +261,8 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     // The server's hint for a 403 blames the credentials, which the finished sign-in proved right.
     return { status: 'error', check: { ...check, outcome: 'page_refused' }, say: handles => ({
       message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
-        + '(likely the role), so the sign-in page and the secret are not the problem.',
+        + '(likely the role), so the sign-in page and the secret are not the problem.'
+        + (check.stillGoodAt === null ? '' : ` The last good check, on ${check.stillGoodAt}, still passes and still counts.`),
       fixes: nameOther(handles, 'Test a page this role may open'),
       facts: null,
     }) }

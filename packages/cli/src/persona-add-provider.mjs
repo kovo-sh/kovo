@@ -1,5 +1,6 @@
 // The lab's sign-in provider for `kovo persona add`: its Clerk (and the user `--create-in-clerk` makes there), and whether
 // a login account signs in through the provider or with what the app mails it.
+import { randomUUID } from 'node:crypto'
 import { createClerkUser, personaClerk } from './lab-clerk.mjs'
 import { MAIL_SIGN_INS, readLabMailAccounts, readLabSignIn } from './lab-idp.mjs'
 import { personaLab } from './persona-context.mjs'
@@ -55,11 +56,11 @@ export async function viaSignInProvider(ctx, flags, home, project) {
  * password. When Clerk refuses, the persona is removed again, so no persona is left without a Clerk user (and no Clerk
  * user is ever left with a password nobody knows).
  * @param {SecretIo} io @param {string} secretKey @param {string} email @param {string} password
- * @param {() => Promise<unknown>} removePersona
+ * @param {() => Promise<unknown>} removePersona @returns {Promise<string>} the user's id in Clerk
  */
 export async function createClerkUserForPersona(io, secretKey, email, password, removePersona) {
   const user = await createClerkUser(io.fetch, secretKey, email, password)
-  if (user.kind === 'ready') return
+  if (user.kind === 'ready') return user.id
   const undone = await removePersona().then(() => 'Kovo removed the persona it had just added',
     error => `Kovo could not remove the persona it had just added (${scrub(error?.message ?? error, password)}): remove it `
       + 'with kovo persona remove')
@@ -70,14 +71,37 @@ export async function createClerkUserForPersona(io, secretKey, email, password, 
  * What `--create-in-clerk` did, and in whose Clerk instance. Without a registered sign-in provider (`signIn` null: no
  * publishable key at hand) it promises no answered code.
  * @param {Extract<import('./lab-clerk.mjs').PersonaClerk, { kind: 'clerk' }>} clerk @param {string} email
+ * @param {string} userId
  */
-export function clerkUserNote(clerk, email) {
-  const made = ` Kovo created the Clerk user ${email} (a Clerk test address)`
+export function clerkUserNote(clerk, email, userId) {
+  const made = ` Kovo created the Clerk user ${email} (a Clerk test address; user id ${userId})`
   if (clerk.devApp === 'kovo') return `${made}.`
   const code = clerk.signIn === null ? '' : ", and Kovo answers its email-code step with Clerk's fixed development code"
   return `${made} in your own Clerk development instance, where it stays until you delete it. Clerk sends no email to a `
     + `+clerk_test address${code}.`
 }
+
+/**
+ * What the server stores of an account, whatever it signs in with.
+ * @param {PersonaProject} project @param {import('./lab-persona-labels.mjs').PersonaLabels & { handle: string }} labels
+ * @param {string[]} origins
+ */
+export const newPersona = (project, { handle, tenant, privilege, role }, origins) => ({
+  requestId: randomUUID(), projectId: project.projectId, handle, roleLabel: role ?? privilege ?? '',
+  tenantRef: tenant, privilege, originAllowlist: origins, canaryMarkers: [],
+})
+
+/**
+ * How a login account signs in. @param {Record<string, any>} flags @param {{ email: string, signInWith?: 'username' }} name
+ * @param {Awaited<ReturnType<typeof viaSignInProvider>>} via
+ */
+export const loginConfigOf = (flags, name, via) => ({
+  adapter: flags.adapter ?? 'browser_session', ...name,
+  ...(via.kind === 'no' ? {} : { signInVia: via.signInVia }),
+  ...(via.kind === 'mail' && via.hint !== null ? { mailHint: via.hint } : {}),
+  ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }),
+  ...(flags['verify-path'] === undefined ? {} : { verifyPath: flags['verify-path'] }),
+})
 
 /** Replace every occurrence of the secret in a server message before it is shown. */
 export const scrub = (text, secret) => (secret ? String(text).split(secret).join('[redacted]') : String(text))

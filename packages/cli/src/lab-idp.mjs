@@ -25,6 +25,7 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { GATE_PORT } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
 import { lastLine } from './lab-network.mjs'
+import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
@@ -110,10 +111,10 @@ const SIGN_IN_PROVIDERS = Object.freeze({
 })
 const KINDS = /** @type {SignInKind[]} */ (Object.keys(SIGN_IN_PROVIDERS))
 const SIGN_IN_KEYS = [...KINDS, 'accounts', 'claimNames', 'mail']
-const MAIL_ACCOUNT_KEYS = ['email', 'via', 'hint']
+const MAIL_ACCOUNT_KEYS = ['email', 'via', 'hint', 'persona']
 /** How an account signs in with what the app mails it (`mailSignIns` in `src/domain/persona.ts`). */
 export const MAIL_SIGN_INS = Object.freeze(/** @type {const} */ (['mail-link', 'mail-code']))
-const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd', 'provider']
+const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd', 'provider', 'persona']
 
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isTextList = v => Array.isArray(v) && v.every(isText)
@@ -145,6 +146,8 @@ function parseMailAccounts(raw) {
     if (unknown !== undefined) return wrong(`${at} has "${unknown}"; such an account takes ${MAIL_ACCOUNT_KEYS.join(', ')}`)
     const { email, via, hint = null } = a
     if (hint !== null && !isText(hint)) return wrong(`${at}.hint must be a part of the link, or the words right before the code`)
+    const labels = parsePersonaLabels(a.persona)
+    if (labels.kind === 'wrong') return wrong(`${at}${labels.why}`)
     if (accounts.some(b => b.email === email)) return wrong(`.mail lists ${email} twice`)
     accounts.push({ email, via, hint })
   }
@@ -204,6 +207,8 @@ export function readLabSignIn(repo) {
     const kinds = providers.map(p => p.kind)
     if (provider !== null && !kinds.includes(provider))
       return invalid(`${at}.provider must be one signIn turns on (${kinds.join(', ')})`)
+    const labels = parsePersonaLabels(a.persona)
+    if (labels.kind === 'wrong') return invalid(`${at}${labels.why}`)
     if (accounts.some(b => b.email === email)) return invalid(`.accounts lists ${email} twice`)
     if (mail.accounts.some(b => b.email === email))
       return invalid(` lists ${email} in both \`accounts\` and \`mail\`: keep the one it signs in with`)

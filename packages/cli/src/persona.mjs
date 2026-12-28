@@ -8,7 +8,10 @@ import {
   checkAddFlags, checkLoginUrlOrigin, mailAccountSecret, mailSignInFixes, PROCESS_IO, readSecret, readStorageState, userPromptCommand,
   withPipedBody,
 } from './persona-add-input.mjs'
-import { clerkUserNote, createClerkUserForPersona, labClerk, scrub, viaSignInProvider } from './persona-add-provider.mjs'
+import { addLabAccounts } from './persona-add-lab-accounts.mjs'
+import {
+  clerkUserNote, createClerkUserForPersona, labClerk, loginConfigOf, newPersona, scrub, viaSignInProvider,
+} from './persona-add-provider.mjs'
 import {
   connect, labAppOrigin, noPositionals, personaLab, personaProject, personaRef, pickPersona, textEmit, usage,
 } from './persona-context.mjs'
@@ -83,6 +86,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
 /**
  * `kovo persona add …`: register one test account on the project. Without a secret source (or with
  * `--secret-prompt` and no terminal) it stops with `needs_human` and the exact command the user runs themselves.
+ * `--all-lab-accounts` registers every account of the lab file instead (persona-add-lab-accounts.mjs).
  * @param {SecretIo} [io]
  */
 export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
@@ -97,6 +101,10 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const origins = personaOrigins(detail, (flags.origin ?? []).map(o => normalizeOrigin(o)), app)
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
     checkLoginUrlOrigin(ctx, flags['login-url'], origins)
+    if (kind === 'lab_accounts') {
+      const reader = agentEmit === null ? 'terminal' : 'envelope'
+      return addLabAccounts(ctx, flags, conn, { project, detail, origins, reader }, emit)
+    }
     const clerk = await labClerk(ctx, resolveHome(ctx, flags.dir), project)
     if (flags['create-in-clerk'] && clerk.kind === 'none') {
       throw usage('--create-in-clerk needs a lab that runs Clerk in test mode (`kovo lab vendor clerk --use test`, then '
@@ -111,15 +119,15 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const email = flags['create-in-clerk'] ? clerkTestAddress(flags.email) : flags.email
     // The server keeps the sign-in name in `email`, whichever it is; `signInWith` marks a username.
     const signInName = flags.username === undefined ? { email } : { email: flags.username, signInWith: 'username' }
-    const roleLabel = flags.role ?? flags.privilege ?? ''
-    const base = {
-      requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel,
-      tenantRef: flags.tenant ?? null, privilege: flags.privilege ?? null, originAllowlist: origins, canaryMarkers: [],
-    }
+    const base = newPersona(project, {
+      handle: flags.handle, tenant: flags.tenant ?? null, privilege: flags.privilege ?? null, role: flags.role ?? null,
+    }, origins)
     const verifyPath = flags['verify-path'] === undefined ? {} : { verifyPath: flags['verify-path'] }
     let created
     /** @type {string | null} */
     let sentKey = null
+    /** @type {string | null} */
+    let clerkUserId = null
     const viaProvider = kind === 'login' ? await viaSignInProvider(ctx, flags, resolveHome(ctx, flags.dir), project) : { kind: /** @type {const} */ ('no') }
     if (kind === 'storage_state') {
       const storageState = readStorageState(ctx, flags['storage-state'])
@@ -142,12 +150,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
         return emit('needs_human', message, { projectId: project.projectId, handle: flags.handle },
           [{ text: 'The user runs this in their own terminal', command }, ...byMail])
       }
-      const loginConfig = {
-        adapter: flags.adapter ?? 'browser_session', ...signInName,
-        ...(viaProvider.kind === 'no' ? {} : { signInVia: viaProvider.signInVia }),
-        ...(viaProvider.kind === 'mail' && viaProvider.hint !== null ? { mailHint: viaProvider.hint } : {}),
-        ...(flags['login-url'] === undefined ? {} : { loginUrl: flags['login-url'] }), ...verifyPath,
-      }
+      const loginConfig = loginConfigOf(flags, signInName, viaProvider)
       const input = {
         ...base, authKind: kind, secret: secret.value,
         ...(kind === 'login' ? { loginConfig } : verifyPath), ...(kind === 'header' ? { headerName: flags['header-name'] } : {}),
@@ -160,7 +163,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       sentKey = sentCredentialKey(kind, flags['header-name'], secret.value)
       if (clerk.kind === 'clerk' && flags['create-in-clerk'] && typeof created?.id === 'string') {
         const personaId = created.id
-        await createClerkUserForPersona(io, clerk.secretKey, email, secret.value, () =>
+        clerkUserId = await createClerkUserForPersona(io, clerk.secretKey, email, secret.value, () =>
           rpcCall(ctx, conn, 'removePersona', { requestId: randomUUID(), projectId: project.projectId, personaId }))
       }
     }
@@ -173,11 +176,11 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const duplicate = duplicateOf(personas, persona.id, sent)
     const data = {
       projectId: project.projectId, persona, duplicateOf: duplicateHandles(duplicate),
-      coverage: personaCoverage(personas, project.projectId, sent, ctx),
+      coverage: personaCoverage(personas, project.projectId, sent, ctx), ...(clerkUserId === null ? {} : { clerkUserId }),
     }
     const test = kovoCommand(['persona', 'test', persona.handle, '--project', project.projectId], ctx)
-    const clerkUser = clerk.kind === 'clerk' && flags['create-in-clerk'] ? clerkUserNote(clerk, email) : ''
-    const noRole = roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
+    const clerkUser = clerk.kind === 'clerk' && clerkUserId !== null ? clerkUserNote(clerk, email, clerkUserId) : ''
+    const noRole = base.roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
     const provider = viaProvider.kind === 'listed'
       ? ` Kovo signs it in through the lab's ${viaProvider.signInVia === 'sso' ? '' : `${viaProvider.signInVia} `}sign-in provider, `
         + 'because `signIn.accounts` in .kovo/lab.json lists it.'

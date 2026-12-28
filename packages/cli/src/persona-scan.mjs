@@ -112,9 +112,12 @@ function signInNameOf(p) {
   if (name === '') return { signInWith: null, accountKey: null }
   const saved = p.loginConfig.signInWith
   const signInWith = saved === 'email' || saved === 'username' ? saved : name.includes('@') ? 'email' : 'username'
-  const identity = signInWith === 'email' ? name.toLowerCase() : name
-  return { signInWith, accountKey: createHash('sha256').update(identity).digest('hex') }
+  return { signInWith, accountKey: signInWith === 'email' ? emailAccountKey(name) : digest(name) }
 }
+
+const digest = (/** @type {string} */ name) => createHash('sha256').update(name).digest('hex')
+/** The `accountKey` of whoever signs in with this address. @param {string} email */
+export const emailAccountKey = email => digest(email.trim().toLowerCase())
 
 /** @param {any} detail `projectData()` result, or null for a project that does not exist yet @returns {PersonaView[]} */
 export function personaViews(detail) {
