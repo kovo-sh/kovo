@@ -264,6 +264,22 @@ export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train counterexample-falsifica
   Also require that the diff's tests/** changes include a negative-path test (wrong ejection/refusal/hold, torn row,
   or emergency lane) for the changed behavior.`
 
+/** What a user installs and runs: a package's code and shipped assets, and the install scripts. */
+export const SHIPPED_CLI_RE =
+  /^(?:packages\/[^/]+\/(?:src|bin|assets)\/|install\/[^/]+\.(?:sh|ps1)$)/
+
+/** Rendered by scripts/opus-diff-review.mjs only when a shipped CLI path is in the diff. */
+export const SHIPPED_CLI_RULE_TEXT = `Shipped-CLI scope (P0 when proven, report as ruleId "R6"):
+  packages/** and install/** run on a user's own machine, outside our sandbox, often with their Docker or root access.
+  Trace every changed command and path, and prove or falsify each of these failure modes:
+  (a) data loss: it deletes, overwrites, stops or resets a container, image, volume, network, file, directory, service
+      or setting that Kovo did not create, or that the code cannot prove Kovo created;
+  (b) weaker isolation: a sandbox, seccomp, capability, mount, port or egress limit is loosened, or a privileged command
+      takes a value that is not checked;
+  (c) false success: an interrupted, failed or repeated install, update or uninstall is reported as done, or leaves a
+      state the next run cannot repair.
+  R1 for these files: a live caller in packages/**, install/**, src/, worker/ or scripts/ is a production caller.`
+
 /** Greedy word wrap of `text` behind `prefix`; continuation lines get `indent`. */
 export function wrapContractLine(
   prefix: string,

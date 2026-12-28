@@ -58,7 +58,9 @@ import { clearOutage, recordOutage } from './lib/review-proxy-outage.mts'
 import {
   REVIEWER_KILL_GRACE_MS, describeSpawnFailure, resolveSpawnCommand, signalGroup, unresolvedSpawnReason,
 } from './lib/reviewer-spawn.mts'
-import { SEAM_SEVERITY_CONTRACT_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, TRAIN_PRODUCTION_RE } from './lib/seam-rules-contract.mts'
+import {
+  SEAM_SEVERITY_CONTRACT_TEXT, SHIPPED_CLI_RE, SHIPPED_CLI_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, TRAIN_PRODUCTION_RE,
+} from './lib/seam-rules-contract.mts'
 import {
   FRAMEWORK_HEURISTIC_RULE_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, REVIEWER_RULES_TEXT, RULE_SPAN, SHARED_SPINE_RULE_TEXT,
   TEST_ASSERTION_DILUTION_RULE_TEXT, VERDICT_SHAPE, inFrameworkHeuristicScope,
@@ -118,11 +120,15 @@ function git(cwd, args) {
   return r.stdout
 }
 
-/** Production/infra paths the gate reviews: src/**, worker/**, scripts/** minus tests, docs, script-side JSON. */
+/**
+ * Production/infra paths the gate reviews: src/**, worker/**, scripts/** and what users install (SHIPPED_CLI_RE), minus
+ * tests, docs, script-side JSON and the shipped lockfiles.
+ */
 export function isProdFile(path) {
   const p = String(path).replace(/^\.\//, '')
-  if (!/^(src|worker|scripts)\//.test(p)) return false
   if (/\.md$/i.test(p)) return false
+  if (SHIPPED_CLI_RE.test(p)) return !p.endsWith('/package-lock.json')
+  if (!/^(src|worker|scripts)\//.test(p)) return false
   if (/\.json$/i.test(p) && p.startsWith('scripts/')) return false
   return true
 }
@@ -210,7 +216,8 @@ ${HARNESS_REAL_PROCESS_RULE_TEXT}
 ${SHARED_SPINE_RULE_TEXT}
 ${TEST_ASSERTION_DILUTION_RULE_TEXT}
 ${FRAMEWORK_HEURISTIC_RULE_TEXT}
-${files.some((f) => TRAIN_PRODUCTION_RE.test(f)) ? `${TRAIN_ADVERSARIAL_RULE_TEXT}\n` : ''}${GOLDEN_ARCH_REVIEWER_TEXT}
+${files.some((f) => TRAIN_PRODUCTION_RE.test(f)) ? `${TRAIN_ADVERSARIAL_RULE_TEXT}\n` : ''}${
+  files.some((f) => SHIPPED_CLI_RE.test(f)) ? `${SHIPPED_CLI_RULE_TEXT}\n` : ''}${GOLDEN_ARCH_REVIEWER_TEXT}
 Reply with STRICT JSON ONLY (no prose, no markdown fences), exactly this shape:
 ${VERDICT_SHAPE}
 Use "verdict":"PASS" with "findings":[] when nothing qualifies.
@@ -251,7 +258,8 @@ ${diff}
 /** Review-contract version for the verdict cache: any prompt/contract edit invalidates every cached verdict. */
 export const REVIEW_CONTRACT_VERSION = sha256(
   [buildPrompt.toString(), SEAM_SEVERITY_CONTRACT_TEXT, REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT,
-    TEST_ASSERTION_DILUTION_RULE_TEXT, FRAMEWORK_HEURISTIC_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, GOLDEN_ARCH_REVIEWER_TEXT,
+    TEST_ASSERTION_DILUTION_RULE_TEXT, FRAMEWORK_HEURISTIC_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, SHIPPED_CLI_RULE_TEXT,
+    GOLDEN_ARCH_REVIEWER_TEXT,
     VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES, REVIEW_MODEL]
     .join('\n'),
 ).slice(0, 16)
