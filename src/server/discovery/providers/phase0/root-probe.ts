@@ -6,7 +6,10 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { BrokerExchangeResult } from '../../../boundary/transport/broker.ts'
-import { classifyBrokerFailure } from '../../../boundary/transport/broker-denial.ts'
+import {
+  classifyBrokerFailure,
+  type BrokerFailure,
+} from '../../../boundary/transport/broker-denial.ts'
 import { liveHostRuntime } from '../../../core/fx/host-runtime.ts'
 import { headerCI } from '../../../core/http/header-read.ts'
 import { serviceDescTargets } from '../../../core/http/link-relations.ts'
@@ -74,6 +77,20 @@ function sameOriginRedirectPaths(origin: string, ex: BrokerExchangeResult): stri
   if ((ex.redirectPaths ?? []).length === 0 && finalPath === ex.pathAndQuery) return []
   const hops = ex.redirectOrigins.every(o => o === origin) ? (ex.redirectPaths ?? []) : []
   return [...new Set([...hops, ...(ex.finalOrigin === origin ? [finalPath] : [])])]
+}
+
+/** Whether the failed exchange had sent the origin a request: a later hop can be refused after the origin answered. */
+function reachedOrigin(failure: BrokerFailure): boolean {
+  switch (failure.kind) {
+    case 'denied':
+      return failure.denial.answered
+    case 'circuit_open':
+      return failure.circuit.wire === 'sent'
+    case 'other':
+      return true
+    default:
+      return assertNever(failure, 'BrokerFailure')
+  }
 }
 
 /** Probe `origin` (root first, calibration paths only when needed) and classify its liveness. */
@@ -164,8 +181,7 @@ export async function probeOriginLiveness(
       }
     } catch (err) {
       const failure = classifyBrokerFailure(err)
-      // A refusal or an open circuit sent nothing (a refused redirect settles as the origin's own 3xx).
-      if (status === null && failure.kind === 'other') noteRequest()
+      if (status === null && reachedOrigin(failure)) noteRequest()
       if (params.signal.aborted) return stopped('aborted')
       switch (failure.kind) {
         case 'circuit_open':
