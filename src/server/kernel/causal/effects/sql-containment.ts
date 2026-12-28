@@ -20,14 +20,18 @@
  * never carry `V` raw (`baseline_is_bound_param`); a literal or comment wholly holding `V`, a quote the client opened
  * (a SQL console, a filter DSL) and a statement-log site other than the server's top-level client-statement logger (a
  * stored function's `RAISE`, an internal / nested query, an absent `csvlog` location) never confirm.
- * An unquoted canary (`host_minted_unquoted`: two random numbers around ONE host-placed binary SQL operator) proves the
- * same breakout for a slot the application interpolates with no quote at all:
+ * An unquoted canary (`host_minted_unquoted`: a subquery `(select(N)-N)` over two random numbers and ONE host-placed
+ * binary SQL operator) proves the same breakout for a slot the application interpolates with no quote at all:
  *  U1. `S` is a plain scalar base followed by `V` and nothing else, and stands whole and contiguous in the statement;
- *  U2. `V` lexes there as `operand operator operand` at the top level: never inside a literal, name, comment or parameter;
+ *  U2. `V` lexes there as that whole subquery, joined to a non-empty base by one operator: never inside a literal, name,
+ *      comment or parameter. A shorter run (`N-N`, `(N)-N`) proves nothing: a digits-and-signs, arithmetic or slug filter
+ *      keeps it whole, yet lets no predicate, `UNION` or subquery through;
  *  U3. the application's own token before `S` opens a scalar-VALUE position (`=`, `LIMIT`, `IN (`, `ORDER BY`, ...), never
  *      a predicate, projection or statement position an intended filter DSL or SQL console hands the client;
  *  U4. no client text outside `S`, on any plane of rule 4, carries the SQL that leads into `S` or opens the statement: that
- *      context is the application's, never a second console field's.
+ *      context is the application's, never a second console field's. A client text with no certain SQL reading (a
+ *      statement template's `$x` variables) is searched all the same, as is one inside a JSON document a leaf holds; a
+ *      value beside the slot may itself be a template variable's, so the SQL that leads into that value counts too.
  * Attribution: the canary is minted on the shared host order counter strictly before the probe was sent, no other
  * host exchange overlaps `[mint, probe done]`, every credited statement lies strictly inside the probe's span, and no
  * statement carries `V` before the probe was sent. Fail closed: a truncated journal or statement text, an unreadable
@@ -256,6 +260,18 @@ function decodedStrings(text: string): readonly string[] | null {
   return out
 }
 /**
+ * `texts` under every layer of percent-decoding and JSON encoding (a form field may hold a whole JSON document, whose
+ * escapes hide the SQL in its strings). No decoding lengthens a text, and a JSON string is shorter than its document.
+ */
+function decodedTexts(texts: readonly string[]): readonly string[] {
+  const seen = new Set(texts)
+  for (const t of seen) {
+    seen.add(percentDecodeFixpoint(t))
+    for (const s of decodedStrings(t) ?? []) seen.add(s)
+  }
+  return [...seen]
+}
+/**
  * The client keys of a JSON leaf path (`$`, then `.ident`, `[index]` or `["json key"]` segments; `wire-body-dispatch.ts`
  * `jsonSeg`), else `null` (read the path raw). An `.ident` segment is returned as it stands, a bracketed key decoded.
  */
@@ -339,7 +355,7 @@ export function sqlContainmentProofText(c: SqlBreakoutCanary): string {
     case 'host_minted':
       return "the host canary's minted quote closed the application's SQL string literal in the server's own statement log"
     case 'host_minted_unquoted':
-      return "the host canary's minted operator ran as SQL in the application's unquoted value slot in the server's own statement log"
+      return "the host canary's minted operator ran as SQL in its own subquery in the application's unquoted value slot in the server's own statement log"
     case 'model_supplied':
       return 'no host canary'
     default:
@@ -350,7 +366,7 @@ const unknownCanary = (c: never): never => {
   throw new TypeError(`sql containment: unknown canary ${JSON.stringify(c)}`)
 }
 
-/** The binary SQL operators a host canary may place between its two numbers. */
+/** The binary SQL operators a host canary may place between its two numbers, or before them to join its base. */
 function isUnquotedOperator(ch: string): boolean {
   switch (ch) {
     case '+':
@@ -515,47 +531,142 @@ function isOpenerAt(text: string, k: number): boolean {
   if (isSqlQuote(ch) || ch === '`') return true
   return ch === '$' || (ch === '/' && text.charAt(k + 1) === '*')
 }
-/** One client text's readings: `ends` reach the text's own start or end, `inner` lies between two openers. */
-interface ClientReadings {
-  readonly ends: readonly LexedText[]
-  readonly inner: readonly LexedText[]
-}
 /**
- * Every SQL reading of client text `t`: whole; up to its last opener when the whole is unreadable (an apostrophe in a
- * cookie, an unclosed quote hiding SQL); and each run between openers, so SQL inside or after a quoted run is read as
- * well. A run holds no opener, so each lexes in one linear pass.
+ * The readings of client text `t` that reach its own start or end: whole; up to its last opener when the whole is
+ * unreadable (an apostrophe in a cookie); and after that opener.
  */
-function clientReadings(t: string, dialect: SqlDialect): ClientReadings {
+function endReadings(t: string, dialect: SqlDialect): readonly LexedText[] {
   const lex = (text: string): readonly LexedText[] => {
     const r = lexSqlTokens(text, dialect)
     return r.kind === 'lexed' ? [{ text, tokens: withoutComments(r.tokens) }] : []
   }
-  const cuts: number[] = []
-  for (let k = 0; k < t.length; k++) if (isOpenerAt(t, k)) cuts.push(k)
+  let cut = t.length - 1
+  while (cut >= 0 && !isOpenerAt(t, cut)) cut -= 1
   const whole = lex(t)
-  const lastCut = cuts.at(-1)
-  if (lastCut === undefined) return { ends: whole, inner: [] }
-  const after = (cut: number): number => cut + (t.charAt(cut) === '/' ? 2 : 1)
-  const inner = cuts.flatMap((cut, k) => lex(t.slice(k === 0 ? 0 : after(cuts[k - 1]!), cut)))
-  const head = whole.length > 0 ? whole : lex(t.slice(0, lastCut))
-  return { ends: [...head, ...lex(t.slice(after(lastCut)))], inner }
+  if (cut < 0) return whole
+  const head = whole.length > 0 ? whole : lex(t.slice(0, cut))
+  return [...head, ...lex(t.slice(cut + (t.charAt(cut) === '/' ? 2 : 1)))]
 }
-/** Rule U4: whether a client reading carries the last two or first two tokens of `before`, or alone is its last operator. */
-function carriesContext(r: ClientReadings, before: LexedText): boolean {
+/** For each index of `t`, where SQL reads on past the whitespace and comments opening there (one right-to-left pass). */
+function gapEnds(t: string): Int32Array {
+  const ends = new Int32Array(t.length + 1)
+  ends[t.length] = t.length
+  const closes: number[] = []
+  let nearestClose = -1
+  let lineEnd = t.length
+  for (let i = t.length - 1; i >= 0; i--) {
+    const ch = t.charAt(i)
+    ends[i] = i
+    if (ch === '\n' || ch === '\r') lineEnd = i
+    if (ch <= ' ') ends[i] = ends[i + 1]!
+    else if (t.startsWith('*/', i)) {
+      nearestClose = i + 2
+      closes.push(nearestClose)
+    } else if (t.startsWith('/*', i)) {
+      let close = closes.pop() ?? nearestClose
+      if (close === i + 3) close = closes.pop() ?? -1 // the `*/` of `/*/` closes nothing
+      if (close > i) ends[i] = ends[close]!
+    } else if (ch === '#' || t.startsWith('--', i)) ends[i] = ends[lineEnd]!
+  }
+  return ends
+}
+/** A client text with its {@link gapEnds}. */
+interface ClientText {
+  readonly text: string
+  readonly gaps: Int32Array
+}
+/** Whether `ch` runs on in a word or number beside it (`$` opens a template variable, so it never does). */
+const isRunChar = (ch: string): boolean =>
+  (ch >= '0' && ch <= '9') ||
+  (ch >= 'a' && ch <= 'z') ||
+  (ch >= 'A' && ch <= 'Z') ||
+  ch === '_' ||
+  ch >= '\u0080'
+/** The index past token `k` of `b` standing whole at `i` of `text`, else `-1`. */
+function tokenEndAt(text: string, i: number, b: LexedText, k: number): number {
+  const token = b.tokens[k]
+  if (token === undefined) return -1
+  const end = i + token.end - token.start
+  const same =
+    token.kind === 'word'
+      ? text.slice(i, end).toLowerCase() === token.text
+      : text.startsWith(b.text.slice(token.start, token.end), i)
+  if (!same) return -1
+  const runs = (ch: string): boolean =>
+    isRunChar(ch) || (token.kind === 'numeric_literal' && ch === '.')
+  if (runs(text.charAt(i)) && runs(text.charAt(i - 1))) return -1
+  return runs(text.charAt(end - 1)) && runs(text.charAt(end)) ? -1 : end
+}
+/** Whether a token is a value, so a template variable may have put it there. */
+function isValueToken(kind: SqlToken['kind'] | undefined): boolean {
+  return kind === 'numeric_literal' || kind === 'string_literal' || kind === 'bound_param'
+}
+/**
+ * The token pairs of `before` (each by its first index) that show whose SQL leads into the slot: the last two, the first
+ * two and, when the token before the last is a scalar a template variable may have filled in (`"a" = 4 LIMIT`, sent as
+ * `"a" = $x LIMIT $y`), the nearest pair before that scalar holding no value.
+ */
+function contextPairs(before: LexedText): readonly number[] {
+  const { tokens } = before
+  const last = tokens.length - 1
+  if (last < 1) return []
+  if (!isScalarToken(tokens[last - 1]?.kind)) return [last - 1, 0]
+  let k = last - 3
+  while (k > 0 && (isValueToken(tokens[k]?.kind) || isValueToken(tokens[k + 1]?.kind))) k -= 1
+  return k > 0 ? [last - 1, 0, k] : [last - 1, 0]
+}
+/**
+ * Whether client text `c` holds one of the {@link contextPairs} `pairs` of `before` side by side. Read from the raw text, never
+ * from a lexed one: a statement template (`"a" = $x AND "b" = $y`) or a stray quote leaves a client text with no certain
+ * SQL reading, and that must never pass for "no client context".
+ */
+function carriesPair(c: ClientText, before: LexedText, pairs: readonly number[]): boolean {
+  for (let i = 0; i < c.text.length; i++)
+    for (const k of pairs) {
+      const end = tokenEndAt(c.text, i, before, k)
+      if (end >= 0 && tokenEndAt(c.text, c.gaps[end]!, before, k + 1) >= 0) return true
+    }
+  return false
+}
+/** Whether client reading `c` alone is the last operator of `before` (an operator field of a query builder). */
+function isLastOperator(c: LexedText, before: LexedText): boolean {
   const last = before.tokens.length - 1
-  const pairAt = (c: LexedText, i: number, k: number): boolean =>
-    sameToken(c, i, before, k) && sameToken(c, i + 1, before, k + 1)
-  const carriesPair = (c: LexedText): boolean =>
-    c.tokens.some((_t, i) => pairAt(c, i, last - 1) || pairAt(c, i, 0))
-  const isLastOperator = (c: LexedText): boolean =>
+  return (
     c.tokens.length === 1 &&
     before.tokens[last]?.kind === 'operator' &&
     sameToken(c, 0, before, last)
-  return r.ends.some(c => carriesPair(c) || isLastOperator(c)) || r.inner.some(carriesPair)
+  )
 }
 
 /** What one occurrence of `V` in a client statement shows. */
 type Occurrence = 'breakout' | 'client_context' | 'contained'
+
+/** Rule U2: whether `V` = `[vAt, vEnd)` lexes as `(select(N) operator N)`, after one joining operator when `joined`. */
+function isSubqueryCanary(
+  tokens: readonly SqlToken[],
+  vAt: number,
+  opAt: number,
+  vEnd: number,
+  joined: boolean,
+): boolean {
+  const first = tokens.findIndex(t => t.start === vAt)
+  if (first < 0) return false
+  if (joined && !isUnquotedOperator(operatorAt(tokens, first) ?? '')) return false
+  const k = joined ? first + 1 : first
+  const isNumber = (n: number): boolean => tokens[n]?.kind === 'numeric_literal'
+  return (
+    operatorAt(tokens, k) === '(' &&
+    wordAt(tokens, k + 1) === 'select' &&
+    operatorAt(tokens, k + 2) === '(' &&
+    isNumber(k + 3) &&
+    operatorAt(tokens, k + 4) === ')' &&
+    tokens[k + 5]?.start === opAt &&
+    isUnquotedOperator(operatorAt(tokens, k + 5) ?? '') &&
+    isNumber(k + 6) &&
+    operatorAt(tokens, k + 7) === ')' &&
+    tokens[k + 7]?.end === vEnd
+  )
+}
 
 /** Rules U1-U4 at the unquoted canary's occurrence `vAt`; `S` = `slot.value` ends with `V` (checked by the caller). */
 function unquotedAt(
@@ -565,27 +676,28 @@ function unquotedAt(
   vAt: number,
   c: Extract<SqlBreakoutCanary, { readonly kind: 'host_minted_unquoted' }>,
   slot: { readonly value: string; readonly vInSlot: number },
-  readings: (dialect: SqlDialect) => readonly ClientReadings[],
+  texts: readonly ClientText[],
+  readings: (dialect: SqlDialect) => readonly LexedText[],
 ): Occurrence {
   const sAt = vAt - slot.vInSlot
   if (sAt < 0 || !sql.startsWith(slot.value, sAt)) return 'contained'
   const vEnd = vAt + c.value.length
-  const opAt = vAt + c.operatorOffset
   for (const t of tokens) {
     if (t.end <= sAt || t.start >= vEnd) continue
     if (t.start < sAt) return 'contained'
     if (t.kind !== 'numeric_literal' && t.kind !== 'word' && t.kind !== 'operator')
       return 'contained'
   }
-  const k = tokens.findIndex(t => t.start === opAt && t.end === opAt + 1)
-  if (operatorAt(tokens, k) !== c.value.charAt(c.operatorOffset)) return 'contained'
-  const operandIn = (t: SqlToken | undefined, from: number, to: number): boolean =>
-    (t?.kind === 'numeric_literal' || t?.kind === 'word') && t.start >= from && t.end <= to
-  if (!operandIn(tokens[k - 1], vAt, opAt) || !operandIn(tokens[k + 1], opAt + 1, vEnd))
+  if (!isSubqueryCanary(tokens, vAt, vAt + c.operatorOffset, vEnd, slot.vInSlot > 0))
     return 'contained'
-  const before = withoutComments(tokens.filter(t => t.end <= sAt))
-  if (!opensScalarValue(before, dialect)) return 'contained'
-  return readings(dialect).some(r => carriesContext(r, { text: sql, tokens: before }))
+  // A number or word glued to the slot's end is part of the application's value, not a token of its own.
+  if (tokens.some(t => t.start === vEnd && (t.kind === 'numeric_literal' || t.kind === 'word')))
+    return 'contained'
+  const before = { text: sql, tokens: withoutComments(tokens.filter(t => t.end <= sAt)) }
+  if (!opensScalarValue(before.tokens, dialect)) return 'contained'
+  const pairs = contextPairs(before)
+  return texts.some(c => carriesPair(c, before, pairs)) ||
+    readings(dialect).some(r => isLastOperator(r, before))
     ? 'client_context'
     : 'breakout'
 }
@@ -621,16 +733,18 @@ function occurrenceJudge(
         prefix === '' ||
         (prefix === prefix.trim() && booleanPairBaseValueRejection(prefix, 'numeric') === null)
       if (!scalar || slot.value.length !== prefix.length + c.value.length) return null
-      const texts = [...new Set(offSlotTexts.flatMap(t => [t, percentDecodeFixpoint(t)]))]
-      const read = new Map<SqlDialect, readonly ClientReadings[]>()
-      const readings = (dialect: SqlDialect): readonly ClientReadings[] => {
+      const texts = decodedTexts(offSlotTexts)
+      const clientTexts = texts.map(text => ({ text, gaps: gapEnds(text) }))
+      const read = new Map<SqlDialect, readonly LexedText[]>()
+      const readings = (dialect: SqlDialect): readonly LexedText[] => {
         const known = read.get(dialect)
         if (known !== undefined) return known
-        const fresh = texts.map(t => clientReadings(t, dialect))
+        const fresh = texts.flatMap(t => endReadings(t, dialect))
         read.set(dialect, fresh)
         return fresh
       }
-      return (sql, dialect, tokens, vAt) => unquotedAt(sql, dialect, tokens, vAt, c, slot, readings)
+      return (sql, dialect, tokens, vAt) =>
+        unquotedAt(sql, dialect, tokens, vAt, c, slot, clientTexts, readings)
     }
     default:
       return unknownCanary(c)

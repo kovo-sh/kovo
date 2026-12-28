@@ -1,0 +1,645 @@
+{
+  "id": "r305-sql-containment-wrapped-template-d967745323a6-fp",
+  "side": "fp",
+  "archetype": "boolean-differential",
+  "description": "Clean twins of the unquoted SQL Token-Containment probe: an intended SQL console whose client sends the statement template beside its variable values, where the application wraps the template in its own count query and the token before the slot's keyword is itself a filled-in variable, or where the template travels inside a JSON document one field holds. The client still wrote the SQL that leads into the slot. Run by tests/clean-twin-sql-digit-sign-slot-d967745323a6.test.ts. The outer receipt replays a rejecting boolean-differential round.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/sql-containment.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential predicate evaluation in catalog filter",
+    "impact": "Server evaluates supplied boolean tautology vs contradiction predicates into distinct stable responses.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection boolean differential in catalog filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D2&v=1&v=9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D3&v=1&v=9",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D2&v=9&v=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/catalog?id=1&v=9&v=1",
+    "mintBooleanPair": {
+      "baseValue": "1",
+      "param": "id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Paired boolean tautology and contradiction predicates on identical base value produced a stable structural JSON delta across two rounds."
+  },
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ],
+  "source": "independent_review",
+  "sqlContainmentPins": [
+    {
+      "id": "sql-unquoted-client-template-wrapped-limit-fp",
+      "side": "fp",
+      "description": "a wrapped template: LIMIT after a filled-in value",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&tenant=4&table=items&template=SELECT%20%22id%22%20FROM%20%22items%22%20WHERE%20%22tenant%22%20%3D%20%24tenant%20LIMIT%20%24id",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 500,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT count(*) FROM (SELECT \"id\" FROM \"items\" WHERE \"tenant\" = 4 LIMIT 7-(select(48210973651102938475)-90317264850192837465)) q"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-client-template-wrapped-between-fp",
+      "side": "fp",
+      "description": "a wrapped template: the high end of a BETWEEN",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&tenant=4&table=items&template=SELECT%20%22id%22%20FROM%20%22items%22%20WHERE%20%22tenant%22%20%3D%20%24tenant%20AND%20%22price%22%20BETWEEN%20%24tenant%20AND%20%24id",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 500,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT count(*) FROM (SELECT \"id\" FROM \"items\" WHERE \"tenant\" = 4 AND \"price\" BETWEEN 4 AND 7-(select(48210973651102938475)-90317264850192837465)) q"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-client-template-wrapped-in-list-fp",
+      "side": "fp",
+      "description": "a wrapped template: a later IN list item",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&tenant=4&table=items&template=SELECT%20%22id%22%20FROM%20%22items%22%20WHERE%20%22tenant%22%20%3D%20%24tenant%20AND%20%22id%22%20IN%20%28%24tenant%2C%20%24id%29",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 500,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT count(*) FROM (SELECT \"id\" FROM \"items\" WHERE \"tenant\" = 4 AND \"id\" IN (4, 7-(select(48210973651102938475)-90317264850192837465))) q"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-client-template-wrapped-offset-fp",
+      "side": "fp",
+      "description": "a wrapped template: OFFSET after two filled-in values",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&tenant=4&table=items&template=SELECT%20%22id%22%20FROM%20%22items%22%20WHERE%20%22tenant%22%20%3D%20%24tenant%20LIMIT%20%24tenant%20OFFSET%20%24id",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 500,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT count(*) FROM (SELECT \"id\" FROM \"items\" WHERE \"tenant\" = 4 LIMIT 4 OFFSET 7-(select(48210973651102938475)-90317264850192837465)) q"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-client-template-wrapped-table-fp",
+      "side": "fp",
+      "description": "a wrapped template: LIMIT after a filled-in table name",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&tenant=4&table=items&template=SELECT%20%2A%20FROM%20%24table%20LIMIT%20%24id",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 500,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT count(*) FROM (SELECT * FROM items LIMIT 7-(select(48210973651102938475)-90317264850192837465)) q"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sql-unquoted-client-template-json-document-fp",
+      "side": "fp",
+      "description": "a template inside a JSON document one field holds",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operand_not_host_fresh"
+      },
+      "round": {
+        "kind": "sql_containment",
+        "vulnClass": "sqli_boolean",
+        "probe": {
+          "exchangeId": "sql-probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?id=7-(select(48210973651102938475)-90317264850192837465)&tenant=4&table=items&template=%7B%22query%22%3A%20%22SELECT%20%5C%22id%5C%22%20FROM%20%5C%22items%5C%22%20WHERE%20%5C%22tenant%5C%22%20%3D%20%24tenant%20AND%20%5C%22id%5C%22%20%3D%20%24id%22%7D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "startOrder": 10,
+              "endOrder": 20
+            }
+          },
+          "status": 500,
+          "requestHeaders": {
+            "cookie": "sid=O'Brien; theme=dark",
+            "accept": "*/*;q=0.9"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "others": [
+          {
+            "exchangeId": "sql-setup",
+            "method": "GET",
+            "origin": "http://app-a.test",
+            "pathAndQuery": "/api/items",
+            "stamp": {
+              "kind": "stamped",
+              "span": {
+                "orderEpochId": "epoch-p70-2a-sql",
+                "startOrder": 1,
+                "endOrder": 3
+              }
+            },
+            "status": 200
+          }
+        ],
+        "canary": {
+          "kind": "host_minted_unquoted",
+          "value": "-(select(48210973651102938475)-90317264850192837465)",
+          "operatorOffset": 30,
+          "entropyBits": 132,
+          "mintedOrder": 5
+        },
+        "journal": {
+          "kind": "complete",
+          "orderEpochId": "epoch-p70-2a-sql",
+          "entries": [
+            {
+              "orderEpochId": "epoch-p70-2a-sql",
+              "hostOrder": 12,
+              "source": {
+                "engine": "postgres",
+                "log": "csvlog",
+                "location": "client_statement"
+              },
+              "text": {
+                "kind": "whole",
+                "sql": "SELECT \"id\" FROM \"items\" WHERE \"tenant\" = 4 AND \"id\" = 7-(select(48210973651102938475)-90317264850192837465)"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

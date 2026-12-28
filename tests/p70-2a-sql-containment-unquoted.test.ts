@@ -1,7 +1,7 @@
 /**
  * @kernel
  * SQL Token-Containment Law, unquoted canary (`kernel/causal/effects/sql-containment.ts` rules U1-U4): a host-minted
- * `number operator number` run confirms only where the application itself interpolates one scalar value with no quote.
+ * `(select(number) operator number)` subquery confirms only where the application itself interpolates one scalar value with no quote.
  * Pins: `tests/parity/corpus/r305-p70-2a-sql-containment-unquoted-{fp,tp}.json` `sqlContainmentPins`, plus inline
  * canary-spec, attribution and KIS capsule checks. All fixtures are synthetic (`app-a`).
  */
@@ -121,6 +121,17 @@ describe('unquoted SQL Token-Containment: canary spec, attribution and context',
       assert.equal(withPair(text).confirmed, true, text)
     for (const text of ['where id =', '=', 'SELECT id', "'x' id =", 'id /* c */ ='])
       assert.equal(withPair(text).reasonCode, 'operand_not_host_fresh', text)
+  })
+  it('a filled-in value beside the slot widens the context to the SQL before it, and no further', () => {
+    const withText = (text: string) =>
+      settle(r => {
+        editSql(r, q => q.replace('WHERE id = ', 'WHERE tenant = 4 LIMIT '))
+        r.probe.pathAndQuery += `&x=${encodeURIComponent(text)}`
+      })
+    for (const text of ['id, title', 'tenant', '4', '{"sort":"title","limit":4}', 'items where'])
+      assert.equal(withText(text).confirmed, true, text)
+    for (const text of ['tenant = $x LIMIT $y', '{"q":"tenant\\n= $x"}'])
+      assert.equal(withText(text).reasonCode, 'operand_not_host_fresh', text)
   })
   it('a client text of many openers is read in linear time', () => {
     const v = settle(r => void (r.probe.pathAndQuery += `&x=${"%27'$".repeat(50_000)}1%20id%20=`))
