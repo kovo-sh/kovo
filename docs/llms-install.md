@@ -31,6 +31,7 @@ a raw URL to fetch at that moment.
   (the envelope has no top-level `message`).
 - When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written (one that updates Kovo
   is an installer or npm line instead), except a line Kovo says the user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
+  For a line with `sudo`, `doas`, `su` or `pkexec`, only `adminLine` in `data` says who runs it (step 2, "One-time sandbox script").
 - An entry whose `command` is `null` is something to do first, usually by the user or an admin of this computer: write its
   `remediation[].message` out in full in your reply and wait until they say it is done. Only then run the `command` of
   a later entry; running that one first only brings the same answer again.
@@ -145,19 +146,28 @@ case not listed here.
   the restart (step 3).
 - **Virtualization is off in BIOS/UEFI.** "Hardware virtualization is turned off. Please turn it on in your
   computer's BIOS/UEFI settings, then restart." Kovo cannot do this for the user.
-- **One-time sandbox script (Linux without KVM access).** Kovo wrote `enable-sandbox.sh` and someone with admin rights
-  on this computer must run it once. Relay the numbered list of changes in `data.message` (also in
-  `data.sandboxScript.changes`, each with its `undo`), so they know what it does. Copy the `remediation[].message`
-  text, with its full `sudo sh …/enable-sandbox.sh` line (or `pkexec sh …`, `doas sh …`, or `su - -c 'sh …'` on a
-  computer without `sudo`), into your reply word for word: keep the quotes, and never swap one form for another. Never run that
-  line yourself, and never ask for the admin or root password. Wait until the user says it is done, then run
-  `kovo setup --json`. If the text also offers the `kvm` group route, the user picks one; details: "The one-time sandbox script (Linux)" in
+- **One-time sandbox script (Linux without KVM access).** Kovo wrote `enable-sandbox.sh`, and it must run once with admin
+  rights. Relay the numbered list of changes in `data.message` (also in `data.sandboxScript.changes`, each with its
+  `undo`) first, so the user knows what it does. Then `data.sandboxScript.adminLine.kind` says who runs its line:
+  - `agent_after_yes`: ask the user, and wait for a clear yes to those changes: "Shall I start it? A system box on the
+    screen of this computer will then ask for an administrator's password. The box names only a script,
+    `enable-sandbox.sh`: that is Kovo's. You can also run it yourself in a terminal." After the yes, run `adminLine.command`
+    exactly as written, with the longest time limit your tool has. If the user prefers to run it, is not at that screen,
+    or the line does not finish, say why and give them `adminLine.ifItFails.command` for their own terminal.
+  - `user_in_terminal`: the user, or someone with admin rights on this computer, runs it. Copy the `remediation[].message`
+    text, with its full `sudo sh …/enable-sandbox.sh` line (or `doas sh …`, or `su - -c 'sh …'` on a computer without
+    `sudo`), into your reply word for word: keep the quotes, and never swap one form for another.
+    Never run a `sudo`, `doas` or `su` line yourself, even if it would need no password.
+
+  Never ask for the admin or root password, and never type or pipe one. The script finished when its last line starts with
+  "Kovo: done." (or asks for a restart: relay that); running it a second time is safe. Then run `kovo setup --json`. If the text also offers the `kvm` group
+  route, the user picks one; details: "The one-time sandbox script (Linux)" in
   https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
 - **Sandbox notice.** If `data.runtimeNotice` is set (an earlier macOS install left its VM in `~/.colima`, Kovo uses the
   Docker the user already has, or Kovo stops when the user logs out of Linux), tell the user that sentence.
 
-**What the user will see:** at most one admin dialog (Windows only), one OpenRouter link to click, and maybe a restart
-prompt. On Linux without KVM access, maybe one admin command to run. Nothing else asks them for input.
+**What the user will see:** at most one admin dialog (Windows, or a Linux desktop without KVM access), one OpenRouter link to
+click, and maybe a restart prompt. On other Linux computers without KVM access, maybe one admin command to run. Nothing else asks them for input.
 
 ## Step 3: after a restart, or in a new session
 
@@ -261,7 +271,9 @@ https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troublesho
 `kovo uninstall --json` removes the `kovo` command; it stops the labs, and keeps them, their data and Kovo's data.
 `kovo uninstall --purge --json` also removes the labs, all that data and Kovo's managed sandbox (on macOS, the `kovo`
 Colima VM and its disk in `~/.colima`). `data.message` names what is still on the computer afterwards and why, for example the
-`.kovo/` folder of each app Kovo ran, or WSL: tell the user, and delete none of it unless they ask.
+`.kovo/` folder of each app Kovo ran, or WSL: tell the user, and delete none of it unless they ask. On Linux it can answer
+`needs_human`, because system files of the sandbox script are left: name them to the user, and follow `data.adminLine` by the
+rules of the "One-time sandbox script" in step 2 (its script is `.kovo-uninstall-root.sh`).
 
 To only free the memory Kovo uses, run `kovo down`: it stops Kovo and every running lab and keeps their data. The next
 `kovo setup --json` or `kovo up` starts them again.

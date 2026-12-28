@@ -92,15 +92,34 @@ admin rights. Kovo never uses `sudo` itself: it writes the changes to `~/.kovo/r
 `needs_human`. `data.message` says what is missing and lists each change the script makes and how to undo it
 (`data.sandboxScript.changes` holds the same list), and `remediation[].message` holds the exact line to run.
 
-1. Relay both texts word for word, with the full path. The line starts with `pkexec`, `sudo`, `doas` or, on a computer
-   without `sudo` and `doas` (common on Debian), `su - -c`; the text says which password it asks for. Never run the script for
-   the user, even if `sudo` would work without a password, and do not edit it. They can read it first:
-   `cat ~/.kovo/run/enable-sandbox.sh`.
-2. If the user is not an admin on this computer, they pass the line on to someone who is. That person runs it in their
-   own terminal on the same computer; the path in it is absolute, so it works from any admin account.
-3. When the user says it is done, run `kovo setup --json` as the same account as before (never with `sudo`). It picks up
+1. Relay the list of changes. The user can read the script first: `cat ~/.kovo/run/enable-sandbox.sh`. Do not edit it.
+2. `data.sandboxScript.adminLine` says who runs the line. Kovo decides it anew at each answer, so read the latest one, and ask
+   again if its changes are not the ones the user agreed to.
+   - `agent_after_yes`: the desktop of this computer can show its own password box. Tell the user that a system box will
+     ask for an administrator's password and that it names only a script (`/usr/bin/sh …/enable-sandbox.sh`), then ask. Only
+     after a yes to the listed changes, run `adminLine.command` (it starts with `pkexec`).
+   - `user_in_terminal`: relay `remediation[].message` word for word, with the full path. The line starts with `sudo`, `doas`
+     or, on a computer without both (common on Debian), `su - -c`; the text says which password it asks for. `adminLine.why`
+     says why there is no box: for example ssh, `tmux`, a container, WSL, a locked screen or no desktop. Never run the
+     script for the user, even if `sudo` would work without a password.
+3. The user can always choose to run it themselves: `adminLine.ifItFails.command` is their line, and `remediation[].message` says
+   how to run it. If the user is not an admin on this computer, they pass the line on to someone who is. That person runs it in their own terminal on the
+   same computer; the path in it is absolute, so it works from any admin account.
+4. When the script is done, run `kovo setup --json` as the same account as before (never with `sudo`). It picks up
    at the `runtime` step. If it asks for the script again, something is still missing or the script failed: relay the
-   new text and ask what the script printed.
+   new text and what the script printed.
+
+**When the `pkexec` line does not finish**, do not start it over and over: tell the user the reason and give them
+`adminLine.ifItFails.command` for their own terminal, even when a later answer offers `agent_after_yes` again.
+
+- Exit code 126: the user closed the box. Ask whether they want to go on at all.
+- Exit code 127: the user may not do this, or the line could not reach the system (the sandbox your tool runs commands in can
+  block that). If your tool can run a command outside its sandbox with the user's permission, start the line that way
+  the first time.
+- Your tool ended the command: installing packages can take several minutes, so give the line the longest time limit or
+  run it as a background command of your tool, never with `nohup` or `&`. The script may still be at work. The second run is
+  safe then too: it waits for the package manager and makes no change twice.
+- It asks for a password in your tool instead of in a box: end the command. Never type anything there.
 
 The script installs missing packages with the distro's own package manager: `apt-get` (Debian, Ubuntu), `dnf` (Fedora,
 RHEL family), `pacman` (Arch), `zypper` (openSUSE) or `emerge` (Gentoo). On Gentoo it fetches the package list only when
@@ -308,7 +327,12 @@ To check whether an older uninstall left Kovo's data in the user's own Docker, r
 
 If the one-time sandbox script installed system packages, `--purge` keeps them and `message` names the command that
 removes each one. That is optional and not a leftover problem: relay it, and never run it yourself. `needs_human` comes
-back only when the script also changed system settings; relay its command.
+back only when the script also changed system settings. `remediation[]` names those files and has the line that removes them, and
+`data.adminLine` says who runs it, by the same rules as "The one-time sandbox script (Linux)" above: with `agent_after_yes` say that
+a system box will ask for an administrator's password and names only a script (`.kovo-uninstall-root.sh`), and start the line only
+after a yes; with `user_in_terminal`, or when it does not finish, the user runs it. Its last line is "Kovo: done. The system
+changes of Kovo setup are removed, and so is this script." After that the file is gone, so a second run only says that it
+cannot open it.
 
 Uninstall takes the Kovo PATH block out of the shell files. A shell file that the installer had to create (such as
 `~/.profile`) is deleted too, if nothing else is in it.

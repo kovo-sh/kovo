@@ -1,8 +1,9 @@
 // The packages of the Linux root script: the distro's own package manager, the step that installs a missing tool with it, and
 // the ledger of what that script added. Kovo never runs these commands itself.
 import {
-  distroIds, exists, hasCommand, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run, shQuote,
+  distroIds, exists, hasCommand, linuxPaths, readOrNull, RESUME_COMMAND, run, shQuote,
 } from './linux-host.mjs'
+import { terminalRunner } from './linux-root-runner.mjs'
 
 /**
  * @typedef {import('./linux-root-results.mjs').RootStep} RootStep
@@ -277,7 +278,7 @@ async function packageManager(ctx) {
 async function packageStep(ctx, manager, tool) {
   const { change, program, runs } = TOOLS[tool]
   const pkg = manager.packages[tool]
-  const root = await rootRunner(ctx)
+  const root = await terminalRunner(ctx)
   const ledger = `${manager.name}:${pkg}`
   const nothing = `Kovo: ${manager.name} reported no error, but ${program} cannot be found. Show this to your agent.`
   const record = `echo ${ledger} >> ${shQuote(linuxPaths(ctx.homedir).rootLedger)}`
@@ -303,7 +304,7 @@ async function packageStep(ctx, manager, tool) {
   }
 }
 
-/** @param {Awaited<ReturnType<typeof rootRunner>>} root @param {PackageManager} manager @param {string} pkg */
+/** @param {import('./linux-root-runner.mjs').TerminalRunner} root @param {PackageManager} manager @param {string} pkg */
 const removeStep = (root, manager, pkg) =>
   `run \`${root.command(manager.remove(pkg))}\` if nothing else needs it${manager.installsOn === 'ostree' ? ', then restart' : ''}`
 
@@ -312,7 +313,7 @@ const removeStep = (root, manager, pkg) =>
  * @param {import('./linux.mjs').RuntimeCtx} ctx @returns {Promise<import('./linux.mjs').KeptPackage[]>}
  */
 export async function keptPackages(ctx) {
-  const root = await rootRunner(ctx)
+  const root = await terminalRunner(ctx)
   return (await addedPackages(ctx)).map(({ manager, pkg }) => ({ name: pkg, remove: removeStep(root, manager, pkg) }))
 }
 

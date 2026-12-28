@@ -2,8 +2,9 @@
 // Docker without it, so every step named here is optional. Effects go through the injected `ctx`.
 import { userInfo } from 'node:os'
 import { idNamespace } from './linux-container.mjs'
-import { distroIds, linuxPaths, readOrNull, rootRunner, run, shQuote } from './linux-host.mjs'
+import { distroIds, linuxPaths, readOrNull, run, shQuote } from './linux-host.mjs'
 import { startedSinceChange } from './linux-restart.mjs'
+import { terminalRunner } from './linux-root-runner.mjs'
 import { insideWsl2 } from './wsl-guest.mjs'
 
 /**
@@ -55,7 +56,7 @@ export async function kvmAccess(fs) {
  */
 export async function kvmGroupSteps(ctx, user) {
   const name = shQuote(user)
-  const root = await rootRunner(ctx)
+  const root = await terminalRunner(ctx)
   const add = `usermod -aG kvm ${name}`
   const hasGroup = async file => /^kvm:/m.test((await readOrNull(ctx, file)) ?? '')
   const line = !(await hasGroup('/etc/group')) && (await hasGroup('/usr/lib/group')) ? `sh -c ${shQuote(copyGroupThen(add, name))}` : add
@@ -96,7 +97,7 @@ export async function recordKvmGroupAsk(ctx, user) {
 export async function kvmGroupChange(ctx) {
   const user = (await readOrNull(ctx, linuxPaths(ctx.homedir).kvmGroupAsked))?.trim()
   if (!user || (await inKvmGroup(ctx, user)) !== true) return { kind: 'none' }
-  const root = await rootRunner(ctx)
+  const root = await terminalRunner(ctx)
   return { kind: 'added', user, remove: `run \`${root.command(`gpasswd -d ${shQuote(user)} kvm`)}\` if nothing else needs it` }
 }
 
@@ -138,7 +139,7 @@ async function kvmModuleName(ctx) {
   return flag === undefined ? null : KVM_MODULES[/** @type {'vmx' | 'svm'} */ (flag)]
 }
 
-const loadModule = async (ctx, name) => `have an admin run \`${(await rootRunner(ctx)).command(`modprobe ${name}`)}\`, ${USE_VM}`
+const loadModule = async (ctx, name) => `have an admin run \`${(await terminalRunner(ctx)).command(`modprobe ${name}`)}\`, ${USE_VM}`
 
 /**
  * {@link absentReason} inside WSL 2. That is a VM itself, so virtualization is on in the firmware whenever this runs, and

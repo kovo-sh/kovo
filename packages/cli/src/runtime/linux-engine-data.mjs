@@ -5,7 +5,8 @@ import { basename, join } from 'node:path'
 import { lockHolder } from '../setup-lock.mjs'
 import { engineEnded, tryEngineOn } from './linux-engine.mjs'
 import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
-import { commandLine, exists, linuxPaths, listDir, realPath, RESUME_COMMAND, rootRunner, shQuote } from './linux-host.mjs'
+import { commandLine, exists, linuxPaths, listDir, realPath, RESUME_COMMAND, shQuote } from './linux-host.mjs'
+import { terminalRunner } from './linux-root-runner.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 
@@ -57,7 +58,7 @@ export async function keptDataFolders(ctx) {
 export async function removeDataCommand(ctx, path) {
   const { rootlesskit } = linuxPaths(ctx.homedir)
   if (await exists(ctx, rootlesskit)) return `${shQuote(rootlesskit)} rm -rf ${shQuote(path)}`
-  return (await rootRunner(ctx)).command(`rm -rf ${shQuote(path)}`)
+  return (await terminalRunner(ctx)).command(`rm -rf ${shQuote(path)}`)
 }
 
 /** What dockerd itself makes in `volumes` at its first start. */
