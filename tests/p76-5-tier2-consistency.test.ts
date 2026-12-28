@@ -238,6 +238,23 @@ function madeByOwner(
 }
 const EVERY_PEER = ['member_a', 'viewer_a', 'editor_a']
 
+/** `madeByOwner`, but the one persona refused the rotation belongs to another tenant; every same-tenant peer still ranks below. */
+function refusedToForeignTenantOnly(): KernelInputSnapshotV1 {
+  const s = madeByOwner([...EVERY_PEER, 'outsider_b'])
+  const [peer] = s.personas
+  assert.ok(peer)
+  const outsider = { ...peer, handle: 'outsider_b', tenantRef: 'tenant-b' }
+  return {
+    ...s,
+    personas: [...s.personas, outsider],
+    facts: s.facts.map(f =>
+      f.exchangeId === 'peer_rotate'
+        ? { ...f, actorPersona: 'outsider_b', actorTenant: 'tenant-b' }
+        : f,
+    ),
+  }
+}
+
 /** The same write on the one record `creator` owns, as the round's setup slot or the record's own answer attests it. */
 function onRecordOf(creator: string, attestedBy: 'setup' | 'record'): KernelInputSnapshotV1 {
   const item = `${LIST}/k-77`
@@ -309,6 +326,7 @@ describe('2. the highest-ranked persona, over the real close', () => {
   for (const [name, snapshot] of [
     ['a persona the wire did not rank', madeByOwner(['member_a', 'editor_a'])],
     ['a lower persona the write served too', madeByOwner(EVERY_PEER, { editorStatus: 200 })],
+    ['a write refused to another tenant alone', refusedToForeignTenantOnly()],
     ['a cross-tenant claim', madeByOwner(EVERY_PEER, { oracle: 'tenancy_canary' })],
   ] as const)
     test(`TP: ${name} leaves the case to the reviewer`, async t => {
