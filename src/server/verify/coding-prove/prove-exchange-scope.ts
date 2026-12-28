@@ -14,7 +14,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { controlOptionHint } from './prove-sdk-misuse-hints.ts'
+import { CONTROL_OPTIONS_HINT } from './prove-sdk-misuse-hints.ts'
 
 /**
  * One exchange-recording scope (a `kovo.diff` phase, one `kovo.settle` read): the exchanges its `kovo.http` calls
@@ -99,7 +99,7 @@ export function primitiveOptions(
   const unknownKey = Object.keys(opts).find(k => !known.includes(k))
   if (unknownKey !== undefined) {
     const allowed = [...known].sort().join(', ')
-    const repair = primitive === 'control' ? `. ${controlOptionHint(unknownKey)}` : ''
+    const repair = primitive === 'control' ? `. ${CONTROL_OPTIONS_HINT}` : ''
     throw new ProveSandboxApiMisuseError(
       `kovo.${primitive}: unknown option "${unknownKey}" (allowed: ${allowed})${repair}`,
       usage,

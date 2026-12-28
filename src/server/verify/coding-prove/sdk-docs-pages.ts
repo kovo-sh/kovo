@@ -118,11 +118,8 @@ const quickstart = (): readonly string[] =>
     '',
     "Some oracle modes read more recorded arms than one control: `kovo.control('<slot>', fn)` sends one request and fills",
     'that settlement slot, before the setup or after the probe if the oracle orders it there. The slots of each mode are in',
-    '`/kovo-sdk/oracles/<oracle>.md`; one request fills one slot.',
-    '',
-    '`kovo.control` takes only `{ observe }`; `{ before }` / `{ after }` are `kovo.probe` options. `kovo.control` returns its',
-    'response, `kovo.probe` returns `{ probe, control, before, after }` (each a response or `null`):',
-    '`const { probe } = await kovo.probe(fn)`, then `probe.status` and `await probe.json()`.',
+    '`/kovo-sdk/oracles/<oracle>.md`; one request fills one slot. `kovo.control` takes only `{ observe }`: `{ after }` is a',
+    '`kovo.probe` option. Read the judged response as `const { probe } = await kovo.probe(fn); await probe.json()`.',
   )
 
 const usersAndFetch = (): readonly string[] =>

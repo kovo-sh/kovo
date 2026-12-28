@@ -52,6 +52,7 @@ const hardMessagesOf = (script: string): string[] =>
 
 describe('1. kovo.control options', () => {
   const REPLACEMENT = 'await kovo.control(fn, { observe: () => owner.fetch(url) })'
+  const PROBE_OWNS_AFTER = /kovo\.probe\(fn, opts\) is the one that takes [^.]*\{ after \}/
   const runtimeMessage = (raw: object): string => {
     try {
       primitiveOptions(raw, 'control', CONTROL_KEYS, 'usage')
@@ -67,7 +68,7 @@ describe('1. kovo.control options', () => {
       `const read = () => kovo.user('alice').fetch('/a')\nawait kovo.control(read, { after: read })`,
     )
     for (const message of [preflight ?? '', runtimeMessage({ after: () => 1 })]) {
-      assert.ok(message.includes('{ after } is a kovo.probe option'), message)
+      assert.match(message, PROBE_OWNS_AFTER)
       assert.ok(message.includes(REPLACEMENT), message)
     }
   })
@@ -75,15 +76,14 @@ describe('1. kovo.control options', () => {
   it('the preflight refuses it in a named control too, and admits { observe }', () => {
     const read = `const read = () => kovo.user('alice').fetch('/a')\n`
     const named = hardMessagesOf(`${read}await kovo.control('recheck', read, { after: read })`)
-    assert.match(named.join(), /is a kovo\.probe option/)
+    assert.match(named.join(), PROBE_OWNS_AFTER)
     for (const args of ['read, { observe: read }', `'recheck', read, { observe: read }`])
       assert.deepEqual(hardMessagesOf(`${read}await kovo.control(${args})`), [], args)
   })
 
-  it('an option no block takes gets the replacement alone', () => {
+  it('an option no block takes gets the replacement too', () => {
     const message = runtimeMessage({ settle: 1 })
     assert.match(message, /unknown option "settle" \(allowed: observe\)/)
-    assert.doesNotMatch(message, /is a kovo\.probe option/)
     assert.ok(message.includes(REPLACEMENT), message)
   })
 
@@ -92,7 +92,7 @@ describe('1. kovo.control options', () => {
     const out = await explore(
       `const opts = { after: () => 1 } as any\nawait kovo.control(() => kovo.user('alice').fetch('/a'), opts)`,
     )
-    assert.match(out.error?.message ?? '', /\{ after \} is a kovo\.probe option/)
+    assert.match(out.error?.message ?? '', PROBE_OWNS_AFTER)
     assert.deepEqual(sent, [])
   })
 })

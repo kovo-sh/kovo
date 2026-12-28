@@ -33,7 +33,7 @@ import type ts from 'typescript-v6'
 import { compiler } from './ts-compiler.ts'
 import { renderProveRealmDts } from './prove-realm-dts.ts'
 import { deniedPageMethodMessage, pagePolicyKeyOf } from './prove-page-policy.ts'
-import { controlOptionHint, PROVE_RESULT_HINT } from './prove-sdk-misuse-hints.ts'
+import { CONTROL_OPTIONS_HINT, PROVE_RESULT_HINT } from './prove-sdk-misuse-hints.ts'
 import { phaseShapeErrorsOf } from './prove-ts-phase-shape-lint.ts'
 import type { ScriptPoint } from './prove-ts-typecheck.ts'
 import { expressionSourceOf } from './prove-round-source.ts'
@@ -334,7 +334,7 @@ const HYPOTHESIS_HINT =
 function optionKeyHint(key: string | undefined, parts: readonly ts.Type[]): string {
   if (key === undefined) return ''
   if (key === HYPOTHESIS_KEY && parts.some(isProofInput)) return HYPOTHESIS_HINT
-  return parts.some(isControlOptions) ? `${controlOptionHint(key)}; ` : ''
+  return parts.some(isControlOptions) ? `${CONTROL_OPTIONS_HINT}; ` : ''
 }
 
 /** An unknown key at `pos` of an object literal whose whole contextual type is SDK-declared (never a DOM / lib type). */
@@ -389,7 +389,7 @@ function sdkControlOption(
   )
   const unknown = keys.find(k => options.every(o => o.getProperty(k) === undefined))
   if (unknown === undefined) return null
-  return { note: `${controlOptionHint(unknown)}; keys: ${membersOf(options)}` }
+  return { note: `${CONTROL_OPTIONS_HINT}; keys: ${membersOf(options)}` }
 }
 
 /** The string literals a parameter type admits, as TypeScript spells them (template patterns are not listed). */
