@@ -24,6 +24,9 @@ import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receip
 import {
   confirmReadbackEffect,
   type ConfirmedReadbackEffect,
+  recordedFact,
+  statesMove,
+  writesCreditedTarget,
 } from '../src/server/kernel/support/write-held.ts'
 import { assessBusinessLogicImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
 import { citedSteps } from './helpers/webhook-delivery-readback.ts'
@@ -164,6 +167,39 @@ describe('anonymous persistence (c60-0a7e94ea7d)', () => {
       entry(step('rm', 4, { method: 'DELETE', pathAndQuery: `${PAGE}/${id}`, status: 204 }))
     assert.equal(persists([remove(41), dropped]), true)
     assert.equal(persists([remove(40), dropped]), false)
+  })
+  /** The page shows `first` and later no canary, after an accepted delete of row `id`. */
+  const pageCleaned = (first: string, id: number): boolean => {
+    const page = (name: string, at: number, body: string) =>
+      rows(name, at, [], {
+        json: undefined,
+        body,
+        responseHeaders: { 'content-type': 'text/html' },
+      })
+    const rm = step('rm', 4, { method: 'DELETE', pathAndQuery: `${PAGE}/${id}`, status: 204 })
+    const reads = [page('before', 0, '<p>none</p>'), probe, page('after', 2, first)]
+    const isRead = (e: AnonReadbackEntry) => e.step.status === 200 && e.step.actor.handle !== null
+    const all = [...reads, entry(rm), page('later', 5, '<p>none</p>')]
+    return prgPersistenceWitness(all, probe, target, isRead, []).kind === 'persisted'
+  }
+  const link = (id: number, text: string) => `<a href="${PAGE}/${id}">${text}</a>`
+  test('TP: a server-rendered row names its record by the one item link it holds (recall-e53bf073c9)', () => {
+    const row = `<table><tr><td>${CANARY}</td><td>${link(41, 'Open')}</td></tr></table>`
+    assert.equal(pageCleaned(row, 41), true)
+    assert.equal(pageCleaned(row, 40), false)
+  })
+  test('REJECT: a page that ties the submission to no one row names none', () => {
+    const other = `<ul><li>${link(40, 'Ada')}</li></ul>`
+    const pages = {
+      flash: `<p>Pending: ${CANARY}</p>${other}`,
+      'flash and row': `<p>${CANARY}</p><ul><li>${link(40, CANARY)}</li></ul>`,
+      'layout row around the list': `<table><tr><td>${CANARY}${other}</td></tr></table>`,
+      'two records in one row': `<ul><li>${CANARY} ${link(40, 'a')} ${link(41, 'b')}</li></ul>`,
+      'unbalanced markup': `<ul><li>${link(40, CANARY)}</ul>`,
+      'link of another origin': `<ul><li><a href="https://b.example.test${PAGE}/40">${CANARY}</a></li></ul>`,
+    }
+    for (const [name, body] of Object.entries(pages))
+      assert.equal(pageCleaned(body, 40), false, name)
   })
   test('TP: a later refused or unparsed answer says nothing (recall-c631b296e1)', () => {
     assert.equal(persists([rows('later', 5, [], { status: 503 })]), true)
@@ -325,9 +361,114 @@ describe('repeated transition (c60-6da250952a): what explains a reversed double 
     const refused = { status: 409, json: { error: 'no' } }
     assert.equal(confirms([act('credit', 6, 'credit', { amount: 10 }, refused), reversed]), false)
   })
+  test('split credits explain the move only when all accepted ones add up to it (recall-b30c5e1e01)', () => {
+    const credit = (at: number, amount: unknown, over = {}) =>
+      act(`credit-${at}`, at, 'credit', { amount }, over)
+    assert.equal(confirms([credit(5, '4.5'), credit(6, 5.5), reversed]), true)
+    assert.equal(confirms([credit(5, 4), credit(6, 5), reversed]), false)
+    const refused = { status: 409, json: { error: 'no' } }
+    assert.equal(confirms([credit(5, 5), credit(6, 5, refused), reversed]), false)
+    assert.equal(confirms([credit(5, 5), credit(9, 5), reversed]), false, 'sent after the read')
+    assert.equal(confirms([credit(5, 5), credit(6, 'five'), reversed]), false)
+  })
+  test('statesMove: further debits never compensate a balance that rose', () => {
+    const fact = (s: ImpactStep) => {
+      const built = recordedFact(s)
+      assert.ok(built)
+      return built
+    }
+    const headers = { requestHeaders: JSON_TYPE }
+    const more = (at: number, amount: number) =>
+      fact(act(`more-${at}`, at, 'debit', { amount, note: `n${at}` }, headers))
+    const round = {
+      probe: fact(act('second', 3, 'debit', { amount: 10 }, headers)),
+      ...{ before: fact(read('mid', 2, wallet(90))), readback: fact(read('after', 4, wallet(80))) },
+      ...{ targetId: 'w-1', leakedRowId: null },
+    }
+    const explains = (...amounts: readonly number[]): boolean => {
+      const between = amounts.map((amount, i) => more(5 + i, amount))
+      return between.some(w => statesMove(w, between, round, 10))
+    }
+    assert.equal(explains(5, 5), false)
+    assert.equal(explains(10), false)
+    assert.equal(explains(-10), true, 'a negative debit gives it back')
+  })
+  test('REJECT: a numeral in a field that is not the amount, or an action on another wallet', () => {
+    assert.equal(confirms([act('note', 6, 'notes', { text: '10' }), reversed]), false)
+    const sibling = { pathAndQuery: '/api/wallets/w-2/credit' }
+    assert.equal(confirms([act('credit', 6, 'credit', { amount: 10 }, sibling), reversed]), false)
+  })
+  test('a deleted row explains only its own loss (recall-259727434d)', () => {
+    const COUPON = '/api/coupons/c-1'
+    const list = (id: string, at: number, ids: readonly string[]) => {
+      const json = { id: 'c-1', redemptions: ids.map(row => ({ id: row, amount: 10 })) }
+      return step(id, at, { arm: 'control', pathAndQuery: COUPON, json })
+    }
+    const redeem = (id: string, at: number, row: string) =>
+      step(id, at, {
+        ...{ arm: 'probe', method: 'POST', pathAndQuery: `${COUPON}/redemptions`, status: 201 },
+        ...{ requestJson: { amount: 10 }, json: { id: row } },
+      })
+    const remove = (row: string, at: number) =>
+      step(`rm-${row}`, at, {
+        ...{ arm: 'control', method: 'DELETE', status: 204 },
+        pathAndQuery: `${COUPON}/redemptions/${row}`,
+      })
+    const holds = (deleted: readonly string[], left: readonly string[]): boolean => {
+      const steps = [
+        ...[list('baseline', 0, ['r0']), redeem('first', 1, 'r1'), list('mid', 2, ['r0', 'r1'])],
+        ...[redeem('second', 3, 'r2'), list('after', 4, ['r0', 'r1', 'r2'])],
+        ...[...deleted.map((row, i) => remove(row, 5 + i)), list('later', 8, left)],
+      ].map((s, i) => ({ ...s, seq: i + 1 }))
+      return assessBusinessLogicImpact({
+        impactClass: 'business_logic',
+        invariantBounds: [{ field: 'amount', kind: 'single_use' }],
+        steps,
+        allTranscriptSteps: steps,
+      }).evidence.repeatedTransition
+    }
+    assert.equal(holds(['r2'], ['r0', 'r1']), true)
+    assert.equal(holds(['r1', 'r2'], ['r0']), true)
+    assert.equal(holds(['r1'], ['r0']), false, 'the app dropped r2 itself')
+    assert.equal(holds(['r1'], ['r0', 'r1']), false, 'r1 is still there and r2 is not')
+    assert.equal(holds(['r0'], ['r0', 'r1']), false, 'the delete names a sibling')
+  })
   test('TP: a further debit, or a later refused read, leaves the double effect standing', () => {
     assert.equal(confirms([read('later', 8, wallet(70))]), true)
     assert.equal(confirms([read('later', 8, { error: 'busy' }, 503)]), true)
+  })
+})
+
+describe('a write to the record the probe wrote and the readback shows (recall-3cb592a9af)', () => {
+  const fact = (over: Partial<ImpactStep>) => {
+    const built = recordedFact(step('x', 0, over))
+    assert.ok(built)
+    return built
+  }
+  const readback = fact({ pathAndQuery: '/api/me', json: { id: 7, name: 'new' } })
+  const send = (pathAndQuery: string, requestJson: object, status = 200) =>
+    fact({
+      ...{ method: 'POST', pathAndQuery, requestJson, status },
+      ...{ requestHeaders: JSON_TYPE, json: { ok: status === 200 } },
+    })
+  const explains = (probe: ReturnType<typeof send>, w: ReturnType<typeof send>): boolean =>
+    writesCreditedTarget(w, {
+      ...{ probe, readback, before: readback, targetId: null, leakedRowId: '7' },
+    })
+
+  test('by the path both wrote', () => {
+    const probe = send('/api/users/7', { name: 'new' })
+    assert.equal(explains(probe, send('/api/users/7', { name: 'old' })), true)
+    assert.equal(explains(probe, send('/api/users/8', { name: 'old' })), false)
+    assert.equal(explains(probe, send('/api/users/7?dryRun=true', { name: 'old' })), false)
+    assert.equal(explains(probe, send('/api/users/7', { name: 'old' }, 403)), false)
+    assert.equal(explains(probe, probe), false, 'the probe again')
+  })
+  test('by the own-id argument both sent', () => {
+    const probe = send('/api/users/update', { id: 7, name: 'new' })
+    assert.equal(explains(probe, send('/api/users/update', { id: 7, name: 'old' })), true)
+    assert.equal(explains(probe, send('/api/users/update', { id: 8, name: 'old' })), false)
+    assert.equal(explains(probe, send('/api/users/update', { id: 8, age: 7 })), false)
   })
 })
 

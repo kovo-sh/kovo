@@ -14,6 +14,7 @@ import {
   answeredWhole,
   confirmReadbackEffect,
   recordedFact,
+  soleRowShowing,
   writesCreditedTarget,
 } from '../../support/write-held.ts'
 
@@ -153,8 +154,10 @@ export function webhookReadbackBound(
   /** The record of `id` that `read` serves is still served by every later readable answer to the same read. */
   const holds = (read: ImpactStep, sent: string, id: string): boolean => {
     const [sentProbe, readback] = [probe, read].map(s => recordedFact(s))
+    // The list may name the record by a primary key of its own (`recall-f04961db50`).
+    const leakedRowId = readback ? soleRowShowing(readback, id) : null
     const cited = sentProbe &&
-      readback && { probe: sentProbe, readback, before: null, targetId: id, leakedRowId: null }
+      readback && { probe: sentProbe, readback, before: null, targetId: id, leakedRowId }
     const effect = confirmReadbackEffect({
       read,
       shows: later => boundIds(later, sent).includes(id),
