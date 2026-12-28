@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -25,7 +25,7 @@ import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.
 import { listProjectPersonas, resolveRunPersonas } from '../../src/server/boundary/custody/vault.ts'
 import { projects } from '../../src/server/storage/schema.ts'
 import { Store } from '../../src/server/store.ts'
-import { allocatePort, spawnKovoServer } from '../helpers/kovo-server.ts'
+import { spawnKovoServer } from '../helpers/kovo-server.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 
@@ -502,8 +502,18 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
   })
 
   test('Interactive capture surfaces navigation errors cleanly instead of swallowing into a blank page', async t => {
-    const closedPort = await allocatePort()
-    const closedOrigin = `http://127.0.0.1:${closedPort}`
+    // The local end of an open connection: nothing listens there, and no other test's server or proxy can take the port.
+    const holder = createServer()
+    holder.listen(0, '127.0.0.1')
+    await once(holder, 'listening')
+    const held = connect((holder.address() as AddressInfo).port, '127.0.0.1')
+    t.after(() => {
+      held.destroy()
+      holder.closeAllConnections()
+      holder.close()
+    })
+    await once(held, 'connect')
+    const closedOrigin = `http://127.0.0.1:${held.localPort}`
 
     const capture = await startInteractiveLoginCapture({
       projectId: randomUUID(),
