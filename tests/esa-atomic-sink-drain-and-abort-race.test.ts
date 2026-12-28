@@ -365,13 +365,14 @@ test('the run horizon signal aborts a running seam proof round as run_aborted (n
           },
           { once: true },
         )
+        // Cancel once this send is in flight: a timer can fire before a loaded host has started the script.
+        setImmediate(() => run.abort(new Error('run cancelled')))
       })
       return { status: 200, headers: {}, body: '{}' }
     },
     ['http://127.0.0.1:9'],
     [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} }],
   )
-  setTimeout(() => run.abort(new Error('run cancelled')), 30)
   const started = Date.now()
   const input: ProofScriptInput = {
     oracle: 'tenancy_canary',
