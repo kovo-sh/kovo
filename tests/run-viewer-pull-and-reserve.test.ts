@@ -368,9 +368,20 @@ test('sweep.mts reports the floor without failing, and both commands refuse a fl
       assert.equal(command(name, floor).status, 2, `${name} ${floor}`)
 })
 
+test('a worker with its own checkout path is swept from there, the others from the shared one', t => {
+  const { home, calls, pull } = fleet(t)
+  for (const worker of ['worker-1', 'worker-2']) mkdirSync(home(worker))
+  pull(['worker-1', 'worker-2'], { remoteRepo: '~/shared', remoteRepos: { 'worker-1': '~/own' } })
+  const sweeps = calls
+    .filter(call => call.includes('sweep.mts'))
+    .map(call => call.split('/tools/')[0])
+  assert.deepEqual(sweeps, ['ssh worker-1 node ~/own', 'ssh worker-2 node ~/shared'])
+})
+
 test('pull-sweep.mts itself fetches over ssh and rsync', t => {
   const { dir, dest, home, env } = fleet(t)
   const id = addRun(join(home('worker-1'), 'nightly'), 'cell-1')
+  const second = addRun(join(home('worker-2'), 'nightly'), 'cell-2')
   const shim = join(dir, 'bin/ssh')
   mkdirSync(dirname(shim))
   writeFileSync(
@@ -401,6 +412,38 @@ cd "$HOME" && exec sh -c "$*"
   assert.equal(readManifest(dest).runs[id]?.from, 'worker-1')
   const staging = join(home('worker-1'), '.local/share/kovo-run-viewer/staging')
   assert.deepEqual(readdirSync(join(staging, 'runs')), [])
+
+  // Only worker-2's own path leads to a checkout; the option wins over the variable.
+  const pullSecond = (args: string[], repos: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        ...[join(VIEWER, 'collect/pull-sweep.mts'), '--workers', 'worker-2', '--json', ...args],
+        ...[
+          '--roots',
+          '~/nightly',
+          '--remote-repo',
+          '~/none',
+          '--dest',
+          dest,
+          '--min-free-gb',
+          '0',
+        ],
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          ...{ ...devbox, PATH: `${dirname(shim)}:${devbox.PATH}` },
+          KOVO_RUN_VIEWER_WORKER_REPOS: repos,
+        },
+      },
+    )
+  const byOption = pullSecond(['--worker-repo', `worker-2=${REPO}`], 'worker-2=~/none')
+  assert.equal(byOption.status, 0, byOption.stderr)
+  assert.equal(readManifest(dest).runs[second]?.from, 'worker-2')
+  const byVariable = pullSecond([], `worker-1=~/none, worker-2=${REPO}`)
+  assert.equal(byVariable.status, 0, byVariable.stderr)
+  assert.equal(pullSecond([], '').status, 1)
 })
 
 test('a path on a worker is a plain one', () => {
