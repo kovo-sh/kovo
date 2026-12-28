@@ -65,6 +65,18 @@ test('FP: a refund total in cents alone never meets a paid amount without a cent
   assert.equal(confirmed(paid, paid, { amount: 4000, refunded_cents: 4000 }), false)
 })
 
+test('Stated limit: an unlabelled refund total beside a paid amount in both units stays fail-closed', () => {
+  // recall-4bb063fc47: 140 may be a conserved 1.40 refund in cents, and 4000 a conserved 40.00 one.
+  const paid = { paid: 100, paid_amount_cents: 10000 }
+  for (const refunded of [140, 4000])
+    for (const refund of [{}, { refunded_cents: refunded }, { refunded_cents: refunded * 100 }])
+      assert.equal(
+        confirmed({ ...paid, refunded: 0 }, { ...paid, refunded }, refund),
+        false,
+        JSON.stringify({ refunded, refund }),
+      )
+})
+
 test('FP: a nested cents total of another record never replaces the order total', () => {
   const order = { total_paid: 100, total_paid_cents: 10000, customer: { refunded_cents: 50000 } }
   assert.equal(confirmed({ ...order, refunded: 0 }, { ...order, refunded: 100 }), false)
