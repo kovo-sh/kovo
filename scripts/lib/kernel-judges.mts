@@ -11,6 +11,10 @@
  *   - fact graph: a `baseline<X>` / `readback<X>` citation pair, the read / write split and the readback's JSON value;
  *   - obligation tree: an `evaluateObligationTree` call and an arms record with the roles `baseline`, `write` and `readback`.
  * `decodeReadArm` and `windowMutation` alone are no pair: a race or a login round reads one arm through them.
+ *
+ * {@link readbackCredits} needs no judge name at all: any exported kernel function credits a readback when its own code
+ * reads what a write did or sent, orders exchanges, reads a served value, and names a read before the write beside one
+ * after it (or an after-readback outright). A leaf helper with a name of its own is found that way.
  */
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
@@ -22,6 +26,24 @@ const ACCEPTANCE = ['sealedWriteAccepted', 'writeAccepted', 'isMutating', 'isWri
 const PAIRED_READS = ['readGroup', 'readGroupBinding', 'canaryReadbackDelta'] as const
 const ROUND_ROLES = ['baseline', 'write', 'readback'] as const
 const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410])
+/** Readings of a write itself: its acceptance, its kind, its members or the body it sent. */
+const WRITE_READINGS = [
+  ...ACCEPTANCE,
+  'sealedWriteOk',
+  'stepMutatesState',
+  'stepRequestBody',
+  'doses',
+]
+/** The kernel's readers of a served value. */
+const VALUE_READERS = [
+  'responseJson',
+  'parseWireJsonText',
+  'readStepJson',
+  'containsToken',
+  'flattenJson',
+  'leafPathsEqual',
+  'readCodecPath',
+] as const
 
 type Decl = ts.FunctionDeclaration | ts.VariableDeclaration
 interface Module {
@@ -43,6 +65,8 @@ export interface KernelJudge {
   calls(module: string, names: ReadonlySet<string>): boolean
   /** It evaluates a write between a before and an after readback. */
   readonly creditsWindow: boolean
+  /** It credits a value a readback after a write shows, whatever the function is called ({@link readbackCredits}). */
+  readonly creditsReadback: boolean
   /** It reads an after-readback as gone (`404` / `410` / a typed not-found). */
   readonly readsAfterGone: boolean
 }
@@ -166,6 +190,29 @@ function readsAfter(root: ts.Node, inits: ReadonlyMap<string, ts.Expression>): b
   return found
 }
 
+const wordsOf = (name: string): readonly string[] =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[ _]/)
+/** A call that orders exchanges: an obligation tree, or a callee whose words say so (`stepSpanBefore`, `hostOrderFor`). */
+const ordersExchanges = (callee: string): boolean =>
+  callee === 'evaluateObligationTree' ||
+  wordsOf(callee).some(w => w === 'before' || w === 'order' || w === 'precedes')
+
+function creditsReadback(terms: ReadonlySet<string>, called: ReadonlySet<string>): boolean {
+  const names = [...terms].map(wordsOf)
+  const before = names.some(([w]) => w === 'before' || w === 'baseline' || w === 'baselines')
+  const after = names.some(ws => ws[0] === 'after' || ws.includes('readback'))
+  const afterReadback = names.some(ws => ws[0] === 'after' && ws.includes('readback'))
+  return (
+    ((before && after) || afterReadback) &&
+    WRITE_READINGS.some(t => terms.has(t)) &&
+    VALUE_READERS.some(t => called.has(t)) &&
+    [...called].some(ordersExchanges)
+  )
+}
+
 function judgeOf(mod: Module, name: string, judges: ReadonlySet<string>): KernelJudge {
   const terms = new Set<string>()
   const locals = new Set<string>()
@@ -222,9 +269,33 @@ function judgeOf(mod: Module, name: string, judges: ReadonlySet<string>): Kernel
         const from = mod.imports.get(local)
         return from !== undefined && from.from === module && names.has(from.name)
       }),
+    creditsReadback: creditsReadback(terms, called),
     creditsWindow: arms || facts || (round && called.has('evaluateObligationTree')),
     readsAfterGone,
   }
+}
+
+const kernelModules = (
+  ctx: RepoInvariantContext,
+  skip: ReadonlySet<string>,
+): ReadonlyMap<string, Module> => {
+  const modules = new Map<string, Module>()
+  for (const rel of ctx.files(KERNEL))
+    if (rel.endsWith('.ts') && !skip.has(rel)) modules.set(rel, moduleOf(rel, ctx.sourceFile(rel)))
+  return modules
+}
+
+/** Every exported kernel function, by any name, whose own code credits a readback after a write (see the module note). */
+export function readbackCredits(
+  ctx: RepoInvariantContext,
+  skip: ReadonlySet<string>,
+): readonly KernelJudge[] {
+  return [...kernelModules(ctx, skip).values()].flatMap(mod =>
+    [...mod.exported]
+      .filter(name => isFunction(mod.decls.get(name)))
+      .map(name => judgeOf(mod, name, new Set()))
+      .filter(judge => judge.creditsReadback),
+  )
 }
 
 /** Every judge of the kernel (see the module note), without the files of `skip` (the shared predicates themselves). */
@@ -233,9 +304,7 @@ export function kernelJudges(
   prefixes: readonly string[],
   skip: ReadonlySet<string>,
 ): readonly KernelJudge[] {
-  const modules = new Map<string, Module>()
-  for (const rel of ctx.files(KERNEL))
-    if (rel.endsWith('.ts') && !skip.has(rel)) modules.set(rel, moduleOf(rel, ctx.sourceFile(rel)))
+  const modules = kernelModules(ctx, skip)
   const judges = new Map([...modules.keys()].map(rel => [rel, new Set<string>()] as const))
   const add = (rel: string, name: string): ts.Node | null => {
     const decl = modules.get(rel)?.decls.get(name)

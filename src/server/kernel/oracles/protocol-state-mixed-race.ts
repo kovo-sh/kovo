@@ -2,7 +2,8 @@
  * Pure R3-05 `protocol-state` race oracles (sync, zero-I/O, fail-closed; no clock, randomness or regexes):
  * `serial_twin_race` (conserved-counter twin) and `mixed_op_race` (C56 M8: host-witnessed effect counts and 2-op
  * mutual exclusion). Effects count ONLY through a host-minted witness: a canary observed persisted in a GET readback,
- * or a server-minted artifact the host redeemed while a forged never-issued twin artifact was refused.
+ * or a server-minted artifact the host redeemed while a forged never-issued twin artifact was refused. A persisted canary
+ * must hold on every later answer to that readback until the state is taken over (`confirmReadbackEffect`).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -32,6 +33,13 @@ import {
 import { foldSealedOutcome, foldStatus, type TypedOutcomeKind } from '../support/typed-outcome.ts'
 import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 import { extractWireLeafSet, sealedBodyText, type WireLeafExtraction } from '../wire-leaves.ts'
+import {
+  canaryRowIdsOf,
+  confirmReadbackEffect,
+  recordedFact,
+  type EffectWindow,
+  writesCreditedTarget,
+} from '../support/write-held.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   armOperation,
@@ -414,6 +422,56 @@ const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Ta
   requestText: H.requestText,
 })
 
+/** The runs share one readback request and take the state it reads in turn. */
+const takesState = (r: MixedRaceRun): readonly H.Arm[] => [
+  r.freshSetup?.exchange,
+  ...r.arms.map(armEx),
+]
+
+/**
+ * c60-b6c7994e25: the round around the canary `value` that `probe` wrote and the after-readback `read` shows. Another run's
+ * own accepted setup or arm ends the window: a read after it shows that run's state. Any other accepted write must provably
+ * name the readback's object.
+ */
+function racedCanaryWindow(
+  read: H.ProtocolExchange,
+  views: readonly RunView[],
+  transcript: readonly H.Arm[],
+  { probe, value }: { readonly probe: H.ProtocolExchange; readonly value: string },
+): EffectWindow<H.ProtocolExchange> {
+  const runs = views.map(v => v.run)
+  const cited = runs.flatMap(r => [r.afterReadback, ...takesState(r)])
+  const byId = new Map<string, H.ProtocolExchange>()
+  for (const x of [read, ...cited, ...transcript])
+    if (x && H.targetOf(x) && !byId.has(x.exchangeId)) byId.set(x.exchangeId, x)
+  const others = runs.filter(r => r.afterReadback !== read)
+  const resets = new Set(others.flatMap(takesState).map(x => x?.exchangeId))
+  /** `null`: the exchange has no one reading, so it explains nothing. */
+  const factOf = (x: H.ProtocolExchange) => {
+    const answer = sealedResponseJson(x)
+    return answer && recordedFact({ ...x, ...answer })
+  }
+  const [sent, shown] = [factOf(probe), factOf(read)]
+  const rows = shown ? canaryRowIdsOf(shown, value, null) : null
+  const leakedRowId = rows?.length === 1 ? rows[0]! : null
+  const target = sent &&
+    shown && { probe: sent, before: null, readback: shown, targetId: null, leakedRowId }
+  /** One persona's request, apart from its headers and credential: it may read again on another session. */
+  const requestOf = (x: H.ProtocolExchange) =>
+    H.requestText({ ...x, requestHeaders: {}, credentialFingerprint: '' })
+  return {
+    round: [...byId.values()],
+    precedes: H.spanPrecedes,
+    mayReread: x => requestOf(x) === requestOf(read),
+    readable: x => sealedAccepted(x) && readbackPayloadOf(x) !== undefined,
+    explains: w => {
+      if (resets.has(w.exchangeId)) return sealedWriteOk(w)
+      const fact = factOf(w)
+      return target !== null && fact !== null && writesCreditedTarget(fact, target)
+    },
+  }
+}
+
 /** Run custody: timed mutating arms; witness exchanges per the witness kind, strictly after every arm. */
 function assessRun(name: string, run: MixedRaceRun, canary: boolean): RunView | MixedCode {
   if (!run || !H.cleanStr(run.batchId) || !H.cleanStr(run.freshStateId)) return 'missing_batch'
@@ -447,7 +505,7 @@ function assessRun(name: string, run: MixedRaceRun, canary: boolean): RunView | 
 function armEffects(
   view: EvidenceView,
   views: readonly RunView[],
-  w: EffectWitness,
+  { witness: w, transcript }: MixedOpRaceInput,
 ): Map<MixedRaceArm, string | null> | MixedCode {
   const all = views.flatMap(v => v.arms)
   const out = new Map<MixedRaceArm, string | null>()
@@ -464,7 +522,8 @@ function armEffects(
         return 'probe_canary_not_isolated'
     }
     const rb0 = views[0]!.run.afterReadback!
-    for (const v of views) {
+    const round = Array.isArray(transcript) ? transcript : []
+    for (const [i, v] of views.entries()) {
       const rb = v.run.afterReadback!
       const [t, t0r] = [H.targetOf(rb)!, H.targetOf(rb0)!]
       // C-04: a decoded GraphQL / tRPC query reads like a GET; a REST `POST` or a mutation is no readback.
@@ -478,7 +537,16 @@ function armEffects(
       if (payload === undefined) return 'readback_failed'
       for (const a of v.arms) {
         const c = H.cleanStr(a.witnessValue)
-        out.set(a, H.leafPathsEqual(payload, c).length > 0 ? c : null)
+        const written = { probe: a.exchange, value: c }
+        const held = confirmReadbackEffect({
+          read: rb,
+          shows: x => H.leafPathsEqual(readbackPayloadOf(x), c).length > 0,
+          window: racedCanaryWindow(rb, views, round, written),
+        })
+        // A serial effect also vetoes, so one that was dropped is never read as "no effect".
+        if (held === null && i > 0 && H.leafPathsEqual(payload, c).length > 0)
+          return 'serial_effect_unattested'
+        out.set(a, held && c)
       }
     }
     return out
@@ -668,7 +736,7 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
   if (!forgedEx.every(x => H.targetOf(x))) return fail('missing_arm')
   const view = crossRun(views, forgedEx)
   if (typeof view === 'string') return fail(view)
-  const effects = armEffects(view, views, input.witness)
+  const effects = armEffects(view, views, input)
   if (typeof effects === 'string') return fail(effects)
   const fx = (a: MixedRaceArm) => effects.get(a) ?? null
   if (!parallelOverlaps(views[0]!, fx)) return fail('parallel_not_overlapping')

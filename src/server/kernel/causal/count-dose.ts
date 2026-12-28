@@ -14,12 +14,18 @@
  * `same` binds the readback to the baseline read, both bodies are `whole`, and `Quiet` keeps every other
  * host-recorded write out of the window. The counter at the model-resolved JSON path must be a safe integer on both
  * complete raw-wire bodies (a repeated JSON key fails closed), and `readback - baseline` must equal `dose` exactly in
- * the declared direction.
+ * the declared direction. The move must hold: a later readable owner read of the counter short of it, with no accepted
+ * write in between that explains it, refutes the effect (`confirmReadbackEffect`).
  */
 import type { Claimed } from '../../../shared/brands.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
+import {
+  confirmReadbackEffect,
+  sealedEffect,
+  type ConfirmedReadbackEffect,
+} from '../support/write-held.ts'
 
 /** How the dose magnitude was chosen: only a host draw with a support at least 3 wide credits. */
 export type DoseMagnitude =
@@ -53,6 +59,7 @@ export type DoseReject =
   | { readonly reason: 'obligation_unsat'; readonly unsat: ObligationUnsat<DoseCode> }
   | { readonly reason: 'counter_unread'; readonly arm: 'baseline' | 'readback' }
   | { readonly reason: 'effect_mismatch'; readonly expected: number; readonly observed: number }
+  | { readonly reason: 'dose_not_held' }
 
 export type DoseResult =
   | { readonly ok: true; readonly dose: number; readonly entropyBits: number }
@@ -81,17 +88,23 @@ export type DoseCode = CodesOf<ReturnType<typeof doseSpec>>
 
 const reject = (r: DoseReject): DoseResult => Object.freeze({ ok: false, reject: r })
 
-/** The counter at `path` in the arm's complete raw-wire JSON body (`null`: unread, never a default). */
+/** The arm's complete raw-wire JSON body (`null`: unread, or a repeated key gives it two readings). */
+function wholeJson(p: FactEvidenceProjection, arm: CustodyArm): { readonly root: unknown } | null {
+  const walked = p.view.walkPayload(arm.ref, 'response', '')
+  if (walked.kind === 'unwalked' && walked.fact.kind === 'contradicted') return null
+  const json = p.view.responseJson(arm.ref)
+  return 'kind' in json ? null : { root: p.view.read(json) }
+}
+
+/** The counter at `path` in {@link wholeJson} (`null`: unread, never a default). */
 function counterAt(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   path: readonly (string | number)[],
 ): number | null {
-  const walked = p.view.walkPayload(arm.ref, 'response', '')
-  if (walked.kind === 'unwalked' && walked.fact.kind === 'contradicted') return null
-  const json = p.view.responseJson(arm.ref)
-  if ('kind' in json) return null
-  let node: unknown = p.view.read(json)
+  const json = wholeJson(p, arm)
+  if (json === null) return null
+  let node: unknown = json.root
   for (const key of path) {
     if (typeof key === 'number') {
       if (!Array.isArray(node) || !Number.isSafeInteger(key) || key < 0 || key >= node.length)
@@ -120,6 +133,37 @@ function drawEntropyBits(
   return Math.log2(m.hi - m.lo + 1)
 }
 
+/** The moved counter as an effect that held on every later owner read (`null`: it did not, or an arm is foreign). */
+function heldDose(
+  p: FactEvidenceProjection,
+  w: DoseResponseWitness,
+  before: number,
+  expected: number,
+): ConfirmedReadbackEffect<CustodyArm> | null {
+  const [probe] = p.facts.flatMap(f => (w.doses.includes(f.exchangeId) ? (p.arm(f) ?? []) : []))
+  if (probe === undefined) return null
+  const effect = sealedEffect(p, {
+    probe,
+    before: w.baseline,
+    read: w.readback,
+    controls: [],
+    leakedRowId: null,
+    // Another member may move the counter on; only one short of the dose lost it.
+    shows: later => {
+      const count = counterAt(p, later, w.counter)
+      return count !== null && (count - before) * Math.sign(expected) >= Math.abs(expected)
+    },
+    readable: later => wholeJson(p, later) !== null,
+  })
+  return effect && confirmReadbackEffect(effect)
+}
+
+const credited = (
+  _held: ConfirmedReadbackEffect<CustodyArm>,
+  dose: number,
+  entropyBits: number,
+): DoseResult => Object.freeze({ ok: true, dose, entropyBits })
+
 /** Verifies one host-randomized dose round (see the module doc for every check). */
 export function verifyCountDose(p: FactEvidenceProjection, w: DoseResponseWitness): DoseResult {
   if (w.magnitude.kind === 'model_chosen') return reject({ reason: 'dose_not_host_randomized' })
@@ -139,5 +183,6 @@ export function verifyCountDose(p: FactEvidenceProjection, w: DoseResponseWitnes
   const expected = w.direction === 'increase' ? dose : -dose
   if (after - before !== expected)
     return reject({ reason: 'effect_mismatch', expected, observed: after - before })
-  return Object.freeze({ ok: true, dose, entropyBits })
+  const held = heldDose(p, w, before, expected)
+  return held === null ? reject({ reason: 'dose_not_held' }) : credited(held, dose, entropyBits)
 }

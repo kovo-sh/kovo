@@ -199,6 +199,7 @@ const REPEAT_READINGS: RepeatedTransitionReadings = {
   probeView: rawProbeView,
   normalizedReadTarget,
   sameReadTarget,
+  samePrincipal: sameImpactPrincipal,
   stepBodyFields,
   flattenJson,
 }

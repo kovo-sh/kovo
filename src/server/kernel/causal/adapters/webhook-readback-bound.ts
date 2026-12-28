@@ -10,6 +10,12 @@ import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../support/host-order.ts'
 import { readStepJson } from '../../support/json-leaves.ts'
 import { normalizeExchangeOrigin } from '../../support/origin-and-body-primitives.ts'
+import {
+  answeredWhole,
+  confirmReadbackEffect,
+  recordedFact,
+  writesCreditedTarget,
+} from '../../support/write-held.ts'
 
 /** One recorded step, and what the transcript around it lets it prove. */
 export interface RecordedStep {
@@ -45,6 +51,8 @@ function stepSpanBefore(a: ImpactStep, b: ImpactStep): boolean {
  * pre-existing id (e.g. a foreign key the server already served) or a missing / unreadable baseline never binds.
  * c60-d506055caf: that baseline completes after the control at `controlIndex` completed and before the probe was sent. A
  * log that lists refused deliveries serves the id because of the control, so an earlier or straddling read shows nothing.
+ * c60-ab01e7c82d: the record must hold. A receiver may list a delivery as pending and then drop it, so a later readable
+ * answer to the same read without it refutes the effect, unless an accepted write in between names the record.
  */
 export function webhookReadbackBound(
   steps: readonly RecordedStep[],
@@ -141,6 +149,31 @@ export function webhookReadbackBound(
       ) && !baselines.some(served)
     )
   }
+  const round = steps.map(({ step }) => step)
+  /** The record of `id` that `read` serves is still served by every later readable answer to the same read. */
+  const holds = (read: ImpactStep, sent: string, id: string): boolean => {
+    const [sentProbe, readback] = [probe, read].map(s => recordedFact(s))
+    const cited = sentProbe &&
+      readback && { probe: sentProbe, readback, before: null, targetId: id, leakedRowId: null }
+    const effect = confirmReadbackEffect({
+      read,
+      shows: later => boundIds(later, sent).includes(id),
+      window: {
+        round,
+        precedes: stepSpanBefore,
+        mayReread: later =>
+          sameOriginGet(later) &&
+          sentOf(later) === sent &&
+          (later.actor?.handle ?? null) === (read.actor?.handle ?? null),
+        readable: later => answeredWhole(later) && readStepJson(later).kind === 'parsed',
+        explains: w => {
+          const fact = recordedFact(w)
+          return !!cited && fact !== null && writesCreditedTarget(fact, cited)
+        },
+      },
+    })
+    return effect !== null
+  }
   return (
     pOrigin !== null &&
     ids.size > 0 &&
@@ -151,7 +184,7 @@ export function webhookReadbackBound(
         sameOriginGet(step) &&
         stepSpanBefore(probe, step) &&
         sent !== null &&
-        boundIds(step, sent).some(id => absentBefore(step, sent, id))
+        boundIds(step, sent).some(id => absentBefore(step, sent, id) && holds(step, sent, id))
       )
     })
   )
