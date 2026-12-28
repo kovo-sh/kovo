@@ -5,6 +5,7 @@ import { sameEntryOperation } from './observed-operation.ts'
 import { exchangeIsPostRedirectGet, foldStatus } from './typed-outcome.ts'
 import { reqPlane, responseDigestText } from './transcript-host-view.ts'
 import {
+  orderedJsonReading,
   parseWireJsonText,
   readSpelledLeaf,
   spelledJsonReading,
@@ -894,23 +895,51 @@ function withoutReplayedArtifact(e: HEntry, plane: CarrierPlane): HEntry {
 }
 // @syntactic-regex: wire-grammar RFC 3986 query / fragment, RFC 6265 cookie-pair and RFC 9110 list delimiters
 const CARRIED_VALUE_DELIMS = /[?&#;,\s]+/
-/** Whether one request text carries a value digesting to `digest`: whole, a `k=v` value or a path segment, decoded. */
+/** One text's nested readings: percent-decoded, and every string of the JSON document it spells (repeated keys kept). */
+function nestedReadings(text: string): string[] {
+  const out: string[] = []
+  try {
+    out.push(decodeURIComponent(text))
+  } catch {
+    // An invalid percent escape has only its verbatim reading.
+  }
+  const doc = text.trim()
+  if (!doc.startsWith('{') && !doc.startsWith('[') && !doc.startsWith('"')) return out
+  const wj = parseWireJsonText(doc)
+  const stack: unknown[] = wj.kind === 'invalid_or_truncated' ? [] : [orderedJsonReading(wj)]
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (typeof n === 'string') out.push(n)
+    else if (n !== null && typeof n === 'object') for (const v of Object.values(n)) stack.push(v)
+  }
+  return out
+}
+/**
+ * Whether one request text carries a value digesting to `digest`: whole, a `k=v` value or a path segment, at any nesting
+ * of percent / form encoding and JSON (c60-2caac25e38: a link inside a form field, a query value or JSON-in-form). Each
+ * reading is split again; only one strictly shorter than its text is read further, so the worklist ends without a cap.
+ */
 function textCarriesDigest(text: string, digest: string): boolean {
-  const pieces = text.split(CARRIED_VALUE_DELIMS).flatMap(p => {
-    const eq = p.indexOf('=')
-    return [p, ...(eq < 0 ? [] : [p.slice(eq + 1)]), ...p.split('/')]
-  })
-  return [text, ...pieces].some(raw =>
-    [raw, raw.replaceAll('+', ' ')].some(v => {
-      let decoded = v
-      try {
-        decoded = decodeURIComponent(v)
-      } catch {
-        // An invalid percent escape has only its verbatim reading.
+  const seen = new Set([text])
+  const work = [text]
+  while (work.length > 0) {
+    const item = work.pop()!
+    // A form / query value is read whole before the wider split: an unescaped `,` or `?` inside it is its own data.
+    const parts = [...item.split('&'), ...item.split(CARRIED_VALUE_DELIMS)].flatMap(p => {
+      const eq = p.indexOf('=')
+      return eq < 0 ? [p] : [p, p.slice(eq + 1)]
+    })
+    const pieces = [item, ...parts, ...item.split(CARRIED_VALUE_DELIMS).flatMap(p => p.split('/'))]
+    for (const v of new Set(pieces.flatMap(p => [p, p.replaceAll('+', ' ')]))) {
+      if (sha256Hex(v.trim()) === digest) return true
+      for (const next of nestedReadings(v)) {
+        if (next.length >= v.length || seen.has(next)) continue
+        seen.add(next)
+        work.push(next)
       }
-      return [v, decoded].some(x => sha256Hex(x.trim()) === digest)
-    }),
-  )
+    }
+  }
+  return false
 }
 /**
  * qa-lane-d2: the source request itself already carried the artifact (target, any header or body value), so its response
