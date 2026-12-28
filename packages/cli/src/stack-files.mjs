@@ -69,7 +69,7 @@ export function writeState(home, patch) {
 
 const pulledImagesFile = home => join(home, 'pulled-images')
 
-/** The images Kovo asked Docker to pull (whether Docker had them already or not). @param {string} home @returns {string[]} */
+/** The images Kovo pulled (an older Kovo also recorded lab base images that Docker had already). @param {string} home @returns {string[]} */
 export function pulledImages(home) {
   const file = pulledImagesFile(home)
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []

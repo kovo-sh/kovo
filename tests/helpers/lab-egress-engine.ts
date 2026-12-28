@@ -94,6 +94,8 @@ export interface EgressFakeOptions {
   buildxVersion?: Res
   /** The answer to `docker buildx inspect --bootstrap <builder>` after a failed build (default: the builder is usable). */
   builderInspect?: Res
+  /** The answer to `docker image inspect` of a base image (default: the engine does not have it). */
+  baseImage?: (ref: string) => Res
   /** The answer to `docker pull <ref>` (default: pulled). */
   pull?: (ref: string) => Res
   /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
@@ -132,6 +134,14 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(ok(options.engineRoutes ?? ENGINE_ROUTES))
       if (cmd === 'buildx version')
         return mine(options.buildxVersion ?? ok('github.com/docker/buildx v0.39.1\n'))
+      if (args[0] === 'image' && args[1] === 'inspect' && args[3] === '{{json .}}')
+        return (
+          options.baseImage?.(args[4]) ?? {
+            code: 1,
+            stdout: '[]\n',
+            stderr: `Error response from daemon: No such image: ${args[4]}\n`,
+          }
+        )
       if (args[0] === 'pull') return mine(options.pull?.(args[1]) ?? ok())
       if (args[0] === 'save' && args[1] === '-o') {
         writeFileSync(args[2], savedImage(args[3]))

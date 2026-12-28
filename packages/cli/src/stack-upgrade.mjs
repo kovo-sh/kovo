@@ -1,4 +1,4 @@
-// `kovo upgrade`: active-scan detection + in-place stack upgrade (pull, recreate, wait for /health).
+// `kovo upgrade`: active-scan detection + in-place stack upgrade (pull what is missing, recreate, wait for /health).
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -59,8 +59,8 @@ export async function detectActiveScans(ctx, config, flags = {}) {
 
 /**
  * `kovo upgrade`: refuse while scans are active (unless --force), refresh the CLI-managed stack files
- * (compose + seccomp; `.env`, compose.override.yml, and Docker volumes are never touched), always pull
- * the pinned kovo + kovo-worker images, recreate the containers with `docker compose up -d`, and wait
+ * (compose + seccomp; `.env`, compose.override.yml, and Docker volumes are never touched), pull
+ * the pinned kovo + kovo-worker images the engine does not have, recreate the containers with `docker compose up -d`, and wait
  * for /health. Kovo never updates itself from inside the container. A git install (install.json pins a `sha-` image) is
  * never upgraded in place: its CLI and server move together, so upgrading means re-running the installer it came from,
  * and an install that is already the newest commit of its ref says so.
@@ -145,8 +145,9 @@ async function upgradeStack(ctx, flags) {
 
   if (!flags.tag) await maybePrintUpdateHint(ctx, flags, DEFAULT_IMAGE_TAG)
 
-  // A pulled image that is not the pin is refused before the stack files name it or anything restarts.
-  const pulled = await pullStackImages(ctx, config, { ...flags, pull: true })
+  // An image that is there is used as it is, so no tag moves (KOVO_IMAGE may name one the user built). One that is not the
+  // pin is refused before the stack files name it or anything restarts.
+  const pulled = await pullStackImages(ctx, config, flags)
   await assertImagePin(ctx, config, flags)
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)

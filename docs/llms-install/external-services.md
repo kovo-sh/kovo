@@ -577,9 +577,10 @@ fake, or list the host in `.kovo/lab.json` if the app really needs it.
 Images build the same way: Kovo builds them with its own Docker buildx builder on a sealed build network whose only
 way out and name server is a build `kovo-egress`, so a build step that ignores the proxy settings is blocked and
 reported too (`"phases": ["build"]`). Base images do not go through that gate: before the build, the engine pulls
-every image the Dockerfiles name (`FROM`, `COPY --from=<image>`, `RUN --mount=from=<image>`) on its normal network, so
-any registry works, and the sealed build reads them from there; `data.baseImageRegistries` lists the registries
-pulled from. An image reference must resolve from the Dockerfile text or a `build.args` value that is not secret: one
+every image the Dockerfiles name (`FROM`, `COPY --from=<image>`, `RUN --mount=from=<image>`) that it does not have yet on
+its normal network, so any registry works, and the sealed build reads them from there; `data.baseImageRegistries` lists
+the registries they come from. Kovo uses an image that is already there as it is: for a newer one, the user runs
+`docker pull <image>`. An image reference must resolve from the Dockerfile text or a `build.args` value that is not secret: one
 using a build arg whose value comes from `.kovo/.env` is refused. If buildx cannot set the builder up, the boot fails
 with Docker's own error lines instead of building with open network access. When a build fails after the gate
 blocked a host, `data.fixBy` is `build_hosts`, not `compose_file`, and `message` gives the exact `buildHosts` value for
