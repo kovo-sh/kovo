@@ -103,16 +103,76 @@ function decodedPostEffect(wire: ProtocolRequestInput): RequestStateEffect {
  * pmr-4b2c1d9debb5: padding never changes what a `POST` does. `unknown` is not fail-closed for every caller (a labelled
  * `unknown` exchange may be credited as a readback), so a JSON body past the codec's parse bound is decoded from its
  * whole wire value, as the same body without its padding is: a REST write or a GraphQL mutation still writes. A GraphQL
- * read, or a text no reader here can type, stays `unknown`, never `read`.
+ * read, or a text no reader here can type, stays `unknown`, never `read`. A document past the parser's own bound is typed
+ * by its outline (`documentOutline`).
  */
 function oversizedPostStateEffect(wire: ProtocolRequestInput, text: string): RequestStateEffect {
   const whole = parseWireJsonText(text.trim())
   switch (whole.kind) {
-    case 'unique':
-      return jsonIsRead(whole.value) ? 'unknown' : decodedPostEffect({ ...wire, body: whole.value })
+    case 'unique': {
+      const { value } = whole
+      if (jsonIsRead(value)) return 'unknown'
+      const effect = decodedPostEffect({ ...wire, body: value })
+      if (effect !== 'unknown') return effect
+      const outlined = Array.isArray(value) ? value.map(outlinedEnv) : outlinedEnv(value)
+      return decodedPostEffect({ ...wire, body: outlined })
+    }
     case 'duplicate_key':
       return 'unknown'
     case 'invalid_or_truncated':
       return whole.reason !== 'budget_exceeded' && opensAsJson(text) ? 'write' : 'unknown'
   }
+}
+
+const outlinedEnv = (env: unknown): unknown =>
+  isRecord(env) && typeof env.query === 'string'
+    ? { ...env, query: documentOutline(env.query) }
+    : env
+
+/** Index past the string or block string that opens at `at` (`-1`: it never closes). */
+function stringEnd(source: string, at: number): number {
+  const quote = source.startsWith('"""', at) ? '"""' : '"'
+  for (let i = at + quote.length; i < source.length; i += 1) {
+    if (source.startsWith(quote, i)) return i + quote.length
+    if (source[i] !== '\\') continue
+    // A block string escapes only its own delimiter; any other backslash there is a plain character.
+    if (quote === '"') i += 1
+    else if (source.startsWith(quote, i + 1)) i += quote.length
+  }
+  return -1
+}
+
+/**
+ * R3-05: padding inside a document past the parser's own bound hid its operations too. The outline keeps every
+ * definition head (kind, name, order) and empties each selection set, argument list, string and comment, so the ONE
+ * parser still types and selects the operation. Text with an open string or bracket, or without a selection set, is no
+ * executable document (`''`): a long REST `query` term.
+ */
+function documentOutline(source: string): string {
+  let out = ''
+  let depth = 0
+  let i = 0
+  while (i < source.length) {
+    const c = source[i]!
+    if (c === '"') {
+      i = stringEnd(source, i)
+      if (i < 0) return ''
+      if (depth === 0) out += '"" '
+      continue
+    }
+    if (c === '#') {
+      while (i < source.length && source[i] !== '\n' && source[i] !== '\r') i += 1
+      if (depth === 0) out += ' '
+      continue
+    }
+    if (c === '{' || c === '(' || c === '[') {
+      if (depth === 0) out += c === '{' ? '{ a }' : ' '
+      depth += 1
+    } else if (c === '}' || c === ')' || c === ']') {
+      depth -= 1
+      if (depth < 0) return ''
+    } else if (depth === 0 && !(c.trim() === '' && out.endsWith(' '))) out += c
+    i += 1
+  }
+  return depth === 0 && out.includes('{') ? out : ''
 }

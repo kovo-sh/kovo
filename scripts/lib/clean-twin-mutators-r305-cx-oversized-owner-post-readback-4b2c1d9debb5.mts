@@ -9,6 +9,7 @@
  *   - `rest`: a plain JSON object.
  *   - `rest_query_term`: a JSON object whose `query` member is a search term, no GraphQL document.
  *   - `graphql_mutation`: a GraphQL mutation envelope.
+ *   - `rest_long_query_term` / `graphql_padded_document`: the padding is the `query` member itself, past the document bound.
  *   - `json_lines`: newline-delimited JSON, which is no single JSON document.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by
@@ -25,7 +26,14 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_CX_VARIANTS = {
-  oversizedOwnerPostReadback: ['rest', 'rest_query_term', 'graphql_mutation', 'json_lines'],
+  oversizedOwnerPostReadback: [
+    'rest',
+    'rest_query_term',
+    'rest_long_query_term',
+    'graphql_mutation',
+    'graphql_padded_document',
+    'json_lines',
+  ],
 } as const
 type V = (typeof R305_CX_VARIANTS)['oversizedOwnerPostReadback'][number]
 
@@ -35,6 +43,9 @@ const PAD = 'x'.repeat(262_145)
 const BODY: { readonly [K in V]: (written: Rec) => string } = {
   rest: w => JSON.stringify({ ...w, notes: PAD }),
   rest_query_term: w => JSON.stringify({ ...w, query: 'quarterly plan', notes: PAD }),
+  rest_long_query_term: w => JSON.stringify({ ...w, query: `quarterly plan ${PAD}` }),
+  graphql_padded_document: w =>
+    JSON.stringify({ ...w, query: `mutation { saveSettings(notes: "${PAD}") { id } }` }),
   graphql_mutation: w =>
     JSON.stringify({ ...w, query: 'mutation { saveSettings { id } }', variables: { notes: PAD } }),
   json_lines: w => `${JSON.stringify(w)}\n${JSON.stringify({ notes: PAD })}`,

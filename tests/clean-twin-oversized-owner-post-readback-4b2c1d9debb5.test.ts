@@ -132,3 +132,32 @@ test('veto twin: an oversized body that may carry a GraphQL read stays unknown o
   assert.equal(effect(JSON.stringify({ extensions: { persistedQuery }, pad: PAD })), 'unknown')
   assert.equal(effect(`{"query":${JSON.stringify(query)},"query":null,"pad":"${PAD}"}`), 'unknown')
 })
+
+test('R3-05: a document past the parser bound is typed by its outline', () => {
+  const fields = 'id '.repeat(100_000)
+  const nested = `${'['.repeat(140_000)}${']'.repeat(140_000)}`
+  const writes = [
+    { query: `mutation { save(n: "${PAD}") { id } }` },
+    { query: `mutation { save(n: ${nested}) { id } }` },
+    { query: `fragment F on T { id }\nmutation { ...F ${fields}}` },
+    { query: `query Q { a(n: "${PAD}") } mutation M { b }`, operationName: 'M' },
+    [{ query: `mutation { save(n: "${PAD}") { id } }` }],
+    { query: `quarterly plan ${PAD}` },
+    { query: `said "hi ${PAD}` },
+  ]
+  for (const body of writes)
+    assert.equal(effect(JSON.stringify(body)), 'write', JSON.stringify(body).slice(0, 60))
+  const mayRead = [
+    { query: `{ a(n: "${PAD} } mutation {") { id } }` },
+    { query: `{ a(n: "${PAD}\\" } mutation { b") { id } }` },
+    { query: `{ a(n: """${PAD} \\""" } mutation { " """) { id } }` },
+    { query: `"d # {" query Q($v: T = {x: "}"}) @d(a: "{") { a # } mutation {\n ${fields}}` },
+    { query: `mutation M { b } query Q { a(n: "${PAD}") }`, operationName: 'Q' },
+    { query: `mutation M { b } query Q { a(n: "${PAD}") }` },
+    [{ query: `{ a(n: "${PAD}") }` }, { note: 1 }],
+  ]
+  for (const body of mayRead)
+    assert.equal(effect(JSON.stringify(body)), 'unknown', JSON.stringify(body).slice(0, 60))
+  const saved = { query: `mutation { save(n: "${PAD}") { id } }` }
+  assert.equal(effect(JSON.stringify(saved), '/graphql?query={a}'), 'unknown', 'URL conflict')
+})
