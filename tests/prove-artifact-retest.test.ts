@@ -39,7 +39,11 @@ import {
   settlementTransportRejection,
 } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { disposeRunVaultPoolSlots } from '../src/server/verify/coding-prove/prove-disposable-pool.ts'
-import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import type { ProveExchangeCustodyStamps } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
+import {
+  retestProveScript,
+  type RetestProveScriptDeps,
+} from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 import {
@@ -82,6 +86,33 @@ async function loopbackTarget(t: test.TestContext) {
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
   return { origin: `http://127.0.0.1:${addr.port}`, state }
+}
+
+type SentPairArm = Extract<
+  ProveExchangeCustodyStamps,
+  { hostBooleanPair: unknown }
+>['hostBooleanPair']
+
+/** The `true` arm text of each distinct host mint, in the order the mints were first sent. */
+const pairTextsOf = (sent: readonly SentPairArm[]): string[] => [
+  ...new Map(sent.map(s => [s.challengeId, s.trueValue])).values(),
+]
+
+/**
+ * The confirming phase's mints that `later` replays. `ids`: a host mint identity (random UUID) seen in both phases.
+ * `runs`: two consecutive pair texts of `earlier` sent consecutively again, i.e. stored values re-issued under new
+ * identities. One pair text is one of only 81,000, so a single repeat is chance (about 2% per run of this test) and is
+ * not reported; a consecutive two-pair repeat by chance is about 2 in 10 million.
+ */
+function replayedMints(earlier: readonly SentPairArm[], later: readonly SentPairArm[]) {
+  const ids = new Set(earlier.map(s => s.challengeId))
+  const runsOf = (sent: readonly SentPairArm[]) =>
+    pairTextsOf(sent).flatMap((text, i, all) => (i === 0 ? [] : [`${all[i - 1]} | ${text}`]))
+  const runs = new Set(runsOf(earlier))
+  return {
+    ids: [...new Set(later.map(s => s.challengeId))].filter(id => ids.has(id)),
+    runs: runsOf(later).filter(run => runs.has(run)),
+  }
 }
 
 function upsertConfirmedFinding(
@@ -144,6 +175,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   const sunk: ConfirmedOutcome[] = []
   // The seam fact log: every broker hop is recorded under its broker exchange id with its host custody stamp.
   const factLog = createHostFactLog()
+  const confirmSent: SentPairArm[] = []
   const proveSend: SeamProveSend = async (persona, req, _signal, custody) => {
     const res = await rt.broker.send(persona, req)
     const exchangeId = res.headers['x-kovo-exchange-id']
@@ -155,8 +187,10 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
       method: req.method,
       pathAndQuery: `${url.pathname}${url.search}`,
     }
+    const stamps = custody?.({ ...wire, requestBody: req.body ?? null })
+    if (stamps && 'hostBooleanPair' in stamps) confirmSent.push(stamps.hostBooleanPair)
     factLog.recordExchange({
-      ...custody?.({ ...wire, requestBody: req.body ?? null }),
+      ...stamps,
       ...wire,
       status: res.status,
       rawResponseBody: res.body,
@@ -268,11 +302,25 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   // No minted value of the confirming rounds is ever persisted.
   for (const minted of confirmMints) assert.equal(row.artifactJson.includes(minted), false)
 
+  // The retest's hops, observed through the same host custody stamper as the confirming ones.
+  const retestSent: SentPairArm[] = []
+  const retestSend: RetestProveScriptDeps['send'] = async (persona, req, _signal, custody) => {
+    const res = await rt.broker.send(persona, req)
+    const exchangeId = res.headers['x-kovo-exchange-id']
+    assert.ok(exchangeId, 'the broker assigns an exchange id')
+    const { origin, pathname, search } = new URL(req.url, target.origin)
+    const stamps = custody?.({
+      ...{ exchangeId, origin, method: req.method, pathAndQuery: `${pathname}${search}` },
+      requestBody: req.body ?? null,
+    })
+    if (stamps && 'hostBooleanPair' in stamps) retestSent.push(stamps.hostBooleanPair)
+    return res
+  }
   const deps = {
     ...proveHostTestPorts(),
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     runId,
-    send: rt.broker.send,
+    send: retestSend,
     personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
     onCounter: bump,
     positiveControl: { kind: 'none', reason: 'test_no_unpatched_baseline' } as const,
@@ -281,11 +329,25 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   assert.equal(reproduced.verdict, 'reproduced', JSON.stringify(reproduced))
   const retestMints = target.state.seen.filter(v => v !== '1').slice(confirmMints.length)
   assert.ok(retestMints.length >= 4)
-  assert.equal(
-    retestMints.some(v => confirmMints.includes(v)),
-    false,
+  // Every minted value on either phase's wire has a host mint identity, so no replayed value escapes the comparison.
+  const armTexts = (sent: readonly SentPairArm[]) =>
+    sent.filter(s => s.arm !== 'baseline').map(s => s.mintedValue)
+  assert.deepEqual(armTexts(confirmSent).sort(), [...confirmMints].sort())
+  assert.deepEqual(armTexts(retestSent).sort(), [...retestMints].sort())
+  assert.deepEqual(
+    replayedMints(confirmSent, retestSent),
+    { ids: [], runs: [] },
     'retest mints fresh values',
   )
+  // The comparison sees a replay: of one stored mint, and of one round's values under new identities.
+  const oneMint = confirmSent.filter(s => s.challengeId === confirmSent[0]!.challengeId)
+  assert.equal(replayedMints(confirmSent, [...retestSent, ...oneMint]).ids.length, 1)
+  const oneRound = confirmSent
+    .slice(0, confirmSent.length / 2)
+    .map(s => ({ ...s, challengeId: `reissued-${s.challengeId}` }))
+  const reissued = replayedMints(confirmSent, [...retestSent, ...oneRound])
+  assert.deepEqual(reissued.ids, [])
+  assert.equal(reissued.runs.length, pairTextsOf(oneRound).length - 1)
 
   target.state.patched = true
   const fixed = await retestProveScript(artifact, deps)
