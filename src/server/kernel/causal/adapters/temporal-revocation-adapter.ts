@@ -39,6 +39,7 @@
  *    request kind, when the anonymous control is redirected too; `revocation_effect_redirect_unlike_anon`).
  *  - `c60-50098b58e6`: a read replay served, then refused on the same credential and surface strictly later in the
  *    sealed ledger (cited or not), was a stale copy of a revocation still propagating (`revocation_denied_after_replay`).
+ *    `c60-dadd767f2b` / `c60-7737772b48`: refused also as a redirect to any page, or a `2xx` refusal beside a record.
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import type { CodesOf } from '../../primitives/obligation-types.ts'
@@ -82,6 +83,7 @@ import {
   OWNER_AXIS,
   TARGET_AXIS,
 } from '../../support/delete-held.ts'
+import { hasNoCredential } from '../../support/request-credentials.ts'
 import { idTokens } from '../../support/shared-authz-bedrock.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 
@@ -583,10 +585,35 @@ function selfServiceGate(
 }
 
 /**
+ * A later answer that no longer serves the read although no auth denial is typed (veto polarity only):
+ *  - `c60-dadd767f2b`: a `3xx` naming a `Location`. The very request was served whole at the replay, so any bounce (a dead
+ *    cookie sent home, or back to the same page with the cookie cleared) is a changed answer. A `304` names no
+ *    `Location`: it revalidates the served read.
+ *  - `c60-7737772b48`: a `2xx` envelope stating an authentication / authorization refusal beside a served record.
+ */
+function untypedRefusal(p: FactEvidenceProjection, later: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, later.ref)
+  if (o.kind !== 'other') return false
+  if (o.outcome.kind === 'error')
+    return (
+      o.outcome.servedRefusal === 'unauthenticated' || o.outcome.servedRefusal === 'forbidden'
+    )
+  if (o.outcome.kind !== 'redirect') return false
+  const locs = p.view.wireHeaders(later.ref, 'response', 'location')
+  return 'kind' in locs || locs.length > 0
+}
+
+/** Sealed broker custody attests the request carried no credential and withheld none, so it is never G0's read. */
+const attestedAnonymous = (arm: CustodyArm): boolean => {
+  const c = arm.fact.wireAuthCustody
+  return c !== null && c.livenessAblatedAtomHmac === null && hasNoCredential(arm.fact)
+}
+
+/**
  * `c60-50098b58e6`: some sealed exchange strictly after the served read `replay` refuses that same read of G0, so the
  * revocation was still propagating when the replay was served (a stale per-route cache, a lagging node). Veto polarity
  * (`mayRelate`): only a wire contradiction on the surface or the credential, or an attested credential-free request, rules
- * a refusal out; its other headers never do (a `Cache-Control: no-cache` re-read is the same read). A `5xx` or an
+ * a refusal (a typed denial or an {@link untypedRefusal}) out; its other headers never do (a `Cache-Control: no-cache` re-read is the same read). A `5xx` or an
  * exchange not provably later is no later refusal, and a write replay is never judged here (its repeat is refused for its
  * own reasons, as a consumed token is). A grant / share read replay never confirms at all (`read_replay_unrevoked`).
  */
@@ -595,11 +622,14 @@ function deniedAfterReplay(p: FactEvidenceProjection, replay: CustodyArm): boole
   return p.facts.some(f => {
     const later = p.arm(f)
     if (later === null || p.view.order(replay.ref, later.ref) !== 'before') return false
+    const refused =
+      foldSealedOutcome(p.view, later.ref).kind === 'denied'
+        ? !credentialFreeDenial(p, replay, later)
+        : untypedRefusal(p, later) && !attestedAnonymous(later)
     return (
-      foldSealedOutcome(p.view, later.ref).kind === 'denied' &&
+      refused &&
       mayRelate(p, TARGET_AXIS, replay, later) &&
-      mayRelate(p, OWNER_AXIS, replay, later) &&
-      !credentialFreeDenial(p, replay, later)
+      mayRelate(p, OWNER_AXIS, replay, later)
     )
   })
 }
