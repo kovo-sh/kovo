@@ -121,9 +121,22 @@ const isRead = (e: RecordedProveExchange): boolean => e.method.toUpperCase() ===
 const served = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 300
 
 /**
+ * Host shortlist of a read of another object in `a`'s collection: one path segment replaced, same query. A listing or a
+ * page elsewhere that happens to show the sibling is none (the kernel re-judges the address).
+ */
+function readsSiblingOf(a: RecordedProveExchange, b: RecordedProveExchange): boolean {
+  const [x, y] = [a, b].map(e => e.path.split('/').filter(Boolean)) as [string[], string[]]
+  const query = (e: RecordedProveExchange): string => e.pathAndQuery.slice(e.path.length)
+  return (
+    x.length === y.length && x.filter((s, n) => s !== y[n]).length === 1 && query(a) === query(b)
+  )
+}
+
+/**
  * The removal choreography around a refused `DELETE` `d` and its re-send `replay`: a peer's last two served reads of `d`'s
  * own address before it, that peer's next read of it after the replay, the creations of the object and of an older sibling
- * (each naming its own round-minted canary), and the peer's last read showing the sibling. `null`: the round holds none.
+ * (each naming its own round-minted canary), and the peer's last read of the sibling at its own address
+ * (`readsSiblingOf`). `null`: the round holds none.
  */
 function removalArmsOf(
   exchanges: readonly RecordedProveExchange[],
@@ -163,6 +176,7 @@ function removalArmsOf(
           peerRead(e) &&
           e.actorPersona === second.actorPersona &&
           served(e) &&
+          readsSiblingOf(second, e) &&
           e.responseBody.includes(siblingCanary),
       )
       if (sibling === undefined || siblingAfter === undefined) continue
