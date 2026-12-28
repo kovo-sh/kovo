@@ -218,7 +218,7 @@ const warnedCleartextCookie = new WeakSet()
  */
 function ownerCookie(ctx, conn) {
   if (!conn.token) {
-    throw new CliError(`Not signed in to ${conn.url}.`, { hint: 'Run `kovo login` (or set KOVO_TOKEN) first.' })
+    throw new RpcError(`Not signed in to ${conn.url}.`, { kind: 'signed_out' }, 'Run `kovo login` (or set KOVO_TOKEN) first.')
   }
   const target = new URL(conn.url)
   if (target.protocol === 'http:' && !isLoopbackHostname(target.hostname) && !warnedCleartextCookie.has(ctx)) {
@@ -271,8 +271,9 @@ export function resolveServerFn(name) {
 
 /**
  * An RPC that never got a server answer (`unreachable`: the transport error code) or that the session/origin gate
- * refused (`gate`). Callers that can recover (retry a restarting server, re-mint the session) branch on `failure`.
- * @typedef {{ kind: 'unreachable', code: string } | { kind: 'gate', status: 401 | 403 | 421 }} RpcFailure
+ * refused (`gate`), or that was never sent because this CLI has no session (`signed_out`). Callers that can recover
+ * (retry a restarting server, re-mint the session) branch on `failure`.
+ * @typedef {{ kind: 'unreachable', code: string } | { kind: 'gate', status: 401 | 403 | 421 } | { kind: 'signed_out' }} RpcFailure
  */
 export class RpcError extends CliError {
   /** @param {string} message @param {RpcFailure} failure @param {string | undefined} hint */

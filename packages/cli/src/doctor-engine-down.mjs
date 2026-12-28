@@ -2,16 +2,15 @@
 // what the user does about it.
 import { existsSync } from 'node:fs'
 import { check, engineHost, FAIL, firstLine } from './doctor-scan-checks.mjs'
-import { redactText } from './fix-prompt.mjs'
 import { identity } from './runtime/linux-host.mjs'
 import { describeBlocked, hostFixes } from './runtime/linux-root-fixes.mjs'
-import { vmPaths } from './runtime/linux-vm.mjs'
-import { VM_INSTALL_PLAN } from './runtime/linux-vm-runtime.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
+import { ManagedEngineError } from './stack-engine.mjs'
 
 /**
- * @typedef {{ code: number, stdout: string, stderr: string, refused?: string }} DockerAnswer `refused`: Kovo could not get its
+ * @typedef {{ kind: import('./runtime/linux-vm-runtime.mjs').VmMissing['state'] } | { kind: 'other', reason: string }} Refusal
+ * @typedef {{ code: number, stdout: string, stderr: string, refused?: Refusal }} DockerAnswer `refused`: Kovo could not get its
  *   engine to run, and this is why; no docker command ran
  * @typedef {Awaited<ReturnType<typeof hostNeeds>>} Needs
  */
@@ -37,7 +36,7 @@ export async function hostNeeds(ctx, home, info) {
     const down = await reusedDockerDown(ctx, home)
     if (down !== null) return down
     if (ctx.platform !== 'linux') return { kind: 'not_ours' }
-    if (selectedLinuxEngine(home) !== 'native') return vmDown(ctx, info)
+    if (selectedLinuxEngine(home) !== 'native') return vmDown(info)
     const host = { ...engineHost(ctx), sleep: ctx.sleep }
     const found = await hostFixes(host, await identity(host))
     if (found.kind === 'blocked') {
@@ -56,15 +55,31 @@ export async function hostNeeds(ctx, home, info) {
   }
 }
 
-/** @param {object} ctx @param {DockerAnswer} info */
-function vmDown(ctx, info) {
-  const hint = "Run `kovo setup --json`: it starts Kovo's VM, or says what to do."
-  const row = detail => ({ kind: /** @type {const} */ ('vm_down'), detail, hint })
-  if (info.refused === redactText(VM_INSTALL_PLAN)) {
-    const there = existsSync(vmPaths(ctx.homedir).disk)
-    return row(there ? "Programs of Kovo's VM are missing, but its data is still there." : "Kovo's VM is no longer on this computer.")
+/** Why Kovo's engine did not run, from the error a stack command threw for it. @param {Error} error @returns {Refusal} */
+export function refusalOf(error) {
+  const result = error instanceof ManagedEngineError ? error.result : null
+  return result?.kind === 'missing' && 'state' in result ? { kind: result.state } : { kind: 'other', reason: error.message }
+}
+
+/** @param {DockerAnswer} info */
+function vmDown(info) {
+  const start = "Run `kovo setup --json`: it starts Kovo's VM, or says what to do."
+  const row = (detail, hint = start) => ({ kind: /** @type {const} */ ('vm_down'), detail, hint })
+  const { refused } = info
+  if (refused === undefined) {
+    return row(`Kovo's VM does not work. Docker in it does not answer: ${firstLine(info.stderr) || `exit ${info.code}`}`)
   }
-  return row(`Kovo's VM does not work. ${info.refused ?? `Docker in it does not answer: ${firstLine(info.stderr) || `exit ${info.code}`}`}`)
+  switch (refused.kind) {
+    case 'no_disk':
+      return row("Kovo's VM is no longer on this computer.")
+    case 'programs_damaged':
+      return row('Programs that Kovo runs its VM with (docker, compose or buildx) are missing or damaged, but its data is still there.',
+        'Run `kovo setup --json`: it puts the programs back and keeps the data.')
+    case 'other':
+      return row(`Kovo's VM does not work. ${refused.reason}`)
+    default:
+      throw new Error(`unhandled engine refusal: ${JSON.stringify(refused)}`)
+  }
 }
 
 /** The `docker` row when the engine does not answer. @param {Awaited<ReturnType<typeof hostNeeds>>} needs */

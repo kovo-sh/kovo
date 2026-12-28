@@ -6,7 +6,7 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { activeDockerEndpoint } from './docker-socket.mjs'
-import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker } from './doctor-engine-down.mjs'
+import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker, refusalOf } from './doctor-engine-down.mjs'
 import {
   check, containerLimitsChecks, engineHost, FAIL, firstLine, isProbeFailure, PASS, scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
@@ -525,7 +525,7 @@ function runtimeProbes(ctx, config) {
       return await run()
     } catch (error) {
       if (!(error instanceof CliError)) throw error
-      return { code: 1, stdout: '', refused: error.message, stderr: error.hint ? `${error.message} ${error.hint}` : error.message }
+      return { code: 1, stdout: '', refused: refusalOf(error), stderr: error.hint ? `${error.message} ${error.hint}` : error.message }
     }
   }
   const docker = (args, options = {}) => viaRuntime(() => runStackDocker(ctx, config, args, options))
