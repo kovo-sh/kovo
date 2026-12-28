@@ -1,7 +1,8 @@
 // Bringing a lab's containers up and deciding whether that worked, for a first boot (`lab-boot.mjs`) and a restart
 // (`lab-restore.mjs`) alike (`bringLabUp`), and why it failed (`diagnoseFailedUp`): an engine that cannot apply the CPU limits
 // the lab file asks for, the container Docker refused, Kovo's own services, memory, the lab's Supabase, the network, else the lab file. The whole output goes to Kovo's log without the
-// lab's secrets; the result carries only its tail.
+// lab's secrets; the result carries only its tail. A fake-vendor container can also stop after `up` was content with it:
+// `diagnoseStoppedFake` blames it by the same rule.
 import { askEngineLimits, limitNames } from './container-limits.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -151,7 +152,7 @@ export async function diagnoseFailedUp(engine, failure) {
     const down = [{ name: LAB_EXT_SERVICE, healthy: false, logTail }]
     // All the lab file gives it is `signIn`, and the check of its settings names the value by its path.
     if (!logTail.some(line => line.includes('signIn')))
-      return known('start', 'kovo', down, kovoFault("Kovo's mail catcher and sign-in provider", again, retry))
+      return known('start', 'kovo', down, kovoFault("Kovo's mail catcher and sign-in provider", `did not start${again}`, retry))
     const hint = "Kovo's mail catcher and sign-in provider did not start. If its log tail names a value of `signIn` in " +
       `.kovo/lab.json, fix that, ${retry}; if not, update Kovo with \`kovo setup --json\`.`
     return known('start', signIn.kind === 'on' ? 'compose_file' : 'kovo', down, hint)
@@ -163,17 +164,15 @@ export async function diagnoseFailedUp(engine, failure) {
   for (const [name, what] of OWN_HELPERS) {
     const state = states.find(s => s.service === name)
     if (state === undefined || !helperFailed(state) || (await stoppedBeforeBoot(engine, boot, name))) continue
-    return known('start', 'kovo', [{ name, healthy: false, logTail: await ownLogTail(name) }], kovoFault(what, again, retry))
+    const down = [{ name, healthy: false, logTail: await ownLogTail(name) }]
+    return known('start', 'kovo', down, kovoFault(what, `did not start${again}`, retry))
   }
   for (const state of states.filter(s => runsKovoEmulate(model.services[s.service]) && helperFailed(s))) {
     const name = state.service
     if (await stoppedBeforeBoot(engine, boot, name)) continue
     const down = services.filter(s => s.name === name)
-    const fault = emulateFault(state, down.flatMap(s => s.logTail))
-    if (fault.kind === 'kovo') return known(stage, 'kovo', down, kovoFault(`Kovo's fake vendor container (${name})`, again, retry))
-    const hint = `The fake vendor container (${name}) did not start${again}: ${fault.why}. Fix what the lab gives it (the seed ` +
-      `.kovo/emulate.config.json, or ${name} in ${shown}), ${retry}.`
-    return known(stage, 'compose_file', down, hint)
+    const blame = blameFake(state, down.flatMap(s => s.logTail), { did: `did not start${again}`, shown, retry })
+    return known(stage, blame.fixBy, down, blame.hint)
   }
   const stack = await diagnoseSupabaseStart(states, ownLogTail, () => (supabase.kind === 'on' ? skippedMigrations(repo, supabase) : []))
   if (stack.kind === 'failed')
@@ -200,10 +199,49 @@ function helperFailed(s) {
   return !(s.service === TRUST_SERVICE && s.state === 'exited' && s.exitCode === 0)
 }
 
-/** @param {string} what @param {string} again @param {string} retry */
-const kovoFault = (what, again, retry) =>
-  `${what} did not start${again}. Its log tail shows the error. This is not a mistake in the lab file: change nothing there. ` +
+/** @param {string} what @param {string} did e.g. "did not start" @param {string} retry */
+const kovoFault = (what, did, retry) =>
+  `${what} ${did}. Its log tail shows the error. This is not a mistake in the lab file: change nothing there. ` +
   `Update Kovo with \`kovo setup --json\`, ${retry}.`
+
+/**
+ * Who fixes a failed container of Kovo's fake-vendor image: the lab file only when what it gave the container is wrong.
+ * @param {ReturnType<typeof parseComposePs>[number]} state @param {string[]} logTail
+ * @param {{ did: string, shown: string, retry: string }} words @returns {{ fixBy: 'kovo' | 'compose_file', hint: string }}
+ */
+function blameFake(state, logTail, { did, shown, retry }) {
+  const name = state.service
+  const fault = emulateFault(state, logTail)
+  if (fault.kind === 'kovo') return { fixBy: 'kovo', hint: kovoFault(`Kovo's fake vendor container (${name})`, did, retry) }
+  const hint = `The fake vendor container (${name}) ${did}: ${fault.why}. Fix what the lab gives it (the seed ` +
+    `.kovo/emulate.config.json, or ${name} in ${shown}), ${retry}.`
+  return { fixBy: 'compose_file', hint }
+}
+
+/** The compose states of a container that ran and stopped (`restarting`: its restart policy starts it over and over). */
+const STOPPED = new Set(['exited', 'restarting', 'dead'])
+
+/**
+ * Whether a container of Kovo's fake-vendor image stopped after `compose up` was content with it, which happens when it
+ * has no healthcheck. Asked once a later step of a boot or restart failed, before that step's own diagnosis is believed.
+ * @param {import('./lab-network.mjs').LabEngine} engine
+ * @param {Pick<FailedUp, 'attempt' | 'home' | 'shown' | 'model' | 'lab' | 'boot'>} started
+ * @returns {Promise<{ kind: 'none' } | { kind: 'stopped', fixBy: import('./lab-boot-diagnostics.mjs').LabBootFixBy,
+ *   services: import('./lab-boot.mjs').FailedLabService[], hint: string }>}
+ */
+export async function diagnoseStoppedFake(engine, { attempt, home, shown, model, lab, boot }) {
+  const states = await serviceStates(lab)
+  const state = states.find(s => STOPPED.has(s.state) && runsKovoEmulate(model.services[s.service]))
+  if (state === undefined) return { kind: 'none' }
+  const name = state.service
+  const logTail = boundedLogTail(output(await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', name])))
+  const services = [{ name, healthy: false, logTail }]
+  const what = `Kovo's fake vendor container (${name})`
+  const oom = await diagnoseOutOfMemory(engine, { what, texts: [logTail.join('\n')], boot, host: sandboxHost(home) })
+  if (oom.kind === 'out_of_memory') return { kind: 'stopped', fixBy: oom.fixBy, services, hint: oom.hint }
+  const { again, retry } = WORDS[attempt]
+  return { kind: 'stopped', services, ...blameFake(state, logTail, { did: `stopped just after it started${again}`, shown, retry }) }
+}
 
 /**
  * The published lab port Docker names in its error: the gate publishes the lab's ports, so a port it cannot open is one the

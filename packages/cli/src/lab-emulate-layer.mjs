@@ -48,16 +48,31 @@ const EMULATE_DOCKERFILE = [
 const LAB_FILE_FAULT = 'kovo-compat lab-file-fault: '
 const LISTENING = 'kovo-compat service='
 
-/**
- * Whether a lab service (normalized compose model) runs the image Kovo builds: `.kovo/emulate/` with its own Dockerfile
- * and entrypoint. A sidecar the lab file builds or starts in another way is the lab file's.
- * @param {any} service
- */
-export function runsKovoEmulate(service) {
+/** Whether a lab service (normalized compose model) builds `.kovo/emulate/` with its own Dockerfile. @param {any} service */
+function buildsKovoContext(service) {
   const { context, dockerfile = 'Dockerfile', dockerfile_inline: inline } = service?.build ?? {}
-  if (typeof context !== 'string' || inline !== undefined || dockerfile !== 'Dockerfile' || service.entrypoint) return false
+  if (typeof context !== 'string' || inline !== undefined || dockerfile !== 'Dockerfile') return false
   return context.replaceAll('\\', '/').replace(/\/+$/, '').endsWith(`/${EMULATE_CONTEXT}`)
 }
+
+/**
+ * Whether a lab service runs the image Kovo builds, with its own entrypoint. A sidecar the lab file builds or starts in
+ * another way is the lab file's.
+ * @param {any} service
+ */
+export const runsKovoEmulate = service => buildsKovoContext(service) && !service.entrypoint
+
+/** `build` settings that say only which image it is. */
+const WHICH_BUILD = new Set(['context', 'dockerfile'])
+
+/**
+ * Whether a failed build of this service is Kovo's: Kovo writes everything in it, unless the lab file adds a `build`
+ * setting of its own (`target`, `platforms`, ...).
+ * @param {any} service
+ */
+export const kovoEmulateBuild = service =>
+  buildsKovoContext(service) &&
+  Object.entries(service.build).every(([key, value]) => WHICH_BUILD.has(key) || !value || Object.keys(value).length === 0)
 
 /**
  * Whose fault a failed container of Kovo's Emulate image is, from its state and log.
