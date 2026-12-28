@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { parseKovoVersion, readKovoVersion } from '../core/config/index.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run, Store } from '../store.ts'
@@ -31,11 +32,13 @@ import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '
 /** Proof-contract version recorded in `run.effective_config` (bench-ledger provenance key `sdkVersion`). */
 export const VERIFY_RPC_SDK_VERSION = 'kovo_verify/v8'
 
-/** What Kovo's own git checkout or package says about the build; injectable for tests. */
+/** What Kovo's own git checkout, package or config says about the build; injectable for tests. */
 export interface KovoVersionSource {
   readonly appRoot: string
   /** Standard output of a git command run in `appRoot`; null when git fails or is missing. */
   readonly git: (args: readonly string[]) => string | null
+  /** `KOVO_VERSION` as the config layer reads it; null when unknown. */
+  readonly configuredVersion: string | null
 }
 
 function ownKovoVersionSource(): KovoVersionSource {
@@ -50,29 +53,35 @@ function ownKovoVersionSource(): KovoVersionSource {
     })
     return status === 0 ? stdout : null
   }
-  return { appRoot, git }
+  return { appRoot, git, configuredVersion: readKovoVersion() }
 }
 
 /**
  * The Kovo that is running: its checkout's commit (`-dirty` with uncommitted changes), else the `version` in its
- * `package.json`, else null. Only a checkout of Kovo itself counts, not a repository Kovo is installed inside.
+ * `package.json`, else the configured `KOVO_VERSION`, else null. Only a checkout of Kovo itself counts, not a
+ * repository Kovo is installed inside. A checkout git cannot read never takes `KOVO_VERSION`: it may be stale there.
  */
 export function resolveKovoVersion(
-  { appRoot, git }: KovoVersionSource = ownKovoVersionSource(),
+  { appRoot, git, configuredVersion }: KovoVersionSource = ownKovoVersionSource(),
 ): string | null {
-  if (existsSync(join(appRoot, '.git'))) {
+  const isCheckout = existsSync(join(appRoot, '.git'))
+  if (isCheckout) {
     const commit = git(['rev-parse', '--short=10', 'HEAD'])?.trim()
     const changes = commit ? git(['status', '--porcelain']) : null
     // A commit whose changes git could not list is not claimed to be clean.
     if (commit && changes !== null) return changes.trim() === '' ? commit : `${commit}-dirty`
   }
+  return packageVersion(appRoot) ?? (isCheckout ? null : configuredVersion)
+}
+
+function packageVersion(appRoot: string): string | null {
   try {
     const { version } = JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8')) as {
       version?: unknown
     }
-    return typeof version === 'string' && version.trim() !== '' ? version.trim() : null
+    return parseKovoVersion(version)
   } catch {
-    return null // no readable package.json: the version is recorded as unknown
+    return null // no readable package.json: it names no version
   }
 }
 
