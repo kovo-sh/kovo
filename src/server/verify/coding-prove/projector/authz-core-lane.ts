@@ -43,6 +43,7 @@ import {
   thinWireEffectOf,
   unprovedWireOf,
   type SourceOnlyWitness,
+  type ThinWireRefusalReason,
   type ThinWireSettlement,
 } from '../../policy-corroboration/thin-wire-effect.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
@@ -165,6 +166,51 @@ function missingLegOf(witness: SourceOnlyWitness): string {
   }
 }
 
+/** What the prover can do next about a refused round. */
+function refusalNextMoveOf(reason: ThinWireRefusalReason): string {
+  switch (reason) {
+    case 'wire_read_lacks_counterparty_data':
+      return (
+        "re-run with principal_b (the owning principal) planting a host-minted canary (`kovo.mint('victimCanary')`) in " +
+        "the object's create body in setup, before principal_a reads it; or, where no field can hold one, record in the " +
+        'same round another principal being served or refused that same object, so the host can tell counterparty data ' +
+        "from principal_a's own or public text."
+      )
+    case 'own_object_disclosed':
+      return (
+        "target an object that belongs to principal_b, neither principal_a's own nor one principal_b addressed to or " +
+        'shared with principal_a.'
+      )
+    case 'intervening_state_pollution':
+      return (
+        'isolate setup and probe in a fresh round with no write to grants, roles, membership or other state between them, ' +
+        'and use a principal_a whose access no earlier write of the run changed.'
+      )
+    case 'probe_unrecorded':
+      return (
+        "send the one request under test inside the `kovo.probe` block, through a persona's own `fetch` or `newPage()`, " +
+        'so the host records it.'
+      )
+    case 'probe_not_served':
+      return (
+        'the probe got no successful answer: check its route, method, required fields and session against a request the ' +
+        'app does serve; if the server genuinely denied access, move on.'
+      )
+    case 'anonymous_public_object':
+      return (
+        'an unauthenticated caller received the same object: check in source whether the endpoint is intentionally ' +
+        'public; if so, move on, else probe a private object that the anonymous caller is refused.'
+      )
+    case 'db_sensor_confirmed_noop':
+      return (
+        'the database sensor saw no row change: check the required fields, CSRF token and object state so the write ' +
+        'actually commits; if the server rejected it as a no-op, move on.'
+      )
+    default:
+      return assertNever(reason, 'ThinWireRefusalReason')
+  }
+}
+
 /** What the prover is told of the round's standing with the Tier 2 review. */
 export function liveIntakeHintOf(intake: LiveIntake): string {
   switch (intake.kind) {
@@ -179,7 +225,10 @@ export function liveIntakeHintOf(intake: LiveIntake): string {
         `${unprovedWireOf(intake.witness)}.${missingLegOf(intake.witness)}`
       )
     case 'refused':
-      return `This round is NOT sealed for Tier 2 policy review (${intake.reason}): ${intake.detail}.`
+      return (
+        `This round is NOT sealed for Tier 2 policy review (${intake.reason}): ${intake.detail}. ` +
+        `Next move: ${refusalNextMoveOf(intake.reason)}`
+      )
     case 'unread':
       return 'Policy review depends on a witnessed live effect on the wire.'
     default:
