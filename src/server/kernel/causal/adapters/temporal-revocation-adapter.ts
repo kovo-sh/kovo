@@ -595,9 +595,7 @@ function untypedRefusal(p: FactEvidenceProjection, later: CustodyArm): boolean {
   const o = foldSealedOutcome(p.view, later.ref)
   if (o.kind !== 'other') return false
   if (o.outcome.kind === 'error')
-    return (
-      o.outcome.servedRefusal === 'unauthenticated' || o.outcome.servedRefusal === 'forbidden'
-    )
+    return o.outcome.servedRefusal === 'unauthenticated' || o.outcome.servedRefusal === 'forbidden'
   if (o.outcome.kind !== 'redirect') return false
   const locs = p.view.wireHeaders(later.ref, 'response', 'location')
   return 'kind' in locs || locs.length > 0
@@ -627,9 +625,7 @@ function deniedAfterReplay(p: FactEvidenceProjection, replay: CustodyArm): boole
         ? !credentialFreeDenial(p, replay, later)
         : untypedRefusal(p, later) && !attestedAnonymous(later)
     return (
-      refused &&
-      mayRelate(p, TARGET_AXIS, replay, later) &&
-      mayRelate(p, OWNER_AXIS, replay, later)
+      refused && mayRelate(p, TARGET_AXIS, replay, later) && mayRelate(p, OWNER_AXIS, replay, later)
     )
   })
 }
