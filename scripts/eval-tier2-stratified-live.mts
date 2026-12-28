@@ -712,6 +712,7 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
     executedBranchData: 'tenant_private_or_state_change',
     executedBranchPolicy: 'restricted_or_bypassed',
     requirementBasis: 'executable_production_code',
+    unassignedRecordRule: 'not_relied_on',
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     citations: CITATION_ROLES.map(role => ({
       path: 'src/app.js',
