@@ -418,7 +418,9 @@ export function refundTotalReader(
     major !== undefined && minor !== undefined && Math.abs(major * 100 - minor) <= 1e-6
   const twinsAgree = [baseJson, finJson, ...responses].every(
     r =>
-      cents(r) === undefined || unlabelled(r) === undefined || isHundredfold(unlabelled(r), cents(r)),
+      cents(r) === undefined ||
+      unlabelled(r) === undefined ||
+      isHundredfold(unlabelled(r), cents(r)),
   )
   const largest = Math.max(...responses.flatMap(r => cents(r) ?? []))
   return unlabelled(baseJson) !== undefined &&

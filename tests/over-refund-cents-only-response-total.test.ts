@@ -23,27 +23,28 @@ type Json = Record<string, unknown>
 /** The confirming pin with its order reads replaced and one refund exchange per entry of `refunds`. */
 function confirmed(base: Json, fin: Json, refunds: readonly Json[]): boolean {
   const [read, refund, final] = TP.exchanges
-  assert.ok(read && refund && final && TP.composite)
+  const v8 = TP.composite?.v8OracleInput
+  assert.ok(read && refund && final && TP.composite && v8)
   const actions = refunds.map((body, i) => ({
     ...refund,
     id: `r_a${i + 1}`,
     body: JSON.stringify(body),
   }))
-  const composite = structuredClone(TP.composite) as {
-    terminalExchangeId: string
-    v8OracleInput: { rawInput: { actions: string[] } }
+  const ids = actions.map(x => x.id)
+  const composite = {
+    ...TP.composite,
+    terminalExchangeId: ids.at(-1)!,
+    v8OracleInput: { ...v8, rawInput: { ...v8.rawInput, actions: ids } },
   }
-  composite.v8OracleInput.rawInput.actions = actions.map(a => a.id)
-  composite.terminalExchangeId = actions.at(-1)!.id
   return replayCase({
     ...TP,
-    composite: composite as unknown as CorpusCase['composite'],
+    composite,
     exchanges: [
       { ...read, body: JSON.stringify({ id: '1001', ...base }) },
       ...actions,
       { ...final, body: JSON.stringify({ id: '1001', ...fin }) },
     ],
-  } as CorpusCase).confirmed
+  }).confirmed
 }
 const paid = { total_paid: 100 }
 const order = (refunded: number): Json => ({ ...paid, refunded })
@@ -54,7 +55,10 @@ test('the corpus pins hold: the TP confirms and the mixed-unit twin rejects', ()
 })
 
 test('TP: one refund whose response totals 14000 cents beside a final 140 confirms', () => {
-  assert.equal(confirmed(order(0), order(140), [{ refund_id: 're_1', refunded_cents: 14000 }]), true)
+  assert.equal(
+    confirmed(order(0), order(140), [{ refund_id: 're_1', refunded_cents: 14000 }]),
+    true,
+  )
 })
 
 test('TP: two refunds with running cents totals 6000 then 14000 beside a final 140 confirm', () => {
@@ -71,7 +75,10 @@ test('TP: a fractional total confirms despite binary rounding', () => {
 })
 
 test('FP: a conserved full refund rejects', () => {
-  assert.equal(confirmed(order(0), order(100), [{ refund_id: 're_1', refunded_cents: 10000 }]), false)
+  assert.equal(
+    confirmed(order(0), order(100), [{ refund_id: 're_1', refunded_cents: 10000 }]),
+    false,
+  )
 })
 
 test('FP: an unlabelled order total in cents beside a major-unit paid amount rejects', () => {
