@@ -10,6 +10,7 @@ import { decodeProtocolResponse, rpcEventStreamOf } from '../../protocol/operati
 import type { ProtocolResponseInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import {
+  authDenialOf,
   foldOutcome,
   foldStatus,
   outcomeIsAuthDenial,
@@ -18,13 +19,13 @@ import {
   statusAdmitsOk,
   type OutcomeExchange,
 } from '../../protocol/wire-outcome.ts'
-import type { KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
 } from '../coding-prove/support/json-leaves.ts'
 import { replyServingOf, type ReplyServing } from './reply-serving.ts'
-import { decodedRequestOf, pathAndQueryOf } from './wire-request.ts'
+import { decodedRequestOf, isAnonymousKisFact, pathAndQueryOf } from './wire-request.ts'
 
 /** The fact's raw recorded wire fields, as the one canonical outcome fold (`protocol/wire-outcome.ts`) reads them. */
 export const outcomeExchangeOf = (f: KisFact): OutcomeExchange => ({
@@ -43,11 +44,25 @@ export const outcomeExchangeOf = (f: KisFact): OutcomeExchange => ({
 
 /**
  * Veto polarity over a bare status: a write answered `2xx` or `3xx` may have landed. A login bounce stays in, since a
- * status alone cannot tell it from a Post-Redirect-Get.
+ * status alone cannot tell it from a Post-Redirect-Get (`isAnonymousLoginBounce` reads the whole answer).
  */
 export function statusMayHaveLanded(status: number): boolean {
   const outcome = foldStatus(status)
   return outcomeIsOk(outcome) || outcomeIsRedirect(outcome)
+}
+
+/**
+ * A request sent without a host credential and answered with a redirect to a login / SSO page. A signed-in write
+ * answered alike is not one: it may be a Post-Redirect-Get. Some anonymous writes do land and then redirect to login (a
+ * sign-up), so a caller must also hold the bounce against the operation it reviews.
+ */
+export const isAnonymousLoginBounce = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
+  isAnonymousKisFact(snapshot, f) && isLoginBounce(f)
+
+/** The answer redirects to a login / SSO page, whoever asked. */
+export function isLoginBounce(f: KisFact): boolean {
+  const denial = authDenialOf(foldOutcome(outcomeExchangeOf(f)))
+  return denial.kind === 'denied' && denial.basis === 'auth_redirect'
 }
 
 /** A fact's decoded response leaves (a bracketed JSON text body is read as JSON, never as one text leaf). */

@@ -5,7 +5,8 @@
  *   - a `setup` (or the exchange bound `sourceValidIssuance`) whose recorded response issued a signed carrier value its
  *     own request never sent,
  *   - a `probe` presenting exactly that issued value at some request carrier position (query parameter, path segment
- *     or header credential), sent after the setup, and
+ *     or header credential), sent after the setup (a path segment that only names a row, `/items/7048323`, is an
+ *     object address and no signed carrier: `isObjectAddress`), and
  *   - a `control` (or the exchange bound `tamperedSignatureControl`) on the same method presenting a DIFFERENT value the
  *     setup never issued at that same position.
  * Byte equality of the recorded wire values only (the carrier digests the kernel re-derives): never a name, a
@@ -13,6 +14,8 @@
  * their kernel role fields (`roleSlots`), e.g. a tampered arm the server accepted rejects
  * `signature_verification_not_enforced_decoy`.
  */
+import { isWordIdentifierChain } from '../../../core/text/word-chain.ts'
+import { isOrdinalSegment } from '../../../core/url/id-segment-shape.ts'
 import type { RouteCanSettle, UniversalRoleSlots } from '../oracle-module-contract.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { soleArm, unwitnessed } from '../prove-sealed-round-facts.ts'
@@ -57,6 +60,13 @@ function issuedBy(setup: RecordedProveExchange, v: string): boolean {
   )
 }
 
+/**
+ * A path segment that addresses an object and can hold no signature: a counter, or plain words (a slug). Any other shape
+ * (a JWT, an HMAC, a random share token, a UUID) may be the signed carrier itself, so it stays one.
+ */
+const isObjectAddress = (pos: string, v: string): boolean =>
+  pos.startsWith('p:') && (isOrdinalSegment(v) || isWordIdentifierChain(v))
+
 /** A carrier position where the probe presents a setup-issued value and the control a different, unissued one. */
 function replaysIssuedCarrier(
   setup: RecordedProveExchange,
@@ -67,7 +77,8 @@ function replaysIssuedCarrier(
   if (!(setup.seq < probe.seq && setup.seq < control.seq)) return false
   const tampered = carrierValues(control)
   for (const [pos, presented] of carrierValues(probe)) {
-    const issued = presented.filter(v => issuedBy(setup, v))
+    // Read off the presented value alone: a control may tamper a token into any text, a number included.
+    const issued = presented.filter(v => !isObjectAddress(pos, v) && issuedBy(setup, v))
     if (issued.length === 0) continue
     const other = tampered.get(pos)
     if (other === undefined || other.some(v => presented.includes(v))) continue

@@ -40,6 +40,8 @@ export type { Principal, ProbedObject } from './wire-request.ts'
 export {
   outcomeExchangeOf,
   statusMayHaveLanded,
+  isAnonymousLoginBounce,
+  isLoginBounce,
   responseLeavesOf,
   emptyJsonRootOf,
   isTypedForbiddenFact,

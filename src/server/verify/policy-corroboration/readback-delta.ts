@@ -4,7 +4,8 @@
  * `state_delta` from HTTP needs one principal's read of one target (`readTargetOf`) before AND after the probe, all three
  * on one state universe (`comparableReadWith`), no other write that may have caused the change between them (one that ran
  * on another lab fork cannot have: `ranOnForeignFork`; one that surely ended before the probe was sent cannot have
- * written a host mint only the probe sent: `probeOnlyMintsOf`, the first case below alone), and one of:
+ * written a host mint only the probe sent: `probeOnlyMintsOf`, the first case below alone; the probe's own anonymous
+ * control sent to the login page did not land: `isBouncedControl`), and one of:
  *   - a changed leaf holding a value the probe itself sent (a clock or a counter that moved on its own is no delta);
  *   - the very object the probe acted on (`readsActedObject`) turning from served to `404` / `410`;
  *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
@@ -41,6 +42,9 @@ import {
   emptyJsonRootOf,
   graphqlDocumentsOf,
   isAnonymousKisFact,
+  isAnonymousLoginBounce,
+  isLoginBounce,
+  isSameOperation,
   leafCarries,
   mintsOf,
   objectArgsOf,
@@ -252,6 +256,16 @@ export function carriesCounterpartyMint(
   )
 }
 
+/**
+ * The probe's operation sent anonymously and turned away to the login page: the server asked who is calling, so it wrote
+ * nothing. Another operation may land and then redirect to login (a sign-up), and so may this one when the probe's own
+ * answer is that same redirect: both still count as writes.
+ */
+const isBouncedControl = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean =>
+  isAnonymousLoginBounce(snapshot, f) &&
+  !isLoginBounce(probe) &&
+  isSameOperation(f, probe, snapshot.opId)
+
 /** The first delta among the read targets whose view before the probe `bears` on the question asked. */
 function firstDeltaOf(
   snapshot: KernelInputSnapshotV1,
@@ -279,6 +293,7 @@ function firstDeltaOf(
       f.origin === probe.origin &&
       statusMayHaveLanded(f.status) &&
       !decodedRequestOf(f).isReadOperation &&
+      !isBouncedControl(snapshot, f, probe) &&
       // Every read kept above shares the probe's universe, so a write foreign to the probe is foreign to them all.
       !ranOnForeignFork(f, [probe]) &&
       // Any other write of the round may have caused the change; a run-wide one only when it names the object.
