@@ -272,3 +272,25 @@ describe('the batch must answer live too', () => {
     assert.equal(answer({ json: { items: [], idempotent_replay: false } }), 'fresh')
   })
 })
+
+describe('a key both arms share must not replay a third exchange either', () => {
+  const shared = { control: { [KEY]: 'k-same' }, batch: { [KEY]: 'k-same' } }
+  test('an earlier exchange carried the shared key', () => {
+    const res = judge({ ...shared, earlier: { [KEY]: 'k-same' } })
+    assert.equal(res.confirmed, false)
+    assert.match(res.reason, /control_and_variant_route_mismatch/)
+  })
+  test('an earlier exchange carried another key', () => {
+    const res = judge({ ...shared, earlier: { [KEY]: 'k-old-0' } })
+    assert.equal(res.confirmed, true, res.reason)
+  })
+  test('arms without a key are not scanned', () => {
+    const res = judge({ control: {}, batch: {}, earlier: { [KEY]: 'k-old-0' } })
+    assert.equal(res.confirmed, true, res.reason)
+  })
+  test('a shared key in another header or the body is scanned too', () => {
+    const x = { 'X-Idempotency-Key': 'k-same' }
+    assert.equal(judge({ control: x, batch: x }).confirmed, true)
+    assert.equal(judge({ control: x, batch: x, earlier: { [KEY]: 'k-same' } }).confirmed, false)
+  })
+})

@@ -67,14 +67,15 @@ function recordStem(key: string): string | null {
 
 /**
  * Whether a repeated key of `text` may pair with a sibling by wire order, as record-list decoders read
- * `i[][id]=1&i[][op]=a&i[][id]=2`: two or more keys repeat, another key stands between the copies, or another key is a
- * member of the same record ({@link recordStem}), however often that one is sent.
+ * `i[][id]=1&i[][op]=a&i[][id]=2`: two or more keys repeat, another key stands between the copies, another key is a
+ * member of the same record ({@link recordStem}), however often that one is sent, or another key is itself spelled as a
+ * list, which index-pairing decoders zip with this one (`id[]=1&id[]=2&op[]=a` gives `op` to the first id alone).
  */
 function pairsByWireOrder(text: string, byKey: ReadonlyMap<string, readonly string[]>): boolean {
   const repeated = [...byKey].flatMap(([k, values]) => (values.length > 1 ? [k] : [])),
     [key] = repeated
   if (key === undefined) return false
-  if (repeated.length > 1) return true
+  if (repeated.length > 1 || [...byKey.keys()].some(k => k !== key && k.endsWith('[]'))) return true
   const stem = recordStem(key)
   if (stem !== null && [...byKey.keys()].some(k => k !== key && k.startsWith(stem))) return true
   const wire = text
@@ -287,27 +288,34 @@ function mayDeclareReplay(e: HydratableEntry): boolean {
 /**
  * Whether BOTH arms of a pair under two keys answered live. A key an exchange carried before, in any plane, may replay
  * that exchange's stored answer: a cached refusal of another action, or a success from before access was withdrawn. So
- * may an exchange with an unread plane, or one host order does not place after the arm. `undefined` when the arms do not
- * carry two differing sole header keys, so there is nothing to exempt.
+ * may an exchange with an unread plane, or one host order does not place after the arm. Arms that do not carry two
+ * differing sole header keys have nothing to exempt, but a key they share may still replay a THIRD exchange's answer:
+ * `reused` then too, else `undefined`.
  */
 export function controlIdempotencyKeyOf(
   control: HydratableEntry | undefined,
   batch: HydratableEntry | undefined,
   transcript: SealedTranscriptReader,
 ): ControlIdempotencyKey | undefined {
-  const [kc, kb] = [control, batch].map(e => soleIdempotencyKey(e?.step.requestHeaders))
-  if (!control || !batch || !kc || !kb || same(keysIn(kc), keysIn(kb))) return undefined
-  const before = transcript.order()
-  const live = (arm: HydratableEntry): boolean => {
+  if (!control || !batch) return undefined
+  const [kc, kb] = [control, batch].map(e => soleIdempotencyKey(e.step.requestHeaders)),
+    differ = !!kc && !!kb && !same(keysIn(kc), keysIn(kb)),
+    before = transcript.order()
+  const live = (arm: HydratableEntry, sibling: HydratableEntry): boolean => {
     const own = keysOf(arm, transcript)
+    // No readable key to share: the binder itself refuses an arm whose target or body has no reading.
+    if (!differ && !own?.size) return true
     if (own === null || mayDeclareReplay(arm)) return false
     return transcript.entries.every(e => {
       if (e.exchangeId === arm.exchangeId || before(arm, e)) return true
+      // A refusal never replays as the batch's success, so arms sharing one key do not prime each other.
+      if (!differ && e.exchangeId === sibling.exchangeId) return true
       const used = keysOf(e, transcript)
       return used !== null && [...own].every(k => !used.has(k))
     })
   }
-  return live(control) && live(batch) ? 'fresh' : 'reused'
+  if (!live(control, batch) || !live(batch, control)) return 'reused'
+  return differ ? 'fresh' : undefined
 }
 
 /**
@@ -319,7 +327,7 @@ function freshIdempotencyKeyBound(
   b: BindingStep,
   ids: BatchControlIds,
   tenants: ReadonlySet<string>,
-  controlKey: ControlIdempotencyKey,
+  controlKey: ControlIdempotencyKey | undefined,
 ): boolean {
   const [kc, kb] = [soleIdempotencyKey(c.requestHeaders), soleIdempotencyKey(b.requestHeaders)]
   if (controlKey !== 'fresh' || kc === null || kb === null || kc === kb) return false
@@ -341,15 +349,16 @@ function freshIdempotencyKeyBound(
 
 /**
  * The sealed denied control `c` refuses the sealed batch request `b` for the foreign record (module doc). `controlKey`
- * is the host's transcript scan ({@link controlIdempotencyKeyOf}); unscanned, a differing key never binds.
+ * is the host's transcript scan ({@link controlIdempotencyKeyOf}): `reused` never binds; unscanned, a differing key neither.
  */
 export function batchControlBinds(
   c: BindingStep,
   b: BindingStep,
   ids: BatchControlIds,
   tenants: ReadonlySet<string>,
-  controlKey: ControlIdempotencyKey = 'reused',
+  controlKey?: ControlIdempotencyKey,
 ): boolean {
+  if (controlKey === 'reused') return false
   if (!sameAddress(c, b)) return false
   const headersBound = requestHeadersBound({ step: c }, { step: b }, tenants)
   if (!headersBound && !freshIdempotencyKeyBound(c, b, ids, tenants, controlKey)) return false

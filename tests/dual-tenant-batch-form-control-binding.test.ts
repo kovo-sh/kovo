@@ -200,6 +200,15 @@ describe('a form control that is another request, or has no single reading, neve
       { body: `id=${FOREIGN}&op=delete` },
       { body: `id=${OWN}&op=delete&id=${FOREIGN}` },
     ],
+    // Index-paired lists: the one operation is the own record's, and the foreign record is read by default.
+    'parallel lists with one operation': [
+      { body: `id[]=${FOREIGN}&op[]=delete` },
+      { body: `id[]=${OWN}&id[]=${FOREIGN}&op[]=delete` },
+    ],
+    'nested parallel lists in the query': [
+      { path: `${PATH}?r[op][]=delete&r[id][]=${FOREIGN}`, body: '' },
+      { path: `${PATH}?r[op][]=delete&r[id][]=${OWN}&r[id][]=${FOREIGN}`, body: '' },
+    ],
     'record list in the query': [
       { path: `${PATH}?r[][id]=${FOREIGN}&r[][op]=delete`, body: '' },
       { path: `${PATH}?r[][id]=${OWN}&r[][op]=delete&r[][id]=${FOREIGN}`, body: '' },
