@@ -19,7 +19,7 @@ import { defineLatePort } from './late-port.ts'
 import { brandAcrossModuleCopies } from '../js/module-copy-brand.ts'
 
 export interface UntrustedTaskOptions {
-  timeoutMs?: number
+  timeoutMs?: number | undefined
   signal: AbortSignal | undefined
   maxPayloadBytes?: number
 }
