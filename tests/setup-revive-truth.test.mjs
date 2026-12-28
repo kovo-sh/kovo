@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { dockerFailure } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 

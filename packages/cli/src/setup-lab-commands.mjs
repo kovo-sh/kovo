@@ -16,11 +16,11 @@ import { recordLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { remediation } from './setup-recovery.mjs'
+import { LAB_BOOT } from './setup-job-report.mjs'
 import {
   bootSource,
   dropReadyOfDownLab,
   JOB_WAIT_MS,
-  LAB_BOOT,
   labBootEntry,
   labBootTask,
   labData,

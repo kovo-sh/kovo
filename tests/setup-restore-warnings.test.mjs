@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 
 const REFILLED = { code: 'lab_data_refilled', message: 'Its seed ran again.' }

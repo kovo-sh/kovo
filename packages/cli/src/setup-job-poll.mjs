@@ -1,0 +1,152 @@
+// @ts-check
+// Setup's background jobs as their callers see them: the name and the task of each, and the calls that start or poll one until
+// it ends or the caller's budget is spent. The work itself is in `setup-jobs.mjs`, what a poll says to the user in
+// `setup-job-report.mjs`.
+import { awaitJob, dropOutdatedReady, isStop, markRead, peekJob, readJob } from './background-job.mjs'
+import { labProjectName, LAB_PROJECT_PREFIX } from './lab-boot.mjs'
+import * as windows from './runtime/windows.mjs'
+import { assertNever } from './util.mjs'
+
+/**
+ * @typedef {import('./setup-jobs.mjs').JobCtx} JobCtx
+ * @typedef {import('./setup-jobs.mjs').JobDeps} JobDeps
+ * @typedef {import('./setup-jobs.mjs').JobTask} JobTask
+ * @typedef {import('./setup-jobs.mjs').JobResult} JobResult
+ * @typedef {import('./setup-jobs.mjs').BootSource} BootSource
+ * @typedef {import('./setup-jobs.mjs').LabJobResult} LabJobResult
+ * @typedef {import('./setup-jobs.mjs').RuntimeJobResult} RuntimeJobResult
+ * @typedef {import('./setup-state.mjs').SetupState} SetupState
+ */
+
+/**
+ * @template {JobTask} T
+ * @typedef {import('./setup-jobs.mjs').JobResultOf<T>} JobResultOf
+ */
+
+/**
+ * @template {JobResult} [R=JobResult]
+ * @typedef {import('./background-job.mjs').JobPoll<R>} JobPoll
+ */
+
+export const SETUP_AGAIN = 'kovo setup --json'
+
+export const START_JOB = 'start'
+export const RUNTIME_JOB = 'runtime'
+
+/** Job name of a repo's lab: `lab-<slug>` (state in `<kovoHome>/run/lab-<slug>.json`). @param {string} repo */
+export const labJobName = repo => `lab-${labProjectName(repo).slice(LAB_PROJECT_PREFIX.length)}`
+
+/**
+ * The task of the lab boot already under way for `repo` (its job is running, or finished with a result not yet handed
+ * out); null when a poll must start one.
+ * @param {string} home @param {string} repo @param {number} now
+ * @returns {Extract<JobTask, { kind: 'lab_boot' }> | null}
+ */
+export function liveLabBoot(home, repo, now) {
+  const name = labJobName(repo)
+  const poll = peekJob(home, name, now)
+  if (poll === null || poll.kind === 'crashed') return null
+  const task = readJob(home, name)?.task
+  return task?.kind === 'lab_boot' && task.repo === repo ? task : null
+}
+
+/** @type {BootSource} */
+const NOT_COPIED = Object.freeze({ kind: 'not_copied' })
+
+/**
+ * A new boot of `repo`. The boot itself copies the repo into the sandbox (`labSource`), so starting it copies nothing.
+ * @param {string} repo
+ * @param {Omit<Extract<JobTask, { kind: 'lab_boot' }>, 'kind' | 'repo' | 'source'>} options
+ * @returns {Extract<JobTask, { kind: 'lab_boot' }>}
+ */
+export const labBootTask = (repo, options) => ({ kind: 'lab_boot', repo, source: NOT_COPIED, ...options })
+
+/**
+ * Where the boot behind `poll` reads the repo, for its envelope: a running job's record says so once the copy is made, a
+ * finished one's result does.
+ * @param {string} home @param {string} repo @param {number} now @param {JobPoll<LabJobResult>} poll
+ * @returns {BootSource}
+ */
+export const bootSource = (home, repo, now, poll) =>
+  (poll.kind === 'running' ? liveLabBoot(home, repo, now)?.source : poll.kind === 'finished' ? poll.result.source : null) ?? NOT_COPIED
+
+/** The folder of the app setup tests; null for a running URL, or before one is chosen. @param {SetupState} state */
+export const appRepo = state => (state.app === null || state.app.kind === 'url' ? null : state.app.path)
+
+/** The runtime job is blocked on the Windows permission (UAC) dialog: only the person at the computer can go on. */
+export const waitsOnHuman = progress => progress.label === windows.UAC_WAITING
+
+/**
+ * Start or poll the Windows sandbox job (setup's runtime step). A crashed job becomes a blocked install result.
+ * @param {JobCtx} local @param {string} home @param {JobDeps} deps @param {number} deadline @param {JobReader} reader
+ * @returns {Promise<{ kind: 'running', poll: Extract<JobPoll, { kind: 'running' }> }
+ *   | { kind: 'finished', result: RuntimeJobResult }>}
+ */
+export async function installRuntimeJob(local, home, deps, deadline, reader) {
+  const poll = await pollTask(local, home, { kind: 'runtime' }, deps, deadline, reader)
+  switch (poll.kind) {
+    case 'running':
+      return { kind: 'running', poll }
+    case 'finished':
+      return { kind: 'finished', result: poll.result }
+    case 'crashed':
+      return {
+        kind: 'finished',
+        result: { kind: 'blocked', reason: poll.reason, remediation: [{ title: 'Retry Kovo setup', command: SETUP_AGAIN }] },
+      }
+    default:
+      return assertNever(poll, 'job poll')
+  }
+}
+
+/** The sandbox is missing or lacks something, so an install's "ready" nobody read is from before. @param {string} home @param {number} now */
+export const dropRuntimeReady = (home, now) => dropOutdatedReady(home, RUNTIME_JOB, now)
+
+/**
+ * Start or poll setup's own `start` or `runtime` job until it finishes or the call's `deadline` (the caller consumes
+ * its end: only one `kovo setup` runs at a time).
+ * @template {Extract<JobTask, { kind: 'start' | 'runtime' }>} T
+ * @param {JobCtx} ctx @param {string} home @param {T} task
+ * @param {JobDeps} deps @param {number} deadline @param {JobReader} reader @returns {Promise<JobPoll<JobResultOf<T>>>}
+ */
+export function pollTask(ctx, home, task, deps, deadline, reader) {
+  const name = task.kind === 'start' ? START_JOB : RUNTIME_JOB
+  const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false, onRunning: onRunning(reader) }
+  return awaitJob(ctx, home, name, task, options)
+}
+
+/**
+ * Who polls a job. An agent's call reports a job already under way at once; the window waits on it (it re-polls in a
+ * loop). Who reads a lab job's end: The per-lab job is shared by the agent (`kovo setup --json`, `kovo lab boot`) and the
+ * Windows resume `window`: the window shows a failed boot but leaves it for the agent, so the agent's next call
+ * reports that failure instead of silently starting a second boot. A ready lab is consumed by either reader.
+ * @typedef {'agent' | 'window'} JobReader
+ */
+
+/** @param {JobReader} reader @returns {'report' | 'wait'} */
+const onRunning = reader => (reader === 'window' ? 'wait' : 'report')
+
+/**
+ * The window leaves every end the agent must read; a ready lab or a lab file not written yet is none.
+ * @param {Exclude<JobPoll, { kind: 'running' }>} end
+ */
+const leftForAgent = end => end.kind === 'crashed' || !['ready', 'lab_file_missing'].includes(end.result?.kind)
+
+/**
+ * Start or poll the per-lab job for `task` (a boot or a restore) until it finishes or the call's `deadline`.
+ *
+ * A restore that failed counts as read once the window has shown it, like a failure `kovo status` has shown: Kovo restores
+ * a lab by itself, so an old failure of that answers no `kovo lab boot`, which boots instead. A failed boot stays unread, because
+ * the agent that wrote the lab file has to learn why. What `kovo lab down` stopped stays stopped until the agent has heard it.
+ * @param {JobCtx} ctx @param {string} home @param {Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }>} task
+ * @param {JobDeps} deps @param {number} deadline @param {JobReader} reader @returns {Promise<JobPoll<LabJobResult>>}
+ */
+export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
+  const name = labJobName(task.repo)
+  const keep = reader === 'window' ? leftForAgent : () => false
+  const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep, onRunning: onRunning(reader) }
+  const poll = await awaitJob(ctx, home, name, task, options)
+  if (reader === 'window' && poll.kind !== 'running' && readJob(home, name)?.task?.kind === 'lab_restore')
+    markRead(home, name, ctx.now(), end => !isStop(end))
+  return poll
+}

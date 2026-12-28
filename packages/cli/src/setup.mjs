@@ -64,6 +64,7 @@ import {
   skippedFixes,
   STEP_COMMAND_RESUME,
 } from './setup-recovery.mjs'
+import { LAB_BOOT } from './setup-job-report.mjs'
 import {
   bootSource,
   dropReadyOfDownLab,
@@ -71,7 +72,6 @@ import {
   emitRunning,
   installRuntimeJob,
   JOB_WAIT_MS,
-  LAB_BOOT,
   labData,
   kovoFixes,
   labBootFixes,
@@ -587,7 +587,7 @@ function emitStopped(emit, state, step, outcome) {
   )
 }
 
-/** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' }>} lab */
+/** A lab revival that did not end live. @param {Exclude<import('./setup-revival.mjs').LabRevival, { kind: 'live' }>} lab */
 function emitLabRevival(emit, state, lab) {
   if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
   const stopped = stoppedData(state, { kind: 'run', step: 'lab_boot', command: LAB_BOOT })
@@ -611,7 +611,7 @@ function emitLabRevival(emit, state, lab) {
   ])
 }
 
-/** A start job that did not leave Kovo live. @param {import('./setup-jobs.mjs').StackRevival} started */
+/** A start job that did not leave Kovo live. @param {import('./setup-revival.mjs').StackRevival} started */
 function emitStart(emit, state, step, started) {
   switch (started.kind) {
     case 'running':

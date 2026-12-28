@@ -18,6 +18,8 @@ const windows = (await import('../packages/cli/src/runtime/windows.mjs' as strin
 }
 const jobs = (await import('../packages/cli/src/setup-jobs.mjs' as string)) as {
   runJobTask: (...args: unknown[]) => Promise<void>
+}
+const report = (await import('../packages/cli/src/setup-job-report.mjs' as string)) as {
   stepJobStatus: (
     home: string,
     state: unknown,
@@ -148,7 +150,7 @@ test(
   { timeout: 10_000 },
   async t => {
     const home = tempHome(t)
-    const status = () => jobs.stepJobStatus(home, {}, 'runtime', Date.now())?.message
+    const status = () => report.stepJobStatus(home, {}, 'runtime', Date.now())?.message
     const seen: string[] = []
     /** Real file-system polls take real I/O turns: wait on the published label (bounded by the test timeout). */
     const published = async (label: string) => {

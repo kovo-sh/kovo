@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { labBootFixes } from '../packages/cli/src/setup-jobs.mjs'
+import { labBootFixes } from '../packages/cli/src/setup-job-report.mjs'
 import {
   enableLocalLab,
   readState,

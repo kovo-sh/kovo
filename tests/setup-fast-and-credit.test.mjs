@@ -11,7 +11,7 @@ import test from 'node:test'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { JOB_SCHEMA, JOB_WAIT_MS, publishJob } from '../packages/cli/src/background-job.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { encodePayload } from '../packages/cli/src/wire.mjs'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 

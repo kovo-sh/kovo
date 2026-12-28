@@ -1,6 +1,6 @@
 // @ts-check
 // `kovo setup` step helpers: remediation shapes, the model_key step (piped key or background browser sign-in) and
-// runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-jobs.mjs`).
+// runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-revival.mjs`).
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
