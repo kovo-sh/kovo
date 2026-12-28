@@ -68,6 +68,10 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
     custodyManifest: undefined,
     declaredRefreshUrl: undefined,
   })
+  // A listed host that is also the account's own or its sign-in provider's (a boot lists its Clerk host) keeps that rule.
+  const pagePartsOnly = listed.filter(
+    origin => !policy.isExactAllowlisted(origin) && !policy.idpOrigins.has(origin),
+  )
   const writes = policy.signInWrites
   if (writes === null)
     throw new Error('A form_login policy always guards the writes of its sign-in.')
@@ -107,7 +111,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
           ...{ policy, pinnedHosts, observer, declaredHeaders },
           vendor: { routes: signIn.vendorRoutes, session: vendorSession, secrets: vendorSecrets },
           ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
-          listedOrigins: new Set(listed),
+          listedOrigins: new Set(pagePartsOnly),
         })
       },
     })
