@@ -23,7 +23,7 @@ const FP = corpus.find(c => c.id === 'r305-over-refund-padded-form-amount-7ed4e1
 const sending = (c: CorpusCase, text: string): CorpusCase => ({
   ...c,
   exchanges: c.exchanges.map(x =>
-    typeof x.requestJson === 'string' && x.requestJson.includes(R305_DJ_FORM)
+    x.requestHeaders?.['content-type'] === 'application/x-www-form-urlencoded'
       ? { ...x, requestJson: text }
       : x,
   ),
@@ -34,6 +34,26 @@ test('FP: the corpus pin rejects', () => {
 })
 test('TP twin: the same round confirms when the form is sent without padding', () => {
   assert.equal(replayCase(sending(FP, R305_DJ_FORM)).confirmed, true)
+})
+
+test('FP: a JSON body names an amount only where the request does not declare another type', () => {
+  const pin = corpus.find(c => c.id === 'r305-review-7ed4e1c1fcc0-json-body-declared-form-fp')!
+  const typed = (type: string): boolean =>
+    replayCase({
+      ...pin,
+      exchanges: pin.exchanges.map(x =>
+        x.id === 'r_a1' ? { ...x, requestHeaders: { 'content-type': type } } : x,
+      ),
+    }).confirmed
+  assert.equal(replayCase(pin).confirmed, false)
+  for (const type of ['application/x-www-form-urlencoded; charset=utf-8', 'text/plain'])
+    assert.equal(typed(type), false, type)
+  for (const type of [
+    'application/json',
+    'Application/JSON; charset=utf-8',
+    'application/vnd.api+json',
+  ])
+    assert.equal(typed(type), true, type)
 })
 
 test('the live fact log names the amount only of a body that is exactly the form', () => {

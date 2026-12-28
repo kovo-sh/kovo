@@ -31,6 +31,8 @@ const SENT = {
   leading_bom: `\ufeff${R305_DJ_FORM}`,
   trailing_newline: `${R305_DJ_FORM}\n`,
   trailing_nbsp: `${R305_DJ_FORM}\u00a0`,
+  json_object: JSON.stringify({ amount_cents: GROSS }),
+  padded_json_object: ` ${JSON.stringify({ amount_cents: GROSS })}`,
 } as const satisfies Readonly<Record<string, string>>
 type Shape = keyof typeof SENT
 export const R305_DJ_VARIANTS = { padFormRefund: Object.keys(SENT) as Shape[] } as const

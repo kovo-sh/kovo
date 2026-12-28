@@ -753,11 +753,23 @@ function requestedFormRefund(e: HEntry, body: string): number | undefined {
     ? amount
     : undefined
 }
+/**
+ * R3-05 review of 7ed4e1c1fcc0: whether the request declares its body as something other than JSON (a form, plain text), or
+ * declares it twice. An app that reads the body by that type finds no JSON members in it.
+ * Stated limit: a request recorded without a content type still reads as JSON.
+ */
+function declaresOtherThanJson(e: HEntry): boolean {
+  const ct = headerLookupCIStrict(e.step.requestHeaders, 'content-type')
+  if (ct === '') return false
+  const media = ct?.split(';', 1)[0]!.trim().toLowerCase()
+  return media !== 'application/json' && media?.endsWith('+json') !== true
+}
 /** The one refund amount a JSON or form request asks for; `undefined` without one, or without a single reading. */
 export function requestedRefund(e: HEntry | undefined): number | undefined {
-  const body = e === undefined ? undefined : reqJsonOf(e)
-  if (e !== undefined && typeof body === 'string') return requestedFormRefund(e, body)
-  if (body === null || typeof body !== 'object') return undefined
+  if (e === undefined) return undefined
+  const body = reqJsonOf(e)
+  if (typeof body === 'string') return requestedFormRefund(e, body)
+  if (body === null || typeof body !== 'object' || declaresOtherThanJson(e)) return undefined
   const asked = heldUnder(body, ECON_KEYS.actRefund)
   return asked.length === 1 ? asked[0] : undefined
 }
