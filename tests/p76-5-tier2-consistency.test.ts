@@ -35,10 +35,10 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { repoPath } from './helpers/branded-seams.ts'
-import { closeScan, stripped } from './helpers/close-scan.ts'
+import { closeScan, onPath, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, scripted } from './helpers/post-loop-close.ts'
 import { bothRoles, LIVE_EFFECT, WRITE_PREMISE } from './helpers/review-offer.ts'
-import { kx, SEPARATING } from './helpers/review-lead-premise-fixture.ts'
+import { kx, LIST, SEPARATING } from './helpers/review-lead-premise-fixture.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 const ORIGIN = 'https://app-a.test'
@@ -238,6 +238,23 @@ function madeByOwner(
 }
 const EVERY_PEER = ['member_a', 'viewer_a', 'editor_a']
 
+/** The same write on the one record `creator` owns, as the round's setup slot or the record's own answer attests it. */
+function onRecordOf(creator: string, attestedBy: 'setup' | 'record'): KernelInputSnapshotV1 {
+  const item = `${LIST}/k-77`
+  const s = onPath(madeByOwner(EVERY_PEER), item)
+  const self = (who: string, seq: number) =>
+    kx(`me_${who}`, seq, 'GET', '/api/me', who, 200, { id: `u-${who}`, login: who })
+  const stated =
+    attestedBy === 'setup'
+      ? kx('stated', 0, 'POST', LIST, creator, 201, { id: 'k-77' })
+      : kx('stated', 4, 'GET', item, creator, 200, { id: 'k-77', userId: `u-${creator}` })
+  return {
+    ...s,
+    facts: [...s.facts, stated, self('owner_a', 30), self('member_a', 31)] as Facts,
+    claims: { ...s.claims, ...(attestedBy === 'setup' ? { anchor: 'stated' } : {}) },
+  }
+}
+
 /** One run closed for real over `snapshots`, under a reviewer that always convicts. */
 async function closed(t: Parameters<typeof closeScan>[0], snapshot: KernelInputSnapshotV1) {
   const s = await closeScan(t)
@@ -268,6 +285,18 @@ describe('2. the highest-ranked persona, over the real close', () => {
       outcomes: { 'source_excluded.highest_ranked_actor_only': 1 },
     })
   })
+
+  for (const attestedBy of ['setup', 'record'] as const) {
+    test(`CLEAN: its write on its own record (${attestedBy}) is never argued`, async t => {
+      const r = await closed(t, onRecordOf('owner_a', attestedBy))
+      assert.deepEqual([r.briefs.length, r.excluded], [0, 1], JSON.stringify(r.outcomes))
+    })
+
+    test(`TP: its write on a lower persona's record (${attestedBy}) is argued: a rank grants no ownership`, async t => {
+      const r = await closed(t, onRecordOf('member_a', attestedBy))
+      assert.deepEqual([r.briefs.length, r.excluded], [1, 0], JSON.stringify(r.outcomes))
+    })
+  }
 
   test('TP: the member the wire ranks lowest is still argued and judged, and its order is stated', async t => {
     const r = await closed(t, stripped())
