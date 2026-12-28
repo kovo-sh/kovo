@@ -270,7 +270,7 @@ for (const [label, read] of [
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(
       out.reasonCode,
-      'forced_session_invalidation_control_session_ended',
+      'forced_session_invalidation_control_response_changed',
       JSON.stringify(out),
     )
     assert.deepEqual(wire, MOVING_ROUND)
@@ -291,9 +291,11 @@ for (const when of ['before_second_read', 'at_probe'] as const)
       const { out, wire, logins } = await proveMovingProfile(t, { kind: 'ends', when, as })
       assert.equal(out.confirmed, false, JSON.stringify(out))
       const code =
-        when === 'before_second_read' && as === 'wire_401'
-          ? 'control_not_alive_before'
-          : 'control_session_ended'
+        as !== 'wire_401'
+          ? 'control_response_changed'
+          : when === 'before_second_read'
+            ? 'control_not_alive_before'
+            : 'control_session_ended'
       assert.equal(out.reasonCode, `forced_session_invalidation_${code}`, JSON.stringify(out))
       assert.deepEqual(wire, MOVING_ROUND)
       assert.equal(
@@ -308,7 +310,7 @@ test('clean twin: a bystander page with no value that repeats rejects', async t 
   assert.equal(out.confirmed, false)
   assert.equal(
     out.reasonCode,
-    'forced_session_invalidation_control_session_ended',
+    'forced_session_invalidation_control_response_changed',
     JSON.stringify(out),
   )
   assert.deepEqual(wire, MOVING_ROUND)

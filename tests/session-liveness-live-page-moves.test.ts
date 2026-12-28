@@ -78,6 +78,7 @@ const oneRead = (reads: Reads) =>
   })
 
 const ENDED = 'forced_session_invalidation_control_session_ended'
+const CHANGED = 'forced_session_invalidation_control_response_changed'
 const VIEWER = { id: 7, name: 'Ada' }
 const GUEST = { id: 0, name: 'Guest' }
 const [T1, T2, T3] = ['2026-12-27T10:00:01Z', '2026-12-27T10:00:05Z', '2026-12-27T10:00:09Z']
@@ -113,8 +114,8 @@ const MOVING: Readonly<Record<string, Reads>> = {
 describe('a page with a value that moves on every read proves no live session', () => {
   for (const [label, reads] of Object.entries(MOVING))
     test(`${label}: read once or twice before the probe, it rejects`, () => {
-      assert.equal(oneRead(reads).rejectedBy, ENDED)
-      assert.equal(twoReads(reads).rejectedBy, ENDED)
+      assert.equal(oneRead(reads).rejectedBy, CHANGED)
+      assert.equal(twoReads(reads).rejectedBy, CHANGED)
     })
   test('TP twin: a page that does not move confirms on one read and on two', () => {
     const still: Reads = [{ viewer: VIEWER }, { viewer: VIEWER }, { viewer: VIEWER }]
@@ -200,11 +201,20 @@ describe('clean twin: the bystander session is gone after the probe', () => {
     'moving number became null': count(null),
     'moving number became an error': count({ error: 'unauthenticated' }),
   }
+  /** The replay itself reports a failure in a slot, so it is no served read; every other page is served with other values. */
+  const failedSlot = new Set([
+    'a slot reports the 401',
+    'moving text became an error',
+    'moving number became an error',
+  ])
+  test('every failed-slot label names a page', () => {
+    for (const label of failedSlot) assert.ok(label in pages, label)
+  })
   for (const [label, reads] of Object.entries(pages))
     test(`clean twin: ${label}`, () => {
       const v = twoReads(reads)
       assert.equal(v.confirmed, false, v.reason)
-      assert.equal(v.rejectedBy, ENDED)
+      assert.equal(v.rejectedBy, failedSlot.has(label) ? ENDED : CHANGED)
     })
 })
 

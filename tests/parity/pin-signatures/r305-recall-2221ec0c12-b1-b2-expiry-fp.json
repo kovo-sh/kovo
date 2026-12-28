@@ -1,4 +1,4 @@
 {
   "id": "r305-recall-2221ec0c12-b1-b2-expiry-fp",
-  "signature": "protocol_state/forced_session_invalidation_control_session_ended"
+  "signature": "protocol_state/forced_session_invalidation_control_response_changed"
 }

@@ -413,7 +413,7 @@
       "id": "ended-behind-caller-quota",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -724,7 +724,7 @@
       "id": "ended-behind-status-line",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,
@@ -1035,7 +1035,7 @@
       "id": "ended-behind-row-label",
       "side": "fp",
       "oracle": "forced_session_invalidation",
-      "expectedRejectedBy": "forced_session_invalidation_control_session_ended",
+      "expectedRejectedBy": "forced_session_invalidation_control_response_changed",
       "input": {
         "actorTier": "low",
         "actorBaseline": null,

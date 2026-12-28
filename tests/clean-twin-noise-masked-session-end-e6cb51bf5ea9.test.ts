@@ -20,7 +20,7 @@ import {
 import { wireResponseContinuedFrom } from '../src/server/kernel/support/wire-continuity.ts'
 
 const CASE_ID = 'r305-fsi-noise-masked-session-end-e6cb51bf5ea9-fp'
-const ENDED = 'forced_session_invalidation_control_session_ended'
+const CHANGED = 'forced_session_invalidation_control_response_changed'
 const corpus = JSON.parse(
   readFileSync(new URL(`./parity/corpus/${CASE_ID}.json`, import.meta.url), 'utf8'),
 ) as {
@@ -87,7 +87,7 @@ test('family r305_ck_noise_masked_session_end: every mutant of a confirming roun
       const r = p.mutate(subject)
       assert.ok(r.applied && r.mutated.kind === 'oracle_input', String(p.variant))
       const v = evaluateForcedSessionInvalidation(r.mutated.input as ForcedSessionInvalidationInput)
-      assert.equal(v.rejectedBy, ENDED, String(p.variant))
+      assert.equal(v.rejectedBy, CHANGED, String(p.variant))
       assert.equal(p.mutate(r.mutated).applied, false, 'never mutates twice')
     }
 })
