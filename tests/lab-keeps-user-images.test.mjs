@@ -225,8 +225,12 @@ test('kovo upgrade pulls only the Kovo images that are missing', async t => {
     env: {},
     platform: 'linux',
     runner,
-    fetch: async () => {
+    // Nothing of this computer: no Kovo that runs on it, and no AppArmor sysctl (Ubuntu 24.04 restricts user namespaces).
+    request: async () => {
       throw new TypeError('fetch failed')
+    },
+    readTextFile: path => {
+      throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
     },
     stdout: text => out.push(text),
     installSource: () => ({ kind: 'package' }),
