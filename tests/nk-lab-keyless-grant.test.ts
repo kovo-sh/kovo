@@ -4,7 +4,7 @@
  * can take (no cell carries its tuple key), so a keyless table joining another row by a value that keys no keyed row is
  * named uncovered (`no_primary_key`) instead of claimed whole. A real SQLite file through the production
  * `bindLabDbSnapshotPort` (`node:sqlite` stands in for `docker exec <db> sqlite3`) and the kernel's typed walk over
- * the whole scan (`labActorLinkOf`).
+ * the whole scan (`labSnapshotOf`).
  * The full proof (confirm / `actor_linked`) over such a table: `crp-track-d3-db-bracket-preseeded.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -17,8 +17,9 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { HostDbRowSnapshotFact } from '../src/server/host-db-snapshot-log.ts'
+import { evaluateActorLink } from '../src/server/kernel/causal/db-row-actor-link.ts'
 import { rowKey } from '../src/server/kernel/causal/db-row-ownership.ts'
-import { labActorLinkOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
+import { labSnapshotOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { loneScopeOf } from './helpers/db-scope-read.ts'
@@ -103,7 +104,7 @@ async function linkOf(...seeds: readonly string[]) {
   // The walk reads the scan's own catalog: the fact carries nothing else it asks for.
   const fact = {} as HostDbRowSnapshotFact
   const s0 = { fact, rows: new Map([[rowKey(row.table, row.pk), judged]]), links: new Map() }
-  const link = labActorLinkOf(s0, judged, scan, {
+  const link = evaluateActorLink(labSnapshotOf(s0, scan), [judged], {
     actor: actor.owner,
     owner: owner.owner,
     actorIds: actor.ids,

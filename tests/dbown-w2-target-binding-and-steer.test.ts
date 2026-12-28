@@ -1,6 +1,6 @@
 /**
  * DB-ROW-OWNERSHIP-CAUSAL W2 (Rung 1, `$0`, < 5s): what the host decides before a DB bracket opens, on real modules.
- *   - `labActorLinkOf`: the whole-lab grant scan judged by the kernel's typed walk under the scan's own link catalog, over
+ *   - `labSnapshotOf`: the whole-lab grant scan judged by the kernel's typed walk under the scan's own link catalog, over
  *     Postgres, MySQL, MariaDB and SQLite catalogs decoded by the production reader, with random table and column names.
  *     Each grant links the actor; the same row granting somebody else, and every coincidence of small numbers, does not;
  *   - `scanGrantRows`: the catalog a real SQLite lab's scan carries, and a dangling reference that leaves every cell open;
@@ -22,6 +22,7 @@ import type {
   DbRowValueClass,
   HostDbRowSnapshotFact,
 } from '../src/server/host-db-snapshot-log.ts'
+import { evaluateActorLink } from '../src/server/kernel/causal/db-row-actor-link.ts'
 import type { ActorLinkVerdict } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import type { IndexedRow } from '../src/server/kernel/causal/db-row-ownership.ts'
 import {
@@ -32,7 +33,7 @@ import type { DbEngine } from '../src/server/runtime/lab/db-plant.ts'
 import { buildSchemaGraph } from '../src/server/runtime/lab/db-plant-schema-graph.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { labActorLinkOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
+import { labSnapshotOf } from '../src/server/verify/coding-prove/prove-db-grant-closure.ts'
 import {
   readRowsOf,
   steerUnlinkedTarget,
@@ -94,7 +95,7 @@ function judge(
     fkEdges: [],
     linkCatalog,
   }
-  return labActorLinkOf(s0, judged, scan, PARTIES)
+  return evaluateActorLink(labSnapshotOf(s0, scan), [judged], PARTIES)
 }
 
 // ---------------------------------------------------------------------------------------- the engine matrix
@@ -287,7 +288,7 @@ const noiseRows = (make: ReturnType<typeof rowIn>) => [
 ]
 
 for (const engine of ['postgres', 'mysql', 'mariadb', 'sqlite'] as const)
-  describe(`labActorLinkOf over a ${engine} catalog`, () => {
+  describe(`labSnapshotOf over a ${engine} catalog`, () => {
     it('TP: a flag, a fraction, another counter and an unrelated reference link nobody', () => {
       assert.deepEqual(verdictOf(engine, NOISE, noiseRows), { kind: 'clear' })
     })
@@ -315,7 +316,7 @@ for (const engine of ['postgres', 'mysql', 'mariadb', 'sqlite'] as const)
       })
   })
 
-describe('labActorLinkOf where one engine differs', () => {
+describe('labSnapshotOf where one engine differs', () => {
   for (const engine of ['mysql', 'mariadb'] as const)
     it(`${engine}: a tinyint(1) some row holds a 7 in is a number, so its 1 may name the user 1`, () => {
       const table: TableSpec = {

@@ -3,6 +3,7 @@
  * itself: `prove-db-row-bracket.ts`), and the kernel's row-address judges read on a hop before it is sent.
  * Never branches on a route, table or column name.
  */
+import { evaluateActorLink } from '../../kernel/causal/db-row-actor-link.ts'
 import { keyPlaneNames } from '../../kernel/causal/db-row-diff-request-values.ts'
 import { foldedId, type PartyIdentities } from '../../kernel/causal/db-row-diff-parties.ts'
 import { indexSnapshot } from '../../kernel/causal/db-row-ownership.ts'
@@ -27,7 +28,7 @@ import {
   signRoundDbRead,
 } from './prove-db-bracket-scope.ts'
 import { boundSnapshotPort } from './prove-db-universe-port.ts'
-import { labActorLinkOf } from './prove-db-grant-closure.ts'
+import { labSnapshotOf } from './prove-db-grant-closure.ts'
 import { readRowsOf, steerUnlinkedTarget } from './prove-db-link-steer.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreProbeHop } from './choreography/control-arm-builders.ts'
@@ -106,7 +107,7 @@ const rowsShareKey = (a: DbRowObservation, b: DbRowObservation): boolean =>
  *   - owner: the live FK walk proves the row owned by exactly one persona, of another tenant than the actor's, through
  *     walked FK links (a row with no owner FK is never `owned`; a persona's own identity row is refused);
  *   - no actor link: the kernel's own typed judge over the row's grant frontier and every other row of the lab
- *     (`labActorLinkOf`), whichever database holds it. A link names its colliding cells to the prover. An uncovered
+ *     (`evaluateActorLink` over `labSnapshotOf`), whichever database holds it. A link names its colliding cells to the prover. An uncovered
  *     table, a truncated or refused read, or an actor with no live identity row proves nothing and refuses.
  * It only names what the bracket reads: `s0`..`s3`, the controls and the kernel re-judge the row from signed reads.
  */
@@ -194,7 +195,7 @@ export async function preSeededTargetOf(
     actorIds: hostPartyIdentities(scope.ownership, actor),
     ownerIds: hostPartyIdentities(scope.ownership, who),
   }
-  const link = labActorLinkOf(s0, r0, scan, parted)
+  const link = evaluateActorLink(labSnapshotOf(s0, scan), [r0], parted)
   if (link.kind === 'linked') {
     steerUnlinkedTarget(core, state, link.witness, [...readRowsOf(signed.fact), ...scan.rows])
     return miss('actor_linked')
