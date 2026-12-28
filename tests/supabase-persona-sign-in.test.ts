@@ -225,6 +225,7 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
       vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: [] },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
+      onDenied: blocks.onDenied,
     },
   )
   const told: string[] = []

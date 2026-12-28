@@ -342,7 +342,9 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
     const [next, command] = updateFirst(update)
     return [{
       text: 'Kovo itself refused what data.check.signIn.blockedRequests lists, so do not change --login-url or the secret. '
-        + `${next} add the account with --storage-state <file> or --kind cookie`,
+        + "If its reason says that the lab's address answers only http, the app leads to https: make the app use its http address in "
+        + 'the lab, boot it and test again. If it says that an address does not resolve, correct that address in the app or start '
+        + `its service in the lab, and test again. For any other reason: ${next} add the account with --storage-state <file> or --kind cookie`,
       command,
     }]
   }

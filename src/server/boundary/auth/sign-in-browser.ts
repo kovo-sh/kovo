@@ -99,6 +99,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
           ...{ policy, pinnedHosts, observer, declaredHeaders },
           vendor: { routes: signIn.vendorRoutes, session: vendorSession, secrets: vendorSecrets },
           ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
+          onDenied: blocks.onDenied,
         })
       },
     })

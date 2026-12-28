@@ -61,7 +61,11 @@ import {
 import type { AuthContextGuard } from './auth-browser-session.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
-import type { RefusedHop, SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import type {
+  RefusedHop,
+  SignInBlockRecorder,
+  SignInGateRefusal,
+} from './sign-in-blocked-requests.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
 import {
   joinRunRefreshFlight,
@@ -115,8 +119,10 @@ export interface FormLoginRouteGuard {
     readonly secrets: readonly string[]
   }
   readonly declaredHeaders: DeclaredSignInHeaders
-  /** Every refused write, and a redirect that would have repeated one. */
-  readonly onRefusedWrite: SignInBlockRecorder['onRefusedWrite']
+  /** Every refused write, a redirect that would have repeated one, and a redirect to an origin the account may not use. */
+  readonly onRefusedWrite: (refusal: SignInGateRefusal) => void
+  /** A redirect to an address that gives the sign-in nothing, whatever origins its account has. */
+  readonly onDenied: SignInBlockRecorder['onDenied']
   /** A request the policy or the DNS pins stopped here, before the proxy could report it. */
   readonly onRefusedHop: SignInBlockRecorder['onRefusedHop']
 }
@@ -194,10 +200,10 @@ export async function installFormLoginRouteGuard(
     ...{ writes, destinationOf, timeoutMs: deps.timeoutMs },
     // The lab vendor relay answers a vendor host's hops, not that host.
     refusesHop: async hop =>
-      isVendor(hop.url) ? null : ((await refusesHop({ ...hop, redirected: true }))?.reason ?? null),
+      isVendor(hop.url) ? null : await refusesHop({ ...hop, redirected: true }),
     declaredHeaders: guard.declaredHeaders,
     observeRefusedWrite: guard.observer.observeRefusedWrite,
-    onRefusedWrite: guard.onRefusedWrite,
+    ...{ onRefusedWrite: guard.onRefusedWrite, onDenied: guard.onDenied },
   })
   let routedHops = 0
   /** A request Playwright routed here, as the CDP gate reads the ones that get past this router. */
@@ -275,7 +281,7 @@ export async function installFormLoginRouteGuard(
         const asking = await writes.onBeforeRequest(asked)
         if (asking.kind === 'refuse') {
           guard.onRefusedWrite({
-            ...{ url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
+            ...{ kind: 'write', url: parsed.href, origin: parsed.origin, code: 'scope_denied' },
             reason: `${asking.reason}, so the ${method} was not sent`,
             lostSignIn: asking.lostSignIn !== null,
           })
@@ -303,7 +309,8 @@ export async function installFormLoginRouteGuard(
             if (ruling.kind === 'continue') return await fulfill(answer)
             const { href, origin } = parsed
             guard.onRefusedWrite({
-              ...{ url: href, origin, code: 'redirect_blocked', reason: ruling.reason },
+              ...{ kind: 'write', url: href, origin, code: 'redirect_blocked' },
+              reason: ruling.reason,
               lostSignIn: true,
             })
             await abort('aborted')
@@ -328,7 +335,7 @@ export async function installFormLoginRouteGuard(
       const why = await refusesHop({ url: parsed, method, document, redirected: false })
       if (unjudged)
         guard.onRefusedWrite({
-          ...{ url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
+          ...{ kind: 'write', url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
           reason: `this browser lets nobody judge its writes, so the ${method} was not sent`,
           lostSignIn: true,
         })

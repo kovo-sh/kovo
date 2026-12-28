@@ -562,6 +562,7 @@ test("the sign-in browser's route guard answers faked vendor pages through the g
       vendor: { routes: lab.routes, session: new LabVendorSession(), secrets: [PERSONA_PASSWORD] },
       onRefusedWrite: () => assert.fail('no write is refused'),
       onRefusedHop: () => assert.fail('no hop is refused'),
+      onDenied: () => assert.fail('no redirect is refused'),
     },
   )
   const out: { fulfilled: { status?: number; body?: unknown } | null; aborted: string | null } = {
