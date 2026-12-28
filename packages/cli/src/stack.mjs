@@ -17,7 +17,7 @@ import { assertChromiumSandbox, assertDockerPreflights } from './stack-preflight
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
-import { PROJECT_LABEL } from './lab-network.mjs'
+import { LAB_BOOT_LOG_TAIL_LINES, output, PROJECT_LABEL } from './lab-network.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { labsToBringBack } from './lab-folders.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
@@ -30,6 +30,11 @@ import {
   DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, mintPairingLink, normalizeServerUrl, resolveHome,
   writeSession, TOKEN_RE,
 } from './rpc.mjs'
+
+/**
+ * @typedef {(status: string, message: string, data?: object, fixes?: { text: string, command: string | null }[]) => number} Emit
+ *   the one envelope of a `--json` call (`agentCommand` in `runs.mjs`)
+ */
 
 export { STATE_FILE, readState }
 export {
@@ -305,14 +310,25 @@ async function refuseOtherKovo(ctx, config) {
   if (other !== null) throw new OtherKovoError(other)
 }
 
-/** `kovo down`: the stack, then the labs. @returns {Promise<number>} */
-export async function cmdDown(ctx, flags) {
+/**
+ * `kovo down`: the stack, then the labs.
+ * @param {Emit | null} [emit] with `--json`: everything said on the way goes into the one envelope @returns {Promise<number>}
+ */
+export async function cmdDown(ctx, flags, emit = null) {
+  /** @type {string[]} */
+  const said = []
+  const teller = emit === null ? ctx : { ...ctx, err: line => said.push(line.replace(/^\[kovo\] /, '')) }
   /** @type {string[]} */
   let running = []
-  await downStack(ctx, flags, async config => {
-    running = await stopLabsToo(ctx, config)
-  })
-  if (running.length === 0) return 0
+  try {
+    await downStack(teller, flags, async config => {
+      running = await stopLabsToo(teller, config)
+    })
+  } catch (error) {
+    if (!(error instanceof CliError) || said.length === 0) throw error
+    throw new CliError(`${error.message} ${said.join(' ')}`, { exitCode: error.exitCode, hint: error.hint })
+  }
+  if (running.length === 0) return emit === null ? 0 : emit('ok', said.join(' '), { volumesRemoved: flags.volumes === true })
   throw new CliError(`The stack was stopped, but Kovo could not stop ${running.join('; ')}.`, {
     hint: 'Run `kovo down` again. To remove the lab of an app with its data instead: `kovo lab down --repo <app folder>`.',
   })
@@ -391,7 +407,8 @@ export function parseComposePs(text) {
   }))
 }
 
-export async function cmdStatus(ctx, flags) {
+/** `kovo status --url <url>`: the stack and its health. @param {Emit | null} [emit] */
+export async function cmdStatus(ctx, flags, emit = null) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   let services = []
@@ -413,21 +430,22 @@ export async function cmdStatus(ctx, flags) {
   const conn = flags.url ? { url: flags.url, origin: flags.url } : { url: config.url, origin: config.origin }
   const health = await checkHealth(ctx, conn)
   const result = { dir: home, project: config.project, url: conn.origin, tag: config.tag, services, composeError, health }
-  if (flags.json) {
-    ctx.out(JSON.stringify(result, null, 2))
-  } else {
-    ctx.out(`Stack dir : ${home}`)
-    ctx.out(`Project   : ${config.project}`)
-    ctx.out(`Images    : ${config.kovoImage}, ${config.workerImage}`)
-    if (composeError) ctx.out(`Compose   : ${composeError}`)
-    for (const s of services) ctx.out(`  ${s.service.padEnd(13)} ${s.state}${s.health ? ` (${s.health})` : ''}  ${s.status}`)
-    ctx.out(`Health    : ${conn.origin}/health -> ${describeHealth(health)}`)
-    await maybePrintUpdateHint(ctx, flags, config.tag)
+  if (emit !== null) {
+    const fixes = health.ok ? [] : [{ text: 'Find out why', command: 'kovo doctor --json' }]
+    return emit(health.ok ? 'ok' : 'error', `Health of ${conn.origin}: ${describeHealth(health)}.`, result, fixes)
   }
+  ctx.out(`Stack dir : ${home}`)
+  ctx.out(`Project   : ${config.project}`)
+  ctx.out(`Images    : ${config.kovoImage}, ${config.workerImage}`)
+  if (composeError) ctx.out(`Compose   : ${composeError}`)
+  for (const s of services) ctx.out(`  ${s.service.padEnd(13)} ${s.state}${s.health ? ` (${s.health})` : ''}  ${s.status}`)
+  ctx.out(`Health    : ${conn.origin}/health -> ${describeHealth(health)}`)
+  await maybePrintUpdateHint(ctx, flags, config.tag)
   return health.ok ? 0 : 1
 }
 
-export async function cmdLogs(ctx, flags) {
+/** `kovo logs`: Kovo's own containers. @param {Emit | null} [emit] with `--json`: the newest lines, secrets left out */
+export async function cmdLogs(ctx, flags, emit = null) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   requireStack(config)
@@ -436,6 +454,16 @@ export async function cmdLogs(ctx, flags) {
   }
   const tail = parseIntOption('tail', flags.tail, { min: 0, max: 1_000_000 })
   const args = ['logs']
+  if (emit !== null) {
+    if (flags.follow) throw new CliError('--follow never ends, so it cannot answer with --json.', { exitCode: 8, hint: 'kovo logs --json' })
+    const shown = String(tail ?? LAB_BOOT_LOG_TAIL_LINES)
+    const res = await compose(ctx, config, ['logs', '--no-color', '--tail', shown, ...(flags.service ? [flags.service] : [])])
+    if (res.code !== 0) throw dockerFailure('`docker compose logs`', res)
+    // As one text: a private key spans lines.
+    const lines = redactText(output(res), { max: Number.POSITIVE_INFINITY }).split(/\r?\n/).filter(line => line.trim() !== '')
+    const message = `The newest log lines of ${flags.service ?? "Kovo's containers"}, at most ${shown} each (\`--tail <n>\` for more).`
+    return emit('ok', message, { lines })
+  }
   if (flags.follow) args.push('--follow')
   if (tail !== undefined) args.push('--tail', String(tail))
   if (flags.service) args.push(flags.service)

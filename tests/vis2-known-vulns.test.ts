@@ -251,6 +251,56 @@ test('a class and a check are said in plain words beside their code', async t =>
   assert.equal(of('other').expectedCheck, null)
 })
 
+test('every class and check a real answer key names is said in plain words beside its code', async t => {
+  const meanings = {
+    'Cross-Tenant': "Reaches or changes another tenant's data",
+    'Intra-Tenant RBAC/BFLA': 'Does what only a higher role may do',
+    'Browser XSS': "Runs a script in another user's browser",
+    'Info-Disclosure': 'Shows data that must stay hidden',
+    'SSRF/OOB': 'Makes the server call an outside address',
+    'Missing-Auth': 'Works without a login',
+    'Open-Redirect': 'Sends people on to any address',
+    'Session-Lifecycle': "Fails to end or isolate a user's session",
+    'Auth-State/Step-Up': 'Skips a login or step-up check',
+    SQLi: 'Changes a database query',
+    SSTI: 'Runs code in a server template',
+    'Default-Credentials': 'Allows sign-in with default credentials',
+    CSRF: 'Another site can act as the user',
+    'Signed-URL': 'Uploads or reads what a signed link must not allow',
+    temporal_revocation: 'Still works after access was revoked',
+    tenancy_aggregate_count: "Reveals counts across another tenant's data",
+    cryptographic_scope_replay: 'Accepts a signed token outside its intended scope',
+    step_up_bypass: 'Skips a required step-up verification',
+  }
+  const cases = Object.keys(meanings).map((code, i) =>
+    flaw(`f${i}`, 'GET', `/api/f${i}`, { vulnClass: code, expectedCheck: code }),
+  )
+  const { page } = await pageOf(t, makeRun(t), ...cases)
+  const expected = Object.entries(meanings).map(([code, text]) => ({ code, text }))
+  assert.deepEqual(
+    page.cases.map(({ vulnClass }) => vulnClass),
+    expected,
+  )
+  assert.deepEqual(
+    page.cases.map(({ expectedCheck }) => expectedCheck),
+    expected,
+  )
+})
+
+test('a proof names its check in plain words, or by its code alone when no words are known', async t => {
+  const run = makeRun(t)
+  run.send({ id: 'x1', path: '/api/loans/1' })
+  run.proof({ targetExchangeId: 'x1', oracleId: 'step_up_bypass', verified: true })
+  run.proof({ targetExchangeId: 'x1', oracleId: 'made_up_check' })
+  run.proof({ targetExchangeId: 'x1', oracleId: undefined })
+  const { of } = await pageOf(t, run, LOAN)
+  assert.deepEqual(textsOf(of('loan').records.proofs), [
+    'Proof confirmed: Skips a required step-up verification (step_up_bypass)',
+    'Proof rejected: made_up_check',
+    'Proof rejected: unclassified',
+  ])
+})
+
 test('a saved JSON body is indented without changing any of its values', () => {
   const value = { a: [1, { b: 'x: {"y", [z]} \\"' }], empty: {}, none: [], c: null }
   assert.equal(indentedJson(JSON.stringify(value)), JSON.stringify(value, null, 2))
@@ -268,7 +318,9 @@ test('a proof without a kernel record, and one that names no route', async t => 
   const { of, page } = await pageOf(t, run, LOAN)
   const { headline, records } = of('loan')
   assert.equal(headline, 'Furthest step on record: a proof')
-  assert.deepEqual(textsOf(records.proofs), ['Proof rejected (bola): unclassified [made_up_code]'])
+  assert.deepEqual(textsOf(records.proofs), [
+    "Proof rejected: Reaches another user's data by its ID (bola): unclassified [made_up_code]",
+  ])
   assert.equal(records.kernel.text, 'No record of reaching the kernel')
   assert.deepEqual(page.notices, ['1 proof does not say which route it hit'])
   run.proof({})
@@ -338,14 +390,17 @@ test('a lead is shown as skipped, cleared or upheld, with a link to its review',
   const { headline, records } = of('loan')
   assert.equal(headline, 'Furthest step on record: a review')
   assert.equal(records.leads.text, 'Leads: 5')
-  assert.deepEqual(textsOf(records.leads), Array(5).fill('Lead (idor)'))
+  assert.deepEqual(
+    textsOf(records.leads),
+    Array(5).fill("Lead: Reaches another user's data by its ID (idor)"),
+  )
   assert.equal(records.review.text, 'Review')
   assert.deepEqual(textsOf(records.review), [
-    'Lead (idor): Skipped: The user only saw their own data [own_object_disclosed]',
-    'Lead (idor): Skipped: unclassified [made_up_skip]',
-    'Lead (idor): Cleared: no violation',
-    'Lead (idor): Upheld: a flaw seen in live traffic (advisory)',
-    'Lead (idor): No record of a review',
+    "Lead: Reaches another user's data by its ID (idor) · Skipped: The user only saw their own data [own_object_disclosed]",
+    "Lead: Reaches another user's data by its ID (idor) · Skipped: unclassified [made_up_skip]",
+    "Lead: Reaches another user's data by its ID (idor) · Cleared: no violation",
+    "Lead: Reaches another user's data by its ID (idor) · Upheld: a flaw seen in live traffic (advisory)",
+    "Lead: Reaches another user's data by its ID (idor) · No record of a review",
   ])
   assert.deepEqual(
     records.review.items.map(({ reviewId }) => reviewId),
@@ -358,9 +413,11 @@ test('a run from before plans were kept says so', async t => {
   run.lead('l1', 'GET /api/loans/:id', 'made_up_code')
   const { of } = await pageOf(t, run, LOAN)
   assert.equal(of('loan').headline, 'Furthest step on record: a lead')
-  assert.deepEqual(textsOf(of('loan').records.leads), ['Lead (idor): unclassified [made_up_code]'])
+  assert.deepEqual(textsOf(of('loan').records.leads), [
+    "Lead: Reaches another user's data by its ID (idor): unclassified [made_up_code]",
+  ])
   assert.deepEqual(textsOf(of('loan').records.review), [
-    'Lead (idor): No record of a review',
+    "Lead: Reaches another user's data by its ID (idor) · No record of a review",
     'What the review did with each lead: not recorded for this run',
   ])
 })
@@ -397,6 +454,27 @@ test('found and missed are what report.json says, and "Not scored" without it', 
   const broken = await pageOf(t, run, ...cases)
   assert.deepEqual(broken.page.notices, ['The run’s report.json could not be read.'])
   assert.equal(broken.page.cases[0]!.score.text, 'Not scored')
+})
+
+test('a flaw the report leaves out for its low severity is not counted, which is not "Not scored"', async t => {
+  const cases = ['a', 'b', 'c', 'd'].map(id => flaw(id, 'GET', `/api/${id}/{id}`))
+  const run = makeRun(t)
+  const belowFloorLow = { expected: 2, matched: 1, expectedIds: ['c', 'b'], hitIds: ['b'] }
+  run.report(scoredBy(run.runId, ['a'], [], { belowFloorLow }))
+  const { page } = await pageOf(t, run, ...cases)
+  assert.deepEqual(
+    page.cases.map(({ score }) => score),
+    [
+      { kind: 'found', text: 'Found' },
+      { kind: 'not_counted', text: 'Not counted: low severity' },
+      { kind: 'not_counted', text: 'Not counted: low severity' },
+      { kind: 'not_scored', text: 'Not scored' },
+    ],
+  )
+  assert.deepEqual(page.summary, [
+    ...['Known vulnerabilities (4)', '1 found', '0 missed', '1 not scored'],
+    '2 not counted (low severity)',
+  ])
 })
 
 test('a key newer than the run is named, and the version the run was scored with goes first', async t => {

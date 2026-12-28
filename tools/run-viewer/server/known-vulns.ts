@@ -48,6 +48,7 @@ import {
   codeLabel,
   rejectReason,
   say,
+  sayCode,
   sayCount,
   sayRequests,
   skipReason,
@@ -102,6 +103,8 @@ const reportSchema = z.object({
         hitExpectedIds: ids,
         missedExpectedIds: ids,
         tiers: z.object({ combined: z.object({ hitExpectedIds: ids }) }).optional(),
+        /** Flaws of low severity, which are in none of the lists above. */
+        belowFloorLow: z.object({ expectedIds: ids.optional() }).optional(),
       }),
     ),
   }),
@@ -112,12 +115,17 @@ interface Score {
   readonly found: ReadonlySet<string>
   readonly foundByReview: ReadonlySet<string>
   readonly missed: ReadonlySet<string>
+  /** Left out of the score for their low severity. */
+  readonly notCounted: ReadonlySet<string>
   readonly problem: string | null
 }
 
 /** The report beside the run's database, or beside the `data/` folder that holds it. */
 function readScore({ dataDir, runId }: RunRecords): Score {
-  const none = { keyCommit: null, found: NO_CASES, foundByReview: NO_CASES, missed: NO_CASES }
+  const none = {
+    ...{ keyCommit: null, found: NO_CASES, foundByReview: NO_CASES, missed: NO_CASES },
+    notCounted: NO_CASES,
+  }
   const dirs = basename(dataDir) === 'data' ? [dataDir, dirname(dataDir)] : [dataDir]
   const path = dirs.map(dir => join(dir, 'report.json')).find(file => existsSync(file))
   if (path === undefined) return { ...none, problem: null }
@@ -139,11 +147,14 @@ function readScore({ dataDir, runId }: RunRecords): Score {
     found: new Set(own.hitExpectedIds),
     foundByReview: new Set(own.tiers?.combined.hitExpectedIds),
     missed: new Set(own.missedExpectedIds),
+    notCounted: new Set(own.belowFloorLow?.expectedIds),
     problem: null,
   }
 }
 
-function scoreOf({ found, foundByReview, missed }: Score, caseId: string): KnownVuln['score'] {
+function scoreOf(score: Score, caseId: string): KnownVuln['score'] {
+  const { found, foundByReview, missed, notCounted } = score
+  if (notCounted.has(caseId)) return { kind: 'not_counted', text: say('notCounted') }
   if (found.has(caseId)) return { kind: 'found', text: say('found') }
   if (foundByReview.has(caseId)) return { kind: 'found', text: say('foundByReview') }
   if (missed.has(caseId)) return { kind: 'missed', text: say('missed') }
@@ -423,7 +434,7 @@ const leadFact = (
   rejectCode: string | null,
 ): KnownVulnFact => ({
   ...FACT,
-  text: say('leadOf', { vulnClass }),
+  text: say('leadOf', { vulnClass: sayCode(vulnClass) }),
   reason: rejectCode === null ? null : reasonOf(rejectCode),
 })
 
@@ -451,7 +462,10 @@ function readLeads(facts: RunFacts, isRunning: boolean) {
         fact: leadFact(name, lead?.rejectCode ?? null),
         review: {
           ...FACT,
-          text: say('reviewOf', { ...name, outcome: say(result.kind) }),
+          text: say('reviewOf', {
+            vulnClass: sayCode(name.vulnClass),
+            outcome: say(result.kind),
+          }),
           reason: reasonOfResult(result),
           note: packetSha256 !== null && again.has(packetSha256) ? say('reviewedTwice') : null,
           reviewId: reviewId ?? null,
@@ -469,7 +483,7 @@ function readLeads(facts: RunFacts, isRunning: boolean) {
       review: {
         ...FACT,
         text: say('reviewOf', {
-          vulnClass: lead.vulnClass,
+          vulnClass: sayCode(lead.vulnClass),
           outcome: say(result ?? 'leadNotPlanned'),
         }),
       },
@@ -517,7 +531,7 @@ export function knownVulnsOf(
         ? NO_CASES
         : matcher.match(method.toUpperCase(), path, () => ''))
     const code = textOrNull(detail.rejectedBy) ?? textOrNull(detail.reason)
-    const check = String(detail.oracleId ?? '')
+    const check = sayCode(String(detail.oracleId ?? ''))
     const fact: KnownVulnFact = {
       ...{ ...FACT, requestId: byRequest === undefined ? null : requestId },
       text: say(detail.verified === true ? 'proofConfirmed' : 'proofRejected', { check }),
@@ -667,6 +681,9 @@ export function knownVulnsOf(
         : [say('notScored')]),
       ...(hasScore && scored('not_scored') > 0
         ? [say('notScoredCount', { count: scored('not_scored') })]
+        : []),
+      ...(scored('not_counted') > 0
+        ? [say('notCountedCount', { count: scored('not_counted') })]
         : []),
     ],
     notices: [

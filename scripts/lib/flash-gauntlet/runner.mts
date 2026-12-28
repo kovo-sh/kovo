@@ -35,6 +35,7 @@ import {
   LAB_FS_SENTINEL_MAP_ENV,
 } from '../../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../../src/server/runtime/lab/lab-host-process-target.ts'
+import { resolveCredentialsDir } from '../../../src/server/runtime/llm/model-settings-credentials.ts'
 import type { ModelProfileRow } from '../../../src/server/storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../../src/server/storage/repos/model-providers.ts'
 import {
@@ -402,17 +403,20 @@ export interface ModelCustody {
 
 /**
  * Read the operator store's enabled profile rows through a read-only `VACUUM INTO` copy under `scratchRoot` (a live
- * server may hold the store lock), removed at once. Fails closed without credentials/ or any enabled profile.
+ * server may hold the store lock), removed at once. Keys stay in `KOVO_CREDENTIALS_DIR` when it is set, else in
+ * `<dataDir>/credentials` (the scan's own resolver). Fails closed without that dir or any enabled profile.
  */
 export async function operatorModelCustody(
   dataDir: string,
   scratchRoot: string,
 ): Promise<ModelCustody> {
-  const credentialsDir = join(dataDir, 'credentials')
   const db = join(dataDir, 'kovo.sqlite')
-  if (!existsSync(credentialsDir) || !existsSync(db))
+  if (!existsSync(db))
+    throw new Error(`operator data dir ${dataDir} has no kovo.sqlite (pass --data-dir)`)
+  const { dir: credentialsDir } = resolveCredentialsDir(dataDir, process.env)
+  if (!existsSync(credentialsDir))
     throw new Error(
-      `operator data dir ${dataDir} has no kovo.sqlite + credentials/ (pass --data-dir)`,
+      `operator data dir ${dataDir} has no credentials/ (pass --data-dir or set KOVO_CREDENTIALS_DIR)`,
     )
   mkdirSync(scratchRoot, { recursive: true, mode: 0o700 })
   const copyDir = mkdtempSync(join(scratchRoot, 'operator-profiles-'))

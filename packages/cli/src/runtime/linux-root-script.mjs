@@ -3,11 +3,12 @@
 import { CHROMIUM_PROFILE_NAME } from './chromium-userns.mjs'
 import { DELEGATE_FILE } from './linux-delegate.mjs'
 import {
-  APPARMOR_PROFILE_NAME, exists, identity, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, shQuote,
+  APPARMOR_PROFILE_NAME, exists, identity, linuxPaths, readOrNull, RESUME_COMMAND, shQuote,
 } from './linux-host.mjs'
 import { recordKvmGroupAsk } from './linux-kvm.mjs'
 import { moduleFile, profileFile, ROOT_MODULES, SYSCTL_FIXES, sysctlFile } from './linux-root-kernel.mjs'
 import { addedPackages, keptPackages } from './linux-root-packages.mjs'
+import { rootLine } from './linux-root-runner.mjs'
 import { kvmGroupRoute } from './linux-session.mjs'
 
 /**
@@ -26,6 +27,16 @@ const UNDO_DONE = 'Kovo: done. The system changes of Kovo setup are removed, and
 export const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; ')
 
 /**
+ * Write a root script, never into a file that is there: a root shell may still read the last one (the agent's tool gave up, the
+ * script went on), and it would go on in the middle of the new text. Deleting it leaves that shell its own copy.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} path @param {string} text
+ */
+async function writeScript(ctx, path, text) {
+  if (await exists(ctx, path)) await ctx.fs.rm(path, { recursive: true, force: true })
+  await ctx.fs.writeFile(path, text, { mode: 0o700 })
+}
+
+/**
  * Write the one root-fix script. `about` and `script.changes` come from the same steps as the script, so they always say
  * what it does. The same script still on disk means it was offered before and the need is still there
  * ({@link dropOfferedScript} removes it once the sandbox works).
@@ -38,17 +49,16 @@ export async function writeRootScript(ctx, reasons, steps) {
     `if [ -n "\${kovo_restart:-}" ]; then echo ${shQuote(SCRIPT_RESTART)}`, `else echo ${shQuote(SCRIPT_DONE)}; fi`, ''].join('\n')
   const again = (await readOrNull(ctx, p.enableScript)) === text ? ' If the script printed an error, show it to your agent.' : ''
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
-  await ctx.fs.writeFile(p.enableScript, text, { mode: 0o700 })
+  await writeScript(ctx, p.enableScript, text)
   // Made here, so it stays the user's file when the root script appends to it.
   if (steps.some(step => step.ledger !== undefined) && !(await exists(ctx, p.rootLedger))) await ctx.fs.writeFile(p.rootLedger, '')
   ctx.log(`linux runtime: wrote ${p.enableScript} (${reasons.join('; ')})`)
-  const root = await rootRunner(ctx)
+  const line = await rootLine(ctx, `sh ${shQuote(p.enableScript)}`)
   return {
-    root,
-    command: root.command(`sh ${shQuote(p.enableScript)}`),
+    line,
     about: `${reasons.join('; ')}. The script makes only the changes Kovo's sandbox needs: ${numbered(steps.map(s => s.change))}. ` +
       `To undo them later: ${numbered(steps.map(s => s.undo))}.${again}`,
-    script: { changes: steps.map(({ change, undo }) => ({ change, undo })) },
+    script: { changes: steps.map(({ change, undo }) => ({ change, undo })), adminLine: line.adminLine },
   }
 }
 
@@ -58,14 +68,14 @@ export async function writeRootScript(ctx, reasons, steps) {
  */
 export async function needsHuman(ctx, reasons, steps) {
   const user = (await identity(ctx)).user
-  const { root, command, about, script } = await writeRootScript(ctx, reasons, steps)
+  const { line, about, script } = await writeRootScript(ctx, reasons, steps)
   const kvm = await kvmGroupRoute(ctx, user)
   await recordKvmGroupAsk(ctx, user)
   return {
     kind: 'needs_human',
     reason: `The sandbox needs a one-time system change: ${about}`,
     script,
-    action: `Run \`${command}\` (${root.how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.`,
+    action: `Run \`${line.command}\` (${line.how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.${line.note}`,
     resumeCommand: RESUME_COMMAND,
     // Its command works only after an admin step and a new login, so it never leads.
     later: kvm.kind === 'kvm_group'
@@ -111,7 +121,6 @@ export async function writeRootUninstall(ctx) {
     leftovers.push(DELEGATE_FILE)
     lines.push(`rm -f ${DELEGATE_FILE}`, 'systemctl daemon-reload || true')
   }
-  const root = await rootRunner(ctx)
   const packages = await keptPackages(ctx)
   for (const { manager, pkg } of await addedPackages(ctx)) {
     lines.push(`# ${manager.remove(pkg)}  # uncomment if nothing else needs it`)
@@ -122,7 +131,7 @@ export async function writeRootUninstall(ctx) {
   }
   const script = ['#!/bin/sh', '# Remove the system changes Kovo\'s one-time root setup made.', 'set -eu', ...lines,
     `rm -f ${shQuote(p.uninstallRootScript)}`, `echo ${shQuote(UNDO_DONE)}`, ''].join('\n')
-  await ctx.fs.writeFile(p.uninstallRootScript, script, { mode: 0o700 })
-  const command = root.command(`sh ${shQuote(p.uninstallRootScript)}`)
-  return { kind: 'needs_root', script: p.uninstallRootScript, command, how: root.how, leftovers, packages }
+  await writeScript(ctx, p.uninstallRootScript, script)
+  const line = await rootLine(ctx, `sh ${shQuote(p.uninstallRootScript)}`)
+  return { kind: 'needs_root', script: p.uninstallRootScript, ...line, leftovers, packages }
 }

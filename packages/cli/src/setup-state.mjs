@@ -456,7 +456,7 @@ export function selectedLinuxEngine(kovoHome) {
  * pending (the app choice is kept), so setup installs and starts Kovo on the new engine.
  * @param {SetupState} state @param {RuntimeSetting} setting
  * @param {{kind:'kvm'} | {kind:'no_kvm', reason:string}} kvm
- * @returns {{state:SetupState, engineChanged:boolean}}
+ * @returns {SetupState}
  */
 export function selectRuntime(state, setting, kvm) {
   /** @type {RuntimeSelection} */
@@ -466,9 +466,8 @@ export function selectRuntime(state, setting, kvm) {
       : kvm.kind === 'kvm'
         ? { setting: 'vm', engine: 'vm' }
         : { setting: 'vm', engine: 'native', fallback: kvm.reason }
-  const engineChanged = isPassed(state.steps.runtime) && linuxEngine(state) !== runtime.engine
-  if (!engineChanged) return { state: { ...state, runtime }, engineChanged }
-  return { state: { ...reopenFromRuntime(state), runtime }, engineChanged }
+  const reopen = isPassed(state.steps.runtime) && linuxEngine(state) !== runtime.engine
+  return { ...(reopen ? reopenFromRuntime(state) : state), runtime }
 }
 
 /** The runtime step and every later one are open again; the app and the "later" for the key stay. @param {SetupState} state */

@@ -27,6 +27,7 @@ import { clampRateLimitCooldownMs } from './failure-policy.ts'
 import type { LlmConcurrencyGovernor } from './llm-concurrency-governor.ts'
 import type { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
 import { ProviderFailureError } from './provider-core-errors.ts'
+import type { EventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
 import type { ProviderStreamTelemetry, SecretSource } from './provider-stream.ts'
 import { redactProviderText } from './provider-stream-scrub.ts'
@@ -386,6 +387,8 @@ export interface ProviderAttemptState {
   outputStarted: boolean
   /** Whether the transport already emitted telemetry for this attempt. */
   telemetryRecorded: boolean
+  /** The host's own event-loop delay from the permit grant to `release`. */
+  readonly loopDelay: EventLoopDelayMonitor
 }
 
 /** Per-attempt wiring of `makeFetch`, resolved once by `openProfileStream`. */

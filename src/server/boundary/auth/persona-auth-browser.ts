@@ -44,7 +44,7 @@ import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
-import { httpsAskedOfLab, upgradesToHttps } from './sign-in-lab-reachability.ts'
+import { httpsAskedOfLab, metaTagHttpsRule } from './sign-in-lab-reachability.ts'
 import { SessionLivenessError } from './session-liveness.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { authWsRelayOf } from './auth-loopback-proxy.ts'
@@ -148,25 +148,39 @@ export async function installFormLoginRouteGuard(
     return guard.policy.idpOrigins.has(url.origin) || isVendor(url) ? 'idp' : 'other'
   }
   let signInPage: AuthBrowserPage | null = null
-  /** The page the sign-in is on came with the rule that makes its browser ask for https. */
-  let upgraded = false
-  context.on?.('response', response => {
-    const at = navigatedPage(response.request())
-    if (at !== null && at.page === signInPage) upgraded = upgradesToHttps(response)
-  })
+  /** Whether a `<meta>` tag of the sign-in's page makes its browser ask for https. */
+  let metaTagAsks: () => Promise<boolean> = async () => false
+  /** Not a popup's request, nor one whose frame nobody tells. */
+  const isOfSignInPage = (request: PlaywrightRequest): boolean => {
+    try {
+      return signInPage !== null && request.frame?.().page?.() === signInPage
+    } catch {
+      return false
+    }
+  }
   /** Why the policy or the DNS pins refuse a hop, or null. */
   const refusesHop = async (hop: {
     readonly url: URL
     readonly method: string
     readonly document: boolean
     readonly redirected: boolean
+    /** The sign-in's page asked for this very address: a redirect may be the app's own choice. */
+    readonly askedByPage: boolean
   }): Promise<
     (Pick<RefusedHop, 'reason' | 'refusedBy' | 'overHttps'> & { unresolved: boolean }) | null
   > => {
-    const { url, method, document, redirected } = hop
-    const refused = (refusedBy: RefusedHop['refusedBy'], reason: string, unresolved = false) => {
+    const { url, method, document, redirected, askedByPage } = hop
+    const refused = async (
+      refusedBy: RefusedHop['refusedBy'],
+      reason: string,
+      unresolved = false,
+    ) => {
       // Whichever check stops it, https at the lab's own address is the cause.
-      const https = httpsAskedOfLab(url, guard.policy, upgraded)
+      const https = await httpsAskedOfLab(
+        url,
+        guard.policy,
+        async () => askedByPage && (await metaTagAsks()),
+      )
       return https === null
         ? { refusedBy, reason, unresolved, overHttps: false }
         : { refusedBy: 'kovo' as const, reason: https, unresolved: false, overHttps: true }
@@ -176,15 +190,15 @@ export async function installFormLoginRouteGuard(
     // in-scope (non-exact) request must additionally be a subresource, never a document navigation. The app itself may
     // redirect to an identity provider.
     const verdict = guard.policy.evaluateEgress({ origin, method, url })
-    if (!verdict.allowed) return refused('origin_limit', verdict.reason)
+    if (!verdict.allowed) return await refused('origin_limit', verdict.reason)
     const redirectedToIdp = redirected && guard.policy.idpOrigins.has(origin)
     if (document && !guard.policy.isExactAllowlisted(origin) && !redirectedToIdp)
-      return refused('origin_limit', `"${origin}" is no origin the sign-in may navigate to`)
+      return await refused('origin_limit', `"${origin}" is no origin the sign-in may navigate to`)
     // Re-check DNS immediately before connect: empty/unknown resolution is refused, and a
     // host pinned at launch must still resolve to the pinned address set.
     const safety = await deps.browserHostSafety(origin, guard.policy)
     if (!safety.safe)
-      return refused(
+      return await refused(
         'kovo',
         safety.addresses.length === 0
           ? `"${origin}" does not resolve to an address the sign-in may reach`
@@ -193,14 +207,14 @@ export async function installFormLoginRouteGuard(
       )
     const pinned = guard.pinnedHosts.get(normalizeHostname(url.hostname))
     return pinned && !safety.addresses.some(address => pinned.includes(address))
-      ? refused('kovo', `"${origin}" no longer resolves to its pinned address`)
+      ? await refused('kovo', `"${origin}" no longer resolves to its pinned address`)
       : null
   }
   const gate = await attachSignInCdpGate(context, {
     ...{ writes, destinationOf, timeoutMs: deps.timeoutMs },
     // The lab vendor relay answers a vendor host's hops, not that host.
     refusesHop: async hop =>
-      isVendor(hop.url) ? null : await refusesHop({ ...hop, redirected: true }),
+      isVendor(hop.url) ? null : await refusesHop({ ...hop, redirected: true, askedByPage: false }),
     declaredHeaders: guard.declaredHeaders,
     observeRefusedWrite: guard.observer.observeRefusedWrite,
     ...{ onRefusedWrite: guard.onRefusedWrite, onDenied: guard.onDenied },
@@ -332,7 +346,10 @@ export async function installFormLoginRouteGuard(
         gate.kind === 'unavailable' &&
         guard.policy.isExactAllowlisted(parsed.origin) &&
         !isReplaySafeReadMethod(method)
-      const why = await refusesHop({ url: parsed, method, document, redirected: false })
+      const why = await refusesHop({
+        ...{ url: parsed, method, document, redirected: false },
+        askedByPage: isOfSignInPage(route.request()),
+      })
       if (unjudged)
         guard.onRefusedWrite({
           ...{ kind: 'write', url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
@@ -361,6 +378,7 @@ export async function installFormLoginRouteGuard(
   return {
     async attachPage(page) {
       signInPage = page
+      metaTagAsks = metaTagHttpsRule(context, page)
       if (gate.kind === 'attached') await gate.attachPage(page)
     },
     async dispose() {

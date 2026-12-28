@@ -5,11 +5,7 @@
  * settlement choreography). An authenticated round never comes here (`prove-tenancy-standing.ts`, the AuthZ core lane).
  */
 import { judgeKernelWithKis, type JudgePort } from './projector/kernel-kis-judge.ts'
-import type {
-  HostCanaryMintRecord,
-  TenancyCanaryExchange,
-  TenancyCanaryInput,
-} from '../../kernel/index.ts'
+import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
 import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
 import {
   buildTenantHierarchyAttestation,
@@ -70,20 +66,11 @@ export function tenancyKernelInputOf(
     victimTenant: ownerTenant,
     victimSetupExchangeId: victimSetup?.exchangeId,
   })
-  // Every grant-attested persona seed rides along as `grant_seed` (live-seam parity): never a server-issued handle.
-  const hostMintLedger: HostCanaryMintRecord[] = [
-    ...hostMintLedgerOf(grantSeed ? [...canaries, grantSeed] : canaries, baseline),
-    ...[...core.personaMap.values()].flatMap(p =>
-      p.authenticated && p.tenant
-        ? (p.seedMarkers ?? []).map(canary => ({
-            canary,
-            ownerPersona: p.id,
-            ownerTenant: p.tenant!,
-            purpose: 'grant_seed' as const,
-          }))
-        : [],
-    ),
-  ]
+  const hostMintLedger = hostMintLedgerOf(
+    grantSeed ? [...canaries, grantSeed] : canaries,
+    baseline,
+    core.personaMap,
+  )
   // C53 host stamps + BH95 host event order. Every arm carries its sealed broker identity (`roundKernelView`): a tenant
   // selector cookie that moved between two owner readbacks never binds.
   const toKernel = roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d))

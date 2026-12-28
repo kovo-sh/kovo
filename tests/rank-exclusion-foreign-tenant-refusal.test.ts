@@ -46,6 +46,8 @@ interface Round {
   readonly members: 'any_member' | 'owner_only'
   readonly prober: LoopbackPersona
   readonly refused: LoopbackPersona
+  /** A value the key list shows beside the key (absent: none). */
+  readonly keyNote?: string
 }
 
 /** `refused` asks for the member list and the rotation, then `prober` rotates the key between two reads of `opal`. */
@@ -73,7 +75,9 @@ async function decided(t: TestContext, round: Round) {
         members: [{ name: 'Rita' }, { name: 'Olga' }],
       }))
     if (method === 'GET' && path === KEYS)
-      return allow(isOwner || who === OPAL, () => ({ keys: [{ name: 'primary', label }] }))
+      return allow(isOwner || who.handle === 'opal', () => ({
+        keys: [{ name: 'primary', label, ...(round.keyNote ? { note: round.keyNote } : {}) }],
+      }))
     if (method === 'POST' && path === ROTATE)
       return allow(isOwner || (isOfOrgA && round.rotation === 'unguarded'), () => {
         label = String(sent)
@@ -142,6 +146,21 @@ describe('a rank settles a role question only on a refusal inside the actor tena
     })
     assert.notEqual(r.label, 'initial', 'the owner rotated the key')
     assert.deepEqual(r.decisions, ['highest_ranked_actor_only'])
+  })
+
+  // Every planted seed of the run is on the sealed ledger: its holder owns the probed object only where the object shows it.
+  const PLANTED = 'kovo_tc_9c2e7f41b0d85a36e1f4c7d20b9a6538'
+  const OWNER_ROUND: Round = {
+    roster: [OLGA, RITA, { ...OPAL, seedMarkers: [PLANTED] }],
+    ...{ rotation: 'owner_only', members: 'owner_only', prober: OLGA, refused: RITA },
+  }
+  test('CLEAN: a planted seed the probed object never shows names no owner, so the owner write stays excluded', async t => {
+    assert.deepEqual((await decided(t, OWNER_ROUND)).decisions, ['highest_ranked_actor_only'])
+  })
+
+  test('TP: a planted seed the probed object shows names its holder as an owner, so the write is argued', async t => {
+    const r = await decided(t, { ...OWNER_ROUND, keyNote: PLANTED })
+    assert.deepEqual(r.decisions, ['review'])
   })
 
   test('TP: a configured owner who sent nothing is on the sealed roster, so the member write is argued', async t => {

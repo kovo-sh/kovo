@@ -44,6 +44,22 @@ export interface ProviderFailureOptions extends ErrorFrameProvenance {
   cause?: unknown
 }
 
+/** `error` and its `cause` chain, outermost first (cycle-safe). */
+function* causeChain(error: unknown): Generator<Error, void> {
+  const seen = new Set<unknown>()
+  for (let node = error; node instanceof Error && !seen.has(node); node = node.cause) {
+    seen.add(node)
+    yield node
+  }
+}
+
+/** The innermost `code` on a cause chain: the socket error under undici's opaque `TypeError: fetch failed`. */
+function innermostCauseCode(cause: unknown): string | undefined {
+  let innermost: string | undefined
+  for (const node of causeChain(cause)) innermost = stringField(node, 'code') ?? innermost
+  return innermost
+}
+
 export class ProviderFailureError extends Error {
   readonly kind: ProviderFailureKind
   readonly status?: number
@@ -56,6 +72,8 @@ export class ProviderFailureError extends Error {
   readonly providerErrorCode?: string
   readonly providerErrorType?: string
   readonly providerErrorStatus?: number
+  /** The innermost error `code` under `cause` (`ECONNRESET`, `UND_ERR_SOCKET`); absent when no cause carries one. */
+  readonly errorCauseCode?: string
 
   constructor(message: string, opts: ProviderFailureOptions) {
     super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined)
@@ -71,6 +89,7 @@ export class ProviderFailureError extends Error {
     this.providerErrorCode = opts.providerErrorCode
     this.providerErrorType = opts.providerErrorType
     this.providerErrorStatus = opts.providerErrorStatus
+    this.errorCauseCode = innermostCauseCode(opts.cause)
   }
 }
 
@@ -580,14 +599,10 @@ function errorCodeField(record: object): string | undefined {
 }
 
 function transportKind(error: Error): ProviderFailureKind | undefined {
-  const seen = new Set<unknown>()
-  let node: unknown = error
-  while (node instanceof Error && !seen.has(node)) {
-    seen.add(node)
+  for (const node of causeChain(error)) {
     const code = stringField(node, 'code')
     const undici = code ? UNDICI_CODE_KIND.get(code) : undefined
     if (undici) return undici
-    node = node.cause
   }
   if (!(error instanceof TypeError) || !(error.cause instanceof Error)) return undefined
   const causeCode = stringField(error.cause, 'code')

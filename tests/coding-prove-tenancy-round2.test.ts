@@ -108,7 +108,7 @@ describe('b) CFVC: an attributed formatted victimCanary binds as a kernel victim
         mintedSeq: 1,
       },
     ]
-    assert.deepEqual(hostMintLedgerOf(canaries, null), [
+    assert.deepEqual(hostMintLedgerOf(canaries, null, new Map()), [
       {
         canary: slug,
         ownerPersona: 'org_a',
@@ -128,7 +128,7 @@ describe('b) CFVC: an attributed formatted victimCanary binds as a kernel victim
       draw: { kind: 'formatted_mint', format: 'slug' },
     }
     assert.deepEqual(
-      hostMintLedgerOf(canaries, baseline).map(m => [m.canary, m.purpose]),
+      hostMintLedgerOf(canaries, baseline, new Map()).map(m => [m.canary, m.purpose]),
       [[slug, 'victim_baseline_id']],
     )
   })

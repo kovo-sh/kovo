@@ -403,6 +403,7 @@ async function runCandidateAttempt(
     return failedOutcome(err, elapsedMs)
   } finally {
     opened?.release() // before any retry backoff or failover hop
+    attempt.maxEventLoopDelayMs = opened?.attempt.loopDelay.maxMs() ?? null
     hardTimer?.dispose()
   }
 }
@@ -589,6 +590,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         attempt = {
           controller: new AbortController(), startedAtMs: deps.runtime.monotonicNow(), preemptible: !oneShotPlanner,
           failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false, permitAtMs: null,
+          maxEventLoopDelayMs: null,
         }
         const siblings = inFlight.get(candidate.id) ?? new Set<InFlightAttempt>()
         inFlight.set(candidate.id, siblings.add(attempt))
@@ -721,6 +723,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             toProfileId: nextCandidate.id, toProfileName: nextCandidate.name, failureKind: kind,
             attemptElapsedMs: outcome.elapsedMs, reason: cleanMsg,
             failoverCause: hopCause, ...providerErrorFields(outcome.providerFailure, deps.secrets),
+            ...(attempt.maxEventLoopDelayMs === null ? {} : { maxEventLoopDelayMs: attempt.maxEventLoopDelayMs }),
             ...(isolatePlannerFailure ? { oneShotPlannerIsolated: true } : {}),
             ...(outcome.preempted ? { preemptedBySiblingStall: true } : {}),
             ...(queuedAbort ? { abortedWhileQueued: true } : {}),

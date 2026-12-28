@@ -30,6 +30,17 @@ export async function exists(ctx, path) {
   }
 }
 
+/** The text of a file; null only when there is none. @param {VmCtx} ctx @param {string} path */
+export async function readOrNull(ctx, path) {
+  try {
+    return await ctx.fs.readFile(path, 'utf8')
+  } catch (error) {
+    const code = /** @type {any} */ (error)?.code
+    if (code === 'ENOENT') return null
+    throw error
+  }
+}
+
 /** Write a small file whole or not at all, also through a crash or on a full disk. */
 export async function writeWhole(ctx, path, text, mode) {
   const tmp = `${path}.${randomUUID()}`

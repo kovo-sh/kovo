@@ -105,7 +105,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
     assert.equal(binding.ownerPersona, 'org_a')
     // A composite id is no host draw (only the verbatim secret is): the record carries no `draw`.
     assert.deepEqual(binding.draw, { kind: 'unattested' })
-    const ledger = hostMintLedgerOf(canaries, binding)
+    const ledger = hostMintLedgerOf(canaries, binding, new Map())
     assert.deepEqual(ledger, [
       {
         canary: `space:Main.${SLUG}`,
@@ -128,7 +128,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
     assert.equal(exactBinding?.canary, SLUG)
     // CFVC: the verbatim secret carries its host draw onto the kernel record (the pre-birth custody veto reads it).
     assert.deepEqual(
-      exactBinding ? hostMintLedgerOf(exact.canaries, exactBinding).at(-1)?.draw : null,
+      exactBinding ? hostMintLedgerOf(exact.canaries, exactBinding, new Map()).at(-1)?.draw : null,
       { kind: 'formatted_mint', format: 'slug' },
     )
     const unrelated = slugRound({ id: PRIOR_ID, title: SLUG })
@@ -198,7 +198,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
     const binding = adoptedOwnerBinding([source, probe], [{ value: PRIOR_ID, exchangeId: 'list' }])
     assert.equal(binding?.canary, PRIOR_ID)
     assert.deepEqual(
-      hostMintLedgerOf([], binding).map(m => [m.canary, m.purpose]),
+      hostMintLedgerOf([], binding, new Map()).map(m => [m.canary, m.purpose]),
       [[PRIOR_ID, 'victim_baseline_id']],
     )
   })
