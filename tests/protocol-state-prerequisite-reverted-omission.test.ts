@@ -394,7 +394,10 @@ describe('write-held-one-predicate static invariant', () => {
       (rel, text) =>
         rel.endsWith('/delete-held.ts')
           ? text
-          : text.replace(/\b(?:deleteHeld|transcriptDeleteHeld|protocolStateDeleteHeld)\(/g, 'Boolean('),
+          : text.replace(
+              /\b(?:deleteHeld|transcriptDeleteHeld|protocolStateDeleteHeld)\(/g,
+              'Boolean(',
+            ),
       deleteInvariant,
     )
     assert.deepEqual(found.flatMap(v => / (\w+) credits a delete /.exec(v)?.[1] ?? []).sort(), [

@@ -146,9 +146,8 @@ function goneReading(n: ts.Node): ts.Node | null {
 const AFTER = ['after', 'readback'] as const
 /** A name whose words say it is the readback after the write (`after`, `ownerAfter`, `afterStateReadback`). */
 const namesAfter = (name: string): boolean =>
-  AFTER.some(
-    w => name.startsWith(w) || name.includes(w.charAt(0).toUpperCase() + w.slice(1)),
-  ) && !name.startsWith('before')
+  AFTER.some(w => name.startsWith(w) || name.includes(w.charAt(0).toUpperCase() + w.slice(1))) &&
+  !name.startsWith('before')
 
 /** Whether `root` names an after-readback, through the constants (`inits`) it is computed from. */
 function readsAfter(root: ts.Node, inits: ReadonlyMap<string, ts.Expression>): boolean {
