@@ -23,7 +23,7 @@
  * Otherwise the probe carries one `SealedEffectWitness`:
  *   - `disclosure` (a whole served body with non-empty leaves, or a read's binary body holding another principal's host mint
  *     byte for byte, `opaque-mint-carrier.ts`; a non-read's only where its answer carries such a mint the request never
- *     sent) or `state_delta` (below): reviewed as Tier 2 under an access-control claim alone (`LiveEffectByScope`). Under a
+ *     sent, and is no stored answer replayed from another principal's write, `replay-provenance.ts`) or `state_delta` (below): reviewed as Tier 2 under an access-control claim alone (`LiveEffectByScope`). Under a
  *     claim that is no access-control question a disclosure is a `bare_answer`: a safe implementation serves the same
  *     ordinary `2xx` body, so it settles nothing and is reviewed from source alone (Tier 3). A `state_delta` of such a claim
  *     is a `bare_delta` for the same reason: a safe implementation persists an ordinary write too, whoever reads it back and
@@ -62,6 +62,7 @@ import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { anchorAddressingOf } from './prober-recipient.ts'
 import { carriesCounterpartyMint, landedOnReadback, readbackDeltaOf } from './readback-delta.ts'
 import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
+import { replaysEarlierAnswer } from './replay-provenance.ts'
 import {
   NO_RUN_AUTHORITY,
   statePollutionOf,
@@ -255,11 +256,14 @@ function anchorNamesProber(snapshot: KernelInputSnapshotV1, probe: KisFact): boo
 /**
  * The answer of a non-read (a `POST` search, an RPC call) as a disclosure, only where it carries another principal's host
  * mint the request never sent. An answer addressed to the prober stays a bare acknowledgement: being named never vetoes
- * a write (`isAddressedToProber`).
+ * a write (`isAddressedToProber`). So does the stored answer of another principal's earlier write (`replaysEarlierAnswer`):
+ * this request ran nothing.
  */
 function leakedMintOf(snapshot: KernelInputSnapshotV1, probe: KisFact): DisclosureWitness | null {
   const answered = disclosureOf(snapshot, probe)
-  return answered?.bearing.mint === 'counterparty' && !anchorNamesProber(snapshot, probe)
+  return answered?.bearing.mint === 'counterparty' &&
+    !anchorNamesProber(snapshot, probe) &&
+    !replaysEarlierAnswer(snapshot, probe)
     ? answered
     : null
 }

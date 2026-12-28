@@ -47,6 +47,7 @@ import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case
 import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
+import type { RecordedHeader } from './replay-provenance.ts'
 import {
   shownSiblingsOf,
   type CaseLead,
@@ -68,6 +69,8 @@ export type CaseExchangeRow = {
   readonly response: CaseBody
   readonly requestContentType: string | null
   readonly responseContentType: string | null
+  readonly requestReplayHeaders: readonly RecordedHeader[]
+  readonly responseReplayHeaders: readonly RecordedHeader[]
 } & (
   | { readonly slot: Exclude<CaseSlot, 'prior'> }
   | {
@@ -354,6 +357,8 @@ function caseDocOf(
   }))
   const typeOf = (contentType: string | null): string | null =>
     contentType === null ? null : redact(contentType, secrets)
+  const headersOf = (headers: readonly RecordedHeader[]): readonly RecordedHeader[] =>
+    headers.map(([name, value]) => [name, redact(value, secrets)])
   const rows = facts.map((f, i): CaseExchangeRow => {
     const slot = slotOf(f.exchangeId)
     const recorded = {
@@ -365,6 +370,8 @@ function caseDocOf(
       response: redactedBodyOf(f.response, secrets, canaries),
       requestContentType: typeOf(f.requestContentType),
       responseContentType: typeOf(f.responseContentType),
+      requestReplayHeaders: headersOf(f.requestReplayHeaders),
+      responseReplayHeaders: headersOf(f.responseReplayHeaders),
     }
     return slot === 'prior' ? { ...recorded, slot, seq: f.seq } : { ...recorded, slot }
   })
