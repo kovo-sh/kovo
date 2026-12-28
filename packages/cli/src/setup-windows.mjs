@@ -6,7 +6,9 @@ import { redactText } from './fix-prompt.mjs'
 import { prepareEmulateBuild } from './lab-emulate.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
+import { pickNamedApp } from './named-app.mjs'
 import { emitKeySaved, emitTypedKeyIssue } from './setup-key-prompt.mjs'
+import { mayUseKeptKey } from './setup-kept-key.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
 import { liveSignInUrl, normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
@@ -219,7 +221,8 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   const data = {}
   /** What the agent relays from `message` before the restart: the live sign-in link, then the app question. */
   const asks = []
-  if (!existsSync(pendingKeyFile(home)) && !flags['skip-model-key']) {
+  // A key that an earlier install saved is looked for once Kovo runs.
+  if (!existsSync(pendingKeyFile(home)) && !flags['skip-model-key'] && !mayUseKeptKey(home, state, flags)) {
     show('model_key', true)
     const key = await frontLoadModelKey(ctx, flags, deps, home)
     // The sign-in records (or supersedes) its failure in the state file: later saves must not write it back.
@@ -234,10 +237,10 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
       data.signInUrl = key.outcome.data?.signInUrl ?? null
     }
   }
-  if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state)
+  if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state, statusData(state, 'boot'))
   if (!state.app) {
     show('app', true)
-    const pick = await deps.pickApp({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, flags, deps, interactive)
+    const pick = await pickNamedApp({ ...ctx, env: { ...ctx.env, KOVO_HOME: home } }, state, flags, deps, interactive)
     if (pick.kind === 'selected') {
       state = { ...state, app: pick.app }
       saveSetupState(home, state)
@@ -265,16 +268,16 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   if (choice === 'now' && (flags['restart-now'] || interactive)) {
     const result = await deps.restartNow(ctx)
     if (result.kind === 'blocked') {
-      return emit('error', redactText(result.reason), { ...statusData(state), ...data }, normalizeRemediation(result.remediation), warnings)
+      return emit('error', redactText(result.reason), { ...statusData(state, 'boot'), ...data }, normalizeRemediation(result.remediation), warnings)
     }
     const restarting = 'Windows is restarting. Kovo setup opens again when you sign in.'
-    return emit('needs_human', restarting, { ...statusData(state), ...data }, [], warnings)
+    return emit('needs_human', restarting, { ...statusData(state, 'boot'), ...data }, [], warnings)
   }
   const restart =
     choice === 'later'
       ? 'Restart Windows when you are ready. Kovo setup opens again when you sign in and shows a notification when Kovo is ready.'
       : RESTART_QUESTION
-  return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state), ...data }, restartChoices, warnings)
+  return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state, 'boot'), ...data }, restartChoices, warnings)
 }
 
 /**

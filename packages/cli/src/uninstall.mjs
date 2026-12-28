@@ -1,9 +1,11 @@
 // `kovo uninstall [--purge]`: undo install/install.sh + install/install.ps1. The uninstall sequence accepts injected
 // stack, runtime and file operations. uninstallLocal binds those operations to the installed CLI.
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { stopAllJobs } from './background-job.mjs'
+import { engineHost } from './doctor-scan-checks.mjs'
 import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
 import { bootedLabs } from './lab-record.mjs'
@@ -11,12 +13,13 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
 import { retireSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
-import { KEPT_DATA } from './runtime/linux-engine-data.mjs'
+import { keptDataFolders } from './runtime/linux-engine-data.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
 import { macPaths } from './runtime/macos.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, stackPaths } from './stack.mjs'
 import { dockerPurge, isFailure, OWN_ENGINE_REMOVED } from './uninstall-docker.mjs'
+import { steadyProgress } from './uninstall-progress.mjs'
 import { CliError } from './util.mjs'
 
 /** Marked rc block written by install.sh (`add_path_block`). */
@@ -65,6 +68,7 @@ const POSIX_RC_FILES = Object.freeze([
  *   removeWindowsUserPath: (binDir: string) => Promise<StepResult>,
  *   removeData: () => Promise<StepResult>,
  *   removeTree: (path: string) => Promise<StepResult>,
+ *   progress: import('./uninstall-progress.mjs').SteadyProgress,
  * }} UninstallCtx
  *   `kovoHome` is `~/.kovo` (resolve it with `resolveHome`), `userHome` is `os.homedir()` (rc files live there).
  *   `stopBackground` stops every Kovo background process through its `<kovoHome>/run` pid record (the OpenRouter
@@ -77,7 +81,8 @@ const POSIX_RC_FILES = Object.freeze([
  *   checks that it is gone; `removeImages` does the same for images (both purge only). `removeWindowsUserPath` drops `binDir`
  *   from the Windows *user* PATH (only called on win32). `removeData` deletes everything in `kovoHome` that the `kovo`
  *   command does not need to run (purge only). `removeTree` deletes a directory (`defaultRemoveTree`
- *   covers POSIX; on Windows the glue must defer deleting the runtime the running `node.exe` lives in).
+ *   covers POSIX; on Windows the glue must defer deleting the runtime the running `node.exe` lives in). `progress` tells the
+ *   user what goes on, at a steady pace from the start of each long step ({@link stepLabel}).
  *
  * @typedef {{ step: string, result: StepResult }} StepRecord
  *
@@ -104,7 +109,10 @@ export async function uninstall(ctx, { purge }) {
   /** @type {StepRecord[]} */
   const steps = []
   const record = async (step, fn) => {
+    const label = stepLabel(step, purge)
+    if (label !== null) ctx.progress.start(label)
     const result = await runStep(fn)
+    ctx.progress.stop()
     steps.push({ step, result })
     return result
   }
@@ -167,6 +175,29 @@ export async function uninstall(ctx, { purge }) {
     steps,
     failed,
     remediation: [...failed.flatMap(s => (s.result.kind === 'left_behind' ? s.result.fixes : [])), ...retry],
+  }
+}
+
+/**
+ * What a step that can take long does, in words for the user; null for one that only edits a few files.
+ * @param {string} step @param {boolean} purge
+ */
+function stepLabel(step, purge) {
+  if (step.startsWith('runtime_cleanup:')) return purge ? "removing Kovo's sandbox" : "stopping Kovo's sandbox"
+  switch (step) {
+    case 'stop_stack':
+      return 'stopping Kovo'
+    case 'stop_labs':
+      return purge ? 'removing the labs' : 'stopping the labs'
+    case 'remove_docker_data':
+      return "removing Kovo's containers and data from Docker"
+    case 'remove_images':
+      return "removing Kovo's images from Docker"
+    case 'remove_data':
+    case 'remove_kovo_home':
+      return "deleting Kovo's files"
+    default:
+      return null
   }
 }
 
@@ -259,21 +290,22 @@ export function stripPathBlock(text) {
  */
 export async function defaultRemoveTree(path) {
   if (!existsSync(path)) return { kind: 'skipped', reason: `${path} does not exist` }
-  rmSync(path, { recursive: true, force: true, maxRetries: 3 })
+  // Never the synchronous one: nothing could tell the user that it is still at work.
+  await rm(path, { recursive: true, force: true, maxRetries: 3 })
   return { kind: 'done', detail: `removed ${path}` }
 }
 
 /**
  * Delete everything in `home` except {@link REMOVED_LAST}. An app checkout can hold files a container wrote as root, which
  * the user cannot delete: that has to fail while the `kovo` command still works.
- * @param {string} home @param {NodeJS.Platform} platform @returns {StepResult}
+ * @param {string} home @param {NodeJS.Platform} platform @returns {Promise<StepResult>}
  */
-function removeData(home, platform) {
+async function removeData(home, platform) {
   if (!existsSync(home)) return { kind: 'skipped', reason: `${home} does not exist` }
   if (platform === 'win32') return { kind: 'skipped', reason: 'Windows deletes the whole folder when Kovo exits.' }
   if (lstatSync(home).isSymbolicLink()) return { kind: 'skipped', reason: `${home} is a link; only the link is removed` }
   const entries = readdirSync(home).filter(name => !REMOVED_LAST.includes(name))
-  for (const name of entries) rmSync(join(home, name), { recursive: true, force: true, maxRetries: 3 })
+  for (const name of entries) await rm(join(home, name), { recursive: true, force: true, maxRetries: 3 })
   return entries.length
     ? { kind: 'done', detail: `removed ${entries.join(', ')} from ${home}` }
     : { kind: 'skipped', reason: 'no data files' }
@@ -362,11 +394,8 @@ function hasOwnedRuntime(ctx) {
   }
 }
 
-/** Is there data of Kovo's Docker that was set aside as damaged? It is in the folder that the sandbox's cleanup deletes. */
-function hasKeptEngineData(ctx) {
-  const { root } = linuxPaths(ctx.homedir)
-  return ctx.platform === 'linux' && existsSync(root) && readdirSync(root).some(name => KEPT_DATA.test(name))
-}
+/** Is there data of Kovo's Docker that was set aside? It is in the folder that the sandbox's cleanup deletes. */
+const hasKeptEngineData = async ctx => ctx.platform === 'linux' && (await keptDataFolders(engineHost(ctx))).length > 0
 
 /**
  * Stop the OpenRouter sign-in listener and every background job via their `<kovoHome>/run` records.
@@ -454,7 +483,7 @@ export async function uninstallLocal(ctx, home, purge) {
   const config = resolveStackConfig(ctx, home)
   const runtimeDir = join(ctx.homedir, '.kovo', 'runtime')
   const ownedRuntime = hasOwnedRuntime(ctx)
-  const preserveRuntime = !purge && (ownedRuntime || hasKeptEngineData(ctx))
+  const preserveRuntime = !purge && (ownedRuntime || (await hasKeptEngineData(ctx)))
   /** @type {import('./runtime/linux.mjs').KeptPackage[]} */
   let keptPackages = []
   /** @type {import('./runtime/linux.mjs').KvmGroupChange} */
@@ -466,6 +495,7 @@ export async function uninstallLocal(ctx, home, purge) {
   /** @type {{ kind: 'skipped', reason: string } | null} why the stack step left this Docker to another Kovo */
   let leftToOther = null
   const docker = dockerPurge(ctx, { home, config, ownedRuntime })
+  const progress = steadyProgress(line => ctx.err(`[kovo] ${line}`))
   // Read before the records that name the apps go.
   const apps = labApps(ctx, home)
   const result = await uninstall(
@@ -473,6 +503,7 @@ export async function uninstallLocal(ctx, home, purge) {
       kovoHome: home,
       userHome: ctx.homedir,
       platform: ctx.platform,
+      progress,
       stopBackground: async () => stopBackgroundProcesses(home),
       stopLabs: async () => {
         if (purge) return docker.labs()
@@ -513,8 +544,7 @@ export async function uninstallLocal(ctx, home, purge) {
             }
             if (docker.needsRuntime())
               return { kind: 'skipped', reason: 'Kept until the rest is gone: the next try needs it to reach your Docker.' }
-            // Deleting much data takes minutes; stdout is for the one JSON answer.
-            const onRuntimeNotice = event => event.kind === 'progress' && ctx.err(`[kovo] ${event.label}`)
+            const onRuntimeNotice = event => event.kind === 'progress' && progress.start(event.label)
             const result = await runtimeFor({ ...ctx, onRuntimeNotice }, false).cleanup({ purge })
             if (result.kind === 'blocked') return { kind: 'failed', detail: redactText(result.reason) }
             // The stack, its labs and its images went with Kovo's own engine: a retry must not look for an engine to stop them.

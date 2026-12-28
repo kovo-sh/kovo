@@ -5,8 +5,9 @@
 //   <project>.stopped-by-down  `kovo down` stopped this running lab; the next start of Kovo brings it back. It holds the app
 //                              folder, or nothing when Kovo does not know it
 //   <project>.kept-by-uninstall  a plain `kovo uninstall` stopped this lab and kept it; setup restores it once its app is
-//                              chosen again. It goes once a restore ended ready, or when a boot replaces the lab: a restore
-//                              that failed or was killed is tried again, never turned into a boot
+//                              chosen again. It holds when the lab last booted, or nothing when Kovo does not know that:
+//                              setup's own state is reset by then. It goes once a restore ended ready, or when a boot
+//                              replaces the lab
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
@@ -53,14 +54,17 @@ export const markStoppedByDown = (home, project, repo) => writeFileDurable(file(
 export const clearStoppedByDown = (home, project) => rmSync(file(home, `${project}${STOPPED}`), { force: true })
 
 /** Is there a record that says how to start this lab again? @param {string} home @param {string} project */
-const isRestorable = (home, project) => (readLabRecord(home, project)?.restore ?? null) !== null
+export function isRestorable(home, project) {
+  const record = readLabRecord(home, project)
+  return record !== null && record.restore !== null && record.origin !== ''
+}
 
 /**
  * A plain uninstall keeps this lab. The start of a later install brings back none: the user has not chosen the app yet.
- * @param {string} home @param {string} project
+ * @param {string} home @param {string} project @param {string | null} bootedAt when it last booted
  */
-export function markKeptByUninstall(home, project) {
-  writeFileDurable(file(home, `${project}${KEPT}`), '', 0o600)
+export function markKeptByUninstall(home, project, bootedAt) {
+  writeFileDurable(file(home, `${project}${KEPT}`), bootedAt ?? '', 0o600)
   rmSync(file(home, `${project}${STOPPED}`), { force: true })
 }
 
@@ -69,6 +73,10 @@ export const clearKeptByUninstall = (home, project) => rmSync(file(home, `${proj
 
 /** A plain uninstall kept this lab, and Kovo can restore it. @param {string} home @param {string} project */
 export const isKeptByUninstall = (home, project) => existsSync(file(home, `${project}${KEPT}`)) && isRestorable(home, project)
+
+/** When a lab that a plain uninstall kept last booted; null when nothing says so. @param {string} home @param {string} project */
+export const keptLabBootedAt = (home, project) =>
+  (isKeptByUninstall(home, project) && readFileSync(file(home, `${project}${KEPT}`), 'utf8')) || null
 
 /**
  * The labs `kovo down` stopped that Kovo can bring back: one that `kovo lab down` removed since has no record any more.

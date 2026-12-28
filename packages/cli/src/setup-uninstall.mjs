@@ -6,7 +6,7 @@ import { forgetLabFolders } from './lab-folders.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
-import { reset, resetKeepingSandbox } from './setup-state.mjs'
+import { resetKeepingAnswers } from './setup-state.mjs'
 import { uninstallLocal } from './uninstall.mjs'
 
 /** The packages Kovo's root script installed stay: other software may use them, so removing them is only an offer. */
@@ -74,8 +74,7 @@ export async function cmdUninstall(ctx, flags) {
       // A future reinstall must start the stopped stack again.
       if (!flags.purge) {
         // Only Linux has two sandboxes to choose from.
-        if (ctx.platform === 'linux' && keptSandboxes.length > 0) resetKeepingSandbox(home, ctx.now())
-        else reset(home, ctx.now())
+        resetKeepingAnswers(home, ctx.now(), ctx.platform === 'linux' && keptSandboxes.length > 0)
         rmSync(pendingKeyFile(home), { force: true })
       }
       return emit('ok', `Kovo was uninstalled.${keptSandboxNote(preserveRuntime, keptSandboxes)}${note}`, data)

@@ -9,6 +9,7 @@
 //   .env                          optional user settings/secrets (never touched)
 //   kovo-cli.json                 non-secret CLI state (tag, port, bind, compose project, managed file hashes)
 //   pulled-images                 the images Kovo asked Docker to pull, one per line, for `kovo uninstall --purge`
+//   pulled-image-ids.json         the server and scan worker images Kovo's pulls brought, by id, for the clean-up after an update
 //   session.json                  owner-only (0600) session for `kovo scan` / `kovo runs`
 import { createHash } from 'node:crypto'
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

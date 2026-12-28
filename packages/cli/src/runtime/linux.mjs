@@ -14,7 +14,7 @@ import {
 } from './linux-clients.mjs'
 import {
   endLinger, ENGINE_STOP_TIMEOUT_MS, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot, isOurPid,
-  removeUnitFolders, restartEngine, startEngine, waitForEngine,
+  kovosRuntimeDirs, kovosUnitFolders, removeRuntimeFolders, removeUnitFolders, restartEngine, startEngine, waitForEngine,
 } from './linux-engine.mjs'
 import { answeringFolder, isSideFolder, stopSideEngines } from './linux-engine-folder.mjs'
 import { keptDataFolders, keptDataResult, refusesData, setDataAside } from './linux-engine-data.mjs'
@@ -52,7 +52,7 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  *   access(path: string): Promise<void>,
  *   chmod(path: string, mode: number): Promise<void>,
  *   open(path: string, flags: string): Promise<{ close(): Promise<void> }>,
- *   stat(path: string): Promise<{ ctimeMs: number }>,
+ *   stat(path: string): Promise<{ ctimeMs: number, birthtimeMs: number }>,
  *   rmdir(path: string): Promise<void>,
  * }} RuntimeFs
  * @typedef {{
@@ -103,8 +103,6 @@ export { apparmorProfile } from './linux-root-fixes.mjs'
  * @typedef {RuntimeCtx & { notice(event: { kind: 'progress', label: string, step: number, total: number }): void }} CleanupCtx
  */
 
-/** How often a long removal says that it is still at work. */
-const REMOVAL_NOTICE_MS = 15_000
 /** `dev.kovo.run`: the label the server puts on every container of a scan (`LAB_LABELS.run`, `runNamespace`). */
 const CONTAINER_OWNER = `{{.ID}}|{{.Label "${PROJECT_LABEL}"}}|{{.Label "dev.kovo.run"}}`
 const USERNS_DENIED = 'fork/exec /proc/self/exe: permission denied'
@@ -649,7 +647,10 @@ async function engineDidNotStart(ctx, ident, mode) {
  */
 async function endEngine(ctx, removed) {
   const p = linuxPaths(ctx.homedir)
-  if (await exists(ctx, p.unit)) {
+  const runtimeDirs = await kovosRuntimeDirs(ctx)
+  const hasUnit = await exists(ctx, p.unit)
+  const unitFolders = hasUnit || (await exists(ctx, p.unitFoldersMade)) ? await kovosUnitFolders(ctx) : []
+  if (hasUnit) {
     const limit = { env: ctx.env, timeoutMs: ENGINE_STOP_TIMEOUT_MS }
     const stop = await ctx.exec('systemctl', ['--user', 'disable', '--now', SERVICE_NAME], limit)
     if (stop.code !== 0 && (await run(ctx, 'systemctl', ['--user', 'is-active', SERVICE_NAME])).code === 0) {
@@ -661,7 +662,7 @@ async function endEngine(ctx, removed) {
   }
   // `disable` needs the user manager, and an older Kovo deleted the unit without it: then the link is still there.
   await ctx.fs.rm(p.unitLink, { recursive: true, force: true })
-  removed.push(...(await removeUnitFolders(ctx)))
+  removed.push(...(await removeUnitFolders(ctx, unitFolders)))
   const pid = (await readOrNull(ctx, p.pidfile))?.trim()
   if (pid && /^\d+$/.test(pid)) {
     if (await isOurPid(ctx, pid)) await stopDockerd(ctx, pid, () => isOurPid(ctx, pid))
@@ -669,6 +670,7 @@ async function endEngine(ctx, removed) {
     await ctx.fs.rm(p.engineDir, { recursive: true, force: true })
     removed.push(p.pidfile)
   }
+  removed.push(...(await removeRuntimeFolders(ctx, runtimeDirs)))
 }
 
 /**
@@ -692,44 +694,28 @@ export async function retireEngine(ctx) {
 
 /**
  * Delete the engine's data, also what was set aside. Its image layers belong to subordinate uids, so rootlesskit deletes them
- * inside the user namespace. Lab data can be many gigabytes: there is no time limit, and `ctx.notice` says that it goes on. The
+ * inside the user namespace. Lab data can be many gigabytes: there is no time limit, and `ctx.notice` says what goes on. The
  * data is moved aside first, so an engine that starts after a removal that was cut off starts empty, never on half of its data.
  * @param {CleanupCtx} ctx
  */
 async function removeEngineData(ctx) {
   const p = linuxPaths(ctx.homedir)
   const now = Date.now()
-  for (const [i, path] of [p.dataRoot, ...(await keptDataFolders(ctx))].entries()) {
+  for (const [i, path] of [...new Set([p.dataRoot, p.trialData, ...(await keptDataFolders(ctx))])].entries()) {
     if (!(await exists(ctx, path))) continue
     await ctx.fs.mkdir(p.removedData, { recursive: true, mode: 0o700 })
     await ctx.fs.rename(path, join(p.removedData, `${now}-${i}`))
   }
   if (!(await exists(ctx, p.removedData))) return
-  const started = Date.now()
-  const say = () => {
-    const seconds = Math.round((Date.now() - started) / 1_000)
-    const label = `deleting the data of Kovo's sandbox (${seconds === 0 ? 'this can take several minutes' : `${seconds} s so far`})`
-    ctx.notice({ kind: 'progress', label, step: 1, total: 1 })
-  }
-  say()
-  const timer = setInterval(say, REMOVAL_NOTICE_MS)
-  try {
-    if (await exists(ctx, p.rootlesskit)) {
-      const rm = await ctx.exec(p.rootlesskit, ['rm', '-rf', p.removedData], { env: ctx.env })
-      if (rm.code !== 0) {
-        const said = rm.stderr.trim()
-        if (!NO_USERNS.some(text => said.includes(text))) {
-          throw new Error(`could not delete ${p.removedData}: ${said || `rootlesskit exited ${rm.code}`}`)
-        }
-        ctx.log(`linux runtime: rootlesskit cannot make a user namespace, deleting without it: ${said}`)
-        await removeWithoutRootlesskit(ctx, p.removedData)
-      }
-    } else {
-      await removeWithoutRootlesskit(ctx, p.removedData)
-    }
-  } finally {
-    clearInterval(timer)
-  }
+  ctx.notice({ kind: 'progress', label: "deleting the data of Kovo's sandbox, which can take several minutes", step: 1, total: 1 })
+  if (!(await exists(ctx, p.rootlesskit))) return removeWithoutRootlesskit(ctx, p.removedData)
+  const rm = await ctx.exec(p.rootlesskit, ['rm', '-rf', p.removedData], { env: ctx.env })
+  if (rm.code === 0) return
+  const said = rm.stderr.trim()
+  if (!NO_USERNS.some(text => said.includes(text)))
+    throw new Error(`could not delete ${p.removedData}: ${said || `rootlesskit exited ${rm.code}`}`)
+  ctx.log(`linux runtime: rootlesskit cannot make a user namespace, deleting without it: ${said}`)
+  await removeWithoutRootlesskit(ctx, p.removedData)
 }
 
 /**

@@ -104,8 +104,8 @@ export async function readOrNull(ctx, path) {
   try {
     return await ctx.fs.readFile(path, 'utf8')
   } catch (err) {
-    // ESRCH: the process ended between the open and the read of its /proc file.
-    if (err?.code === 'ENOENT' || err?.code === 'EACCES' || err?.code === 'ESRCH') return null
+    // ESRCH: the process ended between the open and the read of its /proc file. EPERM: /proc hides other users (`hidepid=1`).
+    if (['ENOENT', 'EACCES', 'EPERM', 'ESRCH'].includes(err?.code)) return null
     throw err
   }
 }

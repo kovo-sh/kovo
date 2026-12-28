@@ -52,10 +52,8 @@ function slowInstall(t) {
 for (const [where, place] of Object.entries({ 'a lost folder': LOST, 'a WSL folder': IN_WSL }))
   test(`setup's own poll command from ${where} reports the running job, then goes on to the app question`, async t => {
     const h = slowInstall(t)
-    const first = await h.run(
-      [...POLL, '--skip-model-key', '--app-folder', String.raw`C:\src\shop`],
-      place,
-    )
+    // Begun elsewhere, without an app: an app that the first call names is not asked about again.
+    const first = await h.run([...POLL, '--skip-model-key'], {})
     assert.equal(first.data.next.kind, 'running', first.stdout)
     assert.equal(first.data.next.command, 'kovo setup --json')
 
