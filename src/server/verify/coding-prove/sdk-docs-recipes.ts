@@ -53,3 +53,30 @@ export const QUEUED_JOB_RECIPE: readonly string[] = [
   'await kovo.control(() => create(m.benign))',
   'await kovo.probe(() => create(m.expr), { observe: poll })',
 ]
+
+/** A form or CSRF-protected write: prerequisites in `kovo.setup`, one state-changing request per arm (`tenancy_canary`). */
+export const CSRF_WRITE_RECIPE = `const alice = kovo.user('alice'), bob = kovo.user('bob') // by persona id
+const csrf = async (u: KovoUser) => ({ 'x-csrf-token': (await (await u.fetch('/api/csrf')).json()).token as string })
+const item = { method: 'POST', json: { name: kovo.mint('victimCanary') } }
+const { a, b, url } = await kovo.setup(async () => {
+  const [a, b] = [await csrf(alice), await csrf(bob)]
+  const made = await alice.fetch('/api/items', { ...item, headers: a })
+  return { a, b, url: '/api/items/' + (await made.json()).id }
+})
+const edit = { method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }
+await kovo.control(() => alice.fetch(url, { ...edit, headers: a, json: { name: 'plain' } }))
+await kovo.probe(() => bob.fetch(url, { ...edit, headers: b }), { observe: () => alice.fetch(url) })`
+
+/** The page section around {@link CSRF_WRITE_RECIPE}. */
+export const CSRF_WRITE_SECTION: readonly string[] = [
+  '## Write behind a form or CSRF token',
+  '',
+  'Fetch the CSRF token and create prerequisite records in `kovo.setup`, then send exactly ONE state-changing request in',
+  "each of `kovo.control` / `kovo.probe`. Look personas up with `kovo.user('<id>')`. A URL is sent as written: when a path",
+  'reads `/undefined`, `console.log` the create response and fix the field `kovo.setup` returns.',
+  '',
+  '```ts',
+  CSRF_WRITE_RECIPE,
+  '```',
+  '',
+]
