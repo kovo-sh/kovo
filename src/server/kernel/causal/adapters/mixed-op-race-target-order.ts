@@ -108,7 +108,8 @@ function raceOperation(
 
 /**
  * The burst's objects renamed one to one into a twin's. A value both runs send is no renaming, so a request constant
- * (`quantity: 1`) may equal a fresh object's id; `at` keeps every position one to one on its own.
+ * (`quantity: 1`) may equal the id of the twin's object, never the burst's own ({@link namesAnotherObject}); `at` keeps
+ * every position one to one on its own.
  */
 interface Renaming {
   /** Each renamed value only (`x !== y`), with its inverse (`from`). */
@@ -121,23 +122,27 @@ interface Renaming {
 const NO_RENAMING: Renaming = { to: new Map(), from: new Map(), at: new Map(), ops: [] }
 
 /**
- * The two requests send one value unchanged that names a renamed object in either run, and do not rename that object
- * elsewhere in the same request: the burst's request is on another object than the twin's (`cancel(1)` in both runs, beside
- * `approve(2)` renamed to `approve(1)`). A request that does carry the renaming sends the value as a constant.
+ * The two requests relate different objects. One value sent unchanged that names the BURST's own object is never a
+ * constant: `transfer(2, to: 2)` against `transfer(1, to: 2)` reads the same as a `quantity: 2`, and the app may treat an
+ * object's request on itself apart. One that names the twin's object only is another object (`cancel(1)` in both runs,
+ * beside `approve(2)` renamed to `approve(1)`) unless the same request also carries that object's renaming. A value names
+ * an object inside a longer text too ({@link wordsOf}): `to: '/accounts/2'` or `'account:2'`, sent unchanged or renamed
+ * to anything but the twin's object.
  */
 function namesAnotherObject(
   b: readonly SlotAtom[],
   t: readonly SlotAtom[],
   { to, from }: Pick<Renaming, 'to' | 'from'>,
 ): boolean {
-  const carries = (x: string | undefined, y: string | undefined) =>
-    b.some((a, i) => a.value === x && t[i]?.value === y)
+  const carried = (y: string) => b.some((a, i) => a.value === from.get(y) && t[i]?.value === y)
+  const apart = (x: string, y: string) =>
+    (to.get(x) ?? y) !== y || ((from.get(y) ?? x) !== x && !(x === y && carried(y)))
   return b.some(({ value }, i) => {
-    if (t[i]?.value !== value) return false
-    return (
-      (to.has(value) && !carries(value, to.get(value))) ||
-      (from.has(value) && !carries(from.get(value), value))
-    )
+    const other = t[i]?.value
+    if (other === undefined) return false
+    const [xs, ys] = [wordsOf(value), wordsOf(other)]
+    const aligned = xs.gaps === ys.gaps
+    return apart(value, other) || (aligned && xs.words.some((x, j) => apart(x, ys.words[j]!)))
   })
 }
 
