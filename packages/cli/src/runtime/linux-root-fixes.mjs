@@ -1,21 +1,22 @@
-// One-time root fixes for the Linux rootless runtime: the single root script (uidmap, nftables, subordinate ids, userns
-// sysctls, the rootlesskit and scoped Chromium AppArmor profiles) Kovo hands to the human, its package ledger, and the root
+// One-time root fixes for the Linux rootless runtime: the single root script (uidmap, nftables, the user bus, subordinate ids,
+// userns sysctls, the rootlesskit and scoped Chromium AppArmor profiles) Kovo hands to the human, its package ledger, and the root
 // uninstall script for those leftovers. Kovo never runs sudo itself.
 import {
   APPARMOR_RESTRICT_SYSCTL, CHROMIUM_PROFILE_NAME, CHROMIUM_PROFILE_PATH, chromiumProfileLines, profileLines,
 } from './chromium-userns.mjs'
 import {
-  APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, readOrNull, RESUME_COMMAND, run, shQuote,
-  systemPath,
+  APPARMOR_PROFILE_NAME, distroIds, exists, hasCommand, identity, linuxPaths, readOrNull, RESUME_COMMAND, rootRunner, run,
+  runtimeDir, shQuote, systemPath,
 } from './linux-host.mjs'
-import { kvmGroupRoute } from './linux-session.mjs'
+import { kvmGroupRoute, userBus } from './linux-session.mjs'
 
 /**
  * @typedef {import('./linux.mjs').RootFollowUp} RootFollowUp
  * @typedef {{ change: string, undo: string, lines: string[], ledger?: string }} RootStep one change of the root script:
  *   its shell `lines` with the plain words the user reads before running them, and how to undo it (each a short phrase);
  *   a step that installs a package also has its `<manager>:<package>` ledger entry
- * @typedef {'newuidmap' | 'nft'} RootTool a missing program the root script can install
+ * @typedef {'newuidmap' | 'nft' | 'userBus'} RootTool what the root script can install: a missing program, or the systemd
+ *   user units of the D-Bus session bus
  * @typedef {{ name: string, distros: string[], packages: Record<RootTool, string>, install: (pkg: string) => string[],
  *   remove: (pkg: string) => string }} PackageManager `name` is its command, `distros` the os-release ids whose own
  *   manager it is, `packages` the package providing each tool, `remove` the undo command (it asks before removing)
@@ -25,34 +26,38 @@ import { kvmGroupRoute } from './linux-session.mjs'
  * Every package manager Kovo's root script can use; a new one is one entry here. The order only decides on a host whose
  * os-release names none of them: Arch and openSUSE offer apt or dnf as ordinary extra packages, so a pacman or zypper
  * found next to those is more likely the distro's own.
+ *
+ * `userBus`, checked in each distro's own package index: `dbus.socket` (systemd user unit) is in Debian's
+ * dbus-user-session, Arch's dbus and Leap 15's dbus-1. Newer openSUSE's dbus-1 and the Fedora / RHEL dbus-broker (which has
+ * the bus's user service) require the package that has it (dbus-1-common, dbus-common).
  * @type {readonly PackageManager[]}
  */
 const PACKAGE_MANAGERS = Object.freeze([
   {
     name: 'pacman',
     distros: ['arch'],
-    packages: { newuidmap: 'shadow', nft: 'nftables' },
+    packages: { newuidmap: 'shadow', nft: 'nftables', userBus: 'dbus' },
     // Never `-Sy <pkg>`: Arch does not support partial upgrades, and a full `-Syu` is the user's decision.
     install: pkg => hinted(`pacman -S --noconfirm ${pkg}`,
       `Kovo: could not install package ${pkg}. If the package list is out of date, update the whole system ` +
-        '(sudo pacman -Syu), then re-run this script.'),
+        'as root (pacman -Syu), then re-run this script.'),
     remove: pkg => `pacman -R ${pkg}`,
   },
   {
     name: 'zypper',
     distros: ['opensuse', 'suse', 'sles'],
     // Tumbleweed splits newuidmap out of `shadow`, but `shadow` requires a package that has it.
-    packages: { newuidmap: 'shadow', nft: 'nftables' },
+    packages: { newuidmap: 'shadow', nft: 'nftables', userBus: 'dbus-1' },
     // zypper also exits non-zero when it installed the package but skipped a broken repository: a new script then goes on.
     install: pkg => hinted(`zypper --non-interactive install ${pkg}`,
-      `Kovo: zypper reported a problem installing package ${pkg}. Check the repositories (sudo zypper refresh), ` +
+      `Kovo: zypper reported a problem installing package ${pkg}. Check the repositories (zypper refresh, as root), ` +
         `then run ${RESUME_COMMAND} again as your normal user.`),
     remove: pkg => `zypper remove ${pkg}`,
   },
   {
     name: 'apt-get',
     distros: ['debian', 'ubuntu'],
-    packages: { newuidmap: 'uidmap', nft: 'nftables' },
+    packages: { newuidmap: 'uidmap', nft: 'nftables', userBus: 'dbus-user-session' },
     install: pkg => hinted(`apt-get update\napt-get install -y ${pkg}`,
       `Kovo: could not install package ${pkg}. Check the apt sources (/etc/apt/sources.list*), then re-run this script.`),
     remove: pkg => `apt-get remove ${pkg}`,
@@ -60,7 +65,7 @@ const PACKAGE_MANAGERS = Object.freeze([
   {
     name: 'dnf',
     distros: ['fedora', 'rhel', 'centos'],
-    packages: { newuidmap: 'shadow-utils', nft: 'nftables' },
+    packages: { newuidmap: 'shadow-utils', nft: 'nftables', userBus: 'dbus-broker' },
     install: pkg => [`dnf install -y ${pkg}`],
     remove: pkg => `dnf remove ${pkg}`,
   },
@@ -151,6 +156,9 @@ export async function hostFixes(ctx, ident) {
   if (firewall.kind === 'blocked') return firewall
   reasons.push(...firewall.reasons)
   steps.push(...firewall.steps)
+  const bus = await userBusFix(ctx, ident.uid)
+  reasons.push(...bus.reasons)
+  steps.push(...bus.steps)
   const [subuid, subgid] = await Promise.all([readOrNull(ctx, '/etc/subuid'), readOrNull(ctx, '/etc/subgid')])
   const subuidOk = hasSubidEntry(subuid, ident.user, ident.uid)
   const subgidOk = hasSubidEntry(subgid, ident.user, ident.uid)
@@ -206,6 +214,22 @@ async function firewallToolFix(ctx) {
     reason: `This computer has a problem Kovo cannot fix itself: ${missing}. Kovo does not know this distro's package manager.`,
     remediation: [{ title: 'Install the package providing nft (usually nftables), then re-run setup', command: RESUME_COMMAND }],
   }
+}
+
+/**
+ * The root step installing the user bus, when the systemd user manager will run the engine but has no unit for that bus
+ * (stock Debian server images). No steps when Kovo knows no package for it: the engine then runs without container limits.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} uid
+ * @returns {Promise<{ kind: 'fixes', reasons: string[], steps: RootStep[] }>}
+ */
+export async function userBusFix(ctx, uid) {
+  const none = { kind: /** @type {const} */ ('fixes'), reasons: [], steps: [] }
+  if ((await userBus(ctx, await runtimeDir(ctx, uid))).kind !== 'not_installed') return none
+  const step = await packageStep(ctx, 'userBus',
+    (pkg, manager) => `installs ${pkg} with ${manager}: lets Kovo's sandbox limit each container's memory and CPU`)
+  if (step === null) return none
+  const reason = "the D-Bus session bus Docker needs to limit each container's memory and CPU is not installed"
+  return { ...none, reasons: [reason], steps: [step] }
 }
 
 /**
@@ -299,16 +323,17 @@ async function packageManager(ctx) {
 /**
  * Install the package providing `tool` with this host's package manager; null when Kovo does not know it.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {RootTool} tool
- * @param {(pkg: string, manager: string) => string} change the plain words the user reads (at most 80 characters)
+ * @param {(pkg: string, manager: string) => string} change the plain words the user reads (one short line)
  * @returns {Promise<RootStep | null>}
  */
 async function packageStep(ctx, tool, change) {
   const manager = await packageManager(ctx)
   if (manager === null) return null
   const pkg = manager.packages[tool]
+  const root = await rootRunner(ctx)
   return {
     change: change(pkg, manager.name),
-    undo: `run \`sudo ${manager.remove(pkg)}\` if nothing else needs it`,
+    undo: `run \`${root.command(manager.remove(pkg))}\` if nothing else needs it`,
     lines: manager.install(pkg),
     ledger: `${manager.name}:${pkg}`,
   }
@@ -318,8 +343,8 @@ async function packageStep(ctx, tool, change) {
 const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; ')
 
 /**
- * Write the one root-fix script and hand it to the human: pkexec (GUI dialog) on a desktop, else sudo. The message and
- * `script.changes` come from the same steps as the script, so they always say what it does.
+ * Write the one root-fix script and hand it to the human ({@link rootRunner}). The message and `script.changes` come from
+ * the same steps as the script, so they always say what it does.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string[]} reasons @param {RootStep[]} steps
  */
 export async function needsHuman(ctx, reasons, steps) {
@@ -331,11 +356,9 @@ export async function needsHuman(ctx, reasons, steps) {
   await ctx.fs.writeFile(p.enableScript, script, { mode: 0o700 })
   await recordRootPackages(ctx, steps)
   ctx.log(`linux runtime: wrote ${p.enableScript} (${reasons.join('; ')})`)
-  const desktop = Boolean(ctx.env.DISPLAY?.trim() || ctx.env.WAYLAND_DISPLAY?.trim())
-  const viaPkexec = desktop && (await hasCommand(ctx, 'pkexec'))
-  const command = `${viaPkexec ? 'pkexec' : 'sudo'} sh ${shQuote(p.enableScript)}`
-  const how = viaPkexec ? 'one password dialog' : 'in a terminal, as a user who can use sudo'
-  const fix = `Run \`${command}\` (${how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.`
+  const root = await rootRunner(ctx)
+  const command = root.command(`sh ${shQuote(p.enableScript)}`)
+  const fix = `Run \`${command}\` (${root.how}) to allow Kovo's sandbox, then run \`${RESUME_COMMAND}\`.`
   const kvm = await kvmGroupRoute(ctx, user)
   return {
     kind: 'needs_human',
@@ -408,5 +431,7 @@ export async function writeRootUninstall(ctx) {
   }
   const script = ['#!/bin/sh', '# Remove the system changes Kovo\'s one-time root setup made.', 'set -eu', ...lines, ''].join('\n')
   await ctx.fs.writeFile(p.uninstallRootScript, script, { mode: 0o700 })
-  return { kind: 'needs_root', script: p.uninstallRootScript, command: `sudo sh ${shQuote(p.uninstallRootScript)}`, leftovers }
+  const root = await rootRunner(ctx)
+  const command = root.command(`sh ${shQuote(p.uninstallRootScript)}`)
+  return { kind: 'needs_root', script: p.uninstallRootScript, command, how: root.how, leftovers }
 }

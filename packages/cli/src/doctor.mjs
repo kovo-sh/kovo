@@ -4,11 +4,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { request } from 'node:http'
 import { release } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import { runtimeCommandContext } from './runtime/index.mjs'
+import { identity, runtimeDir } from './runtime/linux-host.mjs'
+import { CGROUP_INFO_ARGS, engineCgroups, NO_USER_BUS, USER_BUS_HINT, USER_BUS_PACKAGE } from './runtime/linux-session.mjs'
 import { engineProcess, SERVICE_NAME } from './runtime/linux.mjs'
 import { setupLogFile } from './setup-log.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
@@ -321,7 +323,7 @@ async function engineProcessChecks(ctx) {
   const row = (status, detail, hint) => [check('engine-process', "How Kovo's Docker engine runs", false, status, detail, hint)]
   try {
     if (selectedLinuxEngine(resolveHome(ctx)) !== 'native') return []
-    const engine = await engineProcess({ ...runtimeCommandContext(ctx), fs: fsp, homedir: ctx.homedir, env: ctx.env })
+    const engine = await engineProcess(engineHost(ctx))
     switch (engine.kind) {
       case 'not_installed':
         return []
@@ -339,6 +341,54 @@ async function engineProcessChecks(ctx) {
     if (!isProbeFailure(error)) throw error
     return row(WARN, `could not tell: ${error.message}`, error.hint)
   }
+}
+
+/** The {@link engineProcess} host context. */
+const engineHost = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: ctx.homedir, env: ctx.env })
+
+/**
+ * Can a rootless engine on this computer apply its cgroup driver? Its own `docker info` plus the user bus socket: with the
+ * systemd driver and no bus, the daemon answers but no container can start. No row for a rootful or remote engine.
+ */
+async function containerLimitsChecks(ctx, probes) {
+  if (ctx.platform !== 'linux') return []
+  const row = (required, status, detail, hint) =>
+    [check('container-limits', 'Container memory and CPU limits', required, status, detail, hint)]
+  try {
+    const socket = /^unix:\/\/(\/.+)$/.exec((await activeDockerEndpoint(probes.dockerCtx)) ?? '')?.[1]
+    const info = socket === undefined ? null : await probes.docker([...CGROUP_INFO_ARGS])
+    // An engine that does not answer already fails the `docker` row.
+    if (info === null || info.code !== 0) return []
+    const host = engineHost(ctx)
+    const cgroups = await engineCgroups(host, info, [dirname(socket), await runtimeDir(host, (await identity(host)).uid)])
+    switch (cgroups.kind) {
+      case 'rootful':
+        return []
+      case 'limited':
+        return row(true, PASS, 'the engine applies them through the systemd user session')
+      case 'no_user_bus':
+        return row(true, FAIL, NO_USER_BUS, USER_BUS_HINT)
+      case 'no_limits':
+        return row(false, WARN, 'container limits do not apply: the engine runs without the systemd user session',
+          'Containers work, but one can use all memory and CPU. To turn limits on (cgroup v2 is needed), '
+            + `${cgroups.bus ? '' : `have an administrator install ${USER_BUS_PACKAGE}, then `}${await engineStop(host)} `
+            + 'and run `kovo setup --json`.')
+      case 'unknown':
+        return row(false, WARN, 'could not tell: `docker info` did not report its cgroup driver')
+      default:
+        throw new Error(`unhandled engine cgroups: ${JSON.stringify(cgroups)}`)
+    }
+  } catch (error) {
+    if (!isProbeFailure(error)) throw error
+    return row(false, WARN, `could not tell: ${error.message}`, error.hint)
+  }
+}
+
+/** How to stop the running engine so its next start picks up the user bus (Kovo's service keeps its arguments otherwise). */
+async function engineStop(host) {
+  return (await engineProcess(host)).kind === 'user_service'
+    ? `run \`systemctl --user stop ${SERVICE_NAME}\``
+    : 'restart this computer'
 }
 
 /**
@@ -650,7 +700,9 @@ export async function runDoctor(ctx, flags) {
   ])
 
   // After the Docker probes: resolving the runtime may just have started the engine.
-  const engineRows = await timed(ctx, async () => ({ rows: await engineProcessChecks(ctx) }))
+  const engineRows = await timed(ctx, async () => ({
+    rows: [...(await engineProcessChecks(ctx)), ...(await containerLimitsChecks(ctx, probes))],
+  }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = await runtimeProfileP
   const ok = checks.every(c => !c.required || c.status !== FAIL)

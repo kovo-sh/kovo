@@ -87,7 +87,7 @@ for (const { manager, osRelease, uidmap, install, remove, hint } of MANAGERS) {
     { missing: 'firewall tool', present: UIDMAP, pkg: 'nftables' },
   ]) {
     test(`missing ${missing} on a ${manager} host: the script installs ${pkg}, and uninstall can undo it`, async () => {
-      const { ctx, files, p } = fakeHost([...present, manager], osRelease)
+      const { ctx, files, p } = fakeHost([...present, manager, 'sudo'], osRelease)
       const fixes = await hostFixes(ctx, IDENT)
       assert.equal(fixes.kind, 'fixes', JSON.stringify(fixes))
       assert.equal(fixes.steps.length, 1)

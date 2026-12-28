@@ -1,8 +1,10 @@
 // Linux sessions without a desktop seat (`su - <user>`, `sudo -u`, cron, some CI containers): no systemd user manager,
 // no `/run/user/<uid>` and no user slice. Rootless dockerd's systemd cgroup driver needs both the user slice and the
 // user bus, so without them every container start fails. Lingering gives the user a manager without a login; a
-// background dockerd that still has neither uses the cgroupfs driver. Effects go through the injected `ctx`.
+// dockerd that still has neither uses the cgroupfs driver. A minimal image can have the manager but no bus: Debian ships
+// the bus's user units in a package of its own, `dbus-user-session`. Effects go through the injected `ctx`.
 import { join } from 'node:path'
+import { exists, run } from './linux-host.mjs'
 import { kvmAccess, kvmGroupSteps } from './linux-vm.mjs'
 
 /** The user manager appears within seconds of `loginctl enable-linger`. */
@@ -15,19 +17,6 @@ const CGROUPFS_ARGS = Object.freeze(['--exec-opt', 'native.cgroupdriver=cgroupfs
 
 /** @param {string} uid */
 const userSlice = uid => `/sys/fs/cgroup/user.slice/user-${uid}.slice`
-
-/**
- * @param {{ fs: { access(path: string): Promise<void> } }} ctx
- * @param {string} path
- */
-async function exists(ctx, path) {
-  try {
-    await ctx.fs.access(path)
-    return true
-  } catch {
-    return false
-  }
-}
 
 /**
  * Wait for the user manager a just-enabled linger starts (its slice and `/run/user/<uid>`).
@@ -43,18 +32,88 @@ export async function waitForUserManager(ctx, uid) {
   return false
 }
 
+/** The systemd user unit that opens the user bus, and the plain words for the package that has it. */
+const BUS_UNIT = 'dbus.socket'
+export const USER_BUS_PACKAGE = `the package with the systemd user unit ${BUS_UNIT} (dbus-user-session on Debian and Ubuntu)`
+export const NO_USER_BUS =
+  "Docker cannot start any container: it limits each container's memory and CPU through this user's D-Bus session bus, and it " +
+  'cannot use that bus.'
+export const USER_BUS_HINT = `Have an administrator of this computer install ${USER_BUS_PACKAGE}, then run \`kovo setup --json\`.`
+
 /**
- * Extra dockerd args for a background (non-systemd) dockerd: cgroupfs unless the user slice AND the user bus under the
- * engine's runtime dir exist (the systemd driver creates container scopes through that bus, inside that slice).
- * @param {{ fs: { access(path: string): Promise<void> }, log(line: string): void }} ctx
+ * The user bus under runtime dir `xdg`, started first when systemd can: a user manager that is already running needs a
+ * reload to see units a package just installed, then its bus socket starts without a new login or a reboot.
+ * `not_installed`: this computer has no unit for it. `not_started`: it has one, so installing a package will not help.
+ * @param {import('./linux.mjs').RuntimeCtx} ctx @param {string} xdg
+ * @returns {Promise<{ kind: 'running' } | { kind: 'no_manager' } | { kind: 'not_installed' } | { kind: 'not_started' }>}
+ */
+export async function userBus(ctx, xdg) {
+  const bus = join(xdg, 'bus')
+  if (await exists(ctx, bus)) return { kind: 'running' }
+  if ((await run(ctx, 'systemctl', ['--user', 'daemon-reload'])).code !== 0) return { kind: 'no_manager' }
+  const unit = await run(ctx, 'systemctl', ['--user', 'show', BUS_UNIT, '--property=LoadState', '--value'])
+  if (unit.stdout.trim() === 'not-found') return { kind: 'not_installed' }
+  const start = await run(ctx, 'systemctl', ['--user', 'start', BUS_UNIT])
+  if (await exists(ctx, bus)) return { kind: 'running' }
+  ctx.log(`linux runtime: ${BUS_UNIT} did not open ${bus} (exit ${start.code}): ${start.stderr.trim()}`)
+  return { kind: 'not_started' }
+}
+
+/**
+ * Extra dockerd args, for the systemd user service and the background dockerd alike: cgroupfs unless the user slice AND
+ * the user bus under the engine's runtime dir exist (the systemd driver creates container scopes through that bus, inside
+ * that slice).
+ * @param {import('./linux.mjs').RuntimeCtx} ctx
  * @param {string} uid @param {string} xdg
  * @returns {Promise<readonly string[]>}
  */
 export async function cgroupDriverArgs(ctx, uid, xdg) {
-  if ((await exists(ctx, userSlice(uid))) && (await exists(ctx, join(xdg, 'bus')))) return []
+  if ((await userBus(ctx, xdg)).kind === 'running' && (await exists(ctx, userSlice(uid)))) return []
   ctx.log(`linux runtime: no systemd user session (${userSlice(uid)} or ${join(xdg, 'bus')} missing); dockerd uses cgroupfs`)
   return CGROUPFS_ARGS
 }
+
+/** `docker` args that make the engine report its cgroup driver and whether it is rootless ({@link engineCgroups}). */
+export const CGROUP_INFO_ARGS = Object.freeze(
+  ['info', '--format', '{"driver":{{json .CgroupDriver}},"security":{{json .SecurityOptions}}}'])
+
+/**
+ * Can this engine apply its cgroup driver? Only a rootless engine depends on the user bus. Rootless dockerd reports the
+ * driver `none` when it runs with cgroupfs: containers start, without memory and CPU limits.
+ * @param {{ fs: { access(path: string): Promise<void> } }} ctx
+ * @param {{ code: number, stdout: string }} info the {@link CGROUP_INFO_ARGS} result
+ * @param {readonly string[]} dirs runtime dirs whose `bus` the engine can use
+ * @returns {Promise<{ kind: 'rootful' } | { kind: 'limited' } | { kind: 'no_limits', bus: boolean } | { kind: 'no_user_bus' }
+ *   | { kind: 'unknown' }>} `bus`: the bus is there now, so the engine's next start can apply limits
+ */
+export async function engineCgroups(ctx, info, dirs) {
+  const facts = info.code === 0 ? cgroupFacts(info.stdout) : null
+  if (facts === null) return { kind: 'unknown' }
+  if (!facts.security.some(option => String(option).split(',').includes('name=rootless'))) return { kind: 'rootful' }
+  let bus = false
+  for (const dir of dirs) bus ||= await exists(ctx, join(dir, 'bus'))
+  if (facts.driver !== 'systemd') return { kind: 'no_limits', bus }
+  return { kind: bus ? 'limited' : 'no_user_bus' }
+}
+
+/** @param {string} text @returns {{ driver: string, security: unknown[] } | null} null when it is no such report */
+function cgroupFacts(text) {
+  let facts
+  try {
+    facts = JSON.parse(text)
+  } catch {
+    return null
+  }
+  return typeof facts?.driver === 'string' && Array.isArray(facts.security) ? facts : null
+}
+
+/**
+ * Did a container start fail because runc could not create the container's systemd scope? Without the user bus it asks
+ * the system manager, which refuses ("Interactive authentication required").
+ * @param {string} text docker's output
+ */
+export const isUserBusFailure = text =>
+  /(?:unable to start|error while starting) unit [^\n]*(?:Interactive authentication required|\/run\/systemd\/private)/.test(text)
 
 /**
  * Stop a live background dockerd and wait for it to exit (SIGKILL after the grace period).

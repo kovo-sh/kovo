@@ -86,6 +86,27 @@ export async function hasCommand(ctx, name) {
   return (await run(ctx, 'sh', ['-c', 'command -v "$1"', 'sh', name], { ...ctx.env, PATH: systemPath(ctx) })).code === 0
 }
 
+/**
+ * How the user runs one command line as root: the pkexec dialog on a desktop, else sudo when it is installed, else `su`
+ * (stock Debian has no sudo). Every text that asks for root builds its command here. Kovo never runs it itself.
+ * @param {RuntimeCtx} ctx
+ * @returns {Promise<{ how: string, command: (line: string) => string }>} `how` says where to run it and which password it asks for
+ */
+export async function rootRunner(ctx) {
+  const desktop = Boolean(ctx.env.DISPLAY?.trim() || ctx.env.WAYLAND_DISPLAY?.trim())
+  if (desktop && (await hasCommand(ctx, 'pkexec'))) return { how: 'one password dialog', command: line => `pkexec ${line}` }
+  if (await hasCommand(ctx, 'sudo')) {
+    return {
+      how: 'in a terminal; sudo asks for your own password, and if you may not use sudo, an administrator of this computer can run it',
+      command: line => `sudo ${line}`,
+    }
+  }
+  return {
+    how: 'in a terminal; it asks for the root password, and an administrator of this computer can also run it',
+    command: line => `su - -c ${shQuote(line)}`,
+  }
+}
+
 export async function identity(ctx) {
   const [uid, user] = await Promise.all([run(ctx, 'id', ['-u']), run(ctx, 'id', ['-un'])])
   if (uid.code !== 0 || user.code !== 0) throw new Error(`id failed: ${uid.stderr || user.stderr}`.trim())
