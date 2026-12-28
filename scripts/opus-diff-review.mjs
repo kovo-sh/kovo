@@ -122,13 +122,12 @@ function git(cwd, args) {
 
 /**
  * Production/infra paths the gate reviews: src/**, worker/**, scripts/** and what users install (SHIPPED_CLI_RE), minus
- * tests, docs, script-side JSON and the shipped lockfiles.
+ * tests, docs and script-side JSON.
  */
 export function isProdFile(path) {
   const p = String(path).replace(/^\.\//, '')
   if (/\.md$/i.test(p)) return false
-  if (SHIPPED_CLI_RE.test(p)) return !p.endsWith('/package-lock.json')
-  if (!/^(src|worker|scripts)\//.test(p)) return false
+  if (!/^(src|worker|scripts)\//.test(p) && !SHIPPED_CLI_RE.test(p)) return false
   if (/\.json$/i.test(p) && p.startsWith('scripts/')) return false
   return true
 }

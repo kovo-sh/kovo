@@ -264,9 +264,12 @@ export const TRAIN_ADVERSARIAL_RULE_TEXT = `Merge-train counterexample-falsifica
   Also require that the diff's tests/** changes include a negative-path test (wrong ejection/refusal/hold, torn row,
   or emergency lane) for the changed behavior.`
 
-/** What a user installs and runs: a package's code and shipped assets, and the install scripts. */
+/**
+ * What a user installs and runs: a package's code, shipped assets (a lockfile there picks what npm installs) and
+ * manifest, and the install scripts.
+ */
 export const SHIPPED_CLI_RE =
-  /^(?:packages\/[^/]+\/(?:src|bin|assets)\/|install\/[^/]+\.(?:sh|ps1)$)/
+  /^(?:packages\/[^/]+\/(?:(?:src|bin|assets)\/|package\.json$)|install\/[^/]+\.(?:sh|ps1)$)/
 
 /** Rendered by scripts/opus-diff-review.mjs only when a shipped CLI path is in the diff. */
 export const SHIPPED_CLI_RULE_TEXT = `Shipped-CLI scope (P0 when proven, report as ruleId "R6"):
