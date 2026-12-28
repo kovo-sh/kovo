@@ -32,6 +32,7 @@ import { writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
 import { readRelease } from '../server/release.ts'
 import { buildRelease, run, VIEWER } from './build-release.ts'
 import { checkRelease, type Viewer, whyNotLive } from './check-viewer.ts'
+import { refreshKnownVulnsAccess } from './known-vulns-access.ts'
 
 const DEFAULT_NOTIFY_URL = 'http://localhost:8787/api/rooms/session-visualizer-v2/chat'
 /** An hour: GitHub is often away for a few minutes, and nobody can do anything about it. */
@@ -47,7 +48,10 @@ const USAGE = `Usage: node tools/run-viewer/deploy/update-devbox.mts --app <dir>
   [--notify-url <url>]       where to post that updates fail, and that they work again; '' for nowhere
                              (default: ${DEFAULT_NOTIFY_URL})
   [--fetch-fail-debounce-sec <n>]  how long fetches must have kept failing before that is posted
-                             (default: ${DEFAULT_FETCH_FAIL_DEBOUNCE_SEC})`
+                             (default: ${DEFAULT_FETCH_FAIL_DEBOUNCE_SEC})
+  [--allowed-client-ips-file <path>]  the list of addresses that may open the known vulnerabilities, written anew by
+                             every update, or removed when one of the --workers can connect to https://<live-host>/
+  [--workers <h1,h2,...>]    every machine that runs scans, as ssh knows it; needed for the list`
 const SERVICE = 'kovo-run-viewer-devbox.service'
 const REPO = resolve(import.meta.dirname, '../../..')
 /** A ref of its own, so that a fetch never gets in the way of work in the checkout. */
@@ -101,6 +105,7 @@ function readArgs() {
   const string = { type: 'string' } as const
   const options = {
     ...{ app: string, roots: string, auth: string, live: string, 'live-host': string },
+    ...{ 'allowed-client-ips-file': string, workers: string },
     'live-wait-seconds': { type: 'string', default: '120' },
     'notify-url': { type: 'string', default: DEFAULT_NOTIFY_URL },
     'fetch-fail-debounce-sec': { type: 'string', default: DEFAULT_FETCH_FAIL_DEBOUNCE_SEC },
@@ -127,6 +132,12 @@ if (notifyUrl !== null && !/^https?:$/.test(URL.parse(notifyUrl)?.protocol ?? ''
 if (!/^\d+(\.\d+)?$/.test(args['fetch-fail-debounce-sec']))
   usageError('--fetch-fail-debounce-sec must be a number, zero or more.')
 const fetchFailDebounceMs = Number(args['fetch-fail-debounce-sec']) * 1000
+const workers = (args.workers ?? '').split(',').filter(Boolean)
+const allowListFile = args['allowed-client-ips-file']
+if ((allowListFile === undefined) !== (workers.length === 0))
+  usageError('--allowed-client-ips-file and --workers need each other.')
+if (!workers.every(worker => /^[\w@.][\w@.-]*$/.test(worker)))
+  usageError('--workers must be host names.')
 const app = resolve(args.app)
 const runs = resolve(args.roots)
 const live: Viewer = { address: args.live, host: args['live-host'] }
@@ -385,6 +396,11 @@ const status = await update().catch((error: unknown): Status => {
 })
 const checkedAt = new Date().toISOString()
 writeFileAtomic(join(app, 'status.json'), `${JSON.stringify({ ...status, checkedAt }, null, 2)}\n`)
+if (allowListFile !== undefined) {
+  const url = new URL(`https://${live.host}/`).href
+  const why = await refreshKnownVulnsAccess({ file: resolve(allowListFile), workers, url })
+  if (why !== null) console.error(`Known vulnerabilities are closed to everyone: ${why}`)
+}
 if (notifyUrl !== null) await notify(notifyUrl, status)
 removeUnused(main)
 if (status.state === 'failed') {

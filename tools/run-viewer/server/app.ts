@@ -19,10 +19,22 @@ import { redact, redactExactValues } from '../../../src/server/redact.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
 import type { AgentChat } from '../../../src/actions/run-timeline.ts'
 import { findLongText, foldChat, foldStep } from './long-text.ts'
-import { argumentsPreview, type RunPage, type RunsList, type TextState, type WholeText } from '../shared.ts'
+import {
+  argumentsPreview,
+  type RunPage,
+  type RunsList,
+  type TextState,
+  type WholeText,
+} from '../shared.ts'
 import { builtCommit } from './build-stamp.ts'
 import { databaseStamp } from './open-untouched.ts'
 import { COMMIT_HEADER, readRelease } from './release.ts'
+import { type Caller, callerOf } from './known-vulns-guard.ts'
+import {
+  KNOWN_VULNS_SECTION,
+  KnownVulnsPages,
+  type KnownVulnsOptions,
+} from './known-vulns-pages.ts'
 import { listPage } from './list-page.ts'
 import { listRunFiles, readRunFile } from './run-files.ts'
 import { type FoundRun, runDbOf, RunIndex } from './run-index.ts'
@@ -44,6 +56,8 @@ export interface ViewerOptions {
   readonly pagesDir: string
   /** Where private copies may go; never inside a run folder. */
   readonly workRoot: string
+  /** Left out: there is no "Known vulnerabilities" page, whatever the folders hold. */
+  readonly knownVulns?: KnownVulnsOptions
 }
 
 /** How often a live run's folder is looked at for new records. */
@@ -250,7 +264,12 @@ async function clearStaleSocket(path: string): Promise<void> {
 }
 
 /** The parts of a run whose opening is logged; `run` is its own page. */
-const LOGGED_SECTIONS: ReadonlySet<string> = new Set(['run', 'timeline', 'files'])
+const LOGGED_SECTIONS: ReadonlySet<string> = new Set([
+  'run',
+  'timeline',
+  'files',
+  KNOWN_VULNS_SECTION,
+])
 
 export class RunViewer {
   private readonly index: RunIndex
@@ -258,13 +277,15 @@ export class RunViewer {
   private readonly pages: ReturnType<typeof loadPages>
   private readonly workRoot: string
   private readonly viewerCommit: string | null
+  private readonly knownVulns: KnownVulnsPages
 
-  constructor({ roots, auth, pagesDir, workRoot }: ViewerOptions) {
+  constructor({ roots, auth, pagesDir, workRoot, knownVulns }: ViewerOptions) {
     this.index = new RunIndex(roots, workRoot)
     this.signIn = signInFor(auth)
     this.pages = loadPages(pagesDir)
     this.workRoot = workRoot
     this.viewerCommit = builtCommit(pagesDir)
+    this.knownVulns = new KnownVulnsPages(knownVulns, roots)
   }
 
   /** Token sign-in only: anyone who reaches a network address can write the Tailscale header, or any host name. */
@@ -379,7 +400,8 @@ export class RunViewer {
       const list = { ...listPage(this.index.refresh(), searchParams), viewerCommit }
       return unlessKnown(list satisfies RunsList, request.headers['if-none-match'])
     }
-    if (isApi) return this.runAnswer(pathname, searchParams, headers, user)
+    const caller = callerOf(request)
+    if (isApi) return this.runAnswer(pathname, searchParams, headers, user, caller)
     const page =
       this.pages.get(pathname) ?? (extname(pathname) ? null : this.pages.get('/index.html'))
     if (!page) return problem(404, NOT_FOUND)
@@ -392,6 +414,7 @@ export class RunViewer {
     headers: Headers,
     /** Null: signed in with the shared token, or not at all, which names nobody. */
     user: string | null,
+    caller: Caller,
   ): Promise<Response> {
     let parts: string[]
     try {
@@ -400,12 +423,16 @@ export class RunViewer {
       return problem(400, 'Bad request.')
     }
     const [runId = '', section, ...rest] = parts
+    if (section === KNOWN_VULNS_SECTION) {
+      const refusal = this.knownVulns.refusal(caller)
+      if (refusal !== null) return refusal === 'off' ? problem(404, NOT_FOUND) : refusal
+    }
     const found = path.startsWith('/api/runs/') ? this.index.find(runId) : null
     if (!found) return problem(404, 'Run not found.')
     const opened = section ?? 'run'
     if (user !== null && LOGGED_SECTIONS.has(opened))
       console.log(JSON.stringify({ event: 'run_open', user, runId, section: opened }))
-    if (section === undefined) return Response.json(this.runPage(found, runId))
+    if (section === undefined) return Response.json(this.runPage(found, runId, caller))
     if (found.row.state.kind !== 'open' || found.dataDir === null)
       return problem(404, 'This run cannot be opened.')
     if (section === 'events') {
@@ -418,6 +445,12 @@ export class RunViewer {
       if (file === null) return Response.json(listRunFiles(run, found))
       const content = readRunFile(run, found, file)
       return content ? Response.json(content) : problem(404, 'This run has no such file.')
+    }
+    if (section === KNOWN_VULNS_SECTION) {
+      if (rest.includes('requests') && run.text.kind === 'withheld')
+        return problem(403, `Text withheld: ${run.text.reason}.`)
+      const answer = this.knownVulns.answer(run, found.row, rest)
+      return answer ? Response.json(cleanBody(answer, run.text)) : problem(404, NOT_FOUND)
     }
     const [first, agentId] = rest
     if (section !== 'timeline' || rest.length > (first === 'agents' ? 2 : 1))
@@ -442,7 +475,9 @@ export class RunViewer {
     const digest = query.get('text')
     if (digest !== null) return wholeText(clean, digest)
     if (!isChat)
-      return Response.json(foldStep(clean as object, text => `${path}?${new URLSearchParams({ text })}`))
+      return Response.json(
+        foldStep(clean as object, text => `${path}?${new URLSearchParams({ text })}`),
+      )
     /** The one turn that holds the text; a chat's other texts come with any range, so with an empty one too. */
     const hrefOf = (text: string, turn: number | null) => {
       const [start, end] = turn === null ? ['0', '0'] : [String(turn - 1), String(turn)]
@@ -451,7 +486,7 @@ export class RunViewer {
     return Response.json(foldChat(clean as AgentChat, hrefOf, argumentsPreview))
   }
 
-  private runPage({ row, dataDir }: FoundRun, runId: string): RunPage {
+  private runPage({ row, dataDir }: FoundRun, runId: string, caller: Caller): RunPage {
     const { state } = row
     if (state.kind === 'older_format')
       return { kind: 'unavailable', reason: 'This run is in an older format.' }
@@ -477,6 +512,7 @@ export class RunViewer {
       name: goal === null ? `Run ${runId.slice(0, 8)}` : redact(goal, [...secrets]),
       cursor: open.cursor(),
       text: textStateOf(text),
+      hasKnownVulnerabilities: this.knownVulns.hasPageFor(row, caller),
     }
   }
 

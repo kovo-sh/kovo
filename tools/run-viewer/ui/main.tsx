@@ -68,12 +68,14 @@ const runRoute = createRoute({
     step,
     view,
     file,
+    flaw,
   }: Record<string, unknown>): RunSearch => ({
     ...(typeof open === 'string' ? { open } : {}),
     ...(typeof agent === 'string' ? { agent } : {}),
     ...(typeof turn === 'number' && Number.isSafeInteger(turn) && turn > 0 ? { turn } : {}),
     ...(typeof step === 'string' ? { step } : {}),
-    ...(view === 'files' ? { view } : {}),
+    ...(view === 'files' || view === 'known' ? { view } : {}),
+    ...(typeof flaw === 'string' ? { flaw } : {}),
     ...(typeof file === 'string' ? { file } : {}),
   }),
   component: function Run() {
