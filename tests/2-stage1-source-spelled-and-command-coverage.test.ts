@@ -22,6 +22,7 @@ import {
   recordProveVerdict,
   RunSurfaceAdapter,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { RouteLedgerSettlement } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import {
   parseSurfaceCheckpoint,
   surfaceCheckpointOf,
@@ -216,6 +217,28 @@ describe('REST action queries', () => {
     })
     assert.ok(named.kind === 'identified')
     assert.equal(named.identity.operation.key, APPROVE)
+  })
+
+  it('a confirmation on the path still retires the anomaly of a declared command, never of another path', t => {
+    const h = harness(t)
+    h.register('POST /orders/:id?command=approve', 'POST /resource/:id?command=approve')
+    const [orders, resource] = h.ledger.snapshot().operations.map(o => o.identity)
+    const operation = parseCanonicalOperationKey('POST /orders/7?command=approve')
+    assert.ok(orders && resource && operation)
+    const retired: string[] = []
+    const settlement = new RouteLedgerSettlement(orders.origin, name => void retired.push(name))
+    for (const { origin, operation: op } of [orders, resource])
+      assert.ok(settlement.admit('principal_split', { origin, route: op.key }))
+    settlement.settle({
+      kind: 'confirmed',
+      operation,
+      origin: orders.origin,
+      targetPath: null,
+      oracle: 'intra_tenant_rbac',
+      reasonCode: null,
+      scope: { kind: 'operation' },
+    })
+    assert.deepEqual(retired, ['wire_lead.retired.principal_split'])
   })
 
   it('persisted lead keys and board routes keep their format', () => {
