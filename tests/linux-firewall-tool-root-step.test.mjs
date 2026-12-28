@@ -57,6 +57,7 @@ function fakeHost(t, { bin = [], sbin = [], files = {}, engineLog = '' } = {}) {
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
       readFile: read,
+      readdir: read, // no host here has a /lib/modules folder: ENOENT
       access: async path => void (await read(path)),
       open: read,
       mkdir: async () => {},

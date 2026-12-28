@@ -46,7 +46,10 @@ function archHost(folders) {
   const setFolders = names => {
     for (const path of files.keys()) if (path.startsWith('/lib/modules')) files.delete(path)
     if (names.length > 0) files.set('/lib/modules', '')
-    for (const name of names) files.set(`/lib/modules/${name}`, '')
+    for (const name of names) {
+      files.set(`/lib/modules/${name}`, '')
+      files.set(`/lib/modules/${name}/modules.dep`, '')
+    }
   }
   setFolders(folders)
   const read = async path => {
@@ -63,6 +66,11 @@ function archHost(folders) {
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {
       readFile: read,
+      readdir: async path => {
+        await read(path)
+        const under = [...files.keys()].filter(file => file.startsWith(`${path}/`))
+        return [...new Set(under.map(file => file.slice(path.length + 1).split('/')[0]))]
+      },
       access: async path => void (await read(path)),
       open: read,
       mkdir: async () => {},
