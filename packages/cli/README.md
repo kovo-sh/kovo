@@ -106,8 +106,8 @@ home. If you edit one of the CLI-managed stack files, it is backed up before the
 ## Upgrading
 
 ```sh
-npx @kovo-sh/cli@latest upgrade      # recommended
-docker compose up -d --pull always   # Compose-only installs (run in the directory with docker-compose.yml)
+npx @kovo-sh/cli@latest upgrade               # recommended
+KOVO_VERSION=<vX.Y.Z> docker compose up -d    # Compose-only installs (run in the directory with docker-compose.yml)
 ```
 
 `kovo upgrade` targets the release that matches the CLI version, so run it with `@latest`. It checks
