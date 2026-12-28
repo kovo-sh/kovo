@@ -58,6 +58,9 @@ function computer(t, { systemd = true, takesUnit = true } = {}) {
   const [log, containersFile] = [join(guest, 'log'), join(guest, 'containers.json')]
   for (const dir of [bin, guest]) mkdirSync(dir)
   writeFileSync(join(bin, 'docker'), FAKE_DOCKER, { mode: 0o755 })
+  // Programs, not shell functions: dash, the /bin/sh of Debian and Ubuntu, refuses a function name with a hyphen.
+  for (const openrc of ['rc-update', 'rc-service'])
+    writeFileSync(join(bin, openrc), '#!/bin/sh\n', { mode: 0o755 })
   const world = { takesUnit, takesOrder: true, launches: 0, calls: [] }
   /** @type {{ pid: number, cgroup: string, ended: Promise<void>, kill: () => void } | null} */
   let qemu = null
@@ -86,9 +89,8 @@ function computer(t, { systemd = true, takesUnit = true } = {}) {
     const text = encoded === undefined ? '' : Buffer.from(encoded, 'base64').toString()
     if (!text.includes('/etc/init.d/kovo-labs')) return ok('kovo-chromium-userns: unrestricted\n')
     services.add('kovo-labs')
-    const openrc = 'rc-update() { :; }\nrc-service() { :; }\n'
     const mkdir = 'mkdir() { :; }\n'
-    return execute('/bin/sh', ['-c', openrc + mkdir + inGuest(text)], env)
+    return execute('/bin/sh', ['-c', mkdir + inGuest(text)], env)
   }
   /**
    * The guest's `poweroff`: OpenRC stops its services in the reverse of `after`, Docker stops what still runs, and QEMU ends.
