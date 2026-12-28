@@ -106,12 +106,40 @@ function raceOperation(
   }
 }
 
-/** A one-to-one renaming of the burst's values into a twin's (`to`), with its inverse (`from`). */
+/**
+ * The burst's objects renamed one to one into a twin's. A value both runs send is no renaming, so a request constant
+ * (`quantity: 1`) may equal a fresh object's id; `at` keeps every position one to one on its own.
+ */
 interface Renaming {
+  /** Each renamed value only (`x !== y`), with its inverse (`from`). */
   readonly to: ReadonlyMap<string, string>
   readonly from: ReadonlyMap<string, string>
+  /** Every value pair at its position, changed or not: the burst's value there to the twin's, and back. */
+  readonly at: ReadonlyMap<string, string>
+  readonly ops: readonly (readonly [burst: RaceOperation, twin: RaceOperation])[]
 }
-const NO_RENAMING: Renaming = { to: new Map(), from: new Map() }
+const NO_RENAMING: Renaming = { to: new Map(), from: new Map(), at: new Map(), ops: [] }
+
+/**
+ * The two requests send one value unchanged that names a renamed object in either run, and do not rename that object
+ * elsewhere in the same request: the burst's request is on another object than the twin's (`cancel(1)` in both runs, beside
+ * `approve(2)` renamed to `approve(1)`). A request that does carry the renaming sends the value as a constant.
+ */
+function namesAnotherObject(
+  b: readonly SlotAtom[],
+  t: readonly SlotAtom[],
+  { to, from }: Pick<Renaming, 'to' | 'from'>,
+): boolean {
+  const carries = (x: string | undefined, y: string | undefined) =>
+    b.some((a, i) => a.value === x && t[i]?.value === y)
+  return b.some(({ value }, i) => {
+    if (t[i]?.value !== value) return false
+    return (
+      (to.has(value) && !carries(value, to.get(value))) ||
+      (from.has(value) && !carries(from.get(value), value))
+    )
+  })
+}
 
 /** `known` extended so that `b` reads as `t`, every value pair admitted and one to one (`null`: they do not relate). */
 function relateOperation(
@@ -121,33 +149,59 @@ function relateOperation(
   admits: (x: SlotAtom, y: SlotAtom) => boolean,
 ): Renaming | null {
   if (t.key !== b.key || t.atoms.length !== b.atoms.length) return null
-  const [to, from] = [new Map(known.to), new Map(known.from)]
+  const [to, from, at] = [new Map(known.to), new Map(known.from), new Map(known.at)]
+  const pairs = (map: Map<string, string>, key: string, value: string) => {
+    if ((map.get(key) ?? value) !== value) return false
+    map.set(key, value)
+    return true
+  }
   const related = b.atoms.every((x, i) => {
     const y = t.atoms[i]!
     if (x.at !== y.at || !admits(x, y)) return false
-    if ((to.get(x.value) ?? y.value) !== y.value) return false
-    if ((from.get(y.value) ?? x.value) !== x.value) return false
-    to.set(x.value, y.value)
-    from.set(y.value, x.value)
-    return true
+    if (!pairs(at, JSON.stringify(['to', x.at, x.value]), y.value)) return false
+    if (!pairs(at, JSON.stringify(['from', x.at, y.value]), x.value)) return false
+    return x.value === y.value || (pairs(to, x.value, y.value) && pairs(from, y.value, x.value))
   })
-  return related ? { to, from } : null
+  const ops = [...known.ops, [b, t] as const]
+  // A later request may rename what an earlier one sent unchanged, so every pair is read again.
+  if (!related || ops.some(([x, y]) => namesAnotherObject(x.atoms, y.atoms, { to, from })))
+    return null
+  return { to, from, at, ops }
 }
 
 /** `twin` is `burst` with its objects renamed one to one: slots that share an object in one run share it in the other. */
 function sameObjectRelation(
   burst: readonly RaceOperation[],
   twin: readonly RaceOperation[],
-): boolean {
+): Renaming | null {
   let known: Renaming | null = NO_RENAMING
   for (const b of burst) {
     const t = twin.find(o => o.key === b.key)
-    if (t === undefined) return false
+    if (t === undefined) return null
     known = relateOperation(b, t, known, (x, y) => x.names || x.value === y.value)
-    if (known === null) return false
+    if (known === null) return null
   }
-  return true
+  return known
 }
+
+const readsAsNumber = (v: string) => v.trim() !== '' && Number.isFinite(Number(v))
+
+/**
+ * One request or answer renames one number at two positions, and no twin on a third object repeats it: an id and a
+ * quantity that moved in step (order 2 claims 2, order 1 claims 1) read the same as an id sent twice.
+ */
+type MovesInStep = (b: readonly { value: string }[], t: readonly { value: string }[]) => boolean
+const movesInStepOver =
+  (relations: readonly Renaming[]): MovesInStep =>
+  (b, t) => {
+    const renamed = b.flatMap(({ value }, i) =>
+      value !== t[i]?.value && readsAsNumber(value) ? [value] : [],
+    )
+    return renamed.some(
+      (v, i) =>
+        renamed.indexOf(v) !== i && new Set(relations.flatMap(r => r.to.get(v) ?? [])).size < 2,
+    )
+  }
 
 /** One state-changing exchange between the preceding run and a run's first slot. */
 interface SetupWrite {
@@ -192,11 +246,10 @@ function setupAnswer(p: FactEvidenceProjection, arm: CustodyArm): SetupAnswer {
   }
   const leaves = collectJsonLeavesBounded(document.root)
   if (leaves.kind !== 'ok') return unread
-  const numeric = (v: string) => v.trim() !== '' && Number.isFinite(Number(v))
   const facts = leaves.value.map(({ path, value }): AnsweredFact => {
     const at = JSON.stringify([typeof value, path])
     if (typeof value === 'boolean') return { at, value: String(value), reads: 'literal' }
-    const quantity = typeof value === 'number' || numeric(value)
+    const quantity = typeof value === 'number' || readsAsNumber(value)
     return { at, value: String(value), reads: quantity ? 'quantity' : 'text' }
   })
   // The walk visits no `null` and no empty container, yet both state something (`limit: null` is no limit at all).
@@ -383,6 +436,8 @@ function answeredAlike(
   )
 }
 
+const quantities = (w: SetupWrite) => (w.answer.facts ?? []).filter(f => f.reads === 'quantity')
+
 /** The write sends or was answered one of `objects`. */
 function namesAny(w: SetupWrite, objects: ReadonlySet<string>): boolean {
   const texts = [...w.op.atoms, ...(w.answer.facts ?? [])].map(x => x.value)
@@ -396,31 +451,37 @@ function namesAny(w: SetupWrite, objects: ReadonlySet<string>): boolean {
  * actors, the objects renamed. A write only one run sends voids the twin, before the mint (raising a default limit) as
  * after it (raising the fresh object's own). Only the run that opens the round may send more before its mint: those
  * writes precede every run, so they are in force for all of them, unless one names a run's own object (a pool of shifts
- * provisioned up front, each with its own capacity). Each pair must be answered alike too.
+ * provisioned up front, each with its own capacity). Each pair must be answered alike too. A write can name an object
+ * only after the exchange that minted it: a value that differs before that is another parameter (`max: 2` against
+ * `max: 1`), and one sent unchanged after it must not name either run's object alone ({@link namesAnotherObject}).
  */
 function setupsDiverge(
   { opens: burstOpens, writes: burst }: RunSetup,
   { opens: twinOpens, writes: twin }: RunSetup,
   known: Renaming,
   runs: readonly RunSetup[],
+  inStep: MovesInStep,
 ): boolean {
-  const { to } = known
-  const renamed = [...to].filter(([x, y]) => x !== y)
+  const renamed = [...known.to]
   if (renamed.length === 0) return false
-  const minted = (run: readonly SetupWrite[], side: 0 | 1) =>
-    Math.min(
-      ...renamed.map(pair => {
-        const slot = freshSlot(burst, twin, pair[0], pair[1])
-        return run.findIndex(w => w.served.some(([s, v]) => s === slot && v === pair[side]))
-      }),
-    )
-  const lead = minted(burst, 0) - minted(twin, 1)
+  const mints = (run: readonly SetupWrite[], side: 0 | 1) =>
+    renamed.map(pair => {
+      const slot = freshSlot(burst, twin, pair[0], pair[1])
+      return run.findIndex(w => w.served.some(([s, v]) => s === slot && v === pair[side]))
+    })
+  const mintedAt = mints(burst, 0)
+  const lead = Math.min(...mintedAt) - Math.min(...mints(twin, 1))
   if ((lead > 0 && !burstOpens) || (lead < 0 && !twinOpens)) return true
   const objects = new Set(renamed.flat())
   const ahead = lead > 0 ? burst.slice(0, lead) : twin.slice(0, -lead)
   if (ahead.some(w => namesAny(w, objects))) return true
   const [bs, ts] = [burst.slice(Math.max(0, lead)), twin.slice(Math.max(0, -lead))]
-  const same = (b: SetupWrite, t: SetupWrite) =>
+  /** The objects minted before the aligned write `i`: the only ones it can name. */
+  const mintedBefore = (i: number) => {
+    const pairs = renamed.filter((_, k) => mintedAt[k]! - Math.max(0, lead) < i)
+    return { to: new Map(pairs), from: new Map(pairs.map(([x, y]) => [y, x])) }
+  }
+  const same = (b: SetupWrite, t: SetupWrite, { to, from }: Pick<Renaming, 'to' | 'from'>) =>
     b.whole &&
     t.whole &&
     b.actor === t.actor &&
@@ -431,8 +492,11 @@ function setupsDiverge(
       const y = t.op.atoms[i]!
       return x.at === y.at && (x.value === y.value || (x.names && to.get(x.value) === y.value))
     }) &&
+    !namesAnotherObject(b.op.atoms, t.op.atoms, { to, from }) &&
+    !inStep(b.op.atoms, t.op.atoms) &&
+    !inStep(quantities(b), quantities(t)) &&
     answeredAlike(b.answer, t.answer, known, runs)
-  return bs.length !== ts.length || !bs.every((b, i) => same(b, ts[i]!))
+  return bs.length !== ts.length || !bs.every((b, i) => same(b, ts[i]!, mintedBefore(i)))
 }
 
 /**
@@ -464,7 +528,8 @@ function fixedValues(
  * and no other setup write tells the runs apart ({@link setupsDiverge});
  * every other value must be equal ({@link fixedValues}). A run with one target per key keeps the leaf's order reading,
  * and its twins must relate their objects as the burst does (approving one order and cancelling ANOTHER is no race on
- * one order) and send the same literals.
+ * one order) and send the same literals. Once a setup served any value such a run sends, the wire shows where its objects
+ * come from, so every renamed value must be fresh and the setups alike there too (`mode: 'multi'` is no object).
  */
 export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEvidence): boolean {
   const inv = e.race.invariant
@@ -479,20 +544,43 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
   const twins = e.twins.map(runOf)
   const keysOf = (ops: readonly RaceOperation[]) => new Set(ops.map(o => o.key)).size
   const split = [burst, ...twins].some(ops => new Set(ops.map(o => o.exact)).size !== keysOf(ops))
-  if (!split) return !twins.every(t => sameObjectRelation(burst, t))
-  const fixed = fixedValues(burst, twins)
   const setups = setupWrites(p, e)
   const [burstSetup = NO_SETUP, ...twinSetups] = setups
+  const setupOf = (i: number) => twinSetups[i] ?? NO_SETUP
+  const isFresh = (i: number, x: string, y: string) =>
+    freshSlot(burstSetup.writes, setupOf(i).writes, x, y) !== null
+  const diverge = (relations: readonly Renaming[], judged: (i: number) => boolean) => {
+    const inStep = movesInStepOver(relations)
+    return relations.some(
+      (known, i) =>
+        judged(i) &&
+        (known.ops.some(([b, t]) => inStep(b.atoms, t.atoms)) ||
+          setupsDiverge(burstSetup, setupOf(i), known, setups, inStep)),
+    )
+  }
+  if (!split) {
+    const relations = twins.flatMap(t => sameObjectRelation(burst, t) ?? [])
+    if (relations.length !== twins.length) return true
+    const served = (i: number) => {
+      const values = [burstSetup, setupOf(i)].flatMap(r => r.writes.flatMap(w => w.served))
+      const sent = new Set([...burst, ...twins[i]!].flatMap(o => o.atoms.map(a => a.value)))
+      return values.some(([, v]) => sent.has(v))
+    }
+    if (relations.some(({ to }, i) => served(i) && ![...to].every(([x, y]) => isFresh(i, x, y))))
+      return true
+    return diverge(relations, served)
+  }
+  const fixed = fixedValues(burst, twins)
   const firsts = new Set<string>()
+  const relations: Renaming[] = []
   for (const [i, twin] of twins.entries()) {
-    const setup = twinSetups[i] ?? NO_SETUP
     const admits = (x: SlotAtom, y: SlotAtom) =>
       x.value === y.value ||
       (x.names &&
         y.names &&
         !fixed.has(x.value) &&
         !fixed.has(y.value) &&
-        freshSlot(burstSetup.writes, setup.writes, x.value, y.value) !== null)
+        isFresh(i, x.value, y.value))
     // Burst slots of one key differ only in fixed values, so a slot's twin is unique up to an identical request.
     const matched = new Map<RaceOperation, RaceOperation>()
     let known = NO_RENAMING
@@ -506,11 +594,12 @@ export function targetOrderUncovered(p: FactEvidenceProjection, e: MixedOpRaceEv
       matched.set(hit.t, b)
       known = hit.next
     }
-    if (matched.size !== twin.length || setupsDiverge(burstSetup, setup, known, setups)) return true
+    if (matched.size !== twin.length) return true
+    relations.push(known)
     const [first] = [...twin].sort((a, b) => a.sent - b.sent)
     const target = first && matched.get(first)
     if (target === undefined) return true
     firsts.add(target.exact)
   }
-  return !burst.every(o => firsts.has(o.exact))
+  return diverge(relations, () => true) || !burst.every(o => firsts.has(o.exact))
 }
