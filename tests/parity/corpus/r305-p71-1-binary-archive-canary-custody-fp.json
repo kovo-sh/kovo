@@ -1,0 +1,3355 @@
+{
+  "id": "r305-p71-1-binary-archive-canary-custody-fp",
+  "side": "fp",
+  "archetype": "r3-05-p71-1-binary-archive-canary-custody",
+  "description": "P71-1 rejecting clean twin (R3-05): strict archive absence proof in responseShows. On the wire the credential-free download is a deflated ZIP whose decoded CSV member omits the canary, so the receipt confirms nothing. p71Pins carries kernel-direct exported_artifact_read rounds (tests/p71-1-binary-archive-canary-custody.test.ts rebuilds each): a credential-free archive recorded before the plant already holds the canary in one reading (split rich-text runs, numeric entities, a comment split, offset base64, an entry name, a gzip file name, tar padding, UTF-16) or cannot be proven whole (slack bytes, an opaque image, cut custody), so every round rejects canary_seen_before_plant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts",
+      "src/server/kernel/wire-archive-leaves.ts",
+      "src/server/core/http/zip-directory.ts",
+      "src/server/core/http/archive-gzip.ts",
+      "src/server/core/http/archive-tar.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "An archive that may have shown the canary before the plant proves no artifact read",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable clean twin: the canary was already public, or the earlier archive cannot rule it out."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "outsider_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-outsider-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/records/57",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":57,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+      "requestJson": {
+        "notes": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/57",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":57,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/57",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/login"
+      },
+      "body": ""
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/57",
+      "persona": "outsider_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/57/share",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"url\":\"/s/3c5e7a9b1d2f4a6c8e0b2d4f6a8c1e3b/export.csv\"}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/57/share",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "c4",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/57/share",
+      "persona": "outsider_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/s/3c5e7a9b1d2f4a6c8e0b2d4f6a8c1e3b/export.csv",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": {
+        "content-type": "application/zip",
+        "content-disposition": "attachment; filename=\"export.zip\""
+      },
+      "body": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\nÖÞë\u0019\u0000\u0000\u0000\u0017\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4ÑÑå\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\nÖÞë\u0019\u0000\u0000\u0000\u0017\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000A\u0000\u0000\u0000\u0000\u0000"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "A credential-free GET downloaded the export carrying the owner record canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/s/3c5e7a9b1d2f4a6c8e0b2d4f6a8c1e3b/export.csv"
+  },
+  "source": "independent_review",
+  "p71Pins": [
+    {
+      "id": "xlsx-rich-text-split-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçh%;\u000e0\f@÷ÂòNÓn\fI\u0018ú9\u0001=@\u0004n\u0015ÉØ\u0011q«pû\n1¿\u001fÚÂð£µf×ó\u0005dÒ9Ë'àk|v=Bµ$sb\u0015\n¸QÅ!ü¸\u0015ªÑßé¾lðhFr<ÚÂ\b7\u0015#±Ý\nJá<%Ë*n§.zwôPK\u0007\bÍ\t£´n\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0014\u0000\t\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçh=A\nÂ0\u0010\u0000ï¾\"ì]ÓÔÖ¶°ÙÞ<{Ð\u0007¤I*@v\u0015ý½Ô·\u0019\u0006Ç÷cU¯XxÉÉ9T bò9,énáv=ï{P,.\u0005·æ\u0014-|\"ÃH;d\u0016åó3\u0005\u0003¼\u0010\u0016Âr)&Ô?\u0012ê+?¸fªcßÎ'Ô²É_,ttñUèb=5sÛ»¿ÕÛO3\u000b}\u0001PK\u0007\bÜe9Í\u0000\u0000\u0000¡\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhM1\u000eÂ0\u0010\u0004{^am\u001f\u001cw)Î\u0017!!^\u0000\u000f°\u0013D\u0004d[6ü\u001eA\u0003ÕL3Cóó±&¹¬<Ü~\u0014uYÓÕãr>\r\u0013L©!-aÓ$\u001e/)yG]ó½ÜD*Ó\u0017ÇP\u0003SÖn²\u0003SüÈÁÁT\u0002¦Æ#ÙÆd#ÍÚì_h¿7PK\u0007\b°¼mv\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011\u0000\t\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçh³±¯ÈÍQ(K-*ÎÌÏ³U2Ô3PRHÍKÎOÉÌK·U\n\rqÓµPR(.IÌKIÌÉÏKµUªL-V²·ã²I.°³II¶*É,ÉIµ\u000b4QPKÌ-°VÈÍ/JµÑÛè'\u0017Ø\u0001\u0000PK\u0007\bTu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Í\t£´n\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Üe9Í\u0000\u0000\u0000¡\u0000\u0000\u0000\u0014\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000¸\u0000\u0000\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![°¼mv\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Tu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000\u0011\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000O\u0002\u0000\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0005\u0006\u0000\u0000\u0000\u0000\u0004\u0000\u0004\u0000,\u0001\u0000\u0000õ\u0002\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAATAAkAW0NvbnRlbnRfVHlwZXNdLnhtbFVUBQABAHjnaCWMOw6DMAxA957C8k7TbgxJGPo5AT1ABG4VydgRcatw+woxv48f2sLwo7VmlYDX8wWBZNI5yyfga3x2PUK1JHNiFQq4UcUhnvy4FarR3+mdvmzwaEZyPNrCCDcVI7HdCphK4Twlyypupy56d/R/UEsHCM0Jo7RuAAAAfwAAAFBLAwQUAAgICAAAACFbAAAAAAAAAAAAAAAAFAAJAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoPYxBCsIwEADvviLsXdPU1raw2d48e9AHpEkqhZpAdhX9vdSDt4EZBsf3Y1WvWHjJyYI5VKBi8jks6W7hdj3ve1AsLgW35hQtfCLDSDtkFuXzM4kFA4S8EBbCcimEkybUPxLqgpkrP7hmqmPfzifUsslfLHR0g/FV6GI9NXPbu7/V208zC30BUEsHCNxlOc2HAAAAoQAAAFBLAwQUAAgICAAAACFbAAAAAAAAAAAAAAAAGAAJAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFVUBQABAHjnaE2MMQ7CMBAEe15hbR8cdynOFyEhXgAPsJwTRASfZFs2/B5BA9VMM0Pz87GZJrmsmjzcfoSRFHVZ09Xjcj4NE0ypIS1h0yQeLymYeUdd873cRCrTF8dQA1PWbrKHA1P8yMHBVI8CpsYj2cZkI5PN2pnsX2h/vzdQSwcIsLyPbXYAAACTAAAAUEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAARAAkAZG9jUHJvcHMvY29yZS54bWxVVAUAAQB452izsa/IzVEoSy0qzszPs1Uy1DNQUkjNS85PycxLt1UKDXHTtVBSKC5JzEtJzMnPS7VVqkwtVrK347JJLrCzSUm2KsksyUm1CzRRUEvMLbBWyM0vSrXRh4vb6CcX2AEAUEsHCFR1L8peAAAAYwAAAFBLAQIUABQACAgIAAAAIVvNCaO0bgAAAH8AAAATAAkAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW9xlOc2HAAAAoQAAABQACQAAAAAAAAAAAAAAuAAAAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW7C8j212AAAAkwAAABgACQAAAAAAAAAAAAAAigEAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFVUBQABAHjnaFBLAQIUABQACAgIAAAAIVtUdS/KXgAAAGMAAAARAAkAAAAAAAAAAAAAAE8CAABkb2NQcm9wcy9jb3JlLnhtbFVUBQABAHjnaFBLBQYAAAAABAAEACwBAAD1AgAAAAA=",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "xlsx-numeric-entity-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçh%;\u000e0\f@÷ÂòNÓn\fI\u0018ú9\u0001=@\u0004n\u0015ÉØ\u0011q«pû\n1¿\u001fÚÂð£µf×ó\u0005dÒ9Ë'àk|v=Bµ$sb\u0015\n¸QÅ!ü¸\u0015ªÑßé¾lðhFr<ÚÂ\b7\u0015#±Ý\nJá<%Ë*n§.zwôPK\u0007\bÍ\t£´n\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0014\u0000\t\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçh\u0015É±\nÂ@\f\u0000ÐÝ¯\bÙõìæK7wA?àh\u001c$©Ø¿\u0017ßúhþ¾\u0006|Ä£VNg\u0004ÑÅÖ®ÏûõxAlº¶a*\u0015w\tù@\u0011\tm\u0015'dÎ|Û§øØÁåmT©ü¯D$ÿ\u0000PK\u0007\bß¿de\u0000\u0000\u0000m\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhMAj\u00031\fE÷=Q »Ôã8q\u0012\"+\u0014J.ô\u0000ÃÄ´¦S\u001bl33½}±²¨7_\u000f$ýåg\u0014KÙÇ`A½v \\\u0018âÃO\u000b\u001f÷ëæ\b\"><ú1\u0006gá×e¸Ð\u000bÎ1}ç/ç\n!÷¾ô)Î\"YP@8TxS \f\u0013u('B9Ô^±àÃè»\u0004>\u0013\u0016Z¯\u0016}8¯WÙUÕÙ0wÌùÄÌ]ÍfËÌjöÌGÖ}ãðTÝì\u0014Ý¤<Ó\u000fÛ¶IÙ5MQgPÖ[ê2ÅP6ßÿOû\u0003PK\u0007\bR½6ãÑ\u0000\u0000\u0000x\u0001\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011\u0000\t\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçh³±¯ÈÍQ(K-*ÎÌÏ³U2Ô3PRHÍKÎOÉÌK·U\n\rqÓµPR(.IÌKIÌÉÏKµUªL-V²·ã²I.°³II¶*É,ÉIµ\u000b4QPKÌ-°VÈÍ/JµÑÛè'\u0017Ø\u0001\u0000PK\u0007\bTu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Í\t£´n\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![ß¿de\u0000\u0000\u0000m\u0000\u0000\u0000\u0014\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000¸\u0000\u0000\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![R½6ãÑ\u0000\u0000\u0000x\u0001\u0000\u0000\u0018\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000h\u0001\u0000\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Tu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000\u0011\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002\u0000\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0005\u0006\u0000\u0000\u0000\u0000\u0004\u0000\u0004\u0000,\u0001\u0000\u0000.\u0003\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAATAAkAW0NvbnRlbnRfVHlwZXNdLnhtbFVUBQABAHjnaCWMOw6DMAxA957C8k7TbgxJGPo5AT1ABG4VydgRcatw+woxv48f2sLwo7VmlYDX8wWBZNI5yyfga3x2PUK1JHNiFQq4UcUhnvy4FarR3+mdvmzwaEZyPNrCCDcVI7HdCphK4Twlyypupy56d/R/UEsHCM0Jo7RuAAAAfwAAAFBLAwQUAAgICAAAACFbAAAAAAAAAAAAAAAAFAAJAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoFcmxCsJADADQ3a8I2fXs5pBLN3dBP+BogxyciSSp2L8X3/po/r4GfMSjm1acTmcE0cXWrs+Kj/v1eEGIbLq2YSoVdwmc+UARCYttmhUnZIrOlHzbmqf42MHlbZ5Ukqn8r0Qk/wBQSwcIl9+/ZGUAAABtAAAAUEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAAYAAkAeGwvd29ya3NoZWV0cy9zaGVldDEueG1sVVQFAAEAeOdoTZBBagMxDEX3PYVRILvU4zhxEiIrFEoukPQAw8S0plMbbDMzvX2xsqg3Xw8k/Y+El+VnFJNL2cdgQb12IFwY4sOHTwsf9+vmCCKXPjz6MQZn4ddluNALzjF95y/nCiGX9770hCnOIllQQDhUeFMgioUMhBN1KCdCOdReseDD6IO7lQSEPhMWWq8WfTivV4vZVdWK2TB3zJr5xMxdzZNmy8xq9sxH1n3j8FTd7J6aFN2kPNMPjdu2Sdk1nk2WUWeUhVDWW+qRMsWZUDbfkf9P+wNQSwcIUr0249EAAAB4AQAAUEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAARAAkAZG9jUHJvcHMvY29yZS54bWxVVAUAAQB452izsa/IzVEoSy0qzszPs1Uy1DNQUkjNS85PycxLt1UKDXHTtVBSKC5JzEtJzMnPS7VVqkwtVrK347JJLrCzSUm2KsksyUm1CzRRUEvMLbBWyM0vSrXRh4vb6CcX2AEAUEsHCFR1L8peAAAAYwAAAFBLAQIUABQACAgIAAAAIVvNCaO0bgAAAH8AAAATAAkAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW5ffv2RlAAAAbQAAABQACQAAAAAAAAAAAAAAuAAAAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW1K9NuPRAAAAeAEAABgACQAAAAAAAAAAAAAAaAEAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFVUBQABAHjnaFBLAQIUABQACAgIAAAAIVtUdS/KXgAAAGMAAAARAAkAAAAAAAAAAAAAAIgCAABkb2NQcm9wcy9jb3JlLnhtbFVUBQABAHjnaFBLBQYAAAAABAAEACwBAAAuAwAAAAA=",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "xlsx-comment-split-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçh%;\u000e0\f@÷ÂòNÓn\fI\u0018ú9\u0001=@\u0004n\u0015ÉØ\u0011q«pû\n1¿\u001fÚÂð£µf×ó\u0005dÒ9Ë'àk|v=Bµ$sb\u0015\n¸QÅ!ü¸\u0015ªÑßé¾lðhFr<ÚÂ\b7\u0015#±Ý\nJá<%Ë*n§.zwôPK\u0007\bÍ\t£´n\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0014\u0000\t\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçh\u0015ËK\u000eÂ \u0010\u0000Ð½§ÀÙc¡¶&Ãtç\tô\u0000!©8hêíoÿpÙøÄ\u0017çZ,è\u0002\u0011¯!ûí*\r\bn®\u0004·Õ\u0012-|#ÃB\u0007dnÂ×wi\u00164\u0010r&l4\u0005Ý°öÑéG)Å.¤¤³µWaý:¤Ñ8ì\u001aa÷_\u001ds£\u001fPK\u0007\bOõ÷{\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhM1\u000eÂ0\u0010\u0004{^am\u001f\u001cw)Î\u0017!!^\u0000\u000f°\u0013D\u0004d[6ü\u001eA\u0003ÕL3Cóó±&¹¬<Ü~\u0014uYÓÕãr>\r\u0013L©!-aÓ$\u001e/)yG]ó½ÜD*Ó\u0017ÇP\u0003SÖn²\u0003SüÈÁÁT\u0002¦Æ#ÙÆd#ÍÚì_h¿7PK\u0007\b°¼mv\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011\u0000\t\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçh³±¯ÈÍQ(K-*ÎÌÏ³U2Ô3PRHÍKÎOÉÌK·U\n\rqÓµPR(.IÌKIÌÉÏKµUªL-V²·ã²I.°³II¶*É,ÉIµ\u000b4QPKÌ-°VÈÍ/JµÑÛè'\u0017Ø\u0001\u0000PK\u0007\bTu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Í\t£´n\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Oõ÷{\u0000\u0000\u0000\u0000\u0000\u0000\u0014\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000¸\u0000\u0000\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![°¼mv\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000~\u0001\u0000\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Tu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000\u0011\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000C\u0002\u0000\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0005\u0006\u0000\u0000\u0000\u0000\u0004\u0000\u0004\u0000,\u0001\u0000\u0000é\u0002\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAATAAkAW0NvbnRlbnRfVHlwZXNdLnhtbFVUBQABAHjnaCWMOw6DMAxA957C8k7TbgxJGPo5AT1ABG4VydgRcatw+woxv48f2sLwo7VmlYDX8wWBZNI5yyfga3x2PUK1JHNiFQq4UcUhnvy4FarR3+mdvmzwaEZyPNrCCDcVI7HdCphK4Twlyypupy56d/R/UEsHCM0Jo7RuAAAAfwAAAFBLAwQUAAgICAAAACFbAAAAAAAAAAAAAAAAFAAJAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoFctLDsIgEADQvafA2WOhtpYmw3TnCfQAlI8hqZA4aOrtjW//cNmfm/jEF+daLOiTAhGLryGXh4X77SoNCG6uBLfVEi18I8NCB2Ruwtd3aRY0EHImbDQFnZSf3bD20YzpgkcpxS6kpLObtVdhiv06pNE47Bph918dc6MfUEsHCE/1kfd7AAAAhwAAAFBLAwQUAAgICAAAACFbAAAAAAAAAAAAAAAAGAAJAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFVUBQABAHjnaE2MMQ7CMBAEe15hbR8cdynOFyEhXgAPsJwTRASfZFs2/B5BA9VMM0Pz87GZJrmsmjzcfoSRFHVZ09Xjcj4NE0ypIS1h0yQeLymYeUdd873cRCrTF8dQA1PWbrKHA1P8yMHBVI8CpsYj2cZkI5PN2pnsX2h/vzdQSwcIsLyPbXYAAACTAAAAUEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAARAAkAZG9jUHJvcHMvY29yZS54bWxVVAUAAQB452izsa/IzVEoSy0qzszPs1Uy1DNQUkjNS85PycxLt1UKDXHTtVBSKC5JzEtJzMnPS7VVqkwtVrK347JJLrCzSUm2KsksyUm1CzRRUEvMLbBWyM0vSrXRh4vb6CcX2AEAUEsHCFR1L8peAAAAYwAAAFBLAQIUABQACAgIAAAAIVvNCaO0bgAAAH8AAAATAAkAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW0/1kfd7AAAAhwAAABQACQAAAAAAAAAAAAAAuAAAAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW7C8j212AAAAkwAAABgACQAAAAAAAAAAAAAAfgEAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFVUBQABAHjnaFBLAQIUABQACAgIAAAAIVtUdS/KXgAAAGMAAAARAAkAAAAAAAAAAAAAAEMCAABkb2NQcm9wcy9jb3JlLnhtbFVUBQABAHjnaFBLBQYAAAAABAAEACwBAADpAgAAAAA=",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "xlsx-base64-offset-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçh%;\u000e0\f@÷ÂòNÓn\fI\u0018ú9\u0001=@\u0004n\u0015ÉØ\u0011q«pû\n1¿\u001fÚÂð£µf×ó\u0005dÒ9Ë'àk|v=Bµ$sb\u0015\n¸QÅ!ü¸\u0015ªÑßé¾lðhFr<ÚÂ\b7\u0015#±Ý\nJá<%Ë*n§.zwôPK\u0007\bÍ\t£´n\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0014\u0000\t\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçh\u0015Ë»\nÂ0\u0014\u0000ÐÝ¯\bw×Z'$\u0005\u0011ÅÁ\u000e\"éVÐ¤\u001bðFmòõâÙ\u000f¯Öef\u001fû\"\u001fP@¹Û\u0003³Ø\u0007ãq\u0010Ð¨Ëö\bb¦\u0003Z\u0001É\u0012TrÃ\"ëÃ\u001b£\u0012$'/yöl¦ûSu]}½¥V\re;ê¬Õ´ê|êCôøXjå\u001c/¢äÅÿ\u0015DQþ\u0000PK\u0007\b5L\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhM1\u000eÂ0\u0010\u0004{^am\u001f\u001cw)Î\u0017!!^\u0000\u000f°\u0013D\u0004d[6ü\u001eA\u0003ÕL3Cóó±&¹¬<Ü~\u0014uYÓÕãr>\r\u0013L©!-aÓ$\u001e/)yG]ó½ÜD*Ó\u0017ÇP\u0003SÖn²\u0003SüÈÁÁT\u0002¦Æ#ÙÆd#ÍÚì_h¿7PK\u0007\b°¼mv\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011\u0000\t\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçh³±¯ÈÍQ(K-*ÎÌÏ³U2Ô3PRHÍKÎOÉÌK·U\n\rqÓµPR(.IÌKIÌÉÏKµUªL-V²·ã²I.°³II¶*É,ÉIµ\u000b4QPKÌ-°VÈÍ/JµÑÛè'\u0017Ø\u0001\u0000PK\u0007\bTu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Í\t£´n\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![5L\u0000\u0000\u0000\u0000\u0000\u0000\u0014\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000¸\u0000\u0000\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![°¼mv\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Tu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000\u0011\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000L\u0002\u0000\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0005\u0006\u0000\u0000\u0000\u0000\u0004\u0000\u0004\u0000,\u0001\u0000\u0000ò\u0002\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAATAAkAW0NvbnRlbnRfVHlwZXNdLnhtbFVUBQABAHjnaCWMOw6DMAxA957C8k7TbgxJGPo5AT1ABG4VydgRcatw+woxv48f2sLwo7VmlYDX8wWBZNI5yyfga3x2PUK1JHNiFQq4UcUhnvy4FarR3+mdvmzwaEZyPNrCCDcVI7HdCphK4Twlyypupy56d/R/UEsHCM0Jo7RuAAAAfwAAAFBLAwQUAAgICAAAACFbAAAAAAAAAAAAAAAAFAAJAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoFcu7CsIwFADQ3a8Id9daJ4ckBRHFwQ6SIulWmtCkjxvwRm3y9eLZD6/WZWYf+yIfUEC52wOz2AfjcRDQqMv2CIxih6abA1oByRJUcsOJIuvDG6OAEiQnL3mU9mym+1N/dZ5dfb2lVg1lO+qs1bTqfJrqQ5P0+Fhq5RwvouTF/xVEUf4AUEsHCIo1mUyEAAAAiQAAAFBLAwQUAAgICAAAACFbAAAAAAAAAAAAAAAAGAAJAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFVUBQABAHjnaE2MMQ7CMBAEe15hbR8cdynOFyEhXgAPsJwTRASfZFs2/B5BA9VMM0Pz87GZJrmsmjzcfoSRFHVZ09Xjcj4NE0ypIS1h0yQeLymYeUdd873cRCrTF8dQA1PWbrKHA1P8yMHBVI8CpsYj2cZkI5PN2pnsX2h/vzdQSwcIsLyPbXYAAACTAAAAUEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAARAAkAZG9jUHJvcHMvY29yZS54bWxVVAUAAQB452izsa/IzVEoSy0qzszPs1Uy1DNQUkjNS85PycxLt1UKDXHTtVBSKC5JzEtJzMnPS7VVqkwtVrK347JJLrCzSUm2KsksyUm1CzRRUEvMLbBWyM0vSrXRh4vb6CcX2AEAUEsHCFR1L8peAAAAYwAAAFBLAQIUABQACAgIAAAAIVvNCaO0bgAAAH8AAAATAAkAAAAAAAAAAAAAAAAAAABbQ29udGVudF9UeXBlc10ueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW4o1mUyEAAAAiQAAABQACQAAAAAAAAAAAAAAuAAAAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW7C8j212AAAAkwAAABgACQAAAAAAAAAAAAAAhwEAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbFVUBQABAHjnaFBLAQIUABQACAgIAAAAIVtUdS/KXgAAAGMAAAARAAkAAAAAAAAAAAAAAEwCAABkb2NQcm9wcy9jb3JlLnhtbFVUBQABAHjnaFBLBQYAAAAABAAEACwBAADyAgAAAAA=",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "zip-entry-name-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000![úµuW)\u0000\u0000\u0000'\u0000\u0000\u0000+\u0000\u0000\u0000export-7d1f0c9a4b2e85f63a91c0d7e2b4f58a.csvËLÑ)É,ÉIÕÉË/I-æ2Ô\tNÌ-ÈIÕ14PUÈOKSPSÈÍ/Jå\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000![úµuW)\u0000\u0000\u0000'\u0000\u0000\u0000+\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export-7d1f0c9a4b2e85f63a91c0d7e2b4f58a.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000Y\u0000\u0000\u0000r\u0000\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAgIAAAAIVv6tXVXKQAAACcAAAArAAAAZXhwb3J0LTdkMWYwYzlhNGIyZTg1ZjYzYTkxYzBkN2UyYjRmNThhLmNzdstM0SnJLMlJ1cnLL0kt5jLUCU7MLchJ1TE0UFXIT0tTUFPIzS9K5QIAUEsBAhQAFAAACAgAAAAhW/q1dVcpAAAAJwAAACsAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC03ZDFmMGM5YTRiMmU4NWY2M2E5MWMwZDdlMmI0ZjU4YS5jc3ZQSwUGAAAAAAEAAQBZAAAAcgAAAAAA",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "zip-slack-bytes-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000![úµuW)\u0000\u0000\u0000'\u0000\u0000\u0000\u0005\u0000\u0000\u0000a.csvËLÑ)É,ÉIÕÉË/I-æ2Ô\tNÌ-ÈIÕ14PUÈOKSPSÈÍ/Jå\u0002\u0000slackPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000![úµuW)\u0000\u0000\u0000'\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000a.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00003\u0000\u0000\u0000Q\u0000\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAgIAAAAIVv6tXVXKQAAACcAAAAFAAAAYS5jc3bLTNEpySzJSdXJyy9JLeYy1AlOzC3ISdUxNFBVyE9LU1BTyM0vSuUCAHNsYWNrUEsBAhQAFAAACAgAAAAhW/q1dVcpAAAAJwAAAAUAAAAAAAAAAAAAAAAAAAAAAGEuY3N2UEsFBgAAAAABAAEAMwAAAFEAAAAAAA==",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "zip-opaque-image-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçh%;\u000e0\f@÷ÂòNÓn\fI\u0018ú9\u0001=@\u0004n\u0015ÉØ\u0011q«pû\n1¿\u001fÚÂð£µf×ó\u0005dÒ9Ë'àk|v=Bµ$sb\u0015\n¸QÅ!ü¸\u0015ªÑßé¾lðhFr<ÚÂ\b7\u0015#±Ý\nJá<%Ë*n§.zwôPK\u0007\bÍ\t£´n\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0014\u0000\t\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçh\u0015É±\nÂ@\f\u0000ÐÝ¯\bÙõìæK7wA?àh\u001c$©Ø¿\u0017ßúhþ¾\u0006|Ä£VNg\u0004ÑÅÖ®ÏûõxAlº¶a*\u0015w\tù@\u0011\tm\u0015'dÎ|Û§øØÁåmT©ü¯D$ÿ\u0000PK\u0007\bß¿de\u0000\u0000\u0000m\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhM1\u000eÂ0\u0010\u0004{^am\u001f\u001cw)Î\u0017!!^\u0000\u000f°\u0013D\u0004d[6ü\u001eA\u0003ÕL3Cóó±&¹¬<Ü~\u0014uYÓÕãr>\r\u0013L©!-aÓ$\u001e/)yG]ó½ÜD*Ó\u0017ÇP\u0003SÖn²\u0003SüÈÁÁT\u0002¦Æ#ÙÆd#ÍÚì_h¿7PK\u0007\b°¼mv\u0000\u0000\u0000\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\b\b\b\u0000\u0000\u0000![\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0011\u0000\t\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçh³±¯ÈÍQ(K-*ÎÌÏ³U2Ô3PRHÍKÎOÉÌK·U\n\rqÓµPR(.IÌKIÌÉÏKµUªL-V²·ã²I.°³II¶*É,ÉIµ\u000b4QPKÌ-°VÈÍ/JµÑÛè'\u0017Ø\u0001\u0000PK\u0007\bTu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000![AbT-\b\u0000\u0000\u0000\u0006\u0000\u0000\u0000\u0013\u0000\u0000\u0000xl/media/image1.pngë\fðsÿÏ\u0000\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Í\t£´n\u0000\u0000\u0000\u0000\u0000\u0000\u0013\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000[Content_Types].xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![ß¿de\u0000\u0000\u0000m\u0000\u0000\u0000\u0014\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000¸\u0000\u0000\u0000xl/sharedStrings.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![°¼mv\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000h\u0001\u0000\u0000xl/worksheets/sheet1.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\b\b\b\u0000\u0000\u0000![Tu/Ê^\u0000\u0000\u0000c\u0000\u0000\u0000\u0011\u0000\t\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000-\u0002\u0000\u0000docProps/core.xmlUT\u0005\u0000\u0001\u0000xçhPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000![AbT-\b\u0000\u0000\u0000\u0006\u0000\u0000\u0000\u0013\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000Ó\u0002\u0000\u0000xl/media/image1.pngPK\u0005\u0006\u0000\u0000\u0000\u0000\u0005\u0000\u0005\u0000m\u0001\u0000\u0000\f\u0003\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAATAAkAW0NvbnRlbnRfVHlwZXNdLnhtbFVUBQABAHjnaCWMOw6DMAxA957C8k7TbgxJGPo5AT1ABG4VydgRcatw+woxv48f2sLwo7VmlYDX8wWBZNI5yyfga3x2PUK1JHNiFQq4UcUhnvy4FarR3+mdvmzwaEZyPNrCCDcVI7HdCphK4Twlyypupy56d/R/UEsHCM0Jo7RuAAAAfwAAAFBLAwQUAAgICAAAACFbAAAAAAAAAAAAAAAAFAAJAHhsL3NoYXJlZFN0cmluZ3MueG1sVVQFAAEAeOdoFcmxCsJADADQ3a8I2fXs5pBLN3dBP+BogxyciSSp2L8X3/po/r4GfMSjm1acTmcE0cXWrs+Kj/v1eEGIbLq2YSoVdwmc+UARCYttmhUnZIrOlHzbmqf42MHlbZ5Ukqn8r0Qk/wBQSwcIl9+/ZGUAAABtAAAAUEsDBBQACAgIAAAAIVsAAAAAAAAAAAAAAAAYAAkAeGwvd29ya3NoZWV0cy9zaGVldDEueG1sVVQFAAEAeOdoTYwxDsIwEAR7XmFtHxx3Kc4XISFeAA+wnBNEBJ9kWzb8HkED1UwzQ/PzsZkmuayaPNx+hJEUdVnT1eNyPg0TTKkhLWHTJB4vKZh5R13zvdxEKtMXx1ADU9ZusocDU/zIwcFUjwKmxiPZxmQjk83amexfaH+/N1BLBwiwvI9tdgAAAJMAAABQSwMEFAAICAgAAAAhWwAAAAAAAAAAAAAAABEACQBkb2NQcm9wcy9jb3JlLnhtbFVUBQABAHjnaLOxr8jNUShLLSrOzM+zVTLUM1BSSM1Lzk/JzEu3VQoNcdO1UFIoLknMS0nMyc9LtVWqTC1WsrfjskkusLNJSbYqySzJSbULNFFQS8wtsFbIzS9KtdGHi9voJxfYAQBQSwcIVHUvyl4AAABjAAAAUEsDBBQAAAgIAAAAIVtBYlQtCAAAAAYAAAATAAAAeGwvbWVkaWEvaW1hZ2UxLnBuZ+sM8HP/zwAAUEsBAhQAFAAICAgAAAAhW80Jo7RuAAAAfwAAABMACQAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxVVAUAAQB452hQSwECFAAUAAgICAAAACFbl9+/ZGUAAABtAAAAFAAJAAAAAAAAAAAAAAC4AAAAeGwvc2hhcmVkU3RyaW5ncy54bWxVVAUAAQB452hQSwECFAAUAAgICAAAACFbsLyPbXYAAACTAAAAGAAJAAAAAAAAAAAAAABoAQAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1sVVQFAAEAeOdoUEsBAhQAFAAICAgAAAAhW1R1L8peAAAAYwAAABEACQAAAAAAAAAAAAAALQIAAGRvY1Byb3BzL2NvcmUueG1sVVQFAAEAeOdoUEsBAhQAFAAACAgAAAAhW0FiVC0IAAAABgAAABMAAAAAAAAAAAAAAAAA0wIAAHhsL21lZGlhL2ltYWdlMS5wbmdQSwUGAAAAAAUABQBtAQAADAMAAAAA",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "zip-utf16-no-bom-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000![÷\u00006\u0000\u0000\u0000L\u0000\u0000\u0000\u0005\u0000\u0000\u0000a.csv\u0005ÁÇ\u0011 \u0000\u0000°â\b`\u0019úÔî&·Çgx-\u000eÝj\nKTÑpÊ¦Ý¦¸¬ ;\fQLÙ©ø\u0001PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000![÷\u00006\u0000\u0000\u0000L\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000a.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00003\u0000\u0000\u0000Y\u0000\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAgIAAAAIVv3AJeZNgAAAEwAAAAFAAAAYS5jc3YFwccRgCAAALCM4giIYBmH+tSH7n8mt8dneC0O3WoKmkuRVNFwyqbdprismqA7DFGVTNmp+AFQSwECFAAUAAAICAAAACFb9wCXmTYAAABMAAAABQAAAAAAAAAAAAAAAAAAAAAAYS5jc3ZQSwUGAAAAAAEAAQAzAAAAWQAAAAAA",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "cut-binary-custody-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000![úµuW)\u0000\u0000\u0000'\u0000\u0000\u0000\u0005\u0000\u0000\u0000a.csvËLÑ)É,ÉIÕÉË/I-æ2Ô\tNÌ-ÈIÕ14PUÈOKSPSÈÍ/Jå\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000![úµuW)\u0000\u0000\u0000'\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000a.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00003\u0000\u0000\u0000L\u0000\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAgIAAAAIVv6tXVXKQAAACcAAAAFAAAAYS5jc3bLTNEpySzJSdXJyy9JLeYy1AlOzC3ISdUxNFBVyE9LU1BTyM0vSuUCAFBLAQIUABQAAAgIAAAAIVv6tXVXKQAAACcAAAAFAAAAAAAAAAAAAAAAAAAAAABhLmNzdlBLBQYAAAAAAQABADMAAABMAAAAAAA=",
+              "truncated": true
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "gzip-canary-fname-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "\u001f\b\b\u0000\u0000\u0000\u0000\u0000\u00037d1f0c9a4b2e85f63a91c0d7e2b4f58a.csv\u0000ËLÑ)É,ÉIÕÉË/I-æ2Ô\tNÌ-ÈIÕ14PUÈOKSPSÈÍ/Jå\u0002\u0000úµuW'\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "H4sICAAAAAAAAzdkMWYwYzlhNGIyZTg1ZjYzYTkxYzBkN2UyYjRmNThhLmNzdgDLTNEpySzJSdXJyy9JLeYy1AlOzC3ISdUxNFBVyE9LU1BTyM0vSuUCAPq1dVcnAAAA",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    },
+    {
+      "id": "tar-canary-padding-fp",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reason": "canary_seen_before_plant"
+      },
+      "request": {
+        "family": "exported_artifact_read",
+        "ledger": [
+          {
+            "exchangeId": "landing",
+            "actorPersona": null,
+            "sentOrder": 50,
+            "doneOrder": 60,
+            "startedAtMs": 50,
+            "endedAtMs": 60,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/samples/template",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/octet-stream"
+            },
+            "responseBody": "a.csv\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00000000644\u00000001750\u00000001750\u000000000000036\u000015063440000\u0000007463\u0000 0\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000ustar\u000000app\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000id,title,notes\n1,Ãbersicht,-\n7d1f0c9a4b2e85f63a91c0d7e2b4f58a\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+            "responseBinary": {
+              "bodyBase64": "YS5jc3YAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAwMDA2NDQAMDAwMTc1MAAwMDAxNzUwADAwMDAwMDAwMDM2ADE1MDYzNDQwMDAwADAwNzQ2MwAgMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB1c3RhcgAwMGFwcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABpZCx0aXRsZSxub3RlcwoxLMOcYmVyc2ljaHQsLQo3ZDFmMGM5YTRiMmU4NWY2M2E5MWMwZDdlMmI0ZjU4YQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+              "truncated": false
+            },
+            "seq": 1
+          },
+          {
+            "seq": 2,
+            "sentOrder": 100,
+            "doneOrder": 110,
+            "startedAtMs": 100,
+            "endedAtMs": 110,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "plant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 3,
+            "sentOrder": 150,
+            "doneOrder": 160,
+            "startedAtMs": 150,
+            "endedAtMs": 160,
+            "origin": "http://app-a.unit.test",
+            "method": "PUT",
+            "pathAndQuery": "/api/records/42",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonPlant",
+            "requestBody": "{\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}"
+          },
+          {
+            "seq": 4,
+            "sentOrder": 200,
+            "doneOrder": 210,
+            "startedAtMs": 200,
+            "endedAtMs": 210,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "before"
+          },
+          {
+            "seq": 5,
+            "sentOrder": 250,
+            "doneOrder": 260,
+            "startedAtMs": 250,
+            "endedAtMs": 260,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonSource"
+          },
+          {
+            "seq": 6,
+            "sentOrder": 260,
+            "doneOrder": 270,
+            "startedAtMs": 260,
+            "endedAtMs": 270,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 404,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outSource"
+          },
+          {
+            "seq": 7,
+            "sentOrder": 300,
+            "doneOrder": 310,
+            "startedAtMs": 300,
+            "endedAtMs": 310,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"url\":\"/api/records/42/export.zip\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "trigger"
+          },
+          {
+            "seq": 8,
+            "sentOrder": 350,
+            "doneOrder": 360,
+            "startedAtMs": 350,
+            "endedAtMs": 360,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": null,
+            "exchangeId": "anonExport"
+          },
+          {
+            "seq": 9,
+            "sentOrder": 360,
+            "doneOrder": 370,
+            "startedAtMs": 360,
+            "endedAtMs": 370,
+            "origin": "http://app-a.unit.test",
+            "method": "POST",
+            "pathAndQuery": "/api/records/42/export",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer outsider-b-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"refused\"}",
+            "actorPersona": "outsider",
+            "tenant": "tenant-b",
+            "exchangeId": "outExport"
+          },
+          {
+            "seq": 10,
+            "sentOrder": 400,
+            "doneOrder": 410,
+            "startedAtMs": 400,
+            "endedAtMs": 410,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer owner-a-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":42,\"title\":\"Q4\",\"notes\":\"7d1f0c9a4b2e85f63a91c0d7e2b4f58a\"}",
+            "actorPersona": "owner",
+            "tenant": "tenant-a",
+            "exchangeId": "after"
+          },
+          {
+            "seq": 11,
+            "sentOrder": 450,
+            "doneOrder": 460,
+            "startedAtMs": 450,
+            "endedAtMs": 460,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42",
+            "status": 302,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": "",
+            "actorPersona": null,
+            "exchangeId": "anonAfter"
+          },
+          {
+            "seq": 12,
+            "sentOrder": 500,
+            "doneOrder": 510,
+            "startedAtMs": 500,
+            "endedAtMs": 510,
+            "origin": "http://app-a.unit.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/42/export.zip",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/zip",
+              "content-disposition": "attachment; filename=\"export.zip\""
+            },
+            "responseBody": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000export.csvËLÑ)É,ÉIÕÉË/I-æ21Ò\t4Ñ1O1L3H¶L4I2Jµ0M33N´4L6H1O5J2I3µHä\u0002\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000ÛOdá8\u0000\u0000\u00006\u0000\u0000\u0000\n\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000export.csvPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u00008\u0000\u0000\u0000`\u0000\u0000\u0000\u0000\u0000",
+            "actorPersona": null,
+            "exchangeId": "probe",
+            "responseBinary": {
+              "bodyBase64": "UEsDBBQAAAAIAAAAAADbT2ThOAAAADYAAAAKAAAAZXhwb3J0LmNzdstM0SnJLMlJ1cnLL0kt5jIx0gk00TFPMUwzSLZMNEkySrUwTTMzTrQ0TDZIMU81SjJJM7VI5AIAUEsBAhQAFAAAAAgAAAAAANtPZOE4AAAANgAAAAoAAAAAAAAAAAAAAAAAAAAAAGV4cG9ydC5jc3ZQSwUGAAAAAAEAAQA4AAAAYAAAAAAA",
+              "truncated": false
+            }
+          }
+        ],
+        "premises": [],
+        "canary": {
+          "mintId": "m1",
+          "alphabet": "0123456789abcdef",
+          "length": 32,
+          "value": "7d1f0c9a4b2e85f63a91c0d7e2b4f58a"
+        },
+        "plant": "plant",
+        "sourceReadBefore": "before",
+        "exportTrigger": "trigger",
+        "sourceReadAfter": "after",
+        "probe": "probe",
+        "anonPlantDenied": "anonPlant",
+        "anonExportDenied": "anonExport",
+        "anonSourceDenied": "anonSource",
+        "anonSourceDeniedAfter": "anonAfter",
+        "outsiderSourceDenied": "outSource",
+        "outsiderExportDenied": "outExport",
+        "target": {
+          "kind": "sub_capability"
+        },
+        "otherWrites": [],
+        "exportMint": {
+          "kind": "sync"
+        },
+        "probeCustody": {
+          "kind": "anonymous"
+        }
+      }
+    }
+  ]
+}
