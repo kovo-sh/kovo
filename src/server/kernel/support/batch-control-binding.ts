@@ -292,7 +292,11 @@ function answeredLeaves(e: HydratableEntry): readonly JsonLeaf[] | null {
   return answer.kind === 'parsed' ? idempotencyLeaves(answer.value) : []
 }
 
-/** Whether a body {@link decodedBody} cannot read is plain text: no encoding or escape hides what it spells. */
+/**
+ * Whether a body {@link decodedBody} cannot read is plain text: no encoding or escape hides what it spells. A backslash
+ * escape, any character or entity reference (`&amp;`, `&#111;`, one a DTD declares), and a CDATA section, comment or
+ * processing instruction that may split a word all may.
+ */
 function isPlainText(sealed: string, h: Headers): boolean {
   const [type = '', ...params] = contentType(h),
     format = declaredBodyFormat(type),
@@ -303,7 +307,9 @@ function isPlainText(sealed: string, h: Headers): boolean {
     headerValues(h, 'content-encoding').every(v => lower(String(v)) === 'identity') &&
     decodeRecordedBody(sealed).kind === 'text' &&
     !sealed.includes('\\') &&
-    !sealed.includes('&#')
+    !sealed.includes('&') &&
+    !sealed.includes('<!') &&
+    !sealed.includes('<?')
   )
 }
 

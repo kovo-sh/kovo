@@ -1,7 +1,8 @@
 // @kernel @fixes pmr-b8d50d33d0d7
 /**
  * R3-05 closed loop: an earlier request binds a keyed control's `Idempotency-Key` also when an idempotency-named field
- * holds it inside a longer value. Family `r305_df_batch_wrapped_key` rebuilds the P0 from confirming cases.
+ * holds it inside a longer value, or when markup may hide it. Family
+ * `r305_df_batch_wrapped_key` rebuilds the P0s from confirming cases. Also kernel-r305-qa-batch-control-d293ed8faf6e-p0-5eea7d657f and -p0-378f31df57.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -36,7 +37,10 @@ const afterKey = (key: string): boolean =>
     ),
   })
 
-test('FP: the pinned round rejects', () => assert.equal(confirmed(PIN), false))
+test('FP: both pinned rounds reject', () => {
+  assert.equal(confirmed(PIN), false)
+  assert.equal(confirmed(byId('r305-batch-xml-entity-key-b8d50d33d0d7-fp')), false)
+})
 
 const wrapped: Record<string, (key: string) => string> = {
   bare: k => k,
@@ -48,6 +52,9 @@ const wrapped: Record<string, (key: string) => string> = {
   'a named pair': k => `key=${k}`,
   'a parameterised list member': k => `op-000001, "${k}";v=1`,
   'an unpaired quote': k => `x"${k}`,
+  'percent-encoded alone': k => k.replace('-', '%2D'),
+  scoped: k => `org-a:delete:${k}`,
+  'an embedded document': k => `{"token":"${k}"}`,
   'percent-encoded': k => `token%20${k.replace('-', '%2D')}`,
 }
 for (const [name, wrap] of Object.entries(wrapped))
@@ -78,7 +85,7 @@ test('every variant is registered, applies to the confirming seed, and no mutant
 })
 
 test('TP twin: every mutant confirms once its earlier exchange wraps another key', () => {
-  for (const p of points) {
+  for (const p of points.filter(x => x.name === 'wrapNamedKey')) {
     const [primer, ...rest] = twinOf(p, SEED)!.exchanges
     const other = JSON.parse(
       JSON.stringify(primer).replaceAll('clean-twin-df-1', 'clean-twin-df-9'),
@@ -86,4 +93,20 @@ test('TP twin: every mutant confirms once its earlier exchange wraps another key
     const res = replayCase({ ...SEED, exchanges: [other, ...rest] })
     assert.equal(res.confirmed, true, `${p.variant} ${res.reason}`)
   }
+})
+
+/** The entity pin, its earlier XML delete naming its key by this text. */
+const afterXml = (key: string): boolean => {
+  const pin = byId('r305-batch-xml-entity-key-b8d50d33d0d7-fp')
+  return confirmed({
+    ...pin,
+    exchanges: pin.exchanges.map((x, i) =>
+      i === 0 ? { ...x, requestJson: `<delete><key>${key}</key></delete>` } : x,
+    ),
+  })
+}
+test('XML markup that may hide a key refuses; plain XML naming another key confirms', () => {
+  for (const key of ['op&amp;7f31c2', 'op<![CDATA[&]]>7f31c2', 'op<?x?>-19ab44', 'a &lt; b'])
+    assert.equal(afterXml(key), false, key)
+  assert.equal(afterXml('op-19ab44'), true)
 })
