@@ -88,7 +88,10 @@ test('persona test with the local Kovo down: the remediation command is kovo set
 
 test('a KOVO_HOME setup also gets the command, through a connection resolved without the environment', async t => {
   const home = join(setUpHome(t), '.kovo')
-  const conn = { ...localConnection({ env: {}, homedir: tempHome(t) }, home), token: 'a'.repeat(64) }
+  const conn = {
+    ...localConnection({ env: {}, homedir: tempHome(t) }, home),
+    token: 'a'.repeat(64),
+  }
   const ctx = {
     env: { KOVO_HOME: home },
     homedir: tempHome(t),
