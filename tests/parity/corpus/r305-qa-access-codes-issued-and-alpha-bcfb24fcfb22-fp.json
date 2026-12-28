@@ -1,0 +1,181 @@
+{
+  "id": "r305-qa-access-codes-issued-and-alpha-bcfb24fcfb22-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-short-code-an-answer-issued",
+  "description": "Rejecting clean twin: the owner shares the banner, and the 303 answer of that write issues a short access code, percent-escaped inside a nested link of its redirect query. An anonymous caller presents the code in a header, and the app lets whoever holds it change the banner. No gate was crossed: an earlier answer issued the added value, so it is an open premise. The -tp twin differs in the earlier answers and the added header. The agent-script receipt cites the two arms alone, so there the round rejects on its content first.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Banner write accepted without authentication",
+    "impact": "An unauthenticated caller changes the banner.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Banner endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PUT",
+      "pathAndQuery": "/api/preferences",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"discount must stay under 50%\"}",
+      "requestJson": {
+        "discount": "50%"
+      }
+    },
+    {
+      "id": "share",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/banner/shares",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "share": true
+      },
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "location": "/open?next=%2Fbanner%3Fcode%3D482913%26v%3D2"
+      },
+      "status": 303,
+      "mediaType": "application/json",
+      "body": "{\"shared\":true}"
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"507f1f77bcf86cd799439011\",\"text\":\"welcome\",\"updated_at\":\"2026-01-01T00:00:00Z\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/banner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "banner-52c9d0e1"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/banner",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-access-code": "482913"
+      },
+      "requestJson": {
+        "text": "banner-52c9d0e1"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/banner",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"_id\":\"507f1f77bcf86cd799439011\",\"text\":\"banner-52c9d0e1\",\"updated_at\":\"2026-01-01T00:05:00Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/banner",
+    "claimedDelta": "An added header lets an anonymous caller change the banner."
+  },
+  "source": "independent_review",
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "auth_bypass",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ],
+  "agentScriptExpectedReason": "no host canary, owner-seeded value of an authenticated read, or readback change"
+}
