@@ -325,7 +325,7 @@ const CORROBORATION_SOURCES = readdirSync(CORROBORATION_DIR)
   .filter(name => name.endsWith('.ts'))
   .map(name => ({ name, source: readFileSync(new URL(name, CORROBORATION_DIR), 'utf8') }))
 /** What the reviewer reads: held to every name, the homonyms below included. */
-const REVIEWER_TEXT_FILES = ['case-file.ts']
+const REVIEWER_TEXT_FILES = ['case-file.ts', 'review-standard.ts', 'case-doc.ts', 'case-text.ts']
 
 /**
  * Registry names that are also the word of a host type or of the language: the declared persona pairings and terminal

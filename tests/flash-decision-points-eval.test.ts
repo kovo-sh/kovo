@@ -486,6 +486,9 @@ describe('--if-changed', () => {
       'scripts/lib/flash-dx-eval-transport.mts',
       'src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts', // only a scenario file imports it
       'src/server/verify/policy-corroboration/case-file.ts',
+      'src/server/verify/policy-corroboration/review-standard.ts',
+      'src/server/verify/policy-corroboration/case-doc.ts',
+      'src/server/verify/policy-corroboration/case-text.ts',
       'src/server/engine/coding-swarm/worker-checkpoint.ts',
       'tests/fixtures/c111-open-by-design/apps/fleet-go/README.md',
     ])

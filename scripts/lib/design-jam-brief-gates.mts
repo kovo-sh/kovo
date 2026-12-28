@@ -98,7 +98,14 @@ const STREAM_CAP = 4 // kovo-cap: render:lane=design-jam-brief-lint (/design-jam
 /** Lease path markers of LLM-visible surfaces (SDK, case file, SDK docs, error cards, prompts). */
 const LLM_FACING_PATH_MARKERS = Object.freeze({
   substrings: ['kovo-sdk-'],
-  basenames: ['swarm-floor.ts', 'case-file.ts', 'prove-sdk-docs.ts'],
+  basenames: [
+    'swarm-floor.ts',
+    'case-file.ts',
+    'case-doc.ts',
+    'case-text.ts',
+    'review-standard.ts',
+    'prove-sdk-docs.ts',
+  ],
   segments: ['prompts'],
 })
 
