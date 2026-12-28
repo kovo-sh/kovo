@@ -174,6 +174,7 @@ const SEAM_COUNTERS = [
   'policy.review.actor_identity_reads',
   'policy.review.owner_identity_reads',
   'policy.review.excluded.already_acquitted',
+  'policy.review.excluded.highest_ranked_actor_only',
   'policy.review.excluded.unwitnessed_source_only',
   'policy.review.pollution_fork_scoped',
   'policy.blind_judge.offline_only',

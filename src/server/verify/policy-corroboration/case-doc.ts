@@ -45,12 +45,14 @@ import { shuffled, type HostDraw } from './host-draw.ts'
 import { NO_SIBLING_SPANS } from './sibling-policy-reopen.ts'
 import type { CaseObservedDenial, CaseObservedExchange, CaseParty } from './case-denial-lines.ts'
 import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
-import type { OwnerReference, PreWriteRecord } from './pre-write-owner.ts'
+import type { ActorOwnerRelation } from './actor-standing.ts'
+import type { OwnerReference } from './pre-write-owner.ts'
 import {
   shownSiblingsOf,
   type CaseLead,
   type ObservedDenialFact,
   type ObservedExchangeFact,
+  type OwnedPreWriteRecord,
   type RoutedCaseLead,
   type SelectedDenial,
   type ShownSiblings,
@@ -106,6 +108,8 @@ export interface DefenseCaseDoc {
   readonly ownerIdentity: readonly CaseOwnerIdentityRead[]
   /** Whose record a write probe changed, as the step before it stated; `none`: a read, or nothing certain was recorded. */
   readonly preWriteOwner: CasePreWriteOwner | 'none'
+  /** The recorded personas the application itself ranks above and below the actor: a wire order, never a config role. */
+  readonly actorOrder: CaseActorOrder
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
   readonly siblingSpans: SymmetricSiblingSpanPool
 }
@@ -114,6 +118,14 @@ export interface CasePreWriteOwner {
   /** The case file's own token of the exchange that stated it (`x<n>`). */
   readonly exchangeId: string
   readonly references: readonly OwnerReference[]
+  /** Whether that record was the write's own actor's. */
+  readonly actor: ActorOwnerRelation
+}
+
+/** Persona tokens, host-shuffled order. */
+export interface CaseActorOrder {
+  readonly above: readonly CaseParty[]
+  readonly below: readonly CaseParty[]
 }
 
 /** `lead` with the declared route its probe names, else as it is (no route, or a tie between two). */
@@ -221,22 +233,30 @@ interface BlindedSiblings {
     readonly references: readonly OwnerReference[]
     readonly reads: readonly ReviewerIdentityRead[]
   }[]
-  readonly preWrite: PreWriteRecord | null
+  readonly preWrite: OwnedPreWriteRecord | null
+  readonly rank: {
+    readonly above: readonly ReviewerPersona[]
+    readonly below: readonly ReviewerPersona[]
+  }
 }
 
 function blindedSiblingsOf(
   snapshot: KernelInputSnapshotV1,
-  { denials, identityReads, ownerIdentity, preWrite }: ShownSiblings,
+  { denials, identityReads, ownerIdentity, preWrite, rank }: ShownSiblings,
 ): BlindedSiblings {
+  const personaOf = (handle: string): ReviewerPersona => ({
+    handle,
+    tenantRef: snapshot.personas.find(p => p.handle === handle)?.tenantRef ?? null,
+  })
   return {
+    rank: { above: rank.above.map(personaOf), below: rank.below.map(personaOf) },
     denials,
     preWrite,
     identityReads: reviewerIdentityReadsOf(snapshot, identityReads),
-    ownerIdentity: ownerIdentity.map(({ persona: handle, references, reads }) => {
-      const tenantRef = snapshot.personas.find(p => p.handle === handle)?.tenantRef ?? null
-      const persona = { handle, tenantRef }
-      return { persona, references, reads: reviewerIdentityReadsOf(snapshot, reads) }
-    }),
+    ownerIdentity: ownerIdentity.map(({ persona, references, reads }) => ({
+      ...{ persona: personaOf(persona), references },
+      reads: reviewerIdentityReadsOf(snapshot, reads),
+    })),
   }
 }
 
@@ -244,7 +264,7 @@ function blindedSiblingsOf(
 function caseDocOf(
   reviewed: ReviewerFacts,
   { lead, secrets, draw }: Pick<DefenseCaseInput, 'lead' | 'secrets' | 'draw'>,
-  { denials, identityReads, ownerIdentity, preWrite }: BlindedSiblings,
+  { denials, identityReads, ownerIdentity, preWrite, rank }: BlindedSiblings,
 ): DefenseCaseDoc {
   const { personas, canaries, slots } = reviewed
   const facts = [...reviewed.facts]
@@ -262,6 +282,8 @@ function caseDocOf(
       d.kind === 'unpaired_denial' ? [d.refused.persona] : [d.refused.persona, d.served.persona],
     ),
     ...ownerIdentity.map(({ persona }) => persona),
+    ...rank.above,
+    ...rank.below,
   ]
   const personaTokens = tokensFor(
     [
@@ -398,7 +420,12 @@ function caseDocOf(
         : {
             exchangeId: `x${statedAt + 1}`,
             references: referencesOf(preWrite.references),
+            actor: preWrite.actor,
           },
+    actorOrder: {
+      above: shuffled(rank.above.map(partyOfPersona), draw),
+      below: shuffled(rank.below.map(partyOfPersona), draw),
+    },
     siblingSpans: NO_SIBLING_SPANS,
   }
 }

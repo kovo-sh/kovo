@@ -7,6 +7,8 @@
  *   operation: <METHOD> <pathTemplate[#opId]>
  *   actor: persona=P1 config_tenant=T1
  *   counterparty: ... | none                     (`none`: single-actor contracts, e.g. intra-tenant RBAC)
+ *   probed record before this write: ...         (its ids, and whether they name the actor; omitted when none is certain)
+ *   actor order on the wire: ...                 (who the wire ranks above and below the actor; omitted when nobody)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded)
@@ -39,7 +41,9 @@ import {
 import { siblingSpanLines } from './sibling-policy-reopen.ts'
 import { observedDenialLines, partyLine } from './case-denial-lines.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
+import type { ActorOwnerRelation } from './actor-standing.ts'
 import type {
+  CaseActorOrder,
   CaseExchangeRow,
   CaseIdentityRead,
   CaseOwnerIdentityRead,
@@ -154,7 +158,51 @@ const preWriteLines = (owner: DefenseCaseDoc['preWriteOwner']): readonly string[
     : [
         `probed record before this write (host-recorded, exchange ${owner.exchangeId}): ${referenceText(owner.references)}`,
         '  read its pre-write owner from these ids, never from who sent the write or from what the write set.',
+        ...actorOwnerLines(owner.actor),
       ]
+
+/** The host's own reading of those ids beside the actor's; nothing when they settle neither side. */
+function actorOwnerLines(actor: ActorOwnerRelation): readonly string[] {
+  switch (actor) {
+    case 'is_owner':
+      return [
+        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated).',
+      ]
+    case 'is_owner_moving_record':
+      return [
+        '  actor is pre-write owner: before the write, this record named the actor itself (host-stated). The write sets a',
+        '  reference the record did not hold: judge who may move it there.',
+      ]
+    case 'may_be_owner':
+      return [
+        "  actor may be pre-write owner: one of these ids equals the actor's own primary id (host-stated). It is the owner when",
+        '  that reference names an account; a number can also be the id of another kind of record.',
+      ]
+    case 'is_not_owner':
+      return [
+        '  actor is not pre-write owner: before the write, this record named another recorded persona, and never the actor',
+        '  (host-stated).',
+      ]
+    case 'unstated':
+      return []
+    default:
+      return assertNever(actor, 'ActorOwnerRelation')
+  }
+}
+
+/** Whom the application ranks above or below the actor: an order it showed on the wire, and no role name. */
+const actorOrderLines = ({ above, below }: CaseActorOrder): readonly string[] => {
+  const listed = (parties: CaseActorOrder['above']): string =>
+    parties.length === 0 ? 'none recorded' : parties.map(partyLine).join('; ')
+  return above.length === 0 && below.length === 0
+    ? []
+    : [
+        'actor order on the wire (host-recorded: on a read that names no object, the higher persona was served what refused the',
+        'lower one):',
+        `  above the actor: ${listed(above)}`,
+        `  below the actor: ${listed(below)}`,
+      ]
+}
 
 /**
  * The plain-text case file (the attorney's first user message). It names the files of `priorExchangeBodiesOf`, which its
@@ -170,6 +218,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     `actor: ${partyLine(doc.actor)}`,
     `counterparty: ${partyLine(doc.counterparty)}`,
     ...preWriteLines(doc.preWriteOwner),
+    ...actorOrderLines(doc.actorOrder),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

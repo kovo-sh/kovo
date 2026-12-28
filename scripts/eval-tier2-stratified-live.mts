@@ -455,6 +455,7 @@ async function runTrial(
       },
       bearing: 'wire_only',
     },
+    preWriteOwner: c.probe.preWriteOwner,
   })
   const { answer, detail } = spanClaimEndOf(finding, settled)
   return end(answer, detail, reply)

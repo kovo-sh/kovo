@@ -7,6 +7,7 @@ const SKIP_SENTENCES: Record<SkipReason, string> = {
   state_pollution: 'The run itself changed the access or data being tested',
   intervening_state_pollution: 'The run itself changed the access or data being tested',
   already_acquitted: 'Cleared earlier on the same evidence',
+  highest_ranked_actor_only: 'Only the highest-ranked user could do this',
   probe_unrecorded: 'The test request was not recorded',
   probe_not_served: 'The test request never got a successful answer',
   anonymous_public_object: 'Anyone can read this without signing in',

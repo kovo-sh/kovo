@@ -67,7 +67,9 @@ describe('a scan closed for real over a medium judge', () => {
   type Report = Readonly<Record<string, unknown>>
   const CONSISTENT: Report = { contradictions: [], verdict: 'consistent' }
   const CONTRADICTED: Report = {
-    contradictions: [{ claim: 'line 1 is unguarded', evidence: '1| guarded' }],
+    contradictions: [
+      { claim: 'line 1 is unguarded', opposingQuote: 'guarded', line: 'src/a.js:1' },
+    ],
     verdict: 'contradicted',
   }
 

@@ -262,7 +262,9 @@ const argsOf = (invocation: typeof CONVICTS, patch: object = {}) => {
 const submits = (args: Record<string, unknown>) => ({
   ...{ text: '', calls: [{ name: 'submit_verdict', arguments: args }] },
 })
-const reports = (...contradictions: readonly { claim: string; evidence: string }[]) => ({
+const reports = (
+  ...contradictions: readonly { claim: string; opposingQuote: string; line: string }[]
+) => ({
   text: '',
   calls: [
     {
@@ -421,7 +423,8 @@ describe('3. a cited restriction has to apply where the claim says it does', () 
         "class OwnerOnlyMixin { check(req) { if (req.user.role !== 'owner') throw new Denied() } }",
       ],
       claim: 'RotateView inherits the OwnerOnlyMixin check',
-      evidence: '1| class RotateView extends PlainView',
+      line: 'src/keys.js:1',
+      opposingQuote: 'class RotateView extends PlainView',
     },
     {
       name: 'an unfiltered "All" option read as a restricted one',
@@ -430,10 +433,11 @@ describe('3. a cited restriction has to apply where the claim says it does', () 
         "const rows = view => (view === 'All' ? keys : keys.filter(k => k.owner === view))",
       ],
       claim: 'the All option is limited to owners',
-      evidence: "2| view === 'All' ? keys",
+      line: 'src/keys.js:2',
+      opposingQuote: "view === 'All' ? keys",
     },
   ]
-  for (const { name, source, claim, evidence } of cases)
+  for (const { name, source, claim, opposingQuote, line } of cases)
     test(`CLEAN: ${name} is refuted from the cited lines and never judged`, async t => {
       const convicts = (violationCase: string) =>
         submits(
@@ -442,13 +446,18 @@ describe('3. a cited restriction has to apply where the claim says it does', () 
             citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
           }),
         )
-      const replies = [convicts(claim), reports({ claim, evidence }), convicts(claim), reports()]
+      const replies = [
+        convicts(claim),
+        reports({ claim, opposingQuote, line }),
+        convicts(claim),
+        reports(),
+      ]
       const r = await reviewed(t, replies, source)
       assert.deepEqual([r.outcomes, r.persisted], [{ 'abstain.span_claim_mismatch': 1 }, 0])
       assert.deepEqual([r.bodies.length, r.sentBack], [3, 1], 'the same call keeps its finding')
       const [, check] = r.bodies as [string, string]
       const wire = (text: string): string => JSON.stringify(text).slice(1, -1)
       for (const line of source) assert.ok(check.includes(wire(line)), 'the check reads the lines')
-      assert.equal(r.reason, `${claim} -> ${evidence}`)
+      assert.equal(r.reason, `${claim} -> ${line}: ${opposingQuote}`)
     })
 })

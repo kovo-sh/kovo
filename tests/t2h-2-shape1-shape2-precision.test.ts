@@ -71,7 +71,7 @@ describe('2. a cited restriction has to run where the claim says', () => {
     ]))
 })
 
-type Contradiction = Readonly<{ claim: string; evidence: string }>
+type Contradiction = Readonly<{ claim: string; opposingQuote: string; line: string }>
 
 /** One run closed for real over `source`; the loopback model convicts with `claim` and the check answers `contradictions`. */
 async function judged(
@@ -123,7 +123,10 @@ describe('3. a refuted citation never settles, and its true twin does', () => {
       source: ['class Rotate extends Plain { post(u) { return rotate(u) } }', SCOPED],
       claim: 'Rotate inherits the OwnerScope filter and bypasses it',
       contradictions: [
-        { claim: 'Rotate inherits OwnerScope', evidence: '1| class Rotate extends Plain' },
+        {
+          claim: 'Rotate inherits OwnerScope',
+          ...{ opposingQuote: 'class Rotate extends Plain', line: 'src/keys.js:1' },
+        },
       ],
       expected: { outcomes: MISMATCH, persisted: 0 },
     },
@@ -135,7 +138,10 @@ describe('3. a refuted citation never settles, and its true twin does', () => {
       ],
       claim: 'the gated option withholds these keys from members',
       contradictions: [
-        { claim: 'withholds these keys from members', evidence: '1| view === "All" ? keys' },
+        {
+          claim: 'withholds these keys from members',
+          ...{ opposingQuote: 'view === "All" ? keys', line: 'src/keys.js:1' },
+        },
       ],
       expected: { outcomes: MISMATCH, persisted: 0 },
     },

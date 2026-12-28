@@ -42,6 +42,7 @@ export interface AddressedDenial {
  * `judged` verdict persists each for post-run audit.
  */
 export interface DefenseAttorneyReply extends SourceReviewFacts {
+  /** For a violation, also why the cited restriction denies this actor's role or class; the span-claim check tests it. */
   readonly violationCase: string
   readonly steelmanDefense: string
   /** Each names a refusal its case file offered (`[]`: none was offered, or the call answered none). */

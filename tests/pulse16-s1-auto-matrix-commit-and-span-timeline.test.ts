@@ -36,6 +36,7 @@ const leadDoc: DefenseCaseDoc = {
   actor: P1,
   counterparty: P2,
   preWriteOwner: 'none',
+  actorOrder: { above: [], below: [] },
   siblingSpans: NO_SIBLING_SPANS,
   timeline: [
     {

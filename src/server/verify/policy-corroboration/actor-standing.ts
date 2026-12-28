@@ -1,0 +1,220 @@
+/**
+ * Where the recorded wire places the probe's actor, as host facts a reader is told and the host gates read:
+ *   - {@link actorOwnerRelationOf}: whether the record a write changed was the actor's own before the write;
+ *   - {@link actorWireRankOf}: which recorded personas the application itself ranks above and below the actor.
+ *
+ * Structure and value alone, never a field, role or status wordlist, and never the config role: nobody checked that against
+ * the application. A number is an id of any kind of record, so by itself it never settles whose record it was.
+ */
+import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
+import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
+import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import type { RequestObject } from './denial-object-binding.ts'
+import { readOwnExactId } from './exact-id.ts'
+import { argumentReadingsOf } from './exact-object-args.ts'
+import {
+  foldedName,
+  referentOf,
+  type OwnerReference,
+  type PreWriteRecord,
+} from './pre-write-owner.ts'
+import { namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
+import type { ObservedDenialFact } from './sibling-facts.ts'
+import {
+  decodedRequestOf,
+  dominatesOnWire,
+  isAnonymousKisFact,
+  isPolicyRefusalOf,
+  isRestrictedOnWire,
+  objectArgsOf,
+  principalOf,
+  sameOperationFactsOf,
+  statusMayHaveLanded,
+} from './wire-facts.ts'
+
+/**
+ * Whether the actor owned the record a write changed, before the write:
+ *   - `is_owner`: the record named the actor and no other recorded persona, and it is certain that it named an account;
+ *   - `is_owner_moving_record`: the same, but the write sets one of the record's references to another value;
+ *   - `may_be_owner`: a reference equals the actor's own id, but may be the id of another kind of record;
+ *   - `is_not_owner`: another recorded persona is certainly the owner, and no reference states an id of the actor;
+ *   - `unstated`: nothing recorded settles it.
+ */
+export type ActorOwnerRelation =
+  | 'is_owner'
+  | 'is_owner_moving_record'
+  | 'may_be_owner'
+  | 'is_not_owner'
+  | 'unstated'
+
+type PersonaProbe = KisFact & { readonly actorPersona: string }
+
+/** The pre-write exchange created the record: a write whose path does not name the record's own id yet. */
+const createdRecord = (stated: KisFact, objectIds: ReadonlySet<string>): boolean =>
+  !decodedRequestOf(stated).isReadOperation &&
+  !stated.path.split('/').some(segment => objectIds.has(selfIdNorm(segment)))
+
+const objectIdsOf = ({ bindings, innermost }: RequestObject): ReadonlySet<string> =>
+  new Set([...(innermost === null ? [] : (bindings.get(innermost) ?? []))].map(selfIdNorm))
+
+/** The nested record behind `reference` also states an identity of `persona`, so it is an account and no other record. */
+function nestedAccountOf(
+  snapshot: KernelInputSnapshotV1,
+  stated: KisFact,
+  persona: string,
+  { name, value }: OwnerReference,
+): boolean {
+  const distinctive = [...namingIdentitiesOf(snapshot, persona)].filter(i => !isNumericSegment(i))
+  return [...standaloneRecordsOf(stated)].some(
+    ([path, record]) =>
+      foldedName(path.split('.').at(-1) ?? '') === name &&
+      readOwnExactId(record) === value &&
+      Object.values(record).some(v => distinctive.includes(selfIdNorm(v))),
+  )
+}
+
+/** The write sets a reference the record did not hold with that value, or the host cannot read what it sets. */
+function movesRecord(
+  probe: KisFact,
+  references: readonly OwnerReference[],
+  objectIds: ReadonlySet<string>,
+): boolean {
+  const sent = argumentReadingsOf(objectArgsOf(probe, decodedRequestOf(probe)) ?? undefined)
+  if (sent === null) return decodedRequestOf(probe).argSlots.length > 0
+  const before = new Map(references.map(({ name, value }) => [name, value]))
+  return [...sent].some(([path, readings]) => {
+    const referent = referentOf(path)
+    const held = before.get(referent ?? foldedName(path.split('.').at(-1) ?? ''))
+    if (referent === null && held === undefined) return false
+    return !readings.some(value => value === held || objectIds.has(value))
+  })
+}
+
+/** How the record `before` a write relates to the write's own actor. */
+export function actorOwnerRelationOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: PersonaProbe,
+  before: PreWriteRecord,
+  probed: RequestObject,
+  /** The primary ids each recorded persona's own self records state (`recordedPrincipalIdsOf`). */
+  principalIds: ReadonlyMap<string, ReadonlySet<string>>,
+): ActorOwnerRelation {
+  const stated = snapshot.facts.find(f => f.exchangeId === before.exchangeId)
+  const own = principalIds.get(probe.actorPersona)
+  if (stated === undefined || own === undefined || own.size === 0) return 'unstated'
+  const { references } = before
+  const objectIds = objectIdsOf(probed)
+  const holdersOf = ({ value }: OwnerReference): readonly string[] =>
+    [...principalIds].flatMap(([handle, ids]) => (ids.has(value) ? [handle] : []))
+  const named = new Set(references.flatMap(holdersOf))
+  /** `persona` alone is named, and by an account reference: it created the record, or its only reference is no bare serial. */
+  const isCertainOwner = (persona: string): boolean => {
+    if (named.size !== 1 || !named.has(persona)) return false
+    if (stated.actorPersona === persona && createdRecord(stated, objectIds)) return true
+    const [only, ...others] = references
+    return (
+      only !== undefined &&
+      others.length === 0 &&
+      (!isNumericSegment(only.value) || nestedAccountOf(snapshot, stated, persona, only))
+    )
+  }
+  if (named.has(probe.actorPersona)) {
+    if (!isCertainOwner(probe.actorPersona)) return 'may_be_owner'
+    return movesRecord(probe, references, objectIds) ? 'is_owner_moving_record' : 'is_owner'
+  }
+  return [...named].some(isCertainOwner) ? 'is_not_owner' : 'unstated'
+}
+
+/**
+ * The recorded personas the application ranks above and below the actor: on a read naming no object, one was served what
+ * refused the other, and no recorded read shows the reverse. A persona in neither list was not ranked.
+ */
+export interface ActorWireRank {
+  readonly above: readonly string[]
+  readonly below: readonly string[]
+}
+
+/** The run-wide object-free reads that served `winner` and refused `loser` the very same request. */
+const refusedBeside = (
+  { origin }: Pick<KisFact, 'origin'>,
+  denials: readonly ObservedDenialFact[],
+  winner: string,
+  loser: string,
+): boolean =>
+  denials.some(
+    d =>
+      d.kind === 'route_denial' &&
+      decodeProtocolRequest({ origin, method: d.method, path: d.refused.path }).isReadOperation &&
+      foldStatus(d.refused.status).kind === 'forbidden' &&
+      d.refused.path === d.served.path &&
+      d.served.persona.handle === winner &&
+      d.refused.persona.handle === loser,
+  )
+
+export function actorWireRankOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: PersonaProbe,
+  denials: readonly ObservedDenialFact[],
+): ActorWireRank {
+  const actor = probe.actorPersona
+  const peers = snapshot.personas.map(p => p.handle).filter(handle => handle !== actor)
+  const outranks = (winner: string, loser: string): boolean =>
+    dominatesOnWire(snapshot, winner, { ...probe, actorPersona: loser }) ||
+    refusedBeside(probe, denials, winner, loser)
+  const order = peers.map(peer => ({
+    peer,
+    isAbove: outranks(peer, actor),
+    isBelow: outranks(actor, peer),
+  }))
+  // Each served what refused the other: two separate surfaces, not a rank.
+  return {
+    above: order.filter(o => o.isAbove && !o.isBelow).map(o => o.peer),
+    below: order.filter(o => o.isBelow && !o.isAbove).map(o => o.peer),
+  }
+}
+
+/** The application refused `actor` a request that names no object: a role line drawn against it. */
+const isRefusedRoleLine = (denials: readonly ObservedDenialFact[], actor: string): boolean =>
+  denials.some(
+    d =>
+      (d.kind === 'route_denial' || d.kind === 'unpaired_denial') &&
+      d.refused.persona.handle === actor &&
+      outcomeIsAuthDenial(foldStatus(d.refused.status)),
+  )
+
+/**
+ * The write shows only that the highest-ranked recorded persona of its tenant may run the operation: every other recorded
+ * persona of that tenant ranks below the actor on the wire, at least one of them was refused this operation, and none was
+ * served it. The role line then held for everyone it can be shown to restrict. Any recorded refusal of the actor itself, a
+ * persona the wire did not rank, or an object of another tenant leaves the case to the reviewer.
+ */
+export function isHighestRankedOnly(
+  snapshot: KernelInputSnapshotV1,
+  probe: PersonaProbe,
+  denials: readonly ObservedDenialFact[],
+  /** The recorded personas the host attests as owners of the probed object. */
+  owners: ReadonlySet<string>,
+): boolean {
+  if (decodedRequestOf(probe).isReadOperation) return false
+  const actor = principalOf(snapshot, probe)
+  if (actor.tenant === null || isRestrictedOnWire(snapshot, probe)) return false
+  if (isRefusedRoleLine(denials, probe.actorPersona)) return false
+  const tenantOf = (handle: string): string | null =>
+    snapshot.personas.find(p => p.handle === handle)?.tenantRef ?? null
+  if ([...owners].some(owner => tenantOf(owner) !== actor.tenant)) return false
+  const { below } = actorWireRankOf(snapshot, probe, denials)
+  const peers = snapshot.personas.filter(
+    p => p.handle !== probe.actorPersona && p.tenantRef === actor.tenant,
+  )
+  if (!peers.every(p => below.includes(p.handle))) return false
+  const others = sameOperationFactsOf(snapshot, probe).filter(
+    f => f.actorPersona !== probe.actorPersona && !isAnonymousKisFact(snapshot, f),
+  )
+  const isRefusal = (f: KisFact): boolean => isPolicyRefusalOf(snapshot, f, probe)
+  return (
+    others.some(f => isRefusal(f) && below.includes(f.actorPersona ?? '')) &&
+    !others.some(f => statusMayHaveLanded(f.status) && !isRefusal(f))
+  )
+}

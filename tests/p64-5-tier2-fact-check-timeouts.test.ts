@@ -262,7 +262,7 @@ test('the probe’s bodies are stated once, and every other step keeps its own',
       } = doc.timeline.find(s => s.step === step.step)!
       assert.deepEqual(step, {
         ...{ step: at, exchangeId, slot: 'probe', method, path, status, party: row.party },
-        fork: 'unattested',
+        ...{ fork: 'unattested', database: 'unattested' },
         same_as_top_level_probe: true,
       })
     } else {

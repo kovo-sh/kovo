@@ -25,11 +25,11 @@ import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-cl
 type Report = Readonly<Record<string, unknown>>
 
 const NOTE = 'matching the cited lines'
-const REAL = { claim: 'line 3 is guarded', evidence: '3| return rows' }
+const REAL = { claim: 'line 3 is guarded', opposingQuote: 'return rows', line: 'src/a.js:3' }
 /** The mechanical mistake: a confirming note filed as a contradiction, as a bare string or as an entry. */
 const NOTED: Report = { contradictions: [NOTE], verdict: 'consistent' }
 const NOTED_ENTRY: Report = {
-  contradictions: [{ claim: 'line 3 has no guard', evidence: NOTE }],
+  contradictions: [{ claim: 'line 3 has no guard', opposingQuote: NOTE, line: 'src/a.js:3' }],
   verdict: 'consistent',
 }
 const CONSISTENT: Report = { contradictions: [], verdict: 'consistent' }
@@ -100,13 +100,17 @@ test('CLEAN: every report that states a finding is final after one model call', 
 
 describe('what the model is told', () => {
   test('the tool schema and every prompt reserve contradictions for a contradicted verdict', () => {
-    const { description } = SPAN_CLAIM_TOOL.parameters.properties.contradictions
-    assert.match(description, /MUST be \[\] when verdict is "consistent"/)
-    assert.match(description, /ONLY when verdict is "contradicted"/)
+    const carried = new Map(
+      SPAN_CLAIM_TOOL.parameters.anyOf.map(v => [v.properties.verdict.enum[0], v]),
+    )
+    assert.deepEqual([...carried.keys()], ['consistent', 'contradicted', 'not_established'])
+    assert.deepEqual(Object.keys(carried.get('consistent')!.properties), ['verdict'])
+    assert.deepEqual(carried.get('contradicted')!.required, ['verdict', 'contradictions'])
+    for (const variant of carried.values()) assert.equal(variant.additionalProperties, false)
     for (const scope of ['access_control', 'not_access_control'] as const) {
       const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
-      assert.ok(prompt.includes('contradictions MUST be [] whenever verdict is consistent'))
-      assert.ok(prompt.includes('never put a confirming note'))
+      assert.ok(prompt.includes('consistent carries nothing else'))
+      assert.ok(prompt.includes('never bytes that confirm it'))
       assert.ok(prompt.includes('config_tenant'), scope)
     }
   })
@@ -150,6 +154,6 @@ describe('a scan closed for real over the provider transport', () => {
     assert.deepEqual(outcomes, { 'abstain.span_claim_mismatch': 1 })
     assert.equal(bodies.length, 3)
     assert.ok(bodies[2]!.includes('rejected (span_claim_mismatch)'), 'the reviewer is told')
-    assert.ok(bodies[2]!.includes(`line 3 has no guard -> ${NOTE}`))
+    assert.ok(bodies[2]!.includes(`line 3 has no guard -> src/a.js:3: ${NOTE}`))
   })
 })

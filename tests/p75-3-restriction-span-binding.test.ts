@@ -96,7 +96,10 @@ const convicts = (violationCase: string, patch: object = {}) => {
 const reports = (report: object) => call(SPAN_CLAIM_TOOL_NAME, report)
 const CONSISTENT = reports({ contradictions: [], verdict: 'consistent' })
 const contradicted = (claim: string, evidence: string) =>
-  reports({ contradictions: [{ claim, evidence }], verdict: 'contradicted' })
+  reports({
+    ...{ verdict: 'contradicted' },
+    contradictions: [{ claim, opposingQuote: evidence, line: 'src/keys.js:2' }],
+  })
 const unestablished = (claim: string, evidence: string) =>
   reports({
     ...{ contradictions: [], unestablished: [{ claim, evidence }], verdict: 'not_established' },

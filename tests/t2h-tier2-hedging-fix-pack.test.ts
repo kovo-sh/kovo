@@ -50,7 +50,9 @@ const report = (verdictOf: string, contradictions: readonly object[] = []) => ({
   calls: [{ name: SPAN_CLAIM_TOOL_NAME, arguments: { contradictions, verdict: verdictOf } }],
 })
 const CONSISTENT = report('consistent')
-const REFUTED = report('contradicted', [{ claim: 'no role check', evidence: '2| req.user.role' }])
+const REFUTED = report('contradicted', [
+  { claim: 'no role check', opposingQuote: 'req.user.role', line: 'src/keys.js:2' },
+])
 const UNESTABLISHED = report('not_established')
 const UNREADABLE = report('maybe')
 
