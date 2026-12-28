@@ -34,6 +34,7 @@ Learn whether the app has tenants (organizations, teams, workspaces) and roles (
   A against B is the border between companies, and `admin-a` against `staff` the one between a client's admin and the agency. Do
   not give staff a tenant of their own: Kovo compares roles only inside one tenant. With several agencies in the app, Kovo does
   not test this way whether the staff of one reach the companies of another: tell the user so.
+
 - Paid plans (the app sells subscriptions through Stripe): one of these accounts gets a paid plan and at least one
   stays free, so Kovo can check that paid features are closed to free accounts. See "Give one account a paid plan".
 
