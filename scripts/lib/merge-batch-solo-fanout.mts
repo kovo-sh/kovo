@@ -369,6 +369,15 @@ export interface BinarySplitRecord<M> {
   readonly outcomes: readonly [SplitOutcome, SplitOutcome]
 }
 
+/**
+ * Wait for every side of a split, then rethrow the first rejection. A bare `Promise.all` would end the batch, and free
+ * the merge lock, while another side can still land.
+ */
+export async function settleSides(sides: readonly Promise<void>[]): Promise<void> {
+  const failure = (await Promise.allSettled(sides)).find(s => s.status === 'rejected')
+  if (failure) throw failure.reason
+}
+
 export interface BinarySplitIo<M, R> {
   /** Gate one half (both halves are gated concurrently on the current base). */
   readonly gateHalf: (half: readonly M[], index: 0 | 1) => Promise<R>
@@ -416,7 +425,8 @@ export async function runBinarySplit<M, R>(
         return assertNever(o)
     }
   }
-  const settled = Promise.allSettled([settle(gates[0]), settle(gates[1])])
+  const settled = settleSides([settle(gates[0]), settle(gates[1])])
+  settled.catch(() => {}) // rethrown by the last line, after the split is recorded
   const gated = await Promise.allSettled(gates)
   if (gated[0].status === 'fulfilled' && gated[1].status === 'fulfilled') {
     const split: BinarySplitRecord<M> = {
@@ -428,8 +438,7 @@ export async function runBinarySplit<M, R>(
     io.record(split)
     io.say(formatBinarySplitLine(split))
   }
-  const failure = (await settled).find(s => s.status === 'rejected')
-  if (failure) throw failure.reason
+  return settled
 }
 
 /**
