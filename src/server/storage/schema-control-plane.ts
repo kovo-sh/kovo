@@ -113,7 +113,7 @@ export const modelProfiles = sqliteTable(
     enabled: integer('enabled', { mode: 'boolean' }).default(true).notNull(),
     contextWindow: integer('context_window').default(1_048_576).notNull(),
     maxTokens: integer('max_tokens').default(16_384).notNull(),
-    thinkingLevel: text('thinking_level').$type<ThinkingLevel>().default('medium').notNull(),
+    thinkingLevel: text('thinking_level').$type<ThinkingLevel>().default('high').notNull(),
     roleAffinity: text('role_affinity').$type<RoleAffinity>().default('any').notNull(),
     inputCostPerMtok: real('input_cost_per_mtok').default(0.15).notNull(),
     cachedInputCostPerMtok: real('cached_input_cost_per_mtok').default(0.003).notNull(),
