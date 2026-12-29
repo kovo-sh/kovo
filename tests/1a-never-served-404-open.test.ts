@@ -96,7 +96,11 @@ describe('a 404 whose operation was served on another path', () => {
 
   for (const [why, served, refused] of [
     ['two static routes', ['GET', '/reports/summary'], ['GET', '/reports/export']],
-    ['two static snake_case routes', ['GET', '/rpc/get_userReport'], ['GET', '/rpc/get_userExport']],
+    [
+      'two static snake_case routes',
+      ['GET', '/rpc/get_userReport'],
+      ['GET', '/rpc/get_userExport'],
+    ],
     ['two numbered static routes', ['GET', '/auth/enable-2fa'], ['GET', '/auth/disable-2fa']],
     ['two API versions', ['GET', '/v1/reports'], ['GET', '/v2/reports']],
     ['an object and a static route', ['GET', `/reports/${ID_A}`], ['GET', '/reports/export']],
