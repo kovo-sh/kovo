@@ -414,6 +414,7 @@ test('each replay of issued headers records its purpose, and every negative cont
       headers: new Map([...Object.entries(live), ['x-build', '7']]),
       witnesses: [`${ORIGIN}/api/me`],
       issuedBySignIn: true,
+      issuers: new Set(),
     },
     compared: {
       kind: 'pair',
