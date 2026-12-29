@@ -19,6 +19,8 @@
  *     "replyFormat"?: "proof_script" | "json_object",  // json_object: grade the last fenced block that is a JSON object
  *     "maxOutputTokens"?: number,    // completion tokens per call, reasoning included (--max-output-tokens wins)
  *     "maxReasoningTokens"?: number, // sent as `reasoning: { max_tokens }`; the rest is reserved for the answer
+ *     "reasoningEffort"?: "low" | "medium" | "high", // sent as `reasoning: { effort }`; never beside maxReasoningTokens
+ *     "provider"?: { "only"?: string[], "ignore"?: string[], "order"?, "allow_fallbacks"?, "sort"? }, // OpenRouter routing
  *     "inputs"?: { "modules": string[], "dirs": string[] } } // files the spec loads dynamically, for --if-changed
  *   A scenario with a `role` ("root" | "prover" | "tier2") and a `polarity` ("tp_must_catch" |
  *   "clean_twin_must_reject") is a decision point: only the arms of its role answer it (never arms x scenarios).
@@ -29,6 +31,8 @@
  *
  * Each call sends system = arm `systemPrompt` + scenario `systemPrompt` + `promptCard`, user = scenario `prompt`, temperature 0; the model never sees
  * arm ids.
+ * With `provider.only` / `provider.ignore`, a reply whose serving provider is unnamed or not allowed is never graded: the
+ * trial fails as `provider_not_attested` and the eval is incomplete. The report counts replies per serving provider.
  * Outputs are checked for truncation (`finish_reason !== 'stop'`, `length` = truncated), unclosed code fences and
  * a missing visible answer (`answer_in_reasoning_channel`, `tool_call_only`, else `empty_output`) BEFORE grading. A stopped
  * `json_object` reply whose complete fenced JSON closes its reasoning is graded and dumped with
@@ -50,7 +54,8 @@
  * `--min-pass-rate r` turns the eval into a gate: the overall pass rate (passed / all trials) below `r` exits 1.
  * Exit: 0 eval complete (scores are data; or at / above `--min-pass-rate`), 1 usage / spec / credential error, below
  * `--min-pass-rate`, or ANY `clean_twin_fp` on a `clean_twin_must_reject` scenario (`FP_P0`, whatever the pass rate), 2
- * the eval is incomplete (a call failed at the transport layer, or `--budget-usd` refused one).
+ * the eval is incomplete (a call failed at the transport layer, `--budget-usd` refused one, or a reply is
+ * `provider_not_attested`).
  */
 import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -88,6 +93,10 @@ import {
   chatCompletionsTransport,
   type CompletionResult,
   type CompletionTelemetry,
+  PROVIDER_NOT_ATTESTED,
+  providerFailureOf,
+  type ServingProviderCount,
+  servingProviderCounts,
   type Transport,
 } from './lib/flash-dx-eval-transport.mts'
 
@@ -148,6 +157,9 @@ export interface EvalReport {
   readonly transportErrors: number
   /** Calls `--budget-usd` refused to send. */
   readonly budgetRefusals: number
+  /** Replies refused because no allowed provider is known to have served them. */
+  readonly providerRefusals: number
+  readonly servingProviders: readonly ServingProviderCount[]
   readonly wallMs: number
 }
 
@@ -194,6 +206,7 @@ const unansweredTrial = (key: TrialKey, failureClass: string, detail: string): T
   text: '',
   finishReason: null,
   nativeFinishReason: null,
+  servingProvider: null,
   reasoning: '',
   toolCalls: [],
   costUsd: null,
@@ -213,16 +226,18 @@ async function gradeTrial(
 ): Promise<TrialRecord> {
   if (!res.ok) return unansweredTrial(base, TRANSPORT_ERROR, res.error)
   const { ok: _ok, ...answered } = res
+  const ungraded = ({ failureClass, detail }: CheckFailure): TrialRecord => ({
+    ...base,
+    ...answered,
+    pass: false,
+    failures: [{ failureClass, detail }],
+    codeLines: null,
+    reasoningChannelRecovered: false,
+  })
+  const providerFailure = providerFailureOf(spec.provider, res.servingProvider)
+  if (providerFailure !== null) return ungraded(providerFailure)
   const shape = outputShapeOf(res, arm.replyFormat)
-  if (shape.kind === 'malformed')
-    return {
-      ...base,
-      ...answered,
-      pass: false,
-      failures: [{ failureClass: shape.failureClass, detail: shape.detail }],
-      codeLines: null,
-      reasoningChannelRecovered: false,
-    }
+  if (shape.kind === 'malformed') return ungraded(shape)
   const reasoningChannelRecovered = shape.kind === 'recovered_from_reasoning'
   const text = reasoningChannelRecovered ? shape.code : res.text
   const failures = [
@@ -251,6 +266,12 @@ export async function runEval(
   const jobs = evalPairs(spec).flatMap(pair =>
     Array.from({ length: opts.trials }, (_, t) => ({ ...pair, trial: t + 1 })),
   )
+  const reasoning =
+    opts.maxReasoningTokens !== null
+      ? { max_tokens: opts.maxReasoningTokens }
+      : spec.reasoningEffort !== null
+        ? { effort: spec.reasoningEffort }
+        : null
   const records = await pool(jobs, opts.concurrency, async ({ arm, scenario, trial }) => {
     const key = { armId: arm.id, scenarioId: scenario.id, trial }
     const settle =
@@ -264,13 +285,15 @@ export async function runEval(
       system: systemPromptOf(arm, scenario),
       user: scenario.prompt,
       maxOutputTokens: opts.maxOutputTokens,
-      maxReasoningTokens: opts.maxReasoningTokens,
+      reasoning,
+      provider: spec.provider,
     })
     settle(res.ok ? res.costUsd : null)
     return gradeTrial(spec, arm, scenario, key, res)
   })
-  const failedAs = (cls: string): number =>
-    records.filter(r => r.failures.some(f => f.failureClass === cls)).length
+  const isFailedAs = (r: TrialRecord, cls: string): boolean =>
+    r.failures.some(f => f.failureClass === cls)
+  const failedAs = (cls: string): number => records.filter(r => isFailedAs(r, cls)).length
   const [transportErrors, budgetRefusals] = [failedAs(TRANSPORT_ERROR), failedAs(BUDGET_REFUSED)]
   const costs = records.flatMap(r => r.costUsd ?? [])
   return {
@@ -286,6 +309,10 @@ export async function runEval(
     callsWithoutCost: records.length - transportErrors - budgetRefusals - costs.length,
     transportErrors,
     budgetRefusals,
+    providerRefusals: failedAs(PROVIDER_NOT_ATTESTED),
+    servingProviders: servingProviderCounts(
+      records.filter(r => !isFailedAs(r, TRANSPORT_ERROR) && !isFailedAs(r, BUDGET_REFUSED)),
+    ),
     wallMs: Date.now() - startedAt,
   }
 }
@@ -391,6 +418,16 @@ export function renderScorecard(report: EvalReport, dumpDir: string | null): str
     )
   const recovered = report.records.filter(r => r.reasoningChannelRecovered).length
   if (recovered > 0) out.push(`Answers recovered from the reasoning channel: ${recovered}`)
+  if (report.servingProviders.length > 0)
+    out.push(
+      `Serving providers: ${report.servingProviders
+        .map(({ provider, calls }) => `${cell(provider ?? '(not named)')} ${calls}`)
+        .join(', ')}`,
+    )
+  if (report.providerRefusals)
+    out.push(
+      `Replies from no attested provider: ${report.providerRefusals} (eval incomplete, exit 2)`,
+    )
   if (report.transportErrors)
     out.push(`Transport errors: ${report.transportErrors} (eval incomplete, exit 2)`)
   if (report.budgetRefusals)
@@ -697,7 +734,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       io.stderr(`flash-dx-eval: FP_P0 clean_twin_fp=${convicted.length}/${twins.length}: ${ids}`)
       return 1
     }
-    if (report.transportErrors > 0 || report.budgetRefusals > 0) return 2
+    if (report.transportErrors + report.budgetRefusals + report.providerRefusals > 0) return 2
     const rate = passRateOf(report)
     if (minPassRate !== null && rate < minPassRate) {
       io.stderr(
