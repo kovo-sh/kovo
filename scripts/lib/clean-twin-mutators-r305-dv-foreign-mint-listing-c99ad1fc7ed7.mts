@@ -8,6 +8,7 @@
  *   - `refused_between_mints`: the refusal comes after the first mint only;
  *   - `granted_after_refusal`: the other principal writes once more (cited by no hop) between the refusal and the read;
  *   - `accepted_after_refusal`: the reader's own write (accepting the grants) lands between the refusal and the read;
+ *   - `accepted_by_link`: the same, through a `GET` that writes (an emailed accept link);
  *   - `stale_credential`: the refusal is a `401`, which refuses the credential and not the principal.
  * Every mutant must reject. Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`,
  * replayed by `tests/clean-twin-foreign-mint-listing-c99ad1fc7ed7.test.ts`.
@@ -29,6 +30,7 @@ export const R305_DV_VARIANTS = {
     'refused_between_mints',
     'granted_after_refusal',
     'accepted_after_refusal',
+    'accepted_by_link',
     'stale_credential',
   ],
 } as const
@@ -75,15 +77,20 @@ const shareGrantsPastRefusal =
         case 'refused_between_mints':
           return rest.flatMap(x => (x === first ? [x, refusal] : [x]))
         case 'granted_after_refusal':
-        case 'accepted_after_refusal': {
+        case 'accepted_after_refusal':
+        case 'accepted_by_link': {
           const { requestJson: _sent, ...write } = first
           const grant: Rec = {
             ...write,
             id: LATE_GRANT,
-            persona: v === 'accepted_after_refusal' ? read.persona : first.persona,
-            method: 'PUT',
-            pathAndQuery: '/api/v1/kovo-dv/seats',
-            requestJson: { reader: read.persona },
+            persona: v === 'granted_after_refusal' ? first.persona : read.persona,
+            ...(v === 'accepted_by_link'
+              ? { method: 'GET', pathAndQuery: '/api/v1/kovo-dv/seats/accept?code=inv-1' }
+              : {
+                  method: 'PUT',
+                  pathAndQuery: '/api/v1/kovo-dv/seats',
+                  requestJson: { reader: read.persona },
+                }),
             status: 200,
             body: JSON.stringify({ reader: read.persona }),
           }

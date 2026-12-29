@@ -116,10 +116,12 @@ function mayServeSameState(a: Ex['step'], b: Ex['step']): boolean {
 }
 
 /**
- * Whether a declared control shows `read`'s own principal refused the same request on the state `read` was served from:
+ * Whether a declared control shows `read`'s own session refused the same request on the state `read` was served from:
  * sent after every write that may have landed before `read`, and done before `read` was sent. A refusal that predates
  * such a write proves nothing: the write may be what entitled the reader, whoever sent it (a grant by a colleague, or
- * the reader accepting one). A `401` refuses the credential, not the principal.
+ * the reader accepting one). A `GET` may write too (an emailed accept link), so any answered read counts, except one of
+ * this same listing. A `401` refuses the credential, not the principal; a refusal of another session of the reader's
+ * account (another tenant, a narrower key) says nothing about the session that read.
  */
 function refusedSinceEveryWrite(
   c: ReceiptCtx,
@@ -132,7 +134,6 @@ function refusedSinceEveryWrite(
         { e: later, span: HO.clockSpanOf(later) },
         (a, b) => c.idx.after(b.e, a.e),
       ),
-    isReader = (e: Ex): boolean => c.sameCred(e, read) || c.sameAcct(e, read),
     ctx = {
       hasExplicitVerifiedTermEdge: false,
       entriesById: c.exMap,
@@ -147,13 +148,18 @@ function refusedSinceEveryWrite(
         e.step.arm === 'control' &&
         e.step.status !== 401 &&
         isHttpDeniedOrNotFound(e.step.status) &&
-        isReader(e) &&
+        c.sameCredAl(e, read) &&
         follows(read, e) &&
         matchesBoundTerminalControl(e, read, ctx),
     )
   if (refusals.length === 0) return false
+  const mayHaveWritten = (e: Ex): boolean =>
+    isMutationPossiblyLanded(e) ||
+    (isEntryReadOperation(e) &&
+      !isHttpDeniedOrNotFound(e.step.status) &&
+      !matchesBoundTerminalControl(e, read, ctx))
   const writes = [...c.exMap.values()].filter(
-    e => e !== read && !follows(e, read) && isMutationPossiblyLanded(e),
+    e => e !== read && !follows(e, read) && mayHaveWritten(e),
   )
   return refusals.some(ctl => writes.every(w => follows(ctl, w)))
 }
