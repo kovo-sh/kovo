@@ -333,6 +333,16 @@ function handoverClauseOf(
   return null
 }
 
+/**
+ * No recorded value ties `f` to `read`, whatever universe each ran on: the request of `f` can be read whole, and its answer
+ * handed `read` nothing it sent. An exchange that cannot be read whole may hide a tie (fail closed).
+ */
+export const handedNothingTo = (
+  f: KisFact,
+  read: KisFact,
+  routes: DeclaredRouteReader,
+): boolean => presentedValuesOf(f) !== null && handoverClauseOf(f, [read], routes) === null
+
 /** Why what `f` did may have changed what `reads` were answered (`null`: it cannot have). */
 export function forkScopeClauseOf(
   f: KisFact,
