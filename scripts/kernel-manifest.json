@@ -6229,7 +6229,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {

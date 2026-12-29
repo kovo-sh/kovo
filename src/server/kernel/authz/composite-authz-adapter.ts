@@ -10,22 +10,41 @@
  * that ran out, a read limit no answer counts down). A read is proven only by prose or a minted value its owner planted: one
  * word may be an enum a locked stub still shows, so it proves no read, wherever it sits. Flags and sightings are read by where
  * they sit on the wire, never by a list of names: a flag the create set may open the object until the prober is refused it (or
- * a sibling flagged alike), and a `404` denies only an object known to exist.
+ * a sibling created alike), and a `404` denies only an object known to exist. A sibling any exchange shows in another state,
+ * audience or level clears nothing, whatever type that member has; nor does one of another creator, endpoint, origin or container.
+ * Residual: a state spelled as prose (`Members only`) reads as content, as does a container's minted id under a name that
+ * says no id; a number only the answers of two alike creates show reads as a count; and a sibling refused with a `403` that
+ * no exchange shows, or whose state no answer of the planted object shows too, may differ in any member but a flag.
  */
 import { protocolOperationsOverlapForPublicVeto } from '../../protocol/operation-ir.ts'
-import { hasShareOrGrantInput, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import {
+  hasShareOrGrantInput,
+  isHttp2xx,
+  isHttpAuthDenied,
+  isTransportHeaderKey,
+} from '../fact-graph/predicates.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.ts'
+import { bindEvidence } from '../support/evidence-binding.ts'
 import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
-import { readResponseJson } from '../support/response-json.ts'
+import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
+import { namesIdempotency } from '../support/request-idempotency-keys.ts'
+import { readResponseJson, walkJson } from '../support/response-json.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
+import { isBrowserAmbientHeader } from '../support/viewer-planes.ts'
+import {
+  isTimeDescriptorKey,
+  isVolatileStateKey,
+  snakeKey,
+} from '../support/volatile-state-keys.ts'
 import {
   decodeEntryRequest,
   effectiveProtocolControlStatus,
   entryRawPath,
   entryRequestBody,
+  headerPlaneOf,
   isEntryReadOperation,
   isMutationPossiblyLanded,
   isProtocolSucceedingEntry,
@@ -59,6 +78,7 @@ import {
   hopActor,
   isOwnLink,
   isWhollyRead,
+  onSameOrigin,
   openingFlagsOf,
   plainTextOf,
   plantedContentOf,
@@ -160,7 +180,7 @@ interface OwnerPlantedObject<E extends Entry> {
   readonly atoms: readonly string[]
   /** The wire shows the id only weakly, so nothing but the prober's own refusal of this very request binds it. */
   readonly needsOwnRefusal: boolean
-  /** Flags the create set that may open the object to the prober, until a control rules that out (`rulesOutFlags`). */
+  /** Flags the create set that may open the object to the prober: no credential-free refusal rules that out. */
   readonly openingFlags: readonly string[]
 }
 
@@ -344,6 +364,160 @@ type EdgePair = {
   readonly digestPair?: { readonly from?: string; readonly to?: string }
   readonly handlePair?: { readonly from?: string; readonly to?: string }
   readonly capabilityHandle?: string
+}
+
+/** One member of a record: its name, its text, or `null` for content, and whether the share reading knows it as a flag that closes. */
+interface RecordLevel {
+  readonly key: string
+  readonly value: string | null
+  readonly closes: boolean
+  readonly isNumber: boolean
+}
+type RecordLevels = ReadonlyMap<string, RecordLevel>
+
+/**
+ * Each scalar of `record` that may set a state, an audience or a level, by where it sits (`null`: it does not walk whole).
+ * An id of another object (`workspace_id`, `owner.id`) sets the audience too. In an answer (`own`: the record's own ids) a
+ * clock says only whether it is set (`published_at`), the record's own id says nothing, and an object or a list says
+ * whether it holds anything (`team: null`) and how many entries that are no content.
+ */
+function levelsOf(record: unknown, own: readonly string[] | null): RecordLevels | null {
+  if (record === null || walkJson(record, () => {}) !== 'complete') return null
+  const levels = new Map<string, RecordLevel>()
+  const visit = (v: unknown, path: readonly string[], key: string): void => {
+    if (v === undefined || (v === null && own === null)) return
+    if (v !== null && typeof v === 'object') {
+      const members = Object.entries(v)
+      const isEntry = (x: unknown): boolean => typeof x !== 'string' || contentOf([x]).size === 0
+      const size = Array.isArray(v) ? String(v.filter(isEntry).length) : 'set'
+      const value = members.length === 0 ? 'null' : size
+      if (own !== null)
+        levels.set(JSON.stringify(path), { key, value, closes: false, isNumber: false })
+      return members.forEach(([k, x]) => visit(x, [...path, k], Array.isArray(v) ? key : k))
+    }
+    const name = snakeKey(key)
+    if (own !== null && (own.includes(String(v)) || (path.length === 1 && name === 'id'))) return
+    const isSet = v === true || v === 'true' || v === 'on'
+    const isFlag = isSet || v === false || v === 'false'
+    const closes = isFlag && hasShareOrGrantInput({ requestJson: { [key]: !isSet } })
+    const isClock =
+      own !== null &&
+      !isFlag &&
+      // A word is no clock: `version` may say `draft`.
+      [...String(v)].some(ch => ch >= '0' && ch <= '9') &&
+      (isVolatileStateKey(key) || isTimeDescriptorKey(name))
+    const isReference = name.endsWith('_id') || (name === 'id' && path.length > 1)
+    const isContent = typeof v === 'string' && !isReference && contentOf([v]).size > 0
+    const value = isClock ? 'set' : isContent ? null : String(v)
+    levels.set(JSON.stringify(path), { key, value, closes, isNumber: typeof v === 'number' })
+  }
+  visit(record, [], '')
+  return levels
+}
+
+/** The levels `e`'s request sent (`null`: it does not decode whole, as a form that sends one name twice). */
+const sentLevelsOf = (e: Entry): RecordLevels | null =>
+  levelsOf(entryRequestBody(e).kind === 'none' ? {} : sentMembers(e), null)
+
+/** Whether a member both hold differs. A member that holds content in either is free text and sets no state. */
+const differsIn = (a: RecordLevels, b: RecordLevels, isCounted: (x: RecordLevel) => boolean) =>
+  [...a].some(([at, x]) => {
+    const y = b.get(at)
+    return y && x.value !== null && y.value !== null && x.value !== y.value && isCounted(x)
+  })
+
+/**
+ * Whether `a` and `b` went to one origin under the same headers that may select a container (`X-Workspace`). Transport, a
+ * browser's own headers, credentials and an idempotency key select none; an unrecorded plane binds to nothing.
+ */
+function selectsAlike(a: Entry, b: Entry): boolean {
+  const planeOf = (e: Entry): ReturnType<typeof headerPlaneOf> => {
+    const plane = headerPlaneOf(e)
+    if (plane === null) return null
+    const selects = ([k]: readonly [string, unknown]): boolean => {
+      const name = k.trim().toLowerCase()
+      const isAmbient = isTransportHeaderKey(name) || isBrowserAmbientHeader(name)
+      return name === 'host' || (!isAmbient && !namesIdempotency(name))
+    }
+    const requestHeaders = Object.fromEntries(Object.entries(plane.requestHeaders).filter(selects))
+    return { ...plane, requestHeaders }
+  }
+  const planes = { dimension: 'requestPlane', claim: planeOf(a), citation: planeOf(b) } as const
+  return onSameOrigin(a, b) && bindEvidence([planes]).bound
+}
+
+/**
+ * Whether the chain shows the refused sibling `id` in another state than the planted object: a draft's refusal says nothing
+ * about a published page.
+ *  - A write that names or answers `id`, unless it follows the refusal `c`, is the owner's own create on the endpoint of
+ *    `setup`, and sends the levels `setup` sent and no other; it may only lack one that closes.
+ *  - An answer that shows the sibling, at any time, is the owner's, and shows no other level than `setup` sent or answered,
+ *    or than any other answer served of the planted object where `setup` answered none (once the terminal wrote it, beside
+ *    what that sent). The refusal's own body shows none either. A number neither create sent may be a mere count, so it
+ *    tells two objects apart only where no create of the sibling is recorded.
+ *  - Each of them went where `setup` went: one origin, and the same selecting headers ({@link selectsAlike}).
+ */
+function isCreatedUnlike<E extends Entry>(
+  id: string,
+  c: E,
+  { setupEx: setup, atoms }: OwnerPlantedObject<E>,
+  term: E,
+  s: SealedChain<E>,
+  h: ChainPersonas<E>,
+): boolean {
+  const planted = sentLevelsOf(setup)
+  if (planted === null) return true
+  const shownBy = (e: E, ids: readonly string[]): readonly RecordLevels[] =>
+    recordsNaming(e, ids).flatMap(r => levelsOf(r, ids) ?? [])
+  const answered = shownBy(setup, atoms)
+  const rows = s.rows.map(r => r.e)
+  const written: RecordLevels | null = isEntryReadOperation(term) ? new Map() : sentLevelsOf(term)
+  const rewritten = written && new Set([...written.values()].map(x => x.key))
+  const unanswered = rows
+    .filter(e => e !== setup && isProtocolSucceedingEntry(e))
+    .flatMap(e =>
+      shownBy(e, atoms).map(r => {
+        const isOwnState = ({ key }: RecordLevel): boolean =>
+          s.before(e, term) || rewritten?.has(key) === false
+        return new Map(
+          [...r].filter(([at, x]) => isOwnState(x) && !answered.some(was => was.has(at))),
+        )
+      }),
+    )
+  const operation = decodeEntryRequest(setup)
+  const isAlikeCreate = (e: E): boolean => {
+    const sent = sentLevelsOf(e)
+    return (
+      sent !== null &&
+      h.sameAccount(e, setup) &&
+      selectsAlike(e, setup) &&
+      entryRawPath(e) === entryRawPath(setup) &&
+      protocolOperationsAgree(decodeEntryRequest(e), operation, e, setup) &&
+      answersAsObjectId(e, id) &&
+      !differsIn(planted, sent, () => true) &&
+      [...planted].every(([at, x]) => sent.has(at) || x.value === null || x.closes) &&
+      [...sent].every(([at, x]) => planted.has(at) || x.value === null)
+    )
+  }
+  const others = rows.filter(e => e !== setup && e !== c && e !== term)
+  const writes = others.filter(
+    e =>
+      isMutationPossiblyLanded(e) &&
+      !s.before(c, e) &&
+      (namesAny(e, [id]) || recordsNaming(e, [id]).length > 0),
+  )
+  const isCounted = (x: RecordLevel): boolean => writes.length === 0 || !x.isNumber
+  const isApart = (now: RecordLevels): boolean =>
+    differsIn(planted, now, () => true) ||
+    [...answered, ...unanswered].some(was => differsIn(was, now, isCounted))
+  const isShownUnlike = (e: E): boolean => {
+    const shown = isProtocolSucceedingEntry(e) ? shownBy(e, [id]) : []
+    const isOwners = h.sameAccount(e, setup) && selectsAlike(e, setup)
+    return shown.length > 0 && (!isOwners || shown.some(isApart))
+  }
+  return (
+    !writes.every(isAlikeCreate) || others.some(isShownUnlike) || shownBy(c, [id]).some(isApart)
+  )
 }
 
 /** Whether a credential-free exchange was served the terminal's operation or a secret (`null`: `echoesOwnLink`). */
@@ -543,14 +717,12 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       return (
         scope.kind === 'same' && distinct === 'distinct' && !isStrict && presentsNoCredential(c)
       )
-    // A flag may be the grant, unless the prober was refused this very object or a sibling its create flagged alike.
-    const isFlaggedAlike = (e: E): boolean =>
-      !isEntryReadOperation(e) &&
-      JSON.stringify(openingFlagsOf(e)) === JSON.stringify(planted.openingFlags)
+    // What the create sent may be the grant, unless the prober was refused this very object or a sibling created alike.
     const isBound =
-      !isStrict ||
       scope.kind === 'same' ||
-      (!planted.needsOwnRefusal && sightings.some(isFlaggedAlike))
+      (!planted.needsOwnRefusal &&
+        (planted.openingFlags.length === 0 || sightings.some(e => !isEntryReadOperation(e))) &&
+        !isCreatedUnlike(scope.id, c, planted, term, sealed, h))
     // A lost session refuses every object. A Server Action's denial already proved the session live.
     const isAction = decodeEntryRequest(term).transport === 'next-action'
     const isLive = isAction || effectiveProtocolControlStatus(c) !== 401
