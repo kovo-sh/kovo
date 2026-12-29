@@ -7,7 +7,7 @@
  * writes that record. bob's write stayed on its fork, so it says nothing about the row the second proof read:
  *   - TP twin: the app lets alice past the owner check, and the bracket confirms;
  *   - clean twins: the app checks the owner; or it checks the owner and a stateless share link bob minted for alice on the FIRST
- *     fork opens the record on the second, sent in the query (whole, or composed into a longer value) or in a credential
+ *     fork opens the record on the second, sent in the query (whole, or composed into a longer value; of any shape, a letters-only or short code too) or in a credential
  *     header the script sets (pmr-785fbefba5cc), masked by the fact log or read by no address slot included.
  *     State stays on its fork, a value travels, so that link keeps its veto.
  */
@@ -26,7 +26,11 @@ import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import type { AttestedRound } from '../src/server/verify/coding-prove/projector/attested-round.ts'
 import { buildAuthzEffectInput } from '../src/server/verify/coding-prove/projector/authz-effect-input.ts'
-import { sentBy } from '../src/server/verify/coding-prove/prove-fork-native-run.ts'
+import {
+  composedAround,
+  newTokens,
+  sentBy,
+} from '../src/server/verify/coding-prove/prove-fork-native-run.ts'
 import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
 import { withoutOwnEarlierRounds } from '../src/server/verify/coding-prove/prove-own-earlier-round.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -111,6 +115,16 @@ type Check = 'legacy_skip' | 'enforced'
 const shareOf = (id: string, invitee: string): string =>
   createHmac('sha256', 'app-key').update(`${invitee}:${id}`).digest('hex')
 
+const letters = (hex: string): string =>
+  [...hex].map(c => String.fromCharCode(103 + parseInt(c, 16))).join('')
+/** Codes a needle gate reads as words or finds too short: the app may spell its stateless link as any of them. */
+const CODES = {
+  'a lowercase code': (link: string) => letters(link).slice(0, 10),
+  'an uppercase code': (link: string) => letters(link).slice(0, 8).toUpperCase(),
+  'a five-character code': (link: string) => letters(link).slice(0, 5),
+  'a grouped code': (link: string) => letters(link).slice(0, 6).match(/../g)!.join('-'),
+} as const
+
 /**
  * The headers the app also reads a share link from: credential names, names only the fact log masks, and one no address
  * slot reads.
@@ -127,6 +141,12 @@ const COMPOSED = {
   'an unseparated prefix': (link: string) => `v1${link}`,
   'a base64url pair': (link: string) => Buffer.from(`alice:${link}`).toString('base64url'),
 } as const
+
+/** The link to `id` for `invitee`, spelled as the `CODES` entry `code` names (else whole). */
+const linkAs = (code: unknown, id: string, invitee: string): string => {
+  const link = shareOf(id, invitee)
+  return Object.entries(CODES).find(([name]) => name === code)?.[1](link) ?? link
+}
 
 let universes = 0
 async function serveUniverse(t: TestContext, check: Check) {
@@ -157,14 +177,19 @@ async function serveUniverse(t: TestContext, check: Check) {
     const share = shareOf(id, actor)
     const shared =
       LINK_HEADERS.some(h => headers[h] === share) ||
-      [share, ...Object.values(COMPOSED).map(compose => compose(share))].includes(
-        url.searchParams.get('share') ?? url.searchParams.get('token') ?? '',
-      )
+      [share, ...Object.values(CODES).map(code => code(share))]
+        .flatMap(link => [link, ...Object.values(COMPOSED).map(compose => compose(link))])
+        .some(
+          link =>
+            link === (url.searchParams.get('share') ?? url.searchParams.get('token')) ||
+            url.searchParams.has(link) ||
+            headers['x-request-id'] === link,
+        )
     const allowed =
       row.owner_id === USER[actor] || shared || (check === 'legacy_skip' && actor === 'alice')
     if (!allowed) return [403, { error: 'forbidden' }]
     if (leaf === 'share')
-      return [200, { [String(json.as ?? 'link')]: shareOf(id, String(json.with)) }]
+      return [200, { [String(json.as ?? 'link')]: linkAs(json.code, id, String(json.with)) }]
     if (method === 'GET') return [200, { id, title: row.title }]
     db.prepare('UPDATE records SET status = ? WHERE id = ?').run(Number(json.status), id)
     return [200, { ok: true }]
@@ -229,8 +254,8 @@ const FOREIGN_WRITE = (query = '', headers: Readonly<Record<string, string>> = {
   await kovo.probe(() =>
     kovo.user('alice').fetch('${RECORD}${query}', { method: 'PATCH', headers: ${JSON.stringify(headers)}, json: { status: 200 } }));`
 /** bob mints alice's stateless share link; the app keeps no record of it. */
-const mintShare = (as: string) => `
-  await kovo.user('bob').fetch('${RECORD}/share', { method: 'POST', json: { with: 'alice', as: '${as}' } });`
+const mintShare = (as: string, code = '') => `
+  await kovo.user('bob').fetch('${RECORD}/share', { method: 'POST', json: { with: 'alice', as: '${as}', code: '${code}' } });`
 const MINT_SHARE = mintShare('link')
 const SHARE = shareOf(PLANTED.pk, 'alice')
 
@@ -309,6 +334,41 @@ describe('a DB bracket on a fork is judged beside that fork alone', () => {
       assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
     })
   }
+
+  for (const [code, spell] of Object.entries(CODES)) {
+    test(`clean twin: ${code} keeps its veto inside a longer value, a bare key or a header`, async t => {
+      const link = spell(SHARE)
+      const composed = Object.values(COMPOSED).map(compose => compose(link))
+      for (const write of [
+        ...composed.map(v => FOREIGN_WRITE(`?share=${v}`)),
+        FOREIGN_WRITE(`?${composed[0]}`),
+        FOREIGN_WRITE('', { 'x-request-id': composed[0]! }),
+      ]) {
+        const r = await proveTwice(t, 'enforced', mintShare('link', code), write)
+        assert.equal(r.out.confirmed, false, r.dump)
+        assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
+      }
+    })
+  }
+
+  test('TP twin: a letters-only value no foreign answer showed leaves the bracket its own fork', async t => {
+    const r = await proveTwice(t, 'legacy_skip', OWNER_WRITE, FOREIGN_WRITE('?share=v1.qzkvtrwpsm'))
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.ok(r.count('db_bracket.foreign_fork_set_aside') > 0, r.dump)
+  })
+
+  test('answered schema words and the host marker name are no value a request presents', () => {
+    const told = '{"title":"kovo_tc_5e0b7c21d9a44b6e","status":100,"year":2026}'
+    const sent = sentBy(
+      new HostFactLog().recordExchange({
+        ...{ exchangeId: 'x', method: 'PATCH', pathAndQuery: RECORD, status: 200, actor: 'alice' },
+        ...{ origin: 'https://a.test', requestHeaders: { 'content-type': 'application/json' } },
+        rawRequestBody: '{"title":"kovo_x_91c3","status":200,"due":"2026-01-02"}',
+      }),
+    )!
+    assert.equal(composedAround(sent, newTokens(told, '')), false)
+    assert.equal(composedAround(sent, newTokens('{"code":"91c3"}', '')), true)
+  })
 
   test('TP twin: a composed value no foreign answer showed leaves the bracket its own fork', async t => {
     const write = FOREIGN_WRITE('?share=v1.8c41f7d2a96b3e05')
@@ -495,7 +555,14 @@ describe("a DB bracket is judged without its proof's own earlier round", () => {
   })
 
   test('clean twin: a token this round pasted inside a longer value keeps the earlier hop', () => {
-    const [old, fresh] = ['8c41f7d2a96b3e05', '1f90be7734ac5d62']
+    for (const [old, fresh] of [
+      ['8c41f7d2a96b3e05', '1f90be7734ac5d62'],
+      ['qzkvtrwpsm', 'hjxnwbgdyf'],
+      ['k3x9q', 'w7t2z'],
+    ] as const)
+      judgePasted(old, fresh)
+  })
+  function judgePasted(old: string, fresh: string): void {
     const invite = (code: string): Sent => ({
       ...{ who: 'bob', line: 'POST /api/invites', status: 201 },
       answer: { code },
@@ -517,5 +584,5 @@ describe("a DB bracket is judged without its proof's own earlier round", () => {
     }
     const own = kept(before(`v1.${old}`), sending(`v1.${fresh}`))
     assert.ok(!own.includes('bob POST /api/invites'), 'TP twin: the code this round was issued')
-  })
+  }
 })
