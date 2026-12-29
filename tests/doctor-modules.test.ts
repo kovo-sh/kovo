@@ -1,0 +1,100 @@
+/**
+ * `doctor.mjs` runs the checks of `kovo doctor`, and three siblings hold its parts: the rules of the stack's sandbox, what the
+ * engine says of itself, and the single checks. Each part runs here over fakes (no Docker, no network), and no part imports
+ * the entry point back.
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import test, { type TestContext } from 'node:test'
+
+const doctor: any = await import('../packages/cli/src/doctor.mjs' as string)
+const isolation: any = await import('../packages/cli/src/doctor-isolation.mjs' as string)
+const engine: any = await import('../packages/cli/src/doctor-engine-profile.mjs' as string)
+const checks: any = await import('../packages/cli/src/doctor-checks.mjs' as string)
+const stack: any = await import('../packages/cli/src/stack-files.mjs' as string)
+const SRC = resolve(import.meta.dirname, '../packages/cli/src')
+
+const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+const bad = (stderr: string) => ({ code: 1, stdout: '', stderr })
+
+function homeOf(t: TestContext): string {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-doctor-modules-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  return home
+}
+
+test('the entry point hands out the very exports of its parts, and no part imports it back', () => {
+  for (const name of ['evaluateComposeIsolation', 'evaluateRuntimeIsolation'])
+    assert.equal(doctor[name], isolation[name], name)
+  assert.equal(doctor.localLabCheck, checks.localLabCheck)
+  for (const part of ['isolation', 'engine-profile', 'checks'])
+    assert.doesNotMatch(
+      readFileSync(resolve(SRC, `doctor-${part}.mjs`), 'utf8'),
+      /'\.\/doctor\.mjs'/,
+      part,
+    )
+})
+
+test('a running container that keeps every rule has no problem; one that breaks them names each', () => {
+  const SecurityOpt = ['seccomp={}', 'no-new-privileges:true']
+  const kovo = { id: 'k', inspected: { HostConfig: { SecurityOpt, CapDrop: ['ALL'] } } }
+  const proxy = { id: 'p', inspected: { Config: { Env: ['EXEC=0'] } } }
+  assert.deepEqual(isolation.evaluateRuntimeIsolation(kovo, proxy), [])
+  const open = { id: 'k', inspected: { HostConfig: { Privileged: true } } }
+  assert.deepEqual(isolation.evaluateRuntimeIsolation(open, { id: 'p', inspected: null }), [
+    'running kovo container is privileged',
+    'running kovo container has no seccomp profile',
+    'running kovo container lacks no-new-privileges',
+    'running kovo container does not drop ALL capabilities',
+    'cannot inspect running docker-proxy container',
+  ])
+})
+
+test('an engine with no local Unix socket is refused with its reason, and nothing connects to it', async t => {
+  const profile = (DOCKER_HOST: string) => {
+    const ctx = { env: { DOCKER_HOST }, platform: 'linux' }
+    return engine.doctorRuntimeProfile(ctx, { home: homeOf(t) }, { dockerCtx: ctx })
+  }
+  const codes = []
+  for (const host of ['docker-proxy:2375', '127.0.0.1:2375']) {
+    const { status, code } = await profile(`tcp://${host}`)
+    codes.push([status, code])
+  }
+  assert.deepEqual(codes, [
+    ['refused', 'LAB_REQUIRES_HOST_DOCKER'],
+    ['refused', 'PLAINTEXT_TCP_ENGINE'],
+  ])
+})
+
+test('the stack files are missing, whole, or edited', t => {
+  const home = homeOf(t)
+  const paths = stack.stackPaths(home)
+  const row = () => {
+    const { required, status, detail } = checks.stackFilesCheck(home, paths)
+    return [required, status, detail]
+  }
+  assert.deepEqual(row(), [false, 'WARN', `not materialized in ${home}`])
+  mkdirSync(join(home, 'docker'))
+  writeFileSync(paths.compose, readFileSync(stack.BUNDLED_COMPOSE))
+  assert.deepEqual(row(), [true, 'FAIL', `missing docker/chromium-seccomp.json in ${home}`])
+  writeFileSync(paths.seccomp, readFileSync(stack.BUNDLED_SECCOMP))
+  assert.equal(row()[1], 'PASS')
+  writeFileSync(paths.compose, 'services: {}\n')
+  assert.deepEqual(row(), [
+    ...[true, 'WARN', "docker-compose.yml differ from this CLI's bundled copy"],
+  ])
+})
+
+test('a buildx that does not run fails with the first line it said and the fix of its system', () => {
+  const broken = bad("docker: 'buildx' is not a docker command.\nRun 'docker --help'")
+  const row = checks.buildxCheck(broken, 'darwin', '2.29.1')
+  assert.equal(row.status, 'FAIL')
+  assert.equal(row.title, checks.TITLES.buildx)
+  assert.equal(row.detail, "docker: 'buildx' is not a docker command.")
+  assert.match(row.hint, /never ~\/\.docker/)
+  assert.match(checks.buildxCheck(broken, 'linux', '2.29.1').hint, /install-buildx/)
+  const works = ok('github.com/docker/buildx v0.30.1 abc\n')
+  assert.equal(checks.buildxCheck(works, 'linux', '2.29.1').status, 'PASS')
+})
