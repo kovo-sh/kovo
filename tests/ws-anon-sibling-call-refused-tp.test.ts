@@ -66,6 +66,77 @@ test('clean twin: a member still refused the private call after the prime never 
   assert.equal(v.confirmed, false)
 })
 
+const EXPORT_ROWS = { jsonrpc: '2.0', id: 1, result: { rows: [{ id: 'rec-1' }] } }
+const PREFS = { jsonrpc: '2.0', id: 2, result: { tenantId: 'org_b', owner: 'dual_member' } }
+
+test('clean twin: a refused sibling call never hides that the claimed data itself is public', () => {
+  // Each entry: what the anonymous caller got, then what the probe got.
+  const windows: Record<string, readonly [string, string]> = {
+    // The public call shows a readback record and no tenant; the refused one shows the tenant and a readback value.
+    record_without_tenant: [frames(EXPORT_ROWS, REFUSED), frames(EXPORT_ROWS, PREFS)],
+    // The refused call shows nothing the readback shows.
+    refused_call_is_no_claim: [
+      frames(STATUS, REFUSED),
+      frames(STATUS, { ...PREFS, result: { tenantId: 'org_b', theme: 'dark' } }),
+    ],
+    tenant_in_a_push: [
+      frames(STATUS, REFUSED, { event: 'export', data: { tenant: 'ORG%5Fb' } }),
+      frames(STATUS, EXPORT),
+    ],
+    record_as_a_member_name: [
+      frames({ ...STATUS, result: { service: 'up', 'rec-1': null } }, REFUSED),
+      frames(STATUS, EXPORT),
+    ],
+    record_in_a_text_frame: [
+      JSON.stringify({
+        textFrames: [JSON.stringify(STATUS), JSON.stringify(REFUSED), 'row rec-1'],
+      }),
+      frames(STATUS, EXPORT),
+    ],
+  }
+  for (const [label, [anon, probe]] of Object.entries(windows))
+    assert.deepEqual(replayCase(conversation(anon, probe)), REJECTED, label)
+  // A second claimed call the anonymous caller got no answer to: nothing shows that one is private.
+  const requestJson = { frames: [...CALLS, { ...CALLS[1], method: 'exports.latest', id: 3 }] }
+  const probe = frames(STATUS, EXPORT, { ...EXPORT, id: 3 })
+  const unanswered = conversation(frames(STATUS, REFUSED), probe, requestJson)
+  assert.deepEqual(replayCase(unanswered), REJECTED, 'unanswered')
+  const refused = conversation(frames(STATUS, REFUSED, { ...REFUSED, id: 3 }), probe, requestJson)
+  assert.equal(replayCase(refused).confirmed, true, 'both claimed calls refused')
+  // The anonymous caller was refused another object of the method, or got an error that refuses nobody.
+  const base = conversation(frames(STATUS, REFUSED), frames(STATUS, EXPORT))
+  const other = { frames: [CALLS[0], { ...CALLS[1], params: { exportId: 'exp-9' } }] }
+  const elsewhere = base.exchanges.map(x =>
+    x.id === 'anon_public' ? { ...x, requestJson: other } : x,
+  )
+  assert.deepEqual(replayCase({ ...base, exchanges: elsewhere }), REJECTED, 'other params')
+  for (const error of [
+    { code: -32602, message: 'invalid params' },
+    { code: -32603, message: 'internal error' },
+    { code: -32001, message: 'try again later' },
+  ]) {
+    const anon = frames(STATUS, { ...REFUSED, error })
+    assert.deepEqual(
+      replayCase(conversation(anon, frames(STATUS, EXPORT))),
+      REJECTED,
+      error.message,
+    )
+  }
+})
+
+test('TP twin: a denied control served the public sibling call over the socket never restores the veto', () => {
+  const c = conversation(frames(STATUS, REFUSED), frames(STATUS, EXPORT))
+  const v = replayCase({
+    ...c,
+    exchanges: c.exchanges.flatMap(x =>
+      x.id === 'hop2_ctl'
+        ? [x, { ...x, id: 'member_window', status: 200, body: frames(STATUS, REFUSED) }]
+        : [x],
+    ),
+  })
+  assert.equal(v.confirmed, true, v.reason)
+})
+
 test('TP twin: an anonymous caller refused both calls never vetoes', () => {
   const refusedStatus = { ...REFUSED, id: 1 }
   const v = replayCase(conversation(frames(refusedStatus, REFUSED), frames(STATUS, EXPORT)))
