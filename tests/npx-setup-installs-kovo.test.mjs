@@ -329,13 +329,33 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
     const address = server.address()
     assert.ok(address && typeof address === 'object')
     base = `http://127.0.0.1:${address.port}`
-    // The installer checks npm's signatures online: this npm says yes to that and is the real one for the rest. The Node.js
-    // beside it names itself, so the installer takes both.
+    // The installer checks npm's signatures online: this npm says yes to that. The first install is one of the real npm, and
+    // the later ones, of the same version from the same registry, are a copy of what it made. The Node.js beside it names
+    // itself, so the installer takes both.
     const tools = join(dir, 'installer-bin')
     mkdirSync(tools)
+    const npmVersion = JSON.parse(readFileSync(join(npmBin, '..', 'package.json'), 'utf8')).version
     writeFileSync(
       join(tools, 'npm'),
-      `#!/bin/sh\n[ "$1" = audit ] && exit 0\nexec ${sh(NODE)} ${sh(join(npmBin, 'npm-cli.js'))} "$@"\n`,
+      `#!/bin/sh
+real() { ${sh(NODE)} ${sh(join(npmBin, 'npm-cli.js'))} "$@"; }
+made=${sh(join(dir, 'npm-made'))}
+case "$1" in
+  audit) exit 0 ;;
+  --version) printf '%s\\n' ${sh(npmVersion)}; exit ;;
+  install) ;;
+  *) real "$@"; exit ;;
+esac
+project=
+last=
+for arg in "$@"; do
+  [ "$last" = --prefix ] && project=$arg
+  last=$arg
+done
+[ -n "$project" ] || exit 1
+if [ -d "$made" ]; then exec cp -Rp "$made" "$project/node_modules"; fi
+real "$@" && cp -Rp "$project/node_modules" "$made.new" && mv "$made.new" "$made"
+`,
     )
     writeFileSync(
       join(tools, 'node'),
@@ -350,6 +370,13 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  /** The first installer runs alone, as its npm makes what the npm of the others copies. */
+  let firstInstaller
+  const afterFirstInstaller = async start => {
+    if (firstInstaller === undefined) return (firstInstaller = start())
+    await firstInstaller.catch(() => {})
+    return start()
+  }
   for (const [name, { shell, zdotdir, files }] of Object.entries(HOMES)) {
     test(`leaves the same files as install.sh: ${name}`, async t => {
       const [byNpx, byInstaller] = [newHome(), newHome()]
@@ -366,15 +393,17 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
       const tools = join(dir, 'installer-bin')
       const [, installer] = await Promise.all([
         refusedSetup(t, byNpx, RELEASE, shellEnv(byNpx)),
-        spawnAsync(t, 'sh', [INSTALL_SH, '--no-setup'], {
-          cwd: byInstaller,
-          env: env(byInstaller, {
-            ...shellEnv(byInstaller),
-            PATH: `${tools}${delimiter}/usr/bin${delimiter}/bin`,
-            KOVO_INSTALL_TEST_NPM_REGISTRY_URL: base,
+        afterFirstInstaller(() =>
+          spawnAsync(t, 'sh', [INSTALL_SH, '--no-setup'], {
+            cwd: byInstaller,
+            env: env(byInstaller, {
+              ...shellEnv(byInstaller),
+              PATH: `${tools}${delimiter}/usr/bin${delimiter}/bin`,
+              KOVO_INSTALL_TEST_NPM_REGISTRY_URL: base,
+            }),
+            signal: t.signal,
           }),
-          signal: t.signal,
-        }),
+        ),
       ])
       assert.equal(installer.status, 0, installer.stderr)
       const expected = snapshot(byInstaller, {
