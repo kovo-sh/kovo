@@ -1,7 +1,7 @@
 /**
  * @kernel
- * AuthZ scope proof, content-type framing: an ordinary field name that starts with an underscore (`_csrf`, `_rev`) reads
- * the same in a JSON and a form body, so it must not hide a bypass. A name a form decoder may act on stays open.
+ * AuthZ scope proof, content-type framing: the anti-forgery field `_csrf` reads the same in a JSON and a form body, so it
+ * must not hide a bypass. Any other underscore name stays open: a form decoder may act on it.
  * Every round is the confirming noisy round of the corpus pin below with its second body field renamed.
  */
 import assert from 'node:assert/strict'
@@ -154,8 +154,6 @@ function judge(hops: readonly Hop[]): string {
 for (const [name, value] of [
   ['note_kind', 'memo'],
   ['_csrf', 'q7Zt1mVx90'],
-  ['_rev', '3'],
-  ['_noteKind', 'memo'],
 ] as const)
   test(`TP twin: a form that also carries ${name} writes what the JSON body may not`, () => {
     assert.equal(judge(renamed(name, value)), 'confirmed')
@@ -169,6 +167,11 @@ for (const [name, value] of [
   // The body names its own charset or media type, as a refused `content-type` parameter would.
   ['_charset_', 'utf-7'],
   ['_content_type', 'application/vnd.suggestion'],
+  // A form binder may read `_x` as the marker that resets the field `x`.
+  ['_direct', 'on'],
+  ['_rev', '3'],
+  ['_noteKind', 'memo'],
+  ['_CSRF', 'q7Zt1mVx90'],
   // A path, or a name with no ordinary reading.
   ['_note[kind]', 'memo'],
   ['_note.kind', 'memo'],
