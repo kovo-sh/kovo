@@ -34,19 +34,26 @@ function place(path: string): Placed {
   const file = rest.pop()
   const kinds = Object.hasOwn(KINDS, top) ? KINDS[top] : undefined
   if (file === undefined || kinds === undefined)
-    return { kind: 'stray', why: `only ${Object.keys(KINDS).join('/, ')}/ and ${ROOT_FILES.join(', ')} ship` }
+    return {
+      kind: 'stray',
+      why: `only ${Object.keys(KINDS).join('/, ')}/ and ${ROOT_FILES.join(', ')} ship`,
+    }
   const folder = rest.find(name => !PLAIN_NAME.test(name) || TEST_FOLDER.test(name))
   if (folder !== undefined) return { kind: 'stray', why: `the folder ${folder}/ does not ship` }
   const dot = file.indexOf('.')
   if (dot < 0 || !PLAIN_NAME.test(file.slice(0, dot)) || !kinds.includes(file.slice(dot + 1)))
-    return { kind: 'stray', why: `${top}/ ships only ${kinds.map(kind => `name.${kind}`).join(', ')}` }
+    return {
+      kind: 'stray',
+      why: `${top}/ ships only ${kinds.map(kind => `name.${kind}`).join(', ')}`,
+    }
   return { kind: 'belongs' }
 }
 
 function run(command: string, args: readonly string[], cwd: string): string {
   const done = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: Infinity })
   if (done.error) throw done.error
-  if (done.status !== 0) throw new Error(`${command} ${args[0]} ended with ${done.status}: ${done.stderr.trim()}`)
+  if (done.status !== 0)
+    throw new Error(`${command} ${args[0]} ended with ${done.status}: ${done.stderr.trim()}`)
   return done.stdout
 }
 
@@ -62,14 +69,18 @@ function packed(dir: string): string[] {
 function problems(dir: string): { count: number; lines: string[] } {
   const ships = new Set(packed(dir))
   // Run inside the package folder, git names the paths from there, as npm does.
-  const inCommit = new Set(run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], dir).split('\0').filter(Boolean))
+  const inCommit = new Set(
+    run('git', ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], dir).split('\0').filter(Boolean),
+  )
   const lines: string[] = []
   for (const path of ships) {
     const placed = place(path)
     if (placed.kind === 'stray') lines.push(`${path} would ship: ${placed.why}`)
     if (!inCommit.has(path)) lines.push(`${path} would ship, but the commit does not have it`)
   }
-  const wanted = [...inCommit].filter(path => ROOT_FILES.includes(path) || Object.hasOwn(KINDS, path.split('/')[0] ?? ''))
+  const wanted = [...inCommit].filter(
+    path => ROOT_FILES.includes(path) || Object.hasOwn(KINDS, path.split('/')[0] ?? ''),
+  )
   for (const path of new Set([...ROOT_FILES, ...wanted]))
     if (!ships.has(path)) lines.push(`${path} is missing in the package`)
   return { count: ships.size, lines }
@@ -83,6 +94,8 @@ try {
   if (lines.length) process.exitCode = 1
   else console.log(`@kovo-sh/cli: ${count} files, each one in the commit and in its place`)
 } catch (error) {
-  console.error(`::error::@kovo-sh/cli: the package could not be checked: ${(error as Error).message}`)
+  console.error(
+    `::error::@kovo-sh/cli: the package could not be checked: ${(error as Error).message}`,
+  )
   process.exitCode = 1
 }
