@@ -40,6 +40,7 @@ export type RootFooterKey =
   | 'unanchored_sibling_files'
   | 'unvisited_graph_dirs'
   | 'unvisited_graph_files'
+  | 'open_work'
   | 'route_coverage'
 
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
@@ -92,6 +93,9 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unvisited_graph_dirs:
     'code-graph directories no verified file:line names a file of / all indexed (omitted: no graph)',
   unvisited_graph_files: 'the same, by file',
+  open_work:
+    'left to try (none: nothing): 2xx writes no prove was sent on; source files beside route handlers, and whole ' +
+    'directories, no command or anchor named',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
     'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each unproved_*, get_only_paths and ' +
@@ -108,7 +112,7 @@ export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
-    'route_coverage and changed facts (one that drops out reads <key>=none: now zero / cleared); ' +
+    'open_work, route_coverage and changed facts (one that drops out reads <key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )

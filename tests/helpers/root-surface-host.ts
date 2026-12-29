@@ -10,13 +10,12 @@ import { toCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts
 export const EMPTY_TALLY: RouteLedgerTally = {
   unproved: {
     sourceRoutes: 0,
-    crossPersonaReads: 0,
-    crossPersonaWrites: 0,
     deleteBesideCollection403: 0,
     rows: {
       sourceRoutes: [],
       crossPersona2xx: [],
       singlePersona2xx: [],
+      untriedWrites: [],
       redirectOnly: [],
       deleteBesideCollection403: [],
       partlyJudged: [],
@@ -34,6 +33,13 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   declaredSpecOps: 0,
   unanchoredSiblingFiles: 0,
   codeGraph: null,
+  openWork: {
+    untriedWritesCount: 0,
+    unreadSiblingsTotal: 0,
+    unreadSiblingDirCount: 0,
+    unreadDirsCount: 0,
+  },
+  unreadSiblingDirs: [],
 }
 
 export const EMPTY_COVERAGE: RouteCoverageFacts = {

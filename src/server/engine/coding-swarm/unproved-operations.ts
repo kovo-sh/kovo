@@ -2,8 +2,8 @@
  * The operations of the run's surface no kernel round has settled an access-control claim on yet, as five raw reads of the
  * ledger's records: the routes a worker read in source, the ones two or more personas were answered `2xx` on, every other
  * one answered `2xx`, the ones answered by a redirect and never `2xx`, and the item `DELETE`s whose parent collection
- * answered `403`. An operation may sit in several. Only a confirmation or a refutation settles (`isSettling`), its own
- * {@link ProofFamily} only, and only for the persona its probe was sent as: a rejected header proof retires none of these
+ * answered `403`. An operation may sit in several. Only a confirmation, a refutation or, for access control, an effect
+ * sealed for the policy review settles (`isSettling`), its own {@link ProofFamily} only, and only for the persona its probe was sent as: a rejected header proof retires none of these
  * rows, nor does a round as one persona while another one served `2xx` there has had none. `partlyJudged` names what is still open on each judged operation.
  * Nothing is clipped or gated (Harness Law 3), and no path is guessed: a collection is the item's own template without its
  * last parameter, on the same origin, and a source route is listed under its mounted spellings, one row each, only on
@@ -21,6 +21,7 @@ import type {
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import {
   routeSettlesNonAuthz,
@@ -178,6 +179,8 @@ export interface UnprovedOperations {
   readonly singlePersona2xx: readonly SinglePersonaRow[]
   readonly redirectOnly: readonly RedirectOnlyRow[]
   readonly deleteBesideCollection403: readonly RefusedCollectionRow[]
+  /** The writes of the two `2xx` lists no prove round of this run was sent on, whatever its verdict: one attempt retires a row. */
+  readonly untriedWrites: readonly (CrossPersonaRow | SinglePersonaRow)[]
   readonly partlyJudged: readonly PartlyJudgedRow[]
   /** Every operation with a proof family still open (`board-frontier.ts` reads it). */
   readonly open: readonly OpenOperationRow[]
@@ -186,8 +189,6 @@ export interface UnprovedOperations {
 /** The counts of {@link UnprovedOperations} and the rows they count (the footer's `unproved_*` segments). */
 export interface UnprovedTally {
   readonly sourceRoutes: number
-  readonly crossPersonaReads: number
-  readonly crossPersonaWrites: number
   readonly deleteBesideCollection403: number
   readonly rows: UnprovedOperations
 }
@@ -225,19 +226,24 @@ function proofFamilyOf(route: ProveOracleDescriptor): ProofFamily {
 }
 
 /**
- * Whether a verdict settles its own claim: the kernel confirmed it, or its reject code is a refutation in the
- * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). A defect of
- * the attempt or its script, an open policy, an unarmed host and a missing or unregistered code leave the claim owed, and
- * so does a canary absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser
+ * Whether a verdict settles its claim in `family`: the kernel confirmed it, or its reject code is a refutation in the
+ * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). An
+ * `effect_policy_open` round settles access control alone: its effect is sealed and the policy review decides it, so no
+ * further prove is owed there. A defect of the attempt or its script, an unarmed host and a missing or unregistered code
+ * leave the claim owed, and so does a canary absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser
  * binding settles only beside the host fact that its page rendered without the nonce.
  */
-function isSettling({ verdict, reasonCode, nonceReflection }: SurfaceProof): boolean {
+function isSettling(
+  { verdict, reasonCode, nonceReflection }: SurfaceProof,
+  family: ProofFamily,
+): boolean {
   switch (verdict.kind) {
     case 'confirmed':
       return true
     case 'host_unarmed':
       return false
     case 'kernel_judged':
+      if (reasonCode === EFFECT_POLICY_OPEN) return family === 'authz'
       return (
         reasonCode !== null &&
         refutedReadingOf(reasonCode, 'unattested', nonceReflection) !== 'attempt_defect'
@@ -290,11 +296,12 @@ interface SettledCoverage {
 
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
 function settledCoverageOf(o: Pick<SurfaceOperationRecord, 'answers' | 'proofs'>): SettledCoverage {
-  const settled = o.proofs
-    .filter(isSettling)
-    .flatMap(({ oracle, persona }) =>
-      routesOfLabel(oracle).map(route => ({ family: proofFamilyOf(route), persona })),
-    )
+  const settled = o.proofs.flatMap(proof =>
+    routesOfLabel(proof.oracle)
+      .map(proofFamilyOf)
+      .filter(family => isSettling(proof, family))
+      .map(family => ({ family, persona: proof.persona })),
+  )
   const families = [...new Set(settled.map(s => s.family))]
   const probed = new Set(
     settled.filter(s => s.family === 'authz').map(s => canonicalPersonaId(s.persona)),
@@ -453,6 +460,7 @@ export function unprovedOperationsOf(
   const oneSided: SinglePersonaRow[] = []
   const redirectOnly: RedirectOnlyRow[] = []
   const deleteBesideCollection403 = new Map<string, RefusedCollectionRow>()
+  const untried = new Set<CrossPersonaRow | SinglePersonaRow>()
   const partlyJudged: PartlyJudgedRow[] = []
   // Keyed by `rowKeyOf`: a route spelled both unmounted and mounted is one row, with the mounted one's facts.
   const open = new Map<string, OpenOperationRow>()
@@ -472,7 +480,7 @@ export function unprovedOperationsOf(
           if (openRow !== null) open.set(rowKeyOf({ op: at.key, ...openRow }), openRow)
         }
     const access = isStateChangingMethod(operation.method) ? 'write' : 'read'
-    for (const { wireObservedServedIdParams, answers, settled } of own) {
+    for (const { wireObservedServedIdParams, answers, proofs, settled } of own) {
       const row = { op: operation.key, origin, wireObservedServedIdParams }
       const { families: judged, unjudgedPersonas, outstanding } = settled
       const unproved = OPEN_ON_EVERY_OPERATION.filter(family => !judged.includes(family))
@@ -486,12 +494,20 @@ export function unprovedOperationsOf(
       )
       const live = liveAnswersOf(answers)
       const cross = crossPersonasOf(live)
-      if (cross.length > 0)
-        crossPersona2xx.push({ ...row, access, personas: cross, refusedElsewhere })
-      else if (served.length > 0) {
+      const isUntriedWrite = access === 'write' && proofs.length === 0
+      if (cross.length > 0) {
+        const servedRow: CrossPersonaRow = { ...row, access, personas: cross, refusedElsewhere }
+        crossPersona2xx.push(servedRow)
+        if (isUntriedWrite) untried.add(servedRow)
+      } else if (served.length > 0) {
         const otherPersonas = personasAnswered(answers, () => true).filter(p => !served.includes(p))
         const rows = isCrossPersonaSignal(answers, served) ? signalled : oneSided
-        rows.push({ ...row, access, personas: served, otherPersonas, refusedElsewhere })
+        const servedRow: SinglePersonaRow = {
+          ...{ ...row, access, personas: served },
+          ...{ otherPersonas, refusedElsewhere },
+        }
+        rows.push(servedRow)
+        if (isUntriedWrite) untried.add(servedRow)
       } else if (personaCoverageOf(live) === 'redirect_only' && asSpelled)
         redirectOnly.push({
           ...{ ...row, access, personas: personasDrawing(live, isRedirect) },
@@ -514,10 +530,12 @@ export function unprovedOperationsOf(
       }
     }
   }
+  const singlePersona2xx = [...signalled, ...oneSided]
   return {
     sourceRoutes: [...sourceRoutes.values()],
     crossPersona2xx,
-    singlePersona2xx: [...signalled, ...oneSided],
+    singlePersona2xx,
+    untriedWrites: [...crossPersona2xx, ...singlePersona2xx].filter(r => untried.has(r)),
     redirectOnly,
     deleteBesideCollection403: [...deleteBesideCollection403.values()],
     partlyJudged,
@@ -541,11 +559,8 @@ export function renderNamedRows(rows: readonly UnprovedOperationRow[]): string {
 }
 
 export function unprovedTallyOf(u: UnprovedOperations): UnprovedTally {
-  const writes = u.crossPersona2xx.filter(r => r.access === 'write').length
   return {
     sourceRoutes: u.sourceRoutes.length,
-    crossPersonaReads: u.crossPersona2xx.length - writes,
-    crossPersonaWrites: writes,
     deleteBesideCollection403: u.deleteBesideCollection403.length,
     rows: u,
   }

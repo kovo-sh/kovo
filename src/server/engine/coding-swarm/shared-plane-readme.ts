@@ -207,7 +207,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'an object the app had already served; every ' +
       'unproved_*, partly_judged and open_operations row has it, one row per distinct set, each proved on its own, and ' +
       'kovo-board open spells each ?name=:id, body ones too; ' +
-      'unproved_*: no access-control prove of this run settled it (confirmed, or refuted: a reject that faults only its ' +
+      'unproved_*: no access-control prove of this run settled it (confirmed, sealed for policy review, or refuted: a reject that faults only its ' +
       'own attempt settles nothing), or none sent as some persona it answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
       'partly_judged: some proof family is settled there, and those in unproved, or unjudgedPersonas, are still open; ' +
       'otherPersonas: answered there, never 2xx; ' +
