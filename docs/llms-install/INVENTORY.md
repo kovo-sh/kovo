@@ -62,6 +62,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-20 [ref:troubleshooting] A Node.js that a system update removes later. «`kovo` uses the `node` on PATH»
 - S1-21 [core] Read a page when a step names it, and the guide and each page once. «run that at that moment» «Read the guide and each page once»
 - S1-22 [cli:guide.mjs] An answer that names the guide says that who has read it goes on. «go on without opening it again»
+- S1-23 [start] Tell the user about trusted apps and updating, word for word. «Write these two sentences into your own reply to the user, word for word» «"Only start labs for apps whose code you trust. If you installed Kovo earlier, run the installer again to get the newest version."»
 
 ## Remote machine (SSH) key
 
