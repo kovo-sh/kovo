@@ -2,7 +2,9 @@
 // is in two places: what its fixes remember in the layer (`Fix.kept`), and what Emulate holds (`emulate-state.mjs`). The
 // keeper saves both as one state. A request that may change something is answered once its change is on disk; what a read or
 // a webhook delivery changes follows shortly after. A state is put back only for the seed it came from: another seed asks
-// for other data. When a state cannot be saved or read, the service starts anew and the start says so, never with old data.
+// for other data. A save that fails leaves the state saved before as it was: without the last changes, but whole. A state that
+// cannot be put back is dropped once Emulate serves, the service starts anew, and the start says so; so does the next one when
+// nothing could be saved since.
 import { createHash } from 'node:crypto'
 import { deserialize, serialize } from 'node:v8'
 import { openStateFiles } from './state-files.mjs'
@@ -15,6 +17,8 @@ import { openStateFiles } from './state-files.mjs'
  *   start: (changed: () => void) => void }} Kept what a fix remembers: `save` gives a copyable value at once, `load` puts
  *   one back before the first request, and `start` begins the work left open; `changed`: tell of a change no request made
  * @typedef {'seed_changed' | 'unreadable' | 'other_version' | 'other_emulate'} LostWhy
+ * @typedef {{ format: number, lost: LostWhy } | { format: number, seed: string, layer: Uint8Array, emulate: Uint8Array }} Saved
+ *   what a service's file holds; `lost`: its state was dropped, and nothing was saved since
  * @typedef {{ service: string, data: 'restored' | 'new' } | { service: string, data: 'lost', why: LostWhy }} DataReport
  * @typedef {{ answer: (message: any, send: (message: object) => void) => void, closed: () => void }} EmulateChannel
  */
@@ -63,6 +67,7 @@ export async function openKeeper({ dir, services, seed, log, renew }) {
     try {
       const state = deserialize(saved.bytes)
       if (state.format !== FORMAT) return await lose(service, 'other_version')
+      if (state.lost !== undefined) return await lose(service, state.lost)
       if (state.seed !== seedOf(service)) return await lose(service, 'seed_changed')
       const layer = deserialize(state.layer)
       for (const fix of keptOf(service)) fix.kept.load(layer[fix.id], saved.blobs)
@@ -74,6 +79,19 @@ export async function openKeeper({ dir, services, seed, log, renew }) {
     }
   }
   for (const service of services) await open(service)
+
+  /** Drop the state on disk that this start could not put back: the lab runs on without it. @param {DataReport} report */
+  async function drop(report) {
+    if (report.data !== 'lost') return
+    const { service, why } = report
+    /** @type {Saved} */
+    const dropped = { format: FORMAT, lost: why }
+    try {
+      await files.write(service, serialize(dropped), new Map())
+    } catch (error) {
+      log(`kovo-compat data service=${service} old data stays: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
 
   // Emulate's part.
 
@@ -137,14 +155,14 @@ export async function openKeeper({ dir, services, seed, log, renew }) {
       const emulate = await emulateState(service)
       const key = hashOf(Buffer.concat([layer, emulate]))
       if (written.get(service) === key) return
+      /** @type {Saved} */
       const state = { format: FORMAT, seed: seedOf(service), layer, emulate }
       await files.write(service, serialize(state), sink.all)
       written.set(service, key)
     } catch (error) {
       written.delete(service)
       const why = error instanceof Error ? error.message : String(error)
-      log(`kovo-compat data service=${service} not saved, so a restart will not have it: ${why}`)
-      await files.forget(service).catch(gone => log(`kovo-compat data service=${service} old data stays: ${gone.message}`))
+      log(`kovo-compat data service=${service} last changes not saved, so a restart will not have them: ${why}`)
     }
   }
 
@@ -181,8 +199,8 @@ export async function openKeeper({ dir, services, seed, log, renew }) {
       }, SAVE_SOON_MS).unref()
     }
     /**
-     * The last save. Emulate stops after it, and a save without Emulate fails and removes the data: so no timer and no request
-     * that is still under way starts another one.
+     * The last save. Emulate stops after it, and a save without Emulate fails: so no timer and no request that is still under
+     * way starts another one.
      */
     const finish = () => {
       if (timer !== null) clearTimeout(timer)
@@ -211,6 +229,7 @@ export async function openKeeper({ dir, services, seed, log, renew }) {
         await files.report(REPORT_FILE, [])
         return fixes
       }
+      await Promise.all([...reports.values()].map(drop))
       await Promise.all(services.map(service => saverOf(service).save()))
       const rows = [...reports.values()]
       for (const row of rows) log(`kovo-compat data service=${row.service} data=${row.data}${row.data === 'lost' ? ` why=${row.why}` : ''}`)

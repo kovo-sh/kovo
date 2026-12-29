@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { parseAgentEnvelope } from '../src/shared/agent-contract/envelope.ts'
 
 const PKG_DIR = resolve(import.meta.dirname, '..', 'packages', 'cli')
 const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, rel)).href)
@@ -96,7 +97,13 @@ async function up(
   const docker = fakeDocker(labels)
   const { ctx, output } = context(source, docker, env)
   const code = await stack.cmdUp(ctx, { dir: home, json: true, wait: false })
-  return { code, out: JSON.parse(output()), home, ctx, calls: docker.calls }
+  return {
+    code,
+    out: parseAgentEnvelope(JSON.parse(output())) as any,
+    home,
+    ctx,
+    calls: docker.calls,
+  }
 }
 
 test('release pin: npm/release installs and pre-pin install.json files keep v<CLI version>', () => {
@@ -251,8 +258,10 @@ test('nearest_image pin: matches the ancestor image commit and keeps the warning
   assert.equal(r.code, 0)
   assert.equal(r.out.data.tag, 'sha-bbbbbbb')
   assert.equal(r.out.data.warnings.length, 1)
+  assert.deepEqual(r.out.warnings, r.out.data.warnings)
+  assert.equal(r.out.warnings[0].code, 'server_image_nearest')
   assert.match(
-    r.out.data.warnings[0],
+    r.out.warnings[0].message,
     /no published server image; Kovo runs ghcr\.io\/kovo-sh\/kovo:sha-bbbbbbb/,
   )
   const own = await up(t, NEAREST, { [REVISION]: CLI_COMMIT })

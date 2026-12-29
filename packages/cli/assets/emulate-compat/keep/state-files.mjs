@@ -129,11 +129,6 @@ export async function openStateFiles(dir) {
       }
       stored.set(service, have)
     },
-    /** Remove a service's state: a restart then finds nothing instead of old data. @param {string} service */
-    async forget(service) {
-      await rm(join(dir, stateFile(service)), { force: true })
-      await syncDir(dir)
-    },
     /** What this start found, for `kovo` to read. @param {string} name @param {unknown} report */
     report: (name, report) => replaceFile(dir, name, Buffer.from(JSON.stringify(report))),
   }
