@@ -40,7 +40,8 @@ export async function withFreezeLocks<T>(
 ): Promise<T> {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   await using held = new AsyncDisposableStack()
-  for (const shard of [...new Set(ids.map(id => id.slice(0, 2)))].sort())
+  const shards = new Set(ids.map(id => Buffer.from(id, 'hex').readUInt8(0)))
+  for (const shard of [...shards].sort((a, b) => a - b))
     await holdLock(held, join(stateDir, `s0-freeze-${shard}.lock`), signal)
   return await body()
 }

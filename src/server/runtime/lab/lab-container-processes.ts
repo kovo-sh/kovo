@@ -31,8 +31,10 @@ const PROC = '/proc'
 const CGROUP2 = '/sys/fs/cgroup'
 
 /** A process that exited between its listing and its read. */
-const isGone = (err: unknown): boolean =>
-  ['ENOENT', 'ESRCH'].includes((err as NodeJS.ErrnoException | null)?.code ?? '')
+function isGone(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code
+  return code === 'ENOENT' || code === 'ESRCH'
+}
 
 /** Every pid in the cgroup or below it (an engine may nest the container's own). */
 async function cgroupPids(dir: string): Promise<number[]> {

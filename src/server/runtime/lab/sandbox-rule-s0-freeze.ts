@@ -13,7 +13,7 @@ export type S0FreezeVerb = 'pause' | 'unpause' | 'diff' | 'commit'
 export const mintS0ImageName = (): string => `kovo-lab-s0:${randomBytes(12).toString('hex')}`
 
 const isS0ImageName = (name: string | undefined): boolean =>
-  // @syntactic-regex: wire-grammar Kovo's own minted image name
+  // @syntactic-regex: wire-grammar `mintS0ImageName` — the one OCI `name:tag` it writes
   name !== undefined && /^kovo-lab-s0:[0-9a-f]{24}$/.test(name)
 
 /** Why the freeze argv is refused, or `null`. `pauseFlags` is every `--pause` value the argv carried. */
