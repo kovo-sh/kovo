@@ -137,6 +137,7 @@ const fullFacts: RootFooterFacts = {
   openLeads: { authz: 1, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 4,
+  labCopy: { kind: 'preparing', elapsedSec: 12 },
   idleSlots: 2,
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
@@ -285,8 +286,10 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
     assert.equal(footer.includes(origin), false, footer)
-    // Spend moved (left only) and nothing else: the delta is the runway, the open work and the coverage file pointer.
+    // Spend moved (left only) and nothing else: the delta is the runway, the lab copy still being prepared,
+    // the open work and the coverage file pointer.
     const pointer =
+      'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) ' +
       'open_work(untried_2xx_writes=1 unread_siblings=3 in 2 dirs unread_dirs=1) ' +
       'route_coverage=/kovo-shared/route-coverage.json'
     const spentFacts = { ...fullFacts, spendUsd: 4 }

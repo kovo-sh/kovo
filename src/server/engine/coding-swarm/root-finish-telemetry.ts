@@ -13,6 +13,7 @@ import type {
   ProofScriptOutcome,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -196,6 +197,8 @@ export interface RootFooterFacts {
   /** The open leads with a verified source line on an operation answered `2xx` (`served_2xx`), every one. */
   readonly servedLeads: readonly ServedLeadRow[]
   readonly maxChildren: number
+  /** The run's first lab copy (`lab_copy`, shown only while it is being prepared). */
+  readonly labCopy: LabCopyState
   /** Spawns still admitted (`idle_worker_slots`). */
   readonly idleSlots: number
   /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
@@ -354,6 +357,20 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
         },
       ]
 
+/** `lab_copy=preparing(<N>s; ...)`: what waits for the first lab copy and what does not, elided unless one is prepared. */
+function labCopySegment(copy: LabCopyState): RootFooterSegment[] {
+  switch (copy.kind) {
+    case 'preparing': {
+      const waits = 'kovo-run waits for it, spawn_worker and source reading do not'
+      return [{ key: 'lab_copy', text: `lab_copy=preparing(${copy.elapsedSec}s; ${waits})` }]
+    }
+    case 'idle':
+      return []
+    default:
+      return assertNever(copy, 'LabCopyState')
+  }
+}
+
 /** `open_work(untried_2xx_writes=<n> ...)`: what is left to try, elided once nothing is. */
 function openWorkSegment(counts: OpenWorkCounts): RootFooterSegment[] {
   const work = renderOpenWorkCounts(counts)
@@ -362,7 +379,7 @@ function openWorkSegment(counts: OpenWorkCounts): RootFooterSegment[] {
 
 /**
  * The footer's segments in render order. Elided segments (`open_leads`, `unproved_*`, `unsent_mutating_ops`,
- * `get_only_paths`, `unsent_allowed_methods`, `uncollected_reports`,
+ * `get_only_paths`, `unsent_allowed_methods`, `lab_copy`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
  * `unvisited_graph_*` on a run without a code graph). `active_children`, `proves_run`,
@@ -381,6 +398,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...siblingSegments(f.surface.siblings),
     { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
+    ...labCopySegment(f.labCopy),
     ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
     { key: 'confirmed', text: `confirmed=${renderSplit(f.confirmed)}` },
@@ -431,9 +449,13 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** The segments every delta repeats unchanged: what is left to try, while anything is, and the file behind the counts. */
+/**
+ * The segments every delta repeats unchanged: a lab copy still being prepared, what is left to try, while anything is,
+ * and the file behind the counts.
+ */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
+    case 'lab_copy':
     case 'open_work':
     case 'route_coverage':
       return true
@@ -449,7 +471,8 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do `open_work` and the
- * `route_coverage` file pointer (`standsOpen`); every other unchanged segment is stated once.
+ * `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`); every other unchanged segment is stated
+ * once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],
@@ -465,7 +488,8 @@ export function renderRootFooterDelta(
     next.set(seg.key, seg.text)
     if (standsOpen(seg) || state.prev.get(seg.key) !== seg.text) out.push(seg.text)
   }
-  for (const key of state.prev.keys()) if (!next.has(key)) out.push(`${key}=none`)
+  for (const key of state.prev.keys())
+    if (key !== 'lab_copy' && !next.has(key)) out.push(`${key}=none`)
   return { text: out.join(' '), state: { prev: next } }
 }
 

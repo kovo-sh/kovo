@@ -38,6 +38,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'transcript'
   | 'vaultSecrets'
   | 'hostMemory'
+  | 'labCopy'
   | 'phase0SpecDocuments'
   | 'labDataStores'
   | 'timeline'
@@ -51,6 +52,7 @@ export function inertScanRuntimePorts(): Pick<
     hopTap: { subscribe: () => () => {} },
     vaultSecrets: () => [],
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
+    labCopy: () => ({ kind: 'idle' }),
     phase0SpecDocuments: [],
     labDataStores: [],
     timeline: UNRECORDED_TURN0,

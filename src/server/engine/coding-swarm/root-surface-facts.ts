@@ -3,6 +3,7 @@
  * and its two projections, the per-turn `[host progress]` footer facts and the summary on every `wait_for_workers`
  * result. Pure reads of live host state: no counter is merged, no list is clipped and nothing here gates a tool call.
  */
+import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
@@ -62,6 +63,8 @@ export interface RootSurfaceHost {
   activeChildren(): number
   /** The running sub-workers without a container of their own, and how the next one opens (host-memory accounting). */
   workerLeases(): WorkerLeases
+  /** Whether the run's first lab copy, which `kovo-run` waits for, is being prepared right now. */
+  labCopy(): LabCopyState
   /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
   uncollectedReports(): number
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
@@ -124,6 +127,7 @@ export function rootFooterFactsOf(
     openLeads: openLeadSplitOf(open.map(r => r.lead.oracle)),
     servedLeads: host.servedLeads(open),
     maxChildren: s.maxChildren,
+    labCopy: host.labCopy(),
     idleSlots: Math.max(0, s.maxChildren - activeChildren),
     uncollectedReports: host.uncollectedReports(),
     provesRun: host.provesRun(),

@@ -19,6 +19,7 @@ export type RootFooterKey =
   | 'unsent_allowed_methods'
   | 'idle_worker_slots'
   | 'max_children'
+  | 'lab_copy'
   | 'uncollected_reports'
   | 'proves_run'
   | 'confirmed'
@@ -68,6 +69,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
   idle_worker_slots: 'area workers you can still spawn',
   max_children: 'live sub-worker ceiling',
+  lab_copy: 'the first lab copy, until it is ready or given up (never reads none)',
   uncollected_reports: 'reports wait_for_workers has not delivered',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',

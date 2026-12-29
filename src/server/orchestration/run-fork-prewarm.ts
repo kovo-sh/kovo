@@ -10,6 +10,7 @@
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../shared/run-status.ts'
 import type { ForkNeed, ForkServing } from '../core/ports/fork-entropy.ts'
+import type { LabCopyPort, LabCopyState } from '../core/ports/lab-copy-state.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import type { RunForkSource } from '../engine/live-bootstrap.ts'
 import type { LabRunner } from '../lab-runner.ts'
@@ -170,6 +171,34 @@ export function runForkUniverseBinding(
     : { kind: 'bound', port }
 }
 
+/** The run's first lab copy as the Root's footer reads it: `preparing` only while the prewarm it wraps is in flight. */
+export class RunLabCopy implements LabCopyPort {
+  /** Monotonic milliseconds of the run's `HostRuntime`. */
+  readonly #now: () => number
+  #preparingSinceMs: number | null = null
+
+  constructor(now: () => number) {
+    this.#now = now
+  }
+
+  /** `prewarm`, reported as preparing until it settles, however it ends. */
+  during<T>(prewarm: Promise<T>): Promise<T> {
+    this.#preparingSinceMs = this.#now()
+    return prewarm.finally(() => {
+      this.#preparingSinceMs = null
+    })
+  }
+
+  state(): LabCopyState {
+    const since = this.#preparingSinceMs
+    if (since === null) return { kind: 'idle' }
+    return {
+      kind: 'preparing',
+      elapsedSec: Math.max(0, Math.floor((this.#now() - since) / 1000)),
+    }
+  }
+}
+
 export interface RunForkPrewarmHandle {
   /** Release the standby (idempotent): an unclaimed warming launch is cancelled, an idle ready fork disposed. */
   readonly stop: () => void
@@ -184,6 +213,8 @@ const messageOf = (err: unknown): string => (err instanceof Error ? err.message 
 export function startRunForkPrewarm(input: {
   readonly runId: string
   readonly forkUniverse: RunSession['forkUniverse']
+  /** Told while the prewarm runs. */
+  readonly labCopy: RunLabCopy
   readonly sourceKind: TurnSource<unknown>['kind']
   readonly runSignal: AbortSignal
   /** Monotonic milliseconds of the run's `HostRuntime`. */
@@ -205,7 +236,7 @@ export function startRunForkPrewarm(input: {
   }
   const startedAt = now()
   event('fork_prewarm.started', 'Fork universe prewarm started (S_0 freeze + hot standby).', {})
-  const prewarmed = forkUniverse.port.prewarm(signal).then(
+  const prewarmed = input.labCopy.during(forkUniverse.port.prewarm(signal)).then(
     outcome => {
       const elapsedMs = now() - startedAt
       switch (outcome.kind) {

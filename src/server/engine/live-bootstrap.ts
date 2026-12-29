@@ -11,6 +11,7 @@ import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
+import type { LabCopyPort } from '../core/ports/lab-copy-state.ts'
 import type { RunGraph } from '../core/ports/run-graph.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import { declaredGridRoleOf } from '../core/auth/declared-grid-role.ts'
@@ -172,6 +173,8 @@ export interface LiveRunSession {
   readonly labSensors: LiveRunLabSensors
   /** P5C: the run's lab fork universe (`LabRunner.forkPortFor`; `unavailable`: no lab runner). */
   readonly forkUniverse: ProveForkUniversePort
+  /** Whether the run's first lab copy is still being prepared (the Root's `lab_copy` footer fact). */
+  readonly labCopy: LabCopyPort
   /** Council 2 M2: the run's DB statement journals (`LabRunner.statementLogsFor`; `unavailable`: no lab runner). */
   readonly statementJournal: ProveStatementJournalPort
   close(input: LiveRunSessionClose): void

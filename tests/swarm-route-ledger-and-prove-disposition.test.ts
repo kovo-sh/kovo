@@ -531,6 +531,7 @@ describe('(d) Root reject_split footer and per-worker last_reject', () => {
     openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
     servedLeads: [],
     maxChildren: 2,
+    labCopy: { kind: 'idle' },
     idleSlots: 2,
     uncollectedReports: 0,
     provesRun: { authz: 3, nonAuthz: 0 },

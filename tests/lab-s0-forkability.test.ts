@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after, describe } from 'node:test'
 import type { TestContext } from 'node:test'
-import { startRunForkPrewarm } from '../src/server/orchestration/run-fork-prewarm.ts'
+import { RunLabCopy, startRunForkPrewarm } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
@@ -643,6 +643,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     await startRunForkPrewarm({
       runId: RUN,
       forkUniverse: boundForkUniverse(h.port),
+      labCopy: new RunLabCopy(() => 0),
       sourceKind: 'llm',
       runSignal: t.signal,
       now: () => 0,

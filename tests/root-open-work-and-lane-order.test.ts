@@ -47,6 +47,7 @@ const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 2,
+  labCopy: { kind: 'idle' },
   idleSlots: 2,
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },

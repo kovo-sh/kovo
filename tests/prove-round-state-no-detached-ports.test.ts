@@ -15,6 +15,7 @@ import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-
 import { newRoundExecLedgers } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   runForkUniverseBinding,
+  RunLabCopy,
   startRunForkPrewarm,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -106,6 +107,7 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   const handle = startRunForkPrewarm({
     runId: 'run-1',
     forkUniverse: bound,
+    labCopy: new RunLabCopy(() => 0),
     sourceKind: 'llm',
     runSignal: run.signal,
     now: () => 0,
@@ -135,6 +137,7 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   await startRunForkPrewarm({
     runId: 'run-1',
     forkUniverse: boundForkUniverse(unreachable),
+    labCopy: new RunLabCopy(() => 0),
     sourceKind: 'llm',
     runSignal: new AbortController().signal,
     now: () => 0,

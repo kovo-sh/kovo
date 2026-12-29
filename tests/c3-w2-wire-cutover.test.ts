@@ -325,6 +325,7 @@ describe('seam host facts', () => {
       transcript: { directory: '/none', sessionId: 's', secrets: keyring },
       swarmRuntime: { personas: new Map([['alice', persona]]) },
       v9ForkUniverse: bound,
+      v9LabCopy: { state: () => ({ kind: 'preparing', elapsedSec: 7 }) as const },
     }
     const facts = seamHostFactsOf(seam, 'http://127.0.0.1:8080')
     const values = () => facts.vaultSecrets().map(s => s.value)
@@ -335,5 +336,6 @@ describe('seam host facts', () => {
     const memory = facts.hostMemory()
     assert.ok(memory.memAvailableBytes > 0)
     assert.equal(memory.standbyReserveBytes, LAB_PRIMARY_DEFAULT_MEMORY_BYTES)
+    assert.deepEqual(facts.labCopy(), { kind: 'preparing', elapsedSec: 7 })
   })
 })
