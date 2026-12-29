@@ -63,7 +63,7 @@ export interface RouteHop {
   readonly allowedMethods: readonly string[]
   /** The operations the answered page's `<form>`s submit to, scrubbed and spelled as a sent hop is (`[]`: none). */
   readonly formActions: readonly OperationSpelling[]
-  /** The query parameters that carried the id of an object the app had already served (`servedIdParamsReader`). */
+  /** The query or body parameters that carried the id of an object the app had already served (`servedIdParamsReader`). */
   readonly wireObservedServedIdParams: readonly string[]
   readonly exchangeId: string
 }

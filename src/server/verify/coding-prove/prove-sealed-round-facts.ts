@@ -23,6 +23,10 @@ import type {
 import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { BurstRelease } from './prove-burst.ts'
 import { ledgerArmsOf } from './prove-exported-artifact-ledger-arms.ts'
+import type { ProveWitnessKind } from './prove-block-option-shape.ts'
+
+export { isProveWitnessKind, PROVE_WITNESS_KINDS } from './prove-block-option-shape.ts'
+export type { ProveWitnessKind } from './prove-block-option-shape.ts'
 import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 
 /**
@@ -44,27 +48,6 @@ const compositeMintOf = (kind: string): string | null =>
   Object.hasOwn(COMPOSITE_MINT_OF_LEDGER_KIND, kind)
     ? COMPOSITE_MINT_OF_LEDGER_KIND[kind as RoundLedgerMintKind]
     : null
-
-/**
- * Every typed `kovo.probe(fn, { witness })` kind: a physically distinct transducer or an irreducible clean-twin
- * disambiguator (the C1 / C5 / C80 traps). A family that needs one is never a candidate without it.
- */
-export const PROVE_WITNESS_KINDS = [
-  'browser_exec',
-  'oob_custody',
-  'protocol_state',
-  'field_scope',
-  'handle_squat',
-  'identity_binding',
-  'secondary_fk',
-  'self_grant',
-  'timing_dose',
-] as const
-export type ProveWitnessKind = (typeof PROVE_WITNESS_KINDS)[number]
-
-const WITNESS_KIND_SET: ReadonlySet<string> = new Set(PROVE_WITNESS_KINDS)
-export const isProveWitnessKind = (v: unknown): v is ProveWitnessKind =>
-  typeof v === 'string' && WITNESS_KIND_SET.has(v)
 
 /**
  * Every host twin custody of a raced `kovo.probe` (`prove-twin-race.ts`): `race` = a `kovo.sync` burst twin then one serial twin,

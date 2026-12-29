@@ -203,9 +203,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null, ' +
       'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null} ' +
-      '(wireObservedServedIdParams: the query parameters sent with the id of an object the app had already served; every ' +
+      '(wireObservedServedIdParams: the query parameters, form fields and JSON body paths (source.ref) sent with the id of ' +
+      'an object the app had already served; every ' +
       'unproved_*, partly_judged and open_operations row has it, one row per distinct set, each proved on its own, and ' +
-      'kovo-board open spells it ?name=:id; ' +
+      'kovo-board open spells each ?name=:id, body ones too; ' +
       'unproved_*: no access-control prove of this run settled it (confirmed, or refuted: a reject that faults only its ' +
       'own attempt settles nothing), or none sent as some persona it answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
       'partly_judged: some proof family is settled there, and those in unproved, or unjudgedPersonas, are still open; ' +
