@@ -401,16 +401,12 @@ export class RunSurfaceAdapter {
     })
   }
 
-  /**
-   * The run's open work, one typed row each (`kovo-board open`). It alone reads inferred mounts, to order a source route
-   * the app answers `404` on by its live path; `coverage` and `tally` report only mounts the app named.
-   */
+  /** The run's open work, one typed row each (`kovo-board open`). */
   frontier(): readonly FrontierItem[] {
     const { operations, mounts } = this.ledger.snapshot()
-    const spelling = { allowInferredPrefixWhenNoServedSpec: true }
     return frontierItemsOf({
-      ...this.siblings.read(operations, mounts, spelling),
-      open: unprovedOperationsOf(operations, mounts, spelling).open,
+      ...this.siblings.read(operations, mounts),
+      open: unprovedOperationsOf(operations, mounts).open,
       dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
       personas: this.personas,

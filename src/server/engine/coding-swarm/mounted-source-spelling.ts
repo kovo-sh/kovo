@@ -1,8 +1,7 @@
 /**
  * The mounted spelling of a route the source spells without its base path (`DELETE /users/:id` -> `DELETE /api/users/:id`).
  * A mount is only what the app itself said: the base path of a spec it serves, or a redirect of its own that added one.
- * No ledger record is re-keyed. Only the order of open work may opt in to a mount read off the answers themselves, on an
- * origin that serves no spec ({@link MountSpellingOptions}); reports and proofs never do.
+ * No prefix is guessed from the shape of the live paths, and no ledger record is re-keyed: only the open-work lists read this.
  * An app may serve one path both at its root and under a mount. Those are two routes, so a spelling stands for the mounted
  * one only once the app said it is not served as spelled. The live target and each lab fork of it speak for the app, but
  * only for themselves: the answer on the spelling and the one on its mounted twin count as a pair within one universe.
@@ -18,25 +17,11 @@ import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { surfaceOperationOf, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import { isMountRedirect, joinMountPath } from '../../core/url/mount-prefix.ts'
-import { isPlaceholderSegment } from '../../core/url/route-template.ts'
 
 /** The mounted operation a source spelling stands for; `record` is `null` while nothing named or sent that method there. */
 export interface MountedSpelling {
   readonly operation: SurfaceOperation
   readonly record: SurfaceOperationRecord | null
-}
-
-export interface MountSpellingOptions {
-  /**
-   * For ordering open work only: on an origin that serves no spec, also take the mount of the one live path that ends in
-   * the whole source spelling, once a universe answered `404` on the spelling and `2xx` there.
-   */
-  readonly allowInferredPrefixWhenNoServedSpec: boolean
-}
-
-/** Only the mounts the app itself named: what every report reads. */
-export const NAMED_MOUNTS_ONLY: MountSpellingOptions = {
-  allowInferredPrefixWhenNoServedSpec: false,
 }
 
 /** A path template or operation key on its origin. */
@@ -62,16 +47,15 @@ const witnessOf = (a: SurfaceAnswer): string | null =>
 const isHit = (answers: readonly SurfaceAnswer[]): boolean =>
   answers.some(a => witnessOf(a) !== null && a.status !== 404)
 
-/** Whether one universe answered both on the spelling and, with a status `is` admits, on its mounted twin. */
+/** Whether one universe answered both on the spelling and, with anything but `404`, on its mounted twin. */
 function isObservedPair(
   spelled: readonly SurfaceAnswer[],
   mounted: readonly SurfaceAnswer[],
-  is: (status: number) => boolean = status => status !== 404,
 ): boolean {
   const asked = new Set(spelled.map(witnessOf))
   return mounted.some(a => {
     const witness = witnessOf(a)
-    return witness !== null && is(a.status) && asked.has(witness)
+    return witness !== null && a.status !== 404 && asked.has(witness)
   })
 }
 
@@ -112,58 +96,15 @@ const isUnservedSourceSpelling = (o: SurfaceOperationRecord): boolean =>
 const withCollection = (template: string): string[] =>
   template.endsWith('/:id') ? [template, template.slice(0, -'/:id'.length) || '/'] : [template]
 
-/** Each way to read `template` as a literal mount and the route under it; a route of parameters alone names nothing. */
-function mountSplitsOf(template: string): { readonly prefix: string; readonly route: string }[] {
-  const segments = template.split('/').slice(1)
-  const literals = segments.findIndex(isPlaceholderSegment)
-  const deepest = literals < 0 ? segments.length - 1 : literals
-  return Array.from({ length: deepest }, (_, i) => ({
-    prefix: `/${segments.slice(0, i + 1).join('/')}`,
-    route: `/${segments.slice(i + 1).join('/')}`,
-  })).filter(({ route }) => route.split('/').some(s => s !== '' && !isPlaceholderSegment(s)))
-}
-
-/**
- * Reads the mount of the one live path that ends in a whole route template, on an origin that serves no spec. `null`: no
- * such path, several (nothing says which one the source means), or one the source spells itself, a route of its own.
- */
-function inferredMountReaderOf(
-  operations: readonly SurfaceOperationRecord[],
-  mounts: readonly ObservedMountFact[],
-): (origin: CanonicalOrigin, template: string) => string | null {
-  const specOrigins = new Set<CanonicalOrigin>([
-    ...mounts.filter(m => m.kind === 'served_spec').map(m => m.origin),
-    ...operations.filter(o => o.sources.includes('served_spec')).map(o => o.identity.origin),
-  ])
-  const sourcePlaces = new Set<string>()
-  const prefixesAt = new Map<string, Set<string>>()
-  for (const { identity, sources, answers } of operations) {
-    const { origin, operation } = identity
-    if (specOrigins.has(origin)) continue
-    if (sources.includes('source_attested')) sourcePlaces.add(placeOf(origin, operation.template))
-    if (!isHit(answers)) continue
-    for (const { prefix, route } of mountSplitsOf(operation.template)) {
-      const place = placeOf(origin, route)
-      prefixesAt.set(place, (prefixesAt.get(place) ?? new Set()).add(prefix))
-    }
-  }
-  return (origin, template) => {
-    const [only, ...others] = prefixesAt.get(placeOf(origin, template)) ?? []
-    if (only === undefined || others.length > 0) return null
-    return sourcePlaces.has(placeOf(origin, `${only}${template}`)) ? null : only
-  }
-}
-
 /**
  * Reads the mounted spelling of each operation: the one the app redirected it to, else, for a source spelling the app does
  * not serve as spelled, the one operation an observed mount of its origin joins it to, where a universe that was asked
  * for the spelling answered with any method. `null`: it stands as spelled (no such operation, several, or no word
- * yet that the path is not served there). `options` may add an inferred mount where the app named none that fits.
+ * yet that the path is not served there).
  */
 export function mountedSpellingsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
-  { allowInferredPrefixWhenNoServedSpec }: MountSpellingOptions = NAMED_MOUNTS_ONLY,
 ): (o: SurfaceOperationRecord) => MountedSpelling | null {
   const byKey = new Map(
     operations.map(o => [placeOf(o.identity.origin, o.identity.operation.key), o]),
@@ -202,23 +143,6 @@ export function mountedSpellingsOf(
     const { origin, operation } = record.identity
     observe(origin, operation.template.slice(0, -o.identity.operation.template.length))
   }
-  const inferredMountOf = allowInferredPrefixWhenNoServedSpec
-    ? inferredMountReaderOf(operations, mounts)
-    : () => null
-  /** The operation the one inferred mount of `o` joins it to, on a `404` and a `2xx` of one universe. */
-  const inferredSpellingOf = (o: SurfaceOperationRecord): MountedSpelling | null => {
-    const { origin, operation } = o.identity
-    const { method, dispatch, template } = operation
-    const prefix = inferredMountOf(origin, template)
-    if (prefix === null || !isOnlyUnder(origin, prefix, template)) return null
-    const variant = dispatch === '' ? '' : `?${dispatch}`
-    const at = surfaceOperationOf(method, `${prefix}${template}${variant}`, 'source')
-    if (at === null) return null
-    const missing = answersOn(origin, template).filter(a => a.status === 404)
-    const is2xx = (status: number): boolean => status >= 200 && status < 300
-    if (!isObservedPair(missing, answersOn(origin, at.template), is2xx)) return null
-    return { operation: at, record: byKey.get(placeOf(origin, at.key)) ?? null }
-  }
   return o => {
     const to = redirected.get(o)
     if (to !== undefined) return { operation: to.identity.operation, record: to }
@@ -235,8 +159,7 @@ export function mountedSpellingsOf(
       if (isHit(answersOn(origin, at.template))) matches.set(at.key, { at, prefix })
     }
     const [only, ...others] = matches.values()
-    if (only === undefined) return inferredSpellingOf(o)
-    if (others.length > 0) return null
+    if (only === undefined || others.length > 0) return null
     const { template } = operation
     if (!isObservedPair(answersOn(origin, template), answersOn(origin, only.at.template)))
       return null
