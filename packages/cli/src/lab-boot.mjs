@@ -121,6 +121,7 @@ import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
+import { withAmount } from './terminal-progress.mjs'
 
 export {
   boundedLogTail,
@@ -301,13 +302,13 @@ async function bootLab(ctx, input, secrets, egress) {
 
   if (supabase.kind === 'on') {
     const pulling = stage('checking the Supabase images')
-    const ready = await pullSupabaseImages(engine, supabase, label => input.onProgress({ ...pulling, label }))
+    const ready = await pullSupabaseImages(engine, supabase, (label, amount) => input.onProgress(withAmount({ ...pulling, label }, amount)))
     if (ready.kind === 'failed')
       return failed('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
   if (toDownload.length > 0) {
     const pulling = stage('downloading the images of the lab')
-    const onDownload = label => input.onProgress({ ...pulling, label })
+    const onDownload = (label, amount) => input.onProgress(withAmount({ ...pulling, label }, amount))
     const how = { home: input.home, model, shown, fetch: input.fetch, told: labPullText(bound), onDownload }
     const ready = await pullServiceImages(engine, toDownload, how)
     if (ready.kind === 'failed')

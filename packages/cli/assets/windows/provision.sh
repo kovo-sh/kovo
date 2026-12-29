@@ -4,7 +4,8 @@
 # dockerd: only the CLI does, through kovo-dockerd-up.sh (which says why a wsl.conf boot command must not).
 set -eu
 apk update
-apk add --no-cache docker docker-cli-compose docker-cli-buildx
+# Setup shows how far this is: apk prints "<done>/<total>" lines on the given file descriptor.
+apk add --no-cache --progress-fd 3 docker docker-cli-compose docker-cli-buildx 3>&1
 mkdir -p /etc/docker /var/lib/kovo/apps
 cat > /etc/docker/daemon.json <<'JSON'
 { "hosts": ["unix:///var/run/docker.sock"] }
