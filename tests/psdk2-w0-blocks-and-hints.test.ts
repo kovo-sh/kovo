@@ -28,7 +28,12 @@ import { proveTypeSurface } from '../src/server/verify/coding-prove/prove-type-s
 import type { StoredTwinParityDrift } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
 import { UNBOUND_PERSONAS } from '../src/server/verify/coding-prove/sdk-persona-ids.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { boundForkUniverse, independentForks, pooledFork } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  independentForks,
+  pooledFork,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -126,7 +131,7 @@ async function labOf(t: TestContext, twin: Twin, opts: { browser?: boolean; admi
       const fork = pooledFork(
         {
           ...{ forkId, backend: 'sqlite_s0', origin: copy.origin, containerName },
-          ...{ fsSentinel: { kind: 'not_armed' }, connections: [db] },
+          ...{ fsSentinel: { kind: 'not_armed' }, sql: testForkSql(db) },
         },
         async () => {},
       )

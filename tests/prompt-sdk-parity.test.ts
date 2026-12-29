@@ -105,8 +105,8 @@ describe('fork-vs-live text matches the host fork custody', () => {
     forkUniverse: {
       kind: 'bound' as const,
       port: {
-        forkability: refusedAtS0('no_lab_db'),
-        fork: async () => ({ kind: 'unavailable' as const, reason: 'no_lab_db' as const }),
+        forkability: refusedAtS0('engine_unforkable'),
+        fork: async () => ({ kind: 'unavailable' as const, reason: 'engine_unforkable' as const }),
       },
     },
   }

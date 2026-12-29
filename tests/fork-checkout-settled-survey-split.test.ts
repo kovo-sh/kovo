@@ -79,6 +79,7 @@ function engineOf(t: TestContext) {
   const inputOf = (signal: AbortSignal): IsolatedForkInput => ({
     ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY },
     ...{ primaryMounts: [], replacedMounts: [], servers: [], mountCache, signal },
+    siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
   })
   return { state, io, inputOf }
@@ -205,7 +206,6 @@ function pooled(t: TestContext) {
   const pool = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
     s0: new S0Ledger(),
     originOf: () => 'http://127.0.0.1:3000',
-    primaryIdOf: () => undefined,
     label: 'lab fork',
     now: () => performance.now(),
     start: async () => ({ kind: 'ready' }),
@@ -220,7 +220,7 @@ function pooled(t: TestContext) {
       assert.equal((await readmitIsolatedFork(io, inputOf(signal), [])).kind, 'admitted')
       const launched = pooledLaunch(
         {
-          ...{ forkId, backend: 'cloned_server', connections: [] as never },
+          ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
           fsSentinel: { kind: 'not_armed' },
         },

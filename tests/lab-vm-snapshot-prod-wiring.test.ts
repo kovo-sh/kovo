@@ -45,7 +45,7 @@ import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worker-backend-portability.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { holdEnv } from './helpers/env-hold.ts'
-import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
@@ -315,13 +315,13 @@ for (const engine of ['postgres', 'mysql', 'sqlite'] as const)
       assert.equal((await fetch(clone.origin)).status, 200, 'the app reaches its own database')
       assert.deepEqual(clone.fsSentinel, { kind: 'not_carried', why: 'template_clone' })
       const inspect = ['inspect', '--format', '{{json .Mounts}}', clone.containerName]
-      const mounts = await clone.dbExecutor.run(inspect, t.signal)
+      const mounts = await databasesOf(clone).dbExecutor.run(inspect, t.signal)
       for (const path of [sentinel.hostDir, sentinel.readPath, sentinel.writeDir])
         assert.ok(!mounts.includes(path), mounts)
       const listed = JSON.parse(mounts) as { Destination: string; RW: boolean }[]
       assert.equal(listed.find(m => m.Destination === SHARED_DIR)?.RW, false, mounts)
       const cat = ['exec', clone.containerName, 'cat', `${SHARED_DIR}/app.pub`]
-      assert.equal((await clone.dbExecutor.run(cat, t.signal)).trim(), 'benign')
+      assert.equal((await databasesOf(clone).dbExecutor.run(cat, t.signal)).trim(), 'benign')
       const vmDirs = readdirSync(stateDir).filter(name => name.startsWith('kovo-lab-vm-'))
       assert.ok(vmDirs.length > 0)
       const holders = await exec(

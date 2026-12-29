@@ -26,7 +26,12 @@ import {
   type EconomicConservationInput,
 } from '../src/server/kernel/oracles/conservation.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
-import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { brandWitnessed } from './helpers/parity-universal-impact-pin.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -214,7 +219,7 @@ function forkPortOf(t: TestContext, app: () => Handler): LabForkPort {
             origin: server.origin,
             containerName: container,
             fsSentinel: { kind: 'not_armed' },
-            connections: [{ engine: 'sqlite', container, file: `/data/${forkId}.db` }],
+            sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
           },
           server.close,
         ),

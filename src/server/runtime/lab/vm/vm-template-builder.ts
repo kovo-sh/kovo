@@ -1,6 +1,6 @@
 /**
  * Capture a run's healthy `S_0` as a VM template, once per run (`layer: runtime`, Seam Edge `E4`): boot the guest image
- * offline, load the run's images, let the caller bring its stack up and digest it, then stop the machine and write its
+ * offline, load the run's images, let the caller bring its stack up, then stop the machine and write its
  * whole state with the one `migrate` a session has.
  *
  * The capture maps its RAM file shared, so the guest's RAM is that file; clones map the template's copy of it private.
@@ -47,28 +47,29 @@ import {
   sealTemplate,
   templateFiles,
 } from './vm-template-store.ts'
-import type { VmTemplate } from './vm-template-store.ts'
+import type { TemplateBinding, VmTemplate } from './vm-template-store.ts'
 
 const captured = channel('lab.fork.vm_template_captured')
 
 export interface CaptureTemplateInput {
   readonly ports: VmHostPorts
   readonly guest: VmGuestContract
-  readonly s0Epoch: string
+  /** The `S_0` the stack is started from. */
+  readonly binding: TemplateBinding
   readonly target: VmHealthBudget
   /** Images of the stack, present in the host's engine. */
   readonly images: readonly string[]
   /** Images the stack may need, staged where the host's engine has them. */
   readonly cachedImages: readonly string[]
   /**
-   * Start the stack on the guest's engine, each image by its ref in `guestImages`, and resolve once it is healthy, with
-   * the digest of its databases. Nothing may write to them afterwards: the machine stops as soon as this resolves.
+   * Start the stack on the guest's engine, each image by its ref in `guestImages`, and resolve once it is healthy and its
+   * databases answer. Nothing may write to them afterwards: the machine stops as soon as this resolves.
    */
   readonly bringUpS0: (
     engine: VmGuestEngine,
     signal: AbortSignal,
     guestImages: GuestImages,
-  ) => Promise<{ readonly frozenDbDigest: string }>
+  ) => Promise<void>
   readonly signal: AbortSignal
 }
 
@@ -110,7 +111,7 @@ function claimTemplateDir(scope: RunScope, ports: VmHostPorts, base: string): st
 }
 
 async function capture(input: CaptureTemplateInput, templateDir: string): Promise<VmTemplate> {
-  const { ports, guest, s0Epoch } = input
+  const { ports, guest, binding } = input
   const { host } = ports
   const startedAt = performance.now()
   const templateId = `vm-template-${randomUUID()}`
@@ -126,13 +127,13 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
   await createOverlayDisk(host.qemuImg, { path: files.disk, backing }, input.signal)
 
   const machineScope = new RunScope(input.signal)
-  let facts: { readonly frozenDbDigest: string; readonly topologyDigest: string }
+  let topologyDigest: string
   try {
     const vm = claimVm(machineScope, ports, 'base')
     const { overlayDir, socketDir: socketBaseDir } = vm
     const relays = await ports.openRelays({ forkId: templateId, socketBaseDir, overlayDir })
     machineScope.defer(() => relays.close())
-    const { qmp, agent, appHostPort, topologyDigest } = await launchVm(machineScope, {
+    const { qmp, agent, appHostPort, ...launched } = await launchVm(machineScope, {
       ...{ host, vm, guest, relays, signal: healthy() },
       machine: {
         ...{ mode: 'capture', ramFile, ramWrites: 'to_file' },
@@ -141,7 +142,7 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
     })
     await awaitGuestAgent(agent, healthy())
     // The engine's streams end before the machine stops: none may be frozen into the snapshot.
-    const { frozenDbDigest } = await RunScope.run(async engineScope => {
+    await RunScope.run(async engineScope => {
       const engine = await openGuestEngine(engineScope, {
         ...{ cloneId: templateId, agent, appHostPort },
         ...{ socketDir: relays.socketDir, env: ports.env },
@@ -158,15 +159,16 @@ async function capture(input: CaptureTemplateInput, templateDir: string): Promis
     if (migrated.kind === 'error') throw new Error(`QMP migrate: ${migrated.reason}`)
     qmpValue('quit', await migrated.session.quit())
     await awaitVmExit(vm, snapshotting)
-    facts = { frozenDbDigest, topologyDigest }
+    topologyDigest = launched.topologyDigest
   } finally {
     await machineScope.dispose()
   }
   await keepCapturedRam(ramFile, templateDir, ports.env, input.signal)
-  const identity = { templateId, templateGenId, s0Epoch, ...facts }
-  const template = await sealTemplate(templateDir, identity, guest, input.signal)
+  const facts = { templateId, templateGenId, topologyDigest, ...binding }
+  const template = await sealTemplate(templateDir, facts, guest, input.signal)
   captured.publish({
     ...{ by: 1, runId: ports.runId, templateId, storage, ramBytes: template.ramBytes },
+    digest: binding.s0State.kind,
     captureMs: performance.now() - startedAt,
   })
   return template

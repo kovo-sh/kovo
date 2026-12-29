@@ -82,6 +82,12 @@ function sharedStack(t: TestContext) {
           : arg
     const docker: DockerRunner = async argv => {
       if (argv[0] !== 'run') return ''
+      // The digest helper reads the filled volume itself, with no clone helper to wrap.
+      if ((argv[argv.indexOf('--name') + 1] ?? '').startsWith('kovo-lab-s0read-')) {
+        const read = argv.slice(argv.indexOf(IMAGE) + 1)
+        const own = read.map(arg => (arg === '/kovo-s0' ? volume : arg))
+        return (await execFileAsync(process.execPath, own, { signal })).stdout
+      }
       const args = argv.slice(argv.indexOf(IMAGE) + 1).map(onHost)
       return helper(async () => {
         try {
@@ -116,6 +122,7 @@ function sharedStack(t: TestContext) {
     const freeze = () =>
       new SqliteS0Store(io).freeze(io, {
         ...{ runId, s0, primaryId: PRIMARY, imageName: IMAGE, signal },
+        helperImage: IMAGE,
         staging: {
           kind: 'in_place',
           rewrite: {

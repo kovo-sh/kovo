@@ -33,7 +33,7 @@ import { buildLabContainerRunArgs } from '../../src/server/runtime/lab/lab-proxy
 import type { LabContainerRunArgsInput } from '../../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { S0Ledger } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
-import { FRESH_STATE, hostBootedForks } from './fork-db-ports.ts'
+import { FRESH_STATE, hostBootedForks, databasesOf } from './fork-db-ports.ts'
 import { labRunLabels } from './lab-run-labels.ts'
 import {
   NO_RUN_RELAYS,
@@ -166,8 +166,10 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
     return out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
   }
   /** Run `sql` in the fork's own database, on the engine that runs it. */
-  const forkSql = async ({ connections: [conn], dbExecutor }: LabForkUniverse, sql: string) =>
-    (await dbExecutor.run(execIn(conn.container, sql), signal)).trim()
+  const forkSql = async (fork: LabForkUniverse, sql: string) => {
+    const { connections, dbExecutor } = databasesOf(fork)
+    return (await dbExecutor.run(execIn(connections[0].container, sql), signal)).trim()
+  }
   const digest = async (fork: LabForkUniverse): Promise<string> => {
     const bound = labForkDbSnapshots(fork)
     const read = bound.kind === 'bound' ? await bound.digestScope(signal) : assert.fail('unbound')

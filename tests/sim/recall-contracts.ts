@@ -79,11 +79,10 @@ export interface CellOutcome extends CellId {
 const isOpenPolicy = ({ scenario, twin }: CellId): boolean =>
   twin === 'vulnerable' && APP_SCENARIOS.get(scenario)?.app.settles === 'effect_policy_open'
 
-/** What the vulnerable build confirms; two seams judge no finding at all, and an open policy is no confirmation. */
+/** What the vulnerable build confirms; one seam judges no finding at all, and an open policy is no confirmation. */
 const flawsOf = (at: CellId): number => {
   const { scenario, twin } = at
-  if (twin === 'hardened' || scenario === 'kv-head-drift' || scenario === 'attach-no-lab-db')
-    return 0
+  if (twin === 'hardened' || scenario === 'kv-head-drift') return 0
   if (isOpenPolicy(at)) return 0
   return scenario === SWARM ? COLLECTIONS.length : 1
 }

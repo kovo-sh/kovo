@@ -31,7 +31,6 @@ function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
   const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
     s0: new S0Ledger(),
     originOf: () => 'http://127.0.0.1:3000',
-    primaryIdOf: () => undefined,
     label: 'lab fork',
     now: () => 0,
     start: async () => ({ kind: 'ready' }),
@@ -71,7 +70,7 @@ function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
       resources.add(`${forkId}:container`)
       return pooledLaunch(
         {
-          ...{ forkId, backend: 'cloned_server', connections: [] as never },
+          ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
           ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
           fsSentinel: { kind: 'not_armed' },
         },

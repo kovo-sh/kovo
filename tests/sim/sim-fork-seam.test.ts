@@ -269,6 +269,15 @@ test('a run rides its fork port: checkout, remap and dispose, with the universe 
   assert.equal(s.counters['coding_prove.fork.checkout_wait_credited_ms'], undefined)
 })
 
+test('a target without a database: Round 1 runs on a clone of its template and confirms, never on the live target', async t => {
+  const s = await scan(t, { kind: 'database_free_clones' })
+  assertSettled(s)
+  assertForked(s)
+  assert.equal(s.counters['coding_prove.fork.r1_snapshot_clone'], 1)
+  assert.equal(s.counters['coding_prove.fork.r2_independent_boot'], undefined)
+  assert.deepEqual(forkIdsOf(s, 'disposed').sort(), forkIdsOf(s, 'booted').sort())
+})
+
 test('an unavailable port: the explore round falls back to the live target and the forked proof is refused', async t => {
   const s = await scan(t, { kind: 'unavailable', reason: 'fork_peers_unattested' })
   assertSettled(s)

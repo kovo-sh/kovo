@@ -1,6 +1,6 @@
 /**
  * The recall contracts on the virtual clock. Their 64 seeds run in the `recall-contracts-virtual-shard-<k>.test.ts`
- * files, pinned complete here. Then each of six guards is taken out in memory, and exactly its contract trips.
+ * files, pinned complete here. Then each of five guards is taken out in memory, and exactly its contract trips.
  *
  * @recall-contracts-lane virtual
  */
@@ -65,15 +65,6 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
       file: 'tests/sim/sim-engine-exec.ts',
       find: 'const origin = target.openFork(forkId, s0)',
       replace: 'target.openFork(forkId, s0); const { origin } = target',
-    },
-  },
-  'a settled database-less stack is surveyed again': {
-    contract: 'runtime.lab_fork.standing_refusal_non_retry',
-    ...{ scenario: 'attach-no-lab-db', twin: 'hardened' },
-    fault: {
-      file: 'src/server/runtime/lab/lab-fork-adapter-attach.ts',
-      find: 'if (stack !== null && this.#databaseless.get(runId) === stack) return noForkableDatabase(stack)',
-      replace: '',
     },
   },
   'finish_scan is accepted over running workers': {

@@ -256,7 +256,6 @@ async function bootedHarness(
           primaryData: { kind: 'none' },
           proxyContainer: 'kovo-lab-proxy-0011aabb',
           proxyDir,
-          services: [],
           liveOrigin: 'http://127.0.0.1:18080',
           internalPort: 3000,
           healthPath: '/health',
@@ -268,7 +267,6 @@ async function bootedHarness(
           primaryData: volume,
           proxyContainer: 'kovo-lab-proxy-0011aabb',
           proxyDir,
-          services: [],
           liveOrigin: 'http://127.0.0.1:18080',
           internalPort: 3000,
           healthPath: '/health',
@@ -505,14 +503,18 @@ test('booted Postgres: an unavailable standby launch resolves prewarm unavailabl
     detail: 'the sinkhole of the run is not armed',
   } as const
   assert.deepEqual(await h.port.prewarm(new AbortController().signal), unattested)
-  assert.equal(h.pg.dumps.length, 1, 'S_0 froze: the standby launch itself was unavailable')
   assert.deepEqual(h.launched(), [], 'no standby fork armed')
-  // No refill spin loop: refill stays disabled, and a re-armed prewarm answers the recorded reason with no engine call.
+  // No refill spin loop: refill stays disabled, and only a re-armed prewarm asks the engine again.
   const settled = h.calls.length
   await new Promise(resolve => setTimeout(resolve, 50))
-  assert.deepEqual(await h.port.prewarm(new AbortController().signal), unattested)
   assert.equal(h.calls.length, settled, 'no further engine call after the unavailable standby')
-  assert.equal(h.discoveries(), 1)
+  assert.deepEqual(await h.port.prewarm(new AbortController().signal), unattested)
+  assert.deepEqual(h.launched(), [], 'still no standby fork')
+  assert.deepEqual(
+    h.pg.dumps,
+    [],
+    'refused before the live server was dumped, however often it is asked',
+  )
   await h.router.disposeRun(RUN)
   assert.deepEqual([...h.pg.removedVolumes].sort(), [...h.pg.volumes].sort(), 'S_0 removed')
 })

@@ -34,7 +34,9 @@ import type { ForkPgResolverPlan } from '../src/server/runtime/lab/lab-fork-pg-b
 import type { PgForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
-import type { LabUniverseMembers } from '../src/server/runtime/lab/lab-runner-types.ts'
+import { hashFrozenStateDigest } from '../src/server/runtime/lab/lab-s0-universe.ts'
+import type { ForkSqlState } from '../src/server/runtime/lab/lab-s0-universe.ts'
+import type { TemplateBinding } from '../src/server/runtime/lab/vm/vm-template-store.ts'
 import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { vmGuestDockerRunner } from '../src/server/runtime/lab/vm/vm-guest-agent.ts'
 import { attestCleanS0Heap, attestCloneGates } from '../src/server/runtime/lab/vm/vm-clone-gates.ts'
@@ -50,7 +52,7 @@ import type {
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { attachedSqliteLab, NOTHING } from './helpers/attached-sqlite-lab.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 import { NO_CLONE_HOST } from './helpers/lab-run-sensor-journal.ts'
 import { NO_RUN_RELAYS } from './helpers/vm-host-artifacts.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -104,7 +106,12 @@ function sequentialApp(): RequestListener {
 type Fault = 'none' | 'capture' | 'template' | 'restore' | 'gate'
 
 /** A host that snapshots `app-a`, its guest engines a `docker` shim that logs which socket each client dialed. */
-function kvmHost(t: TestContext, fault: Fault = 'none', faultyClones = Infinity) {
+function kvmHost(
+  t: TestContext,
+  fault: Fault = 'none',
+  faultyClones = Infinity,
+  stack: 'sqlite' | 'database_free' = 'sqlite',
+) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cutover-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'pod.sqlite')
@@ -124,8 +131,15 @@ function kvmHost(t: TestContext, fault: Fault = 'none', faultyClones = Infinity)
       '[ "$1" = python3 ] || { echo "no such client" >&2; exit 127; }\nexec "$@"\n',
     { mode: 0o755 },
   )
-  const pod: LabUniverseMembers = [{ engine: 'sqlite', container: 'guest-app', file }]
-  const calls = { eligible: 0, captured: 0, restored: 0, bindings: [] as unknown[] }
+  const sql: ForkSqlState =
+    stack === 'sqlite'
+      ? { kind: 'sql', connections: [{ engine: 'sqlite', container: 'guest-app', file }] }
+      : { kind: 'none' }
+  const calls = {
+    ...{ eligible: 0, captured: 0, restored: 0 },
+    sealed: [] as TemplateBinding[],
+    bindings: [] as TemplateBinding[],
+  }
   const live = { clones: new Set<string>(), templates: 0 }
   const socketOf = (cloneId: string): string => `/run/kovo/${cloneId}/docker.sock`
 
@@ -150,12 +164,13 @@ function kvmHost(t: TestContext, fault: Fault = 'none', faultyClones = Infinity)
       if (fault === 'capture')
         return { kind: 'cold_docker_only', detail: 'scripted capture refusal' }
       const up = new AbortController()
-      const { frozenDbDigest } = await input.bringUpS0(
+      await input.bringUpS0(
         guestEngine('template', up.signal),
         input.signal,
         new Map(input.images.map(image => [image, image])),
       )
       up.abort(new Error('captured'))
+      calls.sealed.push(input.binding)
       live.templates += 1
       const digest = 'b'.repeat(64)
       return {
@@ -164,7 +179,9 @@ function kvmHost(t: TestContext, fault: Fault = 'none', faultyClones = Infinity)
           ...{ dir, guest: input.guest, ramBytes: 1024 ** 3, seals: { ram: 'r', disk: 'd' } },
           identity: {
             ...{ templateId: 'template-app-a', templateGenId: randomUUID(), vmstateSha256 },
-            ...{ s0Epoch: input.s0Epoch, frozenDbDigest, topologyDigest: digest },
+            s0Epoch: input.binding.s0Epoch,
+            s0StateDigest: hashFrozenStateDigest(input.binding.s0State),
+            topologyDigest: digest,
             ...{ templateRamSha256: digest, templateDiskSha256: digest },
           },
         },
@@ -225,9 +242,10 @@ function kvmHost(t: TestContext, fault: Fault = 'none', faultyClones = Infinity)
         ...{ shape: { cpus: 1, memoryMiB: 1024 }, agentPort: 7000, appPort: 8080 },
         agentKey: Buffer.alloc(32),
       },
+      backend: stack === 'sqlite' ? 'sqlite_s0' : 'opaque_s0',
       images: ['app-a:1'],
       cachedImages: [],
-      start: async () => ({ containers: ['guest-app'], connections: pod }),
+      start: async () => ({ containers: ['guest-app'], sql }),
     },
   }
   const snapshots: ForkSnapshots = {
@@ -256,8 +274,12 @@ function coldHost() {
 }
 
 /** The run's real prove host over the real attach router, bound as a live session binds it. */
-async function proveLab(t: TestContext, snapshots: ForkSnapshots) {
-  const lab = await attachedSqliteLab(t, RUN, sequentialApp(), snapshots)
+async function proveLab(
+  t: TestContext,
+  snapshots: ForkSnapshots,
+  stack: 'sqlite' | 'database_free' = 'sqlite',
+) {
+  const lab = await attachedSqliteLab(t, RUN, sequentialApp(), snapshots, stack)
   const universe = runForkUniverseBinding(
     { forkPortFor: () => lab.port },
     ...([RUN, { kind: 'lab' }, labForkDbSnapshots] as const),
@@ -303,6 +325,33 @@ describe('a kvm_snapshot host', () => {
     assert.deepEqual([kvm.live.clones.size, kvm.live.templates], [0, 0])
   })
 
+  it('clones a target without a database the same way, bound to the S_0 its freeze minted', async t => {
+    const kvm = kvmHost(t, 'none', Infinity, 'database_free')
+    const queries = published(t, 'lab.fork.vm_guest_db_queries')
+    const { lab, prove, count } = await proveLab(t, kvm.snapshots, 'database_free')
+    const out = await prove()
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.deepEqual(
+      [out.round, count('r1_snapshot_clone'), count('r2_independent_boot')],
+      [2, 1, 1],
+    )
+    const [sealed] = kvm.calls.sealed
+    assert.equal(sealed?.s0State.kind, 'opaque_only')
+    for (const binding of kvm.calls.bindings) assert.deepEqual(binding, sealed)
+    assert.deepEqual(queries, [], 'nothing asks a database that is not there')
+    for (const need of [FRESH_STATE, ROUND_TWO]) {
+      const forked = await lab.port.fork(signal(), need)
+      const fork = forked.kind === 'forked' ? forked.fork : assert.fail(JSON.stringify(forked))
+      assert.deepEqual([fork.backend, fork.sql], ['opaque_s0', { kind: 'none' }])
+      assert.deepEqual(labForkDbSnapshots(fork), {
+        ...{ kind: 'unavailable', reason: 'fork_without_database' },
+      })
+    }
+    await lab.router.disposeRun(RUN)
+    assert.deepEqual(lab.leaks(), NOTHING)
+    assert.deepEqual([kvm.live.clones.size, kvm.live.templates], [0, 0])
+  })
+
   it('matches each checkout to the grade it asked for, however many clones are ready', async t => {
     const kvm = kvmHost(t)
     const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
@@ -334,14 +383,13 @@ describe('a kvm_snapshot host', () => {
       return out.kind === 'forked' ? out.fork : assert.fail(JSON.stringify(out))
     }
     const [clone, boot] = [await open(FRESH_STATE), await open(ROUND_TWO)]
-    assert.equal(boot.dbExecutor.endpoint.kind, 'host')
-    assert.deepEqual(clone.dbExecutor.endpoint, {
+    assert.equal(databasesOf(boot).dbExecutor.endpoint.kind, 'host')
+    assert.deepEqual(databasesOf(clone).dbExecutor.endpoint, {
       ...{ kind: 'guest', cloneId: clone.forkId, engineSocketPath: kvm.socketOf(clone.forkId) },
     })
     const port = labForkDbSnapshots(clone)
     const read = port.kind === 'bound' ? await port.digestScope(signal()) : assert.fail(port.reason)
-    const [binding] = kvm.calls.bindings as { readonly frozenDbDigest: string }[]
-    assert.equal(read.kind === 'attested' && read.digest, binding?.frozenDbDigest)
+    assert.equal(read.kind, 'attested')
     assert.ok(queries.length > 0)
     assert.deepEqual(new Set(queries.map(q => q.cloneId)), new Set([clone.forkId]))
     assert.ok(kvm.dialed().includes(`unix://${kvm.socketOf(clone.forkId)}`))
@@ -511,30 +559,23 @@ describe('the eligibility of a run on this host', () => {
     spec: { emit } as unknown as SinkholeSpec,
   } as const
   const peer = { container: 'c'.repeat(64), name: 'app-a-relay', aliases: ['relay'] }
-  const admitting = (...attestedBy: readonly PgForkBridgePeer['attestedBy'][]) => ({
-    admit: async () => ({
-      ...{ kind: 'admitted' as const, peers: attestedBy.map(by => ({ ...peer, attestedBy: by })) },
-    }),
+  const bridging = (...attestedBy: readonly PgForkBridgePeer['attestedBy'][]) => ({
+    peers: attestedBy.map(by => ({ ...peer, attestedBy: by })),
   })
 
   it('stays on cold Docker for whatever no clone of the run can stand in for', async t => {
     const candidate = await candidateOf(t)
     const { target } = candidate
     const originBase = { scheme: 'http', host: '[::1]', bind: '::1' } as const
-    const detail = 'gone'
     const relayedCanaries = { KOVO_CANARY_RELAY_SOCKET: join(tmpdir(), 'canary.sock') }
     const losses: readonly (readonly [RegExp, Partial<SnapshotCandidate>])[] = [
       [/^sinkhole/, { target: { ...target, resolver: fork_sinkhole } }],
       [/^resolver/, { target: { ...target, resolver: { kind: 'undeclared' } as never } }],
       [/^origin/, { target: { ...target, originBase } }],
-      [/^bridged_peer: app-a-relay/, admitting('run_egress_sink', 'sensors_descriptor')],
+      [/^bridged_peer: app-a-relay/, bridging('run_egress_sink', 'sensors_descriptor')],
       // The app may dial the mail catcher or the sign-in provider in any request, long after its health check.
-      [/^bridged_peer: app-a-relay/, admitting('run_egress_sink', 'run_ext_sidecar')],
-      [/^bridged_peer: app-a-relay/, { ...admitting('run_egress_sink'), env: relayedCanaries }],
-      [
-        /^fork_mounts_unattested: gone/,
-        { admit: async () => ({ kind: 'unavailable', reason: 'fork_mounts_unattested', detail }) },
-      ],
+      [/^bridged_peer: app-a-relay/, bridging('run_egress_sink', 'run_ext_sidecar')],
+      [/^bridged_peer: app-a-relay/, { ...bridging('run_egress_sink'), env: relayedCanaries }],
     ]
     for (const [why, change] of losses) {
       const out = await eligibleOn(host, { ...candidate, ...change }, NO_RUN_RELAYS)
@@ -560,7 +601,7 @@ describe('the eligibility of a run on this host', () => {
       const out = await eligibleOn(host, { ...candidate, ...change }, relays)
       return out.kind === 'eligible' ? out.plan.relayed : assert.fail(out.detail)
     }
-    for (const change of [{ sentinelSpec: mount }, { ...admitting('run_egress_sink'), env: {} }])
+    for (const change of [{ sentinelSpec: mount }, { ...bridging('run_egress_sink'), env: {} }])
       assert.deepEqual(await relayedOf(change, NO_RUN_RELAYS), { kind: 'none' })
     const armed = { target: { ...candidate.target, resolver: fork_sinkhole } }
     for (const [change, ip, ext] of [

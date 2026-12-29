@@ -34,7 +34,7 @@ import { createDbPlant } from '../src/server/runtime/lab/db-plant.ts'
 import { eligibleOn } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { GuestPeerRoute } from '../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import {
-  guestConnectionsOf,
+  guestSqlOf,
   runOnGuestImage,
   snapshotPodOf,
   volumeReaderArgv,
@@ -180,7 +180,8 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     const candidate = await sqliteCandidate(t)
     assert.deepEqual(snapshotPodOf(candidate, GUEST, []).cachedImages, [SQLITE_HELPER_IMAGE])
     const pg = { kind: 'frozen', servers: [{ spec: { image: 'app-1-db:16' } }] }
-    const s0 = { kind: 'cloned_server', pg } as unknown as SnapshotCandidate['s0']
+    const sql = { kind: 'cloned_server', servers: pg.servers }
+    const s0 = { ...candidate.s0, sql } as unknown as SnapshotCandidate['s0']
     const served = snapshotPodOf({ ...candidate, s0 }, GUEST, [])
     assert.deepEqual(served.cachedImages, [])
     assert.ok(served.images.includes('app-1-db:16'))
@@ -198,7 +199,8 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     })
     assert.equal(guestImageOf(map, SQLITE_HELPER_IMAGE), GUEST_ID)
     const live = { engine: 'sqlite', container: 'app', file: '/data/app.db' } as const
-    const [conn] = guestConnectionsOf([live], map)
+    const sql = guestSqlOf({ kind: 'sql', connections: [live] }, map)
+    const [conn] = sql.kind === 'sql' ? sql.connections : assert.fail(sql.kind)
     const runs: string[][] = []
     const plant = createDbPlant(conn, {
       run: async argv => {
@@ -228,7 +230,9 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     assert.deepEqual([told?.image, others], [SQLITE_HELPER_IMAGE, []])
     assert.match(told?.detail ?? '', /No such image/)
     const live = { engine: 'sqlite', container: 'app', file: '/data/app.db' } as const
-    assert.deepEqual(guestConnectionsOf([live], map), [live])
+    const sql = { kind: 'sql', connections: [live] } as const
+    assert.equal(guestSqlOf(sql, map), sql)
+    assert.deepEqual(guestSqlOf({ kind: 'none' }, map), { kind: 'none' })
     await assert.rejects(staged(t, app, { images: cachedImages, cachedImages }), /No such image/)
   })
 
@@ -265,7 +269,8 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
       ...{ scratchDir: scratch(t, '/var/tmp'), signal: t.signal },
     })
     const live = { engine: 'sqlite', container: app, file: '/data/app.db' } as const
-    const [conn] = guestConnectionsOf([live], map)
+    const sql = guestSqlOf({ kind: 'sql', connections: [live] }, map)
+    const [conn] = sql.kind === 'sql' ? sql.connections : assert.fail(sql.kind)
     assert.ok(conn.engine === 'sqlite')
     assert.match(conn.helperImage ?? '', /^sha256:[0-9a-f]{64}$/)
     const plant = createDbPlant(conn, {
@@ -528,7 +533,7 @@ describe('a live peer the sensors descriptor attests', () => {
         {
           ...candidate,
           io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
-          admit: async () => ({ kind: 'admitted' as const, peers }),
+          peers,
         },
         { ...NO_RUN_RELAYS, peerRoute },
       )

@@ -3,11 +3,13 @@
  * a fork is reached through it. {@link withForkIngress} wraps any scripted `docker`: an attach run's proxy `run` binds a
  * real `fork.sock` in the host dir it mounts on its own holder bridge, its `rm` closes it, and the vitality read
  * answers every container of the run as running unless it was removed or {@link ForkIngressEngine.kill}ed.
+ * An `S_0` freeze pauses and resumes the live app as an engine does, and its digest helper reads one digest per volume.
  * {@link serveForkSocket} alone stands for a booted lab's proxy, whose container the lab itself started.
  *
  * As the trusted proxy script does, a connection is `FORK <id>\n` then raw bytes, and only the host-written
  * `fork-<id>.target` decides whether it goes anywhere.
  */
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
@@ -105,6 +107,16 @@ const VITALITY_FORMAT = '{{.Name}}\t{{.State.Status}}'
 const bootAnswer = (run: readonly string[]): string =>
   JSON.stringify([`${nameOf(run)}-id`, '2026-01-01T00:00:00Z'])
 
+/** A container document of `inner` with the run state every engine reports, which a freeze compares across its copy. */
+const withRunState = (answered: string, paused: ReadonlySet<string>): string => {
+  const doc = JSON.parse(answered) as { readonly Id?: string; readonly State?: object }
+  const run = { Running: true, Pid: 4242, StartedAt: '2026-01-01T00:00:00Z' }
+  return JSON.stringify({
+    ...doc,
+    State: { ...run, ...doc.State, Paused: paused.has(doc.Id ?? '') },
+  })
+}
+
 /** `inner` plus the attach runs' proxies; every fork they reach is answered by `app`. */
 export function withForkIngress(
   host: TeardownHost,
@@ -117,6 +129,7 @@ export function withForkIngress(
   const routed: ForkSocketServer['routed'][] = []
   const launched = new Map<string, readonly string[]>()
   const holders = new Set<string>()
+  const paused = new Set<string>()
   const vitality = (names: readonly string[]): string =>
     names
       .map(name => {
@@ -149,8 +162,16 @@ export function withForkIngress(
       served.set(nameOf(args), server)
       return `${nameOf(args)}-id\n`
     }
+    if (args[0] === 'pause' || args[0] === 'unpause') {
+      for (const id of args.slice(1)) args[0] === 'pause' ? paused.add(id) : paused.delete(id)
+      return ''
+    }
     if (args[0] === 'run') launched.set(nameOf(args), [...args])
     const answered = await inner(args, signal, scope)
+    if (nameOf(args).startsWith('kovo-lab-s0read-') && answered === '')
+      return createHash('sha256').update(flagValues(args, '--mount').join()).digest('hex')
+    if (args[0] === 'inspect' && args[4] === '{{json .}}' && answered.startsWith('{'))
+      return withRunState(answered, paused)
     if (args[0] === 'container' && args[1] === 'rm') {
       const name = args.at(-1) ?? ''
       state.set(name, 'removed')

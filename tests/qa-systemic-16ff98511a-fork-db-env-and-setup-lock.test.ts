@@ -181,7 +181,6 @@ async function routerHarness(
     primaryData: { kind: 'none' },
     proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
-    services: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',

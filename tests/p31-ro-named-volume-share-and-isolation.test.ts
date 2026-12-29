@@ -1,5 +1,5 @@
 /**
- * Which live mounts a fork shares (hermetic, scripted engine CLI edge, the real `cloneForkAppMounts`): exactly the named
+ * Which live mounts a fork shares (hermetic, scripted engine CLI edge, the real `S_0` split, copy and clone): exactly the named
  * volumes the primary holds read-only that nothing on the engine can write. The clone helper runs as the unprivileged
  * fork user, so here the engine fails every copy of a secrets volume (`0711` dir, `0400` files) with `EACCES`.
  *
@@ -22,7 +22,7 @@ import type {
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import { freezeAndCloneMounts } from './helpers/fork-app-mounts.ts'
 import { LabVolumeCloneError } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
@@ -77,22 +77,23 @@ function harness(t: TestContext, opts: EngineOptions) {
     exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   }
+  const held: AttachForkVolumeClone[] = []
   const clones: AttachForkVolumeClone[] = []
   const resolve = (mounts: readonly AttachMount[]) =>
-    cloneForkAppMounts(
+    freezeAndCloneMounts(
       io,
       {
         ...{ runId: 'run-p31', primary: PRIMARY, mounts },
-        ...{ forkUser: '1000:1000', bindImage: 'kovo-relay:local' },
+        ...{ forkUser: '1000:1000', imageName: 'kovo-relay:local' },
         mountCache: new LabForkMountCache(),
       },
-      clones,
+      { held, clones },
       AbortSignal.timeout(4_000),
     )
   /** The live source each `cp` helper mounted. */
   const copied = (): (string | undefined)[] =>
     calls.filter(a => a[0] === 'run').map(a => flagValues(a, '--mount')[0])
-  return { resolve, clones, copied }
+  return { resolve, held, clones, copied }
 }
 
 /** `live` launched as its own fresh clone, copied from `source` and mounted with the primary's access. */
@@ -109,7 +110,13 @@ async function assertCloned(
   assert.equal(h.clones.length, 1, why)
   const value = `type=volume,source=${h.clones[0]?.volume.volumeName},target=${live.target},volume-subpath=kovo-clone`
   assert.deepEqual(own, [{ live, value: live.readOnly ? `${value},readonly` : value }], why)
-  assert.deepEqual(h.copied(), [`type=${source},target=/kovo-baseline,readonly`], why)
+  // The live mount is read once, by the freeze: the fork's clone is made of the frozen copy.
+  const s0 = `type=volume,source=${h.held[0]?.volume.volumeName},volume-subpath=kovo-clone`
+  assert.deepEqual(
+    h.copied(),
+    [`type=${source}`, s0].map(from => `${from},target=/kovo-baseline,readonly`),
+    why,
+  )
 }
 
 const held = (RW: boolean): Record<string, unknown> => ({

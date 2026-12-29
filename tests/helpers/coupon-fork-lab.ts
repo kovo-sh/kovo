@@ -14,7 +14,7 @@ import {
   type ForkOriginBase,
   forkOriginBase,
 } from '../../src/server/runtime/lab/lab-fork-origin.ts'
-import { pooledFork, independentForks } from './fork-db-ports.ts'
+import { pooledFork, independentForks, testForkSql } from './fork-db-ports.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 
 export type Twin = 'vulnerable' | 'clean'
@@ -37,7 +37,7 @@ export function forkUniverseOf(
       origin,
       containerName: connection.container,
       fsSentinel: { kind: 'not_armed' },
-      connections: [connection],
+      sql: testForkSql(connection),
     },
     dispose,
   )

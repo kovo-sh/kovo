@@ -34,7 +34,12 @@ import {
   settlementOracleName,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
-import { boundForkUniverse, pooledFork, independentForks } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  pooledFork,
+  independentForks,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { createSeamScanRuntime, type SeamScanRuntimeOptions } from './helpers/seam-scan-runtime.ts'
 
@@ -130,9 +135,7 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
         origin: server.origin,
         containerName: container,
         fsSentinel: { kind: 'not_armed' as const },
-        connections: [
-          { engine: 'sqlite' as const, container, file: `/data/${forkId}.db` },
-        ] as const,
+        sql: testForkSql({ engine: 'sqlite', container, file: `/data/${forkId}.db` }),
       }
       return { kind: 'forked', fork: pooledFork(fork, server.close) }
     }),

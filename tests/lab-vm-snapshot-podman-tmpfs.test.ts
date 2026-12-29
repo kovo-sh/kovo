@@ -27,7 +27,7 @@ import {
   ContainerSupervisor,
   readLabRunRecord,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
+import { FRESH_STATE, hostAttachForks, databasesOf } from './helpers/fork-db-ports.ts'
 import {
   NO_RUN_RELAYS,
   REQUIRE_KVM,
@@ -192,7 +192,7 @@ test(
     assert.equal(await ask(fork.origin), '1', 'the clone writes to its tmpfs and serves')
     assert.ok(served.length > 0)
     const cat = ['exec', fork.containerName, 'cat', '/proc/mounts']
-    const mounts = (await fork.dbExecutor.run(cat, t.signal)).split('\n')
+    const mounts = (await databasesOf(fork).dbExecutor.run(cat, t.signal)).split('\n')
     const tmp = mounts.find(line => line.split(' ')[1] === '/tmp') ?? assert.fail('no /tmp mount')
     assert.match(tmp, /^tmpfs \/tmp tmpfs \S*\bnosuid,nodev\b\S*\bsize=65536k\b/)
     await fork.dispose()

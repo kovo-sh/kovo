@@ -36,7 +36,7 @@ import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
-import { hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { hostBootedForks, FRESH_STATE, databasesOf } from './helpers/fork-db-ports.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const pg = (database: string, container = 'kovo-lab-db-0011aabbcc'): DbConnection => ({
@@ -80,12 +80,12 @@ test('selectForkDbConnections selects every Postgres DB of every server, never r
   const DB2_APP = pg('appdb', 'kovo-lab-db2-0011aabbcc')
   assert.deepEqual(selectForkDbConnections([MAINT, APP, REPORTS]), {
     kind: 'selected',
-    live: [MAINT, APP, REPORTS],
+    sql: { kind: 'sql', connections: [MAINT, APP, REPORTS] },
   })
   // Two servers holding the same database name: each server's own proxy routes its own name.
   assert.deepEqual(selectForkDbConnections([APP, DB2_APP]), {
     kind: 'selected',
-    live: [APP, DB2_APP],
+    sql: { kind: 'sql', connections: [APP, DB2_APP] },
   })
   const ambiguous = { kind: 'unavailable', reason: 'db_connections_ambiguous' } as const
   // A SQLite file among several (reachable without any env value).
@@ -319,7 +319,6 @@ const templateOf =
     primaryData,
     proxyContainer: 'kovo-lab-proxy-0011aabb',
     proxyDir,
-    services: [],
     liveOrigin: 'http://127.0.0.1:18080',
     internalPort: 3000,
     healthPath: '/health',
@@ -340,7 +339,9 @@ for (const [label, env] of [
       .fork(AbortSignal.timeout(4_000), FRESH_STATE)
     assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
     if (outcome.kind !== 'forked') return
-    const helpers = h.calls.filter(argv => argv[0] === 'run' && argv.includes('--rm'))
+    const helpers = h.calls.filter(argv => argv.some(a => a.startsWith('kovo-lab-volclone-')))
+    const digests = h.calls.filter(argv => argv.some(a => a.startsWith('kovo-lab-s0read-')))
+    assert.equal(digests.length, 1, 'S_0 is digested once, for the whole run')
     assert.equal(helpers.length, 2, 'S_0 is copied off the live volume once, and once per fork')
     const [s0Volume = '', cloneName = ''] = h.engine.volumes
     const [freeze = [], clone = []] = helpers
@@ -371,7 +372,7 @@ for (const [label, env] of [
       assert.ok(run.includes(`${key}=${value}`), 'env verbatim')
     // Its host-side reads see the file the forked app writes, never the untouched `S_0` beside it.
     const own = { ...LIVE_SQLITE, container: outcome.fork.containerName }
-    assert.deepEqual(outcome.fork.connections, [own])
+    assert.deepEqual(databasesOf(outcome.fork).connections, [own])
     await outcome.fork.dispose()
     const removed = h.calls.findIndex(argv => argv[0] === 'volume' && argv[1] === 'rm')
     assert.deepEqual(h.engine.removedVolumes, [cloneName])
@@ -441,7 +442,7 @@ test('bootedLabForks forks every Postgres sibling of every server atomically ont
   assert.ok(flagValues(h.engine.clones[1]!, '--network-alias').includes('db2'))
   assert.ok(!flagValues(h.engine.clones[1]!, '--network-alias').includes('db'))
   // The fork's connections: every live member's own database, on its server's clone.
-  assert.deepEqual(outcome.fork.connections, [
+  assert.deepEqual(databasesOf(outcome.fork).connections, [
     { ...MAINT, container: clone1 },
     { ...APP, container: clone1 },
     { ...REPORTS, container: clone1 },
@@ -491,7 +492,7 @@ test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) ont
     const [forkNet] = h.engine.networks
     const name = clones[0]![clones[0]!.indexOf('--name') + 1]!
     assert.deepEqual(flagValues(clones[0]!, '--network'), [forkNet])
-    assert.deepEqual(outcome.fork.connections, [
+    assert.deepEqual(databasesOf(outcome.fork).connections, [
       { ...my('app'), container: name },
       { ...my('app2'), container: name },
     ])

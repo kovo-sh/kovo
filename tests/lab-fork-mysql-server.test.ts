@@ -57,6 +57,7 @@ import type {
 } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
 
 const NET = 'app-a_default'
 const DB = 'app-a-db-1'
@@ -679,6 +680,7 @@ test('isolation: clones only on the fork bridge answering live names; stop --tim
       servers: [s0],
       peers: [],
       resolver: ENGINE_INTERNAL,
+      ...NO_SIBLINGS,
       readyTimeoutMs: 1_000,
       signal,
     },

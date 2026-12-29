@@ -25,7 +25,12 @@ import {
   scriptRunMarkOf,
 } from '../src/server/verify/coding-prove/prove-race-pass-sign-ins.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { boundForkUniverse, independentForks, pooledFork } from './helpers/fork-db-ports.ts'
+import {
+  boundForkUniverse,
+  independentForks,
+  pooledFork,
+  testForkSql,
+} from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   attestorHelper,
@@ -137,7 +142,7 @@ async function raceOn(t: TestContext, app: App, oracle: string, script: string) 
       const fork = pooledFork(
         {
           ...{ forkId, backend: 'sqlite_s0', origin: copy.origin, containerName },
-          ...{ fsSentinel: { kind: 'not_armed' }, connections: [db] },
+          ...{ fsSentinel: { kind: 'not_armed' }, sql: testForkSql(db) },
         },
         async () => {},
       )

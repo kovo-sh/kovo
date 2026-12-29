@@ -5,11 +5,9 @@
  *
  *   - Template: one `inspect` of the container publishing the origin's port (`lab-attach-fork-template.ts`). A root
  *     primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
- *   - Databases: the stack's live databases, each server expanded to its siblings; a discovery gap is unsettled, and so is
- *     a stack no database is found in (a label the target's own files stamp never lists an attached stack whole). That
- *     last answer is kept for the run while the stack's running topology (`lab-attach-topology.ts`) stays the same, and
- *     its reason (`attach_databaseless_settled`) says a retry of the unchanged stack is pointless; a stack whose topology
- *     could not be observed answers the retryable `db_discovery_incomplete`.
+ *   - Databases: the stack's live databases, each server expanded to its siblings; a discovery gap is unsettled. A stack
+ *     no database is found in forks without one, but is never refused for good over its own mounts or networks: no label
+ *     lists an attached stack whole, so a database may have been missed.
  *   - Data: a SQLite file on a writable named volume of the primary forks into a clone of that volume; one on a tmpfs, a
  *     bind or the rootfs is streamed out once, and copied into a private host dir each fork mounts (`lab-attach-sqlite-stage.ts`); one of
  *     another container stays `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
@@ -32,11 +30,9 @@ import {
   cloneAttachSqliteFork,
   removeAttachSqliteFork,
 } from './lab-attach-sqlite-stage.ts'
-import { readAttachTopology } from './lab-attach-topology.ts'
 import { attachUnresolvedFinding } from './lab-attach-unresolved.ts'
 import { isHostProcessOrigin } from './lab-host-process-target.ts'
 import { noLabForkPort } from './lab-no-lab-fork-port.ts'
-import { checkSettledStackNotRediscovered } from './lab-fork-contracts.ts'
 import { LabForkCoordinator } from './lab-fork-coordinator.ts'
 import type {
   AttestedForkUniverse,
@@ -55,6 +51,7 @@ import { mirrorContainerQuotas } from './lab-runner-boot.ts'
 import {
   ambiguousDbFinding,
   canonicalOrigin,
+  checkoutFaultOf,
   standingOnPrimary,
   unsettled,
 } from './lab-s0-forkability.ts'
@@ -154,9 +151,6 @@ export class AttachLabForks {
   /** Each run's host-attested external bridge sidecar ids (`KOVO_LAB_SENSORS_FILE`); dropped with the run. */
   readonly #bridgePeers = new Map<string, ReadonlySet<string>>()
 
-  /** The topology each run's last discovery settled "no database" on, with its excluded sidecars; dropped with the run. */
-  readonly #databaseless = new Map<string, string>()
-
   constructor(deps: AttachLabForkDeps) {
     this.#deps = deps
     const ingress = new AttachRunIngress(deps, deps.relayImage, deps.env)
@@ -166,7 +160,6 @@ export class AttachLabForks {
         mode: 'attach',
         attest: (runId, signal) => this.#attest(runId, signal),
         originOf: runId => this.#origins.get(runId),
-        primaryIdOf: () => undefined, // Kovo launched no primary of an attached stack
         keyOf: runId => {
           const origin = this.#origins.get(runId)
           return origin === undefined ? undefined : { id: origin }
@@ -220,7 +213,6 @@ export class AttachLabForks {
     if (this.#forks.isLive(runId)) return
     this.#origins.delete(runId)
     this.#bridgePeers.delete(runId)
-    this.#databaseless.delete(runId)
   }
 
   /** Pin the run to `origin` (its first caller's): a live run attached to another origin throws. */
@@ -248,17 +240,6 @@ export class AttachLabForks {
     const resolved = await resolveAttachContainersByOrigin(exec, origin, signal)
     if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
     const bridgePeerIds = this.bridgePeersOf(runId)
-    // Read before the discovery: a container that starts while it looks is already another topology.
-    const topology = await readAttachTopology(exec, {
-      primaryId: resolved.server,
-      project: resolved.project,
-      signal,
-    })
-    const stack =
-      topology.kind === 'observed'
-        ? JSON.stringify([origin, [...bridgePeerIds].sort(), topology.key])
-        : null
-    if (stack !== null && this.#databaseless.get(runId) === stack) return noForkableDatabase(stack)
     const read = await readAttachForkTemplate(exec, resolved.server, origin, signal)
     const discovery = await discover(origin, signal, bridgePeerIds)
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
@@ -266,40 +247,42 @@ export class AttachLabForks {
       read.kind === 'template' ? read.template.primaryContainer : read.primaryContainer
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
-      if (selected.reason === 'no_lab_db') {
-        checkSettledStackNotRediscovered(this.#databaseless.get(runId), stack)
-        if (stack !== null) this.#databaseless.set(runId, stack)
-        return noForkableDatabase(stack)
-      }
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }
-    const { live } = selected
+    const { sql } = selected
     const standing = (
       reason: Extract<StandingRefusal, { readonly proof: 'primary' }>['reason'],
+      detail: string,
     ): Promise<RefusedFinding> =>
-      standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
-    // Only once a database is attested: an attached stack without one is never a standing refusal.
+      sql.kind === 'none'
+        ? Promise.resolve(unsettled(checkoutFaultOf(reason), detail))
+        : standingOnPrimary(exec, { runId, primary, refusal: { proof: 'primary', reason }, signal })
     if (read.kind === 'unsupported_mounts') {
       const held = read.mounts.map(m => `${m.type} at ${m.target}`).join(', ')
-      console.warn(`[lab] fork of ${primary.name} refused: no fork can own its mounts: ${held}`)
-      return standing('engine_unforkable')
+      const detail = `no fork can own its mounts: ${held}`
+      console.warn(`[lab] fork of ${primary.name} refused: ${detail}`)
+      return standing('engine_unforkable', detail)
     }
     const { template } = read
     const joined = await resolveAttachForkNetwork(exec, {
-      ...{ runId, template, live, bridgePeerIds, signal },
+      ...{ runId, template, sql, bridgePeerIds, signal },
     })
     if (joined.kind === 'unsettled') return joined
-    if (joined.kind === 'ambiguous') return standing('attach_network_ambiguous')
-    if (live.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
-      return standing('sqlite_root_owned')
+    if (joined.kind === 'ambiguous')
+      return standing('attach_network_ambiguous', 'the primary joins several networks of its stack')
+    const conns = sql.kind === 'none' ? [] : sql.connections
+    if (conns.some(conn => conn.engine === 'sqlite') && template.user.kind === 'root')
+      return standing('sqlite_root_owned', 'its SQLite file is root-owned')
     const network = joined.name
     // Several selected DBs are all server engines (`selectForkDbConnections`): only a lone SQLite DB has primary data.
-    const primaryData = attachPrimaryData(template, live[0])
+    const [conn] = conns
+    const primaryData: LabPrimaryData =
+      conn === undefined ? { kind: 'none' } : attachPrimaryData(template, conn)
     const healthPath = originBootFactsOf(origin)?.healthPath ?? '/'
     // An attached stack runs no kovo-db-tap: its servers answer their own names.
     return {
-      ...{ kind: 'attested', live, networkName: network, primary, fronts: () => [] },
+      ...{ kind: 'attested', sql, networkName: network, primary, fronts: () => [] },
       facts: { template, network, primaryData, healthPath },
     }
   }
@@ -403,15 +386,5 @@ export class AttachLabForks {
     }
   }
 }
-
-/**
- * Never a standing refusal: no label lists an attached stack whole, so no proof may run on its live primary. Settled only
- * for an observed `stack`: one the engine did not list may still be starting.
- */
-const noForkableDatabase = (stack: string | null): RefusedFinding =>
-  unsettled(
-    stack === null ? 'db_discovery_incomplete' : 'attach_databaseless_settled',
-    'attached stack has no attested forkable database',
-  )
 
 const UNREWRITABLE = { kind: 'refused', reason: 'db_env_unrewritable' } as const

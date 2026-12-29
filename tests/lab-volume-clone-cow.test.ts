@@ -26,7 +26,7 @@ import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import { cloneFrozenAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
 import {
   inspectClonedServerSpec,
   startForkIsolation,
@@ -43,8 +43,10 @@ import {
 } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
 
 const execFileAsync = promisify(execFile)
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -229,16 +231,17 @@ function harness(t: TestContext, onClone: (argv: readonly string[]) => Promise<v
 const MOUNTS = ['/srv/a', '/srv/b', '/srv/c'].map(target => ({
   ...{ kind: 'bind' as const, source: `/opt/app-a${target}`, target, readOnly: false },
 }))
-const APP = {
-  ...{ runId: RUN, mounts: MOUNTS, forkUser: '1000:1000', bindImage: 'kovo-relay:local' },
-  primary: { name: 'app-a-web-1', id: idOf('app-a-web-1') },
+const APP_MOUNTS = {
+  ...{ runId: RUN, mounts: MOUNTS, forkUser: '1000:1000', imageName: 'kovo-relay:local' },
+  frozen: MOUNTS.map(live => ({
+    ...{ kind: 'copied' as const, live, volume: `app-a-s0${live.target.replaceAll('/', '-')}` },
+  })),
 }
-const appMounts = () => ({ ...APP, mountCache: new LabForkMountCache() })
 
 test('app mounts copy side by side, one /tmp volume per helper, and stay in mount order', async t => {
   const h = harness(t, rendezvous(MOUNTS.length))
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneForkAppMounts(forkVolumeIo(h.io), appMounts(), clones, signal())
+  const own = await cloneFrozenAppMounts(forkVolumeIo(h.io), APP_MOUNTS, clones, signal())
   const helpers = h.calls.filter(isCloneHelper)
   assert.equal(helpers.length, MOUNTS.length)
   for (const argv of helpers) {
@@ -256,19 +259,19 @@ test('app mounts copy side by side, one /tmp volume per helper, and stay in moun
 })
 
 test('a failed mount copy surfaces only after every sibling copy ended, as the typed clone failure', async t => {
-  for (const failing of [['/srv/a'], ['/srv/a', '/srv/b']]) {
+  for (const failing of [['s0-srv-a'], ['s0-srv-a', 's0-srv-b']]) {
     const meet = rendezvous(MOUNTS.length)
     let ended = 0
     const h = harness(t, async argv => {
       await meet()
       const [source = ''] = flagValues(argv, '--mount')
-      if (failing.some(target => source.includes(`${target},`))) throw new Error('disk full')
+      if (failing.some(volume => source.includes(`${volume},`))) throw new Error('disk full')
       await new Promise(resolve => setTimeout(resolve, 20))
       ended++
     })
     const clones: AttachForkVolumeClone[] = []
     await assert.rejects(
-      cloneForkAppMounts(forkVolumeIo(h.io), appMounts(), clones, signal()),
+      cloneFrozenAppMounts(forkVolumeIo(h.io), APP_MOUNTS, clones, signal()),
       (err: unknown) => err instanceof LabVolumeCloneError && /disk full/.test(err.message),
     )
     assert.equal(ended, MOUNTS.length - failing.length, 'no copy still runs when the caller reaps')
@@ -299,7 +302,8 @@ async function frozenServers(h: ReturnType<typeof harness>) {
       }
       const input = { live, networkName: NETWORK, fronts: () => [], signal: signal() }
       const spec = await inspectClonedServerSpec(PG_ADAPTER, h.io.live.exec, input)
-      return { spec, volume: `kovo-lab-pgs0-00${at}`, adapter: PG_ADAPTER }
+      const volume = `kovo-lab-pgs0-00${at}`
+      return { spec, volume, adapter: PG_ADAPTER, digest: sha256OfParts([volume]) }
     }),
   )
 }
@@ -309,7 +313,7 @@ test('cloned servers boot side by side, index-aligned, and are reaped by phase',
   const servers = await frozenServers(h)
   const ledger: ForkLedger = { runId: RUN, created: [] }
   const resolver = { kind: 'engine_internal' } as const
-  const input = { runId: RUN, servers, peers: [], resolver, readyTimeoutMs: 3_000 }
+  const input = { runId: RUN, servers, peers: [], resolver, ...NO_SIBLINGS, readyTimeoutMs: 3_000 }
   const isolation = await startForkIsolation(h.io, { ...input, signal: signal() }, ledger)
   assert.deepEqual(
     isolation.clones.map(c => c.live.container),
@@ -340,7 +344,7 @@ test('one failed server clone leaves no sibling still booting, and everything is
   const servers = await frozenServers(h)
   const ledger: ForkLedger = { runId: RUN, created: [] }
   const resolver = { kind: 'engine_internal' } as const
-  const input = { runId: RUN, servers, peers: [], resolver, readyTimeoutMs: 3_000 }
+  const input = { runId: RUN, servers, peers: [], resolver, ...NO_SIBLINGS, readyTimeoutMs: 3_000 }
   await assert.rejects(
     startForkIsolation(h.io, { ...input, signal: signal() }, ledger),
     LabVolumeCloneError,

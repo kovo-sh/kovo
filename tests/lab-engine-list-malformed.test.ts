@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { readAttachTopology } from '../src/server/runtime/lab/lab-attach-topology.ts'
 import { attachUnresolvedFinding } from '../src/server/runtime/lab/lab-attach-unresolved.ts'
 import { inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import {
@@ -70,13 +69,6 @@ test('a primary whose .Mounts is no list is unattested, never a primary without 
   assert.equal(moved.fault, 'fork_mounts_unattested')
 })
 
-test('a stack whose endpoint names are no list has no topology to keep an answer for', async () => {
-  const read = (Aliases: unknown) =>
-    readAttachTopology(engineOf(docOf({}, { Aliases })), { primaryId: ID, project: null, signal })
-  assert.equal((await read(null)).kind, 'observed')
-  assert.deepEqual(await read('web'), { kind: 'unattested' })
-})
-
 test('a live peer whose names are no list is unattested, never an alias-free one', async () => {
   const attest = (Aliases: unknown) =>
     attestPgForkPeers(
@@ -88,6 +80,7 @@ test('a live peer whose names are no list is unattested, never an alias-free one
         networkName: NET,
         primary: { name: 'other', id: 'b'.repeat(64) },
         servers: [],
+        siblings: new Set<string>(),
         externalBridgePeerIds: new Set(),
         signal,
       },

@@ -69,7 +69,7 @@ export type ForkSentinelMount =
   | Exclude<ForkFsSentinel, { readonly kind: 'private_write_dir' }>
 
 /** The live sentinel's read and write binds exactly as a service launch mounts them (`[]` for a read-only spec). */
-function liveSentinelMounts(spec: LabFsSentinelMount | undefined): readonly AttachMount[] {
+export function liveSentinelMounts(spec: LabFsSentinelMount | undefined): readonly AttachMount[] {
   if (spec === undefined || spec.readOnly === true) return []
   const env = runtimeConfigEnv()
   const { hostDir, readPath, writeDir } = spec

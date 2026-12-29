@@ -112,6 +112,7 @@ function engineOf(t: TestContext) {
   const inputOf = (over: Partial<IsolatedForkInput> = {}): IsolatedForkInput => ({
     ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: { ...PRIMARY } },
     ...{ primaryMounts: [], replacedMounts: [], servers: [], mountCache, signal: signal() },
+    siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
     ...over,
   })

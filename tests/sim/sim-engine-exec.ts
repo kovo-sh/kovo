@@ -24,7 +24,16 @@ import {
 } from '../../src/server/runtime/lab/lab-s0-forkability.ts'
 import type { WorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
-import { FORK_ALIVE, FRESH_FORK_POD, testForkSizing } from '../helpers/fork-db-ports.ts'
+import {
+  attestCleanS0Heap,
+  attestCloneGates,
+} from '../../src/server/runtime/lab/vm/vm-clone-gates.ts'
+import {
+  FORK_ALIVE,
+  FRESH_FORK_POD,
+  testForkSizing,
+  testForkSql,
+} from '../helpers/fork-db-ports.ts'
 import { stubWorkerBackend, stubWorkerSession } from '../helpers/worker-backend-stub.ts'
 import type { LoopbackSimTarget } from './sim-transport.ts'
 import type { RecordsApp } from './synth-records-twin.ts'
@@ -43,6 +52,8 @@ export type SimForkBehavior =
     }
   /** Every boot takes `bootMs` of the run's clock. */
   | { readonly kind: 'slow_boot'; readonly bootMs: number }
+  /** The target has no database, and whatever needs fresh state alone wakes from its VM template. */
+  | { readonly kind: 'database_free_clones' }
   /** The first removal of a fork fails and leaves it serving; the next one works. */
   | { readonly kind: 'dispose_fails' }
 
@@ -71,6 +82,26 @@ interface FrozenS0 {
 
 const TEMPLATE: ForkTemplateKey = { id: 'sim-template' }
 
+const VMSTATE_SHA256 = 'a'.repeat(64)
+const uuidOf = (at: number) => `00000000-0000-4000-8000-${String(at).padStart(12, '0')}` as const
+
+/** What the `at`-th fork wakes with when it is a clone of the run's template: the real gates over its scripted wake. */
+function clonedPod(at: number, forkId: string): ClonedPod {
+  const gates = attestCloneGates({
+    template: { templateGenId: uuidOf(0), vmstateSha256: VMSTATE_SHA256 },
+    ...{ restoredVmstateSha256: VMSTATE_SHA256, cloneGenId: uuidOf(at), guestGenId: uuidOf(at) },
+    clock: { hostBeforeNs: 1n, guestRealtimeNs: 2n, hostAfterNs: 3n },
+  })
+  return {
+    entropy: {
+      ...{ kind: 'template_clone', templateId: TEMPLATE.id },
+      ...{ cloneId: forkId, vmgenidUuid: gates.cloneGenId },
+    },
+    heap: attestCleanS0Heap({ kind: 'snapshot_clone', gates }),
+  }
+}
+type ClonedPod = Pick<LaunchedForkUniverse, 'entropy' | 'heap'>
+
 const bootMsOf = (behavior: SimForkBehavior): number => {
   switch (behavior.kind) {
     case 'slow_boot':
@@ -78,6 +109,7 @@ const bootMsOf = (behavior: SimForkBehavior): number => {
     case 'forkable':
     case 'unavailable':
     case 'dispose_fails':
+    case 'database_free_clones':
       return 0
     default:
       return assertNever(behavior)
@@ -107,7 +139,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
     _runId,
     { s0 },
     _key,
-    _grade,
+    grade,
     signal,
   ) => {
     const forkId = `kovo_fork_${String((minted += 1)).padStart(16, '0')}`
@@ -121,10 +153,15 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
       kind: 'launched',
       lease: {
         universe: {
-          ...{ forkId, backend: 'sqlite_s0', origin, containerName },
-          connections: [{ engine: 'sqlite', container: 'sim-target', file: ':memory:' }],
+          ...{ forkId, origin, containerName },
+          ...(behavior.kind === 'database_free_clones'
+            ? { backend: 'opaque_s0', sql: { kind: 'none' } }
+            : {
+                backend: 'sqlite_s0',
+                sql: testForkSql({ engine: 'sqlite', container: 'sim-target', file: ':memory:' }),
+              }),
           fsSentinel: { kind: 'not_armed' },
-          ...FRESH_FORK_POD,
+          ...(grade === 'template_clone' ? clonedPod(minted, forkId) : FRESH_FORK_POD),
         },
         readmit: async () => ({ kind: 'admitted' }),
         vitality: FORK_ALIVE,
@@ -137,7 +174,6 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
     now,
     s0: new S0Ledger(),
     originOf: () => target.origin,
-    primaryIdOf: () => undefined, // an attached stack: Kovo launched no primary
     keyOf: () => TEMPLATE,
     exec: { run: argv => Promise.reject(new Error(`sim engine: unscripted ${argv.join(' ')}`)) },
     start: async () => ({ kind: 'ready', s0: target.freeze() }),
@@ -145,7 +181,10 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
       behavior.kind === 'unavailable'
         ? unsettled(behavior.reason, 'the simulated engine never attests its peers')
         : { kind: 'forkable' },
-    gradeOf: () => 'independent_boot',
+    gradeOf: (_runId, _started, _key, need) =>
+      behavior.kind === 'database_free_clones' && need.kind === 'fresh_state'
+        ? 'template_clone'
+        : 'independent_boot',
     sizing: testForkSizing(),
     launch,
     dropStarted: async () => {},

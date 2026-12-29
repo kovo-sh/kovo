@@ -183,7 +183,7 @@ describe('(d) the stock of an armed run on a host that clones', () => {
         const forkId = `f${booted.push(grade)}`
         return pooledLaunch(
           {
-            ...{ forkId, backend: 'cloned_server', connections: [] as never },
+            ...{ forkId, backend: 'cloned_server', sql: { kind: 'none' } },
             ...{ origin: 'http://127.0.0.1:4100', containerName: forkId },
             fsSentinel: { kind: 'not_armed' },
           },

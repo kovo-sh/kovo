@@ -7,16 +7,20 @@ import { createServer } from 'node:http'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
+import { readableMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-pg-route.ts'
 
 interface Launched {
   readonly id: string
   readonly name: string
   readonly labels: Readonly<Record<string, string>>
   readonly env: readonly string[]
+  /** The one network it was launched on, and the names it answers there. */
+  readonly network: string
+  readonly aliases: readonly string[]
   /** `null` while it runs. */
   exitCode: number | null
-  /** What `inspect .Mounts` lists: nothing until a test adds one (an image `VOLUME` no launch argv shows). */
-  readonly mounts: { readonly Destination: string; readonly RW: boolean }[]
+  /** What `inspect .Mounts` lists: the mounts of its launch, and what a test adds (an image `VOLUME` no argv shows). */
+  readonly mounts: Readonly<Record<string, unknown>>[]
   /** What `inspect .HostConfig` says of its rootfs: as launched, until a test changes it. */
   readonlyRootfs: boolean
   /** The `--tmpfs` specs it was launched with. */
@@ -35,6 +39,17 @@ export interface BootedLabEngine {
 
 const flagValues = (argv: readonly string[], flag: string): string[] =>
   argv.flatMap((arg, i) => (argv[i - 1] === flag ? [arg] : []))
+
+const launchedMounts = (argv: readonly string[]) => {
+  const flags = argv.flatMap((arg, i) =>
+    ['--mount', '--volume', '-v'].includes(arg) ? [arg, argv[i + 1] ?? ''] : [],
+  )
+  return readableMountsOfArgs(flags).map(({ target: Destination, readOnly, ...mount }) => ({
+    ...(mount.kind === 'volume' ? { Type: 'volume', Name: mount.name } : {}),
+    ...(mount.kind === 'bind' ? { Type: 'bind', Source: mount.source } : {}),
+    ...{ Destination, RW: !readOnly },
+  }))
+}
 
 const PROXY_SOURCE = 'type=bind,source='
 
@@ -61,7 +76,7 @@ const documentOf = (c: Launched): Record<string, unknown> => ({
     ),
   },
   Mounts: c.mounts,
-  NetworkSettings: { Networks: {} },
+  NetworkSettings: { Networks: { [c.network]: { NetworkID: c.network, Aliases: c.aliases } } },
 })
 
 export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): BootedLabEngine {
@@ -90,7 +105,9 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
       labels,
       env: flagValues(argv, '-e'),
       exitCode: null,
-      mounts: [],
+      network: flagValues(argv, '--network')[0] ?? 'none',
+      aliases: flagValues(argv, '--network-alias'),
+      mounts: launchedMounts(argv),
       readonlyRootfs: argv.includes('--read-only'),
       tmpfs: flagValues(argv, '--tmpfs'),
       files: [],
@@ -141,7 +158,16 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
         .map(c => c.id)
         .join('\n')
     }
+    const ids = verb === 'inspect' ? args.slice(1).filter(arg => /^[0-9a-f]{64}$/.test(arg)) : []
+    if (ids.length > 0 && !args.includes('--format'))
+      return JSON.stringify(ids.map(id => JSON.parse(inspect([id])) as unknown))
     if (verb === 'inspect') return inspect(args)
+    if (verb === 'network' && args[1] === 'inspect' && args.includes('{{json .Containers}}')) {
+      const members = [...containers.values()].filter(
+        c => c.network === args.at(-1) && c.exitCode === null,
+      )
+      return JSON.stringify(Object.fromEntries(members.map(c => [c.id, { Name: c.name }])))
+    }
     if (verb === 'exec' && args[2] === 'find') {
       const roots = args.slice(3, args.indexOf('-xdev'))
       const { files = [] } =

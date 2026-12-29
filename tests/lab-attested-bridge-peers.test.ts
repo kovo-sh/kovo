@@ -43,6 +43,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { idOf, pgForkEngine, type PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-abp-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -135,6 +136,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       networkName: LIVE_NET,
       primary: PRIMARY,
       servers: [s0],
+      siblings: new Set<string>(),
       externalBridgePeerIds,
       signal: signal(),
     })
@@ -147,6 +149,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
     servers: [s0],
     otherNetworks: [],
     replacedMounts: [],
+    siblings: new Set<string>(),
     externalBridgePeerIds,
     mountCache,
     signal: signal(),
@@ -239,6 +242,7 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
       servers: [stack.s0],
       peers: admission.peers,
       resolver: { kind: 'engine_internal' },
+      ...NO_SIBLINGS,
       readyTimeoutMs: 2_000,
       signal: signal(),
     },
@@ -270,25 +274,25 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
     aliases: ['mailer'],
     attestedBy: 'sensors_descriptor',
   }
-  // Labels and names alone: only the attested sidecar bridges, the spoof is a live sibling.
+  const refused = (host: PgForkEngineHost) => ({
+    name: host.container,
+    containerId: idOf(host.container),
+    service: null,
+  })
+  // Labels and names alone: only the attested sidecar bridges. The spoof and the tap are live siblings a fork gets only
+  // as its own frozen copy; the pooler answers the clone's own name, which no copy may.
   assert.deepEqual(await stack.attest(new Set([sidecar.container])), {
     bridgeable: [sidecar],
-    unreachable: [POOLER.container, TAP.container, SPOOF.container].map(name => ({
-      name,
-      containerId: idOf(name),
-      service: null,
-    })),
+    freezable: [TAP, SPOOF].map(refused),
+    unreachable: [refused(POOLER)],
     unattested: [],
   })
   // Listing the pooler and the tap never admits them: they front a live server.
   const listed = new Set([SIDECAR, POOLER, TAP].map(h => idOf(h.container)))
   assert.deepEqual(await stack.attest(listed), {
     bridgeable: [sidecar],
-    unreachable: [POOLER.container, TAP.container, SPOOF.container].map(name => ({
-      name,
-      containerId: idOf(name),
-      service: null,
-    })),
+    freezable: [TAP, SPOOF].map(refused),
+    unreachable: [refused(POOLER)],
     unattested: [],
   })
   assert.deepEqual(bareRefusal(await stack.admit(listed)), {

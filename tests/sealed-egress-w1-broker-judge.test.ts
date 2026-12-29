@@ -305,7 +305,7 @@ describe('live egress judge', () => {
 
   test('G1: the custody vetoes of an HTTP write reach kovo.ws', async t => {
     // An unforkable target: only the persona custody can refuse here.
-    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const run = await openRun(t, refusedAtS0('engine_unforkable'))
     await run.attest()
     const close = run.broker.openSessionEndingRound(RUN, new Set(['bob']))
     await assert.rejects(
@@ -381,7 +381,7 @@ describe('live egress judge', () => {
   })
 
   test('a disposed run stays closed to a late hop', async t => {
-    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const run = await openRun(t, refusedAtS0('engine_unforkable'))
     run.broker.disposeRun(RUN)
     const late = [
       () => run.ws('r1', '/socket', { sendMessages: [PROMOTE] }),
@@ -400,7 +400,7 @@ describe('live egress judge', () => {
 
   test('an unsealed run sends nothing, to the live target or a fork; a flow that names no run keeps its own admission', async t => {
     // The target could never fork: only the missing seal refuses.
-    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const run = await openRun(t, refusedAtS0('engine_unforkable'))
     const runId = 'run-unbound'
     const custody = wsCustodyOf(runId)
     const hops = [
@@ -427,7 +427,7 @@ describe('live egress judge', () => {
   })
 
   test('a released round sends nothing more on a socket still open, and its latch stays readable', async t => {
-    const run = await openRun(t, refusedAtS0('no_lab_db'))
+    const run = await openRun(t, refusedAtS0('engine_unforkable'))
     // The upgrade is judged; the round ends before its first message is.
     const res = await run.ws('r1', '/socket', {
       sendMessages: [PROMOTE],

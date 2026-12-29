@@ -255,23 +255,10 @@ export class LabForkPool<
     return frozen === undefined ? null : refusalOf(frozen)
   }
 
-  /** The reading frozen for the run's current target, if any; one a patch swap superseded is released. */
+  /** The reading frozen for the run's current target, if any. */
   #frozen(runId: string): S0Reading | undefined {
     const origin = this.#originOf(runId)
-    if (origin === undefined) return undefined
-    const frozen = this.#engine.s0.get({ runId, origin })
-    if (frozen === undefined || !this.#superseded(runId, frozen)) return frozen
-    this.#engine.s0.release({ runId, origin })
-    return undefined
-  }
-
-  /** Whether `reading` is a "no database" of a primary the run has since replaced (away for a moment replaces nothing). */
-  #superseded(runId: string, reading: S0Reading): boolean {
-    if (reading.kind !== 'attested' || reading.value.kind !== 'permanently_unforkable') return false
-    const { standingReason, topology } = reading.value
-    if (standingReason !== 'no_lab_db') return false
-    const current = this.#engine.primaryIdOf(runId)
-    return current !== undefined && current !== topology.primary.containerId
+    return origin === undefined ? undefined : this.#engine.s0.get({ runId, origin })
   }
 
   /** Survey the run's target once and freeze what is attested of the origin the run started for. */
@@ -295,8 +282,6 @@ export class LabForkPool<
     }
     if (reading.kind === 'unsettled') return reading
     if (this.#originOf(runId) !== origin) return moved()
-    if (this.#superseded(runId, reading))
-      return unsettled('fork_primary_drifted', `the primary of run ${runId} was replaced`)
     return this.#engine.s0.freeze({ runId, origin }, reading)
   }
 
@@ -403,7 +388,7 @@ export class LabForkPool<
     try {
       started = await engine.start(runId, life.lifetime.signal, life.meter)
     } catch (error) {
-      const dropped = await Promise.allSettled([engine.dropStarted(runId, null)])
+      const dropped = await Promise.allSettled([engine.dropStarted(runId)])
       vacate()
       const message = `${engine.label}: start of run ${runId} and its drop both failed`
       return Promise.reject(asThrown([error, ...rejectionsOf(dropped)], message))
@@ -411,7 +396,7 @@ export class LabForkPool<
     if (started.kind === 'standing' || started.kind === 'unsettled') {
       const finding = started
       try {
-        await engine.dropStarted(runId, null)
+        await engine.dropStarted(runId)
         const reading =
           finding.kind === 'unsettled'
             ? finding
@@ -426,7 +411,7 @@ export class LabForkPool<
     const { origin } = life
     if (origin === undefined) {
       life.ended = TEMPLATE_RETARGETING
-      await this.#endRetired(runId, TEMPLATE_RETARGETING, () => engine.dropStarted(runId, universe))
+      await this.#endRetired(runId, TEMPLATE_RETARGETING, () => engine.dropStarted(runId))
       const reading = unsettled('template_retargeting', `run ${runId} started without a target`)
       return { kind: 'refused', reading }
     }
@@ -505,7 +490,7 @@ export class LabForkPool<
     const settled = await opened.catch(() => null) // its callers read the failure; the drop below covers what it left
     while (life.callers.size > 0) await Promise.all([...life.callers])
     const failures = await this.#closeAll(runId, null, [])
-    await this.#drop(runId, settled?.kind === 'orphaned' ? settled.started : null, failures)
+    await this.#drop(runId, failures)
   }
 
   async #teardown(
@@ -525,12 +510,12 @@ export class LabForkPool<
     } catch (error) {
       failures.push(error) // recorded already: the universe is dropped all the same, then the teardown rejects
     }
-    await this.#drop(runId, run.started, [...run.failures, ...failures])
+    await this.#drop(runId, [...run.failures, ...failures])
   }
 
   /** Drop what the run's start left, then throw its failure with the `earlier` ones. */
-  async #drop(runId: string, started: S | null, earlier: readonly unknown[]): Promise<void> {
-    const dropped = await Promise.allSettled([this.#engine.dropStarted(runId, started)])
+  async #drop(runId: string, earlier: readonly unknown[]): Promise<void> {
+    const dropped = await Promise.allSettled([this.#engine.dropStarted(runId)])
     const failures = [...this.#takeRetireFaults(runId), ...earlier, ...rejectionsOf(dropped)]
     throwAll(failures, this.#teardownMessage(runId))
   }

@@ -150,8 +150,6 @@ export interface ForkPoolEngine<
   readonly s0: S0Ledger
   /** The origin of the run's current target, or `undefined` while it has none. */
   originOf(runId: string): string | undefined
-  /** The container id of the primary Kovo launched for the run, or `undefined` while it has none. */
-  primaryIdOf(runId: string): string | undefined
   /** The executor the `S_0` survey reads the engine through. */
   readonly exec: Pick<DbPlantExecutor, 'run'>
   /** Whether the started universe can be forked, read through `exec` alone (no container is started). */
@@ -179,8 +177,8 @@ export interface ForkPoolEngine<
     grade: ForkEntropyGrade,
     signal: AbortSignal,
   ): Promise<PoolLaunchOutcome<F>>
-  /** Drop what the run's start left behind (`null`: it never became ready). Called more than once: idempotent. */
-  dropStarted(runId: string, started: S | null): Promise<void>
+  /** Drop what the run's start left behind (also one that never became ready). Called more than once: idempotent. */
+  dropStarted(runId: string): Promise<void>
 }
 
 /** The prewarm signal the standbys are maintained for, armed with its abort listener. */

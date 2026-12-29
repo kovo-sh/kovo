@@ -23,9 +23,11 @@ import { removeAttachSqliteS0, stageAttachSqliteS0 } from './lab-attach-sqlite-s
 import { reapForkClones } from './lab-fork-app-mounts.ts'
 import type { ForkDbStaging } from './lab-fork-coordinator.ts'
 import type { LabForkDbPair } from './lab-fork-db-env.ts'
+import { contentDigestOf } from './lab-fork-opaque-volumes.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { mintS0FileId } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
+import { sha256OfFile } from './vm/vm-template-store.ts'
 
 type SqliteConnection = Extract<DbConnection, { readonly engine: 'sqlite' }>
 
@@ -43,6 +45,8 @@ export type SqliteS0Copy =
 
 export interface FrozenSqliteS0 extends SqliteS0 {
   readonly copy: SqliteS0Copy
+  /** The SHA-256 of that copy: the whole volume, or the host file. */
+  readonly digest: string
 }
 
 /** Teardown runs after the run's own signal may have fired: a removal is never cut short by it. */
@@ -89,6 +93,8 @@ export class SqliteS0Store {
       readonly staging: ForkDbStaging
       readonly primaryId: string
       readonly imageName: string
+      /** The image whose `node` digests a volume. */
+      readonly helperImage: string
       readonly signal: AbortSignal
     },
   ): Promise<FrozenSqliteS0> {
@@ -106,7 +112,19 @@ export class SqliteS0Store {
     await this.#removeSnapshots(held).catch((error: unknown) =>
       console.warn(`[lab] S_0 snapshot of run ${runId} left for its drop: ${String(error)}`),
     )
-    return { ...s0, copy }
+    return { ...s0, copy, digest: await this.#digestOf(io, input, copy) }
+  }
+
+  /** Nothing writes `copy` any more, so what is hashed is what every fork starts from. */
+  #digestOf(
+    io: SqliteS0Io,
+    input: Parameters<SqliteS0Store['freeze']>[1],
+    copy: SqliteS0Copy,
+  ): Promise<string> {
+    if (copy.kind === 'host_file') return sha256OfFile(copy.hostFile, input.signal)
+    if (input.staging.kind !== 'in_place') throw new Error('S_0 of a staged file is in no volume')
+    const { user } = input.staging.rewrite.volume
+    return contentDigestOf(io, input, { name: copy.volume, user, layout: 'volume_root' })
   }
 
   async #copyOut(
