@@ -8,8 +8,9 @@
  * the first positional (the image / container) while every other verb keeps parsing flags after positionals.
  *
  * Every `run` / `create` must drop all capabilities, set `no-new-privileges`, run as a non-root numeric `uid:gid` (one
- * exception: {@link VOLUME_READER}) and name its network explicitly; `relay` containers must also disable the log driver. Bind mounts may never expose a
- * container-engine control socket (or a directory that contains one).
+ * exception: {@link VOLUME_READER}) and name its network explicitly. Every `run` names its `--log-driver`
+ * (`sandbox-rule-log-driver.ts`); a `relay` disables it. Bind mounts may never expose a container-engine control socket
+ * (or a directory that contains one).
  *
  * Worker portability forms (c58 M4) are admitted only in their exact safe shapes: `--group-add <gid>` with a positive
  * numeric GID, `--add-host <alias>:127.0.0.1` (`sandbox-rule-add-host.ts`), `--userns keep-id:uid=<n>,gid=<n>`
@@ -23,6 +24,7 @@
  */
 import { checkHostName, checkLabAddHost, checkNetworkAlias } from './sandbox-rule-add-host.ts'
 import { checkLabBridgeIp, checkLabDnsServer } from './sandbox-rule-dns.ts'
+import { checkLogDriver } from './sandbox-rule-log-driver.ts'
 import { checkMount, checkReadOnlyVolumeMount, checkVolume } from './sandbox-rule-mounts.ts'
 import { checkContainerNetwork, checkNetworkConnectTarget } from './sandbox-rule-network.ts'
 import { s0FreezeProblem, type S0FreezeVerb } from './sandbox-rule-s0-freeze.ts'
@@ -177,13 +179,7 @@ const NON_NEGATIVE_INT = valueFlag(value =>
   /^\d+$/.test(value) ? null : `"${value}" must be a non-negative integer`,
 )
 
-const LOG_DRIVER = valueFlag((value, role) => {
-  if (role === 'relay')
-    return value === 'none' ? null : 'relay containers require --log-driver none'
-  return ['none', 'json-file', 'local'].includes(value)
-    ? null
-    : `log driver "${value}" is not allowlisted`
-})
+const LOG_DRIVER = valueFlag(checkLogDriver)
 
 const MOUNT = valueFlag(checkMount)
 const VOLUME = valueFlag(checkVolume)
@@ -287,6 +283,12 @@ const finishContainerSpec: Grammar['finish'] = (parsed, role, fail) => {
     fail('malformed', `image "${image}" is not an image reference`)
 }
 
+/** A `run` that names no driver is logged wherever the engine's default says (`sandbox-rule-log-driver.ts`). */
+function requireLogDriver(parsed: ParsedArgv, fail: Fail): void {
+  if (!parsed.values.has('--log-driver'))
+    fail('missing_required', 'a run requires an explicit --log-driver')
+}
+
 /** A plain container name / id, optionally `:ro` / `:rw` (never a path, a `container:` mode or another option). */
 const VOLUMES_FROM = valueFlag(value =>
   // @syntactic-regex: wire-grammar OCI container-reference grammar + `:ro` / `:rw` suffix — argv syntax.
@@ -302,6 +304,7 @@ const VOLUMES_FROM = valueFlag(value =>
  */
 const finishRun: Grammar['finish'] = (parsed, role, fail) => {
   finishContainerSpec(parsed, role, fail)
+  requireLogDriver(parsed, fail)
   if (!parsed.values.has('--volumes-from')) return
   if (role !== 'lab') fail('forbidden_value', `--volumes-from is not admitted for role ${role}`)
   if (!(parsed.values.get('--network') ?? []).every(v => v === 'none'))
@@ -336,11 +339,13 @@ const VOLUME_READER = grammar(
     ['--cap-add', oneOf('DAC_READ_SEARCH')],
     ['--security-opt', SECURITY_OPT],
     ['--mount', valueFlag(checkReadOnlyVolumeMount)],
+    ['--log-driver', oneOf('none')],
     ['--entrypoint', ANY],
   ],
   false,
   (parsed, role, fail) => {
     finishContainerSpec(parsed, role, fail)
+    requireLogDriver(parsed, fail)
     if (role !== 'lab') fail('forbidden_value', `no volume reader has role ${role}`)
     for (const flag of ['--rm', '--read-only'])
       if (last(parsed, flag) !== 'true')

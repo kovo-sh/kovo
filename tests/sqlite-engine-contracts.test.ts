@@ -109,6 +109,7 @@ const VALUE_FLAGS = new Set([
   '--user',
   '--cap-drop',
   '--security-opt',
+  '--log-driver',
   '--label',
   '--entrypoint',
   '--mount',

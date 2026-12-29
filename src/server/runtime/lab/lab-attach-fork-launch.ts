@@ -41,6 +41,7 @@ import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
 import { mirrorContainerQuotas } from './lab-runner-boot.ts'
 import type { ContainerQuotas } from './lab-runner-boot.ts'
+import { LOGGED } from './sandbox-rule-log-driver.ts'
 
 export type AttachMount =
   | {
@@ -327,6 +328,7 @@ export function buildAttachForkRunArgs(input: {
     input.forkNetwork,
     '--pull',
     'never',
+    ...LOGGED,
     ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
     ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit)],
   )

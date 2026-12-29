@@ -149,6 +149,7 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     const images = new Map([[HOST_ID, GUEST_ID]])
     const run = (image: string): string[] => [
       ...['run', '--detach', '--name', 'app', '--network', 'kovo-lab-forknet-1'],
+      ...['--log-driver', 'json-file'],
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', '1000:1000'],
       ...['--label', HOST_ID, '--env', `IMAGE=${HOST_ID}`, '--entrypoint', HOST_ID],
       ...[image, 'serve', HOST_ID],
