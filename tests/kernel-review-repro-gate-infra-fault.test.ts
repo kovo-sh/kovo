@@ -18,17 +18,19 @@ import {
   type GateRunResult,
 } from '../scripts/lib/kernel-review-repro-gate.mts'
 import { parseVerdict } from '../scripts/lib/kernel-review-verdict.mts'
-import { settleLoopVerdict } from '../scripts/lib/post-merge-review-loop-log.mts'
 
-function gate(t: TestContext, reproScript: string, run: GateRunner) {
+function gate(
+  t: TestContext,
+  reproScript: string,
+  run: GateRunner,
+  classification: string | null = 'blocking_fp_regression',
+) {
   const dir = mkdtempSync(join(tmpdir(), 'repro-gate-infra-fault-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const parsed = parseVerdict({
     verdictFileText: JSON.stringify({
       verdict: 'REJECTED',
-      findings: [
-        { classification: 'blocking_fp_regression', file: 'oracle.ts', summary: 'FP', reproScript },
-      ],
+      findings: [{ classification, file: 'oracle.ts', summary: 'FP', reproScript }],
     }),
   })
   assert.ok(parsed)
@@ -71,7 +73,6 @@ for (const [name, res, detail] of FAULTS) {
     assert.equal(f?.provenance.kind, 'repro_inconclusive')
     assert.match(JSON.stringify(f?.provenance), detail)
     assert.notEqual(verdict.verdict, 'REJECTED')
-    assert.notEqual(settleLoopVerdict(verdict).kind, 'rejected')
   })
 }
 
@@ -93,4 +94,18 @@ test('control: a repro that exits non-zero by itself is its own answer and is do
   assert.equal(f?.classification, 'hardening_advisory')
   assert.equal(f?.provenance.kind, 'repro_unverified')
   assert.match(JSON.stringify(f?.provenance), /exited 1: Error: boom/)
+})
+
+test('an unclassified finding and a lost real catch are run like every other P0 claim', async t => {
+  const refuted = stub({ code: 0, output: '{"confirmed":false}', ended: 'exit' })
+  const confirmed = stub({ code: 0, output: '{"confirmed":true}', ended: 'exit' })
+  // Unclassified: nothing confirms at HEAD, so it is a note.
+  const untyped = await gate(t, 'x', refuted, null)
+  assert.equal(untyped.verdict.findings.length, 0)
+  assert.equal(untyped.verdict.advisories[0]?.provenance.kind, 'repro_unverified')
+  // A lost catch that HEAD still confirms was not lost.
+  const kept = await gate(t, 'x', confirmed, 'lost_real_catch')
+  assert.equal(kept.verdict.findings.length, 0)
+  assert.equal(kept.verdict.advisories[0]?.provenance.kind, 'repro_unverified')
+  assert.equal(kept.runs, 1)
 })

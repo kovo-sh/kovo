@@ -4,12 +4,9 @@
  * job check can never again run at launch but not on `--append`:
  *
  *   1. agent-docs leases stay Neon-only (`AGENT_DOCS_NEON_ONLY`);
- *   2. a `--sync-kernel-review` / `"syncKernelReview": true` request carries a reason
- *      (`SYNC_KERNEL_REVIEW_REQUIRES_REASON`, exit 2) and every sync-lane job prints its `SYNC_KERNEL_REVIEW_OPT_IN`
- *      audit line;
- *   3. a Design-Jam brief declares its `originRoom` + `milestoneId` (`SIGNOFF_ORIGIN_MISSING`); an appended one
+ *   2. a Design-Jam brief declares its `originRoom` + `milestoneId` (`SIGNOFF_ORIGIN_MISSING`); an appended one
  *      inherits the live run's single pair instead.
- *   4. an `implement` job leasing a twice-bugfixed `src/server/**` file names an exemption
+ *   3. an `implement` job leasing a twice-bugfixed `src/server/**` file names an exemption
  *      (`REPEAT_PATCH_TRIPWIRE_TRIGGERED`, repeat-patch-tripwire.mts).
  *
  * `scripts/static-invariants/dispatch-job-checks-single-validator.mts` flags these check functions called anywhere
@@ -22,11 +19,6 @@ import {
   assertJamSignoffOrigin,
   type LiveSignoffOrigin,
 } from './kovo-dispatch-signoff.mts'
-import {
-  SYNC_KERNEL_REVIEW_REQUIRES_REASON,
-  syncKernelReviewOptInLines,
-  syncKernelReviewReasonProblem,
-} from './kovo-dispatch-sync-kernel-review.mts'
 import {
   assertRepeatPatchTripwire,
   type RepeatPatchExemptionFields,
@@ -45,22 +37,15 @@ export interface ValidatedJob extends RepeatPatchExemptionFields {
   readonly model: string
   readonly allowKernel?: boolean
   readonly kernelReview?: boolean
-  readonly syncKernelReview?: boolean
-  readonly syncKernelReviewReason?: string
   readonly originRoom?: string
   readonly milestoneId?: string
 }
 
 /**
- * Where the jobs enter: a launch carries the CLI-wide sync-review flag + reason; an append carries the live run's nodes
- * (their sign-off origin pairs) and only its jobs' own sync-review keys.
+ * Where the jobs enter: a launch, or an append carrying the live run's nodes (their sign-off origin pairs).
  */
 export type DispatchJobOrigin =
-  | {
-      readonly kind: 'launch'
-      readonly syncKernelReview: boolean | undefined
-      readonly syncKernelReviewReason: string | undefined
-    }
+  | { readonly kind: 'launch' }
   | { readonly kind: 'append'; readonly live: readonly LiveSignoffOrigin[] }
 
 /**
@@ -85,14 +70,6 @@ export function validateDispatchJobs<J extends ValidatedJob>(
   const leased = nodes.flatMap(n => (n.job ? [{ job: n.job, ...lease(n) }] : []))
   assertAgentDocsDispatchLeases(leased, leaseGlobsOverlap, UsageError, isGeminiAgentDocsAuthor)
   const jobs = nodes.flatMap(n => (n.job ? [n.job] : []))
-  const sync =
-    origin.kind === 'launch'
-      ? { ...origin, jobs }
-      : { syncKernelReview: undefined, syncKernelReviewReason: undefined, jobs }
-  const problem = syncKernelReviewReasonProblem(sync) // ENCODE-ASYNC-R305-DEFAULT: the sync lane needs a reason
-  if (problem)
-    throw Object.assign(new UsageError(problem), { code: SYNC_KERNEL_REVIEW_REQUIRES_REASON })
-  for (const line of syncKernelReviewOptInLines(sync)) o.notice(line)
   assertRepeatPatchTripwire(leased, o)
   switch (origin.kind) {
     case 'launch':

@@ -2,7 +2,7 @@
  * Five fail-open reads in dispatch and merge-train tooling, each now fail closed:
  *   1. worker-exec RESULT relay: an unreadable worker log is an infra fault, never "no result" (worker blame).
  *   2. `--append` boolean flags: `=false` turns the option off; any value but true/false is refused.
- *   3. stall watchdog (real process): a consumer-record / ledger read fault exits 3 with its own line, never 1.
+ *   3. stall watchdog (real process): a consumer-record read fault exits 3 with its own line, never 1.
  *   4. MAIN_RED classifier: an absent, unreadable or empty gate log is MAIN_RED_UNKNOWN, never branch blame.
  *   5. queue wait: an unreadable live-run descriptor is busy (pending + logged), never skipped.
  * Each fault case carries its clean twin.
@@ -23,6 +23,7 @@ import {
   WATCHDOG_READ_FAULT,
   WATCHDOG_READ_FAULT_EXIT,
 } from '../scripts/lib/merge-train-stall-watchdog.mts'
+import { standingConsumerPath } from '../scripts/lib/merge-train-standing-consumer.mts'
 import { MAIN_RED_UNKNOWN, createMainRedClassifier } from '../scripts/lib/merge-batch-main-red.mts'
 import { waitForQueuePreconditions } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
 
@@ -71,7 +72,6 @@ test('2. --append boolean flags: =false is off, =true / bare is on, any other va
   assert.equal(append('--dry-run=false').dryRun, false)
   assert.equal(append('--no-auto-chain=false').autoChain, true)
   assert.equal(append('--no-auto-chain').autoChain, false)
-  assert.equal(append('--sync-kernel-review=false').single.syncKernelReview, undefined)
   assert.throws(() => append('--allow-raw-security-terms=yes'), UsageError)
   assert.throws(() => append('--dry-run=0'), UsageError)
   assert.throws(() => append('--allow-proactive-cyber='), UsageError)
@@ -83,13 +83,13 @@ const runWatchdog = (dir: string) =>
     encoding: 'utf8',
   })
 
-test('3. watchdog (real process): an EISDIR review ledger exits 3 with its own line, never the stall exit 1', t => {
+test('3. watchdog (real process): an EISDIR consumer record exits 3 with its own line, never the stall exit 1', t => {
   const dir = scratch(t, 'kovo-watchdog-read-fault-')
   const queue = { schema: 'kovo.merge-train-queue/v1', entries: [] }
   writeFileSync(join(dir, 'merge-train-queue.json'), JSON.stringify(queue))
   const clean = runWatchdog(dir)
   assert.equal(clean.status, 0, clean.stdout + clean.stderr)
-  mkdirSync(join(dir, 'post-merge-reviews.jsonl'))
+  mkdirSync(standingConsumerPath(dir))
   const r = runWatchdog(dir)
   assert.equal(r.status, WATCHDOG_READ_FAULT_EXIT, r.stdout + r.stderr)
   assert.notEqual(WATCHDOG_READ_FAULT_EXIT, 1)

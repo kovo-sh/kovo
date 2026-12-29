@@ -119,6 +119,11 @@ jobs:
           node scripts/check-strict-scope.ts
           node scripts/check-no-new-mjs.mts
           node scripts/check-kernel-review.ts --base "$KOVO_GATE_BASE_REF"
+          # The range of one push forgets a red push before it, so a release branch is also judged from where it left main.
+          if [[ "$GITHUB_REF" == refs/heads/release/v* ]]; then
+            fork="$(git merge-base HEAD origin/main)"
+            node scripts/check-kernel-review.ts --base "$fork"
+          fi
       # Native tsc memory scales with --checkers, so the run pins its count (the ubuntu-24.04 runner's 4 vCPUs) and the
       # budget step below judges it at that same count (tests/ci-verify-workflow.test.ts pins the two agree).
       - name: Typecheck (incremental)

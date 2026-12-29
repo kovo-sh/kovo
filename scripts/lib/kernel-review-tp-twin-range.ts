@@ -13,7 +13,7 @@
 import { gateGitRead } from './gate-git.mts'
 import { partitionEmitEquivalentKernelFiles } from './kernel-emit-equivalence.ts'
 import { partitionFormatEquivalentKernelFiles } from './kernel-format-equivalence.ts'
-import { catFileBlobs } from './kernel-post-review-scan.ts'
+import { catFileBlobs } from './gate-git.mts'
 import {
   type KernelReviewRange,
   type KernelReviewRangeOptions,
@@ -28,7 +28,6 @@ import {
   namedTwinFiles,
   type TpTwinFindings,
 } from './kernel-review-tp-twin.ts'
-import { authenticateExpeditedOverride } from './override-attestation.ts'
 
 /** A base tree without this file predates the rule. */
 const RULE_MODULE = 'scripts/lib/kernel-review-tp-twin.ts'
@@ -53,8 +52,6 @@ interface TpTwinRange {
   readonly commitMessages: string
   /** Read only when the range adds a pin: the proofs are the slow part. */
   readonly kernelEdits: () => KernelEditSplit
-  /** An authenticated `Expedited-kernel-fix:` override covers the range. */
-  readonly expedited: boolean
 }
 
 function textsAt(rootDir: string, ref: string, files: readonly string[]): FileTexts {
@@ -90,7 +87,7 @@ function commitFileSets(r: TpTwinRange): Array<Set<string>> {
 function checkTpTwins(r: TpTwinRange): TpTwinFindings {
   const marker = gateGitRead(r.rootDir, ['ls-tree', '--name-only', r.baseRef, '--', RULE_MODULE])
   const caseFiles = r.changedFiles.filter(isTwinCaseFile)
-  if (!marker.trim() || caseFiles.length === 0) return { violations: [], warnings: [] }
+  if (!marker.trim() || caseFiles.length === 0) return { violations: [] }
   return judgeTpTwins({
     base: textsAt(r.rootDir, r.baseRef, caseFiles),
     head: textsAt(r.rootDir, 'HEAD', caseFiles),
@@ -98,18 +95,16 @@ function checkTpTwins(r: TpTwinRange): TpTwinFindings {
     commitMessages: r.commitMessages,
     behavioral: () => behavioralFiles(r),
     commits: commitFileSets(r),
-    expedited: r.expedited,
   })
 }
 
-/** The rule over a range the review gate has read; an authenticated expedited override turns violations into warnings. */
+/** The rule over a range the review gate has read. */
 export function tpTwinsOfRange(
   range: KernelReviewRange,
   kernelEdits: () => KernelEditSplit,
 ): TpTwinFindings {
-  const { rootDir, baseRef, changedFiles, commitMessages, expeditedSignatures } = range
-  const expedited = authenticateExpeditedOverride(expeditedSignatures).ok
-  return checkTpTwins({ rootDir, baseRef, changedFiles, commitMessages, kernelEdits, expedited })
+  const { rootDir, baseRef, changedFiles, commitMessages } = range
+  return checkTpTwins({ rootDir, baseRef, changedFiles, commitMessages, kernelEdits })
 }
 
 interface TpTwinRepoResult extends TpTwinFindings {
@@ -126,10 +121,10 @@ export function checkTpTwinRepo(
     const violations = [
       `${read.error.message} (kernel membership is unknown, so the rule fails closed)`,
     ]
-    return { ok: false, sourceLabel: 'manifest', violations, warnings: [] }
+    return { ok: false, sourceLabel: 'manifest', violations }
   }
   if (read.kind === 'empty') {
-    return { ok: true, sourceLabel: '0 commits ahead of base', violations: [], warnings: [] }
+    return { ok: true, sourceLabel: '0 commits ahead of base', violations: [] }
   }
   const { range } = read
   const findings = tpTwinsOfRange(range, () => {

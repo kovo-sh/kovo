@@ -239,8 +239,4 @@ test('grouping boundary: only kernel P0s of the same review and the same single 
   assert.equal(groups({}, { file: PLAIN[0] }), 2, 'one file is not kernel')
   assert.equal(groups({ file: PLAIN[0] }, { file: PLAIN[1] }), 2, 'non-kernel P0s stay parallel')
   assert.equal(groups({}, {}, join(f.repo, 'absent')), 2, 'unreadable manifest never groups')
-  // One R3-05 review covers exactly one landing: grouped even when its branch ref is gone.
-  const r305 = { reviewId: 'kernel-app-a', branch: null }
-  assert.equal(groups(r305, { ...r305, file: PLAIN[0] }), 1)
-  assert.equal(groups(r305, { ...r305, reviewId: 'kernel-app-b' }), 2)
 })

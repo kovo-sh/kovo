@@ -179,3 +179,11 @@ export function checkShardBudget(
     `wall ${Math.round(cost.wallMs)}ms, not asserted)`
   return { ok, scaledBudgetMs, message }
 }
+
+/** A test suite's own CPU budget was exceeded: the work is not wrong, the host was slow. */
+export class TestBudgetOverrunError extends Error {
+  constructor(usedMs: number, limitMs: number, what: string) {
+    super(`${what} exceeded its ${limitMs}ms cpu budget (${Math.round(usedMs)}ms)`)
+    this.name = 'TestBudgetOverrunError'
+  }
+}

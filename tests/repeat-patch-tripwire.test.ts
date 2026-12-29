@@ -78,6 +78,11 @@ function commit(file: string, message: string, hoursAgo = 1): string {
 const f = (name: string) => `src/server/api/${name}.ts`
 git(['init', '-q', '-b', 'main'])
 commit('README.md', 'init', 200)
+mkdirSync(join(repo, 'scripts'))
+writeFileSync(
+  join(repo, 'scripts/kernel-manifest.json'),
+  '{ "files": ["src/server/kernel/index.ts"] }\n',
+)
 commit(f('one'), 'fix(engine): old one', 100)
 commit(f('one'), 'fix(engine): only recent one')
 commit(f('none'), 'feat: add none')
@@ -367,7 +372,7 @@ describe('skipped rows are visible', () => {
 
   it('the drainer plan and its report carry the count and the tripped P0 ids', async () => {
     const manifest = 'scripts/kernel-manifest.json' // planWave's kernel-lease matcher reads the planned repo's
-    mkdirSync(join(repo, 'scripts'))
+    mkdirSync(join(repo, 'scripts'), { recursive: true })
     copyFileSync(join(import.meta.dirname, '..', manifest), join(repo, manifest))
     const fleet = readDrainerFleet({ ...env, KOVO_POOL_LEASES_PATH: join(dir, 'l.json') }, [], repo)
     const probe = async () => []
@@ -457,7 +462,7 @@ describe('kovo-dispatch wiring', () => {
     assert.ok(plan.kind === 'leased')
     for (const stream of [`fix-p0-${id}`, `fix-p0-${id}-w`]) {
       const dagFile = join(dir, `${stream}.dag.json`)
-      const job = { stream, promptFile: BRIEF, lease: plan.lease, closesPostReviews: [] }
+      const job = { stream, promptFile: BRIEF, lease: plan.lease }
       writeP0DagManifest(dagFile, job)
       const [script = '', ...argv] = p0DispatchArgv(dagFile, { kernel: false, rawEvidence: false })
       assert.equal(resolve(dirname(DISPATCH), '..', script), DISPATCH)
@@ -492,6 +497,24 @@ describe('kovo-dispatch wiring', () => {
     const launch = await runKovoDispatchCli(single, { cwd: repo, env }) // no --validate: the launch refuses too
     assert.equal(launch.code, 2)
     assert.match(launch.stderr, new RegExp(`error: ${CODE}`))
+  })
+
+  it('a post-merge P0 fix never bypasses the block on a kernel file; a redesign report still does', () => {
+    const p0 = { emergency: 'post-merge-p0', emergencyRef: 'fix-p0-pmr-0123456789ab' }
+    writeFileSync(
+      join(repo, 'scripts/kernel-manifest.json'),
+      '{ "files": ["src/server/listed.ts"] }\n',
+    )
+    for (const file of ['src/server/kernel/rule.ts', 'src/server/listed.ts']) {
+      for (const n of [1, 2]) commit(file, `fix(kernel): patch ${n}`)
+      assert.throws(() => check([file], p0), blocked(/post-merge-p0 never covers a kernel file/))
+      assert.throws(
+        () => check([f('hot'), file], p0),
+        blocked(new RegExp(`kernel file: ${file} has 2`)),
+      )
+      assert.match(check([file], { systemicRedesign: 'report.md' }).join(), /via=systemic-redesign/)
+      assert.match(check([file], { emergency: 'red-main' }).join(), /via=red-main/)
+    }
   })
 
   it('--append rejects at the appender and again at runner pickup', async () => {

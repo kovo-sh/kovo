@@ -12,7 +12,6 @@ export interface PremergePlan {
 export interface PremergeJobCtx {
   readonly kernelReview: boolean
   readonly kernelLane: boolean
-  readonly kernelReviewMode?: string
   readonly preflightReview: boolean
   readonly targetPreflight?: boolean
   readonly noPreflightRepair?: true
@@ -37,7 +36,6 @@ export declare function premergeJobCtx(
   job: {
     readonly mode: string
     readonly kernelReview?: boolean
-    readonly syncKernelReview?: boolean
     readonly targetMerge?: { readonly into: string }
   },
   premerge: PremergePlan | null,

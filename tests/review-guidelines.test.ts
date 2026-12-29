@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { validateCorpusCase } from '../scripts/add-parity-pin.mts'
-import { buildReviewerPrompt } from '../scripts/lib/kernel-review-prompts.mts'
+import { buildKernelReviewPrompt } from '../scripts/lib/kovo-dispatch-kernel-review-brief.mts'
 import { TEST_ASSERTION_DILUTION_RULE_TEXT } from '../scripts/lib/opus-review-rules.mts'
 import {
   NET_DELETION_SAFE_HARBOR_TEXT,
@@ -27,14 +27,12 @@ const includesAll = (text: string, clauses: readonly string[]) => {
   for (const c of clauses) assert.ok(text.includes(c), `missing clause: ${c}`)
 }
 const KERNEL = unwrap(
-  buildReviewerPrompt({
-    base: 'main',
-    bypassId: 'r305-sample-fp',
-    round: 1,
-    maxRounds: 2,
-    verdictFile: '/tmp/verdict.json',
-    reviewerModel: 'claude-opus-5-6',
-    receipt: [],
+  buildKernelReviewPrompt({
+    stream: 'sample',
+    branch: 'agents/sample',
+    kernelFiles: ['src/server/kernel/x.ts'],
+    fixesTrailers: [],
+    worktree: '/nonexistent',
   }),
 )
 const PMR = unwrap(
@@ -53,7 +51,7 @@ test('R3-05: veto-tightening diffs need both a rejecting FP pin and a confirming
     '`charset=utf-8`',
     'Mongo `_id`',
     'prior `4xx` setup retries',
-    'tests/parity/corpus/r305-sample-tp.json',
+    'tests/parity/corpus/<case-id>-tp.json',
   ])
 })
 
@@ -64,6 +62,21 @@ test('R3-05: a P0 needs an executable clean-twin sequence; speculation is P1; ne
     'only deletes dead code or heuristics is APPROVED unless you construct a concrete clean-twin FP counterexample',
   ])
   assert.doesNotMatch(KERNEL, /counterexample or invariant gap \(REJECTED\)/)
+})
+
+test('R3-05: a finding blocks only on all three criteria; everything else is a note, and the default repair deletes', () => {
+  includesAll(KERNEL, [
+    'ALL three must hold; anything else is a note',
+    'A script reproduces it: the answer with the change differs from the answer without it',
+    'a safe app reported (however unlikely the app is), or a real catch of the base that the change loses',
+    'This change causes it',
+    'A note opens no P0, no backlog row and no emergency fix',
+    '`lost_real_catch`',
+  ])
+  includesAll(KERNEL, [
+    'delete the rule that misfires, or let it stay silent',
+    'Do not layer a patch',
+  ])
 })
 
 test('R3-05: the prompt lists every field the corpus validator requires and names its real pre-submit check', () => {
@@ -92,7 +105,7 @@ test('R3-05: the prompt lists every field the corpus validator requires and name
     assert.ok(contract.includes(`\`${field}`), `prompt contract omits ${field}`)
   }
   includesAll(KERNEL, [
-    'node scripts/add-parity-pin.mts --case tests/parity/corpus/r305-sample-fp.json --check',
+    'node scripts/add-parity-pin.mts --case tests/parity/corpus/<case-id>.json --check',
     'exactly `{ "id", "signature" }`',
   ])
 })

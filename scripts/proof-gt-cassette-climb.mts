@@ -284,7 +284,7 @@ function laneWork(lane: RankedLane, bundle: Bundle, waveId: string) {
       'node scripts/check-kernel-evidence-firewall.ts',
       'node scripts/check-lossless-binding-firewall.ts',
       '```',
-      'Use the dispatcher’s async post-merge R3-05 review and let the merge train regenerate shared manifests.',
+      'The dispatcher runs the R3-05 review before landing; let the merge train regenerate shared manifests.',
     ].join('\n') + '\n'
   const job = {
     stream,
@@ -294,7 +294,6 @@ function laneWork(lane: RankedLane, bundle: Bundle, waveId: string) {
     lease,
     exclusive: true,
     kernelReview: true,
-    syncKernelReview: false,
     drum: PROOF_GT_CEILING_DRUM,
     priority: 'high',
   } as const

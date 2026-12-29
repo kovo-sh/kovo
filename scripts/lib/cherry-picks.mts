@@ -1,8 +1,8 @@
 /**
  * What a branch holds through `git cherry-pick -x`. A pick copies the change under a new sha, so ancestry alone reads
- * the original commit as absent. The release gates (post-merge-review-release-scope.mts, kernel-post-review-scan.ts)
- * ask here which original commits a branch copied since it left `main`. Picks made before that are on `main` too, and
- * the shas they name may be long pruned.
+ * the original commit as absent. The release gate (post-merge-review-release-scope.mts) asks here which original commits
+ * a branch copied since it left `main`. Picks made before that are on `main` too, and the shas they name may be long
+ * pruned.
  */
 import { gateGitCommits, gateGitProbe, gateGitRead } from './gate-git.mts'
 

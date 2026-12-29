@@ -41,7 +41,7 @@ import { pidAlive } from './worker-registry.mjs'
 export const LIVENESS_PROC_RE = new RegExp(
   [
     'dispatch-worker\\.mjs|run-batch\\.mjs|kovo-dispatch|recall-feeder|remote-exec',
-    'kernel-review-loop|kovo-bench|benchmark-realistic|oss-dogfood-vm',
+    'kovo-bench|benchmark-realistic|oss-dogfood-vm',
   ].join('|'),
 )
 

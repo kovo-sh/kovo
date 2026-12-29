@@ -35,6 +35,7 @@ import {
   withoutInventoryLines,
 } from './merge-gate-phases.mts'
 import type { SessionVerdict } from './kovo-dispatch-review-commit.mts'
+import { DEFAULT_REPAIR_LINES } from './kernel-review-prompts.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { carryDeliverableCheck } from './deliverable-check-carry.mts'
@@ -528,6 +529,7 @@ export function buildKernelRevisionPrompt({
     ...kernelRepairScopeSection(scope),
     '## Required',
     '1. Fix the counterexample minimally in the kernel-lane files so the kernel fails closed on it.',
+    ...DEFAULT_REPAIR_LINES.map(l => `   ${l}`),
     scope
       ? '2. If both paths are in scope, add a rejecting FP corpus pin `tests/parity/corpus/<case-id>.json` (`"side": "fp"`,'
       : '2. Add a rejecting FP corpus pin `tests/parity/corpus/<case-id>.json` (`"side": "fp"`,',

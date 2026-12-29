@@ -523,7 +523,7 @@ export function formatCriticalPathSummary(a: DagCriticalPathAnalysis): string {
 export const DAG_PARALLELISM_VIOLATION = 'DAG_PARALLELISM_VIOLATION'
 export const ALLOW_DEEP_DAG_FLAG = '--allow-deep-dag'
 export const ALLOW_DEEP_DAG_REASON_KEY = 'allowDeepDagReason'
-/** Same audited-reason floor as `--sync-kernel-review-reason`. */
+/** Audited-reason floor: a real reason, not a placeholder. */
 export const ALLOW_DEEP_DAG_REASON_MIN_CHARS = 8
 
 /** Structural sequencing codes that block a launch (the per-pair lint hints stay advisory). */

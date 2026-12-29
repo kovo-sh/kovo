@@ -129,8 +129,7 @@ import {
   type CriticalLaneRecord,
 } from './merge-train-critical-lane.mts'
 import type { GatePriorityLane } from './gate-priority-lane.mts'
-import { dataFileRoute } from './test-impact.ts'
-import { DEFAULT_SHARD_REQUEST, type ShardRequest } from './merge-batch-shard-request.mts'
+import type { ShardRequest } from './merge-batch-shard-request.mts'
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
 import { claimOpts, mayTopUp, type TopUp } from './merge-batch-top-up.mts'
 import { combine } from './merge-train-speculative-combine.mts'
@@ -152,55 +151,6 @@ export function speculatePollMsFromEnv(env: NodeJS.ProcessEnv): number {
     )
   }
   return Number(raw)
-}
-
-/** Async R3-05 closer branches (kernel-post-merge-review.mts: reviewed at M, recut onto fresh main). */
-const R305_CLOSER_PREFIX = 'agents/r305-close-'
-/**
- * The ONE scoped gate of a purely additive parity-pin closer batch (R305-FLOOD-HOLISTIC-FIX b): every batch branch is
- * an `agents/r305-close-*` closer and every path of `base..tip` is an ADDED `tests/parity/**` file whose data route
- * (test-impact.ts `dataFileRoute`, the gate selector's own table) is `kernel-metadata`. Then the head gate is a
- * `residual` request over exactly those routed parity suites (no 5-shard full gate; a pin-only landing also starts no
- * rv-* review), and its scoped PASS owes the post-merge full sweep (merge-batch-default-gate.mts `markScopedGatePass`),
- * never a recorded full-gate PASS. Anything else, a git fault included, keeps the asked request: DEFAULT_SHARD_REQUEST
- * on a fresh gate (the full gate: fail closed), a regate's own `select_base` / `full`.
- */
-export function parityPinShardRequest(
-  repo: string,
-  req: Pick<GateRequest, 'baseSha' | 'tipSha' | 'branches' | 'shardRequest'>,
-  log: (line: string) => void,
-): ShardRequest {
-  const asked = req.shardRequest
-  if (
-    asked.kind !== 'default' ||
-    !req.branches.length ||
-    !req.branches.every(b => b.startsWith(R305_CLOSER_PREFIX))
-  )
-    return asked
-  const args = ['diff', '--name-status', '--no-renames', '-z', req.baseSha, req.tipSha]
-  // `git diff` (no --exit-code) documents exit 0 only; any other end is a fault: the full gate runs (never scoped).
-  const r = gitVerdict(trainGit(repo, args, process.env), 'git diff', [0])
-  if (r.kind !== 'verdict') {
-    log(
-      `PARITY_PIN_GATE full reason=git_diff_${r.fault} tip=${req.tipSha} detail=${JSON.stringify(r.detail)}`,
-    )
-    return DEFAULT_SHARD_REQUEST
-  }
-  const parts = r.stdout.split('\0').filter(Boolean)
-  const suites = new Set<string>()
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const [status, file] = [parts[i]!, parts[i + 1]!]
-    const route = dataFileRoute(file)
-    if (status !== 'A' || !file.startsWith('tests/parity/') || route?.mode !== 'kernel-metadata')
-      return DEFAULT_SHARD_REQUEST
-    for (const t of route.tests) suites.add(t)
-  }
-  if (!suites.size || parts.length % 2) return DEFAULT_SHARD_REQUEST
-  const files = [...suites].sort()
-  log(
-    `PARITY_PIN_GATE scoped files=${parts.length / 2} tip=${req.tipSha} suites=${files.join(',')}`,
-  )
-  return { kind: 'residual', files }
 }
 
 /**
@@ -509,9 +459,6 @@ export async function runSpeculativeBatches(
   io: SpeculativeIo,
 ) {
   const log = io.log ?? ((line: string) => process.stderr.write(`${line}\n`))
-  /** A fresh (non-reused) gate: a purely additive parity-pin closer batch runs its one scoped parity gate. */
-  const fresh = (inner: Gate, req: GateRequest) =>
-    inner({ ...req, shardRequest: parityPinShardRequest(o.repo, req, log) })
   const sleep = io.sleep ?? ((ms: number) => delay(ms, undefined, { ref: false }))
   const pollMs = io.pollMs
   const seen = new Set<string>()
@@ -744,7 +691,7 @@ export async function runSpeculativeBatches(
         if (first && !hit)
           log(`CRITICAL_LANE regate ${regateWhy(stacked, req)} main=${req.baseSha}`)
         first = false
-        return hit ? hit.run : fresh(inner, req)
+        return hit ? hit.run : inner(req)
       }
     try {
       const s = await io.runMergeBatch(passOpts(o, claims), { ...deps, wrapGate, claimWindow })
@@ -915,7 +862,7 @@ export async function runSpeculativeBatches(
         const hit = reuseRun(reuse, req, inner, (spec, r) =>
           log(`SPECULATIVE_REUSE gate=${spec.k} on=${req.baseSha} ok=${!!r.ok} tip=${spec.tip}`),
         )
-        const run = hit ? hit.run : fresh(inner, req)
+        const run = hit ? hit.run : inner(req)
         // The next batch and a critical ticket stack on the commit this gate would land (the reused tip, if any).
         if (first) {
           const on: StackBase = {

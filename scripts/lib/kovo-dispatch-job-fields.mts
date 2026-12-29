@@ -33,13 +33,8 @@ import {
 import { REVIEW_MODEL_CHOICES } from './kovo-dispatch-kernel-review-brief.mts'
 import { CRITICAL_REASON_FLAG } from './kovo-dispatch-pressure.mts'
 import { KovoDispatchUsageError } from './kovo-dispatch-results.mjs'
-import { parentPostReviewsProblem } from './kovo-dispatch-review-commit.mts'
 import { signoffOriginFields } from './kovo-dispatch-signoff.mts'
 import { normalizeSniperVerify } from './kovo-dispatch-sniper-verify.mts'
-import {
-  SYNC_KERNEL_REVIEW_REASON_KEY,
-  syncKernelReviewReasonTypeProblem,
-} from './kovo-dispatch-sync-kernel-review.mts'
 import { AUDIT_BRANCH_MODES, auditBranchProblem } from './kovo-dispatch-target-branch.mts'
 import {
   BRANCH_PREFIX,
@@ -87,9 +82,6 @@ const JOB_KEYS = new Set<string>([
   'jobKind',
   'lane',
 ])
-JOB_KEYS.add('syncKernelReview') // R305-POST-MERGE-POLICY a: opt back into the pre-merge Opus reviewer turn
-JOB_KEYS.add(SYNC_KERNEL_REVIEW_REASON_KEY) // ENCODE-ASYNC-R305-DEFAULT: the sync opt-in's required justification
-JOB_KEYS.add('closesPostReviews') // parent post-review ids the sync R3-05 host commit closes (kernel P0 fix-forward)
 JOB_KEYS.add('allowRawSecurityTerms')
   .add('serviceTier')
   .add('title')
@@ -195,7 +187,6 @@ export function normalizeJob(
   }
   const boolKeys = [
     'kernelReview',
-    'syncKernelReview',
     'allowKernel',
     ...Object.values(GEMINI_OPT_IN_KEYS),
     'autoEscalate',
@@ -223,12 +214,6 @@ export function normalizeJob(
   if (badReviewEffort) throw new KovoDispatchUsageError(badReviewEffort)
   if (raw.reviewModel !== undefined)
     choice(`${where} (${stream}) reviewModel`, raw.reviewModel, REVIEW_MODEL_CHOICES)
-  const reasonTypeProblem = syncKernelReviewReasonTypeProblem(raw.syncKernelReviewReason)
-  if (reasonTypeProblem)
-    throw new KovoDispatchUsageError(`${where} (${stream}): ${reasonTypeProblem}`)
-  const closesProblem =
-    raw.closesPostReviews === undefined ? null : parentPostReviewsProblem(raw.closesPostReviews)
-  if (closesProblem) throw new KovoDispatchUsageError(`${where} (${stream}): ${closesProblem}`)
   const mergePriority =
     raw.mergePriority === undefined
       ? undefined
@@ -292,15 +277,6 @@ export function normalizeJob(
     mode,
     ...(checked.out !== undefined ? { out: resolve(baseDir, checked.out) } : {}),
     ...(checked.kernelReview !== undefined ? { kernelReview: checked.kernelReview } : {}),
-    ...(checked.syncKernelReview !== undefined
-      ? { syncKernelReview: checked.syncKernelReview }
-      : {}),
-    ...(checked.syncKernelReviewReason !== undefined
-      ? { syncKernelReviewReason: checked.syncKernelReviewReason }
-      : {}),
-    ...(checked.closesPostReviews !== undefined
-      ? { closesPostReviews: [...checked.closesPostReviews] }
-      : {}),
     ...(checked.allowKernel !== undefined ? { allowKernel: checked.allowKernel } : {}),
     ...(pickGeminiOptIns(raw) as Partial<DispatchJob>),
     ...(checked.autoEscalate !== undefined ? { autoEscalate: checked.autoEscalate } : {}),

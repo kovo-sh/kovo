@@ -4,7 +4,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -62,7 +70,7 @@ function chain(t: TestContext, sessions: Session[] = []) {
   const head = commit('feat')
   const ran: { argv: readonly string[]; prompt: string }[] = []
   const spawn = ((cmd: string, args: string[], opts: object) => {
-    if (cmd === 'git') return spawnSync(cmd, args, opts)
+    if (cmd === 'git' || args.includes('--update-baseline')) return spawnSync(cmd, args, opts)
     assert.ok(args[0]?.endsWith('dispatch-worker.mjs'), `unexpected spawn: ${args.join(' ')}`)
     const session = sessions[ran.length]
     assert.ok(session, 'an unplanned session started')
@@ -206,4 +214,27 @@ test('pass: a failed session, a moved branch and a rejection never pass or recor
   assert.deepEqual([...new Set(c.ran.map(r => r.prompt))], [`brief for ${MODEL}`])
   assert.equal(c.deps.reviewedSession, null)
   assert.ok(!existsSync(join(c.env.KOVO_STATE_DIR!, 'kernel-reviewer-sessions.jsonl')))
+})
+
+test('pass: the host baseline commit never stands in for the review commit a fresh re-review owes', t => {
+  const c = chain(t, [{}])
+  const baseline = 'scripts/tp-invariance-baseline.json'
+  mkdirSync(join(c.repo, 'scripts'))
+  mkdirSync(join(c.repo, 'tests/parity/corpus'), { recursive: true })
+  writeFileSync(join(c.repo, baseline), '[]')
+  writeFileSync(
+    join(c.repo, 'scripts/kernel-tp-invariance-fuzzer.mts'),
+    `import { writeFileSync } from 'node:fs'\nwriteFileSync('${baseline}', '["tp"]')\n`,
+  )
+  writeFileSync(join(c.repo, 'tests/parity/corpus/tp.json'), '{"id":"tp","side":"tp"}')
+  c.git('add', '-A')
+  const before = c.commit('a TP case from an earlier session')
+  const attest = () => {
+    c.deps.attestedHead = c.git('rev-parse', 'HEAD')
+    return null
+  }
+  const failure = runReviewPass(c.job, () => 'brief', c.deps, attest, [], before, { pass: 'full' })
+  assert.equal(failure?.detail, 'fresh reviewer made no new review commit')
+  assert.equal(c.git('rev-parse', 'HEAD~1'), before)
+  assert.equal(c.git('show', '--format=', '--name-only', 'HEAD'), baseline)
 })

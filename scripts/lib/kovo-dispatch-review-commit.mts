@@ -6,34 +6,24 @@
  *   - the reviewer COMMITS its rejecting FP corpus pin + pin signature (and any regenerated manifest) itself, each
  *     commit carrying its `Author-model:` trailer;
  *   - its final message carries ONE structured verdict line (`reviewVerdictFromStdout`):
- *     `KERNEL_REVIEW_VERDICT {"verdict":"pass"|"reject","bypassCaseId":string,"summary":string,"counterexample"?:string}`.
+ *     `KERNEL_REVIEW_VERDICT {"verdict":"pass"|"reject","bypassCaseId":string,"summary":string,"counterexample"?:string,
+ *     "findings"?:[...]}` (each finding as in kernel-review-verdict.mts; the host runs its `reproScript`).
  * On `pass`, `commitReviewVerdict` deterministically:
- *   1. skips the commit when the range checker (`check-kernel-review.ts --base <base>`) already passes AND no
- *      branch-local `Post-review: pending <id>` in `<base>..HEAD` is still open (a reviewer that committed its own
- *      valid `Reviewed-by:` trailer stays untouched);
+ *   1. skips the commit when the range checker (`check-kernel-review.ts --base <base>`) already passes (a reviewer that
+ *      committed its own valid `Reviewed-by:` trailer stays untouched);
  *   2. fails closed on ANY uncommitted path in the branch worktree (a pool-node session would have lost it, so the
  *      dispatcher host never accepts what a remote placement could not deliver: mode parity);
  *   3. validates the committed `tests/parity/corpus/<id>.json` (`id`, `"side": "fp"`, `expected.confirmed === false`)
  *      and `tests/parity/pin-signatures/<id>.json` (`{ id, signature }`);
- *   4. adds one trailer-only commit `Reviewed-by: <model> <id>` / `Author-model: <model>` / the branch's `Fixes:` /
- *      one `Closes-post-review: <id>` per branch-local open post-review (`branchLocalOpenPostReviews`: ONLY IDs
- *      registered inside `<base>..HEAD`, never a pre-existing open ID on the base). When the range checker already
- *      passed (the reviewer's own `Reviewed-by:` omitted the closure), a reviewer commit carrying the verdict's
- *      exact `Reviewed-by:` must be a strict descendant of every open pending commit, else it fails closed;
- *   5. re-runs the range checker, which must exit 0, and re-reads the range: no branch-local ID may stay open.
+ *   4. adds one trailer-only commit `Reviewed-by: <model> <id>` / `Author-model: <model>` / the branch's `Fixes:`;
+ *   5. re-runs the range checker, which must exit 0.
  * A `reject` verdict is returned to the caller's existing bounded auto-revise / reject flow and never commits.
  */
 import type { SpawnSyncOptions } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CHECK_KERNEL_REVIEW_EXITS } from '../check-kernel-review.ts'
-import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
-import {
-  isConcreteReviewId,
-  isRejectingFpCase,
-  parseClosesPostReviewTrailers,
-  parsePostReviewPendingTrailers,
-} from './kernel-post-review.ts'
+import { isRejectingFpCase } from './kernel-post-review.ts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
   foldInfraVerdict,
@@ -66,16 +56,16 @@ export type ReviewVerdict =
 export type SessionVerdict =
   | { readonly kind: 'absent' }
   | { readonly kind: 'invalid'; readonly detail: string }
-  | { readonly kind: 'verdict'; readonly verdict: ReviewVerdict }
+  | {
+      readonly kind: 'verdict'
+      readonly verdict: ReviewVerdict
+      /** The line's raw `findings[]` ([] when absent): claims the host repro gate judges, never trusted as typed. */
+      readonly findings: readonly unknown[]
+    }
 
 export type ReviewCommitOutcome =
   | { readonly kind: 'already-reviewed' }
-  | {
-      readonly kind: 'committed'
-      readonly sha: string
-      /** Branch-local `Post-review: pending` IDs this commit closes (`Closes-post-review:`). */
-      readonly closedPostReviews: readonly string[]
-    }
+  | { readonly kind: 'committed'; readonly sha: string }
   | { readonly kind: 'failed'; readonly detail: string }
 
 type SpawnResult = {
@@ -93,28 +83,15 @@ export interface ReviewCommitInput {
   readonly reviewerModel: string
   /** The branch's `Fixes:` trailer values, carried verbatim (fix provenance). */
   readonly fixesTrailers: readonly string[]
-  /**
-   * argv of the range gate (`[node, 'scripts/check-kernel-review.ts', '--base', base]`), run in `worktree`; its
-   * `--base <ref>` is also the range `branchLocalOpenPostReviews` scans (one base, no second field to drift).
-   */
+  /** argv of the range gate (`[node, 'scripts/check-kernel-review.ts', '--base', base]`), run in `worktree`. */
   readonly baseGate: readonly string[]
   /**
-   * Parent `Post-review: pending` ids registered on main BEFORE the branch that this job must close (the DAG job's
-   * `closesPostReviews`: a kernel P0 fix-forward of a rejected async R3-05 review, post-merge-p0-dispatch.mts). The
-   * host review commit closes them beside the branch-local ids; [] for every other job.
+   * A stale-review delta passed on an unchanged branch: commit the new `Reviewed-by:` even though the earlier one still
+   * passes the range gate, so the delta session ends at a head of its own.
    */
-  readonly parentPostReviews: readonly string[]
+  readonly restamp: boolean
   readonly spawnSync: SpawnFn
   readonly env: NodeJS.ProcessEnv
-}
-
-/** Validate a DAG job's `closesPostReviews` (null when valid): a non-empty array of unique concrete review ids. */
-export function parentPostReviewsProblem(v: unknown): string | null {
-  if (!Array.isArray(v) || v.length === 0)
-    return 'closesPostReviews must be a non-empty array of review ids'
-  const bad = v.filter(id => typeof id !== 'string' || !isConcreteReviewId(id))
-  if (bad.length) return `closesPostReviews has non-concrete review id(s): ${JSON.stringify(bad)}`
-  return new Set(v).size === v.length ? null : 'closesPostReviews has duplicate ids'
 }
 
 const text = (v: string | Buffer | null | undefined) => (v == null ? '' : String(v))
@@ -151,10 +128,16 @@ export function reviewVerdictFromStdout(stdout: unknown): SessionVerdict {
   const at = REVIEW_VERDICT_MARKER.length
   const line = lines.findLast(l => l.startsWith(REVIEW_VERDICT_MARKER) && /\s/.test(l.charAt(at)))
   if (line === undefined) return { kind: 'absent' }
-  const parsed = parseReviewVerdict(line.slice(at).trim())
-  return typeof parsed === 'string'
-    ? { kind: 'invalid', detail: `${REVIEW_VERDICT_MARKER} line: ${parsed}` }
-    : { kind: 'verdict', verdict: parsed }
+  const raw = line.slice(at).trim()
+  const parsed = parseReviewVerdict(raw)
+  const invalid = (why: string): SessionVerdict => ({
+    kind: 'invalid',
+    detail: `${REVIEW_VERDICT_MARKER} line: ${why}`,
+  })
+  if (typeof parsed === 'string') return invalid(parsed)
+  const { findings = [] } = JSON.parse(raw) as { findings?: unknown }
+  if (!Array.isArray(findings)) return invalid('findings must be an array when present')
+  return { kind: 'verdict', verdict: parsed, findings }
 }
 
 /** The structured rejection text the caller's auto-revise flow forwards (marker line first). */
@@ -206,8 +189,8 @@ function dirtyPaths(c: ReviewCommitInput): string[] | null {
   return [...new Set(out.filter(Boolean))].sort()
 }
 
-/** The git seam of the branch worktree (also the reviewer-prompt caller's input). */
-export type WorktreeGit = Pick<ReviewCommitInput, 'worktree' | 'spawnSync' | 'env'>
+/** The git seam of the branch worktree. */
+type WorktreeGit = Pick<ReviewCommitInput, 'worktree' | 'spawnSync' | 'env'>
 
 function git(c: WorktreeGit, args: readonly string[]): SpawnResult {
   return c.spawnSync('git', ['-C', c.worktree, ...args], {
@@ -259,151 +242,11 @@ function checkReviewRange(
   })
 }
 
-/** A branch-local `Post-review: pending <id>` obligation and the commit that registered it. */
-export type BranchPostReview = { readonly id: string; readonly pendingSha: string }
-
-/** `a` is a strict ancestor of `b`; a string when git cannot answer (callers fail closed). */
-function isStrictAncestor(c: WorktreeGit, a: string, b: string): boolean | string {
-  if (a === b) return false
-  const r = git(c, ['merge-base', '--is-ancestor', a, b])
-  if (r.status === 0 || r.status === 1) return r.status === 0
-  return `git merge-base --is-ancestor ${a.slice(0, 12)} ${b.slice(0, 12)} exit=${r.status}: ${tail(r)}`
-}
-
-/** Per-commit `<key>:` trailer values of `<range>` (log order), or the failure string. */
-function rangeTrailers(c: WorktreeGit, range: string, key: string) {
-  const r = git(c, ['log', ...COMMIT_BODY_LOG_ARGS, range])
-  if (r.status !== 0) return `git log ${range} exit=${r.status}: ${tail(r)}`
-  return parseCommitTrailerLog(text(r.stdout), key) ?? `cannot parse the commit log of ${range}`
-}
-
-/** Re-renders trailer values as one trailer paragraph for the shared `kernel-post-review.ts` parsers. */
-const asTrailers = (key: string, values: readonly string[]) =>
-  values.map(v => `${key}: ${v}`).join('\n')
-
-/**
- * `Post-review: pending <id>` obligations registered INSIDE `<baseRef>..HEAD` with no closing commit in that range
- * (a commit carrying `Closes-post-review: <id>` + a `Reviewed-by:` that is not a strict ancestor of the pending
- * commit, mirroring `check-kernel-review.ts --fail-on-pending`). Open IDs at `baseRef` are out of range by
- * construction and never returned. A string when git cannot answer (fail closed).
- */
-export function branchLocalOpenPostReviews(
-  c: WorktreeGit,
-  baseRef: string,
-): BranchPostReview[] | string {
-  const range = `${baseRef}..HEAD`
-  const pending = rangeTrailers(c, range, 'Post-review')
-  if (typeof pending === 'string') return pending
-  const closes = rangeTrailers(c, range, 'Closes-post-review')
-  if (typeof closes === 'string') return closes
-  const reviewed = rangeTrailers(c, range, 'Reviewed-by')
-  if (typeof reviewed === 'string') return reviewed
-  const reviewedShas = new Set(reviewed.filter(r => r.values.length > 0).map(r => r.sha))
-  const closers = closes
-    .filter(k => reviewedShas.has(k.sha))
-    .map(k => ({
-      sha: k.sha,
-      ids: parseClosesPostReviewTrailers(asTrailers('Closes-post-review', k.values)).ids,
-    }))
-  const open: BranchPostReview[] = []
-  for (const p of pending) {
-    for (const id of parsePostReviewPendingTrailers(asTrailers('Post-review', p.values)).pending) {
-      let closed = false
-      for (const k of closers.filter(k => k.ids.includes(id))) {
-        const before = isStrictAncestor(c, k.sha, p.sha)
-        if (typeof before === 'string') return before
-        if (!before) closed = true
-      }
-      if (!closed) open.push({ id, pendingSha: p.sha })
-    }
-  }
-  return open
-}
-
-/**
- * The reviewer prompt section naming every branch-local open post-review ('' when none): the reviewer reviews
- * those commits inside the full range and closes exactly those IDs on `pass`.
- */
-export function postReviewClosePromptSection(
-  open: readonly BranchPostReview[],
-  baseRef: string,
-  parents: readonly string[],
-): string {
-  if (open.length === 0 && parents.length === 0) return ''
-  const ids = [...new Set([...open.map(p => p.id), ...parents])]
-  return [
-    '## Branch-local open post-reviews (close them on `pass`)',
-    `Commit(s) in \`${baseRef}..HEAD\` register \`Post-review: pending <id>\` obligations; the`,
-    '`check-kernel-review.ts --fail-on-pending` gate fails the job until each one closes:',
-    ...open.map(
-      p =>
-        `  - \`${p.id}\` (pending commit \`${p.pendingSha.slice(0, 12)}\`): review it in the range.`,
-    ),
-    ...parents.map(
-      id =>
-        `  - \`${id}\` (parent: a rejected async R3-05 review this branch fixes forward): review the fix in the range.`,
-    ),
-    'On `pass`, your `Reviewed-by:` commit (or the host commit) carries, in the SAME trailer paragraph:',
-    ...ids.map(id => `   \`Closes-post-review: ${id}\``),
-    `Close ONLY these IDs: ${parents.length ? 'other ' : ''}obligations already open at \`${baseRef}\` are not part of this review.`,
-    '',
-  ].join('\n')
-}
-
-/**
- * The job's parent post-review ids (`ReviewCommitInput.parentPostReviews`) no commit in `<baseRef>..HEAD` closes yet
- * (`Closes-post-review: <id>` + a `Reviewed-by:` on one commit). A string when git cannot answer (fail closed).
- */
-function unclosedParentPostReviews(c: ReviewCommitInput, baseRef: string): string[] | string {
-  if (c.parentPostReviews.length === 0) return []
-  const range = `${baseRef}..HEAD`
-  const closes = rangeTrailers(c, range, 'Closes-post-review')
-  if (typeof closes === 'string') return closes
-  const reviewed = rangeTrailers(c, range, 'Reviewed-by')
-  if (typeof reviewed === 'string') return reviewed
-  const reviewedShas = new Set(reviewed.filter(r => r.values.length > 0).map(r => r.sha))
-  const closed = new Set(
-    closes
-      .filter(k => reviewedShas.has(k.sha))
-      .flatMap(k => parseClosesPostReviewTrailers(asTrailers('Closes-post-review', k.values)).ids),
-  )
-  return c.parentPostReviews.filter(id => !closed.has(id))
-}
-
-/**
- * When the range gate already passed: the reviewer commits carrying the verdict's exact `Reviewed-by:` must
- * include one that strictly descends from every open pending commit (null), else the failure. No such commit
- * (e.g. an optimistic `Post-review:`-only pass) leaves the normal host commit of the validated verdict.
- */
-function reviewerTrailerCoverageProblem(
-  c: ReviewCommitInput,
-  baseRef: string,
-  open: readonly BranchPostReview[],
-): string | null {
-  const reviewed = rangeTrailers(c, `${baseRef}..HEAD`, 'Reviewed-by')
-  if (typeof reviewed === 'string') return reviewed
-  const exact = `${c.reviewerModel} ${c.verdict.bypassCaseId}`
-  const own = reviewed.filter(r => r.values.some(v => v.replace(/\s+/g, ' ') === exact))
-  if (own.length === 0) return null
-  for (const r of own) {
-    let covers = true
-    for (const p of open) {
-      const after = isStrictAncestor(c, p.pendingSha, r.sha)
-      if (typeof after === 'string') return after
-      covers &&= after
-    }
-    if (covers) return null
-  }
-  const shas = own.map(r => r.sha.slice(0, 12)).join(',')
-  return `reviewer commit(s) ${shas} with "Reviewed-by: ${exact}" do not strictly descend from every open pending commit`
-}
-
 /** The host commit message: one trailer paragraph (a blank line would hide trailers from `%(trailers)`). */
 export function buildReviewCommitMessage(c: {
   verdict: { bypassCaseId: string; summary: string }
   reviewerModel: string
   fixesTrailers: readonly string[]
-  closesPostReviews: readonly string[]
 }): string {
   const id = c.verdict.bypassCaseId
   const summary = c.verdict.summary.replace(/\s+/g, ' ').trim()
@@ -415,7 +258,6 @@ export function buildReviewCommitMessage(c: {
     `Reviewed-by: ${c.reviewerModel} ${id}`,
     `Author-model: ${c.reviewerModel}`,
     ...c.fixesTrailers.map(v => `Fixes: ${v}`),
-    ...c.closesPostReviews.map(id => `Closes-post-review: ${id}`),
     '',
   ].join('\n')
 }
@@ -423,32 +265,20 @@ export function buildReviewCommitMessage(c: {
 /** Validate a pass and add its trailer commit. Unresolved process faults abort the hook for merge-train recovery. */
 export function commitReviewVerdict(c: ReviewCommitInput): ReviewCommitOutcome {
   const failed = (detail: string): ReviewCommitOutcome => ({ kind: 'failed', detail })
-  const baseAt = c.baseGate.indexOf('--base')
-  const baseRef = baseAt >= 0 ? c.baseGate[baseAt + 1] : undefined
-  if (!baseRef) return failed(`range gate argv carries no --base <ref>: ${c.baseGate.join(' ')}`)
   const gateLabel = c.baseGate.slice(1).join(' ')
   const gatePassed = checkReviewRange(c, gateLabel).passed
-  const open = branchLocalOpenPostReviews(c, baseRef)
-  if (typeof open === 'string') return failed(`branch-local post-review scan: ${open}`)
   // The pin check precedes the already-reviewed return: a reviewer self-closed branch with a broken pin
   // fails closed here instead of passing review-commit and bouncing later in the merge gate.
   const pinProblem = bypassCasePinProblem(c.worktree, c.verdict.bypassCaseId)
   if (pinProblem) return failed(pinProblem)
-  const parents = unclosedParentPostReviews(c, baseRef)
-  if (typeof parents === 'string') return failed(`parent post-review scan: ${parents}`)
-  if (gatePassed && open.length === 0 && parents.length === 0) return { kind: 'already-reviewed' }
+  if (gatePassed && !c.restamp) return { kind: 'already-reviewed' }
   const dirty = dirtyPaths(c)
   if (!dirty) return failed('git status failed in the branch worktree')
   if (dirty.length)
     return failed(
       `uncommitted path(s) ${dirty.join(',')}: commit the pin yourself (a pool-node session returns only commits)`,
     )
-  if (gatePassed) {
-    const coverage = reviewerTrailerCoverageProblem(c, baseRef, open)
-    if (coverage) return failed(coverage)
-  }
-  const closesPostReviews = [...new Set([...open.map(p => p.id), ...parents])]
-  const message = buildReviewCommitMessage({ ...c, closesPostReviews })
+  const message = buildReviewCommitMessage(c)
   const commit = git(c, ['commit', '-q', '--allow-empty', '-m', message])
   const written = requireReviewVerdict(syncGateVerdict(commit, 'git commit', COMMIT_EXITS))
   if (written !== 0) return failed(`git commit exit=${written}: ${tail(commit)}`)
@@ -463,17 +293,7 @@ export function commitReviewVerdict(c: ReviewCommitInput): ReviewCommitOutcome {
   const checked = checkReviewRange(c, `${gateLabel} after host commit`)
   if (!checked.passed)
     return failed(`${gateLabel} exit=${checked.code} after host commit: ${checked.output}`)
-  const still = branchLocalOpenPostReviews(c, baseRef)
-  if (typeof still === 'string' || still.length)
-    return failed(
-      `branch-local post-review(s) still open after host commit: ${JSON.stringify(still)}`,
-    )
-  const parentsStill = unclosedParentPostReviews(c, baseRef)
-  if (typeof parentsStill === 'string' || parentsStill.length)
-    return failed(
-      `parent post-review(s) still open after host commit: ${JSON.stringify(parentsStill)}`,
-    )
-  return { kind: 'committed', sha, closedPostReviews: closesPostReviews }
+  return { kind: 'committed', sha }
 }
 
 /** The reviewer brief's `## Verified static guards` section (the lossless-binding firewall only when present). */
@@ -550,7 +370,7 @@ export function buildReviewerFixupPrompt(c: {
     'pin rejecting and keep the same bypass case id. Never weaken a ratchet baseline or a guard to make it pass.',
     ...reviewerPreExitChecklist(c.base),
     `Commit the fix (new commits only: no amend / rebase / push), every commit carrying \`Author-model: ${c.reviewerModel}\``,
-    'plus the same `Reviewed-by:` / `Fixes:` / `Closes-post-review:` trailers if your review commit carried them.',
+    'plus the same `Reviewed-by:` / `Fixes:` trailers if your review commit carried them.',
     `Your earlier \`${REVIEW_VERDICT_MARKER}\` verdict stands; end with one line summarising the fix.`,
     '',
   ].join('\n')

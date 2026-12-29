@@ -42,13 +42,10 @@ export interface TpTwinFacts {
   readonly behavioral: () => ReadonlySet<string>
   /** The file set of every non-merge commit in the range. */
   readonly commits: ReadonlyArray<ReadonlySet<string>>
-  /** An authenticated `Expedited-kernel-fix:` override: a missing twin warns instead of failing. */
-  readonly expedited: boolean
 }
 
 export interface TpTwinFindings {
   readonly violations: string[]
-  readonly warnings: string[]
 }
 
 export const isTestFile = (file: string): boolean => TEST_FILE_RE.test(file)
@@ -130,7 +127,7 @@ const casesIn = (texts: FileTexts): TwinCase[] =>
 
 /** Every rejecting FP pin the range adds beside a monitored behavioral change needs a confirming TP twin. */
 export function judgeTpTwins(facts: TpTwinFacts): TpTwinFindings {
-  const none: TpTwinFindings = { violations: [], warnings: [] }
+  const none: TpTwinFindings = { violations: [] }
   const key = (c: TwinCase) => `${c.polarity}\0${c.id}`
   const atBase = new Set(casesIn(facts.base).map(key))
   const added = casesIn(facts.head).filter(c => !atBase.has(key(c)))
@@ -162,7 +159,5 @@ export function judgeTpTwins(facts: TpTwinFacts): TpTwinFindings {
         `with a "TP-twin: <case-id>" trailer${refused}.`,
     )
   }
-  return facts.expedited
-    ? { violations: [], warnings: missing }
-    : { violations: missing, warnings: [] }
+  return { violations: missing }
 }

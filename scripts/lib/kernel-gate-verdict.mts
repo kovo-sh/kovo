@@ -1,7 +1,7 @@
 /**
  * The R3-05 post-review kernel gates' verdict (kovo-dispatch-kernel-review.mjs `kernelGatesFailure`): each
  * `scripts/check-kernel-review.ts` run is graded through the gate's own declared exit vocabulary
- * (CHECK_KERNEL_REVIEW_EXITS). Exit 1 (a violation / pending post-review) is a red gate; exit 2 (usage), 3 (a failed
+ * (CHECK_KERNEL_REVIEW_EXITS). Exit 1 (a violation) is a red gate; exit 2 (usage), 3 (a failed
  * git read), a host fault (75), a timeout or a signal named no verdict: `KernelCheckFaultError`, which
  * `settleKernelCheckFault` turns into the infra-fault row detail `kernel-check-fault` (not landed, never a pass,
  * never `kernel-review-failed`; re-run on the next dispatch).

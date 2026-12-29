@@ -49,9 +49,9 @@
  *                                                                       post-merge-review-auto-replay.mts); a child
  *                                                                       with no outcome is ledgered review_error
  *                                                                       (exit 0: the typed REPLAY_CHILD_NO_OUTCOME
- *                                                                       fault, transport_failed). A `kernel-*` id
- *                                                                       replays on the kernel lane (post-merge-review-
- *                                                                       replay-child.mts), never the range review.
+ *                                                                       fault, transport_failed). An old `kernel-*` id
+ *                                                                       is never replayed (kernel changes are reviewed
+ *                                                                       before landing): it stays errored.
  *                                                                       Refused up front (REPLAY_REFUSED, nothing
  *                                                                       ledgered) when this env configures no
  *                                                                       reviewer route (presence check only).
@@ -59,8 +59,7 @@
  *                                                                       opus -> opus-cyber ladder; REPLAY lines name
  *                                                                       the `tier=` that produced the outcome.
  * Options: --state-dir <dir> (default: lib/kovo-state-dir.mts `gate`), --ledger <file>, --root <repo> (cwd).
- * scripts/verify-flip-gates.sh runs `--fail-on-open --snapshot-pending-wait --json` next to check-kernel-review --fail-on-pending, so
- * default-ON flips and releases fail closed until every post-merge P0 is closed.
+ * A release cut runs `--fail-on-open`, so it fails closed until every post-merge P0 is closed.
  * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close or --commit rejected /
  * P0 left unowned / replay left errors, 2 usage error.
  * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
@@ -490,17 +489,16 @@ async function replayErrors(
   }
   const results: Array<{ reviewId: string; exit: number; state: string; detail: string }> = []
   const { REVIEW_BACKSTOP_SEC } = await import('./lib/post-merge-review.mts')
-  const say = (l: string) => void process.stderr.write(`${l}\n`)
-  // Each review's lane command (kernel ids on the kernel lane); a deferred one is never claimed and stays errored.
+  // A retired (old kernel) review is never claimed and stays errored.
   const ready: Array<{ p: ReplayPlan; cmd: SpawnableReplay }> = []
   for (const p of plans) {
-    const cmd = rc.replayChildCommand(o, p, env, { rangeBackstopSec: REVIEW_BACKSTOP_SEC, say })
-    if (cmd.kind !== 'deferred') {
+    const cmd = rc.replayChildCommand(o, p, env, { rangeBackstopSec: REVIEW_BACKSTOP_SEC })
+    if (cmd.kind !== 'retired') {
       ready.push({ p, cmd })
       continue
     }
-    results.push({ reviewId: p.review.reviewId, exit: 0, state: 'deferred', detail: cmd.reason })
-    if (!o.json) process.stdout.write(`REPLAY ${label(p)} -> deferred ${cmd.reason}\n`)
+    results.push({ reviewId: p.review.reviewId, exit: 0, state: 'retired', detail: cmd.reason })
+    if (!o.json) process.stdout.write(`REPLAY ${label(p)} -> retired ${cmd.reason}\n`)
   }
   // Single-flight: every selected range is claimed (pending) up front, so a concurrent auto-replay skips it.
   const claimedAt = new Date().toISOString()
@@ -554,13 +552,13 @@ async function replayErrors(
   }
   await Promise.all(Array.from({ length: Math.min(o.concurrency, ready.length) }, worker))
   const failed = results.filter(r => r.state === 'error').length
-  const deferred = results.filter(r => r.state === 'deferred').length
+  const retired = results.filter(r => r.state === 'retired').length
   const done = results.filter(r => r.state === 'done').length
-  const ok = failed + deferred === 0
+  const ok = failed + retired === 0
   if (o.json) process.stdout.write(`${JSON.stringify({ ok, results })}\n`)
   process.stderr.write(
     `${TAG}: replayed ${plans.length} errored range(s): ${done} done, ${failed} still errored, ` +
-      `${deferred} deferred, ${plans.length - done - failed - deferred} claimed elsewhere\n`,
+      `${retired} retired, ${plans.length - done - failed - retired} claimed elsewhere\n`,
   )
   return ok ? 0 : 1
 }

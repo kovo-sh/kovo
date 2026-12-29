@@ -2,7 +2,7 @@
  * The one post-merge review child starter (QA 9978a2f6e): the first run (post-merge-review.mts
  * `startPostMergeReview`), the auto-replay (post-merge-review-auto-replay.mts) and the operator `--replay-errors`
  * pass (check-post-merge-review.mts) all spawn `node post-merge-review.mts run ...` through
- * `spawnScopedReviewChild`; so do the kernel post-review child (kernel-post-merge-review.mts) and the P0
+ * `spawnScopedReviewChild`; so does the P0
  * fix-forward supervisor (post-merge-p0-dispatch.mts). The child runs in its own transient systemd scope
  * `kovo-pmr-<reviewId>-<attempt>` (a fresh attempt suffix per spawn: a rerun or replay of the same range never
  * collides with a unit systemd still holds, QA 6f19eae57; the `kovo-pmr-` prefix stays for the failover stop) in the

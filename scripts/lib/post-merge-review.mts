@@ -356,11 +356,7 @@ export async function runPostMergeReview(
       return { reviewId, records: [] }
     say(`POST_MERGE_REVIEW_ERROR id=${reviewId} class=${rec.errorClass} reason=${rec.reason}`)
     if (rec.errorClass === 'auth_missing')
-      recordReviewerAuthOutage(
-        range.stateDir,
-        { kind: 'rule', reviewId, error: rec.reason, now: rec.ts },
-        say,
-      )
+      recordReviewerAuthOutage(range.stateDir, { reviewId, error: rec.reason, now: rec.ts }, say)
     if (isReviewerOutageError(rec)) settleReviewerOutage(range.stateDir, rec, say)
     return { reviewId, records: [rec] }
   }
@@ -460,10 +456,10 @@ export async function runPostMergeReview(
   if (authShard)
     recordReviewerAuthOutage(
       range.stateDir,
-      { kind: 'rule', reviewId, error: authShard.reason, now: authShard.ts },
+      { reviewId, error: authShard.reason, now: authShard.ts },
       say,
     )
-  else recordReviewerHealthy(range.stateDir, { kind: 'rule', reviewId, now: done.ts }, say)
+  else recordReviewerHealthy(range.stateDir, { reviewId, now: done.ts }, say)
   settleReviewerOutage(range.stateDir, partial.find(isReviewerOutageError) ?? null, say)
   const lines = p0.map(
     f =>
@@ -666,7 +662,6 @@ export function startPostMergeReview(
       ...ctx,
       ts: startedAt,
       backstopSec: REVIEW_BACKSTOP_SEC,
-      reviewer: null,
     },
   ])
   // A spawn failure settles only this attempt (an async `error` may come after a newer attempt started).

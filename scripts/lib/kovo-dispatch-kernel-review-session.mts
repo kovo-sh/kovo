@@ -29,7 +29,6 @@ export interface KernelReviewJob extends PostJobRef {
   readonly reviewEffort?: string | null
   readonly allowKernel?: boolean
   readonly lease?: readonly string[]
-  readonly closesPostReviews?: readonly string[]
 }
 export interface SessionDeps {
   readonly repoRoot: string

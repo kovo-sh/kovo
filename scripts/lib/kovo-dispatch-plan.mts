@@ -177,7 +177,6 @@ export function buildDispatchPlan(
     jobOpts.lease = leaseByStream.get(job.stream) ?? null // the Gemini agent-docs-only implement opt-in reads it
     jobOpts.reviewEffort = opts.reviewEffort // R3-05 reviewer --effort default (a per-job "reviewEffort" wins)
     jobOpts.reviewModel = opts.reviewModel // R3-05 reviewer --review-model default (a per-job "reviewModel" wins)
-    jobOpts.syncKernelReview = opts.syncKernelReview === true // a per-job "syncKernelReview" wins in buildJobPlan
     if (job.mode === 'implement' && !ctx.external) {
       const branch = `${BRANCH_PREFIX}${job.stream}`
       const tip = ctx.branchExists(branch) ? ctx.branchTip(branch) : null

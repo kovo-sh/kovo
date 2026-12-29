@@ -1,159 +1,80 @@
 /**
- * `check-kernel-review.ts --fail-on-pending` on a release branch: `git cherry-pick -x <kernel-commit>` copies the kernel
- * change, but its `Post-review: pending <id>` stays on `main`. The release owes that review until it holds the closer.
- * Real git repos and worktrees, real CLI process.
+ * `check-kernel-review.ts --base <where the branch left main>` on a release branch: `git cherry-pick -x <kernel-commit>`
+ * copies the kernel change, but its `Reviewed-by:` sits on another commit of the same landing. The release branch is
+ * refused until it holds that review too. Real git repos and worktrees, real CLI process.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
+import { kernelRepo, oracle, ORACLE, REPO_ROOT } from './helpers/kernel-review-first-repo.ts'
 
-const CHECK = resolve(import.meta.dirname, '..', 'scripts/check-kernel-review.ts')
-const ID = 'r305-picked'
+const CHECK = join(REPO_ROOT, 'scripts/check-kernel-review.ts')
 const CASE = 'r305-picked-case'
-const PENDING = `Post-review: pending ${ID}`
 
-/**
- * `main` lands branch `kernel` (kernel commit, then a test commit) after `release/v1` was cut. `marker` says where the
- * pending trailer sits: on the merge, on the empty commit the dispatcher adds on top of the branch, or on that commit
- * when the branch lands as a fast-forward. `beforeCut` adds commits to `main` that the release branch starts with.
- */
-function fixture(
-  t: TestContext,
-  marker: 'merge' | 'branch-tip' | 'fast-forward',
-  beforeCut: (git: (...args: string[]) => string) => void = () => {},
-) {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-r305-picked-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const [repo, release] = [join(dir, 'repo'), join(dir, 'release')]
-  mkdirSync(repo)
-  const env: NodeJS.ProcessEnv = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
-    ...{ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't' },
-    ...{ GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_GLOBAL: '/dev/null' },
-    ...{ GIT_CONFIG_NOSYSTEM: '1', HOME: dir, KOVO_STATE_DIR: join(dir, 'state') },
-    KOVO_GATE_STATE_DIR: join(dir, 'gate'),
+/** `main` lands a kernel commit, a later commit and the review after `release/v1` was cut. */
+function fixture(t: TestContext) {
+  const f = kernelRepo(t)
+  const fork = f.git('rev-parse', 'main')
+  f.git('branch', 'release/v1')
+  const commit = (file: string, text: string, message: string): string => {
+    f.write(file, text)
+    return f.commit(message)
   }
-  delete env.NODE_TEST_CONTEXT
-  const gitIn = (cwd: string, ...args: string[]): string => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
-  }
-  const git = (...args: string[]) => gitIn(repo, ...args)
-  const commit = (file: string, message: string, body = `${file}\n`): string => {
-    mkdirSync(dirname(join(repo, file)), { recursive: true })
-    writeFileSync(join(repo, file), body)
-    git('add', '-A')
-    git('commit', '-q', '-m', message)
-    return git('rev-parse', 'HEAD')
-  }
-  git('init', '-q', '-b', 'main')
-  commit('README.md', 'init')
-  beforeCut(git)
-  git('worktree', 'add', '-q', '-b', 'release/v1', release)
-  const unrelated = commit('docs.md', 'docs')
-  git('checkout', '-q', '-b', 'kernel')
-  const kernel = commit('src/server/kernel/a.ts', 'fix(kernel): a')
-  const sibling = commit('tests/a.test.ts', 'test: a')
-  if (marker !== 'merge') git('commit', '-q', '--allow-empty', '-m', `chore: async\n\n${PENDING}`)
-  git('checkout', '-q', 'main')
-  if (marker === 'fast-forward') git('merge', '-q', '--ff-only', 'kernel')
-  else
-    git(
-      ...['merge', '-q', '--no-ff', '-m'],
-      marker === 'merge' ? `Merge kernel\n\n${PENDING}` : 'Merge kernel',
-      'kernel',
-    )
-  const pending = git('log', '-1', '--format=%H', `--grep=^${PENDING}`)
-  const close = (rejecting = true) =>
+  f.git('checkout', '-q', 'main')
+  const kernel = commit(ORACLE, oracle('  if (t.text) return false\n'), 'fix(kernel): a')
+  const unrelated = commit('docs.md', 'docs\n', 'docs')
+  const review = (rejecting = true) =>
     commit(
       `tests/parity/corpus/${CASE}.json`,
-      `test(parity): close\n\nCloses-post-review: ${ID}\nReviewed-by: claude-opus-5-6 ${CASE}`,
       `${JSON.stringify({ id: CASE, side: 'fp', expected: { confirmed: !rejecting } })}\n`,
+      `review: a\n\nReviewed-by: claude-opus-5-6 ${CASE}\nAuthor-model: claude-opus-5-6`,
     )
+  const pick = (...shas: string[]) => {
+    f.git('checkout', '-q', 'release/v1')
+    f.git('cherry-pick', '-x', ...shas)
+  }
   const check = () => {
-    const argv = [CHECK, '--fail-on-pending', '--json', '--root', release]
-    const r = spawnSync(process.execPath, argv, { encoding: 'utf8', env })
-    const scan = JSON.parse(r.stdout) as {
-      open: Array<{ reviewId: string; commit: string; closeFailures: string[] }>
-      closed: Array<{ reviewId: string }>
+    const argv = [CHECK, '--base', fork, '--json', '--root', f.repo]
+    const r = spawnSync(process.execPath, argv, { encoding: 'utf8', env: f.env })
+    const { required, violations } = JSON.parse(r.stdout) as {
+      required: boolean
+      violations: string[]
     }
-    return { code: r.status, open: scan.open, closed: scan.closed.map(e => e.reviewId) }
+    return { code: r.status, required, why: violations.join('\n') }
   }
-  const pick = (...shas: string[]) => gitIn(release, 'cherry-pick', '-x', ...shas)
-  return {
-    ...{ repo, release, git, gitIn, unrelated, kernel, sibling, pending },
-    close,
-    check,
-    pick,
-  }
+  return { ...f, kernel, unrelated, review, pick, check }
 }
 
-for (const marker of ['merge', 'branch-tip'] as const) {
-  test(`a picked kernel commit owes the review registered on main (${marker} marker)`, t => {
-    const f = fixture(t, marker)
-    assert.equal(f.check().code, 0, 'no picks')
-    f.pick(f.unrelated)
-    assert.deepEqual([f.check().code, f.check().open], [0, []], 'only an unrelated pick')
-    f.pick(f.kernel)
-    const open = f.check()
-    assert.equal(open.code, 1)
-    assert.deepEqual(
-      open.open.map(e => [e.reviewId, e.commit]),
-      [[ID, f.pending]],
-    )
-    const closer = f.close()
-    assert.equal(f.check().code, 1, 'a closer that is only on main closes nothing here')
-    f.pick(closer)
-    const done = f.check()
-    assert.deepEqual([done.code, done.open, done.closed], [0, [], [ID]])
-  })
-}
-
-test('a closer committed on the release branch itself closes the review', t => {
-  const f = fixture(t, 'branch-tip')
-  f.pick(f.kernel)
-  const closer = f.close()
-  f.gitIn(f.release, 'cherry-pick', closer)
-  const done = f.check()
-  assert.deepEqual([done.code, done.closed], [0, [ID]])
-})
-
-test('a picked closer without a rejecting case closes nothing', t => {
-  const f = fixture(t, 'branch-tip')
-  f.pick(f.kernel, f.close(false))
-  const { code, open } = f.check()
-  assert.equal(code, 1)
-  assert.match(open[0]!.closeFailures.join(), /must be "side": "fp"/)
-})
-
-test('the marker is read from origin/main when there is no local main', t => {
-  const f = fixture(t, 'branch-tip')
-  f.pick(f.kernel)
-  f.git('update-ref', 'refs/remotes/origin/main', 'main')
-  f.git('checkout', '-q', '--detach')
-  f.git('branch', '-q', '-D', 'main')
-  assert.deepEqual([f.check().code, f.check().open.length], [1, 1])
-})
-
-test('a landing git cannot bound blocks a branch with picks and names the reason', t => {
-  const f = fixture(t, 'fast-forward')
-  assert.equal(f.check().code, 0, 'no picks')
+test('a picked kernel commit is refused until the review that covers it is picked too', t => {
+  const f = fixture(t)
+  const review = f.review()
   f.pick(f.unrelated)
-  const { code, open } = f.check()
-  assert.equal(code, 1)
-  assert.match(open[0]!.closeFailures.join(), /cannot rule out a cherry-pick.*fast-forward landing/)
+  assert.deepEqual(f.check(), { code: 0, required: false, why: '' }, 'only an unrelated pick')
+  f.pick(f.kernel)
+  const open = f.check()
+  assert.equal(open.code, 1)
+  assert.match(open.why, /oracle\.ts\) requires an independent "Reviewed-by:/)
+  f.commit('docs: a later clean commit hides nothing')
+  assert.equal(f.check().code, 1)
+  // `-x` appended its line to the paragraph with the `Reviewed-by:` trailer.
+  f.pick(review)
+  assert.match(f.git('log', '-1', '--format=%B'), /Author-model: .*\n\(cherry picked from commit /)
+  assert.deepEqual(f.check(), { code: 0, required: true, why: '' })
 })
 
-test('picks made on main before the cut are not traced', t => {
-  const f = fixture(t, 'fast-forward', git => {
-    for (const source of ['f'.repeat(40), git('rev-parse', 'HEAD')])
-      git('commit', '-q', '--allow-empty', '-m', `old\n\n(cherry picked from commit ${source})`)
-  })
-  assert.deepEqual([f.check().code, f.check().open], [0, []])
+test('a review committed on the release branch itself is accepted', t => {
+  const f = fixture(t)
   f.pick(f.kernel)
-  assert.deepEqual([f.check().code, f.check().open.length], [1, 1], 'a pick after the cut is')
+  f.review()
+  assert.deepEqual(f.check(), { code: 0, required: true, why: '' })
+})
+
+test('a picked review without a rejecting case is refused', t => {
+  const f = fixture(t)
+  const review = f.review(false)
+  f.pick(f.kernel, review)
+  const { code, why } = f.check()
+  assert.equal(code, 1)
+  assert.match(why, /must be a rejecting case/)
 })
