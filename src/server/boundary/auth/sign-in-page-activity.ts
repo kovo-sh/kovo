@@ -3,6 +3,7 @@
  * went out, or that nothing more is coming. It admits and refuses nothing (`form-login-write-guard.ts` does).
  */
 import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
+import { comparableAddress } from './account-address.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
 import { headerCI } from '../../core/http/header-read.ts'
@@ -57,13 +58,18 @@ function opensNoDocument(response: SignInResponse): boolean {
 /** The timer source of a sign-in's quiet window. */
 export type SignInTimers = Pick<HostRuntime, 'schedule'>
 
+/** What a step types: a page may send an account's address in another case, and a code only as it is. */
+type TypedInStep =
+  | { readonly kind: 'account'; readonly value: string }
+  | { readonly kind: 'exact'; readonly value: string }
+
 export class SignInPageActivity {
   readonly #timers: SignInTimers
   readonly #inFlight = new Set<object>()
   #page: AuthBrowserPage | null = null
   /** The page's own navigation, until its document has loaded: a script yet to run may still send something. */
   #loading: object | null = null
-  #typed: string | null = null
+  #typed: TypedInStep | null = null
   #submitted = false
   #sent = false
   #changed: () => void = () => undefined
@@ -104,7 +110,7 @@ export class SignInPageActivity {
   }
 
   /** A step starts: what was under way before is not its own. `typed`: the value whose sending means it submitted. */
-  begin(typed: string | null): void {
+  begin(typed: TypedInStep | null): void {
     this.#inFlight.clear()
     this.#loading = null
     this.#typed = typed
@@ -125,8 +131,10 @@ export class SignInPageActivity {
   #carriesTyped(request: RoutedSignInRequest): boolean {
     const typed = this.#typed
     if (typed === null) return false
-    const sent = [request.url(), request.postDataBuffer?.()?.toString() ?? '']
-    return [typed, encodeURIComponent(typed)].some(value => sent.some(text => text.includes(value)))
+    const read = typed.kind === 'account' ? comparableAddress : (text: string): string => text
+    const value = read(typed.value)
+    const sent = [request.url(), request.postDataBuffer?.()?.toString() ?? ''].map(read)
+    return [value, read(encodeURIComponent(value))].some(as => sent.some(text => text.includes(as)))
   }
 
   #started(request: RoutedSignInRequest): void {

@@ -1,7 +1,7 @@
 /**
- * The form of a sign-in page that asks the app for a mail (`signInVia: 'mail-link' | 'mail-code'`). A page may show a form for
- * an address and a password beside one that takes the address alone, in either order: the second is the one, and its own
- * button is pressed. Structure decides, never what a form or a button says.
+ * Which form of a sign-in page is the account's. A page may show a form for an address and a password beside one that takes the
+ * address alone, in either order: an account that signs in by mail (`signInVia: 'mail-link' | 'mail-code'`) gets the second,
+ * one with a password the first, and that form's own button is pressed. Structure decides, never what a form or a button says.
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
@@ -15,10 +15,26 @@ export interface MailForm {
   readonly asksPassword: boolean
 }
 
-/** Runs in the page: the first shown field whose form has the least to do with a password, and the number of that form. */
-function leastPassword(
-  fields: Element[],
-): { readonly at: number; readonly form: number; readonly asksPassword: boolean } | null {
+interface PasswordForm {
+  readonly identifier: AuthBrowserLocator
+  readonly password: AuthBrowserLocator
+  /** Selects the form of the field, for a control inside it; '' when no other form of the page asks for an address. */
+  readonly identifierWithin: string
+  readonly passwordWithin: string
+}
+
+interface FormField {
+  /** Its place among the fields that were asked about. */
+  readonly at: number
+  readonly shown: boolean
+  /** The number of the form that owns it; -1 for none. */
+  readonly form: number
+  /** The password field it stands with. */
+  readonly password: 'shown' | 'hidden' | 'none'
+}
+
+/** Runs in the page: whose form each field belongs to, and whether that asks for a password. */
+function describeFields(fields: Element[]): FormField[] {
   const shown = (element: Element): boolean => element.checkVisibility({ visibilityProperty: true })
   /** What a field without a form stands with: as far up as the first control that could send it. */
   const around = (field: Element): Element => {
@@ -30,21 +46,30 @@ function leastPassword(
       holder = holder.parentElement
     return holder
   }
-  let best: { at: number; form: number; asks: number } | null = null
-  for (const [at, field] of fields.entries()) {
-    if (!shown(field)) continue
+  return fields.map((field, at) => {
     const { form } = field as HTMLInputElement
     const passwords =
       form === null
         ? [...around(field).querySelectorAll('input[type="password"]')]
         : [...form.elements].filter(element => (element as HTMLInputElement).type === 'password')
-    const asks = passwords.some(shown) ? 2 : passwords.length > 0 ? 1 : 0
-    if (best !== null && best.asks <= asks) continue
     const forms = [...field.ownerDocument.querySelectorAll('form')]
-    best = { at, form: form === null ? -1 : forms.indexOf(form), asks }
-  }
-  return best === null ? null : { at: best.at, form: best.form, asksPassword: best.asks === 2 }
+    return {
+      ...{ at, shown: shown(field), form: form === null ? -1 : forms.indexOf(form) },
+      password: passwords.some(shown) ? 'shown' : passwords.length > 0 ? 'hidden' : 'none',
+    }
+  })
 }
+
+/** The first shown field that stands with the password field named first in `order`. */
+const firstBy = (
+  fields: readonly FormField[],
+  order: readonly FormField['password'][],
+): FormField | undefined =>
+  order
+    .map(password => fields.find(field => field.shown && field.password === password))
+    .find(field => field !== undefined)
+
+const formSelector = (form: number): string => (form === -1 ? '' : `form >> nth=${form} >> `)
 
 /** The field to type the address into, on a page that shows one by `identifier`. */
 export async function mailFormOn(
@@ -55,12 +80,47 @@ export async function mailFormOn(
   const fields = page.locator(identifier)
   const only: MailForm = { field: fields.first(), within: '', asksPassword: false }
   if ((await page.locator(password).count()) === 0) return only
-  const best = await fields.evaluateAll(leastPassword)
-  if (best === null) return only
+  const best = firstBy(await fields.evaluateAll(describeFields), ['none', 'hidden', 'shown'])
+  if (best === undefined) return only
   return {
     field: page.locator(`${identifier} >> nth=${best.at}`),
-    within: best.form === -1 ? '' : `form >> nth=${best.form} >> `,
-    asksPassword: best.asksPassword,
+    within: formSelector(best.form),
+    asksPassword: best.password === 'shown',
+  }
+}
+
+/**
+ * The fields of an account with a password. The address goes beside the password, or into the form that holds one it does not
+ * show yet; a page whose forms hold none tells nothing apart, so its first field is the one.
+ */
+export async function passwordFormOn(
+  page: AuthBrowserPage,
+  identifier: string,
+  password: string,
+): Promise<PasswordForm> {
+  const fields = page.locator(identifier)
+  const secrets = page.locator(password)
+  const first = { identifier: fields.first(), password: secrets.first() }
+  if ((await fields.count()) <= 1 && (await page.locator('form').count()) <= 1)
+    return { ...first, identifierWithin: '', passwordWithin: '' }
+  const asked = await fields.evaluateAll(describeFields)
+  const held = await secrets.evaluateAll(describeFields)
+  const field = firstBy(asked, ['shown', 'hidden', 'none'])
+  const beside =
+    field?.password === 'shown'
+      ? held.find(secret => secret.shown && secret.form === field.form)
+      : undefined
+  const secret = beside ?? held[0]
+  const withinOf = (of: FormField | undefined): string =>
+    of !== undefined && asked.some(other => other.shown && other.form !== of.form)
+      ? formSelector(of.form)
+      : ''
+  return {
+    identifier:
+      field === undefined ? first.identifier : page.locator(`${identifier} >> nth=${field.at}`),
+    password:
+      beside === undefined ? first.password : page.locator(`${password} >> nth=${beside.at}`),
+    ...{ identifierWithin: withinOf(field), passwordWithin: withinOf(secret) },
   }
 }
 

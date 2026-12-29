@@ -8,6 +8,7 @@ import type { LabMail } from '../../core/ports/lab-mail.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SignInEmailCode } from '../custody/lab-sign-in-providers.ts'
+import { comparableAddress } from './account-address.ts'
 import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { sanitizedOriginPath } from './session-liveness-refusal.ts'
@@ -154,8 +155,6 @@ function readMail(
   }
 }
 
-const normalized = (address: string): string => address.trim().toLowerCase()
-
 /**
  * Wait up to `timeoutMs` for a message to `email` that came after message `sinceId` and gives the secret. The newest such
  * message counts first; an older one after `sinceId` is read only when a newer one (a welcome mail) holds none.
@@ -175,10 +174,11 @@ export async function awaitMailedSecret(input: {
 }): Promise<MailedSecret> {
   const { mail, email, account, timers, timeoutMs } = input
   const { mailPollMs } = SIGN_IN_STEP_BUDGET
+  const address = comparableAddress(email)
   for (let waitedMs = 0; ; waitedMs += mailPollMs) {
     input.assertLive()
     const came = await mail.mailbox.after(input.sinceId)
-    const own = came.filter(({ to }) => to.some(at => normalized(at) === normalized(email)))
+    const own = came.filter(({ to }) => to.some(at => comparableAddress(at) === address))
     let refusal: string | null = null
     for (const message of own) {
       const read = readMail(message, mail, input.isLabOrigin)

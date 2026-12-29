@@ -1,7 +1,7 @@
 /**
- * Real Chromium: an account that signs in by a mailed link, on a page that also has a form for a password. Kovo sends the form
- * that takes the address alone, whichever comes first; when it sent none that asks for a mail, it says that and never points at
- * the app's mail log. The account is called by its name, for its address is hidden.
+ * Real Chromium: a sign-in page with a form for a mailed link and one for a password. For an account that signs in by the link,
+ * Kovo sends the form that takes the address alone, whichever comes first, and for one with a password the other; when it sent none that asks for a
+ * mail, it says that and never points at the app's mail log. The account is called by its name, for its address is hidden.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
@@ -110,3 +110,45 @@ test('fields without a form go by what stands around them', async t => {
   assert.ok(!(ended instanceof Error), String(ended))
   assert.deepEqual(app.writes, ['POST /request'])
 })
+
+test('an address the page sends in lower case was sent', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const ask = ASK.replace("('mail').value", "('mail').value.toLowerCase()")
+  const lower = SCRIPTED(ask).replace('type="button" ', '')
+  const app = await mailSignInApp(t, 'link', () => [], lower)
+  const options = { mail: app.mail(), timeoutMs: 2_000, email: 'Alice.Lovelace@Lab.test' }
+  const ended = await signInAt(app.origin, options)
+  assert.deepEqual(app.writes, ['POST /request'])
+  assert.ok(ended instanceof PersonaAuthError, String(ended))
+  assert.equal(ended.observation?.cause.kind, 'mail_not_used', ended.message)
+  assert.match(ended.message, /The app sent no message to ada after/)
+})
+
+// The page asks for the address first and shows the password that its form holds after that.
+const PASSWORD_LATER = `<form method="post" action="/password" id="steps"><input type="email" name="email">
+  <input type="password" name="password" hidden><button>Next</button></form>
+  <script>document.getElementById('steps').onsubmit = event => {
+    const { password } = event.target.elements
+    if (password.hidden) { event.preventDefault(); password.hidden = false }
+  }</script>`
+const SUBMITS = (form: string) => form.replace(/<button[^>]*>/, '<button type="submit">')
+const PLAIN = (form: string) => form.replace(/<button[^>]*>/, '<button>')
+
+for (const [how, link, password] of [
+  ['as the apps write them', LINK_FORM, PASSWORD_FORM],
+  ['when only the link form names its button a submit', SUBMITS(LINK_FORM), PLAIN(PASSWORD_FORM)],
+  ['when the password shows after the address', SUBMITS(LINK_FORM), PASSWORD_LATER],
+] as const)
+  for (const [order, page] of [
+    ['first', link + password],
+    ['last', password + link],
+  ] as const)
+    test(`a password account signs in with the link form ${order}, ${how}`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      const app = await mailSignInApp(t, 'link', undefined, page)
+      const ended = await signInAt(app.origin, { timeoutMs: 4_000 })
+      assert.ok(!(ended instanceof Error), String(ended))
+      assert.match(ended.value, /sid=mail_session_/)
+      assert.deepEqual(app.writes, ['POST /password'])
+      assert.deepEqual(app.issued, [], 'nobody asked for a mail')
+    })

@@ -88,7 +88,7 @@ import {
 } from './lab-idp-sign-in.ts'
 import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
-import { mailFormOn, mailNotRequested } from './sign-in-mail-form.ts'
+import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
 import { clearPath, coveredFormError, coverOf, type ClickCover } from './sign-in-cover.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
@@ -278,7 +278,8 @@ export async function browserLoginStrategy(
     next: readonly StepWait[],
   ): Promise<void> => {
     if (intent.kind === 'handoff' || intent.kind === 'mailed_link') cover = null
-    activity.begin(intent.kind === 'mfa' || intent.kind === 'identifier' ? intent.typed : null)
+    if (intent.kind === 'identifier') activity.begin({ kind: 'account', value: intent.typed })
+    else activity.begin(intent.kind === 'mfa' ? { kind: 'exact', value: intent.typed } : null)
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
       const { over, stopped } = submitting
@@ -519,13 +520,14 @@ export async function browserLoginStrategy(
       await assertDeclaredFieldRendered(emailField, 'emailField')
       if (!(await hasCredentialInput(page))) throw new PersonaAuthError('AUTH_FAILED', noForm)
 
-      const emailInput = page.locator(emailSelector).first()
+      const form = await passwordFormOn(page, emailSelector, passwordSelector)
+      const emailInput = form.identifier
       if ((await emailInput.count()) > 0) {
         step = 'identifier'
         await fill(emailInput, email)
         // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
         // form already renders it, so both fields are filled and submitted once (never an empty password).
-        if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
+        if (!(await isRenderedInput(form.password))) {
           // A rendered password input is a single-page form, not an identifier-first step: a declared password
           // field it lacks fails closed here, before any submit could send an empty password.
           if (
@@ -537,18 +539,25 @@ export async function browserLoginStrategy(
           // The next step is the password page, or an email-code page for a passwordless identifier.
           const next = [renders(passwordSelector), renders(OTP_INPUT)]
           const intent = { kind: 'identifier', typed: email } as const
-          await submitStep(signInBrowser, intent, await submitOf(page, emailInput), next)
+          const submit = await submitOf(page, emailInput, form.identifierWithin)
+          await submitStep(signInBrowser, intent, submit, next)
         }
       }
 
       await assertDeclaredFieldRendered(passwordField, 'passwordField')
-      const passwordInput = page.locator(passwordSelector).first()
+      // Asked again: the page may have gone on since the address was typed.
+      const { password: passwordInput, passwordWithin } = await passwordFormOn(
+        page,
+        emailSelector,
+        passwordSelector,
+      )
       if ((await passwordInput.count()) > 0) {
         step = 'password'
         await fill(passwordInput, password)
         // The password page goes away (signed in, or on to a code step) or the code step renders on it.
         const intent = { kind: 'secret', typed: password, account: email } as const
-        await submitStep(signInBrowser, intent, await submitOf(page, passwordInput), [
+        const submit = await submitOf(page, passwordInput, passwordWithin)
+        await submitStep(signInBrowser, intent, submit, [
           renders(OTP_INPUT),
           { selector: passwordSelector, state: 'hidden' },
         ])

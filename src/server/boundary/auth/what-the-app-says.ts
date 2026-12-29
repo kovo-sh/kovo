@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { readRecord } from '../transport/persona-self-principal.ts'
-import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
+import { bearerCredentialValue, isTokenLike, percentDecoded } from './credential-values.ts'
 import type { AppFact } from './app-fact.ts'
 import type { AnswersSeen, CheckAnswer } from './signed-out-differential.ts'
 
@@ -66,11 +66,53 @@ const spaced = (text: string): string =>
 // @syntactic-regex: rfc RFC 3339 §5.6 full-date with an optional time
 const isInstant = (text: string): boolean => /^\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d[^ ]*)?$/.test(text)
 
-const mayBeSecret = (text: string): boolean =>
-  text.split(' ').some(word => {
-    const value = bearerCredentialValue(word)
-    return value !== null && isTokenLike(value)
-  })
+function isSecretLike(text: string): boolean {
+  const value = bearerCredentialValue(text)
+  return value !== null && isTokenLike(value)
+}
+
+/** The user part of an address, and each label of its host: a host name as a whole looks like a token soon. */
+function userAndHost(authority: string): string[] {
+  const at = authority.lastIndexOf('@')
+  return [...(at === -1 ? [] : [authority.slice(0, at)]), ...authority.slice(at + 1).split('.')]
+}
+
+/** What an address is made of; a word that is none comes back whole. */
+function addressParts(word: string): string[] {
+  // @syntactic-regex: rfc RFC 3986 §3.4 and §3.5 — where a query, a field of it and a fragment start
+  const [path = '', ...fields] = word.split(/[?#&]/)
+  const segments = path.split('/')
+  const [scheme = '', gap] = segments
+  const hasHost = segments.length > 2 && gap === '' && (scheme === '' || scheme.endsWith(':'))
+  return [
+    ...segments.flatMap((segment, at) =>
+      (hasHost && at === 2) || segment.includes('@') ? userAndHost(segment) : [segment],
+    ),
+    ...fields.flatMap(field => {
+      const at = field.indexOf('=')
+      return at === -1 ? [field] : [field.slice(0, at), field.slice(at + 1)]
+    }),
+  ]
+}
+
+// @syntactic-regex: rfc RFC 3986 §3.2.1 — a user part with a password
+const PASSWORD_IN_ADDRESS = /\/\/[^/?#@:]*:[^/?#@]+@/
+// @syntactic-regex: rfc RFC 3986 §2.1 pct-encoded
+const PERCENT_ENCODED = /%[0-9a-f]{2}/i
+// @syntactic-regex: rfc RFC 6750 §2.1 — whatever stands in no bearer token, such as a bracket around one
+const NO_TOKEN = /[^A-Za-z0-9._~+/=|-]+/
+
+/** Whether `word`, or a part of the address it is, may be a secret; so may one that is encoded more than once. */
+function wordMayBeSecret(word: string): boolean {
+  if (isSecretLike(word) || PASSWORD_IN_ADDRESS.test(word)) return true
+  const parts = addressParts(word)
+  if (parts.length > 1) return parts.some(wordMayBeSecret)
+  const plain = percentDecoded(word)
+  if (PERCENT_ENCODED.test(plain)) return true
+  return plain === word ? word.split(NO_TOKEN).some(isSecretLike) : wordMayBeSecret(plain)
+}
+
+const mayBeSecret = (text: string): boolean => text.split(' ').some(wordMayBeSecret)
 
 /** Whether a text names the account, as the app sent it (`raw`), and with the account's sign-in name shown as its handle. */
 function nameReader(persona: ResolvedPersona) {

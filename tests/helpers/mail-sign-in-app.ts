@@ -1,5 +1,5 @@
 /**
- * A lab app without passwords (loopback only): its sign-in page asks for an email, mails that address a link or a code
+ * A lab app without passwords, unless its page has a form for one (loopback only): its sign-in page asks for an email, mails that address a link or a code
  * that works once, and gives a session for it. The mail goes to a stub of the lab's catcher.
  */
 import { randomBytes, randomInt } from 'node:crypto'
@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test'
 import type { LabMail, LabMailbox } from '../../src/server/core/ports/lab-mail.ts'
 import type { SignInMail } from '../../src/server/boundary/auth/sign-in-mail.ts'
 import { serveWriteLedger } from './chatty-login-app.ts'
+import { ACCOUNT } from './form-login-driver.ts'
 import { ON_LOAD_WRITE } from './sign-in-flow-app.ts'
 
 type Outgoing = Omit<LabMail, 'id'>
@@ -64,13 +65,13 @@ export async function mailSignInApp(
         .end(`<!doctype html>${html}`)
     const redirect = (location: string, headers: Record<string, string> = {}) =>
       void res.writeHead(303, { location, ...headers }).end()
+    const session = () => ({
+      'set-cookie': `sid=mail_session_${randomBytes(12).toString('hex')}; Path=/`,
+    })
     const verify = (value: string) => {
       used.push(value)
       if (!live.delete(value)) return redirect('/login?error=expired')
-      const session = {
-        'set-cookie': `sid=mail_session_${randomBytes(12).toString('hex')}; Path=/`,
-      }
-      redirect('/home', session)
+      redirect('/home', session())
     }
     switch (`${req.method} ${url.pathname}`) {
       case 'GET /login':
@@ -79,6 +80,13 @@ export async function mailSignInApp(
         const to = new URLSearchParams(body).get('email') ?? ''
         for (const mail of send(mailFor(issue(), to), origin)) catcher.deliver(mail)
         return redirect(secret === 'link' ? '/sent' : '/code')
+      }
+      // Beside the mail, for an account that has a password.
+      case 'POST /password': {
+        const sent = new URLSearchParams(body)
+        const known =
+          sent.get('email') === ACCOUNT.email && sent.get('password') === ACCOUNT.password
+        return known ? redirect('/home', session()) : page('Wrong address or password')
       }
       case 'GET /code':
         return page(CODE_PAGE)
