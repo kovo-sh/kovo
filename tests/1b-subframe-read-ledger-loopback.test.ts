@@ -67,7 +67,11 @@ async function serveNotes(t: TestContext, shape: AppShape) {
       }
       const page = (status: number, text: string): void => {
         const panel = embedMarkup(shape.embed, `/embed/panel${shape.panelQuery}`)
-        send(status, 'text/html', `<!doctype html><p>${text}</p><img src="/embed/received.png">${panel}`)
+        send(
+          status,
+          'text/html',
+          `<!doctype html><p>${text}</p><img src="/embed/received.png">${panel}`,
+        )
       }
       if (url.pathname === '/embed/panel') {
         panelsSent += 1
