@@ -156,6 +156,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-09 [ref:lab-file] Relative paths are relative to `.kovo/`. «Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
 - S4-32 [ref:lab-file] A seed that stops on a filled database runs once per lab data. «`sh.kovo.one-shot: 'once'`» «write no wrapper around it»
+- S4-33 [ref:lab-file] Every service such a seed writes to has a named volume; a label names the volumes when Kovo cannot tell. «Every service the seed writes to needs a named volume for its data folder» «sh.kovo.one-shot-data: 'db-data'»
 - S4-11 [ref:lab-file] A seed that waits for the app carries the one-shot label. «`sh.kovo.one-shot: 'true'`»
 - S4-12 [ref:lab-file] The lab lives in `.kovo/`: what is committed and what never is. «`.env.example`: the variable names from `.env` with empty values» «**Never committed.**»
 - S4-13 [ref:lab-file] Secrets only in `.kovo/.env`, test-mode keys only. «Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`» «Use test-mode keys only»

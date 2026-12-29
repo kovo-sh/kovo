@@ -297,11 +297,28 @@ function logFailedUp({ attempt, home, up, secrets }) {
 
 const PS_ARGS = Object.freeze(['ps', '--all', '--format', 'json'])
 
-/** @param {import('./lab-egress.mjs').LabCompose} lab @returns {Promise<ReturnType<typeof parseComposePs>>} */
-export async function serviceStates(lab) {
+/**
+ * @typedef {{ kind: 'known', states: ReturnType<typeof parseComposePs> } | { kind: 'unknown', reason: string }} StatesRead
+ */
+
+/** How every container of the lab is, for a caller that must not take "no answer" for "no container".
+ * @param {import('./lab-egress.mjs').LabCompose} lab @returns {Promise<StatesRead>} */
+export async function readServiceStates(lab) {
   const ps = await lab(PS_ARGS)
-  if (ps.code !== 0) return []
-  return parseComposePs(ps.stdout).sort((a, b) => String(a.service).localeCompare(String(b.service)))
+  if (ps.code !== 0) return { kind: 'unknown', reason: lastLine(ps) }
+  try {
+    const states = parseComposePs(ps.stdout).sort((a, b) => String(a.service).localeCompare(String(b.service)))
+    return { kind: 'known', states }
+  } catch (error) {
+    return { kind: 'unknown', reason: `\`docker compose ps\` did not answer in JSON (${redactText(String(error))})` }
+  }
+}
+
+/** The same for a diagnosis, where no answer shows as no container.
+ * @param {import('./lab-egress.mjs').LabCompose} lab @returns {Promise<ReturnType<typeof parseComposePs>>} */
+export async function serviceStates(lab) {
+  const read = await readServiceStates(lab)
+  return read.kind === 'known' ? read.states : []
 }
 
 /** Every declared service with its health (a one-shot that exited 0 is done) and log tail; the failing compose output

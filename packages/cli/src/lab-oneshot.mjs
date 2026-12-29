@@ -20,7 +20,7 @@ import { LAB_PROBE_PAUSE_MS, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.
 export const ONE_SHOT_LABEL = 'sh.kovo.one-shot'
 const ONCE = 'once'
 /** The `depends_on` condition that makes the service waited on a one-shot. */
-const COMPLETED = 'service_completed_successfully'
+export const COMPLETED = 'service_completed_successfully'
 /** The `depends_on` conditions, the one that asks for least first. */
 const CONDITIONS = Object.freeze(['service_started', 'service_healthy', COMPLETED])
 
@@ -35,7 +35,8 @@ const CONDITIONS = Object.freeze(['service_started', 'service_healthy', COMPLETE
  * @typedef {{ services?: Record<string, { depends_on?: Record<string, { condition?: string, required?: boolean }>,
  *   labels?: Record<string, string>, tmpfs?: string[], volumes?: { type: string, target: string }[] }> }} OneShotModel normalized compose model (`compose config --format json`)
  * @typedef {{ condition: string, required: boolean }} Wait one `depends_on` entry
- * @typedef {{ kind: 'done' } | { kind: 'failed', service: string, hint: string }} LabelledOneShotsOutcome
+ * @typedef {{ kind: 'done' } | { kind: 'failed', service: string, hint: string }
+ *   | { kind: 'cannot_tell', reason: string }} LabelledOneShotsOutcome `cannot_tell`: the engine did not say how they are
  */
 
 /**
@@ -83,7 +84,7 @@ const SCRATCH_DIRS = Object.freeze(['/tmp', '/var/tmp', '/run', '/var/run'])
 const isScratch = path => SCRATCH_DIRS.some(dir => path === dir || path.startsWith(`${dir}/`))
 
 /** Whether a service keeps a folder other than scratch in memory. @param {OneShotModel['services'][string]} service */
-function keepsDataInMemory(service) {
+export function keepsDataInMemory(service) {
   // A `tmpfs` entry is `<path>[:<options>]`.
   const short = (service.tmpfs ?? []).map(entry => entry.split(':')[0])
   const long = (service.volumes ?? []).filter(volume => volume.type === 'tmpfs').map(volume => volume.target)
@@ -267,7 +268,7 @@ export function oneShotOutcome(states, oneShots, labelled) {
  * Once the app answers, wait for every labelled one-shot to exit: exit 0 is done; a non-zero exit, a missing
  * container or the boot deadline fails with the service to show the log tail of.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx
- * @param {() => Promise<ServiceState[]>} readStates `compose ps --all` rows
+ * @param {() => Promise<import('./lab-up-failure.mjs').StatesRead>} readStates `compose ps --all` rows
  * @param {Set<string>} labelled {@link labelledOneShots}
  * @param {number} deadline the boot wall clock (epoch ms)
  * @returns {Promise<LabelledOneShotsOutcome>}
@@ -275,7 +276,13 @@ export function oneShotOutcome(states, oneShots, labelled) {
 export async function awaitLabelledOneShots(ctx, readStates, labelled, deadline) {
   if (labelled.size === 0) return { kind: 'done' }
   for (;;) {
-    const states = await readStates()
+    const read = await readStates()
+    if (read.kind === 'unknown') {
+      const names = [...labelled].sort().join(', ')
+      const what = `Kovo could not read whether ${names} has finished: ${read.reason}`
+      return { kind: 'cannot_tell', reason: `${what}. A second try helps: run \`kovo lab boot --json\` again.` }
+    }
+    const { states } = read
     let running = null
     for (const name of [...labelled].sort()) {
       const state = states.find(s => s.service === name)

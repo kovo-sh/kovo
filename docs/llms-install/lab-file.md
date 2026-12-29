@@ -138,8 +138,15 @@ as a one-shot: exiting 0 means done. A seed that exits non-zero fails the boot, 
 
 **When the app's own seed stops on a filled database**, write no wrapper around it. Give the service the label
 `sh.kovo.one-shot: 'once'` (`labels: { sh.kovo.one-shot: 'once' }`): once it has exited 0, Kovo does not run it again while the lab
-keeps its data. The database needs a named volume for that. A seed that failed runs again at the next boot. To run a changed seed, or
-one that filled only half of the database before it failed, run `kovo lab down --json` first (it deletes the lab's data).
+keeps the data the seed wrote. A seed that failed runs again at the next boot. To run a changed seed, or one that filled only half of
+the database before it failed, run `kovo lab down --json` first (it deletes the lab's data).
+
+Every service the seed writes to needs a named volume for its data folder
+(`volumes: ['db-data:/var/lib/postgresql/data']`, and `db-data:` under the top-level `volumes`). Kovo counts each service that the seed
+waits for (`depends_on`) or names in its settings, and those that they name in turn. If one of them, such as a cache, has no named volume
+or keeps a folder in memory, Kovo does not start the lab, because it cannot tell what a restart would lose. If the seed writes nothing
+that matters there, name the volumes it does fill in a second label of the seed:
+`labels: { sh.kovo.one-shot: 'once', sh.kovo.one-shot-data: 'db-data' }` (more than one: `'db-data, uploads'`).
 
 Keep the app's data (such as a database file) in a named volume, not in memory (`tmpfs`): a computer restart would
 empty it.

@@ -87,11 +87,11 @@ function supabaseDownloadMb(image) {
   return name === undefined ? null : DOWNLOAD_MB[name][ociArch()] ?? null
 }
 
-const DB_VOLUME = 'kovo-supabase-db'
+export const DB_VOLUME = 'kovo-supabase-db'
 /** Holds the key the image makes up for encrypted columns and Vault: it must live as long as the data. */
 const DB_CONFIG_VOLUME = 'kovo-supabase-db-config'
 /** The uploaded files; Postgres holds their rows. */
-const STORAGE_VOLUME = 'kovo-supabase-storage'
+export const STORAGE_VOLUME = 'kovo-supabase-storage'
 /** On the gateway: a hash of every variable the stack runs with (by name, so of no minted value). */
 const SETTINGS_LABEL = 'sh.kovo.lab-supabase-settings'
 /** On the gateway: a hash of the whole `supabase` block, so of every setting it has or will have. Older Kovos did not write it. */
