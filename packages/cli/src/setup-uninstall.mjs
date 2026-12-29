@@ -70,14 +70,14 @@ export async function cmdUninstall(ctx, flags) {
     const byHand = result.steps.flatMap(({ result: step }) => (step.kind === 'left_to_user' ? [` ${step.detail}`] : [])).join('')
     const note = `${byHand}${dockerNotes}${stillHere}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     // This answer names them. A purge has deleted the list with the rest.
-    if (result.kind === 'uninstalled' || result.kind === 'needs_root') forgetLabFolders(home)
+    if (result.kind === 'uninstalled' || result.kind === 'needs_root') {
+      forgetLabFolders(home)
+      rmSync(pendingKeyFile(home), { force: true })
+    }
     if (result.kind === 'uninstalled') {
       // A future reinstall must start the stopped stack again.
-      if (!flags.purge) {
-        // Only Linux has two sandboxes to choose from.
-        resetKeepingAnswers(home, ctx.now(), ctx.platform === 'linux' && keptSandboxes.length > 0)
-        rmSync(pendingKeyFile(home), { force: true })
-      }
+      // Only Linux has two sandboxes to choose from.
+      if (!flags.purge) resetKeepingAnswers(home, ctx.now(), ctx.platform === 'linux' && keptSandboxes.length > 0)
       return emit('ok', `Kovo was uninstalled.${keptSandboxNote(preserveRuntime, keptSandboxes)}${note}`, data)
     }
     if (result.kind === 'needs_root') {

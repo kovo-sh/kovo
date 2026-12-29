@@ -136,7 +136,9 @@ case not listed here.
 - **OpenRouter sign-in.** Explain first, then the link: relay `data.message` word for word, with the full
   `data.signInUrl` in it. Kovo opens no browser; never open the link for the user unless they ask. Wait about 20 seconds
   and run `kovo setup --json` again until the sign-in is approved; you do not need to ask the user to tell you. If a
-  later run returns a fresh `data.signInUrl`, write that new link out in full again.
+  later run returns a fresh `data.signInUrl`, write that new link out in full again. Every answer of setup and status
+  says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as soon as it runs) or
+  `saved`, tell the user at once that their key arrived, and do not offer the sign-in again.
 - **Remote session (`data.remote` is `true`).** The user creates a key and runs one line in their own terminal: relay
   `data.message` and `remediation[0].command` in full. Never run `--key-prompt` yourself, never ask the user to paste
   the key into the chat, and never pipe a key the user pasted. Details: "Setting up on a remote machine (SSH)" in

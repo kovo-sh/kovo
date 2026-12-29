@@ -1,4 +1,4 @@
-// Resumable onboarding. The state file contains progress only. A Windows sign-in staged for reboot is DPAPI-encrypted.
+// Resumable onboarding. The state file contains progress only: a key that waits for the Kovo server has its own (`pendingKeyFile`).
 import { rmSync } from 'node:fs'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { JOB_STARTING } from './background-job.mjs'
@@ -6,7 +6,8 @@ import { redactText } from './fix-prompt.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
-import { pendingKeyFile } from './openrouter-signin.mjs'
+import { keyReceived, withReceivedKey } from './model-key-state.mjs'
+import { dropPendingKey, pendingKeyFile, pendingKeyRecord } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
 import { creditWarning, recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -39,8 +40,8 @@ import { recoverSandbox } from './setup-sandbox-gone.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
-import { keptKeyOutcome, mayUseKeptKey } from './setup-kept-key.mjs'
-import { settleSkippedSignIn } from './signin-failure.mjs'
+import { keepGivenKey, keptKeyOutcome, mayUseKeptKey } from './setup-kept-key.mjs'
+import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
 import {
   handleRestart,
   notifyStopped,
@@ -140,11 +141,19 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       throw new CliError('Choose either --skip-model-key or a way to add the key.', { exitCode: 8 })
     if (flags['key-prompt'] && flags['key-stdin'])
       throw new CliError('Choose either --key-prompt or --key-stdin.', { exitCode: 8 })
+    /** Keep the key given to a call that ends here, without a turn at setup. @returns the answer when it was not kept, else null */
+    const keepWithoutTurn = async () => {
+      if (!flags['key-stdin']) return null
+      const state = loadSetupState(home, ctx.now())
+      const given = await keepGivenKey(ctx, home, state, flags, deps)
+      // Not recorded: only the setup that has its turn writes the setup state.
+      return given.kind === 'kept' ? null : emitTypedKeyIssue(ctx, emit, flags, home, state, given.outcome)
+    }
     // The resume window goes on with what was chosen; its own folder says nothing.
     if (!windowed) {
       const state = flags.reset ? initialSetupState(ctx.now()) : loadSetupState(home, ctx.now())
       const refusal = await appPlaceRefusal(ctx, named, state, deps.gitTopLevel)
-      if (refusal !== null) return emitRefusedApp(emit, state, refusal)
+      if (refusal !== null) return (await keepWithoutTurn()) ?? emitRefusedApp(emit, state, refusal)
     }
     let typed = null
     if (flags['key-prompt']) {
@@ -154,18 +163,24 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       typed = got.key
       const readStdin = async () => typed ?? ''
       flags = { ...flags, 'key-stdin': true }
-      const { connectOpenRouter: connect, prepareOpenRouter: prepare } = deps
-      deps.connectOpenRouter = (c, conn, options) => connect(c, conn, { ...options, readStdin })
+      const { prepareOpenRouter: prepare } = deps
       deps.prepareOpenRouter = (c, options) => prepare(c, { ...options, readStdin })
     }
     others = await otherKovoWarnings(ctx)
     const lock = acquireSetupLock(home, ctx.now())
     if (lock.kind === 'busy') {
+      const refused = await keepWithoutTurn()
+      if (refused !== null) return refused
       const { pid, step, startedAt } = lock.owner
+      const setupRun = { kind: 'already_running', pid, step, startedAt }
+      if (flags['key-prompt']) {
+        const state = loadSetupState(home, ctx.now())
+        return emitKeySaved(emit, flags, home, state, { ...statusData(state, labReturn(home, state, ctx.now())), setupRun })
+      }
       return withCreditWarning(emit, home, () => ctx.now())(
         'needs_human',
         `Kovo setup is already running (step: ${step ?? 'starting'}). Wait a few seconds, then check progress.`,
-        { setupRun: { kind: 'already_running', pid, step, startedAt } },
+        { setupRun },
         [remediation('Check setup progress', 'kovo status --json')],
       )
     }
@@ -227,8 +242,8 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
     reset(home, ctx.now())
-    rmSync(pendingKeyFile(home), { force: true })
     deps.stopSignInListener(home)
+    rmSync(pendingKeyFile(home), { force: true })
   }
 
   let state = loadSetupState(home, ctx.now())
@@ -239,7 +254,13 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   // Decided here, before a pending Windows restart is handled.
   const keyPrompt = keyPromptMode(flags, state, interactive)
   // Persist the model-key choice so a "Later" given before a Windows restart is honored after it.
-  const keyChoice = modelKeyChoice(flags, state)
+  if (flags['skip-model-key']) {
+    // A browser sign-in listener an earlier call started has no one to wait for.
+    deps.stopSignInListener(home)
+    rmSync(pendingKeyFile(home), { force: true })
+  }
+  // A key kept since is newer than a recorded "Later".
+  const keyChoice = keyReceived(home) ? 'ask' : modelKeyChoice(flags, state)
   // Skipping the key settles a failed sign-in at once (also before a Windows restart, when the step is not next).
   const settled = keyChoice === 'skip' ? settleSkippedSignIn(state) : state
   if (keyChoice !== (state.modelKeyChoice ?? 'ask') || settled !== state) {
@@ -250,14 +271,30 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   // Remembered at once: this call can end long before the app step, and the next one is a plain `kovo setup --json`.
   if (requestedApp !== undefined && state.app === null)
     saveSetupState(home, (state = { ...state, namedApp: { ...requestedApp, cwd: ctx.cwd } }))
+  if (flags['key-stdin']) {
+    const given = await keepGivenKey(ctx, home, state, flags, deps)
+    if (given.kind === 'not_kept') {
+      // `kovo status --json` reports it until it is fixed; with the key step passed, what that has recorded still counts.
+      const failure = { ...given.failure, at: new Date(ctx.now()).toISOString() }
+      if (!isPassed(state.steps.model_key)) state = recordSignInFailure(home, failure, ctx.now())
+      return emitTypedKeyIssue(ctx, recordEmit, flags, home, state, given.outcome)
+    }
+  }
+  if (keyReceived(home) && withReceivedKey(state) !== state) saveSetupState(home, (state = withReceivedKey(state)))
   flags = { ...flags, 'skip-model-key': keyChoice === 'skip' }
-  // "Later" for the key: a browser sign-in listener an earlier call started has no one to wait for.
-  if (keyChoice === 'skip') deps.stopSignInListener(home)
   const chosen = await chooseLinuxRuntime(ctx, flags, deps, home, state)
   state = chosen.state
   // Read at each answer: what the sandbox says can make the note untrue.
   let { note } = chosen
   let emit = (...answer) => withNote(withNote(recordEmit, left), note)(...answer)
+  if (keyPrompt.kind === 'save_and_stop') {
+    // The person at the keyboard is done once Kovo has the key: what still runs is the agent's to watch.
+    const report = emit
+    emit = (status, message, data = {}, ...rest) =>
+      data.next?.kind === 'running' && keyReceived(home)
+        ? emitKeySaved(report, flags, home, state, data)
+        : report(status, message, data, ...rest)
+  }
   /** What a lab boot this call finished says about the lab's data and learned about its build hosts, for the final message. */
   let learned = ''
   /** What the check of a scan worker has to say although setup is ready. */
@@ -379,28 +416,39 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       return back.kind === 'live' ? back : { kind: 'lab_down', lab: back }
     },
   }
-  const finishSkipped = flags['model-key'] || flags['key-stdin']
-  // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
-  if (finishSkipped && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)) {
+  /** Save a key after its step has passed. @returns the answer that ends this call, or null once the key is saved */
+  const redoKey = async () => {
     show('model_key', true)
+    const kept = pendingKeyRecord(home)
     const outcome = modelOutcome(await connectModel(ctx, home, flags, deps, false), liveSignInUrl(ctx, home, flags), FINISH_MODEL_KEY)
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
-    if (outcome.kind !== 'done' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
+    if (outcome.kind !== 'done' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, home, state, outcome)
     if (outcome.kind !== 'done') {
       const status = outcome.kind === 'needs_human' ? 'needs_human' : 'error'
       return emit(status, outcome.reason, keyRedoData(state, outcome), outcome.fixes ?? outcome.remediation)
     }
     state = advance(home, 'model_key', outcome, ctx.now())
+    dropPendingKey(home, kept)
+    return null
+  }
+  // A new key, a skipped one, or a saved one without credit (a new sign-in can pick a higher per-key limit).
+  const wanted = flags['model-key'] && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)
+  if (isPassed(state.steps.model_key) && (keyReceived(home) || wanted)) {
+    const stopped = await redoKey()
+    if (stopped !== null) return stopped
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
   if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done')
-    return emitKeySaved(emit, flags, state, dataOf(state))
+    return emitKeySaved(emit, flags, home, state, dataOf(state))
 
   // Setup was already finished: this call only revived it (engine, server, lab).
   const revivedOnly = nextStep(state) === null
   for (let step = nextStep(state); step !== null; step = nextStep(state)) {
+    // Read once: a key that comes while this step runs is newer than the one it saves.
+    const kept = step === 'model_key' ? pendingKeyRecord(home) : null
+    const skipKey = flags['skip-model-key'] && kept === null
     const answered =
-      (step === 'model_key' && (flags['skip-model-key'] || mayUseKeptKey(home, state, flags))) ||
+      (step === 'model_key' && (skipKey || mayUseKeptKey(home, state, flags))) ||
       (step === 'app' && (state.app !== null || state.namedApp !== undefined)) ||
       (step === 'lab_boot' && state.app?.kind === 'url')
     show(step, !answered)
@@ -451,7 +499,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       }
       case 'model_key': {
         const inChat = surface === 'resume_window' && readyReader(surface, state) === 'person_with_agent'
-        outcome = (await keptKeyOutcome(ctx, home, state, flags, deps)) ?? (flags['skip-model-key']
+        outcome = (await keptKeyOutcome(ctx, home, state, flags, deps)) ?? (skipKey
           ? { kind: 'skipped', reason: 'Skipped. Add an OpenRouter key later in the dashboard.' }
           : modelOutcome(await connectModel(ctx, home, flags, deps, inChat), liveSignInUrl(ctx, home, flags)))
         break
@@ -534,15 +582,17 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         throw new CliError('Unexpected setup step.')
     }
 
+    // Another terminal brought a key while this step looked for one: the step takes it now.
+    if (step === 'model_key' && outcome.kind !== 'done' && kept === null && keyReceived(home)) continue
     state = advance(home, step, outcome, ctx.now())
     appendSetupLog(home, `step=${step} outcome=${outcome.kind} ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)
     if (outcome.kind === 'skipped') continue
     if (outcome.kind === 'done') {
-      if (step === 'model_key') rmSync(pendingKeyFile(home), { force: true })
-      if (step === 'model_key' && keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state, dataOf(state))
+      if (step === 'model_key') dropPendingKey(home, kept)
+      if (step === 'model_key' && keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, home, state, dataOf(state))
       continue
     }
-    if (step === 'model_key' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
+    if (step === 'model_key' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, home, state, outcome)
     return emitStopped(emit, dataOf(state), step, outcome)
   }
   // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
@@ -564,6 +614,11 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     workerWarnings = worker.warnings
     // An unchanged server has nothing older behind it that an earlier call did not see.
     if (proven === null && worker.warnings.length === 0) await deps.removeOlderImages(local, home)
+  }
+  // A key that came while this call was past the key step: no later call might save it.
+  if (keyReceived(home)) {
+    const stopped = await redoKey()
+    if (stopped !== null) return stopped
   }
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.
   const { dashboardUrl } = state.steps.ready.details

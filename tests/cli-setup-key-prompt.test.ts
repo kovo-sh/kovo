@@ -119,10 +119,14 @@ test('setup --key-prompt with an invalid key stops before any setup step', async
 test('setup --key-prompt saves the typed key through the --key-stdin path and never prints it', async t => {
   const { cli, calls } = harness(t)
   let received: string | null = null
-  const connectOpenRouter = async (_ctx: unknown, _conn: unknown, options: Record<string, any>) => {
-    calls.push('model_key_direct')
+  const prepareOpenRouter = async (_ctx: unknown, options: Record<string, any>) => {
     assert.equal(options.keyStdin, true)
-    received = await options.readStdin()
+    const key = await options.readStdin()
+    return { kind: 'prepared', key, source: 'stdin', credit: { kind: 'ok', balanceUsd: 2 } }
+  }
+  const saveOpenRouter = async (_ctx: unknown, _conn: unknown, prepared: Record<string, any>) => {
+    calls.push('model_key_direct')
+    received = prepared.key
     return {
       kind: 'ready',
       source: 'stdin',
@@ -133,7 +137,11 @@ test('setup --key-prompt saves the typed key through the --key-stdin path and ne
     }
   }
   const result = await cli(['setup', '--json', '--key-prompt', '--app-current'], {
-    setup: { promptKey: async () => ({ kind: 'key', key: KEY }), connectOpenRouter },
+    setup: {
+      promptKey: async () => ({ kind: 'key', key: KEY }),
+      prepareOpenRouter,
+      saveOpenRouter,
+    },
   })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(received, KEY)

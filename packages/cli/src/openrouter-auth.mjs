@@ -11,13 +11,13 @@
 //     (403 otherwise). `GET /api/v1/key` answers any key: `{ data: { limit_remaining, is_free_tier, … } }` (the
 //     per-key cap, never the account balance).
 //
-// The key is never written to disk here, never put on argv, and never printed: it goes straight to the running
-// Kovo server through the dashboard's own `saveModel` server function (authenticated `rpc.mjs` path).
+// The key is never written to disk here, never put on argv, and never printed: it goes to the running Kovo server through
+// the dashboard's own `saveModel` server function (authenticated `rpc.mjs` path). `openrouter-signin.mjs` keeps it until then.
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { redactText } from './fix-prompt.mjs'
 import { httpRequest } from './http.mjs'
-import { RpcError, rpcCall } from './rpc.mjs'
+import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
 import { userKovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
@@ -48,6 +48,8 @@ const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
  *   attempt failed; `link_ended`: nobody used the sign-in link in its lifetime
  * @typedef {{ kind: 'needs_human', stage: SignInStage, reason: string, action: string, url: string | null }} ConnectNeedsHuman
  * @typedef {{ kind: 'blocked', stage: SignInStage, reason: string, remediation: Remediation[] }} ConnectBlocked
+ * @typedef {ConnectBlocked & { answered: boolean }} SaveBlocked `answered`: the server itself did not take the key, so trying the
+ *   same one again is no use; else the server was not reached
  * @typedef {{ kind: 'remote', reason: string, action: string, command: string }} ConnectRemote an SSH session whose
  *   OPENROUTER_API_KEY was rejected: the next step is a new key typed into `command` by the user in their own terminal
  *   (never a localhost browser sign-in)
@@ -461,7 +463,7 @@ async function checkKey(ctx, { key, source, answer }, origin) {
  * Save a validated OpenRouter key through the authenticated Kovo server.
  * @param {object} ctx @param {{url:string, origin:string, token?:string}} conn
  * @param {{key:string, source:KeySource, credit:CreditStatus}} prepared
- * @returns {Promise<ConnectResult>}
+ * @returns {Promise<ConnectReady | SaveBlocked>}
  */
 export async function saveOpenRouter(ctx, conn, { key, source, credit }) {
   let saved
@@ -470,11 +472,15 @@ export async function saveOpenRouter(ctx, conn, { key, source, credit }) {
   } catch (error) {
     const failure = error instanceof RpcError ? error.failure : null
     const signIn = failure?.kind === 'signed_out' || (failure?.kind === 'gate' && failure.status === 401)
-    return blocked('key_save', `Kovo could not save the OpenRouter profile: ${scrub(error?.message ?? error, key)}`, [
+    const failed = blocked('key_save', `Kovo could not save the OpenRouter profile: ${scrub(error?.message ?? error, key)}`, [
       signIn ? { title: 'Sign the CLI in to Kovo', command: 'kovo login' } : { title: 'Check the Kovo stack', command: 'kovo status' },
     ])
+    return { ...failed, answered: error instanceof RpcServerError }
   }
-  if (typeof saved?.id !== 'string') return blocked('key_save', 'Kovo returned no profile id for the saved OpenRouter key.', [{ title: 'Check the Kovo stack', command: 'kovo status' }])
+  if (typeof saved?.id !== 'string') {
+    const fixes = [{ title: 'Check the Kovo stack', command: 'kovo status' }]
+    return { ...blocked('key_save', 'Kovo returned no profile id for the saved OpenRouter key.', fixes), answered: true }
+  }
   return {
     kind: 'ready',
     source,
