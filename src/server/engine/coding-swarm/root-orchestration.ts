@@ -54,8 +54,10 @@ import {
   boardLeadRows,
   isDisposition,
   renderRootFooter,
+  renderUnprovedServedWrites,
   rootFooterSegments,
   splitTotal,
+  unprovedServedWritesOf,
   writeFinishFacts,
   type FinishFacts,
   type RejectClassCount,
@@ -640,6 +642,7 @@ export class RootOrchestrator {
       repeatedRejectClasses: host.repeatedRejectClasses(),
       boardLeads: boardLeadRows(events),
       refusedWrites: host.refusedWrites(),
+      unprovedServedWrites: unprovedServedWritesOf(footer.surface.unproved),
     })
     host.counter('root.finish.facts_spilled')
     return path
@@ -741,9 +744,15 @@ export class RootOrchestrator {
     if (facts.length === 0) return null
     const reason = `${facts.join(' and ')} that no earlier turn has read yet`
     return answer(
-      `[host facts] finish_scan not applied: ${reason}; a finish_scan in a later turn applies`,
+      `[host facts] finish_scan not applied: ${reason}; a finish_scan in a later turn applies` +
+        this.unprovedServedWrites(),
       { kind: 'held_back', reason },
     )
+  }
+
+  /** The unproved served writes a held `finish_scan` names (a raw fact: it holds nothing itself). */
+  private unprovedServedWrites(): string {
+    return renderUnprovedServedWrites(this.o.host.surfaceTally().unproved)
   }
 
   /** Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. */
@@ -769,7 +778,7 @@ export class RootOrchestrator {
       `[host facts] finish_scan not applied: ${why} (${counts}; ` +
         `${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}\n` +
         `[host facts] ${WAIT_FOR_WORKERS_PI_TOOL.name} delivery (a finish_scan in a later turn applies once no sub-worker ` +
-        `result is outstanding): ${delivered}`,
+        `result is outstanding): ${delivered}${this.unprovedServedWrites()}`,
       { kind: 'held_back', reason: `${why} (${counts})` },
     )
   }
