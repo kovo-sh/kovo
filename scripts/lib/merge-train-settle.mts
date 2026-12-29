@@ -1,12 +1,12 @@
 /**
- * Queue settlement adapters for `runQueuedBatch()` in scripts/merge-batch.mjs.
+ * Queue settlement adapter for `runQueuedBatch()` in scripts/merge-batch.mjs.
  *
  * A pushed landing is final: nothing may unwind its tickets back to `queued`.
- *   - `deferringOnLanded` settles tickets `landed` the moment their landing is pushed; a settlement error (e.g. the
- *     queue flock busy) is logged as `QUEUE_SETTLE_DEFERRED` and swallowed so the batch still runs its post-merge
- *     review / red-lock handling. The cycle-end `applyBatchResults` then settles the MERGED rows `landed`
- *     (idempotent with a successful early settle), and the stall sweeper re-settles in-flight tickets whose head is in
- *     main if that also fails.
+ *   - a landing settles its own tickets `landed` the moment it is pushed (merge-batch-run-state.mts `settleLanded`); a
+ *     settle error is logged as `QUEUE_SETTLE_DEFERRED`, never thrown, so the batch still runs its post-merge review /
+ *     red-lock handling. The cycle-end `applyBatchResults` then settles the MERGED rows `landed` (idempotent with a
+ *     successful early settle), and the stall sweeper re-settles in-flight tickets whose head is in main if that also
+ *     fails.
  *   - `landedAwareRelease` is the release-on-throw path: a claim whose pinned sha is already contained in <base> is
  *     settled `landed` (fail closed toward landed), only the rest go back to `queued`.
  */
@@ -26,25 +26,6 @@ export interface SettleIo {
 }
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
-
-/** `onLanded` for a pass pinned to `pins` (branch -> claimed sha); never throws past a pushed landing. */
-export function deferringOnLanded(
-  pins: Readonly<Record<string, string>>,
-  file: string | undefined,
-  io: SettleIo,
-) {
-  return ({ branches, sha }: { readonly branches: readonly string[]; readonly sha: string }) => {
-    for (const b of branches) {
-      try {
-        io.markLanded(b, pins[b], { file, landedSha: sha })
-      } catch (err) {
-        io.log(
-          `QUEUE_SETTLE_DEFERRED branch=${b} sha=${pins[b]} landed=${sha} err=${JSON.stringify(errText(err))}`,
-        )
-      }
-    }
-  }
-}
 
 /**
  * `releaseClaims` that settles already-landed claims (sha contained in any of `baseRefs`: the local base AND its

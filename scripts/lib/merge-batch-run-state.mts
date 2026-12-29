@@ -13,7 +13,8 @@ import type { MainRedFact } from './merge-batch-main-red.mts'
 import type { HookOutcome } from './merge-batch-publish.mts'
 import { type InfraFault, infraFaultLine, type MergeOutcome } from './merge-infra-verdict.mts'
 import type { TrainKernelReview } from './merge-train-kernel-review.mts'
-import { withQueue } from './merge-train-queue-store.mts'
+import { type NotedLanding, beginLanding } from './merge-train-noted-landing.mts'
+import { markLandedIn } from './merge-train-settlement.mts'
 
 /**
  * What factory `F` returns. Not `ReturnType`: check-merge-lock-no-child-wait.mts follows calls through these members in a
@@ -201,16 +202,28 @@ export function createRunState(d: {
     for (const b of group)
       row('infra_fault', f)(b.name, status, namesHead ? b.sha : '', note, logPath, mainRed)
   }
-  /** Members whose queue ticket changed mid-gate (lib/merge-batch-live-tickets.mts): name -> why (null: re-read faulted). */
   const liveness = publishLiveness(rawOpts)
-  const goneTickets = (tickets: readonly Member[]) => {
+  /** The landing whose tickets are noted as being landed (null: none; a landing is one synchronous publish). */
+  let noted: NotedLanding | null = null
+  /**
+   * Last step before a publish: note `tickets` as being landed, so none changes until `endPublish`. The members whose
+   * ticket changed mid-gate instead (merge-batch-live-tickets.mts): name -> why, nothing noted (null: the queue faulted).
+   */
+  const beginPublish = (tickets: readonly Member[]): ReadonlyMap<string, string> | null => {
+    if (liveness.kind === 'none') return new Map()
+    const { kind, file } = liveness
+    const names = tickets.map(b => b.name)
     try {
-      return unpublishableTickets(
-        liveness,
-        opts.pins,
-        tickets.map(b => b.name),
-        withQueue,
-      )
+      const begun = beginLanding({
+        file,
+        heads: tickets.map(b => ({ branch: b.name, sha: b.sha })),
+        from: ['queued', 'in_flight'],
+        block: q => unpublishableTickets(kind, opts.pins, names, q),
+        markLanded: markLandedIn,
+      })
+      if (begun.kind === 'blocked') return begun.blocked
+      noted = begun.landing
+      return new Map()
     } catch (err) {
       fault(
         tickets,
@@ -220,6 +233,22 @@ export function createRunState(d: {
       )
       return null
     }
+  }
+  /**
+   * The publisher's `onLanded`: settle the tickets the moment their landing is final. A settle that fails never unwinds
+   * the landing: the tickets stay noted, and whoever holds their claims settles them at the end of its cycle.
+   */
+  const settleLanded = ({ sha }: { readonly sha: string }) => {
+    for (const [branch, why] of noted?.settle(sha) ?? [])
+      say(`QUEUE_SETTLE_DEFERRED branch=${branch} landed=${sha} err=${JSON.stringify(why)}`)
+    noted = null
+  }
+  /** After every publish: tickets that did not land stand as they did before it. */
+  const endPublish = () => {
+    const why = noted?.release() ?? null
+    noted = null
+    if (why !== null)
+      say(`LANDING_NOTE_KEPT err=${JSON.stringify(why)} (ends with their next settle)`)
   }
   const unresolved = (n: string) => ({
     branch: n,
@@ -260,5 +289,5 @@ export function createRunState(d: {
     ).ok
     return state.base
   }
-  return { state, set, fault, goneTickets, summary, landedBase }
+  return { state, set, fault, beginPublish, settleLanded, endPublish, summary, landedBase }
 }
