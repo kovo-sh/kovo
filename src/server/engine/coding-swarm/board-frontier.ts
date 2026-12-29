@@ -2,7 +2,7 @@
  * The run's open work as `kovo-board open` prints it and `kovo-board claim` takes it: one typed list of raw host facts
  * (Harness Law 3), the same rows `route-coverage.json` spells as `open_operations`, `unsent_allowed_methods`,
  * `source_dirs` and the object paths of `get_only_paths`, plus the unsent operations a page's `<form>` declared, which
- * only this list names. Where the app serves no spec, a row here may be spelled under an inferred mount those rows never use.
+ * only this list names.
  * The order reads only what the wire answered and what was sent ({@link frontierItemsOf}), never a route's
  * words. Nothing is clipped, assigned or gated, and a directory row carries counts only: no row and no agent ever says a
  * directory is done.
