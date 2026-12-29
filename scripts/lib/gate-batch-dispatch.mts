@@ -24,6 +24,9 @@
  *     later WANT is answered END) and the undelivered batch stays claimed, a DONE for it included.
  * At the end, the caller proves heads + done batches are an exact disjoint cover of the selection; a claimed batch
  * without DONE, or a batch still queued, is never treated as having passed.
+ * A shard that ended on timeouts alone is `retire`d instead (sharded-gate-cross-host-retry.mts `timedOutShard`): its
+ * later markers are ignored, so a WANT it printed before it died takes no batch with it, and its caller accounts for
+ * every file it was handed, one by one. A shard that runs the files it left opens its ledger with them (`adopt`).
  *
  * Delivery telemetry: each answered WANT records `deliveries` {n, ms} = the poll that read the marker -> `deliver`
  * resolved (inbox written; END included). The shard's own clock (`t=` stamps, `GATE_POOL_TIMING waitBatchMs`) adds
@@ -139,6 +142,10 @@ interface ShardLedger {
   want: number
   offset: number
   partial: string
+  /** Its last WANT was answered END: it never pulls another batch. */
+  ended: boolean
+  /** The shard is over and its files are accounted for by the caller (`retire`): its markers are ignored. */
+  retired: boolean
 }
 
 export interface BatchDispatch {
@@ -160,6 +167,15 @@ export interface BatchDispatch {
    * batches stay an exact cover: the head left the queue here and is counted with that shard's files.
    */
   attach(shard: BatchShard): readonly string[] | null
+  /**
+   * Open the ledger of a shard whose static head the caller already holds (files a `retire`d shard left): nothing is
+   * dequeued. False (nothing opened) once dispatch stopped.
+   */
+  adopt(shard: BatchShard): boolean
+  /** The files of every batch shard `i` was handed so far, finished or not. */
+  handed(i: number): readonly string[]
+  /** End shard `i`'s ledger: later markers are ignored. */
+  retire(i: number): void
   readonly ledgers: readonly Readonly<ShardLedger>[]
   /** Batches never handed to any shard, next first (the late-join widening rule weighs them). */
   pending(): readonly (readonly string[])[]
@@ -181,6 +197,8 @@ export function createBatchDispatch(
     want: 1,
     offset: 0,
     partial: '',
+    ended: false,
+    retired: false,
   })
   const ledgers: ShardLedger[] = members.map(ledger)
   let stopped = false
@@ -213,6 +231,7 @@ export function createBatchDispatch(
     l.want = n + 1
     const next = draining || l.lost ? null : (queue.shift() ?? null)
     if (next) l.claimed.push({ n, files: next })
+    else l.ended = true
     const t0 = performance.now()
     inflight.push(
       deliver(s, extra, n, next).then(ok => {
@@ -243,6 +262,11 @@ export function createBatchDispatch(
     }
   }
 
+  const open = (shard: BatchShard) => {
+    members.push(shard)
+    ledgers.push(ledger())
+  }
+
   return {
     ledgers,
     pending: () => queue,
@@ -251,13 +275,20 @@ export function createBatchDispatch(
     attach(shard) {
       if (stopped || draining || queue.length === 0) return null
       const head = queue.shift() as string[]
-      members.push(shard)
-      ledgers.push(ledger())
+      open(shard)
       return head
     },
+    adopt(shard) {
+      if (stopped) return false
+      open(shard)
+      return true
+    },
+    handed: i => [...ledgers[i].done, ...ledgers[i].claimed].flatMap(b => b.files),
+    retire: i => void (ledgers[i].retired = true),
     async poll() {
       const before = ledgers.map(broken)
       for (const [i, l] of ledgers.entries()) {
+        if (l.retired) continue
         const text = l.partial + readNew(i)
         const lines = text.split('\n')
         l.partial = lines.pop() ?? ''

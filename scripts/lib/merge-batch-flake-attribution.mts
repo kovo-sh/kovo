@@ -18,7 +18,8 @@
  *     counting more failed files than the log names) and EVERY failing test is `flaky_unreachable`; merge-batch then
  *     lands the batch (`FLAKY_UNREACHABLE` line per test).
  *     The log must also prove the selected test set was fully covered (`gateCoverageGap`): a FAIL verdict over a
- *     cancelled shard, a truncated run, a fast run that died without its summary or undispatched tail batches never
+ *     cancelled shard, a truncated run, a fast run that died without its summary, undispatched tail batches or a
+ *     planned file without a verdict (`GATE_FILE_PLAN` / `GATE_FILE_VERDICT`) never
  *     lands (fail closed: those files never reached a verdict).
  *   - mayLandRedGate(): can that verdict still be `attributed`, read from the log and the ledger alone (no member is
  *     looked at)? While it can, merge-batch keeps the checks started beside the red gate running.
@@ -34,7 +35,8 @@ import {
   openFlakyTests,
 } from './merge-batch-main-red.mts'
 import { git } from './merge-batch-git.mts'
-import { GATE_SUMMARY_RE } from './merge-train-red-lock.mts'
+import { GATE_SUMMARY_RE, gateFailFile } from './merge-train-red-lock.mts'
+import { readGateFileManifest } from './gate-file-manifest.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
@@ -182,8 +184,10 @@ export function unnamedGateFailures(log: string): string[] {
     ...[...log.matchAll(STALE_ENTRY_RE)].map(m => `STALE ${m[1].trim()}`),
     ...[...log.matchAll(RUNNER_FAIL_RE)].map(m => `FAIL: ${m[1].trim()}`),
   ]
-  const named = failingTestFilesFromGateLog(log).length
-  const counted = log.split('\n').reduce((n, l) => n + Number(GATE_SUMMARY_RE.exec(l)?.[1] ?? 0), 0)
+  // Every file a FAIL line names, one a cross-host retry cleared included: its shard's summary counts it too.
+  const lines = log.split('\n')
+  const named = new Set(lines.flatMap(l => gateFailFile(l) ?? [])).size
+  const counted = lines.reduce((n, l) => n + Number(GATE_SUMMARY_RE.exec(l)?.[1] ?? 0), 0)
   if (counted > named)
     out.push(`fast-test summaries count ${counted} failed file(s), ${named} named`)
   return out
@@ -207,7 +211,7 @@ const BATCHES_RE = /^GATE_TIMING\b.*\bbatches=(\d+)\/(\d+)/m
 const SHARD_WORK_RE = /^\[sharded-gate\] shard \S+: head=(\d+) batches=(\S+)/m
 
 /** Why one worker-gate run's output does not prove every selected test file reached a verdict, or null. */
-function runCoverageGap(run: string, runsTests: boolean): string | null {
+export function runCoverageGap(run: string, runsTests: boolean): string | null {
   if (!GATE_FINAL_RE.test(run))
     return 'no final `worker-gate: PASS|FAIL` line (cancelled or truncated run)'
   const stopped = STOPPED_ROW_RE.exec(run)
@@ -223,12 +227,27 @@ function runCoverageGap(run: string, runsTests: boolean): string | null {
   return null
 }
 
+/** Test files the log's per-file manifest leaves without a verdict (a failed pool abandons its queue), or null. */
+function abandonedFiles(log: string): string | null {
+  try {
+    const { aborted, unrun } = readGateFileManifest(log)
+    const n = aborted.length + unrun.length
+    return n > 0 ? `${n} planned test file(s) never reached a verdict` : null
+  } catch (err) {
+    return (err as Error).message // a truncated / corrupt manifest line
+  }
+}
+
 /**
  * Why the gate log does not prove full coverage of the selected test set, or null. A sharded log
  * (sharded-gate-run.mts sections) needs every shard uncancelled and finished, and every planned tail batch done;
- * any other log is one worker-gate run. Unknown shapes fail closed (no final line / no summary => a gap).
+ * any other log is one worker-gate run. No log may name a planned file without a verdict: a shard that failed fast
+ * abandons its queued files, and its siblings may all have finished (they are kept while a timeout is retried
+ * elsewhere). Unknown shapes fail closed (no final line / no summary => a gap).
  */
 function gateCoverageGap(log: string): string | null {
+  const abandoned = abandonedFiles(log)
+  if (abandoned) return abandoned
   const heads = [...log.matchAll(SHARD_SECTION_RE)]
   if (!heads.length) return runCoverageGap(log, true)
   const batches = BATCHES_RE.exec(log)
