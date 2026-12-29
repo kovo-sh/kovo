@@ -194,7 +194,10 @@ test('a 401 on the checked page after a good browser sign-in points at token acc
   assert.match(signedIn.data.message, /ada signed in, but .* \(HTTP 401\) refused the session/)
   assert.match(signedIn.data.message, /may not read the browser session/)
   assert.doesNotMatch(signedIn.data.message, /--login-url/)
-  assert.match(signedIn.remediation[0].message, /Token accounts .*test-accounts\.md/)
+  assert.match(
+    signedIn.remediation[0].message,
+    /"Token accounts for .*" in `kovo guide test-accounts`$/,
+  )
   // A token account never signs in, so its 401 keeps the ordinary advice.
   assert.match((await cli.test('api')).data.message, /did not sign in \(expired\)/)
 })

@@ -314,7 +314,7 @@ test('an inconclusive test names the real accounts in its commands, and token ac
   const people = TRIO.map(handle => row(handle))
   const plain = await kovo(t, people, ['test', ...TRIO], { outcome: 'inconclusive' })
   assert.deepEqual(plain.commands, [...otherRequest(TRIO), null])
-  assert.match(plain.stdout, /test-accounts\.md/)
+  assert.match(plain.stdout, /`kovo guide test-accounts`/)
   const args = ['test', ...TRIO, '--verify-path', '/home']
   const named = await kovo(t, people, args, { outcome: 'inconclusive', path: '/home' })
   assert.deepEqual(named.commands, otherRequest(TRIO))
