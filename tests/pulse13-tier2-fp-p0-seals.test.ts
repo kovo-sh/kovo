@@ -240,6 +240,7 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
       !text.includes('same_entity_read_restricted'),
       'the convicting value is never coached',
     )
+    assert.ok(!text.includes('cross_principal_auth_material'), 'nor is this one')
   }
   const role = decodeSubmitVerdict(
     { ...conviction, executedBranchPolicy: 'authorized_by_role_or_scope' },
