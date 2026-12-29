@@ -33,6 +33,7 @@ import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
 import { tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
+import type { Log } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
 
 const execFileAsync = promisify(execFile)
@@ -42,6 +43,15 @@ function scratch(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'copy-gate-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
+}
+
+const identity = (log: Log = () => {}) => ({
+  ...{ gate: 'reach', helperImage: 'helper', log, stopping: never },
+})
+/** What the engine says of a network that is as closed as the gate wants it. */
+const CLOSED = {
+  ...{ Driver: 'bridge', Internal: true, EnableIPv6: false, Containers: {} },
+  Options: { 'com.docker.network.bridge.inhibit_ipv4': 'true' },
 }
 
 /** What a fake answers to one call, told by its method and path; it may hold the response back. */
@@ -105,9 +115,10 @@ const part = (name: 'app' | 'database'): FrozenPart => ({
 })
 const frozenWith = (database: Frozen['database']): Frozen => ({
   ...{ owner: { lab, id }, app: part('app'), port: 3000, database, trees: [], keeper: 'keeper' },
+  recorded: { lab, app: { container: 'c'.repeat(64), port: 3000 }, services: [], kovo: [] },
   memoryBytes: 1,
 })
-const SQLITE = frozenWith({ kind: 'sqlite', files: ['/data/app.db'] })
+const SQLITE = frozenWith({ kind: 'sqlite' })
 const login = { engine: 'postgres', user: 'app', database: 'app', password: null } as const
 const POSTGRES = frozenWith({ kind: 'server', part: part('database'), login, digest: '' })
 
@@ -123,12 +134,14 @@ async function silentCopy(t: TestContext, frozen: Frozen) {
     if (kind === 'exec' && verb === 'start') return asked.resolve()
     if (verb === 'wait') return void waits.set(name, response)
     if (call === 'GET networks') return response.end('[]')
+    if (call.startsWith('GET networks/')) return response.end(JSON.stringify(CLOSED))
     if (verb === 'exec') return response.writeHead(201).end('{"Id":"e1"}')
     const Networks = { [`kovo-copy-${id}-net`]: { IPAddress: '10.220.0.2' } }
     response.end(JSON.stringify({ NetworkSettings: { Networks } }))
   })
-  const shop = new Workshop(engine, new Journal(scratch(t)), 'helper', () => {})
-  const setup = { reachNetwork: 'reach', egressProgram: '', freeMemory: () => Infinity }
+  const shop = new Workshop(engine, new Journal(scratch(t)), identity())
+  const plenty = { freeMemory: () => Infinity, freeDisk: () => Infinity }
+  const setup = { reachNetwork: 'reach', egressProgram: '', ...plenty }
   const caller = new AbortController()
   const copy = startCopy(shop, setup, frozen, copyId, caller.signal)
   copy.catch(() => {})
@@ -171,7 +184,7 @@ test('why a lab does not go on yet is logged once, not at every try', async t =>
   })
   const logged: string[] = []
   const log = (event: string, err: unknown): void => void logged.push(`${event}: ${String(err)}`)
-  await new Workshop(engine, new Journal(scratch(t)), 'helper', log).resume(['app'])
+  await new Workshop(engine, new Journal(scratch(t)), identity(log)).resume(['app'])
   assert.equal(tries, 4)
   assert.equal(logged.length, 1)
   assert.match(logged[0] ?? '', /^lab_not_running_yet: .*cannot thaw/)

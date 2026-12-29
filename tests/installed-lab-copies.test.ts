@@ -101,6 +101,9 @@ const AT_FREEZE = {
   setting_not_copied: true,
   unsafe_name: true,
   database_not_answering: true,
+  data_not_all_visible: true,
+  data_locked: true,
+  data_unsafe_to_copy: true,
   pause_broken: true,
   malformed_request: true,
   engine_error: true,
@@ -109,6 +112,8 @@ const AT_COPY = {
   copy_differs: true,
   copy_did_not_start: true,
   too_little_memory: true,
+  too_little_disk: true,
+  network_not_closed: true,
   unknown_frozen: true,
   unknown_copy: true,
 } as const

@@ -42,10 +42,15 @@ const REFUSALS = Object.keys({
   setting_not_copied: true,
   unsafe_name: true,
   database_not_answering: true,
+  data_not_all_visible: true,
+  data_locked: true,
+  data_unsafe_to_copy: true,
   pause_broken: true,
   copy_differs: true,
   copy_did_not_start: true,
   too_little_memory: true,
+  too_little_disk: true,
+  network_not_closed: true,
   engine_error: true,
 } satisfies Record<LabCopyRefusalKind, true>) as [LabCopyRefusalKind, ...LabCopyRefusalKind[]]
 
@@ -73,6 +78,7 @@ const answer: z.ZodType<LabCopyAnswer> = z.union([
       frozen: z.custom<FrozenId>(isFrozenId),
       pausedMs: z.number(),
       copiedBytes: z.number(),
+      startsEmpty: z.array(z.string()),
     }),
     z.object({
       kind: z.literal('copied'),

@@ -23,6 +23,7 @@ import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
 
 const ID = 'ab'.repeat(16)
+const never = new AbortController().signal
 const [APP, DB, EXT] = ['a', 'b', 'c'].map(char => char.repeat(64)) as [string, string, string]
 
 function scratch(t: TestContext): string {
@@ -223,7 +224,8 @@ async function fakeEngine(
   const socket = join(dir, 'engine.sock')
   await listenDisposable(fromTest(t), decide, { socketPath: socket })
   const journal = new Journal(dir)
-  return { paused, journal, shop: new Workshop(new Engine(socket), journal, 'helper', () => {}) }
+  const identity = { gate: 'reach', helperImage: 'helper', log: () => {}, stopping: never }
+  return { paused, journal, shop: new Workshop(new Engine(socket), journal, identity) }
 }
 
 test('a lab goes on although the engine refuses to unpause it at first', async t => {
@@ -231,7 +233,7 @@ test('a lab goes on although the engine refuses to unpause it at first', async t
   const { paused, shop, journal } = await fakeEngine(t, async (_container, verb) =>
     verb === 'unpause' && refusals-- > 0 ? 500 : 204,
   )
-  const work = shop.whilePaused([APP, DB], async pause => {
+  const work = shop.whilePaused([APP, DB], never, async pause => {
     await pause([APP, DB])
     assert.deepEqual([...paused].sort(), [APP, DB])
     assert.deepEqual(journal.paused, [APP, DB], 'a killed gate finds both')
@@ -249,7 +251,7 @@ test('a pause that lands after another one failed is undone too', async t => {
     return 204
   })
   await assert.rejects(
-    shop.whilePaused([APP, DB], pause => pause([APP, DB])),
+    shop.whilePaused([APP, DB], never, pause => pause([APP, DB])),
     /500/,
   )
   await delay(300)

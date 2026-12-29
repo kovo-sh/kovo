@@ -1,23 +1,27 @@
 /**
  * What the gate made and what it paused, on its own disk (`layer: runtime`), written before each step happens. A gate
  * that was killed finds here what it left: containers of a lab to let go on, and things of its own to remove. It holds
- * names only, never a setting or a password. Nothing outside this file is ever removed.
+ * names only, never a setting or a password.
+ *
+ * A file that is not wholly in this form is not used at all: a wrong name in it would be removed by force. The gate then
+ * finds what it left by other means (`LabCopyGate.recover`), as it does when the file is gone.
  */
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from 'node:fs'
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isCopyId, isFrozenId, isLabName } from '../../../domain/lab-copies.ts'
 import type { CopyId, FrozenId, LabName } from '../../../domain/lab-copies.ts'
+import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
+import { asRecord } from './refusal.ts'
 
-export interface Made {
-  readonly kind: 'container' | 'network' | 'volume' | 'image'
+const KINDS = ['container', 'network', 'volume', 'image'] as const
+
+/** One thing in the engine that a gate made. */
+export interface Thing {
+  readonly kind: (typeof KINDS)[number]
   readonly name: string
+}
+
+export interface Made extends Thing {
   readonly lab: LabName
   readonly owner: FrozenId | CopyId
 }
@@ -28,16 +32,51 @@ interface JournalFile {
   readonly made: readonly Made[]
 }
 
+/** The name of every thing a gate makes for `owner`. */
+export const nameOf = (owner: FrozenId | CopyId, suffix: string): string =>
+  `kovo-copy-${owner}-${suffix}`
+/** Whether a gate could have given `name` to a thing it made for `owner`. */
+export const isNameOf = (name: string, owner: string): boolean =>
+  (isFrozenId(owner) || isCopyId(owner)) &&
+  name.startsWith(nameOf(owner, '')) &&
+  name.length > nameOf(owner, '').length
+
+function madeOf(raw: unknown): Made[] {
+  const { kind: said, name, lab, owner } = asRecord(raw)
+  const kind = KINDS.find(one => one === said)
+  if (kind === undefined || typeof name !== 'string' || !isLabName(lab)) return []
+  if (!(isFrozenId(owner) || isCopyId(owner)) || !isNameOf(name, owner)) return []
+  return [{ kind, name, lab, owner }]
+}
+
+/** The journal in `file`, null when there is none or it is not in its form. */
+function journalIn(file: string): JournalFile | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+  const { paused, made } = asRecord(raw)
+  if (!Array.isArray(paused) || !Array.isArray(made)) return null
+  const ids = paused.filter(id => typeof id === 'string' && isFullContainerId(id)) as string[]
+  const things = made.flatMap(madeOf)
+  return ids.length === paused.length && things.length === made.length
+    ? { paused: ids, made: things }
+    : null
+}
+
 export class Journal {
   readonly #file: string
   #now: JournalFile
+  /** False: there was no file, or a damaged one, so an earlier gate may have left more than this names. */
+  readonly whole: boolean
 
   constructor(stateDir: string) {
     this.#file = join(stateDir, 'journal.json')
-    // A file that cannot be read stops the gate: guessing would leave a lab paused without a word.
-    this.#now = existsSync(this.#file)
-      ? (JSON.parse(readFileSync(this.#file, 'utf8')) as JournalFile)
-      : { paused: [], made: [] }
+    const found = journalIn(this.#file)
+    this.whole = found !== null
+    this.#now = found ?? { paused: [], made: [] }
   }
 
   get paused(): readonly string[] {
@@ -60,7 +99,7 @@ export class Journal {
     this.#write({ ...this.#now, made: [...this.made, made] })
   }
 
-  removed(gone: Made): void {
+  removed(gone: Thing): void {
     this.#write({ ...this.#now, made: this.made.filter(made => made.name !== gone.name) })
   }
 

@@ -52,7 +52,12 @@ describe('the lab copy gate with Postgres', { skip }, () => {
   const kind = async (answer: Promise<LabCopyAnswer>): Promise<string> => (await answer).kind
 
   /** A gate of the same code in this process, with a state and a record of its own. */
-  const gateHere = (name: string, record: string, freeMemory: () => number) => {
+  const gateHere = (
+    name: string,
+    record: string,
+    freeMemory: () => number,
+    freeDisk = (): number => Infinity,
+  ) => {
     const dir = join(rig.root, name)
     mkdirSync(dir)
     const recordFile = join(dir, 'labs.json')
@@ -60,7 +65,7 @@ describe('the lab copy gate with Postgres', { skip }, () => {
     const gate = new LabCopyGate({
       ...{ socketPath: SOCKET, recordFile, stateDir: dir, helperImage: NODE },
       ...{ reachNetwork: rig.reachNetwork, egressProgram: readFileSync(EGRESS_PROGRAM, 'utf8') },
-      ...{ freeMemory, log: () => {} },
+      ...{ freeMemory, freeDisk, log: () => {} },
     })
     const never = new AbortController().signal
     return (request: unknown) => gate.answer(JSON.stringify(request), never)
