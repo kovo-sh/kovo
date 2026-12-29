@@ -4,10 +4,12 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { resolve } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
 import type { Worker } from 'node:worker_threads'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   ContractViolationError,
   createContractScope,
@@ -87,7 +89,7 @@ describe('a run of saves over a growing history', () => {
   ]
   for (const [name, capsules] of CAPSULES)
     test(`${name}: the same rows, bodies and parity as a synchronous save`, async () => {
-      const saves = createKisSaveThread()
+      const saves = createKisSaveThread(liveHostRuntime)
       const run = memoryRun()
       const direct = memoryRun()
       const texts = kisTextMemo()
@@ -162,7 +164,7 @@ describe('a run of saves over a growing history', () => {
 })
 
 test('saves asked for at once land in order, and drain waits for all of them', async () => {
-  const saves = createKisSaveThread()
+  const saves = createKisSaveThread(liveHostRuntime)
   const run = memoryRun()
   const sizes = [120, 1, 40, 2, 0]
   const settled: number[] = []
@@ -178,8 +180,33 @@ test('saves asked for at once land in order, and drain waits for all of them', a
   await saves.close()
 })
 
+test('a save moves on only on a turn of the clock it was given, whenever the thread answers', async () => {
+  const armed: (() => void)[] = []
+  const clock = {
+    monotonicNow: () => 0,
+    schedule: (_ms: number, fire: () => void) => {
+      armed.push(fire)
+      return { dispose: () => undefined }
+    },
+  }
+  const saves = createKisSaveThread(clock)
+  const run = memoryRun()
+  let done = false
+  const saved = saveOn(saves, proofCapsuleOf(0, 2, 1), run.sink).then(r => ((done = true), r))
+  // Far longer than the thread takes to answer: its answer alone never resumes the save.
+  await new Promise(wake => setTimeout(wake, 1500))
+  assert.deepEqual([run.inserts.length, armed.length, done], [0, 1, false])
+  const pump = setInterval(() => armed.shift()?.(), 1)
+  try {
+    assert.ok((await saved)?.saved)
+    await saves.close()
+  } finally {
+    clearInterval(pump)
+  }
+})
+
 test('bodies of a row the store refused are sent again', async () => {
-  const saves = createKisSaveThread()
+  const saves = createKisSaveThread(liveHostRuntime)
   const run = memoryRun()
   const refused: string[][] = []
   const live = captureOver(0, historyOf(12, 24))
@@ -209,7 +236,7 @@ test('a thread that dies fails the save it was on, and the next save starts from
   const onWorker = (w: Worker): void => void workers.push(w)
   process.on('worker', onWorker)
   try {
-    const saves = createKisSaveThread()
+    const saves = createKisSaveThread(liveHostRuntime)
     const live = captureOver(0, historyOf(12, 24))
     const first = memoryRun()
     assert.ok((await saveOn(saves, live, first.sink))?.saved)
@@ -226,7 +253,9 @@ test('a thread that dies fails the save it was on, and the next save starts from
       first.inserts,
       'the new thread was sent, and sends back, it all',
     )
+    const ended = once(workers[1]!, 'exit')
     await saves.close()
+    await ended
   } finally {
     process.off('worker', onWorker)
   }
@@ -241,7 +270,7 @@ describe('a live rejection whose saved copy confirms', () => {
 
   test('rejects its save after the row landed, and every later drain', async () => {
     const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
-    const saves = createKisSaveThread()
+    const saves = createKisSaveThread(liveHostRuntime)
     const run = memoryRun()
     await withContractScope(scope, () =>
       assert.rejects(saveOn(saves, breached, run.sink), isBreach),
@@ -254,14 +283,14 @@ describe('a live rejection whose saved copy confirms', () => {
   })
 
   test('is thrown by close when nothing awaited it', async () => {
-    const saves = createKisSaveThread()
+    const saves = createKisSaveThread(liveHostRuntime)
     void saveOn(saves, breached, memoryRun().sink)
     await assert.rejects(saves.close(), isBreach)
   })
 })
 
 test('a capture that throws, and a save after close, are reported and never thrown', async () => {
-  const saves = createKisSaveThread()
+  const saves = createKisSaveThread(liveHostRuntime)
   const { sink, inserts } = memoryRun()
   const uncaptured = await saves.save({
     ...{ oracle: 'x', operation: 'captured', sink },
@@ -283,12 +312,13 @@ test('an idle save thread keeps no process alive, and a save in flight does', ()
   const at = (path: string): string => JSON.stringify(resolve(import.meta.dirname, path))
   const script = `
     const { createKisSaveThread } = await import(${at('../src/server/verify/replay/kis-save-thread.ts')})
+    const { liveHostRuntime } = await import(${at('../src/server/core/fx/host-runtime.ts')})
     const { proofCapsuleOf } = await import(${at('./helpers/kis-prior-history.ts')})
     const store = {
       insertKernelInputSnapshot: insert => ({ ...insert, id: 'k', attemptIndex: 0, createdAt: '' }),
       readKisExchange: () => null,
     }
-    createKisSaveThread().save({
+    createKisSaveThread(liveHostRuntime).save({
       oracle: 'x', operation: 'probe', capture: () => proofCapsuleOf(0, 2, 1),
       sink: () => ({ store, runId: 'run', onResult: r => console.log('saved', r.saved) }),
     })`
@@ -301,7 +331,7 @@ test('an idle save thread keeps no process alive, and a save in flight does', ()
 })
 
 test('a long history never holds the event loop', async () => {
-  const saves = createKisSaveThread()
+  const saves = createKisSaveThread(liveHostRuntime)
   const run = memoryRun()
   const history = historyOf(4000, 4)
   const blocked: number[] = []

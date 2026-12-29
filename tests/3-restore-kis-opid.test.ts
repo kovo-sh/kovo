@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { rejectTuplesFromSnapshots } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
@@ -189,7 +190,7 @@ describe('resolvedOpIdOf', () => {
       },
       event: () => {},
     })
-    const saves = createKisSaveThread()
+    const saves = createKisSaveThread(liveHostRuntime)
     await saves.save({
       ...{ oracle: 'cross_tenant_read', operation: 'probe', capture: gap(graphql) },
       sink: () => liveKisSink(store, 'run'),

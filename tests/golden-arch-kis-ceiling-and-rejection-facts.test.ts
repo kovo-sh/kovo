@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
@@ -82,6 +83,7 @@ function memorySeam() {
   const seam = {
     storage,
     swarmRuntime: { personas: new Map() },
+    hostRuntime: liveHostRuntime,
     onEvent: (kind: string) => void events.push(kind),
   } as unknown as V9Option7ExecutionSeam
   const bump = (name: string) => void counters.set(name, (counters.get(name) ?? 0) + 1)

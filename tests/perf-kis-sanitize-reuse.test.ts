@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createHash } from 'node:crypto'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   ContractViolationError,
   createContractScope,
@@ -298,7 +299,7 @@ describe('two capsules that share a memo', () => {
           return { ...insert, id: 'k', attemptIndex: 0, createdAt: '' }
         },
       })
-      const saves = createKisSaveThread()
+      const saves = createKisSaveThread(liveHostRuntime)
       const saved = await saves.save({
         ...{ oracle: live.oracle, operation: 'probe', capture: () => live },
         sink: () => liveKisSink(store, runId),

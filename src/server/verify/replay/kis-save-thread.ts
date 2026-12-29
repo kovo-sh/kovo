@@ -8,10 +8,12 @@
  *   - The row is written, then read back: the worker replays what the store answers, never what it meant to store.
  *   - Whoever settles on a kernel evaluation awaits {@link KisSaveThread.drain} first. A live rejection whose saved copy
  *     confirms rejects its own save and every later drain.
+ *   - Every wait takes its turn on the run's `HostRuntime` ({@link rejoin}), so when the thread happens to answer never
+ *     orders the run's other work.
  *   - A worker that dies fails the save it was on (`persist_failed`); the next save starts another one from nothing.
  */
-import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
+import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { resolveAppAsset } from '../../runtime/app-paths.ts'
 import type { KernelInputSnapshotInsert } from '../../store.ts'
 import { ContractViolationError } from '../../core/contracts/index.ts'
@@ -64,7 +66,7 @@ export interface KisSaveThread {
   save(request: KisSaveRequest): Promise<V11KisPersistResult | null>
   /** Every save asked for so far has settled; throws the run's first breach, on every call. */
   drain(): Promise<void>
-  /** Drain, then end the thread for good. Throws a breach no {@link drain} has thrown yet, once the thread is gone. */
+  /** Drain, then end the thread for good. Throws a breach no {@link drain} has thrown yet. */
   close(): Promise<void>
 }
 
@@ -85,6 +87,24 @@ function reportableErrorName(err: unknown): string {
 const warn = (what: string, err: unknown): void =>
   process.emitWarning(`${what} (${reportableErrorName(err)})`, { code: 'KOVO_KIS_PERSIST' })
 
+/** The run's clock and timers: this module reads no other. */
+type SaveClock = Pick<HostRuntime, 'monotonicNow' | 'schedule'>
+
+/** One turn of the run's timers; every other event waiting on the loop is served first. */
+const nextTurn = (clock: SaveClock): Promise<void> =>
+  new Promise(resolve => void clock.schedule(0, resolve, 'ref'))
+
+/**
+ * `work` done on another thread, rejoining the run on a turn armed when the work was asked for. The thread answers at an
+ * instant no clock of the run decides: resumed right there, the save would interleave with the run's other work
+ * differently every time, and a simulated run could not repeat its schedule.
+ */
+async function rejoin<T>(clock: SaveClock, work: Promise<T>): Promise<T> {
+  const [settled] = await Promise.allSettled([work, nextTurn(clock)])
+  if (settled.status === 'rejected') throw settled.reason
+  return settled.value
+}
+
 /** One live worker and what it was sent. The process stays up for it only while it owes a reply. */
 class SaveWorker {
   readonly delta = new KisDeltaEncoder()
@@ -97,7 +117,10 @@ class SaveWorker {
   /** Why the thread is gone: a message to it would never be answered. */
   #gone: { readonly err: unknown } | null = null
 
-  constructor(onGone: () => void) {
+  readonly #clock: SaveClock
+
+  constructor(clock: SaveClock, onGone: () => void) {
+    this.#clock = clock
     const gone = (err: unknown): void => {
       onGone()
       this.#gone ??= { err }
@@ -127,11 +150,15 @@ class SaveWorker {
     this.#owed = owed
     this.#worker.ref()
     this.#worker.postMessage(ask)
-    return owed.promise
+    return rejoin(this.#clock, owed.promise)
   }
 
-  async terminate(): Promise<void> {
-    await this.#worker.terminate()
+  /**
+   * End the thread, once it owes nothing. The run does not wait for the exit: nothing it does hangs on it, and the thread
+   * takes as long as the host lets it. Node holds the process until the thread is gone.
+   */
+  end(): void {
+    void this.#worker.terminate()
   }
 }
 
@@ -155,26 +182,31 @@ const ENCODE_SLICE_MS = 20
  * encoded a slice at a time; the capsule around them then only names them.
  */
 async function encodeInSlices(
+  clock: SaveClock,
   delta: KisDeltaEncoder,
   live: KernelInputSnapshotV1,
 ): Promise<KisDelta> {
-  let sliceStart = performance.now()
+  let sliceStart = clock.monotonicNow()
   for (const { arm } of kisArmsOf(live)) {
     delta.learn(arm)
-    if (performance.now() - sliceStart < ENCODE_SLICE_MS) continue
-    await nextTurn()
-    sliceStart = performance.now()
+    if (clock.monotonicNow() - sliceStart < ENCODE_SLICE_MS) continue
+    await nextTurn(clock)
+    sliceStart = clock.monotonicNow()
   }
   return delta.encode(live)
 }
 
 /** Write the prepared row, then say where the store's copy of it is not what it was handed. */
-async function storeRow({ store }: V11KisSink, insert: KernelInputSnapshotInsert) {
+async function storeRow(
+  clock: SaveClock,
+  { store }: V11KisSink,
+  insert: KernelInputSnapshotInsert,
+) {
   // Receiving the bodies, writing them and reading them back each get a turn of the event loop.
-  await nextTurn()
+  await nextTurn(clock)
   const row = store.insertKernelInputSnapshot(insert)
   if ('refused' in row) return row
-  await nextTurn()
+  await nextTurn(clock)
   const stored: KisSaveAsk = {
     kind: 'stored',
     alteredJson: row.snapshotJson === insert.snapshotJson ? null : row.snapshotJson,
@@ -192,7 +224,7 @@ const unexpected = (reply: KisSaveReply): KisSaveFailure =>
     : new KisSaveFailure('KisSaveProtocolError', `unexpected reply ${reply.kind}`)
 
 /** The run's save thread. Nothing is spawned before the first save. */
-export function createKisSaveThread(): KisSaveThread {
+export function createKisSaveThread(clock: SaveClock): KisSaveThread {
   let worker: SaveWorker | null = null
   let closed = false
   let tail: Promise<void> = Promise.resolve()
@@ -201,7 +233,7 @@ export function createKisSaveThread(): KisSaveThread {
   const liveWorker = (): SaveWorker => {
     if (closed) throw new KisSaveFailure('KisSaveThreadClosed', 'the run closed its save thread')
     if (worker !== null) return worker
-    const spawned: SaveWorker = new SaveWorker(() => {
+    const spawned: SaveWorker = new SaveWorker(clock, () => {
       if (worker === spawned) worker = null
     })
     return (worker = spawned)
@@ -215,12 +247,12 @@ export function createKisSaveThread(): KisSaveThread {
     const { probe } = live.claims
     const thread = liveWorker()
     const { runId } = sink
-    const capsule = await encodeInSlices(thread.delta, live)
+    const capsule = await encodeInSlices(clock, thread.delta, live)
     const prepared = await thread.ask({ kind: 'prepare', runId, operation, capsule })
     if (prepared.kind === 'over_cap')
       return { saved: false, oracle, probe, reason: 'snapshot_over_cap', bytes: prepared.bytes }
     if (prepared.kind !== 'prepared') throw unexpected(prepared)
-    const row = await storeRow(sink, prepared.insert)
+    const row = await storeRow(clock, sink, prepared.insert)
     if ('refused' in row)
       return { saved: false, oracle, probe, reason: row.refused, bytes: row.incomingBytes }
     const reply = await thread.ask(row.stored)
@@ -273,7 +305,7 @@ export function createKisSaveThread(): KisSaveThread {
     close: async () => {
       await tail
       closed = true
-      await worker?.terminate()
+      worker?.end()
       if (breach === null || breach.thrown) return
       breach.thrown = true
       throw breach.err

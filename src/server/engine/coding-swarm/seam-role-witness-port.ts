@@ -129,7 +129,7 @@ export interface SeamKernelSnapshots {
    * throws the run's `soundness` breach (`KisSaveThread.drain`).
    */
   readonly saved: () => Promise<void>
-  /** The run's last save has landed and its save thread is gone. */
+  /** The run's last save has landed and its save thread is ended. */
   readonly close: () => Promise<void>
 }
 
@@ -196,7 +196,7 @@ export function seamKernelSnapshotPort(
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
   // Every proof saves the run's whole history again: the run's own thread does it.
-  const saves = createKisSaveThread()
+  const saves = createKisSaveThread(seam.hostRuntime)
   let persistedBytes = 0
   let clipped = 0
   const linkage: SeamKisLinkage = {

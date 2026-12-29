@@ -21,6 +21,7 @@
  * a vacuous pass).
  */
 import { randomBytes, randomUUID } from 'node:crypto'
+import { liveHostRuntime } from '../../../src/server/core/fx/host-runtime.ts'
 import { runCell } from '../../../src/server/app/run-cell.ts'
 import { roundSessionBrokerHandle } from '../../../src/server/broker-session-isolation.ts'
 import { isCrudMutationMethod } from '../../../src/server/core/http/crud-methods.ts'
@@ -344,7 +345,7 @@ export async function executeTwinCell(
     signing === 'signed' ? { signingKey: randomBytes(32).toString('hex') } : {},
   )
   const kisStore = memoryKisStore(runId)
-  const saves = createKisSaveThread()
+  const saves = createKisSaveThread(liveHostRuntime)
   const kisSink = () => liveKisSink(kisStore, runId)
   const taps = liveKernelKisTaps({ saves, kisSink, personas, operation: 'captured' })
   let seq = 0

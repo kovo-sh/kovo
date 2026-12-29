@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import type { KernelInputSnapshotInsert } from '../src/server/store.ts'
 import {
@@ -208,7 +209,7 @@ test('persistV11Kis returns its result and names the lost probe', async () => {
     runId: 'run',
     onResult: (r: V11KisPersistResult) => void reported.push(r),
   }
-  const saves = createKisSaveThread()
+  const saves = createKisSaveThread(liveHostRuntime)
   const ctx = { saves, kisSink: () => kisSink, personas: new Map(), operation: 'captured' } as const
   const lost = await persistV11Kis(ctx, ORACLE, () => replayable())
   const failure = { saved: false, oracle: ORACLE, reason: 'persist_failed', errorName: 'TypeError' }
