@@ -89,7 +89,7 @@ const run = (exec: DbPlantExecutor, liveDbs: readonly string[] = []) =>
 const detailOf = (got: Awaited<ReturnType<typeof run>>): string =>
   got.kind === 'unattested' ? got.detail : ''
 const psCount = (calls: readonly (readonly string[])[]): number =>
-  calls.filter(argv => argv[0] === 'ps').length
+  calls.filter(argv => argv[0] === 'ps' && argv.includes('--all')).length
 
 test('an unrelated container removed between ps and inspect is skipped, the live sibling still attested', async () => {
   const { exec, calls } = engine(

@@ -232,6 +232,7 @@ test('the docker shim answers a standing topology and a one-off `compose run` co
       servers: [],
       siblings: new Set<string>(),
       externalBridgePeerIds: new Set(),
+      mountCache: new LabForkMountCache(),
       signal,
     })
   const refusedNames = async () => {

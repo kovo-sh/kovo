@@ -86,10 +86,14 @@ function graphqlSlots(x: Hop) {
 const isUtf8Charset = (param: string): boolean =>
   param === 'charset=utf-8' || param === 'charset="utf-8"'
 
-/** A field name both codecs read as itself: a form may read `a[b]` or `a.b` as a path and `_method` as a directive. */
+/**
+ * A field name both codecs read as itself. A form may read `a[b]` or `a.b` as a path, `_method` as a directive and any `_x`
+ * as the marker that resets the field `x`; `_csrf` alone is known to be the anti-forgery token and no other field's marker.
+ */
 const isPlainFieldName = (name: string): boolean =>
-  isAsciiLetter(name.charAt(0)) &&
-  [...name].every(c => isAsciiLetter(c) || isAsciiDigit(c) || c === '_' || c === '-')
+  name === '_csrf' ||
+  (isAsciiLetter(name.charAt(0)) &&
+    [...name].every(c => isAsciiLetter(c) || isAsciiDigit(c) || c === '_' || c === '-'))
 
 /**
  * The one flat string record a JSON or form body spells, under its declared media type (`null`: any other body, a

@@ -111,7 +111,8 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   }
   const signal = AbortSignal.timeout(60_000)
   const outcome = await freezeOpaqueSiblings(io, {
-    ...{ runId, containerIds: [id], networkName: network, helperImage: IMAGE, signal },
+    siblings: [{ containerId: id, netnsOwner: { kind: 'own' } }],
+    ...{ runId, networkName: network, helperImage: IMAGE, signal },
     ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache() },
     ...{ app: { id: 'f'.repeat(64), user: '1000:1000', mounts: [] }, sentinel: undefined },
   })
@@ -122,7 +123,8 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   cleanup.defer(async () => void (await stopForkIsolation(hostForkIo(io), ledger)))
   const clones = { siblings, network: forkNetwork, helperImage: IMAGE, env: {}, signal }
   const start = { ...clones, readyTimeoutMs: 30_000 }
-  const [clone] = await startOpaqueSiblingClones(hostForkIo(io), start, ledger)
+  const { clones: started } = await startOpaqueSiblingClones(hostForkIo(io), start, ledger)
+  const [clone] = started
   assert.ok(clone)
   return { id, live, clone: await ask(clone.container, 'get') }
 }

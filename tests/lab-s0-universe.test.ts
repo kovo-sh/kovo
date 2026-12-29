@@ -133,7 +133,12 @@ function scriptedEngine(ip: () => string, dial: () => string, status = 'running'
 }
 
 const waitOf = (timeoutMs: number, signal: AbortSignal = AbortSignal.timeout(10_000)) => ({
-  ...{ containerName: SIBLING, network: NETWORK, ports: [6379, 6380] as const },
+  ...{
+    containerName: SIBLING,
+    netnsContainer: SIBLING,
+    network: NETWORK,
+    ports: [6379, 6380] as const,
+  },
   ...{ probeImage: LAB_PROXY_IMAGE_DEFAULT, labels: ['--label', 'dev.kovo.run=x'] },
   ...{ timeoutMs, signal },
 })
@@ -214,9 +219,21 @@ test('real engine: ready only once every port accepts on the bridge', async t =>
   await start(names.loopback, `${server}.listen(7001,'127.0.0.1')`)
   const wait = { network, probeImage: LAB_PROXY_IMAGE_DEFAULT, labels, signal }
   const { late, loopback } = names
-  const onBridge = { ...wait, containerName: late, ports: [7001, 7002], timeoutMs: 30_000 } as const
+  const onBridge = {
+    ...wait,
+    containerName: late,
+    netnsContainer: late,
+    ports: [7001, 7002],
+    timeoutMs: 30_000,
+  } as const
   assert.deepEqual(await waitForOpaqueTcp({ docker }, onBridge), { kind: 'ready' })
-  const hidden = { ...wait, containerName: loopback, ports: [7001], timeoutMs: 3_000 } as const
+  const hidden = {
+    ...wait,
+    containerName: loopback,
+    netnsContainer: loopback,
+    ports: [7001],
+    timeoutMs: 3_000,
+  } as const
   assert.equal((await waitForOpaqueTcp({ docker }, hidden)).kind, 'timed_out')
   await docker(['rm', '--force', late], signal)
   await assert.rejects(waitForOpaqueTcp({ docker }, onBridge), /no longer holds it/)

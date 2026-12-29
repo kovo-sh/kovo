@@ -14,6 +14,7 @@ import {
 } from '../src/server/runtime/lab/lab-engine-list.ts'
 import { inspectClonedServerSpec } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { primaryMountDrift } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -82,6 +83,7 @@ test('a live peer whose names are no list is unattested, never an alias-free one
         servers: [],
         siblings: new Set<string>(),
         externalBridgePeerIds: new Set(),
+        mountCache: new LabForkMountCache(),
         signal,
       },
     )

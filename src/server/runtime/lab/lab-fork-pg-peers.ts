@@ -22,7 +22,9 @@
  *   - {@link PgForkPeerAttestation.freezable freezable}: every other container answering a name, labelled or not (a
  *     connection pooler, an API, a worker, a cache, a second database server no discovery named). Any of them can forward
  *     a fork's application-layer writes into a live server, so none ever joins the fork bridge: it is frozen into `S_0`
- *     and a clone of it answers its names there (`lab-fork-opaque-sibling.ts`). Once frozen it counts as replaced.
+ *     and a clone of it answers its names there (`lab-fork-opaque-sibling.ts`). Once frozen it counts as replaced. So is
+ *     a container that runs in the network namespace of the primary or of such a sibling: the network lists no endpoint
+ *     of it, so it is found by its `HostConfig.NetworkMode` (`lab-fork-netns-peers.ts`).
  *   - unreachable (the caller refuses `fork_peers_unreachable`): a front
  *     answering some but not every name of a cloned server, a peer on any OTHER network the primary joins that this
  *     run neither stamped, froze nor attested ({@link refusedOtherNetworkPeers}), or ANY host `db-tap` (`dev.kovo.role=db-tap`) not wholly
@@ -32,7 +34,8 @@
  *     by others (an unlabelled `docker run` peer, another project's, a one-off, a `db-tap`) is `fork_peers_unattested`.
  *   - unattested (the caller refuses `fork_peers_unattested`): a member this attestation could not settle, which proves
  *     nothing standing about the target: one the engine could not inspect, one with no endpoint on the network it was
- *     just listed on, one whose endpoint names are no list of strings, or a container of another Kovo run (it leaves with that run).
+ *     just listed on, one whose endpoint names are no list of strings, a container of another Kovo run (it leaves with that
+ *     run), or one that joined a network namespace whose owner is unknown or has no clone a clone could join.
  *
  * Every member but the replaced ones is inspected in one batch, each document matched by its own `Id`. An engine rejects
  * the whole batch when one member is gone, so only then is each member inspected on its own ({@link listThenInspect}).
@@ -48,6 +51,9 @@ import { shortId } from './lab-db-anchor.ts'
 import { containerGone, listThenInspect, readEngineStrings } from './lab-engine-list.ts'
 import type { ListedContainer } from './lab-engine-list.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
+import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
+import { joinedNetnsPeers } from './lab-fork-netns-peers.ts'
+import type { JoinedNetnsOwner } from './lab-netns-owner.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
 import type { NetworkInspectMember } from './lab-network-inspect.ts'
 import { LAB_LABELS, LAB_RELAY_ROLES } from './lab-proxy-spec.ts'
@@ -70,11 +76,16 @@ export interface PgForkUnreachablePeer extends SurveyedContainer {
   readonly name: string
 }
 
+/** A live sibling a clone could stand in for, and whose network namespace it runs in. */
+export interface PgForkFreezablePeer extends PgForkUnreachablePeer {
+  readonly netnsOwner: { readonly kind: 'own' } | JoinedNetnsOwner
+}
+
 /** What an isolated fork's bridge must carry, and every live peer it never could (non-empty: refuse the fork). */
 export interface PgForkPeerAttestation {
   readonly bridgeable: readonly PgForkBridgePeer[]
   /** Live siblings a clone could stand in for that `S_0` does not hold (none is ever carried live). */
-  readonly freezable: readonly PgForkUnreachablePeer[]
+  readonly freezable: readonly PgForkFreezablePeer[]
   readonly unreachable: readonly PgForkUnreachablePeer[]
   /** Members no answer of the engine settled now (non-empty: refuse this checkout, never call the target unforkable). */
   readonly unattested: readonly string[]
@@ -110,7 +121,7 @@ async function networkMembers(
 }
 
 /** One member's inspect document, or why the engine could not attest it. */
-type InspectedMember =
+export type InspectedMember =
   | { readonly kind: 'inspected'; readonly doc: Record<string, unknown> }
   | { readonly kind: 'uninspectable'; readonly detail: string }
 
@@ -195,6 +206,8 @@ export async function attestPgForkPeers(
     readonly siblings: ReadonlySet<string>
     /** Full engine ids the host-only sensors descriptor attests as external bridge sidecars (booted mode: empty). */
     readonly externalBridgePeerIds: ReadonlySet<string>
+    /** The engine's immutable container facts: whatever it knows is not inspected for its network mode again. */
+    readonly mountCache: LabForkMountCache
     readonly signal: AbortSignal
   },
 ): Promise<PgForkPeerAttestation> {
@@ -208,7 +221,7 @@ export async function attestPgForkPeers(
     known.includes(primary.name) ||
     known.some(n => servers.has(n) || input.siblings.has(n))
   const bridgeable: PgForkBridgePeer[] = []
-  const freezable: PgForkUnreachablePeer[] = []
+  const freezable: PgForkFreezablePeer[] = []
   const unreachable: PgForkUnreachablePeer[] = []
   const unattested: string[] = []
   const membersOf = (all: readonly ListedContainer[]): readonly ListedContainer[] =>
@@ -286,7 +299,8 @@ export async function attestPgForkPeers(
     if (!carried) {
       // One of this run's own containers that is no service of the lab is Kovo's: it holds nothing of the target.
       const sibling = !kovo || labels[LAB_LABELS.service] !== undefined
-      ;(sibling ? freezable : unreachable).push(refused)
+      if (sibling) freezable.push({ ...refused, netnsOwner: { kind: 'own' } })
+      else unreachable.push(refused)
       continue
     }
     const attestedBy = egressSink
@@ -296,6 +310,17 @@ export async function attestPgForkPeers(
         : 'sensors_descriptor'
     bridgeable.push({ container: id, name, aliases: served, attestedBy })
   }
+  const joined = await joinedNetnsPeers(exec, {
+    ...{ runId: input.runId, primary, members: listed, mountCache: input.mountCache, signal },
+    inspect: ids => inspectMembers(exec, ids, signal),
+    isKnown: (id, name) => replaced([id, name, shortId(id)]) || input.externalBridgePeerIds.has(id),
+    siblingNamed: id =>
+      freezable.find(peer => peer.containerId === id)?.name ??
+      (input.siblings.has(id) ? listed.find(member => member.id === id)?.name : undefined),
+    isRefused: id => unreachable.some(peer => peer.containerId === id),
+  })
+  freezable.push(...joined.freezable)
+  unattested.push(...joined.unattested)
   bridgeable.sort((a, b) => a.container.localeCompare(b.container))
   for (const refused of [unreachable, freezable])
     refused.sort((a, b) => a.name.localeCompare(b.name))
@@ -317,7 +342,9 @@ export async function refusedOtherNetworkPeers(
   const unattested: string[] = []
   for (const networkName of input.otherNetworks) {
     const attested = await attestPgForkPeers(exec, { ...input, networkName })
-    for (const peer of [...attested.unreachable, ...attested.freezable])
+    // What runs in the primary's own network namespace is on each of its networks, and is cloned with the mirrored one.
+    const lost = attested.freezable.filter(({ netnsOwner }) => netnsOwner.kind !== 'primary')
+    for (const peer of [...attested.unreachable, ...lost])
       unreachable.push({ ...peer, name: `${networkName}: ${peer.name}` })
     unattested.push(...attested.unattested.map(peer => `${networkName}: ${peer}`))
   }

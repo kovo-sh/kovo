@@ -184,7 +184,7 @@ export type IsolatedForkAdmission =
 export type ForkSiblingPlan =
   | {
       readonly kind: 'planned'
-      readonly siblings: readonly string[]
+      readonly siblings: PgForkPeerAttestation['freezable']
       readonly peers: readonly PgForkBridgePeer[]
     }
   | RefusedFinding
@@ -266,10 +266,8 @@ export async function planForkSiblings(
 ): Promise<ForkSiblingPlan> {
   const survey = await surveyForkIsolation(io, input)
   switch (survey.kind) {
-    case 'admitted': {
-      const siblings = survey.unfrozen.map(({ containerId }) => containerId)
-      return { kind: 'planned', siblings, peers: survey.peers }
-    }
+    case 'admitted':
+      return { kind: 'planned', siblings: survey.unfrozen, peers: survey.peers }
     case 'unsettled':
       return survey
     case 'refused':
