@@ -211,6 +211,22 @@ test('a stored script: who stores what, who opens the page, and what each redact
   )
 })
 
+test('a race: the report prints the simultaneous requests of the last round, not its serial control alone', async t => {
+  const s = await scan(t)
+  const twin = (fork, n, statuses) =>
+    statuses.map(status => s.send('writer', `POST /coupons/${n}/redeem`, { fork, status }))
+  const round = n => [
+    ...twin(`burst-${n}`, `${n}1`, [200, 200]),
+    ...twin(`serial-${n}`, `${n}2`, [200, 409]),
+  ]
+  s.confirm('economic_conservation', 'race_condition', [...round(1), ...round(2)])
+  const { report } = await exported(t, s)
+  const steps = stepsOf(report)
+  assert.equal(steps.length, 2, 'both halves of the last round, and nothing of the first')
+  assert.match(steps[0], /`POST \/coupons\/21\/redeem` 2 times/)
+  assert.match(steps[1], /`POST \/coupons\/22\/redeem` 2 times/)
+})
+
 test('a stored template: the control stores plain text, the next one shows that the app ran it', async t => {
   const s = await scan(t)
   const round = (fork, n, a, b) => {
