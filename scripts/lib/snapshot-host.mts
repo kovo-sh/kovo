@@ -9,16 +9,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { SnapshotHostTarget } from '../../packages/cli/src/runtime/vm-artifacts.mjs'
 import type { VmArch } from '../../src/server/runtime/lab/sandbox-rule-vm.ts'
-import {
-  provisionVmGuestImage,
-  readVmGuestImage,
-  vmGuestImageProblem,
-} from '../../src/server/runtime/lab/vm/vm-guest-image.ts'
-
-interface Gap {
-  readonly reason: string
-  readonly detail: string
-}
+import { provisionVmGuestImage } from '../../src/server/runtime/lab/vm/vm-guest-image.ts'
+import { guestImageGaps } from './guest-image-gaps.mts'
+import type { SnapshotGap as Gap } from './guest-image-gaps.mts'
 
 /** The `packages/cli` surface used here (plain JS outside this project's `tsc` scope). */
 interface VmArtifactsModule {
@@ -53,16 +46,6 @@ async function unpack(vm: VmArtifactsModule, kovoHome: string, arch: VmArch): Pr
     say(`FAILED step=guest-image reason=${err instanceof Error ? err.message : String(err)}`)
     return false
   }
-}
-
-/** What is missing of `arch`'s guest image. A kernel beside the disk is booted as it is, so those files are hashed here. */
-async function guestImageGaps(kovoHome: string, arch: VmArch): Promise<Gap[]> {
-  const image = await readVmGuestImage(kovoHome, arch)
-  if (image.kind === 'not_provisioned')
-    return [{ reason: 'guest_image_not_provisioned', detail: image.detail }]
-  if (image.boot.kind === 'boot_sector') return []
-  const problem = await vmGuestImageProblem(image, new AbortController().signal)
-  return problem === null ? [] : [{ reason: 'guest_image_sha256_mismatch', detail: problem }]
 }
 
 function report(gaps: readonly Gap[]): void {

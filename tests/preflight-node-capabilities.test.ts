@@ -637,10 +637,12 @@ function bootstrapFixture(
   if (realPreflight) {
     copyFileSync(PREFLIGHT, join(repo, 'scripts', 'preflight-node-capabilities.ts'))
     symlinkSync(join(REPO_ROOT, 'src'), join(repo, 'src'))
-    // The node-pin leg: its module resolves through the symlink to this repo's `mise.toml` pin.
+    // Its two libraries; the node-pin one resolves through the symlink to this repo's `mise.toml` pin.
     mkdirSync(join(repo, 'scripts', 'lib'))
-    const pinLib = join('scripts', 'lib', 'node-runtime-pin.mts')
-    symlinkSync(join(REPO_ROOT, pinLib), join(repo, pinLib))
+    for (const name of ['node-runtime-pin.mts', 'guest-image-gaps.mts']) {
+      const lib = join('scripts', 'lib', name)
+      symlinkSync(join(REPO_ROOT, lib), join(repo, lib))
+    }
   } else
     writeFileSync(
       join(repo, 'scripts', 'preflight-node-capabilities.ts'),

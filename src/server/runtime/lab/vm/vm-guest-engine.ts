@@ -15,6 +15,7 @@ import { connect } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { QMP_REPLY_TIMEOUT_MS } from '../../../../../packages/cli/src/runtime/qmp.mjs'
+import { assertNever } from '../../../../shared/run-status.ts'
 import { RunScope } from '../../../core/fx/run-scope.ts'
 import type { TeardownHost } from '../../../core/fx/run-scope.ts'
 import type { EngineEndpoint } from '../../../core/ports/engine-endpoint.ts'
@@ -41,6 +42,7 @@ import { openCorrelatedQmpSession } from './qmp-session.ts'
 import type { QmpLiveSession, QmpResult } from './qmp-session.ts'
 import type { HostVmCapability } from './vm-capability.ts'
 import type { VmCloneRelays } from './vm-clone-relays.ts'
+import type { VmGuestBoot } from './vm-guest-image.ts'
 import {
   forwardVmGuestDockerSocket,
   routeVmGuestApp,
@@ -267,6 +269,18 @@ function formatQemuExitError(detail: string): string {
   return reason === undefined ? detail : `${reason} (${detail})`
 }
 
+/** The kernel QEMU loads for a guest that has no boot sector. A restore names it too: its board is the capture's. */
+function directKernelOf(boot: VmGuestBoot): Pick<VmMachineSpec, 'directKernel'> {
+  switch (boot.kind) {
+    case 'boot_sector':
+      return {}
+    case 'direct_kernel':
+      return { directKernel: boot.directKernel }
+    default:
+      return assertNever(boot, 'guest boot')
+  }
+}
+
 export interface LaunchedVm {
   readonly pid: number
   readonly qmp: QmpLiveSession
@@ -311,6 +325,7 @@ export async function launchVm(
       const [agentHostPort = 0, appHostPort = 0] = ports
       const { argv, topologyDigest } = buildCanonicalVmArgv({
         ...input.machine,
+        ...directKernelOf(host.guestImage.boot),
         ...{ shape: guest.shape, firmwareDir: host.firmwareDir, socat: host.socat },
         ...{ qmpSocket, pidfile, guestForwards: relays.guestForwards },
         hostForwards: [

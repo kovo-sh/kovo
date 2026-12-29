@@ -10,9 +10,11 @@ import * as fs from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
+import { vmArch } from '../../packages/cli/src/runtime/vm-artifacts.mjs'
 import { withFileLock } from '../../scripts/lib/file-lock.mts'
 import { probeCloningHost } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
 import type { RunRelayLookup } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import type { VmArch } from '../../src/server/runtime/lab/sandbox-rule-vm.ts'
 import { LabRunExtServices } from '../../src/server/runtime/lab/lab-run-ext-services.ts'
 import { provisionVmGuestImage } from '../../src/server/runtime/lab/vm/vm-guest-image.ts'
 
@@ -41,6 +43,15 @@ const PROVISION_LOCK = {
   busyCode: 'VM_LOOPBACK_BUSY',
 }
 
+/** The CPU of this host's guests. */
+const HOST_ARCH: VmArch = vmArch(process.arch) ?? 'x86_64'
+
+/** `arch`'s guest image in {@link VM_CACHE}, built by the real engine from its recipe unless an intact one is there. */
+export function provisionedGuestImage(signal: AbortSignal, arch: VmArch) {
+  const build = () => provisionVmGuestImage({ kovoHome: VM_CACHE, env: process.env, signal, arch })
+  return withFileLock(join(VM_CACHE, 'provision'), build, PROVISION_LOCK)
+}
+
 /** Provision {@link VM_CACHE} (a no-op once it is intact) and answer the host it makes. */
 export function provisionedCloningHost(signal: AbortSignal) {
   return withFileLock(join(VM_CACHE, 'provision'), () => provision(signal), PROVISION_LOCK)
@@ -59,7 +70,7 @@ async function provision(signal: AbortSignal) {
     { kovoHome: VM_CACHE, onProgress: () => {} },
   )
   assert.ok(bundle.kind === 'ready', JSON.stringify(bundle))
-  await provisionVmGuestImage({ kovoHome: VM_CACHE, env: process.env, signal })
+  await provisionVmGuestImage({ kovoHome: VM_CACHE, env: process.env, signal, arch: HOST_ARCH })
   const host = await probeCloningHost(VM_CACHE)
   return host.kind === 'cloning_host' ? host : assert.fail(host.detail)
 }

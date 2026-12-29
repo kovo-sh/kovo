@@ -1,9 +1,10 @@
 /**
  * A scripted QEMU for the real clone materializer (`$0`, no Docker, no KVM): a process of its own that daemonizes, serves
- * QMP and the guest agent, and can refuse its first starts the way QEMU does.
+ * QMP and the guest agent, and can refuse its first starts the way QEMU does. An aarch64 one has no `vmgenid` device, so
+ * its agent reports only the generation id the host sent it, or the one it was captured with.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,20 +15,41 @@ import { RunForkTemplate } from '../../src/server/runtime/lab/lab-fork-snapshot.
 import { restoreClone } from '../../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { openSealedVm } from '../../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import type { VmGuestEngine } from '../../src/server/runtime/lab/vm/vm-guest-engine.ts'
-import { topologyDigestOf } from '../../src/server/runtime/lab/vm/vm-machine-spec.ts'
+import { kvmGuestShape, topologyDigestOf } from '../../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import {
   createCaptureRam,
   prepareTemplateDir,
   sealTemplate,
   templateFiles,
 } from '../../src/server/runtime/lab/vm/vm-template-store.ts'
+import type { VmArch } from '../../src/server/runtime/lab/sandbox-rule-vm.ts'
 import { testS0State } from './fork-db-ports.ts'
 
 const launcher = { argv: [], env: {} }
 export const VM_HOST = {
   kind: 'kvm_snapshot' as const,
   ...{ qemu: launcher, qemuImg: launcher, socat: launcher },
-  ...{ firmwareDir: '/fw', guestImage: { path: '/guest.qcow2', sha256: 'a'.repeat(64) } },
+  ...{ arch: 'x86_64' as const, firmwareDir: '/fw' },
+  guestImage: {
+    ...{ path: '/guest.qcow2', sha256: 'a'.repeat(64) },
+    boot: { kind: 'boot_sector' as const },
+  },
+}
+
+/** An aarch64 host's guest image, its files under `dir`, and the kernel that boots it. */
+function aarch64GuestImage(dir: string) {
+  const file = (name: string) => {
+    const path = join(dir, name)
+    writeFileSync(path, name)
+    return { path, sha256: createHash('sha256').update(name).digest('hex') }
+  }
+  const [disk, kernel, initrd] = [file('guest.qcow2'), file('guest.vmlinuz'), file('guest.initrd')]
+  const kernelAppend = 'console=ttyAMA0 root=/dev/vda init=/guest-init'
+  const boot = {
+    ...{ kind: 'direct_kernel' as const, kernelSha256: kernel.sha256, initrdSha256: initrd.sha256 },
+    directKernel: { kernelPath: kernel.path, initrdPath: initrd.path, kernelAppend },
+  }
+  return { ...disk, boot }
 }
 
 export function scratch(t: TestContext, base = tmpdir()): string {
@@ -46,9 +68,18 @@ export type Cont =
   | 'die'
   | 'drop_and_shut_down'
 
-/** How the scripted machine behaves besides its `cont`s; `mute` takes connections and never writes. */
+/**
+ * How the scripted machine behaves besides its `cont`s; `mute` takes connections and never writes. One that
+ * `refuses_generation` drops the host's id as a guest whose kernel did not reseed does, `ignores_generation` only says ok.
+ */
 export interface Machine {
-  readonly guest: 'answers' | 'slow' | 'mute' | 'mute_after_clock'
+  readonly guest:
+    | 'answers'
+    | 'slow'
+    | 'mute'
+    | 'mute_after_clock'
+    | 'refuses_generation'
+    | 'ignores_generation'
   readonly load: 'done' | 'slow' | 'stuck'
   readonly healthTimeoutMs: number
   /** Why the n-th start ends with 1 instead of serving; `<port>` stands for its first `hostfwd` port. */
@@ -73,7 +104,7 @@ if (!process.env.FAKE_SERVES) {
   const netdev = after('-netdev')
   const starts = plan.log + '.starts'
   const nth = fs.existsSync(starts) ? fs.readFileSync(starts, 'utf8').trim().split('\\n').length : 0
-  fs.appendFileSync(starts, JSON.stringify({ netdev, stalePidfile: fs.existsSync(pidfile) }) + '\\n')
+  fs.appendFileSync(starts, JSON.stringify({ argv, netdev, stalePidfile: fs.existsSync(pidfile) }) + '\\n')
   if (nth < plan.refusals.length) {
     const port = /hostfwd=tcp:127\\.0\\.0\\.1:(\\d+)/.exec(netdev)[1]
     fs.writeFileSync(pidfile, '1')
@@ -86,7 +117,9 @@ if (!process.env.FAKE_SERVES) {
   child.once('message', () => process.exit(0))
   child.once('exit', () => process.exit(1))
 } else {
-  let state = 'inmigrate', conts = 0, loaded = plan.load === 'done'
+  let state = argv.includes('-incoming') ? 'inmigrate' : 'running', conts = 0, loaded = plan.load === 'done'
+  const device = argv.find(a => a.startsWith('vmgenid,guid='))
+  let generation = device ? device.slice(13) : argv.includes('-incoming') ? plan.templateGenId : null
   const log = line => fs.appendFileSync(plan.log, line + '\\n')
   const lines = (socket, onLine) => {
     let buffer = ''
@@ -103,7 +136,7 @@ if (!process.env.FAKE_SERVES) {
   const qmp = net.createServer(socket => {
     log('connect')
     socket.write('{"QMP":{}}\\n')
-    lines(socket, ({ execute, id }) => {
+    lines(socket, ({ execute, arguments: args, id }) => {
       const reply = value => socket.write(JSON.stringify({ ...value, id }) + '\\n')
       if (execute === 'migrate-incoming') state = 'paused'
       if (execute === 'migrate-incoming' && plan.load === 'slow') setTimeout(() => {
@@ -111,6 +144,14 @@ if (!process.env.FAKE_SERVES) {
         const timestamp = { seconds: 1, microseconds: 0 }
         socket.write(JSON.stringify({ event: 'MIGRATION', data: { status: 'completed' }, timestamp }) + '\\n')
       }, 300)
+      if (execute === 'stop') state = 'paused'
+      if (execute === 'migrate') {
+        fs.writeFileSync(args.uri.slice('file:'.length), 'vmstate')
+        reply({ return: {} })
+        const timestamp = { seconds: 1, microseconds: 0 }
+        return socket.write(JSON.stringify({ event: 'MIGRATION', data: { status: 'completed' }, timestamp }) + '\\n')
+      }
+      if (execute === 'quit') return socket.write(JSON.stringify({ return: {}, id }) + '\\n', () => process.exit(0))
       if (execute === 'query-migrate') return reply({ return: { status: loaded ? 'completed' : 'active' } })
       if (execute === 'query-status') return reply({ return: { status: state } })
       if (execute !== 'cont') return reply({ return: {} })
@@ -132,11 +173,20 @@ if (!process.env.FAKE_SERVES) {
     const challenge = randomBytes(16).toString('hex')
     socket.write(JSON.stringify({ v: 1, challenge }) + '\\n')
     lines(socket, ({ body }) => {
-      const { op, nonce, realtimeNs } = JSON.parse(body)
+      const { op, nonce, realtimeNs, generationId } = JSON.parse(body)
       log(op + ' ' + state)
       if (plan.guest === 'mute_after_clock' && op !== 'clock_step') return
-      const generationId = after('-incoming') && argv.find(a => a.startsWith('vmgenid,guid=')).slice(13)
-      const answer = JSON.stringify({ ok: true, ...(op === 'clock_step' ? { realtimeNs } : { generationId }) })
+      if (op === 'generation_reset') {
+        if (plan.guest === 'refuses_generation') return socket.destroy()
+        if (plan.guest !== 'ignores_generation') generation = generationId
+      }
+      if (op === 'vmgenid_read' && generation === null) return socket.destroy()
+      const facts = {
+        clock_step: { realtimeNs },
+        clock_read: { realtimeNs: String(Date.now()) + '000000' },
+        vmgenid_read: { generationId: generation },
+      }
+      const answer = JSON.stringify({ ok: true, ...facts[op] })
       const parts = ['kovo-vm-guest/1', 'reply', challenge, nonce, answer]
       const mac = createHmac('sha256', Buffer.from(plan.key, 'hex')).update(JSON.stringify(parts)).digest('hex')
       const send = () => socket.write(JSON.stringify({ body: answer, mac }) + '\\n')
@@ -154,13 +204,19 @@ if (!process.env.FAKE_SERVES) {
 `
 
 /** A sealed template on the scripted QEMU, and what a clone of it leaves on the host. */
-export async function scripted(t: TestContext, machine: Machine, conts: readonly Cont[] = ['ok']) {
+export async function scripted(
+  t: TestContext,
+  machine: Machine,
+  conts: readonly Cont[] = ['ok'],
+  arch: VmArch = 'x86_64',
+) {
   const [base, tools] = [scratch(t, '/var/tmp'), scratch(t, '/var/tmp')]
   const dir = scratch(t, '/var/tmp')
   const signal = AbortSignal.timeout(20_000)
   const key = Buffer.alloc(32, 9)
   const guest = {
-    ...{ shape: { cpus: 1, memoryMiB: 1 }, agentPort: 7000, appPort: 8080, agentKey: key },
+    shape: kvmGuestShape(arch, { cpus: 1, memoryMiB: 1 }),
+    ...{ agentPort: 7000, appPort: 8080, agentKey: key },
   }
   await prepareTemplateDir(dir, process.env, signal)
   await createCaptureRam(dir, guest.shape.memoryMiB)
@@ -175,9 +231,14 @@ export async function scripted(t: TestContext, machine: Machine, conts: readonly
     ...[string, string, string],
   ]
   writeFileSync(fake, FAKE_QEMU)
-  writeFileSync(plan, JSON.stringify({ ...machine, conts, log, key: key.toString('hex') }))
+  const { templateGenId } = ids
+  writeFileSync(
+    plan,
+    JSON.stringify({ ...machine, conts, log, key: key.toString('hex'), templateGenId }),
+  )
   const held = new Set<unknown>()
-  const loader = '/opt/lib/ld-musl-x86_64.so.1'
+  const loader = `/opt/lib/ld-musl-${arch}.so.1`
+  const image = arch === 'aarch64' ? aarch64GuestImage(tools) : VM_HOST.guestImage
   const input = {
     ...{ template, binding, signal, forkId: 'f1' },
     target: { healthTimeoutMs: machine.healthTimeoutMs },
@@ -185,6 +246,7 @@ export async function scripted(t: TestContext, machine: Machine, conts: readonly
       ...{ runId: 'run-cont', scratchBaseDir: base, socketBaseDir: base, env: {} },
       host: {
         ...VM_HOST,
+        ...{ arch, guestImage: image },
         qemu: { argv: [process.execPath, fake, plan], env: {} },
         qemuImg: { argv: [process.execPath, '-e', ''], env: {} },
         socat: { argv: [loader, '--library-path', '/opt/lib', '/opt/bin/socat'], env: {} },
@@ -211,8 +273,8 @@ export async function scripted(t: TestContext, machine: Machine, conts: readonly
     assert.equal(held.size, 0, 'no claim')
   }
   const lines = (): string[] => readFileSync(log, 'utf8').trim().split('\n')
-  /** The `-netdev` of every start, and whether a pidfile lay in its way. */
-  const starts = (): { netdev: string; stalePidfile: boolean }[] =>
+  /** The argv and `-netdev` of every start, and whether a pidfile lay in its way. */
+  const starts = (): { argv: string[]; netdev: string; stalePidfile: boolean }[] =>
     existsSync(`${log}.starts`)
       ? readFileSync(`${log}.starts`, 'utf8')
           .trim()

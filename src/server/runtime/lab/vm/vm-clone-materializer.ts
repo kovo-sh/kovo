@@ -24,7 +24,11 @@ import { openCorrelatedQmpSession, qmpConnectionLost } from './qmp-session.ts'
 import type { QmpLiveSession } from './qmp-session.ts'
 import { attestCleanS0Heap, attestCloneGates } from './vm-clone-gates.ts'
 import type { AttestedCleanS0Heap, CloneGatesReceipt } from './vm-clone-gates.ts'
-import { readVmGuestGenerationId, stepVmGuestClock } from './vm-guest-agent.ts'
+import {
+  readVmGuestGenerationId,
+  sendVmGuestGeneration,
+  stepVmGuestClock,
+} from './vm-guest-agent.ts'
 import type { VmGuestAgentTarget } from './vm-guest-agent.ts'
 import {
   claimVm,
@@ -37,6 +41,7 @@ import {
 } from './vm-guest-engine.ts'
 import type { VmGuestEngine, VmHealthBudget, VmHostPorts } from './vm-guest-engine.ts'
 import { topologyDigestOf } from './vm-machine-spec.ts'
+import type { VmMachineShape } from './vm-machine-spec.ts'
 import { checkTemplate, templateFiles } from './vm-template-store.ts'
 import type { TemplateBinding, VmTemplate } from './vm-template-store.ts'
 
@@ -142,10 +147,19 @@ async function resumeCpus(
   }
 }
 
-/** What the resumed guest answers its gates with; one that woke wedged takes the connection and says nothing. */
-async function askGuest(agent: VmGuestAgentTarget, signal: AbortSignal, target: VmHealthBudget) {
+/**
+ * What the resumed guest answers its gates with; one that woke wedged takes the connection and says nothing. A guest whose
+ * board has no generation device is sent `cloneGenId` first: until then it shares its siblings' random state.
+ */
+async function askGuest(
+  agent: VmGuestAgentTarget,
+  clone: { readonly shape: VmMachineShape; readonly cloneGenId: string },
+  signal: AbortSignal,
+  target: VmHealthBudget,
+) {
   const healthy = vmStepSignal(signal, target)
   try {
+    await sendVmGuestGeneration(agent, clone.shape, clone.cloneGenId, healthy)
     const clock = await stepVmGuestClock(agent, healthy)
     return { clock, guestGenId: await readVmGuestGenerationId(agent, healthy) }
   } catch (err) {
@@ -265,7 +279,12 @@ async function restore(
   const gate = async (stepSignal: AbortSignal): Promise<GatedClone> => {
     await resumeCpus(qmp, scope, { forkId, qmpSocket }, stepSignal)
     // The budget starts here: a `cont` sent again over a new connection has its own reply timeouts.
-    const { clock, guestGenId } = await askGuest(agent, stepSignal, target)
+    const { clock, guestGenId } = await askGuest(
+      agent,
+      { shape: guest.shape, cloneGenId },
+      stepSignal,
+      target,
+    )
     const gates = attestCloneGates({
       ...{ template: identity, restoredVmstateSha256 },
       ...{ cloneGenId, guestGenId, clock },

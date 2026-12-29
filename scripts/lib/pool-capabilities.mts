@@ -12,8 +12,9 @@
  * is attested, else over SSH to an attested remote node, and fails closed (`CODEX_AUTH_MISSING`) when none is. The
  * local `hasCodex` probe is the CLI presence check, detected the way `resolveCodexBin` resolves the binary
  * dispatch-codex and kovo-steer spawn (`$KOVO_DISPATCH_CODEX_BIN`, the mise command wrapper, the mise shim, or `codex` on PATH).
- * `kvm` needs `/dev/kvm` readable AND writable by the probing user AND `qemu-system-x86_64` on PATH (a root-only
- * device node or a host without qemu cannot run a VM gauntlet): `localKvmAvailable` / REMOTE_KVM_PROBE_SH.
+ * `kvm` needs Linux, `/dev/kvm` readable AND writable by the probing user AND the `qemu-system-<arch>` of the node's own CPU
+ * (x86_64 or aarch64) on PATH (a root-only device node or a host without qemu cannot run a VM gauntlet):
+ * `localKvmAvailable` / REMOTE_KVM_PROBE_SH. macOS never has it: HVF on Apple Silicon is not enabled.
  * `podman` is the binary on PATH. The job checks its own runtime (rootless, images) and reports a fault, not a failure.
  *
  * `agy` is NOT a scheduler capability flag: agy placement is the agy-node-registry (scripts/lib/agy-node-registry.mts),
@@ -46,10 +47,19 @@ type NodeState = { name: string } & Partial<
 >
 
 export const KVM_DEVICE = '/dev/kvm'
-export const KVM_QEMU_BIN = 'qemu-system-x86_64'
+/** The QEMU that runs a KVM guest on each CPU, by `process.arch` and by what `uname -m` prints on Linux. */
+const KVM_QEMU_BINS = [
+  { nodeArch: 'x64', machine: 'x86_64', bin: 'qemu-system-x86_64' },
+  { nodeArch: 'arm64', machine: 'aarch64', bin: 'qemu-system-aarch64' },
+] as const
 
-/** Remote probe fragment (POSIX sh): `k=1` when /dev/kvm is R/W for the probing user and qemu resolves on PATH. */
-export const REMOTE_KVM_PROBE_SH = `k=0; [ -r ${KVM_DEVICE} ] && [ -w ${KVM_DEVICE} ] && command -v ${KVM_QEMU_BIN} >/dev/null 2>&1 && k=1`
+/** Remote probe fragment (POSIX sh): `k=1` when /dev/kvm is R/W for the probing user and its CPU's qemu resolves on PATH. */
+export const REMOTE_KVM_PROBE_SH = [
+  'k=0; case "$(uname -s)/$(uname -m)" in',
+  ...KVM_QEMU_BINS.map(({ machine, bin }) => `Linux/${machine}) kq=${bin};;`),
+  '*) kq="";; esac;',
+  `[ -n "$kq" ] && [ -r ${KVM_DEVICE} ] && [ -w ${KVM_DEVICE} ] && command -v "$kq" >/dev/null 2>&1 && k=1`,
+].join(' ')
 
 /** Throws `ErrorClass` unless `cap` is a known node capability. */
 export function assertNodeCapability(
@@ -106,15 +116,24 @@ const onPathWith = (env: NodeJS.ProcessEnv, exec: (path: string) => boolean, bin
     .split(delimiter)
     .some(d => d && exec(join(d, bin)))
 
-/** Local `hasKvm`: /dev/kvm R/W for this user AND qemu-system-x86_64 executable on PATH (REMOTE_KVM_PROBE_SH parity). */
+/** Local `hasKvm`: Linux, /dev/kvm R/W for this user AND its CPU's qemu executable on PATH (REMOTE_KVM_PROBE_SH parity). */
 export function localKvmAvailable(
   env: NodeJS.ProcessEnv = process.env,
   {
     rw = canReadWrite,
     exec = canExec,
-  }: { rw?: (path: string) => boolean; exec?: (path: string) => boolean } = {},
+    platform = process.platform,
+    arch = process.arch,
+  }: {
+    rw?: (path: string) => boolean
+    exec?: (path: string) => boolean
+    platform?: NodeJS.Platform
+    arch?: string
+  } = {},
 ): boolean {
-  return rw(KVM_DEVICE) && onPathWith(env, exec, KVM_QEMU_BIN)
+  const qemu = KVM_QEMU_BINS.find(({ nodeArch }) => nodeArch === arch)
+  if (platform !== 'linux' || qemu === undefined) return false
+  return rw(KVM_DEVICE) && onPathWith(env, exec, qemu.bin)
 }
 
 /**

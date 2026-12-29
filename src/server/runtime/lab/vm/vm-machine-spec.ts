@@ -26,6 +26,21 @@ export type VmMachineShape = VmPlatform & {
   readonly memoryMiB: number
 }
 
+/** The shape of a guest of `size` on a KVM host of this CPU. x86_64 stays the unnamed default it always was. */
+export function kvmGuestShape(
+  arch: VmArch,
+  size: Pick<VmMachineShape, 'cpus' | 'memoryMiB'>,
+): VmMachineShape {
+  switch (arch) {
+    case 'x86_64':
+      return size
+    case 'aarch64':
+      return { ...size, arch, accel: 'kvm' }
+    default:
+      return assertNever(arch, 'VM arch')
+  }
+}
+
 /** A kernel QEMU loads itself, for a guest whose board has no BIOS to read a boot sector with (aarch64 `virt`). */
 export interface VmDirectKernel {
   readonly kernelPath: string
@@ -62,7 +77,7 @@ export interface VmMachineSpec {
   readonly pidfile: string
   /**
    * This VM's own generation id (UUID): the guest kernel reseeds when it changes. An aarch64 argv does not carry it (QEMU
-   * has `vmgenid` on x86 boards only), so until such a guest gets it another way, its clone fails the generation gate.
+   * has `vmgenid` on x86 boards only): such a guest gets it from its agent (`sendVmGuestGeneration`).
    */
   readonly generationId: string
   readonly hostForwards: readonly { readonly hostPort: number; readonly guestPort: number }[]

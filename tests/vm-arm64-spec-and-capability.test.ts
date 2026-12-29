@@ -17,6 +17,7 @@ import { probeHostVmCapability } from '../src/server/runtime/lab/vm/vm-capabilit
 import type { HostVmProbeInput } from '../src/server/runtime/lab/vm/vm-capability.ts'
 import {
   buildCanonicalVmArgv,
+  kvmGuestShape,
   topologyDigestOf,
 } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
 import type { VmMachineSpec } from '../src/server/runtime/lab/vm/vm-machine-spec.ts'
@@ -43,7 +44,14 @@ function host(
   const path = join(dir, 'guest.qcow2')
   writeFileSync(path, 'image')
   const sha256 = createHash('sha256').update('image').digest('hex')
-  return { platform, arch: 'aarch64', kvmDevice, artifactRoot, guestImage: { path, sha256 } }
+  const [kernelPath, initrdPath] = [join(dir, 'vmlinuz'), join(dir, 'initrd')]
+  for (const file of [kernelPath, initrdPath]) writeFileSync(file, 'image')
+  const boot = {
+    ...{ kind: 'direct_kernel' as const, kernelSha256: sha256, initrdSha256: sha256 },
+    directKernel: { kernelPath, initrdPath, kernelAppend: 'console=ttyAMA0' },
+  } as const
+  const guestImage = { path, sha256, boot }
+  return { platform, arch: 'aarch64', kvmDevice, artifactRoot, guestImage }
 }
 
 const hvf = (answer: string) => (): Promise<string> => Promise.resolve(answer)
@@ -69,6 +77,20 @@ describe('ARM64 host capability', () => {
       env: { QEMU_MODULE_DIR: `${root}/usr/lib/qemu` },
     })
     assert.deepEqual(capability.socat.argv, [...via, `${root}/usr/bin/socat`])
+    assert.equal(capability.arch, 'aarch64')
+    assert.deepEqual(capability.guestImage, input.guestImage, 'with the kernel that boots it')
+  })
+
+  test('an altered or missing kernel or initrd is no pinned image', async t => {
+    for (const name of ['kernelPath', 'initrdPath'] as const) {
+      const input = host(t, 'linux', [LOADER, ...PROGRAMS])
+      assert.ok(input.guestImage.boot.kind === 'direct_kernel')
+      const path = input.guestImage.boot.directKernel[name]
+      writeFileSync(path, 'altered')
+      assert.equal(await coldReason(input, notAsked), 'guest_image_missing')
+      rmSync(path)
+      assert.equal(await coldReason(input, notAsked), 'guest_image_missing')
+    }
   })
 
   test('Linux without KVM, the loader or a program is cold', async t => {
@@ -200,6 +222,11 @@ function refused(
 }
 
 describe('ARM64 machine spec', () => {
+  test('a KVM guest names its CPU on aarch64 alone', () => {
+    assert.deepEqual(kvmGuestShape('x86_64', SIZE), SIZE)
+    assert.deepEqual(kvmGuestShape('aarch64', SIZE), KVM.shape)
+  })
+
   test('the x86_64 digest and argv are what they were', () => {
     // Recorded from the x86_64-only builder: another value invalidates every template already captured.
     const digest = '69b17fc220abcb90ba35737a080ca4f4b085a090864823429d2ddc9cebefd0a5'
