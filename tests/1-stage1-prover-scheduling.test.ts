@@ -46,7 +46,13 @@ function answersOn(ledger: RunSurfaceLedger) {
     const [method, path] = op.split(' ') as [string, string]
     const id = `ex-${++n}`
     const by = { exchangeId: id, persona, authenticated: persona !== 'anon', status }
-    const round = { workerId: 'w1', roundId: id, liveExemplar: null, locationTemplate: null }
+    const round = {
+      workerId: 'w1',
+      roundId: id,
+      liveExemplar: null,
+      locationTemplate: null,
+      wireObservedServedIdParams: [],
+    }
     const out = ledger.recordExchange({ origin: ORIGIN, method, path, ...by, ...round, universe })
     assert.equal(out.kind, 'recorded')
   }
@@ -170,12 +176,19 @@ describe('(a) a row leaves on a refutation only', () => {
     const by = { oracle: 'intra_tenant_rbac', persona: 'mia', verdict: judgedVerdictOf('open') }
     ledger.recordProve({
       attestedOwners: [],
+      wireObservedServedIdParams: [],
       ...op,
       ...by,
       reasonCode: 'baseline_already_authorized',
     })
     assert.deepEqual(single(), ['PATCH /orders/:id'])
-    ledger.recordProve({ attestedOwners: [], ...op, ...by, reasonCode: 'public_operation_veto' })
+    ledger.recordProve({
+      attestedOwners: [],
+      wireObservedServedIdParams: [],
+      ...op,
+      ...by,
+      reasonCode: 'public_operation_veto',
+    })
     assert.deepEqual(single(), [])
   })
 })
@@ -221,6 +234,7 @@ describe('(c) open_leads served_2xx', () => {
     const op = { origin: ORIGIN, method: 'PATCH', path: '/orders/7' }
     const judged = ledger.recordProve({
       attestedOwners: [],
+      wireObservedServedIdParams: [],
       ...op,
       ...by,
       verdict: judgedVerdictOf('open'),

@@ -30,6 +30,7 @@ import {
   type UnsentFormRow,
   type UnsentMutatingRow,
 } from './method-sibling-frontier.ts'
+import { isSameParams, spelledServedIdParamsOf, withServedIdParams } from './served-id-params.ts'
 import { canonicalLeaseArea, operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
 import { is2xx, type OpenOperationRow } from './unproved-operations.ts'
 
@@ -38,6 +39,8 @@ export interface FrontierOperation {
   readonly origin: CanonicalOrigin
   /** As the surface ledger keys it: a declared `?command=approve` or `?source_id` variant is its own operation. */
   readonly route: CanonicalOperationKey
+  /** `OpenOperationRow.wireObservedServedIdParams`: each distinct set on one route is a row and a lease of its own. */
+  readonly wireObservedServedIdParams: readonly string[]
 }
 
 /** One indexed source directory: raw counts over the files directly inside it. */
@@ -169,8 +172,9 @@ export function frontierItemsOf(f: {
   const operations = f.open.flatMap((row): OperationItem[] => {
     const at = surfaceOperationOf(row.method, row.pathTemplate, 'source')
     if (at === null) return []
-    const op = { origin: row.origin, route: at.key }
-    const sibling2xxPersonas = f.sibling2xxOf({ origin: row.origin, operation: at })
+    const { origin, wireObservedServedIdParams } = row
+    const op = { origin, route: at.key, wireObservedServedIdParams }
+    const sibling2xxPersonas = f.sibling2xxOf({ origin, operation: at })
     const answered = new Set(Object.keys(row.answeringPersonas).map(canonicalPersonaId))
     const untestedPersonas = f.personas.filter(p => !answered.has(canonicalPersonaId(p)))
     const isGetOnlyObject = at.method === 'GET' && getOnlyPlaces.has(placeOf(op))
@@ -181,7 +185,7 @@ export function frontierItemsOf(f: {
   const listed = new Set(
     f.open.flatMap(({ origin, method, pathTemplate }) => {
       const route = parseCanonicalOperationKey(`${method} ${pathTemplate}`)
-      return route === null ? [] : [nameOf({ origin, route })]
+      return route === null ? [] : [nameOf(bareOperation(origin, route))]
     }),
   )
   /** The row of an operation no earlier row names (a header and a form may both declare one). */
@@ -197,11 +201,11 @@ export function frontierItemsOf(f: {
         const route = parseCanonicalOperationKey(`${method} ${path}`)
         return route === null
           ? []
-          : siblingOf({ origin, route }, { kind: 'allow_header', exchangeId })
+          : siblingOf(bareOperation(origin, route), { kind: 'allow_header', exchangeId })
       }),
     ),
     ...f.unsentForms.flatMap(({ origin, op, exchangeId }) =>
-      siblingOf({ origin, route: op }, { kind: 'html_form_action', exchangeId }),
+      siblingOf(bareOperation(origin, op), { kind: 'html_form_action', exchangeId }),
     ),
   ]
   // A write some row already names on the path stands for it: that row says more than the `GET` alone does.
@@ -234,7 +238,7 @@ export function frontierItemsOf(f: {
     ...getOnlyObjects.flatMap(({ origin, path, statuses }): FrontierItem[] => {
       const route = parseCanonicalOperationKey(`GET ${path}`)
       if (route === null) return []
-      const op = { origin, route }
+      const op = bareOperation(origin, route)
       if (listed.has(nameOf(op)) || writePlaces.has(placeOf(op))) return []
       return [{ kind: 'get_only_path', op, statuses }]
     }),
@@ -261,10 +265,17 @@ export function claimOf(item: FrontierItem): FrontierClaim {
   }
 }
 
-const nameOf = ({ origin, route }: FrontierOperation): string => `${route} @${origin}`
+/** An operation no request showed a served-id parameter on. */
+const bareOperation = (
+  origin: CanonicalOrigin,
+  route: CanonicalOperationKey,
+): FrontierOperation => ({ origin, route, wireObservedServedIdParams: [] })
+
+const nameOf = ({ origin, route, wireObservedServedIdParams }: FrontierOperation): string =>
+  `${withServedIdParams(route, wireObservedServedIdParams)} @${origin}`
 
 /** The path an operation is on, its method and variant left out. */
-const placeOf = ({ origin, route }: FrontierOperation): string =>
+const placeOf = ({ origin, route }: Pick<FrontierOperation, 'origin' | 'route'>): string =>
   `${origin} ${operationPartsOf(route).template}`
 
 /** A claim's name, as its row prints it and `kovo-board claim` takes it back; unique per row, so it keys the lease. */
@@ -287,7 +298,7 @@ export function claimNameOf(c: FrontierClaim): string {
  */
 export function leadNamesOperation(
   lead: Pick<LeadAnchor, 'origin' | 'route'> & { readonly routePath: string | null },
-  { origin, route }: FrontierOperation,
+  { origin, route }: Pick<FrontierOperation, 'origin' | 'route'>,
 ): boolean {
   if (lead.route === null || (lead.origin !== null && lead.origin !== origin)) return false
   const { method, path } = splitLeadOperationKey(lead.route)
@@ -390,7 +401,7 @@ const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 
 /**
  * The row `text` names: `METHOD /path[?variant][ @origin]`, or a directory (`/repos/` allowed before it). A bare path also
- * names its one open variant; a spelled variant never names another one.
+ * names its one open variant; a spelled variant (a declared branch, or a served-id `?name=:id`) never names another one.
  */
 export function frontierItemNamed(items: readonly FrontierItem[], text: string): ClaimTarget {
   const cut = text.lastIndexOf(' @')
@@ -400,19 +411,20 @@ export function frontierItemNamed(items: readonly FrontierItem[], text: string):
   const at = surfaceOperationOf(method, path, 'source')
   if (at === null) return dirNamed(items, text)
   const { key: route, dispatch } = at
+  const params = spelledServedIdParamsOf(path)
   const operations = items.flatMap(item => {
     if (item.kind === 'source_dir' || (origin !== null && item.op.origin !== origin)) return []
-    return [{ item, op: item.op }]
+    const hasParams = isSameParams(params, item.op.wireObservedServedIdParams)
+    return hasParams || params.length === 0 ? [{ item, op: item.op, hasParams }] : []
   })
-  const exact = operations.filter(o => o.op.route === route)
-  const named =
-    exact.length > 0
-      ? exact
-      : operations.filter(
-          ({ op }) =>
-            (dispatch === '' || dispatch === operationPartsOf(op.route).dispatch) &&
-            operationMatchesLeadRoute({ origin, route }, { ...op, operationKey: op.route }),
-        )
+  const onRoute = operations.filter(o => o.op.route === route)
+  const exact = onRoute.filter(o => o.hasParams)
+  const onMatchingRoute = operations.filter(
+    ({ op }) =>
+      (dispatch === '' || dispatch === operationPartsOf(op.route).dispatch) &&
+      operationMatchesLeadRoute({ origin, route }, { ...op, operationKey: op.route }),
+  )
+  const named = [exact, onRoute, onMatchingRoute].find(rows => rows.length > 0) ?? []
   const [only, ...others] = named
   if (only === undefined)
     return refused(

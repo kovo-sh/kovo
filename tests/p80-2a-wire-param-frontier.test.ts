@@ -1,0 +1,324 @@
+/**
+ * One route, several object selectors (Rung 1, hermetic, `$0`): the open work keeps `(method, path template, query
+ * parameters that carried a served object id)` apart, so proving the object behind one parameter never closes another.
+ * Which parameter names an object is read off the wire alone: its value equals an id the app served before. Real loopback
+ * app, broker, egress, fact log, seam send, hop tap, verdict intake, surface ledger and board list; no internal mock.
+ */
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, it } from 'node:test'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import {
+  servedObjectIdsOf,
+  UNTRACKED_DISPOSABLE_OBJECTS,
+} from '../src/server/boundary/transport/run-disposable-objects.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import {
+  frontierItemNamed,
+  renderFrontierItem,
+} from '../src/server/engine/coding-swarm/board-frontier.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import {
+  recordProveVerdict,
+  RunSurfaceAdapter,
+} from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import {
+  parseSurfaceCheckpoint,
+  surfaceCheckpointOf,
+} from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import {
+  spelledServedIdParamsOf,
+  withServedIdParams,
+} from '../src/server/engine/coding-swarm/served-id-params.ts'
+import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { primedEventStore } from './helpers/primed-event-store.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+const brokerStore = primedEventStore('p80-2a-wire-param-frontier', after)
+
+/** SYNTHETIC ids the app serves: opaque, numeric and a plain word, so no shape tells one from a filter value. */
+const FIRST = 'obj_7f3a9c21d4'
+const SECOND = '90417'
+const SLUG = 'north-team'
+const PAGES: Readonly<Record<string, unknown>> = {
+  '/api/catalog': {
+    rows: [
+      { id: FIRST, state: 'active' },
+      { id: Number(SECOND) },
+      { id: SLUG, parent: 'unlisted' },
+    ],
+  },
+  '/api/late': { id: 'late-object' },
+}
+
+const server = createServer((req, res) => {
+  const { pathname } = new URL(req.url ?? '/', 'http://app.test')
+  res.writeHead(200, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(PAGES[pathname] ?? { ok: true }))
+})
+let origin = ''
+before(async () => {
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+after(async () => {
+  server.closeAllConnections()
+  await new Promise<void>(resolve => server.close(() => resolve()))
+})
+
+function egressCtx(factLog: HostFactLog): V9EgressCtx {
+  const grant: Grant = {
+    origin,
+    tier: 3,
+    maxRpsPerOrigin: 300,
+    allowLocalLab: true,
+    canRead: o => o === origin,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
+    audit: () => {},
+    personas: new Map(),
+  }
+  let n = 0
+  return {
+    host: {
+      runtime: liveHostRuntime,
+      signal: new AbortController().signal,
+      broker: new SealedRunBroker({ rejectUnauthorized: false, storage: brokerStore }),
+      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
+      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
+      trace: { count: () => {} },
+    },
+    run: { id: 'run-p80-2a', scopeRevision: 1 },
+    assignmentId: 'asg-p80-2a',
+    grant,
+    secrets: [],
+    metrics: { terminationReason: 'completed', probesSent: 0 },
+    recordedExchanges: [],
+    exchangeMeta: new Map(),
+    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
+    principalTiers: new Map(),
+    deadlineMs: Date.now() + 60_000,
+    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
+    factLog,
+  } as unknown as V9EgressCtx
+}
+
+/** One refutation per proof family every operation is asked. */
+const REFUTED = [
+  ['tenancy_canary', 'public_operation_veto'],
+  ['xss_stored', 'public_operation_veto'],
+  ['header_contract', 'public_operation_veto'],
+] as const
+
+function run() {
+  const factLog = new HostFactLog()
+  const ledger = new RunSurfaceLedger()
+  const adapter = new RunSurfaceAdapter({
+    target: origin,
+    ledger,
+    counter: () => {},
+    personas: [{ id: 'anonymous', authenticated: false }],
+    onAnomaly: () => {},
+  })
+  const transport = createV9BrokerTransport(egressCtx(factLog))
+  const seam = createTestExecutionSeam({
+    swarmRuntime: { factLog, persistSwarmLead: () => {} },
+    v9Transport: transport,
+  })
+  const st = createTestSeamBridgeState('run-p80-2a', seam)
+  const { send, servedIdParamsOf } = createSeamSend(
+    st,
+    new Set(),
+    hop => adapter.recordHop(hop),
+    transport,
+  )
+  const get = async (path: string): Promise<string> => {
+    const round = { kind: 'no_round', reason: 'test' } as const
+    const res = await send('anonymous', { method: 'GET', url: `${origin}${path}`, round })
+    assert.equal(res.status, 200)
+    return res.headers[EXCHANGE_ID_HEADER]!
+  }
+  /** Settle every family on the exchange a probe of its own drew. */
+  const prove = async (path: string): Promise<void> => {
+    const exchangeId = await get(path)
+    for (const [oracle, reasonCode] of REFUTED) {
+      const bumps: string[] = []
+      recordProveVerdict(
+        { ledger, factLog, servedIdParamsOf, bump: name => void bumps.push(name) },
+        {
+          ...({ confirmed: false, round: 1, failedStage: 'kernel_prove' } as const),
+          ...{ oracle, reasonCode },
+          decisive: {
+            probe: {
+              ...{ probeMethod: 'GET', dispatch: '', wireRoute: path.split('?', 1)[0]! },
+              ...{ probeAnchor: 'tagged', persona: 'anonymous', protocolOp: '' },
+              accessDecision: 'observed',
+            },
+          },
+        },
+        exchangeId,
+      )
+      assert.match(bumps.join(), /^surface\.prove_outcome\./)
+    }
+  }
+  /** The names `kovo-board open` prints on `path`. */
+  const open = (path = '/api/items'): string[] =>
+    adapter
+      .frontier()
+      .map(item => renderFrontierItem(item, 'open').split('\t')[1]!)
+      .filter(name => name.startsWith(`GET ${path}`))
+      .map(name => name.replace(` @${origin}`, ''))
+      .sort()
+  return { adapter, ledger, factLog, servedIdParamsOf, get, prove, open }
+}
+
+const ALPHA = 'GET /api/items?alpha=:id'
+const BETA = 'GET /api/items?beta=:id'
+const BOTH = 'GET /api/items?alpha=:id&beta=:id'
+
+describe('the open work of one route', () => {
+  it('keeps two served-id parameters apart until each is proved', async () => {
+    const s = run()
+    await s.get('/api/catalog')
+    await s.get(`/api/items?alpha=${FIRST}`)
+    await s.get(`/api/items?beta=${SECOND}`)
+    assert.deepEqual(s.open(), [ALPHA, BETA])
+    await s.prove(`/api/items?alpha=${FIRST}`)
+    assert.deepEqual(s.open(), [BETA], 'proving alpha closes alpha alone')
+    const { open_operations, unproved_single_persona_2xx } = s.adapter.coverage()
+    for (const rows of [open_operations, unproved_single_persona_2xx]) {
+      const params = rows
+        .filter(r => ('op' in r ? r.op : r.pathTemplate).endsWith('/api/items'))
+        .map(r => r.wireObservedServedIdParams)
+      assert.deepEqual(params, [['beta']])
+    }
+    await s.prove(`/api/items?beta=${SLUG}`)
+    assert.deepEqual(s.open(), [], 'another served object in the same parameter is the same row')
+  })
+
+  it('has a row per combination, however many parameters and in whatever order', async () => {
+    const s = run()
+    await s.get('/api/catalog')
+    await s.get(`/api/items?beta=${SECOND}&alpha=${FIRST}`)
+    await s.get(`/api/items?alpha=${SECOND}&page=1&beta=${FIRST}`)
+    await s.get(`/api/items?alpha=${FIRST}`)
+    await s.get(`/api/items?gamma=${SLUG}&beta=${FIRST}&alpha=${SECOND}`)
+    const three = 'GET /api/items?alpha=:id&beta=:id&gamma=:id'
+    assert.deepEqual(s.open(), [ALPHA, BOTH, three])
+    await s.prove(`/api/items?alpha=${FIRST}&beta=${SECOND}`)
+    assert.deepEqual(s.open(), [ALPHA, three])
+    await s.prove(`/api/items?alpha=${FIRST}`)
+    assert.deepEqual(s.open(), [three])
+  })
+
+  it('never splits on a value the app served as no object id', async () => {
+    const s = run()
+    await s.get('/api/catalog')
+    // `active` and `unlisted` were served, but not as an object's own id.
+    for (const query of ['', '?filter=active', '?page=2', '?alpha=not-served', '?q=unlisted'])
+      await s.get(`/api/items${query}`)
+    assert.deepEqual(s.open(), ['GET /api/items'])
+    await s.prove('/api/items?page=3')
+    assert.deepEqual(s.open(), [])
+  })
+
+  it('reads an id as served only from an earlier answer', async () => {
+    const s = run()
+    await s.get('/api/late?alpha=late-object')
+    assert.deepEqual(
+      s.open('/api/late'),
+      ['GET /api/late'],
+      'its own answer is the first to show it',
+    )
+    await s.get('/api/late?alpha=late-object')
+    assert.deepEqual(s.open('/api/late'), ['GET /api/late', 'GET /api/late?alpha=:id'])
+  })
+
+  it('is claimed by the name each row prints; a bare path never picks one of several', async () => {
+    const s = run()
+    await s.get('/api/catalog')
+    await s.get(`/api/items?alpha=${FIRST}`)
+    const claim = (text: string) => frontierItemNamed(s.adapter.frontier(), text)
+    assert.equal(claim('GET /api/items').kind, 'found', 'the one open variant')
+    await s.get(`/api/items?beta=${SECOND}`)
+    for (const [name, params] of [
+      [ALPHA, ['alpha']],
+      [`${BETA} @${origin}`, ['beta']],
+    ] as const) {
+      const out = claim(name)
+      assert.ok(out.kind === 'found' && out.item.kind === 'operation', name)
+      assert.deepEqual(out.item.op.wireObservedServedIdParams, params)
+    }
+    assert.match(JSON.stringify(claim('GET /api/items')), /names several rows/)
+    assert.match(JSON.stringify(claim('GET /api/items?gamma=:id')), /is no row of kovo-board open/)
+  })
+
+  it("never lends a readback's parameters to the browser's own request, which is stamped without a query", async () => {
+    const { ledger, factLog, servedIdParamsOf, get } = run()
+    await get('/api/catalog')
+    const readback = await get(`/api/items?alpha=${FIRST}`)
+    assert.deepEqual(servedIdParamsOf(readback), ['alpha'])
+    const navigatedTarget = { origin, method: 'POST', path: '/api/email', persona: null }
+    const receipt = { exchangeIds: [readback], navigatedTarget }
+    recordProveVerdict(
+      { ledger, factLog, servedIdParamsOf, bump: () => {} },
+      {
+        ...({ confirmed: true, oracle: 'browser_csrf', round: 2 } as const),
+        ...{ pathTemplate: '/api/email', probeMethod: 'POST' },
+        receipt: { round1: receipt, round2: receipt },
+      },
+      readback,
+    )
+    const proved = ledger
+      .snapshot()
+      .operations.flatMap(o =>
+        o.proofs.map(p => [o.identity.operation.template, p.wireObservedServedIdParams]),
+      )
+    assert.deepEqual(proved, [['/api/email', []]])
+  })
+
+  it('stays split when the run resumes from its checkpoint', async () => {
+    const s = run()
+    await s.get('/api/catalog')
+    await s.get(`/api/items?beta=${SECOND}`)
+    await s.prove(`/api/items?alpha=${FIRST}`)
+    const saved = JSON.stringify(surfaceCheckpointOf(s.ledger.snapshot()))
+    for (const id of [FIRST, SECOND]) assert.ok(!saved.includes(id), 'names only, never a value')
+    const read = parseSurfaceCheckpoint(JSON.parse(saved))
+    assert.ok(read.kind === 'loaded')
+    const resumed = run()
+    resumed.ledger.restore(read.surface)
+    assert.deepEqual(resumed.open(), [BETA])
+  })
+})
+
+describe('the spelling of a row', () => {
+  it('round-trips beside a declared branch, a protocol op and a name that needs encoding', () => {
+    for (const op of ['GET /items', 'GET /items/new?source_id', 'POST /rpc#gql:query:item']) {
+      const params = ['filter[owner]', 'x y']
+      assert.deepEqual(spelledServedIdParamsOf(withServedIdParams(op, params)), params, op)
+      assert.equal(withServedIdParams(op, []), op)
+    }
+    assert.equal(
+      withServedIdParams('POST /rpc#gql:query:item', ['alpha']),
+      'POST /rpc?alpha=:id#gql:query:item',
+    )
+  })
+
+  it('takes object ids verbatim, and never a number the decode rounded', () => {
+    const rounded = JSON.parse('{"id": 9007199254740993}')
+    assert.deepEqual(servedObjectIdsOf([{ id: SLUG }, { nested: { uuid: 7 } }, rounded]), [
+      SLUG,
+      '7',
+    ])
+  })
+})

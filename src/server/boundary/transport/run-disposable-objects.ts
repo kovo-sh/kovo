@@ -114,16 +114,15 @@ function isJsonRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** Whatever `obj` holds under its own self-ID keys. */
+const ownSelfIdFields = (obj: Record<string, unknown>): unknown[] =>
+  Object.keys(obj)
+    .filter(isSelfIdKey)
+    .map(key => obj[key])
+
 /** Self-ID values held directly by `obj` (own properties). */
-function ownSelfIds(obj: Record<string, unknown>): string[] {
-  const ids: string[] = []
-  for (const key of Object.keys(obj)) {
-    if (!isSelfIdKey(key) || !Object.hasOwn(obj, key)) continue
-    const id = idValue(obj[key])
-    if (id !== null) ids.push(id)
-  }
-  return ids
-}
+const ownSelfIds = (obj: Record<string, unknown>): string[] =>
+  ownSelfIdFields(obj).flatMap(value => idValue(value) ?? [])
 
 /** Breadth-first walk over every JSON object in `root`, one object depth at a time (arrays are transparent). */
 function objectLayers(root: unknown): Record<string, unknown>[][] {
@@ -153,6 +152,18 @@ function objectLayers(root: unknown): Record<string, unknown>[][] {
 /** Every self-ID value at any object depth (read taint). */
 function allSelfIds(root: unknown): string[] {
   return objectLayers(root).flatMap(layer => layer.flatMap(ownSelfIds))
+}
+
+/**
+ * Every object ID a decoded response served, verbatim and of any shape (a slug is an ID too): for exact comparison only.
+ * A number the decode may have rounded names no object.
+ */
+export function servedObjectIdsOf(json: unknown): string[] {
+  const fields = objectLayers(json).flatMap(layer => layer.flatMap(ownSelfIdFields))
+  return fields.flatMap(value => {
+    if (typeof value === 'string') return value === '' ? [] : [value]
+    return Number.isSafeInteger(value) ? [String(value)] : []
+  })
 }
 
 /** Does `obj` itself hold a self-ID number the JSON decode may have rounded? */

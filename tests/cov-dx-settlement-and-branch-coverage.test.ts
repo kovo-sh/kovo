@@ -31,6 +31,7 @@ import {
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -239,7 +240,10 @@ function surface(t: TestContext) {
       } as const
       const bumps: string[] = []
       recordProveVerdict(
-        { ledger, factLog, bump: name => void bumps.push(name) },
+        {
+          ...{ ledger, factLog, servedIdParamsOf: servedIdParamsReader(factLog) },
+          bump: name => void bumps.push(name),
+        },
         {
           ...({ confirmed: false, round: 1, failedStage: 'kernel_prove' } as const),
           ...{ oracle, reasonCode, decisive: { probe } },

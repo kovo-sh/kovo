@@ -36,6 +36,7 @@ function openRows(sent: readonly Sent[], judged = true) {
       authenticated: true,
       status,
       locationTemplate: to ?? null,
+      wireObservedServedIdParams: [],
       workerId: 'w1',
       roundId: `r-${i}`,
       liveExemplar: null,
@@ -46,6 +47,7 @@ function openRows(sent: readonly Sent[], judged = true) {
   if (judged) {
     const out = ledger.recordProve({
       attestedOwners: [],
+      wireObservedServedIdParams: [],
       origin: A,
       method: 'DELETE',
       path: '/api/items/7',

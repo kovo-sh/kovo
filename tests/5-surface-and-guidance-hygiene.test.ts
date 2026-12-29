@@ -33,7 +33,13 @@ function surface() {
   const answer = (op: string, status: number, persona = 'principal_a') => {
     const [method = '', path = ''] = op.split(' ')
     const by = { exchangeId: `ex-${++n}`, persona, authenticated: true, status }
-    const at = { locationTemplate: null, workerId: 'w1', roundId: `r${n}`, liveExemplar: null }
+    const at = {
+      locationTemplate: null,
+      wireObservedServedIdParams: [],
+      workerId: 'w1',
+      roundId: `r${n}`,
+      liveExemplar: null,
+    }
     const universe = { kind: 'canonical' } as const
     const out = ledger.recordExchange({ origin: A, method, path, universe, ...by, ...at })
     assert.equal(out.kind, 'recorded')
@@ -53,7 +59,15 @@ function surface() {
       reasonCode: 'public_operation_veto',
     }
     assert.equal(
-      ledger.recordProve({ attestedOwners: [], origin: A, method, path, verdict, ...by }).kind,
+      ledger.recordProve({
+        attestedOwners: [],
+        wireObservedServedIdParams: [],
+        origin: A,
+        method,
+        path,
+        verdict,
+        ...by,
+      }).kind,
       'recorded',
     )
   }
@@ -121,6 +135,7 @@ describe('unproved_delete_beside_collection_403', () => {
     const rowOf = (collection: string) => ({
       op: `DELETE ${collection}/:id`,
       origin: A,
+      wireObservedServedIdParams: [],
       collection,
       refusedPersonas: ['principal_b'],
     })

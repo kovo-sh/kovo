@@ -58,7 +58,13 @@ function surface() {
     board,
     answer: (op: string, persona: string, status: number, to: string | null = null) => {
       const id = `x${++n}`
-      const by = { persona, authenticated: true, status, locationTemplate: to }
+      const by = {
+        persona,
+        authenticated: true,
+        status,
+        locationTemplate: to,
+        wireObservedServedIdParams: [],
+      }
       const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
       const universe = { kind: 'canonical' } as const
       const out = ledger.recordExchange({
@@ -73,7 +79,13 @@ function surface() {
     judge: (op: string, persona: string, oracle: string, verdict = REJECTED) => {
       const by = { oracle, persona, verdict, reasonCode: 'public_operation_veto' }
       assert.equal(
-        ledger.recordProve({ attestedOwners: [], origin: ORIGIN, ...splitOp(op), ...by }).kind,
+        ledger.recordProve({
+          attestedOwners: [],
+          wireObservedServedIdParams: [],
+          origin: ORIGIN,
+          ...splitOp(op),
+          ...by,
+        }).kind,
         'recorded',
       )
     },
@@ -114,6 +126,7 @@ describe('the open operations', () => {
       method: 'POST',
       pathTemplate: '/orders',
       origin: at,
+      wireObservedServedIdParams: [],
       answeringPersonas: { mia: [302] },
       personaCoverage: 'redirect_only',
       redirectLocations: ['/orders/:id'],

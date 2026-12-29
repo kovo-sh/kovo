@@ -21,6 +21,7 @@ import {
   spellingOf,
   transportOf,
 } from '../src/server/engine/coding-swarm/surface-spelling.ts'
+import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
@@ -35,6 +36,7 @@ function seededLedger(): RunSurfaceLedger {
     persona: 'alice',
     status: 200,
     locationTemplate: null,
+    wireObservedServedIdParams: [],
     workerId: 'w1',
     roundId: 'r1',
     exchangeId: 'ex-1',
@@ -143,7 +145,9 @@ describe('verdict intake', () => {
     const ledger = seededLedger()
     const before = JSON.stringify(ledger.snapshot())
     const bumps: string[] = []
-    const deps = { ledger, factLog: new HostFactLog(), bump: (n: string) => void bumps.push(n) }
+    const factLog = new HostFactLog()
+    const servedIdParamsOf = servedIdParamsReader(factLog)
+    const deps = { ledger, factLog, servedIdParamsOf, bump: (n: string) => void bumps.push(n) }
     const outcome = {
       confirmed: false,
       round: 1,

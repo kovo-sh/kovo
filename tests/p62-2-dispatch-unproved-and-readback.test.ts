@@ -51,7 +51,13 @@ function rootOver(dirs: readonly string[]) {
   const refuse = (path: string, origin = A, method = 'GET'): void => {
     const id = `ex-${++n}`
     const by = { exchangeId: id, persona: 'bob', authenticated: true, status: 403 }
-    const round = { workerId: 'w1', roundId: id, liveExemplar: null, locationTemplate: null }
+    const round = {
+      workerId: 'w1',
+      roundId: id,
+      liveExemplar: null,
+      locationTemplate: null,
+      wireObservedServedIdParams: [],
+    }
     const universe = { kind: 'canonical' } as const
     const sent = ledger.recordExchange({ origin, method, path, ...by, ...round, universe })
     assert.equal(sent.kind, 'recorded')

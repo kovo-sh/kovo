@@ -13,6 +13,7 @@ import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { attestedOperationOf } from './prove-rejection-disposition.ts'
 import { navigatedTargetOf } from './seam-verdict-target-route.ts'
+import type { ServedIdParamsOf } from './served-id-params.ts'
 
 /** The request a verdict was decided on: a confirmed proof's navigated cross-site one, else its decisive exchange. */
 function sentRequestOf(
@@ -23,6 +24,8 @@ function sentRequestOf(
   readonly origin: string
   readonly pathAndQuery: string
   readonly actor: string | null
+  /** `null`: the browser's own request, stamped without a query, so it attests no served-id parameter. */
+  readonly exchangeId: string | null
 } | null {
   const navigated = outcome.confirmed ? navigatedTargetOf(outcome) : null
   if (navigated !== null)
@@ -30,6 +33,7 @@ function sentRequestOf(
       origin: navigated.origin,
       pathAndQuery: navigated.path,
       actor: navigated.persona,
+      exchangeId: null,
     }
   return probeExchangeId === null ? null : (factLog.getExchange(probeExchangeId) ?? null)
 }
@@ -43,10 +47,12 @@ export function recordProveVerdict(
   {
     ledger,
     factLog,
+    servedIdParamsOf,
     bump,
   }: {
     readonly ledger: RunSurfaceLedger
     readonly factLog: Pick<HostFactLog, 'getExchange'>
+    readonly servedIdParamsOf: ServedIdParamsOf
     readonly bump: (name: string) => void
   },
   outcome: ProofScriptOutcome,
@@ -63,6 +69,7 @@ export function recordProveVerdict(
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
     persona: sent.actor ?? ANONYMOUS_PERSONA,
     attestedOwners: outcome.attestedOwners ?? [],
+    wireObservedServedIdParams: sent.exchangeId === null ? [] : servedIdParamsOf(sent.exchangeId),
     verdict,
     reasonCode: classifyProveSettlement(outcome).reasonCode,
   })

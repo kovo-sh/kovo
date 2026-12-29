@@ -63,7 +63,7 @@ async function settle(t: Pick<TestContext, 'after'>, probeStatus: number, script
   const factLog = {
     getExchange: () => ({ origin, actor: 'peer' }) as Partial<HostExchangeFact>,
   } as unknown as Pick<HostFactLog, 'getExchange'>
-  recordProveVerdict({ ledger, factLog, bump: () => {} }, out, 'probe')
+  recordProveVerdict({ ledger, factLog, servedIdParamsOf: () => [], bump: () => {} }, out, 'probe')
   const proofs = ledger.snapshot().operations.flatMap(o => o.proofs)
   const dump = JSON.stringify(out)
   assert.equal(out.confirmed, false, dump)

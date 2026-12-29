@@ -504,7 +504,7 @@ export class RunSurfaceAdapter {
   /** Record one answer of an operation, and what its tapped hop shows beside it (a refused answer is counted). */
   private sight(
     identity: OperationIdentity,
-    s: Omit<SurfaceAnswer, 'authenticated' | 'phase' | 'universe'>,
+    s: Omit<SurfaceAnswer, 'authenticated' | 'phase' | 'universe' | 'wireObservedServedIdParams'>,
     hop: RouteHop | undefined,
   ): void {
     const { origin, operation } = identity
@@ -517,6 +517,7 @@ export class RunSurfaceAdapter {
       ...s,
       // No tapped hop, no attested universe: the answer stays a fact and is compared with none.
       universe: hop?.fork ?? { kind: 'unattested' },
+      wireObservedServedIdParams: hop?.wireObservedServedIdParams ?? [],
       authenticated,
       liveExemplar: hop === undefined ? null : liveExemplarOf(hop),
     })

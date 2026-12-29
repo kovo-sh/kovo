@@ -8,7 +8,7 @@ import type { BoardLeadRow } from './board-lead-lifecycle.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 import { servedPersonasOf, type UnprovedOperationRow } from './unproved-operations.ts'
 
-/** One such lead: `op` is the route it names, `origin` the one that answered. */
+/** One such lead: `op` is the route it names (never a served-id parameter), `origin` the one that answered. */
 export interface ServedLeadRow extends UnprovedOperationRow {
   readonly seq: number
 }
@@ -30,6 +30,8 @@ export function servedLeadRowsOf(
         { origin: identity.origin, operationKey: identity.operation.key },
       ),
     )
-    return hit === undefined ? [] : [{ seq, op: route, origin: hit.identity.origin }]
+    return hit === undefined
+      ? []
+      : [{ seq, op: route, origin: hit.identity.origin, wireObservedServedIdParams: [] }]
   })
 }

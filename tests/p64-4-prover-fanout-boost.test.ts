@@ -175,6 +175,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       method: 'GET',
       pathTemplate: '/reports',
       origin: toCanonicalOrigin(TARGET)!,
+      wireObservedServedIdParams: [],
       answeringPersonas: { ada: [200, 403] },
       personaCoverage: 'single_persona_2xx',
       redirectLocations: ['/sign-in'],

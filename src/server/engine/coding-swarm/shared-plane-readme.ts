@@ -181,8 +181,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      "locationTemplate, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
-      'proofs: [{phase, oracle, persona, attestedOwners, ' +
+      "locationTemplate, wireObservedServedIdParams, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
+      'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
@@ -192,7 +192,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unproved_redirect_only: [{op, origin, access, personas, locations}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], ' +
       'partly_judged: [{op, origin, judged: [family], unproved: [family], unjudgedPersonas}], ' +
-      'open_operations: [{method, pathTemplate, origin, answeringPersonas, personaCoverage, redirectLocations, ' +
+      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], outstandingProofFamilies}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
@@ -200,7 +200,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null, ' +
       'source_dirs: [{dir, readFiles, indexedFiles, anchoredFiles}]|null} ' +
-      '(unproved_*: no access-control prove of this run settled it (confirmed, or refuted: a reject that faults only its ' +
+      '(wireObservedServedIdParams: the query parameters sent with the id of an object the app had already served; every ' +
+      'unproved_*, partly_judged and open_operations row has it, one row per distinct set, each proved on its own, and ' +
+      'kovo-board open spells it ?name=:id; ' +
+      'unproved_*: no access-control prove of this run settled it (confirmed, or refuted: a reject that faults only its ' +
       'own attempt settles nothing), or none sent as some persona it answered 2xx (unjudgedPersonas); refusedElsewhere: those of them another operation answered 403; ' +
       'partly_judged: some proof family is settled there, and those in unproved, or unjudgedPersonas, are still open; ' +
       'otherPersonas: answered there, never 2xx; ' +

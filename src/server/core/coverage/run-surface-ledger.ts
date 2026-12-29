@@ -86,13 +86,21 @@ export function answersByUniverse(
  * live target's.
  */
 const answerSlot = (a: SurfaceAnswer): string =>
-  JSON.stringify([a.phase, universeSlot(a.universe), a.persona, a.status, a.locationTemplate])
+  JSON.stringify([
+    a.phase,
+    universeSlot(a.universe),
+    a.persona,
+    a.status,
+    a.locationTemplate,
+    a.wireObservedServedIdParams,
+  ])
 const proofSlot = (p: SurfaceProof): string =>
   JSON.stringify([
     p.phase,
     p.oracle,
     p.persona,
     p.attestedOwners.toSorted(),
+    p.wireObservedServedIdParams,
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
     p.verdict.kind === 'confirmed' ? p.verdict.receiptId : null,

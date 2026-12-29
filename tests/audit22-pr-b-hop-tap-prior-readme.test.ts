@@ -130,6 +130,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       redirectLocationTemplate: null,
       allowedMethods: [],
       formActions: [],
+      wireObservedServedIdParams: [],
     })
   })
 

@@ -48,7 +48,13 @@ function surface() {
     ledger,
     answer: (op: string, persona: string, status: number) => {
       const id = `x${++n}`
-      const by = { persona, authenticated: persona !== 'anonymous', status, locationTemplate: null }
+      const by = {
+        persona,
+        authenticated: persona !== 'anonymous',
+        status,
+        locationTemplate: null,
+        wireObservedServedIdParams: [],
+      }
       const round = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
       const universe = { kind: 'canonical' } as const
       const out = ledger.recordExchange({ origin: A, ...splitOp(op), ...by, ...round, universe })
@@ -63,7 +69,13 @@ function surface() {
     ) => {
       const by = { oracle, persona, verdict, reasonCode }
       assert.equal(
-        ledger.recordProve({ attestedOwners: [], origin: A, ...splitOp(op), ...by }).kind,
+        ledger.recordProve({
+          attestedOwners: [],
+          wireObservedServedIdParams: [],
+          origin: A,
+          ...splitOp(op),
+          ...by,
+        }).kind,
         'recorded',
       )
     },
@@ -102,6 +114,7 @@ describe('an access verdict answers for its own persona', () => {
       {
         op: OP,
         origin: A,
+        wireObservedServedIdParams: [],
         judged: ['authz'],
         unproved: ['input_execution', 'header_contract'],
         unjudgedPersonas: ['ada'],

@@ -30,6 +30,7 @@ import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { redirectLocationTemplateOf } from '../../core/http/redirect-location.ts'
 import { allowedMethodsOf } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
+import type { ServedIdParamsOf } from './served-id-params.ts'
 import { countHostMarkers } from './shared-plane-surface.ts'
 
 /** Who sent a hop: a hop attributed at once (floor, proof round, direct send), or one its explore round claims. */
@@ -62,6 +63,8 @@ export interface RouteHop {
   readonly allowedMethods: readonly string[]
   /** The operations the answered page's `<form>`s submit to, scrubbed and spelled as a sent hop is (`[]`: none). */
   readonly formActions: readonly OperationSpelling[]
+  /** The query parameters that carried the id of an object the app had already served (`servedIdParamsReader`). */
+  readonly wireObservedServedIdParams: readonly string[]
   readonly exchangeId: string
 }
 
@@ -156,6 +159,7 @@ export interface AnsweredHop {
   readonly responseBody: string
   readonly exchangeId: string
   readonly operationKeyOf: (exchangeId: string) => string | null
+  readonly servedIdParamsOf: ServedIdParamsOf
 }
 
 /**
@@ -261,6 +265,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     allowedMethods:
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),
     formActions: formActionsOf(h, mints, bump),
+    wireObservedServedIdParams: h.servedIdParamsOf(exchangeId),
     exchangeId,
   }
 }

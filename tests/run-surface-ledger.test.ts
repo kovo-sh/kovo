@@ -31,6 +31,7 @@ const sighting = (exchangeId: string, persona: string, status: number) => ({
   status,
   authenticated: persona !== 'anonymous',
   locationTemplate: null,
+  wireObservedServedIdParams: [],
   workerId: 'w1',
   roundId: 'r1',
 })
@@ -258,6 +259,7 @@ const prove = (outcome: 'confirmed' | 'open', receiptId?: string) => ({
   oracle: 'cross_tenant_read',
   persona: 'bob',
   attestedOwners: [],
+  wireObservedServedIdParams: [],
   verdict: judgedVerdictOf(outcome, receiptId),
   reasonCode: null,
 })

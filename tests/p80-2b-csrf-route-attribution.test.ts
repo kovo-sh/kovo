@@ -36,6 +36,7 @@ import {
   outcomeTargetRouteOf,
   targetRouteFieldsOf,
 } from '../src/server/engine/coding-swarm/seam-verdict-target-route.ts'
+import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import {
   bindLiveSeamBrowser,
   bindLiveSeamCrossSiteOrigin,
@@ -258,7 +259,9 @@ describe('a live browser_csrf verdict names the navigated write (real Chromium)'
 
       const ledger = new RunSurfaceLedger()
       const bumps: string[] = []
-      recordProveVerdict({ ledger, factLog, bump: n => void bumps.push(n) }, out, null)
+      const servedIdParamsOf = servedIdParamsReader(factLog)
+      const bump = (n: string) => void bumps.push(n)
+      recordProveVerdict({ ledger, factLog, servedIdParamsOf, bump }, out, null)
       assert.deepEqual(bumps, ['surface.prove_outcome.confirmed'])
       const proved = ledger.snapshot().operations.filter(o => o.proofs.length > 0)
       assert.deepEqual(

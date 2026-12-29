@@ -35,7 +35,13 @@ function surface() {
   return {
     answer: (op: string, persona: string, status: number, to: string | null = null) => {
       const id = `x${++n}`
-      const by = { persona, authenticated: true, status, locationTemplate: to }
+      const by = {
+        persona,
+        authenticated: true,
+        status,
+        locationTemplate: to,
+        wireObservedServedIdParams: [],
+      }
       const at = { exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null }
       const universe = { kind: 'canonical' } as const
       const out = ledger.recordExchange({ ...spelled(op), ...by, ...at, universe })
@@ -45,7 +51,12 @@ function surface() {
       const verdict = { kind: 'kernel_judged', outcome: 'open' } as const
       const proof = { oracle: 'tenancy_canary', persona, verdict, reasonCode }
       assert.equal(
-        ledger.recordProve({ attestedOwners: [], ...spelled(op), ...proof }).kind,
+        ledger.recordProve({
+          attestedOwners: [],
+          wireObservedServedIdParams: [],
+          ...spelled(op),
+          ...proof,
+        }).kind,
         'recorded',
       )
     },
