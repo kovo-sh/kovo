@@ -283,6 +283,19 @@ const refusedForm = (cause: SignInCause, { stop, secret }: SignInFacts): boolean
   stop.code === 'INVALID_CREDENTIALS' &&
   secret.kind === 'secret_answered'
 
+/** Whether one of `exchanges` is an answer to the typed secret, and no failure of the server itself. */
+async function answeredSecret(
+  exchanges: readonly CapturedExchange[],
+  { account, typedSecrets, responderOf }: FailedSignIn,
+): Promise<boolean> {
+  const judged = exchanges.filter(({ status = 0 }) => status < 500)
+  const { kind } = await typedSecretAnswer({
+    ...{ exchanges: judged, sinceTyped: { exchanges: judged, whole: true } },
+    ...{ account, secrets: typedSecrets, responderOf },
+  })
+  return kind === 'secret_answered'
+}
+
 /** The error to throw for a sign-in that failed on an open page. */
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
   const { page, step, policy, observer, blocks, typed, responderOf, providerSearch } = failed
@@ -297,7 +310,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
         ? blocks.unresolvedNavigation()
         : null
   const notRunning = labAppNotRunning(navigation, policy)
-  const { exchanges, sinceTyped } = await observer.settleCustody()
+  const { exchanges, sinceTyped, sinceNetworkChange } = await observer.settleCustody()
   const secrets = failed.secretsIn(exchanges)
   const { everywhere } = hiddenValues(secrets, typed)
   const seen = await observeSignInPage(
@@ -311,12 +324,20 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     },
     everywhere,
   )
+  const stop = stopOf(failed.error, everywhere)
   const known: SignInFacts = {
-    ...{ step, stop: stopOf(failed.error, everywhere), notRunning, opening, codeTyped, mailed },
+    ...{ step, stop, notRunning, opening, codeTyped, mailed },
     ...{ inputs: seen.inputs, showedNone: seen.showedNone, provider: blocks.provider() },
     errorResponses: signInErrorResponses({ exchanges, typed, responderOf, secrets }),
     blockedRequests: blocks.blockedRequests(everywhere),
     networkChanged,
+    // A code works once: the lost request may have used it up, so its refusal may follow from the change.
+    refusedSinceChange:
+      networkChanged &&
+      !codeTyped &&
+      stop.kind === 'told' &&
+      stop.code === 'INVALID_CREDENTIALS' &&
+      (await answeredSecret(sinceNetworkChange, failed)),
     limited: signInRateLimit({ exchanges, typed, responderOf, secrets }),
     secret: await typedSecretAnswer({
       ...{ exchanges, sinceTyped, account: failed.account, secrets: failed.typedSecrets },

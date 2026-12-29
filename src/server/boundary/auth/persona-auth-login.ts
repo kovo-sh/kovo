@@ -381,7 +381,7 @@ export async function browserLoginStrategy(
       },
     })
     browser = fresh
-    network.attach(fresh.context)
+    network.attach(fresh.context, fresh.observer.observeNetworkChange)
     const navRes = await fresh.page
       .goto(validatedLoginUrl, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs })
       .catch((error: unknown) => {
