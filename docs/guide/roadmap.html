@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kovo Platform Roadmap — Kovo Docs</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script>(function(){try{var p=localStorage.getItem('kovo-rfd-theme');document.documentElement.dataset.theme=(p==='light'||p==='dark')?p:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(_){document.documentElement.dataset.theme='dark';}})();</script>
+<link rel="stylesheet" href="./rfd.css">
+</head>
+<body>
+
+<kovo-topbar active="roadmap"></kovo-topbar>
+
+<section class="rfd-hero">
+  <div class="container">
+    <div class="rfd-hero-inner">
+      <h1>Kovo Platform Roadmap</h1>
+      <p class="rfd-hero-sub">What Kovo supports today and what is on the roadmap.</p>
+    </div>
+  </div>
+</section>
+
+<div class="rfd-body-wrap">
+  <div class="container">
+    <div class="rfd-body-cols">
+      <article class="asciidoc-body">
+        <kovo-coverage-matrix></kovo-coverage-matrix>
+
+<h2 id="databases"><span class="sec-num">1.</span>Databases</h2>
+
+<p>Today, Kovo's database snapshots and row-diff tracking cover three SQL databases: <strong>PostgreSQL</strong>, <strong>MySQL / MariaDB</strong>, and file-backed <strong>SQLite</strong>. Other primary datastores can still be tested through HTTP responses, but write-only mutations without a readback endpoint cannot be verified yet.</p>
+
+<kovo-example title-html="Example: Why write-only bugs on MongoDB or Redis are harder to prove today" tag="Non-SQL gap" caption="When an endpoint writes to MongoDB or Redis and returns an empty <code>204 No Content</code> with no GET endpoint exposing the changed field:">
+<pre><code class="language-kovo">1. Cloning check:   App uses MongoDB, so Kovo runs against the single container without DB snapshots.
+2. Row-diff check:  No database diff sensor exists to confirm a document changed.
+3. Result:          Without an HTTP readback showing the change, Kovo drops the lead rather than guessing.</code></pre>
+</kovo-example>
+
+<ul>
+<li><strong>On the roadmap:</strong> MongoDB, DocumentDB, Redis/Valkey/Memcached (when used as primary storage), SQL Server (MSSQL), Oracle, DynamoDB, Firestore, Convex, Cassandra, ClickHouse, Neo4j, and Elasticsearch.</li>
+<li><strong>SQLite edge cases:</strong> SQLite files stored on a temporary RAM disk (<code>tmpfs</code>) or owned by root cannot be snapshotted cleanly yet.</li>
+<li><strong>In-memory apps:</strong> Apps that keep all state in process RAM cannot be cloned per test, so tests run sequentially and face more state-interference skips.</li>
+</ul>
+
+<h2 id="saas"><span class="sec-num">2.</span>Third-Party Mocks</h2>
+
+<p>Offline test labs isolate your app from real external APIs using built-in local fakes (SMTP mail, local OIDC sign-in, local Supabase) plus offline mocks for common SaaS vendors (auto-synced from source).</p>
+
+<p><div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th>Offline Mock</th><th>Verified Coverage</th><th>Status</th></tr></thead><tbody><tr><td><strong>AWS (S3 + Core)</strong></td><td>23 API calls passing</td><td><span class="tag-mono warn">5 gaps remaining</span></td></tr><tr><td><strong>Clerk</strong></td><td>12 API calls passing</td><td><span class="tag-mono warn">4 gaps remaining</span></td></tr><tr><td><strong>GitHub</strong></td><td>14 API calls passing</td><td><span class="tag-mono">Full offline parity</span></td></tr><tr><td><strong>Resend</strong></td><td>3 API calls passing</td><td><span class="tag-mono warn">5 gaps remaining</span></td></tr><tr><td><strong>Slack</strong></td><td>13 API calls passing</td><td><span class="tag-mono warn">1 gap remaining</span></td></tr><tr><td><strong>Stripe</strong></td><td>60 API calls passing</td><td><span class="tag-mono">Full offline parity</span></td></tr></tbody></table></div></p>
+
+<kovo-example title-html="View the 15 specific API calls still missing from offline mocks" tag="Auto-synced gaps" caption="Extracted automatically from Kovo's offline mock compatibility suite on every build.">
+<ul style="margin:0;padding-left:20px;font-size:13.5px;"><li><strong>AWS (S3 + Core):</strong> SQS SendMessage + ReceiveMessage (JSON protocol) (not yet mocked)</li>
+<li><strong>AWS (S3 + Core):</strong> STS GetCallerIdentity (not yet mocked)</li>
+<li><strong>AWS (S3 + Core):</strong> KMS Encrypt + Decrypt (not yet mocked)</li>
+<li><strong>AWS (S3 + Core):</strong> Cognito InitiateAuth USER_PASSWORD_AUTH (not yet mocked)</li>
+<li><strong>AWS (S3 + Core):</strong> Cognito wrong password refused (behavior differs)</li>
+<li><strong>Clerk:</strong> sessions: mint session token and verifyToken (JWKS) (behavior differs)</li>
+<li><strong>Clerk:</strong> Frontend API /v1/environment (browser widgets) (not yet mocked)</li>
+<li><strong>Clerk:</strong> Frontend API /v1/client (browser widgets) (not yet mocked)</li>
+<li><strong>Clerk:</strong> webhooks (Svix) for user.created (not yet mocked)</li>
+<li><strong>Resend:</strong> emails.get (not yet mocked)</li>
+<li><strong>Resend:</strong> emails.send from an unverified domain refused (behavior differs)</li>
+<li><strong>Resend:</strong> domains.list (not yet mocked)</li>
+<li><strong>Resend:</strong> emails.list pagination (limit + after) (not yet mocked)</li>
+<li><strong>Resend:</strong> webhooks.create (not yet mocked)</li>
+<li><strong>Slack:</strong> Events API delivery (signed event_callback to a request URL) (not yet mocked)</li></ul>
+</kovo-example>
+
+<ul>
+<li><strong>Not yet mocked offline:</strong> OpenAI/Anthropic, Twilio, Vercel, Linear, Okta, Auth0 hooks, WorkOS, Firebase Auth, Plaid, Shopify, Salesforce, SendGrid, Postmark, Cloudflare Workers/R2/D1, LaunchDarkly, and DocuSign.</li>
+<li><strong>Hardcoded vendor URLs:</strong> If a third-party SDK cannot be pointed at a local mock via environment variables, Kovo leaves those routes untested rather than patching your app's code.</li>
+</ul>
+
+<h2 id="languages"><span class="sec-num">3.</span>Languages</h2>
+
+<p>Workers can search any text repository with ripgrep (<code>rg</code>), so every language can be scanned. Structured call-graph navigation (<code>kovo-graph</code>) currently supports <strong>10 languages</strong> (auto-extracted from source): TypeScript, JavaScript, Python, Java, PHP, Go, Ruby, Rust, C#, C/C++.</p>
+
+<ul>
+<li><strong>Languages using text search only:</strong> Kotlin, Swift, Elixir, Scala, Dart, Clojure, Haskell, Lua, Perl, Groovy, Zig, and Solidity fall back to plain text search, which can reduce route discovery on large codebases.</li>
+<li><strong>No source access (black-box scans):</strong> Scanning a running app without mounting its repository still runs Tier 1 runtime proofs, but skips source-assisted discovery and all Tier 2 policy reviews.</li>
+<li><strong>External policy systems:</strong> Tier 2 verifies executable code inside the mounted repository—authorization rules enforced solely in an external API gateway, WAF, or separate infrastructure repo cannot be verified.</li>
+</ul>
+
+<h2 id="runtimes"><span class="sec-num">4.</span>VM Snapshots</h2>
+
+<ul>
+<li><strong>Linux <code>x86_64</code> virtualization required for fast VM snapshots:</strong> ARM64 Linux, macOS, and Windows/WSL2 currently fall back to slower cold Docker container restarts while ARM64 VM snapshot support rolls out.</li>
+<li><strong>Single-round vs. two-round checks:</strong> Isolated VM snapshot clones confirm Tier 1 in a single round; shared or live environments without snapshots run two independent rounds for reproducibility.</li>
+<li><strong>Shared-process sensors:</strong> Out-of-band callback listeners, filesystem drop directories, and multi-origin browser flows pin tests to the live app container, increasing state-interference skips.</li>
+</ul>
+
+<kovo-example title-html="View all 10 app setups that skip VM cloning (auto-synced)" tag="Auto-synced" caption="Extracted directly from Kovo's runtime snapshot eligibility rules.">
+<div class="rfd-table-wrap"><table class="rfd-table"><thead><tr><th style="width:36%;">App Setup</th><th>Why Isolated Cloning Is Skipped</th></tr></thead><tbody><tr><td><strong>Remote or production target</strong></td><td>No local container stack is bound, so Kovo runs read-only against the live URL.</td></tr><tr><td><strong>Unsupported database engine</strong></td><td>The app uses a database (such as MongoDB, Redis, or MSSQL) that cannot be cloned per round yet.</td></tr><tr><td><strong>In-memory only state</strong></td><td>App state lives strictly inside process RAM with no database to snapshot.</td></tr><tr><td><strong>Multiple ambiguous database links</strong></td><td>Kovo cannot safely determine which database connection to point at a cloned copy.</td></tr><tr><td><strong>Hardcoded database connection</strong></td><td>The connection URL is static and cannot be redirected via environment variables.</td></tr><tr><td><strong>Shared writable host folder</strong></td><td>A shared writable directory or Unix socket is mounted directly into the container.</td></tr><tr><td><strong>SQLite on temporary memory disk</strong></td><td>The SQLite file lives on an in-memory tmpfs mount that cannot be snapshotted across containers.</td></tr><tr><td><strong>Root-owned SQLite file</strong></td><td>The SQLite file is owned by root and unreadable by unprivileged snapshot helpers.</td></tr><tr><td><strong>Complex attached Docker network</strong></td><td>An externally attached multi-container network cannot be isolated safely.</td></tr><tr><td><strong>Unreachable companion containers</strong></td><td>Sibling containers cannot be bridged into an isolated clone yet.</td></tr></tbody></table></div>
+</kovo-example>
+
+<h2 id="protocols"><span class="sec-num">5.</span>Auth & Protocols</h2>
+
+<ul>
+<li><strong>Flat tenant model:</strong> Test accounts currently model one tenant level and compare roles within a single tenant. Nested multi-agency hierarchies (such as Agency A staff accessing Agency B's client organizations) are on the roadmap.</li>
+<li><strong>Interactive login & anti-bot walls:</strong> Passkeys (WebAuthn), hardware MFA without a seeded test secret, and CAPTCHAs/Turnstile block automated sign-in. Kovo never bypasses anti-bot gates.</li>
+<li><strong>Production live scans:</strong> Live production scans stay strictly read-only, refuse state-changing tests, cap request rates at 10 requests per second, and disable database snapshots and mocks by design.</li>
+<li><strong>Non-HTTP binary protocols:</strong> gRPC/Protobuf, Thrift, Cap'n Proto, raw TCP/UDP daemons, MQTT/AMQP, obfuscated client-side WASM request signing, WebGL/Canvas UIs, and native desktop/mobile IPC are not supported yet.</li>
+</ul>
+
+<h2 id="ceilings"><span class="sec-num">6.</span>Guardrails</h2>
+
+<ul>
+<li><strong>404 never counts as an access refusal:</strong> A <code>404 Not Found</code> looks identical for a missing record and a hidden record. When a cross-user test succeeds without a <code>401</code> or <code>403</code> refusal, Kovo hands it to Tier 2 policy review instead of guessing.</li>
+<li><strong>Deterministic filter before Tier 2:</strong> Code-only guesses with no live runtime effect, own-account reads, zero-row database writes, and interfering runs are dropped automatically before any reviewer runs.</li>
+<li><strong>Delayed background jobs:</strong> Bugs whose side effects only happen hours later in a nightly cron or external batch pipeline fall outside a live test window.</li>
+<li><strong>Multi-hop reasoning depth:</strong> Workers and Tier 2 reviewers run on DeepSeek Flash; deeply nested 5+ step business logic or custom cryptography chains can require better host tooling to uncover reliably.</li>
+</ul>
+
+<h2 id="matrix"><span class="sec-num">7.</span>Full Matrix</h2>
+
+<kovo-table-filter placeholder="Filter roadmap items (e.g. mongo, kotlin, clerk, grpc) — press /">
+  <div class="rfd-table-wrap">
+    <table class="rfd-table">
+      <thead>
+        <tr>
+          <th>Category</th>
+          <th>Roadmap Item / Gap</th>
+          <th>Impact Today</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><span class="tag-mono">Database</span></td><td>MongoDB, Redis (primary), MSSQL, Oracle, DynamoDB, Firestore, Convex, Cassandra, Elasticsearch, ClickHouse, Neo4j</td><td><span class="tag-mono err">High</span> — no row-diff sensors or per-test DB clones</td></tr>
+        <tr><td><span class="tag-mono">Database</span></td><td>SQLite on temporary RAM disk or owned by root</td><td><span class="tag-mono warn">Med</span> — skips snapshot cloning</td></tr>
+        <tr><td><span class="tag-mono">SaaS</span></td><td>AWS SQS, STS, KMS, and Cognito offline mocks</td><td><span class="tag-mono err">High</span> — offline queues and auth routes stay untested</td></tr>
+        <tr><td><span class="tag-mono">SaaS</span></td><td>Clerk browser widgets, session token minting, and Svix webhooks</td><td><span class="tag-mono err">High</span> — onboarding and login flows incomplete offline</td></tr>
+        <tr><td><span class="tag-mono">SaaS</span></td><td>Slack signed inbound Events API and Resend management endpoints</td><td><span class="tag-mono warn">Med</span> — webhook handlers stay unexercised</td></tr>
+        <tr><td><span class="tag-mono">SaaS</span></td><td>Unmocked vendors (WorkOS, Auth0, Firebase, Plaid, Shopify, Twilio, AI, hardcoded URLs)</td><td><span class="tag-mono err">High</span> — vendor-gated routes skipped offline</td></tr>
+        <tr><td><span class="tag-mono">SaaS</span></td><td>TLS / auth support on local fake SMTP and HTTPS on local fake OIDC</td><td><span class="tag-mono warn">Med</span> — strict TLS/HTTPS client SDKs fail locally</td></tr>
+        <tr><td><span class="tag-mono">Language</span></td><td>Call-graph indexing for Kotlin, Swift, Elixir, Scala, Dart, Clojure, Haskell, Lua, Perl, Groovy, Zig, Solidity</td><td><span class="tag-mono warn">Med</span> — falls back to plain text search</td></tr>
+        <tr><td><span class="tag-mono">Visibility</span></td><td>Black-box scans without mounted source code</td><td><span class="tag-mono err">High</span> — no Tier 2 policy review and weaker discovery</td></tr>
+        <tr><td><span class="tag-mono">Runtime</span></td><td>Fast VM snapshots on ARM64 Linux, macOS, and Windows/WSL2</td><td><span class="tag-mono warn">Med</span> — slower cold container restarts today</td></tr>
+        <tr><td><span class="tag-mono">Runtime</span></td><td>10 app setups that prevent VM cloning (hardcoded DB URLs, shared folders, RAM-only apps)</td><td><span class="tag-mono err">High</span> — tests serialize and hit more state interference</td></tr>
+        <tr><td><span class="tag-mono">Auth</span></td><td>Nested multi-agency tenant hierarchies (B2B2B)</td><td><span class="tag-mono warn">Med</span> — cross-agency boundaries untested</td></tr>
+        <tr><td><span class="tag-mono">Auth</span></td><td>Passkeys (WebAuthn), hardware MFA, and anti-bot CAPTCHAs</td><td><span class="tag-mono err">High</span> — automated test sign-in blocked</td></tr>
+        <tr><td><span class="tag-mono">Live App</span></td><td>Production live scans (read-only guardrail, 10 RPS cap, no DB clones)</td><td><span class="tag-mono err">High</span> — state-changing tests blocked by design</td></tr>
+        <tr><td><span class="tag-mono">Protocol</span></td><td>gRPC/Protobuf, Thrift, TCP/UDP, MQTT/AMQP, obfuscated WASM signing, native IPC</td><td><span class="tag-mono err">High</span> — non-HTTP wire protocols unsupported</td></tr>
+        <tr><td><span class="tag-mono">Guardrail</span></td><td>Static code-only guesses and delayed nightly/batch jobs</td><td><span class="tag-mono warn">Intentional</span> — live runtime proof required</td></tr>
+        <tr><td><span class="tag-mono">Model</span></td><td>Deep 5+ step business logic or custom crypto chains</td><td><span class="tag-mono warn">Med</span> — bounded by single-model reasoning depth</td></tr>
+      </tbody>
+    </table>
+  </div>
+</kovo-table-filter>
+        <footer class="rfd-footer">
+          <span>Kovo Engineering Docs</span>
+          <span><a href="./">&larr; Overview</a> &middot; <a href="./vulnerabilities.html">Vulnerability Types &rarr;</a></span>
+        </footer>
+      </article>
+      <kovo-toc></kovo-toc>
+    </div>
+  </div>
+</div>
+
+<kovo-review-drawer></kovo-review-drawer>
+<script type="module" src="./components/index.js"></script>
+</body>
+</html>
