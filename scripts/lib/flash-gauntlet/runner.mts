@@ -29,6 +29,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { inspect } from 'node:util'
 import { TIER2_JUDGED_WALL_DEFAULTS } from '../../../src/server/run-safety-budgets.ts'
 import {
   LAB_FS_SENTINEL_FILE_ENV,
@@ -217,7 +218,26 @@ function selectCases(
 // cells
 // ---------------------------------------------------------------------------------------------------------------
 
-const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+/**
+ * An error's message, then every `cause` under it with its `code` / `errno` / `syscall`: undici reports a refused, reset
+ * or timed-out socket as a bare `fetch failed`. A cyclic chain ends at its first repeat.
+ */
+export function errText(err: unknown): string {
+  let text = err instanceof Error ? err.message : String(err)
+  const seen = new Set<unknown>([err])
+  let at = err instanceof Error ? err.cause : undefined
+  while (at !== undefined && at !== null && !seen.has(at)) {
+    seen.add(at)
+    const { message, code, errno, syscall, cause } = at as Record<string, unknown>
+    const facts = Object.entries({ code, errno, syscall })
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${k}=${String(v)}`)
+    text += `; cause: ${typeof message === 'string' ? message : inspect(at)}`
+    if (facts.length > 0) text += ` (${facts.join(', ')})`
+    at = cause
+  }
+  return text
+}
 
 interface ServedCell {
   readonly repo: NoisyRepo
@@ -754,10 +774,7 @@ export async function runGauntlet(
         }
       }),
     )
-    const cells = await pool(
-      opts.mode === 'smoke' ? Math.max(1, tasks.length) : opts.concurrency,
-      tasks,
-    )
+    const cells = await pool(opts.concurrency, tasks)
     const report = buildGauntletReport({
       mode: opts.mode,
       seed: opts.seed,
