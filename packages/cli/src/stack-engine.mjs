@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { userInfo } from 'node:os'
-import { isAbsolute, relative } from 'node:path'
+import { dirname, isAbsolute, relative } from 'node:path'
 import { composeHiding } from './compose-secrets.mjs'
 import { resolveDockerSocket } from './docker-socket.mjs'
 import { redactText } from './fix-prompt.mjs'
@@ -250,15 +250,20 @@ export async function runCompose(ctx, config, args, options = {}) {
 
 /**
  * Give Kovo's WSL distro what compose reads from the Kovo home: the files the command names, and for Kovo's own stack those that
- * compose looks for itself. One that is not there goes there too: compose would still read an old `.env`.
+ * compose looks for itself. One that is not there goes there too: compose would still read an old `.env`. What a start of a lab holds
+ * is in a folder of its own (`lab-held-files.mjs`), and is in no other one on its way either.
  * @param {string[]} args @returns {ReturnType<typeof giveFiles>}
  */
 async function giveCompose(ctx, { home }, args) {
   const named = args.filter((_, i) => ['-f', '--env-file'].includes(args[i - 1]))
   const own = args[args.indexOf('--project-directory') + 1] === home ? [stackPaths(home).seccomp, stackPaths(home).env] : []
-  const names = [...named, ...own].filter(file => isAbsolute(file)).map(file => relative(home, file).replaceAll('\\', '/'))
-    .filter(name => !name.startsWith('../') && !isAbsolute(name))
-  return names.length === 0 ? null : giveFiles(runtimeCommandContext(ctx), home, [...new Set(names)])
+  const nameIn = (folder, file) => relative(folder, file).replaceAll('\\', '/')
+  const files = [...new Set([...named, ...own])].filter(file => isAbsolute(file))
+    .filter(file => !nameIn(home, file).startsWith('../') && !isAbsolute(nameIn(home, file)))
+  if (files.length === 0) return null
+  const folders = new Set(files.map(file => dirname(file)))
+  const [folder] = own.length === 0 && folders.size === 1 ? folders : [home]
+  return giveFiles(runtimeCommandContext(ctx), folder, files.map(file => nameIn(folder, file)))
 }
 
 /** The Kovo home as the engine's compose sees it (its path inside the `kovo` WSL distro). */

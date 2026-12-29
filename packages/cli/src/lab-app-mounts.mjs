@@ -14,11 +14,12 @@
 //            the check on this computer sees the app, not the copy
 //
 // `kovo lab down` removes the volume like the lab's others. That removes no file of the app.
-import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join, posix, relative, resolve, sep, win32 } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { currentOverride, readOverride } from './lab-egress.mjs'
 import { mountArg } from './lab-file-reads.mjs'
+import { heldFolder } from './lab-held-files.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { getGateImage } from './lab-own-images.mjs'
@@ -27,7 +28,7 @@ import { GATE_IMAGE } from './node-image.mjs'
 import { canonicalPath, containment, stepsWithin } from './path-containment.mjs'
 import { writePrivateFile } from './private-file.mjs'
 import { runtimeCommandContext } from './runtime/index.mjs'
-import { takeFiles } from './runtime/windows-files.mjs'
+import { takeGiven } from './runtime/windows-files.mjs'
 import { wslFailure } from './runtime/windows-host.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
 
@@ -53,21 +54,16 @@ const plain = (/** @type {string} */ path) => path.replaceAll('$$', '$')
 const doubled = (/** @type {string} */ path) => path.replaceAll('$', '$$$$')
 const apiOf = (/** @type {string} */ root) => (/^[A-Za-z]:[\\/]/.test(root) ? win32 : posix)
 
-/** What {@link holdLabModel} writes starts with this. @param {string} project */
-const heldName = project => `${project}.checked-`
-
 /**
  * The held files have the values of the app's env files, so they go when the start is over, also from Kovo's WSL distro where Compose
- * got them.
+ * got them. What a killed start left goes with `dropEndedStarts`.
  * @param {object} ctx whose engine started the lab @param {string} home @param {string} project
  */
 export async function dropLabModel(ctx, home, project) {
-  const folder = join(home, 'labs')
-  if (!existsSync(folder)) return
-  const held = readdirSync(folder).filter(name => name.startsWith(heldName(project))).map(name => join(folder, name))
-  for (const file of held) rmSync(file, { force: true })
+  const folder = heldFolder(home, project)
+  rmSync(folder, { recursive: true, force: true })
   const host = runtimeCommandContext(ctx)
-  const left = await takeFiles(host, held)
+  const left = await takeGiven(host, folder)
   if (left !== null) host.log(`windows: the checked lab file is left in the distro: ${wslFailure(left)}`)
 }
 
@@ -79,7 +75,9 @@ export async function dropLabModel(ctx, home, project) {
  * @returns {HeldLab}
  */
 export function holdLabModel(engine, home, bound, { folder, model, envTexts }) {
-  const at = (/** @type {string} */ what) => join(home, 'labs', heldName(bound.project) + what)
+  const own = heldFolder(home, bound.project)
+  mkdirSync(own, { recursive: true, mode: 0o700 })
+  const at = (/** @type {string} */ what) => join(own, what)
   const hold = (/** @type {any} */ next) => writePrivateFile(at('model'), JSON.stringify(withoutProfiles(next)))
   hold(model)
   const envArgs = envTexts.flatMap((text, i) => {
