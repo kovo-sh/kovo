@@ -45,7 +45,8 @@ import { inSlices } from '../../core/async/sliced-steps.ts'
 import type { ReviewPacket, ReviewTimeline } from '../../observability/post-loop-review.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { ObservedDenialFact } from './case-file.ts'
-import type { HostReviewFault, ReviewWallEnd } from './host-review-fault.ts'
+import { EVERY_CASE_PAID, type CaseFunding } from './case-funding.ts'
+import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
 import { hostDrawOf, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import type {
@@ -87,6 +88,7 @@ import {
 } from './attorney-burst-pacer.ts'
 import {
   leadFaulted,
+  NOT_PAID,
   outcomeKey,
   reviewEndOf,
   settlementFaulted,
@@ -136,7 +138,7 @@ export interface AttorneyBrief extends VerdictOffer, WithholdsPriorJudgment {
 export type AttorneyInvocation =
   | { readonly kind: 'submitted'; readonly args: unknown }
   | { readonly kind: 'no_verdict'; readonly detail: string }
-  | ReviewWallEnd
+  | ReviewLimitEnd
   | HostReviewFault
 
 /**
@@ -247,6 +249,8 @@ export interface Tier2JudgedSummary {
   readonly sourceEvidenced: 0
   /** Leads still arguing when the pass signal aborted (their late verdicts are never persisted). */
   readonly wallExhausted: number
+  /** Leads the budget had no money left to judge. */
+  readonly notPaid: number
   /** Leads whose review or settlement threw (e.g. a store fault); siblings settle and persist independently. */
   readonly faulted: number
   /**
@@ -380,6 +384,7 @@ type WaveOneEnd = { readonly inspected: readonly CommittedSpanCoord[] } & (
 
 /** The run's wall ended the review first. */
 const CUT: WaveOneEnd = { kind: 'settled', outcome: WALL_EXHAUSTED, inspected: [] }
+const UNPAID: WaveOneEnd = { kind: 'settled', outcome: NOT_PAID, inspected: [] }
 
 /** What an answered first review leaves. A decided one its resource may still reopen is held; every other settles at once. */
 function waveOneEndOf(
@@ -466,6 +471,7 @@ export async function runTier2JudgedPass(
   firstReviews: FirstReviews = NO_FIRST_REVIEWS,
   /** Every brief is built, no conversation of the pass is open yet: nothing reads the recorded evidence from here on. */
   onBriefed: () => void = () => undefined,
+  funding: CaseFunding = EVERY_CASE_PAID,
 ): Promise<Tier2JudgedSummary> {
   const { timeline } = pass
   const early = new Map<BriefedCase, EarlyFirstReview>()
@@ -515,13 +521,18 @@ export async function runTier2JudgedPass(
     clarified: () => void (insufficientClarified += 1),
     retried: () => void (insufficientRetried += 1),
   }
-  /** One conversation in a lane of its own, given back before anything waits on another case. */
+  /** One paid conversation in a lane of its own, both given back before anything waits on another case. */
   const inSandbox = async (
     c: BriefedCase,
     position: number,
     run: () => Promise<WaveOneEnd>,
   ): Promise<WaveOneEnd> => {
-    if (!(await pacer.admit(position))) return CUT
+    const paid = await funding.ask(c, position, pass.signal)
+    if (paid !== 'paid') return paid === 'not_paid' ? UNPAID : CUT
+    if (!(await pacer.admit(position))) {
+      funding.ended(c)
+      return CUT
+    }
     let end: WaveOneEnd = CUT
     try {
       end = await Promise.race([run(), aborted])
@@ -533,6 +544,7 @@ export async function runTier2JudgedPass(
         end.kind === 'settled' &&
         (end.outcome.kind === 'faulted' || end.outcome.kind === 'unsettled')
       pacer.release(unfinished ? 'neutral' : 'healthy')
+      funding.ended(c)
     }
     return end
   }
@@ -572,6 +584,7 @@ export async function runTier2JudgedPass(
   const resolveHeld = async (
     c: BriefedCase,
     position: number,
+    labels: LabelPermutation,
     held: HeldWaveOne,
     firstEnds: ReadonlyMap<BriefedCase, Promise<WaveOneEnd>>,
   ): Promise<LeadJudgedOutcome> => {
@@ -593,7 +606,7 @@ export async function runTier2JudgedPass(
       factsAdded,
     )
     if (settled.kind === 'settled') return settledBy(() => settle(pass, reviewed, settled))
-    const reopened = reopenedCaseOf(c, reopenLabels[position]!, settled.pool)
+    const reopened = reopenedCaseOf(c, labels, settled.pool)
     const end = await inSandbox(reopened, briefed.length + position, async () => {
       siblingReopened += 1
       timeline.reopened(shownAs(c), {
@@ -603,6 +616,8 @@ export async function runTier2JudgedPass(
       const outcome = await waveTwoOf(pass, reopened, first, tally)
       return { kind: 'settled', outcome, inspected: [] }
     })
+    // Nobody answered the second review: the first one stands.
+    if (end === UNPAID) return settledBy(() => settle(pass, reviewed, settleWaveTwo(first, null)))
     // A second review settles its case (only a first one is ever held), unless the wall cut it.
     return end.kind === 'settled' && end.outcome.kind !== 'unsettled'
       ? end.outcome
@@ -610,12 +625,16 @@ export async function runTier2JudgedPass(
   }
   let settled: LeadJudgedOutcome[]
   try {
-    // The pacer opens `briefed` in intake order; an abort opens no further case. A case never rejects.
-    const firstEnds = new Map(briefed.map((c, position) => [c, waveOne(c, position)]))
-    const settleCase = async (c: BriefedCase, position: number): Promise<LeadJudgedOutcome> => {
+    // The most serious first, else in intake order; an abort opens no further case. A case never rejects.
+    const ranked = [...briefed].sort((a, b) => funding.seriousnessOf(b) - funding.seriousnessOf(a))
+    const positionOf = new Map(ranked.map((c, position) => [c, position]))
+    const firstEnds = new Map(ranked.map((c, position) => [c, waveOne(c, position)]))
+    const settleCase = async (c: BriefedCase, index: number): Promise<LeadJudgedOutcome> => {
       const end = await firstEnds.get(c)!
       const outcome =
-        end.kind === 'held' ? await resolveHeld(c, position, end, firstEnds) : end.outcome
+        end.kind === 'held'
+          ? await resolveHeld(c, positionOf.get(c)!, reopenLabels[index]!, end, firstEnds)
+          : end.outcome
       timeline.settled(shownAs(c), reviewEndOf(outcome, pass.signal))
       return outcome
     }
@@ -633,11 +652,14 @@ export async function runTier2JudgedPass(
     checked.filter(f => f.kind === kind).length
   const countOf = (kind: LeadJudgedOutcome['kind']): number =>
     settled.filter(o => o.kind === kind).length
+  const unsettledBy = (reason: Extract<LeadJudgedOutcome, { kind: 'unsettled' }>['reason']) =>
+    settled.filter(o => o.kind === 'unsettled' && o.reason === reason).length
   return {
     leads: settled.length,
     judged: countOf('judged'),
     sourceEvidenced: 0,
-    wallExhausted: countOf('unsettled'),
+    wallExhausted: unsettledBy('wall_exhausted'),
+    notPaid: unsettledBy('not_paid'),
     faulted: countOf('faulted'),
     hostFaults: checked.flatMap(f => (f.kind === 'host_fault' ? [f] : [])),
     faultedLeads: settled.flatMap(o => (o.kind === 'faulted' ? [o.fault] : [])),

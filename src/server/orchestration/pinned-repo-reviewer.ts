@@ -15,7 +15,7 @@
  *   - every conversation and span-claim check of the pass shares one turn-driver substrate, so one stall or dead profile
  *     is seen by all, and a lone profile's transient failures are re-sent `defaultMaxTransportRetries` times;
  *   - once the pass wall enters its wrap-up window ONE `[host notice]` is appended (earlier turns untouched); no turn
- *     or call count is ever capped: the operator budget (`checkRunLimit`) and the pass wall are the only limits.
+ *     or call count is ever capped: the operator budget (`llm-spend-ledger.ts`) and the pass wall are the only limits.
  * It imports no tier's verdict, gate or store (`scripts/static-invariants/tier3-source-evidence-isolation.mts`): the
  * caller passes its brief and submission handling in, and settles the returned end itself.
  */
@@ -48,7 +48,7 @@ import {
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
 import { defaultMaxTransportRetries } from '../runtime/llm/provider-core-options.ts'
-import type { ReviewWallEnd } from '../verify/policy-corroboration/host-review-fault.ts'
+import type { ReviewLimitEnd } from '../verify/policy-corroboration/host-review-fault.ts'
 import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
 import type { PriorExchangeBody } from '../verify/policy-corroboration/prior-exchange-bodies.ts'
 import { packetOf } from '../verify/policy-corroboration/review-packet.ts'
@@ -60,7 +60,7 @@ import {
   createPinnedCodeGraph,
 } from './judged-attorney-shell.ts'
 import type { RunSession } from './run-session.ts'
-import { orWallEnd, ReviewWallExhaustedError, withRefusalCause } from './review-failure.ts'
+import { orLimitEnd, ReviewWallExhaustedError, withRefusalCause } from './review-failure.ts'
 import { openReviewerConversations } from './reviewer-conversation.ts'
 import { liveSpanClaimCheckOf, type SpanClaimMessages } from './run-session-span-claims.ts'
 
@@ -207,7 +207,7 @@ export interface BoundPinnedRepoReviewer {
     brief: PinnedReviewBrief,
     submissions: ReviewSubmissions<End>,
     signal: AbortSignal,
-  ) => Promise<End | ReviewWallEnd>
+  ) => Promise<End | ReviewLimitEnd>
   /** The fresh-context span-claim check on the same pool (`messagesOf` states the claims). */
   readonly spanClaimsOf: (
     messagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages,
@@ -385,7 +385,18 @@ export function bindPinnedRepoReviewer(
     runtime: graph.runtime,
   })
   const { runtime: hostRuntime, storage } = graph
-  const limits = { signal, storage, runtime: hostRuntime }
+  // Judging goes on after the main part stopped at the budget, until the money itself is spent; that never pauses the run. It
+  // sends the target nothing, so the run's request budget does not count here.
+  const limits = {
+    signal,
+    runtime: hostRuntime,
+    storage: {
+      checkBudgetExceeded: (runId: string): boolean => {
+        const { spentUsd, budgetUsd } = storage.run(runId)
+        return spentUsd >= budgetUsd
+      },
+    },
+  }
   const deadline = (): number => Math.min(horizon.deadlineMs, input.deadlineMs)
   /** The pass's limits; a passed deadline aborts the shared wall on the same tick, so every sibling settles with it. */
   const checkLimit = (): ReturnType<typeof checkRunLimit> => {
@@ -397,7 +408,10 @@ export function bindPinnedRepoReviewer(
     checkLimit()
     assertRunLimit(limits, run.id, metrics, deadline)
   }
-  const substrate = createTurnDriverSubstrate({ storage, run, runtime: hostRuntime, metrics })
+  const substrate = createTurnDriverSubstrate(
+    { storage, run, runtime: hostRuntime, metrics },
+    'judging',
+  )
   const bashTool = ATTORNEY_BASH_TOOL
   const bashPiTool = attorneyBashPiToolOf(bashTool)
   /** One LLM port over the attorney pool whose turn driver declares exactly `tools` (reviewer or span-claim check). */
@@ -451,7 +465,6 @@ export function bindPinnedRepoReviewer(
     submissions: ReviewSubmissions<End>,
     callSignal: AbortSignal,
   ): Promise<End> => {
-    // A spent operator budget opens no review: the refusal is the conversation's failure.
     assertLimit()
     const verdictTool = brief.verdictTool
     const llm = llmOf({ tools: [bashPiTool, verdictTool], purpose: 'worker' }, callSignal)
@@ -546,7 +559,7 @@ export function bindPinnedRepoReviewer(
     kind: 'bound',
     model: lead!.model,
     review: (brief, submissions, callSignal) =>
-      orWallEnd(() => converse(brief, submissions, callSignal)),
+      orLimitEnd(() => converse(brief, submissions, callSignal)),
     // One question, one report: a judge's windows, never a coding worker's.
     spanClaimsOf: messagesOf =>
       liveSpanClaimCheckOf(

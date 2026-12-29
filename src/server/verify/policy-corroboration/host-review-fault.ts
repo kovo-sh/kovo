@@ -17,6 +17,13 @@ export type HostReviewFault = {
 export type ReviewWallEnd = { readonly kind: 'wall_exhausted' }
 export const REVIEW_WALL_END: ReviewWallEnd = Object.freeze({ kind: 'wall_exhausted' })
 
+/** What is left of the run's budget cannot pay for the step: the case settles `unsettled.not_paid`. */
+export type ReviewUnpaidEnd = { readonly kind: 'not_paid' }
+export const REVIEW_UNPAID_END: ReviewUnpaidEnd = Object.freeze({ kind: 'not_paid' })
+
+/** A limit of the pass ended the step, and nothing was answered. */
+export type ReviewLimitEnd = ReviewWallEnd | ReviewUnpaidEnd
+
 /** The one mint of a fault: what `stage` threw. */
 export const hostReviewFaultOf = (
   stage: HostReviewFault['stage'],

@@ -41,7 +41,7 @@ export interface ExchangeSecretPromotionInput {
 export function llmRunHooks(storage: Store, runId: string) {
   return {
     runId,
-    spend: runSpendMeter(storage, runId, { turnsPerCall: 0 }),
+    spend: runSpendMeter(storage, runId, { part: 'main', turnsPerCall: 0 }),
     onProfileSuccess: (id: string) => recordProfileSuccess(id, storage),
     onProfileFailure: (id: string, err: string | Error, hard: boolean, meta?: ProviderFailureCallbackMeta) =>
       recordProfileFailure(id, err, hard, storage, meta),

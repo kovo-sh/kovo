@@ -342,7 +342,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
       {staticCount > 0 && <Tile l="Static advisories" v={staticCount} />}
       <Tile l="Requests" v={fmtN(m?.requestsUsed)} />
       <Tile l="Verified steps" v={fmtN(m?.chainStepsCompleted)} s={m && m.chainStepsUntested > 0 ? ` · ${m.chainStepsUntested} remaining` : undefined} />
-      <Tile l="Spent" v={fmtUsd(m?.spentUsd)} />
+      <Tile l="Spent" v={fmtUsd(m?.spentUsd)}
+        s={m?.judgingUsd !== undefined ? ` · ${fmtUsd(m.spentUsd - m.judgingUsd)} scan, ${fmtUsd(m.judgingUsd)} judging` : undefined} />
     </div>
     <p className="m-0 mt-2.5 text-[12px] leading-[19px] text-fg-subtle">
       {[

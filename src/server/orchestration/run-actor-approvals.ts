@@ -43,7 +43,7 @@ export function tier3JudgeRunBindings(
     leaseAuthorizes:
       environment === 'local-lab' ? undefined : storage.approvalLeaseAuthorizer(run.id),
     profiles: resolveProfilePoolForRole('fast', storage),
-    spend: runSpendMeter(storage, run.id, { turnsPerCall: 0 }),
+    spend: runSpendMeter(storage, run.id, { part: 'main', turnsPerCall: 0 }),
   }
 }
 

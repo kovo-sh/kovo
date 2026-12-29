@@ -14,7 +14,7 @@ import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.
 import type { KvPrefixTelemetry } from './live-turn-kv-prefix.ts'
 import type { InFlightAttempt } from './live-turn-sibling-preempt.ts'
 import type { V9TurnTimeoutOverrides } from './live-turn-timeouts.ts'
-import type { LlmSpendMeter } from '../core/ports/llm-spend.ts'
+import type { LlmSpendMeter, LlmSpendPart } from '../core/ports/llm-spend.ts'
 import { LLM_SPEND_PERSIST_FAILED_COUNTER, runSpendMeter } from './llm-spend-ledger.ts'
 
 export interface V9TurnDriverMetrics {
@@ -73,11 +73,14 @@ export interface TurnDriverSubstrate {
 
 export function createTurnDriverSubstrate(
   deps: Pick<V9TurnDriverDeps, 'storage' | 'run' | 'runtime' | 'metrics'>,
+  /** Which money its turns spend. */
+  part: LlmSpendPart,
 ): TurnDriverSubstrate {
   return {
     inFlight: new Map(),
     hardFailed: new HardFailedProfiles(deps.runtime),
     spend: runSpendMeter(deps.storage, deps.run.id, {
+      part,
       turnsPerCall: 1,
       onPersistFailure: f => bumpTraceCounter(deps, LLM_SPEND_PERSIST_FAILED_COUNTER, f),
     }),

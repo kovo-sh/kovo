@@ -228,7 +228,8 @@ function graphqlMountIndexOf(
 const hasHeaderCI = (h: Readonly<Record<string, string>>, targetLower: string): boolean =>
   Object.keys(h).some(k => k.toLowerCase() === targetLower)
 
-type RunLimitHost = Pick<V9EgressCtx['host'], 'storage' | 'runtime'> & {
+type RunLimitHost = Pick<V9EgressCtx['host'], 'runtime'> & {
+  readonly storage: Pick<V9EgressCtx['host']['storage'], 'checkBudgetExceeded'>
   readonly signal: AbortSignal
 }
 /**
@@ -261,9 +262,10 @@ export function checkRunLimit(
   if (latched === 'timed_out' || now >= atMs) {
     metrics.terminationReason = 'timed_out' // the run's outcome from its deadline on, settling or not
     const settling = settleGraceMs > 0 && now < atMs + settleGraceMs
-    return settling && !host.storage.checkBudgetExceeded(runId) ? null : 'timed_out'
+    const isSpent = (): boolean => host.storage.checkBudgetExceeded(runId, 'session_ends')
+    return settling && !isSpent() ? null : 'timed_out'
   }
-  return host.storage.checkBudgetExceeded(runId)
+  return host.storage.checkBudgetExceeded(runId, 'session_ends')
     ? (metrics.terminationReason = 'budget_exhausted')
     : null
 }

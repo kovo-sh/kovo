@@ -297,14 +297,20 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     return detail?.limit === 'usd' && run.budgetUsd <= Number(detail.budgetUsd)
   }
 
-  /** Set `usd` aside for one model call, in one statement: `spent + reserved` never passes the budget. */
-  reserveLlmSpend(runId: string, usd: number): LlmReservation {
+  /**
+   * Set `usd` aside for one model call, in one statement: `spent + reserved` never passes the budget less `keepUsd`, the
+   * money this caller must leave for others.
+   */
+  reserveLlmSpend(runId: string, usd: number, keepUsd = 0): LlmReservation {
     const { spentUsd, reservedUsd, budgetUsd } = tables.runs
     const reserved = this.session.db
       .update(tables.runs)
       .set({ reservedUsd: sql`${reservedUsd} + ${usd}` })
       .where(
-        and(eq(tables.runs.id, runId), sql`${spentUsd} + ${reservedUsd} + ${usd} <= ${budgetUsd}`),
+        and(
+          eq(tables.runs.id, runId),
+          sql`${spentUsd} + ${reservedUsd} + ${usd} + ${keepUsd} <= ${budgetUsd}`,
+        ),
       )
       .returning({ id: tables.runs.id })
       .get()
@@ -318,12 +324,19 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     }
   }
 
-  /** Charge the run; `releaseUsd` of what was set aside goes back in the same write. */
+  /** Charge the run; `releaseUsd` of what was set aside goes back in the same write. `judgingUsd` is part of `usd`. */
   recordLlmSpend(
     runId: string,
-    delta: { usd?: number; tokens?: number; turns?: number; releaseUsd?: number },
+    delta: {
+      usd?: number
+      judgingUsd?: number
+      tokens?: number
+      turns?: number
+      releaseUsd?: number
+    },
   ) {
     const usd = Math.max(0, delta.usd ?? 0)
+    const judgingUsd = Math.max(0, delta.judgingUsd ?? 0)
     const releaseUsd = Math.max(0, delta.releaseUsd ?? 0)
     const tokens = Math.max(0, Math.round(delta.tokens ?? 0))
     const turns = Math.max(0, Math.round(delta.turns ?? 0))
@@ -331,6 +344,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .update(tables.runs)
       .set({
         spentUsd: sql`${tables.runs.spentUsd} + ${usd}`,
+        judgingUsd: sql`${tables.runs.judgingUsd} + ${judgingUsd}`,
         reservedUsd: sql`max(0, ${tables.runs.reservedUsd} - ${releaseUsd})`,
         spentTokens: sql`${tables.runs.spentTokens} + ${tokens}`,
         turnsUsed: sql`${tables.runs.turnsUsed} + ${turns}`,
