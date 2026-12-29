@@ -106,10 +106,7 @@ export function loadReportExportContext(
     runRetests,
     retestsByFinding,
     reproductions: new Map(
-      findingReproductionsOf(storage, run.id, { secrets: policy.secrets }).map(r => [
-        r.findingId,
-        r,
-      ]),
+      findingReproductionsOf(storage, run.id, { policy }).map(r => [r.findingId, r]),
     ),
   }
 }
