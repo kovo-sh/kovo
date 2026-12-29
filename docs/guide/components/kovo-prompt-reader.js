@@ -33,7 +33,9 @@ function renderReadablePrompt(raw) {
   const flushList = () => {
     if (!listItems.length) return
     const tag = listKind === 'ol' ? 'ol' : 'ul'
-    blocks.push(`<${tag}>${listItems.map(it => `<li>${formatPromptInline(it)}</li>`).join('')}</${tag}>`)
+    blocks.push(
+      `<${tag}>${listItems.map(it => `<li>${formatPromptInline(it)}</li>`).join('')}</${tag}>`,
+    )
     listItems = []
     listKind = null
   }
@@ -151,7 +153,9 @@ export class KovoPromptReader extends HTMLElement {
       try {
         await navigator.clipboard.writeText(this._raw)
         copyBtn.textContent = 'Copied'
-        setTimeout(() => { copyBtn.textContent = 'Copy' }, 1400)
+        setTimeout(() => {
+          copyBtn.textContent = 'Copy'
+        }, 1400)
       } catch {}
     })
   }

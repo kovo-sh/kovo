@@ -37,7 +37,8 @@ const SINGLE_ROUND_STEPS = [
     title: 'Host checks out VM Clone #1 and creates a tracker string',
     wire: '[host] Checkout fresh VM Clone #1 from clean app snapshot\n[host] Create tracker handle for alice (real random string stays inside host)',
     db: 'VM Clone #1: clean baseline database · fresh cookie jars',
-    explain: 'Before any HTTP request is sent, the host clones a clean snapshot of your app so this test cannot interfere with other workers. The worker only gets a placeholder handle—never the real random token.',
+    explain:
+      'Before any HTTP request is sent, the host clones a clean snapshot of your app so this test cannot interfere with other workers. The worker only gets a placeholder handle—never the real random token.',
   },
   {
     pip: '2. Setup',
@@ -48,7 +49,8 @@ const SINGLE_ROUND_STEPS = [
     title: 'kovo.setup creates Alice’s test loan inside VM Clone #1',
     wire: '[setup] alice -> POST /api/loans  {"memo":"<host tracker>","amount":5000}\n        <- 201 Created            {"id":402,"officeId":"branch-a","status":"pending"}',
     db: 'Loan #402 = pending (owner: alice, branch-a)',
-    explain: 'Setup creates the starting record inside VM Clone #1. The host marks setup traffic as preparation so it is never mistaken for the vulnerability itself.',
+    explain:
+      'Setup creates the starting record inside VM Clone #1. The host marks setup traffic as preparation so it is never mistaken for the vulnerability itself.',
   },
   {
     pip: '3. Control',
@@ -59,7 +61,8 @@ const SINGLE_ROUND_STEPS = [
     title: 'kovo.control runs Bob’s normal own-branch approval',
     wire: '[control] bob -> POST /api/loans/108/approve  (Bob’s own Branch B loan)\n          <- 200 OK                         {"id":108,"status":"approved"}',
     db: 'Loan #108 = approved · Loan #402 = pending',
-    explain: 'Control runs inside the same VM clone with a fresh cookie jar. It records what a normal, allowed request looks like so the kernel can compare it against the attack request.',
+    explain:
+      'Control runs inside the same VM clone with a fresh cookie jar. It records what a normal, allowed request looks like so the kernel can compare it against the attack request.',
   },
   {
     pip: '4. Auto Before',
@@ -70,7 +73,8 @@ const SINGLE_ROUND_STEPS = [
     title: 'Host runs observe() right before kovo.probe',
     wire: '[beforeRead] alice -> GET /api/loans/402\n             <- 200 OK  {"id":402,"status":"pending","officeId":"branch-a"}',
     db: 'Recorded before-state: Loan #402 status = "pending"',
-    explain: 'Even though the script only passes observe once, the host runs it automatically right before the probe to record the exact starting state.',
+    explain:
+      'Even though the script only passes observe once, the host runs it automatically right before the probe to record the exact starting state.',
   },
   {
     pip: '5. Controls + Probe',
@@ -81,7 +85,8 @@ const SINGLE_ROUND_STEPS = [
     title: 'Host runs an anonymous check, then sends Bob’s cross-branch request',
     wire: '[neg-ctrl] anon -> POST /api/loans/402/approve  <- 401 Unauthorized\n[probe]    bob  -> POST /api/loans/402/approve  <- 200 OK {"status":"approved"}',
     db: 'Loan #402 changed from "pending" to "approved" by Bob',
-    explain: 'On the first request inside kovo.probe, the host automatically sends safety checks (like an unauthenticated replay) before letting Bob’s probe through. That is why setup requests must stay in kovo.setup.',
+    explain:
+      'On the first request inside kovo.probe, the host automatically sends safety checks (like an unauthenticated replay) before letting Bob’s probe through. That is why setup requests must stay in kovo.setup.',
   },
   {
     pip: '6. Auto After + Kernel',
@@ -92,7 +97,8 @@ const SINGLE_ROUND_STEPS = [
     title: 'Host runs observe() after the probe, evaluates in the kernel, and discards the VM',
     wire: '[afterRead] alice -> GET /api/loans/402  <- 200 OK {"status":"approved"}\n[kernel]    diff verified (pending -> approved) · TIER_1_CONFIRMED · llm_calls=0',
     db: 'Verified diff saved · VM Clone #1 destroyed',
-    explain: 'Because the test ran inside an isolated VM snapshot clone, one clean round is enough. The kernel evaluates the recorded traffic with zero AI calls, saves a replayable receipt, and tears down VM Clone #1.',
+    explain:
+      'Because the test ran inside an isolated VM snapshot clone, one clean round is enough. The kernel evaluates the recorded traffic with zero AI calls, saves a replayable receipt, and tears down VM Clone #1.',
   },
 ]
 
@@ -104,7 +110,8 @@ const TIER2_BRANCH = {
   title: 'Mutation succeeded with no 401/403 refusal → streamed straight to Tier 2',
   wire: '[afterRead] alice -> GET /api/loans/402  <- 200 OK {"status":"approved"}\n[kernel]    change proved, but app never returned a 401/403 refusal -> open policy question\n[host]      stream blinded review packet to Tier 2 Policy Reviewer immediately',
   db: 'VM Clone #1 destroyed · Tier 2 checks /repos mid-scan',
-  explain: 'When live traffic proves Bob changed Alice’s loan but the app never showed whether cross-branch approval is forbidden, the kernel refuses to guess and streams a blinded packet to Tier 2.',
+  explain:
+    'When live traffic proves Bob changed Alice’s loan but the app never showed whether cross-branch approval is forbidden, the kernel refuses to guess and streams a blinded packet to Tier 2.',
 }
 
 const SHARED_TWO_ROUND_BRANCH = {
@@ -116,7 +123,8 @@ const SHARED_TWO_ROUND_BRANCH = {
   title: 'Targets without VM snapshots replay the whole script from line 1 on a fresh boot',
   wire: '[host] Round 1 ran without an isolated VM snapshot -> booting clean server #2\n[host] Re-running kovo.setup, kovo.control, and kovo.probe with a brand-new tracker string\n[kernel] Round 1 + Round 2 both passed -> TIER_1_CONFIRMED',
   db: 'Both independent rounds agreed · zero shared state',
-  explain: 'When a target cannot use VM snapshots (for example, a live staging URL or an unforkable database), Kovo replays the entire script from line 1 in a second clean environment with fresh tracker strings before confirming Tier 1.',
+  explain:
+    'When a target cannot use VM snapshots (for example, a live staging URL or an unforkable database), Kovo replays the entire script from line 1 in a second clean environment with fresh tracker strings before confirming Tier 1.',
 }
 
 export class KovoProofScrubber extends HTMLElement {
@@ -240,7 +248,8 @@ export class KovoProofScrubber extends HTMLElement {
             ? 'TIER 2 HANDOFF'
             : '2-ROUND FALLBACK'
 
-      roundTag.className = 'scrub-round-tag' + (mode === 'tier2' ? ' fail' : mode === 'r2' ? ' r2' : '')
+      roundTag.className =
+        'scrub-round-tag' + (mode === 'tier2' ? ' fail' : mode === 'r2' ? ' r2' : '')
       roundTag.textContent =
         mode === 'main'
           ? 'VM Snapshot · 1-Round Proof'

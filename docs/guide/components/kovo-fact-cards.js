@@ -8,9 +8,21 @@ const FACT_CATEGORIES = [
     num: '01',
     badge: '11 transports',
     title: 'HTTP & API Traffic',
-    summary: 'Records every request and response across REST, GraphQL, RPCs, and WebSockets—even inside batched HTTP 200 replies.',
-    pills: ['REST', 'GraphQL', 'GraphQL-WS', 'tRPC', 'Next Actions', 'JSON-RPC', 'SSE', 'WebSockets', 'Socket.IO'],
-    detailLead: 'Multiplexed APIs (like GraphQL, tRPC, and Next.js Server Actions) often return HTTP 200 even when an inner operation failed with Forbidden. Kovo decodes each protocol so inner operations never collide on the board and inner auth errors are caught accurately.',
+    summary:
+      'Records every request and response across REST, GraphQL, RPCs, and WebSockets—even inside batched HTTP 200 replies.',
+    pills: [
+      'REST',
+      'GraphQL',
+      'GraphQL-WS',
+      'tRPC',
+      'Next Actions',
+      'JSON-RPC',
+      'SSE',
+      'WebSockets',
+      'Socket.IO',
+    ],
+    detailLead:
+      'Multiplexed APIs (like GraphQL, tRPC, and Next.js Server Actions) often return HTTP 200 even when an inner operation failed with Forbidden. Kovo decodes each protocol so inner operations never collide on the board and inner auth errors are caught accurately.',
     bullets: [
       '<strong>REST, Form & Multipart:</strong> Preserves exact ordered query parameters, multipart field boundaries, and binary bodies.',
       '<strong>GraphQL &amp; GraphQL-WS:</strong> Splits batched operations, resolves fragments, and reads per-field auth denials.',
@@ -33,9 +45,11 @@ const FACT_CATEGORIES = [
     num: '02',
     badge: 'Real browser',
     title: 'Browser Execution',
-    summary: 'Runs real Chromium pages to prove script execution, cross-site requests, clickjacking, and postMessage leaks.',
+    summary:
+      'Runs real Chromium pages to prove script execution, cross-site requests, clickjacking, and postMessage leaks.',
     pills: ['XSS execution', 'CORS read', 'Clickjacking', 'CSRF', 'WebSocket tap'],
-    detailLead: 'Instead of guessing whether an HTML snippet might run, the host opens a real isolated Chromium page, watches DevTools network and DOM events, and checks whether a unique browser token actually executed.',
+    detailLead:
+      'Instead of guessing whether an HTML snippet might run, the host opens a real isolated Chromium page, watches DevTools network and DOM events, and checks whether a unique browser token actually executed.',
     bullets: [
       '<strong>XSS proof:</strong> Confirms JavaScript executed in the top-level target origin under another user, while a clean control page stayed silent.',
       '<strong>Clickjacking &amp; CSRF:</strong> Verifies a cross-site page can frame the target, dispatch a real hit-tested click, and mutate state.',
@@ -55,9 +69,11 @@ const FACT_CATEGORIES = [
     num: '03',
     badge: 'Row diffs',
     title: 'Database Changes',
-    summary: 'Snapshots SQL tables before and after a probe so silent or write-only database changes are proved directly.',
+    summary:
+      'Snapshots SQL tables before and after a probe so silent or write-only database changes are proved directly.',
     pills: ['Postgres', 'MySQL / MariaDB', 'SQLite', 'Foreign-key owner', 'Zero-row detection'],
-    detailLead: 'Many write bugs return an empty 204 response with no read endpoint. Kovo brackets probes with read-only database snapshots to prove exactly which rows changed—and to reject fake 200 responses that modified zero rows.',
+    detailLead:
+      'Many write bugs return an empty 204 response with no read endpoint. Kovo brackets probes with read-only database snapshots to prove exactly which rows changed—and to reject fake 200 responses that modified zero rows.',
     bullets: [
       '<strong>Consistent snapshots:</strong> Captures before/after rows inside a read-only snapshot transaction and ignores timestamp-only columns.',
       '<strong>Owner classification:</strong> Follows live foreign keys to confirm whether a modified row belonged to another user or tenant.',
@@ -82,9 +98,11 @@ const FACT_CATEGORIES = [
     num: '04',
     badge: '9 carriers',
     title: 'Outbound Callbacks',
-    summary: 'Catches blind SSRF, XXE, and data exfiltration when your app makes an outbound HTTP, DNS, or TCP call to Kovo.',
+    summary:
+      'Catches blind SSRF, XXE, and data exfiltration when your app makes an outbound HTTP, DNS, or TCP call to Kovo.',
     pills: ['HTTP / HTTPS', 'DNS', 'TCP', 'IMDS', 'SMTP', 'Webhook'],
-    detailLead: 'Kovo runs an isolated callback receiver inside the test network. When your app fetches a host-generated URL or triggers an email/webhook, the receiver verifies the request came from the target container itself.',
+    detailLead:
+      'Kovo runs an isolated callback receiver inside the test network. When your app fetches a host-generated URL or triggers an email/webhook, the receiver verifies the request came from the target container itself.',
     bullets: [
       '<strong>9 callback modes:</strong> Standard HTTP/HTTPS, JSON reply, inert control, internal metadata (IMDS), raw TCP, and 3xx redirects into private addresses.',
       '<strong>Container verification:</strong> Confirms the callback originated from the app container rather than the worker.',
@@ -105,9 +123,11 @@ const FACT_CATEGORIES = [
     num: '05',
     badge: 'Isolated dirs',
     title: 'Filesystem Access',
-    summary: 'Detects path traversal, arbitrary file writes, and Zip Slip using secret files placed outside the web root.',
+    summary:
+      'Detects path traversal, arbitrary file writes, and Zip Slip using secret files placed outside the web root.',
     pills: ['Secret file read', 'Drop directory', 'Zip Slip', 'Command exec'],
-    detailLead: 'Each test environment gets a private secret file and an empty drop directory placed outside the app’s public folder. Reading the secret file or creating a new file in the drop directory proves traversal or command execution cleanly.',
+    detailLead:
+      'Each test environment gets a private secret file and an empty drop directory placed outside the app’s public folder. Reading the secret file or creating a new file in the drop directory proves traversal or command execution cleanly.',
     bullets: [
       '<strong>Read boundary:</strong> The secret file’s contents never leave the host; seeing those exact bytes in an HTTP response proves arbitrary file read.',
       '<strong>Write boundary:</strong> Before/after directory snapshots prove a request created or overwrote a file outside the allowed path.',
@@ -126,9 +146,18 @@ const FACT_CATEGORIES = [
     num: '06',
     badge: '18 generators',
     title: 'Host-Generated Tokens',
-    summary: 'Generates unforgeable trackers, math challenges, SQL boolean pairs, TOTP codes, and webhook keys inside the host.',
-    pills: ['victimCanary', 'mathChallenge', 'booleanPair', 'oobCanary', 'timingDose', 'stepUpFactor'],
-    detailLead: 'Workers never invent their own random test tokens. They call kovo.mint() to get opaque placeholder handles that the host replaces with real values on egress—so the AI cannot fake a proof.',
+    summary:
+      'Generates unforgeable trackers, math challenges, SQL boolean pairs, TOTP codes, and webhook keys inside the host.',
+    pills: [
+      'victimCanary',
+      'mathChallenge',
+      'booleanPair',
+      'oobCanary',
+      'timingDose',
+      'stepUpFactor',
+    ],
+    detailLead:
+      'Workers never invent their own random test tokens. They call kovo.mint() to get opaque placeholder handles that the host replaces with real values on egress—so the AI cannot fake a proof.',
     autoMints: true,
     exampleTitle: 'Example: Minting host tokens in a proof script',
     exampleLang: 'ts',
@@ -140,9 +169,11 @@ const pair   = kovo.mint('booleanPair', { baseValue: 'active' })`,
     num: '07',
     badge: 'Hashed proof',
     title: 'Login & Identity Custody',
-    summary: 'Proves which test account sent every request by hashing cookies and tokens on egress—never exposing raw secrets.',
+    summary:
+      'Proves which test account sent every request by hashing cookies and tokens on egress—never exposing raw secrets.',
     pills: ['Vault cookie', 'Session jar', 'Caller header', 'Revocation'],
-    detailLead: 'Because the host attaches logins on outbound requests, it knows with certainty whether a request carried Alice’s vault session, an anonymous cookie jar, or a forged header supplied by the caller.',
+    detailLead:
+      'Because the host attaches logins on outbound requests, it knows with certainty whether a request carried Alice’s vault session, an anonymous cookie jar, or a forged header supplied by the caller.',
     bullets: [
       '<strong>Zero raw secrets in logs:</strong> Every cookie and auth header is stored as a run-scoped HMAC hash.',
       '<strong>Revocation checks:</strong> Tracks whether a credential still works after logout, password reset, or account disable.',
@@ -161,9 +192,11 @@ const pair   = kovo.mint('booleanPair', { baseValue: 'active' })`,
     num: '08',
     badge: 'Single clock',
     title: 'Timing & Race Coordination',
-    summary: 'Stamps every event on one shared clock, fires synchronized race bursts, and measures exact delay doses.',
+    summary:
+      'Stamps every event on one shared clock, fires synchronized race bursts, and measures exact delay doses.',
     pills: ['Shared clock', 'kovo.sync', 'Quiet window', 'Delay doses'],
-    detailLead: 'Race conditions and time-based injections fail when requests drift or overlap with noisy background traffic. Kovo coordinates exact release barriers and stamps every HTTP call and sensor event on one monotonic clock.',
+    detailLead:
+      'Race conditions and time-based injections fail when requests drift or overlap with noisy background traffic. Kovo coordinates exact release barriers and stamps every HTTP call and sensor event on one monotonic clock.',
     bullets: [
       '<strong>Synchronized bursts:</strong> kovo.sync() holds N requests and releases them together on the same tick, then compares against a clean serial run.',
       '<strong>Quiet windows:</strong> Confirms no unrelated write ran during a race or database diff bracket.',
@@ -182,9 +215,11 @@ const pair   = kovo.mint('booleanPair', { baseValue: 'active' })`,
     num: '09',
     badge: 'Isolation stamp',
     title: 'Environment Isolation',
-    summary: 'Records whether each test ran inside a clean VM snapshot clone or against a shared target, plus whether sensors stayed complete.',
+    summary:
+      'Records whether each test ran inside a clean VM snapshot clone or against a shared target, plus whether sensors stayed complete.',
     pills: ['VM clone', 'Shared target', 'Complete sensors'],
-    detailLead: 'Every recorded snapshot carries an environment stamp so the kernel knows whether a single round is sufficient (clean VM snapshot clone) or whether a second independent round is required (shared or live target).',
+    detailLead:
+      'Every recorded snapshot carries an environment stamp so the kernel knows whether a single round is sufficient (clean VM snapshot clone) or whether a second independent round is required (shared or live target).',
     bullets: [
       '<strong>Clean VM clone:</strong> Isolated app and database copy from a clean snapshot; confirms Tier 1 in one round.',
       '<strong>Shared target:</strong> Live or unforkable environment; enforces a second independent confirmation round and strict tainted-state checks.',

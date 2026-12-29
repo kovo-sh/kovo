@@ -66,7 +66,9 @@ export class KovoTopbar extends HTMLElement {
       const root = document.documentElement
       const next = root.dataset.theme === 'dark' ? 'light' : 'dark'
       root.dataset.theme = next
-      try { localStorage.setItem('kovo-rfd-theme', next) } catch {}
+      try {
+        localStorage.setItem('kovo-rfd-theme', next)
+      } catch {}
     })
   }
 }

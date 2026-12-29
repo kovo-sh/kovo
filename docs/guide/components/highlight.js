@@ -1,13 +1,17 @@
 // Shared zero-dependency single-pass syntax highlighter + HTML escaper
 
 export const esc = s =>
-  String(s ?? '').replace(/[&<>"']/g, c => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  }[c]))
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    c =>
+      ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      })[c],
+  )
 
 export const highlightTs = raw => {
   const re =
@@ -23,7 +27,8 @@ export const highlightTs = raw => {
     else if (ns) out += `<span class="tok-op">${esc(ns)}</span>`
     else if (typ) out += `<span class="tok-type">${esc(typ)}</span>`
     else if (fn) out += `<span class="tok-fn">${esc(fn)}</span>`
-    else if (prop) out += `<span class="tok-prop">${esc(prop)}</span><span class="tok-punc">${esc(colon)}</span>`
+    else if (prop)
+      out += `<span class="tok-prop">${esc(prop)}</span><span class="tok-punc">${esc(colon)}</span>`
     else if (op) out += `<span class="tok-punc">${esc(op)}</span>`
     else if (num) out += `<span class="tok-num">${esc(num)}</span>`
     else out += esc(full)
@@ -108,7 +113,12 @@ export function highlightCodeElement(code) {
   }
 
   const pre = code.parentElement
-  if (pre && pre.tagName === 'PRE' && !pre.parentElement?.classList.contains('pre-wrap') && !pre.classList.contains('no-copy')) {
+  if (
+    pre &&
+    pre.tagName === 'PRE' &&
+    !pre.parentElement?.classList.contains('pre-wrap') &&
+    !pre.classList.contains('no-copy')
+  ) {
     const wrap = document.createElement('div')
     wrap.className = 'pre-wrap'
     pre.parentNode.insertBefore(wrap, pre)
@@ -121,7 +131,9 @@ export function highlightCodeElement(code) {
       try {
         await navigator.clipboard.writeText(raw)
         btn.textContent = 'Copied'
-        setTimeout(() => { btn.textContent = 'Copy' }, 1400)
+        setTimeout(() => {
+          btn.textContent = 'Copy'
+        }, 1400)
       } catch {
         btn.textContent = 'Copy'
       }

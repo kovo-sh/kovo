@@ -38,7 +38,10 @@ export class KovoReviewDrawer extends HTMLElement {
     }
 
     // `/roadmap`, `/roadmap.html` and `/guide/roadmap.html` are the same page.
-    const slug = location.pathname.split('/').pop().replace(/\.html$/, '')
+    const slug = location.pathname
+      .split('/')
+      .pop()
+      .replace(/\.html$/, '')
     const pageKey = slug === '' || slug === 'overview' ? 'index' : slug
     const currentPage = pageKey === 'index' ? './' : `./${pageKey}.html`
     const pageLabelMap = {
@@ -104,7 +107,9 @@ export class KovoReviewDrawer extends HTMLElement {
     const setDrawerOpen = open => {
       drawer.classList.toggle('open', open)
       document.body.classList.toggle('anno-drawer-open', open)
-      try { sessionStorage.setItem('kovo-anno-open', open ? '1' : '0') } catch {}
+      try {
+        sessionStorage.setItem('kovo-anno-open', open ? '1' : '0')
+      } catch {}
     }
 
     const showToast = msg => {
@@ -115,12 +120,23 @@ export class KovoReviewDrawer extends HTMLElement {
       setTimeout(() => t.remove(), 3000)
     }
 
-    const removeFloat = () => { if (floatBtn) { floatBtn.remove(); floatBtn = null } }
-    const removeComposer = () => { if (composerEl) { composerEl.remove(); composerEl = null } }
+    const removeFloat = () => {
+      if (floatBtn) {
+        floatBtn.remove()
+        floatBtn = null
+      }
+    }
+    const removeComposer = () => {
+      if (composerEl) {
+        composerEl.remove()
+        composerEl = null
+      }
+    }
 
     const nearestSection = node => {
       let el = node?.nodeType === 1 ? node : node?.parentElement
-      if (el?.closest?.('.topbar-wrap, header.rfd-header')) return { id: '', title: 'Top navigation' }
+      if (el?.closest?.('.topbar-wrap, header.rfd-header'))
+        return { id: '', title: 'Top navigation' }
       if (el?.closest?.('.rfd-hero')) return { id: '', title: 'Page header' }
       if (el?.closest?.('.meta-rows')) return { id: '', title: 'Metadata bar' }
       if (el?.closest?.('aside.rfd-toc')) return { id: '', title: 'Table of contents' }
@@ -128,7 +144,8 @@ export class KovoReviewDrawer extends HTMLElement {
         if (el.id && /^H[23]$/.test(el.tagName)) return { id: el.id, title: el.textContent.trim() }
         let prev = el.previousElementSibling
         while (prev) {
-          if (/^H[23]$/.test(prev.tagName)) return { id: prev.id || '', title: prev.textContent.trim() }
+          if (/^H[23]$/.test(prev.tagName))
+            return { id: prev.id || '', title: prev.textContent.trim() }
           const innerH = prev.querySelector?.('h2, h3')
           if (innerH) return { id: innerH.id || prev.id || '', title: innerH.textContent.trim() }
           prev = prev.previousElementSibling
@@ -144,16 +161,24 @@ export class KovoReviewDrawer extends HTMLElement {
 
     const describeElement = el => {
       const target =
-        el.closest?.('summary, button, a, figure, .hf-card, .sdk-card, .gloss-row, .tier-col, .kovo-pane, .cov-item, .flow-node, .admonition, th, td, h1, h2, h3, li, p') || el
+        el.closest?.(
+          'summary, button, a, figure, .hf-card, .sdk-card, .gloss-row, .tier-col, .kovo-pane, .cov-item, .flow-node, .admonition, th, td, h1, h2, h3, li, p',
+        ) || el
       const tag = target.tagName.toLowerCase()
-      const rawText = (target.getAttribute('aria-label') || target.textContent || '').trim().replace(/\s+/g, ' ')
+      const rawText = (target.getAttribute('aria-label') || target.textContent || '')
+        .trim()
+        .replace(/\s+/g, ' ')
       const snippet = rawText.slice(0, 180)
       const label =
-        tag === 'a' ? `Link: ${snippet}` :
-        tag === 'button' ? `Button: ${snippet}` :
-        tag === 'summary' ? `Drawer: ${snippet}` :
-        tag === 'figure' ? `Diagram: ${(target.querySelector('figcaption')?.textContent || snippet).trim().slice(0, 160)}` :
-        snippet || `<${tag}>`
+        tag === 'a'
+          ? `Link: ${snippet}`
+          : tag === 'button'
+            ? `Button: ${snippet}`
+            : tag === 'summary'
+              ? `Drawer: ${snippet}`
+              : tag === 'figure'
+                ? `Diagram: ${(target.querySelector('figcaption')?.textContent || snippet).trim().slice(0, 160)}`
+                : snippet || `<${tag}>`
       return { target, quote: label }
     }
 
@@ -168,12 +193,22 @@ export class KovoReviewDrawer extends HTMLElement {
     }
 
     const highlightQuote = item => {
-      if (!item.quote || item.quote.length < 3 || item.page !== currentPage || item.status === 'resolved') return
+      if (
+        !item.quote ||
+        item.quote.length < 3 ||
+        item.page !== currentPage ||
+        item.status === 'resolved'
+      )
+        return
       const needle = item.quote.trim()
       const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT)
       let node
       while ((node = walker.nextNode())) {
-        if (!node.nodeValue || node.parentElement?.closest('pre, code, mark, script, style, button')) continue
+        if (
+          !node.nodeValue ||
+          node.parentElement?.closest('pre, code, mark, script, style, button')
+        )
+          continue
         const idx = node.nodeValue.indexOf(needle)
         if (idx === -1) continue
         const range = document.createRange()
@@ -185,9 +220,13 @@ export class KovoReviewDrawer extends HTMLElement {
         mark.title = item.comment
         mark.addEventListener('click', () => {
           setDrawerOpen(true)
-          listEl.querySelector(`[data-card-id="${item.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          listEl
+            .querySelector(`[data-card-id="${item.id}"]`)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
         })
-        try { range.surroundContents(mark) } catch {}
+        try {
+          range.surroundContents(mark)
+        } catch {}
         return
       }
     }
@@ -209,7 +248,9 @@ export class KovoReviewDrawer extends HTMLElement {
       card.className = `anno-card ${it.status}`
       card.dataset.cardId = it.id
       const statusTag =
-        it.status === 'resolved' ? `<span class="tag-mono">Applied</span>` : `<span class="tag-mono warn">Open</span>`
+        it.status === 'resolved'
+          ? `<span class="tag-mono">Applied</span>`
+          : `<span class="tag-mono warn">Open</span>`
       card.innerHTML = `
         <div class="anno-card-top">
           <span>${esc(it.pageLabel)}${it.section ? ` &middot; ${esc(it.section)}` : ''}</span>
@@ -235,7 +276,10 @@ export class KovoReviewDrawer extends HTMLElement {
       })
       card.querySelector('[data-act="delete"]')?.addEventListener('click', async () => {
         const r = await fetch(`./api/annotations/${it.id}`, { method: 'DELETE' })
-        if (r.ok) { state.items = (await r.json()).items; render() }
+        if (r.ok) {
+          state.items = (await r.json()).items
+          render()
+        }
       })
       return card
     }
@@ -353,7 +397,10 @@ export class KovoReviewDrawer extends HTMLElement {
       composerEl.querySelector('#anno-save').addEventListener('click', save)
       composerEl.querySelector('#anno-cancel').addEventListener('click', removeComposer)
       ta.addEventListener('keydown', e => {
-        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); save() }
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+          e.preventDefault()
+          save()
+        }
         if (e.key === 'Escape') removeComposer()
       })
     }
@@ -363,8 +410,14 @@ export class KovoReviewDrawer extends HTMLElement {
     let pinTip = null
 
     const clearPinHover = () => {
-      if (hoveredEl) { hoveredEl.classList.remove('anno-pin-hover'); hoveredEl = null }
-      if (pinTip) { pinTip.remove(); pinTip = null }
+      if (hoveredEl) {
+        hoveredEl.classList.remove('anno-pin-hover')
+        hoveredEl = null
+      }
+      if (pinTip) {
+        pinTip.remove()
+        pinTip = null
+      }
     }
 
     const setPinMode = on => {
@@ -382,16 +435,31 @@ export class KovoReviewDrawer extends HTMLElement {
       if (e.target.closest?.('.anno-float-btn, .anno-composer, .anno-drawer')) return
       setTimeout(() => {
         const sel = window.getSelection()
-        if (!sel || sel.isCollapsed) { removeFloat(); return }
+        if (!sel || sel.isCollapsed) {
+          removeFloat()
+          return
+        }
         const text = sel.toString().trim().replace(/\s+/g, ' ')
-        if (text.length < 2) { removeFloat(); return }
-        const anchorEl = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement
-        if (!anchorEl || anchorEl.closest?.('.anno-drawer, .anno-composer')) { removeFloat(); return }
+        if (text.length < 2) {
+          removeFloat()
+          return
+        }
+        const anchorEl =
+          sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement
+        if (!anchorEl || anchorEl.closest?.('.anno-drawer, .anno-composer')) {
+          removeFloat()
+          return
+        }
         const range = sel.getRangeAt(0)
         const rect = range.getBoundingClientRect()
         if (rect.width === 0 && rect.height === 0) return
         const sec = nearestSection(sel.anchorNode)
-        pendingSelection = { quote: text.slice(0, 320), section: sec.title, sectionId: sec.id, rect }
+        pendingSelection = {
+          quote: text.slice(0, 320),
+          section: sec.title,
+          sectionId: sec.id,
+          rect,
+        }
         removeFloat()
         floatBtn = document.createElement('button')
         floatBtn.type = 'button'
@@ -428,19 +496,31 @@ export class KovoReviewDrawer extends HTMLElement {
       pinTip.style.top = `${Math.max(10, e.clientY + 14)}px`
     })
 
-    document.addEventListener('click', async e => {
-      const wantPin = pinMode || e.altKey
-      if (!wantPin) return
-      if (e.target.closest?.('.anno-drawer, .anno-composer, .anno-pin-btn, .anno-trigger-btn, .anno-float-btn')) return
-      e.preventDefault()
-      e.stopPropagation()
-      const { target, quote } = describeElement(e.target)
-      const rect = target.getBoundingClientRect()
-      const sec = nearestSection(target)
-      setPinMode(false)
-      const screenshotDataUrl = await captureElementPng(target)
-      openComposer({ quote: quote.slice(0, 320), section: sec.title, sectionId: sec.id, screenshotDataUrl }, rect)
-    }, true)
+    document.addEventListener(
+      'click',
+      async e => {
+        const wantPin = pinMode || e.altKey
+        if (!wantPin) return
+        if (
+          e.target.closest?.(
+            '.anno-drawer, .anno-composer, .anno-pin-btn, .anno-trigger-btn, .anno-float-btn',
+          )
+        )
+          return
+        e.preventDefault()
+        e.stopPropagation()
+        const { target, quote } = describeElement(e.target)
+        const rect = target.getBoundingClientRect()
+        const sec = nearestSection(target)
+        setPinMode(false)
+        const screenshotDataUrl = await captureElementPng(target)
+        openComposer(
+          { quote: quote.slice(0, 320), section: sec.title, sectionId: sec.id, screenshotDataUrl },
+          rect,
+        )
+      },
+      true,
+    )
 
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape' && pinMode) setPinMode(false)
@@ -449,14 +529,18 @@ export class KovoReviewDrawer extends HTMLElement {
     triggerBtn.addEventListener('click', () => setDrawerOpen(!drawer.classList.contains('open')))
     closeBtn.addEventListener('click', () => setDrawerOpen(false))
 
-    try { if (sessionStorage.getItem('kovo-anno-open') === '1') setDrawerOpen(true) } catch {}
+    try {
+      if (sessionStorage.getItem('kovo-anno-open') === '1') setDrawerOpen(true)
+    } catch {}
 
     copyBtn.addEventListener('click', async () => {
       const openItems = (state.items || []).filter(it => it.status === 'open')
       if (!openItems.length) return
       try {
         await navigator.clipboard.writeText(formatPromptText(openItems))
-        showToast(`Copied ${openItems.length} comment${openItems.length === 1 ? '' : 's'} as prompt`)
+        showToast(
+          `Copied ${openItems.length} comment${openItems.length === 1 ? '' : 's'} as prompt`,
+        )
       } catch {}
     })
 

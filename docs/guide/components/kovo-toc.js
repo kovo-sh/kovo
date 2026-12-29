@@ -14,16 +14,18 @@ export class KovoToc extends HTMLElement {
     if (!headings.length) return
 
     const title = this.getAttribute('title') || 'On this page'
-    const links = headings.map(h => {
-      const isSub = h.tagName === 'H3'
-      const numEl = h.querySelector('.sec-num')
-      const num = numEl ? numEl.textContent.trim() : ''
-      const clone = h.cloneNode(true)
-      clone.querySelector('.sec-num')?.remove()
-      const text = clone.textContent.replace(/\s+/g, ' ').trim()
-      const label = num ? `${num} ${text}` : text
-      return `<a href="#${h.id}" class="${isSub ? 'sub' : ''}">${label}</a>`
-    }).join('')
+    const links = headings
+      .map(h => {
+        const isSub = h.tagName === 'H3'
+        const numEl = h.querySelector('.sec-num')
+        const num = numEl ? numEl.textContent.trim() : ''
+        const clone = h.cloneNode(true)
+        clone.querySelector('.sec-num')?.remove()
+        const text = clone.textContent.replace(/\s+/g, ' ').trim()
+        const label = num ? `${num} ${text}` : text
+        return `<a href="#${h.id}" class="${isSub ? 'sub' : ''}">${label}</a>`
+      })
+      .join('')
 
     this.innerHTML = `
       <aside class="rfd-toc" aria-label="On this page">

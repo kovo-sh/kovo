@@ -9,7 +9,8 @@ const ITEMS = {
     tier: 'full',
     status: 'Full Support',
     effort: 'Supported',
-    impact: 'Full catalog reads, row-diff sensors, zero-row write detection, and isolated per-round database forks.',
+    impact:
+      'Full catalog reads, row-diff sensors, zero-row write detection, and isolated per-round database forks.',
     work: 'Already supported. Remaining edge work is minor dialect parity for unusual extensions or custom triggers.',
   },
   mysql: {
@@ -25,7 +26,8 @@ const ITEMS = {
     tier: 'part',
     status: 'Partial / Conditional',
     effort: 'Complexity: M',
-    impact: 'File-backed SQLite works well, but SQLite on tmpfs or owned by root cannot fork cleanly. Live statement-journal taps cannot observe cloned forks.',
+    impact:
+      'File-backed SQLite works well, but SQLite on tmpfs or owned by root cannot fork cleanly. Live statement-journal taps cannot observe cloned forks.',
     work: 'Add tmpfs snapshot copy-out, unprivileged UID remapping for root-owned DB files, and per-fork journal forwarding.',
   },
   mongo: {
@@ -33,7 +35,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: L',
-    impact: 'No database row-diff sensors and no DB-backed forks: write-only mutations without an HTTP readback endpoint cannot prove a change and are dropped.',
+    impact:
+      'No database row-diff sensors and no DB-backed forks: write-only mutations without an HTTP readback endpoint cannot prove a change and are dropped.',
     work: 'Add a document-store diff sensor plus quiesced multi-container VM snapshot freezing.',
   },
   redis: {
@@ -41,7 +44,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · Med-High Recall Drop',
     effort: 'Complexity: M–L',
-    impact: 'No database sensor driver. Sessions, rate-limit counters, feature flags, or queues stored solely in Redis are invisible to DB row-diff brackets.',
+    impact:
+      'No database sensor driver. Sessions, rate-limit counters, feature flags, or queues stored solely in Redis are invisible to DB row-diff brackets.',
     work: 'Add a Redis keyspace snapshot/diff sensor and quiesced sibling container freezing.',
   },
   mssql: {
@@ -49,7 +53,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: L',
-    impact: 'Unsupported wire startup protocol. Enterprise .NET/Java apps on SQL Server or Oracle lose all DB sensors and per-round forks.',
+    impact:
+      'Unsupported wire startup protocol. Enterprise .NET/Java apps on SQL Server or Oracle lose all DB sensors and per-round forks.',
     work: 'Add TDS / Oracle wire codecs, SQL dialect drivers for system catalogs, and container image support.',
   },
   nosql: {
@@ -57,7 +62,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: XL',
-    impact: 'Also includes Convex, Cassandra, ScyllaDB, Elasticsearch, ClickHouse, and Neo4j. No dialect driver or row-diff brackets—blind writes fail closed.',
+    impact:
+      'Also includes Convex, Cassandra, ScyllaDB, Elasticsearch, ClickHouse, and Neo4j. No dialect driver or row-diff brackets—blind writes fail closed.',
     work: 'High fragmentation across vendors and local emulators. Best solved with DB-agnostic VM snapshots plus per-engine diff adapters.',
   },
   stripe: {
@@ -65,7 +71,8 @@ const ITEMS = {
     tier: 'full',
     status: 'Full Support (Offline Lab)',
     effort: 'Supported',
-    impact: 'Stripe (60/60 core calls), GitHub REST/OAuth (14/14), AWS S3 (23 calls), and local Supabase run fully offline.',
+    impact:
+      'Stripe (60/60 core calls), GitHub REST/OAuth (14/14), AWS S3 (23 calls), and local Supabase run fully offline.',
     work: 'Already supported. Minor long-tail gaps remain (Stripe Connect Express hosted UIs, GitHub GraphQL v4, hosted Edge Functions).',
   },
   clerk: {
@@ -73,7 +80,8 @@ const ITEMS = {
     tier: 'part',
     status: 'Partial · High Auth Impact',
     effort: 'Complexity: M',
-    impact: 'Backend REST API passes, but Frontend API browser widgets, Svix user.created webhooks, and session token minting fail or are missing.',
+    impact:
+      'Backend REST API passes, but Frontend API browser widgets, Svix user.created webhooks, and session token minting fail or are missing.',
     work: 'Extend the Emulate compatibility layer with Clerk Frontend API routes, JWKS session signing, and signed Svix webhooks.',
   },
   slack: {
@@ -81,7 +89,8 @@ const ITEMS = {
     tier: 'part',
     status: 'Partial · Webhook Gaps',
     effort: 'Complexity: S–M',
-    impact: 'Slack Web API works but signed inbound Events API callbacks are missing. Resend sending works, but management endpoints and unverified-domain errors are missing.',
+    impact:
+      'Slack Web API works but signed inbound Events API callbacks are missing. Resend sending works, but management endpoints and unverified-domain errors are missing.',
     work: 'Add signed Slack Events API callbacks and missing Resend management routes to the offline compatibility layer.',
   },
   fakes: {
@@ -89,7 +98,8 @@ const ITEMS = {
     tier: 'part',
     status: 'Partial · Plaintext Only',
     effort: 'Complexity: S–M',
-    impact: 'mock-smtp has no TLS or login; mock-idp is plain HTTP OIDC. Client libraries that enforce STARTTLS or HTTPS-only issuers fail unless relaxed.',
+    impact:
+      'mock-smtp has no TLS or login; mock-idp is plain HTTP OIDC. Client libraries that enforce STARTTLS or HTTPS-only issuers fail unless relaxed.',
     work: 'Generate a per-lab internal CA injected into app containers, then enable STARTTLS/AUTH on mock-smtp and HTTPS on mock-idp.',
   },
   awsmissing: {
@@ -97,7 +107,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: L',
-    impact: 'Only S3 works offline today. Async SQS workers, KMS encryption boundaries, STS caller checks, and Cognito auth fail offline.',
+    impact:
+      'Only S3 works offline today. Async SQS workers, KMS encryption boundaries, STS caller checks, and Cognito auth fail offline.',
     work: 'Add AWS JSON-protocol handlers to the offline compatibility layer behind bogus-credential rejection gates.',
   },
   unemulated: {
@@ -105,7 +116,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: XL',
-    impact: 'Also includes Firebase Auth, Shopify, Salesforce, SendGrid, Postmark, Cloudflare R2/D1, LaunchDarkly, and SDKs with hardcoded URLs. Gated routes stay untested.',
+    impact:
+      'Also includes Firebase Auth, Shopify, Salesforce, SendGrid, Postmark, Cloudflare R2/D1, LaunchDarkly, and SDKs with hardcoded URLs. Gated routes stay untested.',
     work: 'Unbounded vendor long tail. Requires per-vendor emulators plus optional lab DNS/TLS routing for hardcoded SDK hosts.',
   },
   graph10: {
@@ -113,7 +125,8 @@ const ITEMS = {
     tier: 'full',
     status: 'Full Support',
     effort: 'Supported',
-    impact: 'TypeScript, JavaScript, Python, Java, PHP, Go, Ruby, Rust, C#, and C/C++ have full Tree-sitter AST call graphs, symbol resolution, and route extraction.',
+    impact:
+      'TypeScript, JavaScript, Python, Java, PHP, Go, Ruby, Rust, C#, and C/C++ have full Tree-sitter AST call graphs, symbol resolution, and route extraction.',
     work: 'Already supported.',
   },
   langgap: {
@@ -121,7 +134,8 @@ const ITEMS = {
     tier: 'part',
     status: 'Partial · Text Search Fallback',
     effort: 'Complexity: S–M / lang',
-    impact: 'Also Clojure, Haskell, Lua, Perl, Groovy, Zig, Solidity. Workers still read files via ripgrep, so scanning works, but losing call graphs lowers route discovery on large repos.',
+    impact:
+      'Also Clojure, Haskell, Lua, Perl, Groovy, Zig, Solidity. Workers still read files via ripgrep, so scanning works, but losing call graphs lowers route discovery on large repos.',
     work: 'Straightforward per language: bundle the Tree-sitter grammar and map AST field roles.',
   },
   closedsrc: {
@@ -129,7 +143,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported for Tier 2 · High Recall Drop',
     effort: 'Intentional / XL',
-    impact: 'Black-box scans still run Tier 1 proofs, but lose source-guided discovery and 100% of Tier 2 policy review (which requires live executable code citations).',
+    impact:
+      'Black-box scans still run Tier 1 proofs, but lose source-guided discovery and 100% of Tier 2 policy review (which requires live executable code citations).',
     work: 'Tier 2 cannot cite policy code it cannot read. Black-box runs stay strictly on Tier 1.',
   },
   extpolicy: {
@@ -137,7 +152,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · Med Recall Drop',
     effort: 'Complexity: M',
-    impact: 'Tier 2 verifies executable code inside the mounted repo. Authorization enforced solely in external API gateways, WAFs, or separate Terraform/OPA repos cannot be cited.',
+    impact:
+      'Tier 2 verifies executable code inside the mounted repo. Authorization enforced solely in external API gateways, WAFs, or separate Terraform/OPA repos cannot be cited.',
     work: 'Support multi-repo / IaC mounts and add parsers for OPA Rego, Envoy/Kong YAML, and Terraform policy blocks.',
   },
   kvmhttp: {
@@ -145,7 +161,8 @@ const ITEMS = {
     tier: 'full',
     status: 'Full Support',
     effort: 'Supported',
-    impact: 'Fast single-round VM snapshot clones on x86_64 Linux with /dev/kvm, full HTTP/1.1 & HTTP/2, JSON/forms/multipart, GraphQL, WebSockets, SSE, and Chromium.',
+    impact:
+      'Fast single-round VM snapshot clones on x86_64 Linux with /dev/kvm, full HTTP/1.1 & HTTP/2, JSON/forms/multipart, GraphQL, WebSockets, SSE, and Chromium.',
     work: 'Already supported as Kovo’s primary production spine.',
   },
   armmacos: {
@@ -153,7 +170,8 @@ const ITEMS = {
     tier: 'part',
     status: 'Partial · Cold Docker Only',
     effort: 'Complexity: L',
-    impact: 'ARM64 Linux, macOS Docker Desktop, and WSL2 without nested KVM fall back to slower cold Docker container boots, cutting proof throughput.',
+    impact:
+      'ARM64 Linux, macOS Docker Desktop, and WSL2 without nested KVM fall back to slower cold Docker container boots, cutting proof throughput.',
     work: 'ARM64 guest image and macOS virtualization snapshots are in active rollout.',
   },
   flattenants: {
@@ -161,7 +179,8 @@ const ITEMS = {
     tier: 'part',
     status: 'Partial · Flat Tenant Model',
     effort: 'Complexity: M',
-    impact: 'Tenants are modeled as one flat string and roles compare only inside one tenant. Multi-agency hierarchies (Agency A accessing Agency B’s clients) go untested across agencies.',
+    impact:
+      'Tenants are modeled as one flat string and roles compare only inside one tenant. Multi-agency hierarchies (Agency A accessing Agency B’s clients) go untested across agencies.',
     work: 'Upgrade account custody and kernel checks from a flat tenant string to hierarchical tenant paths.',
   },
   webauthn: {
@@ -169,7 +188,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: M (lab) / Intentional',
-    impact: 'Passkeys, hardware 2FA without a seeded secret, and CAPTCHAs/Turnstile block automated sign-in for isolated test accounts—locking out authenticated routes.',
+    impact:
+      'Passkeys, hardware 2FA without a seeded secret, and CAPTCHAs/Turnstile block automated sign-in for isolated test accounts—locking out authenticated routes.',
     work: 'In local labs: Playwright virtual WebAuthn + seeded TOTP support. Live CAPTCHAs and anti-bot gates are intentionally never bypassed.',
   },
   prod: {
@@ -177,7 +197,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Read-Only Guardrail · High Recall Drop',
     effort: 'Intentional Safety Boundary',
-    impact: 'Production scans run strictly read-only, refuse state-changing proofs, cap at 10 RPS, pause for human approval on risky writes, and have zero DB sensors, forks, or mocks.',
+    impact:
+      'Production scans run strictly read-only, refuse state-changing proofs, cap at 10 RPS, pause for human approval on risky writes, and have zero DB sensors, forks, or mocks.',
     work: 'Deliberate safety guardrail ("won’t break prod"). Run an offline local lab or ephemeral staging clone for full recall.',
   },
   grpc: {
@@ -185,7 +206,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: L',
-    impact: 'Also Thrift, Cap’n Proto, raw TCP/UDP daemons, MQTT, and AMQP. Wire codecs cannot parse or mutate binary RPC frames.',
+    impact:
+      'Also Thrift, Cap’n Proto, raw TCP/UDP daemons, MQTT, and AMQP. Wire codecs cannot parse or mutate binary RPC frames.',
     work: 'Add HTTP/2 gRPC framing + Protobuf descriptor codecs to the broker, SDK, and lossless wire ledger.',
   },
   wasmcrypto: {
@@ -193,7 +215,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · High Recall Drop',
     effort: 'Complexity: M–L',
-    impact: 'Apps that encrypt or sign requests inside obfuscated browser JS/WASM break direct fetch swaps unless every test runs through full Playwright UI flows.',
+    impact:
+      'Apps that encrypt or sign requests inside obfuscated browser JS/WASM break direct fetch swaps unless every test runs through full Playwright UI flows.',
     work: 'Add Playwright-level request signing hooks or an optional lab-mode client signing helper.',
   },
   asyncjobs: {
@@ -201,7 +224,8 @@ const ITEMS = {
     tier: 'none',
     status: 'Unsupported · Med Recall Drop',
     effort: 'Complexity: M–L',
-    impact: 'Bugs whose side effects fire only inside nightly cron jobs, external ETL pipelines, or human review queues outside a proof round cannot produce runtime evidence.',
+    impact:
+      'Bugs whose side effects fire only inside nightly cron jobs, external ETL pipelines, or human review queues outside a proof round cannot produce runtime evidence.',
     work: 'Add lab job-flush and clock-advance hooks so proof scripts can trigger queued workers deterministically inside a fork.',
   },
 }
@@ -210,30 +234,57 @@ const ROWS = [
   {
     label: 'Databases',
     sub: 'Row-diff & forks',
-    full: [['postgres', 'PostgreSQL'], ['mysql', 'MySQL / MariaDB']],
+    full: [
+      ['postgres', 'PostgreSQL'],
+      ['mysql', 'MySQL / MariaDB'],
+    ],
     part: [['sqlite', 'SQLite']],
-    none: [['mongo', 'MongoDB'], ['redis', 'Redis / Valkey'], ['mssql', 'MSSQL / Oracle'], ['nosql', 'DynamoDB / NoSQL']],
+    none: [
+      ['mongo', 'MongoDB'],
+      ['redis', 'Redis / Valkey'],
+      ['mssql', 'MSSQL / Oracle'],
+      ['nosql', 'DynamoDB / NoSQL'],
+    ],
   },
   {
     label: 'Third-Party SaaS',
     sub: 'Offline lab mocks',
     full: [['stripe', 'Stripe · GitHub · S3 · Supabase']],
-    part: [['clerk', 'Clerk'], ['slack', 'Slack & Resend'], ['fakes', 'mock-smtp / mock-idp']],
-    none: [['awsmissing', 'AWS SQS / KMS / Cognito'], ['unemulated', 'Auth0 / WorkOS / Plaid / Twilio / AI']],
+    part: [
+      ['clerk', 'Clerk'],
+      ['slack', 'Slack & Resend'],
+      ['fakes', 'mock-smtp / mock-idp'],
+    ],
+    none: [
+      ['awsmissing', 'AWS SQS / KMS / Cognito'],
+      ['unemulated', 'Auth0 / WorkOS / Plaid / Twilio / AI'],
+    ],
   },
   {
     label: 'Languages & Repo',
     sub: 'Code graph & Tier 2',
     full: [['graph10', 'TS/JS · Py · Java · Go · PHP · Rb · Rs · C# · C++']],
     part: [['langgap', 'Kotlin / Swift / Elixir / Scala / Dart']],
-    none: [['closedsrc', 'Closed-Source (no repo)'], ['extpolicy', 'External Policy (IaC / WAF)']],
+    none: [
+      ['closedsrc', 'Closed-Source (no repo)'],
+      ['extpolicy', 'External Policy (IaC / WAF)'],
+    ],
   },
   {
     label: 'Runtime & Wire',
     sub: 'VMs, Auth, Protocols',
     full: [['kvmhttp', 'x86_64 VM · HTTP/2 · GQL · WS/SSE']],
-    part: [['armmacos', 'ARM64 / macOS / WSL2'], ['flattenants', 'Multi-Agency Tenants']],
-    none: [['webauthn', 'WebAuthn / MFA / CAPTCHA'], ['prod', 'Production Live Scans'], ['grpc', 'gRPC / Binary RPCs'], ['wasmcrypto', 'Client WASM / E2EE'], ['asyncjobs', 'Async Crons / Batch']],
+    part: [
+      ['armmacos', 'ARM64 / macOS / WSL2'],
+      ['flattenants', 'Multi-Agency Tenants'],
+    ],
+    none: [
+      ['webauthn', 'WebAuthn / MFA / CAPTCHA'],
+      ['prod', 'Production Live Scans'],
+      ['grpc', 'gRPC / Binary RPCs'],
+      ['wasmcrypto', 'Client WASM / E2EE'],
+      ['asyncjobs', 'Async Crons / Batch'],
+    ],
   },
 ]
 
@@ -243,7 +294,12 @@ export class KovoCoverageMatrix extends HTMLElement {
     this._rendered = true
 
     const renderBtns = (list, cls) =>
-      list.map(([k, lbl]) => `<button type="button" class="cov-item ${cls}" data-key="${k}">${esc(lbl)}</button>`).join('')
+      list
+        .map(
+          ([k, lbl]) =>
+            `<button type="button" class="cov-item ${cls}" data-key="${k}">${esc(lbl)}</button>`,
+        )
+        .join('')
 
     this.innerHTML = `
       <div class="cov-matrix-wrap" id="cov-matrix" aria-label="Interactive support and limitations matrix">
@@ -280,12 +336,21 @@ export class KovoCoverageMatrix extends HTMLElement {
     let covBackdrop = null
 
     const clearHide = () => {
-      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null }
+      if (hideTimer) {
+        clearTimeout(hideTimer)
+        hideTimer = null
+      }
     }
     const removeCard = () => {
       clearHide()
-      if (cardEl) { cardEl.remove(); cardEl = null }
-      if (currentBtn) { currentBtn.classList.remove('selected'); currentBtn = null }
+      if (cardEl) {
+        cardEl.remove()
+        cardEl = null
+      }
+      if (currentBtn) {
+        currentBtn.classList.remove('selected')
+        currentBtn = null
+      }
     }
     const scheduleHide = () => {
       clearHide()

@@ -135,6 +135,13 @@ function compileMarkdown(md: string): string {
       continue
     }
 
+    // A placeholder alone on its line stands for block HTML, which must not be wrapped in <p>
+    if (/^\{\{[A-Z_]+\}\}$/.test(line)) {
+      out.push(line)
+      i++
+      continue
+    }
+
     // Raw HTML / Web Component block (reads until matching closing tag or blank line for self-contained single-line tags)
     if (isHtmlBlockStart(line)) {
       const tagMatch = /^\s*<([a-zA-Z0-9-]+)/.exec(line)

@@ -162,7 +162,9 @@ export class KovoSdkReference extends HTMLElement {
         try {
           await navigator.clipboard.writeText(btn.dataset.copy || '')
           btn.textContent = 'Copied'
-          setTimeout(() => { btn.textContent = 'Copy' }, 1400)
+          setTimeout(() => {
+            btn.textContent = 'Copy'
+          }, 1400)
         } catch {}
       })
     })
@@ -180,7 +182,10 @@ export class KovoSdkReference extends HTMLElement {
       for (const sec of sections) {
         const kind = sec.dataset.sdkSection
         const tabOk = activeTab === 'all' || activeTab === kind
-        if (!tabOk) { sec.style.display = 'none'; continue }
+        if (!tabOk) {
+          sec.style.display = 'none'
+          continue
+        }
         if (kind === 'dts') {
           sec.style.display = q && !'kovo.d.ts declarations typescript'.includes(q) ? 'none' : ''
           continue
@@ -190,7 +195,10 @@ export class KovoSdkReference extends HTMLElement {
         for (const it of secItems) {
           const hit = !q || it.textContent.toLowerCase().includes(q)
           it.style.display = hit ? '' : 'none'
-          if (hit) { secHits++; shown++ }
+          if (hit) {
+            secHits++
+            shown++
+          }
         }
         sec.style.display = secHits > 0 ? '' : 'none'
       }
@@ -208,7 +216,13 @@ export class KovoSdkReference extends HTMLElement {
     apply()
 
     document.addEventListener('keydown', e => {
-      if (e.key === '/' && document.activeElement !== input && !e.metaKey && !e.ctrlKey && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+      if (
+        e.key === '/' &&
+        document.activeElement !== input &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)
+      ) {
         e.preventDefault()
         input.focus()
       }

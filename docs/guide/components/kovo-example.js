@@ -8,7 +8,8 @@ export class KovoExample extends HTMLElement {
     if (this._rendered) return
     this._rendered = true
 
-    const titleHtml = this.getAttribute('title-html') || esc(this.getAttribute('title') || 'Example')
+    const titleHtml =
+      this.getAttribute('title-html') || esc(this.getAttribute('title') || 'Example')
     const tag = this.getAttribute('tag') || ''
     const caption = this.getAttribute('caption') || ''
     const isOpen = this.hasAttribute('open')
