@@ -134,6 +134,23 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
       .run()
   }
 
+  projectLabDataStores(projectId: string): string[] {
+    const row = this.db
+      .select({ places: projects.labDataStores })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .get()
+    return row?.places ?? []
+  }
+
+  setProjectLabDataStores(projectId: string, places: readonly string[]): void {
+    this.db
+      .update(projects)
+      .set({ labDataStores: [...places] })
+      .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
+      .run()
+  }
+
   projectLabGateway(projectId: string): LabGateway {
     const row = this.db
       .select({ gateway: projects.labGateway })

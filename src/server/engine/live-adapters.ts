@@ -41,6 +41,7 @@ import {
   deriveVaultProberIdentities,
   mergeAuthCustodyFacts,
 } from '../boundary/auth/vault-auth-custody-facts.ts'
+import { projectLabDataStores } from '../boundary/custody/lab-vendor-routes.ts'
 import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
 import {
@@ -419,6 +420,7 @@ export function buildV9LiveSeam(
         ...phase0Specs.rows,
       ],
       phase0SpecDocuments: phase0Specs.primaryDocuments,
+      labDataStores: projectLabDataStores(host.storage, run.projectId), // `kovo lab boot`: one line of the run facts
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),

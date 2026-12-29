@@ -131,7 +131,7 @@ async function server(
   }
   if (faked.length > 0)
     registerLabVendorRoutes(store, {
-      ...{ requestId: randomUUID(), projectId: project.id, listedHosts: [] },
+      ...{ requestId: randomUUID(), projectId: project.id, listedHosts: [], dataStores: [] },
       routes: {
         ...{ kind: 'gate', proxy: { host: '10.1.0.9', port: 8080 }, caPem: null },
         hosts: faked.map(host => ({ host, vendor: 'vendor-a', label: 'Vendor A' })),

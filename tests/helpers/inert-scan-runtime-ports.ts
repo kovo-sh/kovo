@@ -39,6 +39,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'vaultSecrets'
   | 'hostMemory'
   | 'phase0SpecDocuments'
+  | 'labDataStores'
   | 'timeline'
   | 'loopTimeline'
 > {
@@ -51,6 +52,7 @@ export function inertScanRuntimePorts(): Pick<
     vaultSecrets: () => [],
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     phase0SpecDocuments: [],
+    labDataStores: [],
     timeline: UNRECORDED_TURN0,
     loopTimeline: UNRECORDED_LOOP,
     transcript: { recordTurn: () => {}, flush: async () => {} },

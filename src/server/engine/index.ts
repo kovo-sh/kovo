@@ -142,6 +142,8 @@ export interface V9Option7ExecutionSeam {
     readonly runtimeSpecRows?: readonly OpenapiRouteRow[]
     /** The target's Phase-0 served specs among those rows (body digest, mount); absent => none. */
     readonly phase0SpecDocuments?: readonly Phase0ServedDocument[]
+    /** Where the project's lab keeps its data (`projectLabDataStores`), read once per run; absent => none known. */
+    readonly labDataStores?: readonly string[]
     /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
     readonly focusEndpoints?: readonly string[]
     readonly closeWorkerShellPool?: () => Promise<void>

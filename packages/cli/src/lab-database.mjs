@@ -1,5 +1,6 @@
 // Where a booted lab keeps its data, and whether a scan gives the app a private copy of it. The ready message of `kovo lab boot`
-// and the "Not tested" part of a scan's report (`run-export.mjs`) both take their words from here.
+// and the "Not tested" part of a scan's report (`run-export.mjs`) both take their words from here. A boot also
+// sends `places` to the server, which admits only their exact form (`isLabDataStore`) and names them in a scan's run facts.
 //
 //   places   what the engine says, with no list of images or vendors: a running service of the lab file that only runs a ready-made
 //            image and keeps a volume (`db (postgres:16)`), or a SQLite file in any other service, found by its file header

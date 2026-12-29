@@ -493,21 +493,23 @@ async function bootLab(ctx, input, secrets, egress) {
     const provider = await registerLabSignIn(input.rpc, registered.projectId, signIn)
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
+  const database = await labDatabase(engine, input.rpc, {
+    project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
+    supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
+  })
   // Kovo's browsers reach the faked vendor hosts through this gate, as the app does (`lab-vendor-routes.mjs`).
   const visited = {
     ...vendorRoutesRequest(registered.projectId, transparent, entryGate, labIssuerHosts(signInFile)),
     // The sign-in browser loads scripts, styles and fonts from the outside hosts the lab lists.
     listedHosts: externalServices.map(s => s.host),
+    // A scan tells its agent; a server that does not know the field ignores it.
+    dataStores: database.kind === 'found' ? database.places : [],
   }
   const routed = await registerLabVendorRoutes(input.rpc, visited)
   if (routed.kind === 'failed') return failed('register', 'kovo', [], redactText(routed.reason))
   const linked = await linkLabExt(engine, kovo.id, project, registered.projectId)
   if (linked.kind === 'failed') return failed('register', 'kovo', [], linked.reason)
   const restore = { args: base, override, service, network: network.name, alias, root: labRoot, composeFile: shown }
-  const database = await labDatabase(engine, input.rpc, {
-    project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
-    supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
-  })
   const record = { projectId: registered.projectId, origin, restore, hostPorts: [], database }
   // Copying the code deletes the server's old copy first, and a restore never copies. So until the copy is complete the record
   // has no origin, which reads as a lab that is not booted: whatever stops the copy, setup boots the lab again.
