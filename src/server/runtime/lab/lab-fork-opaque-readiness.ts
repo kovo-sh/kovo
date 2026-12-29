@@ -20,6 +20,8 @@ interface ReadinessEngine {
 
 export interface OpaqueTcpWait {
   readonly containerName: string
+  /** The container holding the network namespace the sibling runs in, so its address: itself, or the clone it joined. */
+  readonly netnsContainer: string
   /** The bridge, by name, the app dials the sibling on. */
   readonly network: string
   readonly ports: readonly [number, ...number[]]
@@ -53,15 +55,15 @@ const networksSchema = z.record(z.string(), z.object({ IPAddress: z.string() }))
 /** The sibling's address on `network`; a container that is still starting has none, which fails this attempt only. */
 async function addressOf(
   engine: ReadinessEngine,
-  { containerName, network }: OpaqueTcpWait,
+  { netnsContainer, network }: OpaqueTcpWait,
   signal: AbortSignal,
 ): Promise<string> {
   const format = '{{json .NetworkSettings.Networks}}'
-  const argv = ['inspect', '--type', 'container', '--format', format, containerName]
+  const argv = ['inspect', '--type', 'container', '--format', format, netnsContainer]
   assertSandboxRuleArgv(argv, 'lab')
   const networks = networksSchema.parse(JSON.parse(await engine.docker(argv, signal)))
   const address = z.ipv4().safeParse(networks[network]?.IPAddress)
-  if (!address.success) throw new Error(`${containerName} has no IPv4 address on ${network}`)
+  if (!address.success) throw new Error(`${netnsContainer} has no IPv4 address on ${network}`)
   return address.data
 }
 

@@ -1,9 +1,10 @@
 /**
  * What the container engine never changes about a container while its id exists (`layer: runtime`, read by
- * `lab-fork-pg-mounts.ts`): its labels and mounts, fixed when it is created, plus whether the engine runs on this host.
- * Every fork admission asks for them again, so one {@link LabForkMountCache} per coordinator answers all but the first.
+ * `lab-fork-pg-mounts.ts` and `lab-fork-netns-peers.ts`): its labels, mounts and network mode, fixed when it is
+ * created, plus whether the engine runs on this host. Every fork admission asks for them again, so one
+ * {@link LabForkMountCache} per coordinator answers all but the first.
  *
- *   - Kept: `containerId -> { name, labels, rawMounts }`, `rawMounts` as the engine spelled them. A name can change
+ *   - Kept: `containerId -> { name, labels, rawMounts, networkMode }`, the last two as the engine spelled them. A name can change
  *     (`docker rename`), so it only ever labels a diagnostic. A settled {@link EngineLocality} is kept too; one that did
  *     not settle is a fault of the moment and is asked again.
  *   - Never kept: a container's state, its network endpoints, volume documents, canonical host paths and any verdict
@@ -23,6 +24,8 @@ export interface ImmutableContainerFacts {
   readonly labels: Readonly<Record<string, unknown>>
   /** The inspect document's `Mounts`, undecoded. */
   readonly rawMounts: readonly unknown[]
+  /** `HostConfig.NetworkMode`, undecoded. */
+  readonly networkMode: unknown
 }
 
 /** Immutable container facts of ONE engine; its owner uses it with that engine's executors only. */
@@ -36,8 +39,8 @@ export class LabForkMountCache {
   }
 
   /** Keep exactly the facts above of container `id`, whose inspect document answered that very id. */
-  remember(id: string, { name, labels, rawMounts }: ImmutableContainerFacts): void {
-    this.#containers.set(id, { name, labels, rawMounts })
+  remember(id: string, { name, labels, rawMounts, networkMode }: ImmutableContainerFacts): void {
+    this.#containers.set(id, { name, labels, rawMounts, networkMode })
   }
 
   /** Forget every container a fresh `ps --all` no longer lists. */

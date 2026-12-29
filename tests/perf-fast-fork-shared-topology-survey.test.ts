@@ -37,7 +37,10 @@ type Argv = readonly string[]
 /** The ids of a batched container inspect, or null for any other argv. */
 const batchOf = (argv: Argv): readonly string[] | null =>
   argv[0] === 'inspect' && !argv.includes('--format') ? argv.slice(3) : null
-const isPs = (argv: Argv): boolean => argv[0] === 'ps'
+/** The listing every survey starts with. */
+const isPs = (argv: Argv): boolean => argv[0] === 'ps' && argv.includes('--all')
+/** The listing that finds containers in the network namespace of another. */
+const isRunningPs = (argv: Argv): boolean => argv[0] === 'ps' && !argv.includes('--all')
 const isListing = (argv: Argv): boolean => argv[0] === 'network' && argv.at(-1) === NETWORK
 
 const docOf = (name: string) => ({
@@ -78,7 +81,7 @@ function engineOf(t: TestContext) {
   const calls: string[][] = []
   const answerOf = (argv: Argv): string => {
     const names = [PRIMARY.name, ...state.relays]
-    if (isPs(argv)) return names.map(idOf).join('\n')
+    if (isPs(argv) || isRunningPs(argv)) return names.map(idOf).join('\n')
     if (isListing(argv))
       return JSON.stringify(Object.fromEntries(names.map(name => [idOf(name), { Name: name }])))
     if (argv[0] === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
@@ -144,6 +147,7 @@ test('10 overlapping admissions cost one survey with one batched inspect per que
   const batches = h.calls.flatMap(argv => (batchOf(argv) === null ? [] : [batchOf(argv)]))
   assert.deepEqual(batches, [RELAYS.map(idOf), RELAYS.map(idOf)])
   assert.equal(h.count(isPs), 1)
+  assert.equal(h.count(isRunningPs), 1)
   assert.equal(h.count(isListing), 1)
   const single = h.calls.filter(argv => argv[0] === 'inspect' && argv.includes('--format'))
   assert.deepEqual(

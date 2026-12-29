@@ -138,6 +138,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       servers: [s0],
       siblings: new Set<string>(),
       externalBridgePeerIds,
+      mountCache: new LabForkMountCache(),
       signal: signal(),
     })
   const mountCache = new LabForkMountCache()
@@ -283,7 +284,7 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
   // as its own frozen copy; the pooler answers the clone's own name, which no copy may.
   assert.deepEqual(await stack.attest(new Set([sidecar.container])), {
     bridgeable: [sidecar],
-    freezable: [TAP, SPOOF].map(refused),
+    freezable: [TAP, SPOOF].map(host => ({ ...refused(host), netnsOwner: { kind: 'own' } })),
     unreachable: [refused(POOLER)],
     unattested: [],
   })
@@ -291,7 +292,7 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
   const listed = new Set([SIDECAR, POOLER, TAP].map(h => idOf(h.container)))
   assert.deepEqual(await stack.attest(listed), {
     bridgeable: [sidecar],
-    freezable: [TAP, SPOOF].map(refused),
+    freezable: [TAP, SPOOF].map(host => ({ ...refused(host), netnsOwner: { kind: 'own' } })),
     unreachable: [refused(POOLER)],
     unattested: [],
   })

@@ -260,7 +260,10 @@ async function runLaunchStages(
   if (readmission.kind === 'unavailable') return readmission
   supervisor.claimArtifact(runId, { kind: 'container', name: containerName, scope: 'fork' })
   build.claimed = true
-  await timed('app_boot', () => docker(argv, signal))
+  const whole = await timed('app_boot', async () => {
+    await docker(argv, signal)
+    return isolation.joinPrimary(containerName)
+  })
   const exposed = {
     ...{ runId, forkId, container: containerName, forkNetwork: isolation.network },
     ...{ peers, binding, port, originBase, signal },
@@ -268,7 +271,7 @@ async function runLaunchStages(
   const { origin } = await timed('expose', () => exposeFork(deps, exposed, ledger, lifetime))
   const health = { origin, healthPath, timeoutMs: healthTimeoutMs, containerName }
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
-  const own = [containerName, ...clonesIn(isolation)]
+  const own = [containerName, ...clonesIn(whole)]
   const entropy = await timed('attest', async () => {
     const boot = await readForkBoot(pod, containerName, signal)
     launch.sampleRss(own)

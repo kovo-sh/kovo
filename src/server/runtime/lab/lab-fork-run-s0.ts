@@ -14,7 +14,7 @@ import type { ClonedServerS0, ForkIo } from './lab-fork-cloned-server.ts'
 import { limitBytes } from './lab-fork-memory.ts'
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { freezeOpaqueSiblings } from './lab-fork-opaque-sibling.ts'
-import type { HeldOpaqueS0, OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
+import type { FreezeInput, HeldOpaqueS0, OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
 import type { FrozenSqliteS0 } from './lab-fork-sqlite-s0.ts'
 import { DEFAULT_LAB_MEMORY_LIMIT, mirrorContainerQuotas } from './lab-runner-boot.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
@@ -98,7 +98,7 @@ export async function freezeOpaqueS0(
     readonly primary: { readonly name: string; readonly id: string }
     readonly forkUser: string
     readonly mounts: readonly AttachMount[]
-    readonly siblings: readonly string[]
+    readonly siblings: FreezeInput['siblings']
     readonly sentinel: LabFsSentinelMount | undefined
     readonly networkName: string
     readonly helperImage: string
@@ -106,17 +106,17 @@ export async function freezeOpaqueS0(
     readonly signal: AbortSignal
   },
 ): Promise<FrozenOpaque | UnsettledFinding> {
-  const { runId, primary, forkUser: user, mounts, siblings: containerIds, ...rest } = input
+  const { runId, primary, forkUser: user, mounts, siblings: planned, ...rest } = input
   const { mountCache, signal } = input
   const { shared, toCopy } = await splitAppMounts(io.live.exec, {
     ...{ runId, primary, mounts, mountCache, signal },
   })
-  if (containerIds.length === 0 && toCopy.length === 0) {
+  if (planned.length === 0 && toCopy.length === 0) {
     const held = { volumes: [], images: [] }
     return { kind: 'frozen', siblings: [], appMounts: shared, digest: null, held }
   }
   const outcome = await freezeOpaqueSiblings(forkVolumeIo(io), {
-    ...{ ...rest, runId, containerIds, host: LOCAL_CONTAINER_HOST },
+    ...{ ...rest, runId, siblings: planned, host: LOCAL_CONTAINER_HOST },
     app: { id: primary.id, user, mounts: toCopy },
   })
   if (outcome.kind === 'refused')

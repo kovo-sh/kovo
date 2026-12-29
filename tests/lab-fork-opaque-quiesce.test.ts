@@ -186,8 +186,9 @@ async function rig(t: TestContext): Promise<Rig> {
       }
       return { docker, exec, supervisor }
     },
-    input: (containerIds, over = {}) => ({
-      ...{ runId, containerIds, networkName: network, helperImage: IMAGE },
+    input: (ids, over = {}) => ({
+      siblings: ids.map(containerId => ({ containerId, netnsOwner: { kind: 'own' } as const })),
+      ...{ runId, networkName: network, helperImage: IMAGE },
       ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache() },
       ...{ app: NO_APP_MOUNTS, sentinel: undefined, signal: AbortSignal.timeout(60_000) },
       ...over,
@@ -272,7 +273,8 @@ describe('opaque sibling freeze', { skip, concurrency: 4 }, () => {
       readyTimeoutMs: 30_000,
     }
     const signal = AbortSignal.timeout(60_000)
-    const [clone] = await startOpaqueSiblingClones(hostForkIo(io), { ...start, signal }, ledger)
+    const started = await startOpaqueSiblingClones(hostForkIo(io), { ...start, signal }, ledger)
+    const [clone] = started.clones
     assert.ok(clone)
     const inClone = (script: string) => raw(['exec', clone.container, 'node', '-e', script])
     assert.equal(
@@ -430,7 +432,7 @@ await freezeOpaqueSiblings(
     supervisor: new ContainerSupervisor({ docker, stateDir: ${JSON.stringify(r.stateDir)}, env: {} }),
   },
   {
-    ...${JSON.stringify({ runId: r.runId, containerIds: [id], networkName: r.network, helperImage: IMAGE })},
+    ...${JSON.stringify({ runId: r.runId, siblings: [{ containerId: id, netnsOwner: { kind: 'own' } }], networkName: r.network, helperImage: IMAGE })},
     app: ${JSON.stringify(NO_APP_MOUNTS)},
     sentinel: undefined,
     host: LOCAL_CONTAINER_HOST,

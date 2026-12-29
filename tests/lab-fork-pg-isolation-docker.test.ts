@@ -37,6 +37,7 @@ import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type {
@@ -357,6 +358,7 @@ test(
       servers: [s0],
       siblings: new Set<string>(),
       externalBridgePeerIds: new Set<string>(),
+      mountCache: new LabForkMountCache(),
       signal,
     })
     assert.deepEqual(attested.unreachable, [])

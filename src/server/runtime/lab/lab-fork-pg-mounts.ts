@@ -381,7 +381,10 @@ function readInspected(
     return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
   const mounts = readEngineList(doc.Mounts, '.Mounts')
   if (mounts.kind === 'malformed') return { unattested: `inspect of ${id}: ${mounts.detail}` }
-  const facts = { name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts: mounts.items }
+  const facts = {
+    ...{ name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts: mounts.items },
+    networkMode: asRecord(doc.HostConfig).NetworkMode,
+  }
   mountCache.remember(id, facts)
   return { id, facts, service: standingServiceOf(doc) }
 }

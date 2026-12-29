@@ -35,6 +35,7 @@ import type { ForkSupervisor } from './lab-fork-cloned-server.ts'
 import { withFreezeLocks } from './lab-fork-freeze-lock.ts'
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { inspectVolume, otherContainerMounts } from './lab-fork-pg-mounts.ts'
+import type { PgForkFreezablePeer } from './lab-fork-pg-peers.ts'
 import { OWN_FORK_ROLES } from './lab-fork-pg-route.ts'
 import {
   LAB_MOUNT_CLONE_ROOT,
@@ -45,6 +46,7 @@ import {
 import type { OpaqueReadiness } from './lab-fork-opaque-readiness.ts'
 import { contentDigestOf, endingItsHelper, foreignEntryOf } from './lab-fork-opaque-volumes.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
+import type { JoinedNetnsOwner } from './lab-netns-owner.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { liveSentinelMounts } from './lab-fork-shared-mounts.ts'
@@ -60,6 +62,16 @@ interface HostIdentity {
   readonly domainname: string
 }
 
+/** The network namespace a clone runs in: its own on the fork's bridge, or that of the clone of its live owner. */
+export type SiblingNetnsOwner =
+  | {
+      readonly kind: 'own'
+      /** Every DNS name the live sibling answers on the live network. */
+      readonly aliases: readonly string[]
+      readonly hostIdentity: HostIdentity
+    }
+  | JoinedNetnsOwner
+
 /** One frozen sibling: everything a clone is launched from. */
 export interface OpaqueSiblingS0 {
   /** The live container's full id and name. */
@@ -69,9 +81,7 @@ export interface OpaqueSiblingS0 {
   readonly launch: Omit<ContainerLaunchSpec, 'image' | 'mounts'>
   /** Numeric non-root `uid:gid` the clone runs as, and owns every copied entry as. */
   readonly user: string
-  /** Every DNS name the live sibling answers on the live network. */
-  readonly aliases: readonly string[]
-  readonly hostIdentity: HostIdentity
+  readonly netnsOwner: SiblingNetnsOwner
   /** Its mounts, each by the `S_0` volume holding the copy (siblings that share a volume share the copy). */
   readonly mounts: readonly {
     readonly volume: string
@@ -145,8 +155,8 @@ export interface FreezeIo {
 
 export interface FreezeInput {
   readonly runId: string
-  /** Full engine ids of the live siblings, frozen as one instant. */
-  readonly containerIds: readonly string[]
+  /** The live siblings by full engine id, frozen as one instant, and whose network namespace each runs in. */
+  readonly siblings: readonly Pick<PgForkFreezablePeer, 'containerId' | 'netnsOwner'>[]
   /** The live app, which stands still with them while `mounts` are copied for `user` (none: it is not touched). */
   readonly app: {
     readonly id: string
@@ -172,8 +182,7 @@ interface LiveSibling {
   readonly uid: number
   readonly user: string
   readonly launch: ContainerLaunchSpec
-  readonly aliases: readonly string[]
-  readonly hostIdentity: HostIdentity
+  readonly netnsOwner: SiblingNetnsOwner
   readonly ports: readonly number[]
 }
 
@@ -263,8 +272,12 @@ async function readRunning(docker: DockerRunner, id: string, signal: AbortSignal
   return { id, doc, run, name }
 }
 
-/** Read live sibling `id`, or refuse it: nothing here has touched it yet. */
-async function readSibling(io: FreezeIo, input: FreezeInput, id: string): Promise<LiveSibling> {
+/** Read a live sibling, or refuse it: nothing here has touched it yet. */
+async function readSibling(
+  io: FreezeIo,
+  input: FreezeInput,
+  { containerId: id, netnsOwner }: FreezeInput['siblings'][number],
+): Promise<LiveSibling> {
   const { host, signal, networkName } = input
   const { doc, run, name } = await readRunning(io.docker, id, signal)
   const cgroup = await host.resolveCgroup(io.docker, id, signal)
@@ -302,8 +315,15 @@ async function readSibling(io: FreezeIo, input: FreezeInput, id: string): Promis
     ...{ id, name, run, launch },
     uid: users[0].uid,
     user: forkUserOf(users[0]),
-    aliases: [...new Set(attestedNames(doc, networkName, name))].sort(),
-    hostIdentity: hostIdentityOf(doc, name),
+    // One in the namespace of another has no endpoint, no DNS name and no host name of its own.
+    netnsOwner:
+      netnsOwner.kind === 'own'
+        ? {
+            kind: 'own',
+            aliases: [...new Set(attestedNames(doc, networkName, name))].sort(),
+            hostIdentity: hostIdentityOf(doc, name),
+          }
+        : netnsOwner,
     ports: listening.filter(port => declared.has(port)),
   }
 }
@@ -613,7 +633,7 @@ async function sealCut(
   const manifest: unknown[] = []
   const frozen: OpaqueSiblingS0[] = []
   for (const [at, sibling] of siblings.entries()) {
-    const { id, name, user, aliases, hostIdentity, ports, launch } = sibling
+    const { id, name, user, netnsOwner, ports, launch } = sibling
     const rootfs = cut.rootfs[at]
     if (rootfs === undefined) throw new Error(`lab opaque freeze: ${name} has no rootfs image`)
     const { image: _live, mounts: _mounts, ...rest } = launch
@@ -626,8 +646,8 @@ async function sealCut(
       mounts.map(m => [m.target, m.readOnly, digests.get(m.name)]).sort(),
     ])
     frozen.push({
-      ...{ live: { id, name }, image: rootfs.image, launch: rest, user, aliases },
-      hostIdentity,
+      ...{ live: { id, name }, image: rootfs.image, launch: rest, user },
+      netnsOwner,
       mounts: mounts.map(({ copy: volume, target, readOnly }) => ({ volume, target, readOnly })),
       readiness: readinessOf(await hasHealthcheck(io.docker, rootfs.image, signal), ports),
     })
@@ -672,10 +692,10 @@ export async function dropOpaqueS0(io: FreezeIo, runId: string, held: HeldOpaque
 async function readStack(
   io: FreezeIo,
   input: FreezeInput,
-  ids: readonly string[],
+  planned: FreezeInput['siblings'],
 ): Promise<LiveStack> {
   const siblings: LiveSibling[] = []
-  for (const id of ids) siblings.push(await readSibling(io, input, id))
+  for (const sibling of planned) siblings.push(await readSibling(io, input, sibling))
   const volumes = await readVolumes(io, input, siblings)
   const { app, signal } = input
   if (app.mounts.length === 0) return { siblings, volumes, paused: siblings }
@@ -683,7 +703,7 @@ async function readStack(
 }
 
 /**
- * Freeze live containers `containerIds` as one crash-consistent instant, together with the mounts of the app. A refusal
+ * Freeze live containers `siblings` as one crash-consistent instant, together with the mounts of the app. A refusal
  * leaves nothing behind and every container running; so does a rejection, unless it says a container may still be paused
  * (its claim then stays for recovery).
  */
@@ -692,7 +712,10 @@ export async function freezeOpaqueSiblings(
   input: FreezeInput,
 ): Promise<FreezeOutcome> {
   const { runId, signal } = input
-  const ids = [...new Set(input.containerIds)].sort()
+  const planned = [...new Map(input.siblings.map(s => [s.containerId, s])).values()].sort((a, b) =>
+    a.containerId < b.containerId ? -1 : 1,
+  )
+  const ids = planned.map(({ containerId }) => containerId)
   const toPause = input.app.mounts.length === 0 ? ids : [...ids, input.app.id]
   if (!toPause.every(isFullContainerId))
     throw new Error('lab opaque freeze: containers are named by their full 64-hex ids')
@@ -700,7 +723,7 @@ export async function freezeOpaqueSiblings(
   try {
     const { stateDir } = io.supervisor
     const { live, cut } = await withFreezeLocks(stateDir, toPause, signal, async () => {
-      const live = await readStack(io, input, ids)
+      const live = await readStack(io, input, planned)
       return { live, cut: await quiesced(io, input, live, held) }
     })
     const sealed = await sealCut(io, input, live, cut)

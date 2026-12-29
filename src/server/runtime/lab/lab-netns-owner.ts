@@ -16,6 +16,11 @@ export interface NetnsMember {
   readonly networkMode: unknown
 }
 
+/** Whose network namespace a live sibling runs in, when not its own: the primary's, or that of a sibling named `name`. */
+export type JoinedNetnsOwner =
+  | { readonly kind: 'primary' }
+  | { readonly kind: 'sibling'; readonly name: string }
+
 /** A container that claims a port: in a network namespace of its own, or in one whose owner is not known to claim it. */
 export interface PortClaimant<T extends NetnsMember> {
   readonly container: T
@@ -23,6 +28,10 @@ export interface PortClaimant<T extends NetnsMember> {
 }
 
 const JOINED = 'container:'
+
+/** Whether a `HostConfig.NetworkMode` runs its container in the network namespace of another. */
+export const joinsNetns = (networkMode: unknown): networkMode is string =>
+  typeof networkMode === 'string' && networkMode.startsWith(JOINED)
 
 /** The container `ref` names by full id, name or short id (or a longer prefix); none or several is `null`. */
 function namedBy<T extends NetnsMember>(ref: string, listed: readonly T[]): T | null {
@@ -34,14 +43,17 @@ function namedBy<T extends NetnsMember>(ref: string, listed: readonly T[]): T | 
   return only !== undefined && others.length === 0 ? only : null
 }
 
-/** The container whose network namespace `member` runs in; `null` when `listed` does not settle it. */
-function netnsOwnerOf<T extends NetnsMember>(member: T, listed: readonly T[]): T | null {
+/**
+ * The container whose network namespace `member` runs in (`member` itself when it has its own); `null` when `listed` does
+ * not settle it: an owner that is missing, named by several containers, or part of a cycle.
+ */
+export function netnsOwnerOf<T extends NetnsMember>(member: T, listed: readonly T[]): T | null {
   const seen = new Set<T>()
   let at: T | null = member
   while (at !== null && !seen.has(at)) {
     seen.add(at)
     const mode: unknown = at.networkMode
-    if (typeof mode !== 'string' || !mode.startsWith(JOINED)) return at
+    if (!joinsNetns(mode)) return at
     at = namedBy(mode.slice(JOINED.length), listed)
   }
   return null
