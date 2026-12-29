@@ -220,18 +220,16 @@ function precedenceOf({ kind }: ThinWireSettlement): number {
   }
 }
 
-/** The methods that act on the very resource their URL names. A `POST` does not: it may create one inside a collection. */
-const ACTS_ON_ITS_URL: ReadonlySet<string> = new Set(['PUT', 'PATCH', 'DELETE'])
-
 /**
  * `f` is a read of the very URL a REST write `probe` acts on, so it shows the probed object however the path spells it (a
- * slug is no id the host can tell from a route word). Another query may select another object, and one path of a multiplexed
- * endpoint names many: neither counts.
+ * slug is no id the host can tell from a route word). A `POST` may create an object inside the collection its URL names,
+ * another query may select another object, and one path of a multiplexed endpoint names many: none of these counts.
  */
 function readsProbedUrl(f: KisFact, probe: KisFact): boolean {
   const [read, write] = [decodedRequestOf(f), decodedRequestOf(probe)]
   return (
-    ACTS_ON_ITS_URL.has(probe.method.toUpperCase()) &&
+    !write.isReadOperation &&
+    probe.method.toUpperCase() !== 'POST' &&
     write.transport === 'rest' &&
     read.transport === 'rest' &&
     read.isReadOperation &&
