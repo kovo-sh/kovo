@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteWireExchange } from '../../core/ports/browser-witness.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   exchangeHostSpanOf,
@@ -169,6 +170,20 @@ function wireGapOf(session: CrossSiteOriginPageSession): string {
   }
 }
 
+/** The operation `exchange` (the request `page` made to the target) names. */
+function navigatedTargetOf(
+  page: CrossSitePageRecord,
+  exchange: CrossSiteWireExchange,
+): ProofNavigatedTarget {
+  const { origin, pathname } = new URL(exchange.url)
+  return {
+    origin,
+    method: exchange.method.toUpperCase(),
+    path: pathname,
+    persona: page.session.persona,
+  }
+}
+
 /** Assemble a `CrossSiteRoundRecord` from one `kovo.diff` cross-site call's pages and `observe` exchanges. */
 export function buildCrossSiteDiffRecord(
   input: CrossSiteDiffWindowInput,
@@ -191,7 +206,8 @@ export function buildCrossSiteDiffRecord(
       kind: 'incomplete' as const,
       reasonCode,
       reason,
-      path: victimExchange !== null ? (URL.parse(victimExchange.url)?.pathname ?? null) : null,
+      navigatedTarget:
+        victimExchange === null ? null : navigatedTargetOf(input.ownerPages[0]!, victimExchange),
       readbackExchangeIds: ids,
     },
     twinExchange,
@@ -260,6 +276,7 @@ export function buildCrossSiteDiffRecord(
     victimExchange: ownerEx,
     record: {
       kind: 'recorded',
+      navigatedTarget: navigatedTargetOf(ownerPage, ownerEx),
       readbackExchangeIds: ids,
       record: {
         targetOrigin: ownerPage.targetOrigin,

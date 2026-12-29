@@ -8,16 +8,25 @@
  *
  * - `decisive_exchange`: a two-round proof's decisive exchange (`probeExchangeOf`: the decisive round's
  *   `role: 'probe'` exchange, else its last host-recorded exchange when the probe never fired);
+ * - `navigated_request`: a `browser_csrf` proof's cross-site request, read off the sealed CDP log. The fact log never holds
+ *   Chromium's own hop, so its exchange id is `null`; the round's recorded exchanges are readbacks and never stand in;
  * - `unattributed`: no recorded exchange exists (preflight refusal, no wire sent) or the run has no fact log: an
- *   explicit gap, never a guessed route.
+ *   explicit gap, never a guessed route. A `browser_csrf` proof that observed no single cross-site request is one too.
  */
+import type {
+  ProofNavigatedTarget,
+  ProofScriptOutcome,
+} from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
+import { spec as BROWSER_CSRF_ROUTE } from '../../verify/coding-prove/oracles/browser_csrf.route.ts'
 import { assertNever } from './seam-contracts.ts'
+import { confirmingRound } from './seam-receipt-identity.ts'
 
 /** The fact-log surface the route resolver reads. */
 export type TargetRouteFactLog = Pick<HostFactLog, 'getExchange'>
 
-export type TargetRouteGap = 'fact_log_absent' | 'no_recorded_exchange'
+export type TargetRouteGap = 'fact_log_absent' | 'no_recorded_exchange' | 'no_navigated_request'
 
 export type VerdictTargetRoute =
   | {
@@ -26,6 +35,14 @@ export type VerdictTargetRoute =
       readonly method: string
       readonly path: string
       readonly exchangeId: string
+    }
+  | {
+      readonly kind: 'attributed'
+      readonly source: 'navigated_request'
+      readonly origin: string
+      readonly method: string
+      readonly path: string
+      readonly exchangeId: null
     }
   | { readonly kind: 'unattributed'; readonly gap: TargetRouteGap }
 
@@ -54,8 +71,75 @@ export function verdictTargetRouteOf(
       }
 }
 
-/** The verdict-event fields of a route: `targetMethod` + `targetPath` on every attributed row, else the named gap. */
-export function targetRouteFieldsOf(route: VerdictTargetRoute): Readonly<Record<string, string>> {
+/** A receipt's `navigatedTarget` stamp (`null`: absent or malformed). */
+export function navigatedTargetIn(raw: unknown): ProofNavigatedTarget | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const { origin, method, path, persona } = raw as Record<string, unknown>
+  const url = typeof origin === 'string' ? URL.parse(origin) : null
+  if (typeof origin !== 'string' || url === null || url.origin !== origin) return null
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (typeof method !== 'string' || method === '') return null
+  if (typeof path !== 'string' || !path.startsWith('/')) return null
+  return { origin, method, path, persona: typeof persona === 'string' ? persona : null }
+}
+
+/** The cross-site request a verdict's settlement stamped: on the confirming round's receipt, else on the rejection. */
+export const navigatedTargetOf = (outcome: ProofScriptOutcome): ProofNavigatedTarget | null =>
+  navigatedTargetIn(
+    outcome.confirmed ? confirmingRound(outcome)?.['navigatedTarget'] : outcome.navigatedTarget,
+  )
+
+/** The target route of one prove verdict: a `browser_csrf` one names its navigated request or a gap, never an exchange. */
+export function outcomeTargetRouteOf(
+  factLog: TargetRouteFactLog | null,
+  outcome: ProofScriptOutcome,
+  probeExchangeId: string | null,
+): VerdictTargetRoute {
+  if (resolveOracleRoute(outcome.oracle)?.canonical !== BROWSER_CSRF_ROUTE.route[0])
+    return verdictTargetRouteOf(factLog, probeExchangeId)
+  const target = navigatedTargetOf(outcome)
+  if (target === null) return { kind: 'unattributed', gap: 'no_navigated_request' }
+  const { origin, method, path } = target
+  return {
+    kind: 'attributed',
+    source: 'navigated_request',
+    origin,
+    method,
+    path,
+    exchangeId: null,
+  }
+}
+
+/** `verdict` with the probe facts its route attests: the probe's origin, and a confirmed navigated request's operation. */
+export function withAttestedProbe(
+  verdict: ProofScriptOutcome,
+  route: VerdictTargetRoute,
+  factLog: TargetRouteFactLog | null,
+): ProofScriptOutcome {
+  if (route.kind === 'unattributed') return verdict
+  switch (route.source) {
+    case 'decisive_exchange': {
+      const probeOrigin = factLog?.getExchange(route.exchangeId)?.origin
+      return probeOrigin === undefined ? verdict : { ...verdict, probeOrigin }
+    }
+    case 'navigated_request': {
+      const probeOrigin = route.origin
+      return verdict.confirmed
+        ? { ...verdict, probeOrigin, probeMethod: route.method }
+        : { ...verdict, probeOrigin }
+    }
+    default:
+      return assertNever(route, 'VerdictTargetRoute')
+  }
+}
+
+/**
+ * The verdict-event fields of a route: `targetMethod` + `targetPath` on every attributed row (`targetExchangeId`: `null`
+ * for a navigated request), else the named gap.
+ */
+export function targetRouteFieldsOf(
+  route: VerdictTargetRoute,
+): Readonly<Record<string, string | null>> {
   switch (route.kind) {
     case 'attributed':
       return {

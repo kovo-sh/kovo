@@ -274,7 +274,7 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - BT-05 [core] Do not edit the lab file during a boot. «Do not edit the lab file while a boot is running.»
 - BT-06 [core] On failure read stage, fixBy, message and logs. «read `data.stage`, `data.fixBy`, `data.message` and `data.logs`»
 - BT-07 [ref:lab-file] What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»
-- BT-08 [cli:lab-boot.mjs] The unreachable-app message compares the two addresses. «inside Kovo, but »
+- BT-08 [cli:lab-boot-reach.mjs] The unreachable-app message compares the two addresses. «inside Kovo, but »
 - BT-09 [cli:lab-boot-diagnostics.mjs] Out of memory: fixes in order. «Fixes, in order: 1) make the lab build lighter»
 - BT-10 [core] Several published ports: pick the app's one. «`kovo lab boot --json --service <name> --port <n>`» «Ask the user only if you cannot tell.»
 - BT-11 [ref:lab-file] `kovo lab down`. «`kovo lab down --json` stops the lab»

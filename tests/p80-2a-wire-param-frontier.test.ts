@@ -178,7 +178,7 @@ function run() {
       .filter(name => name.startsWith(`GET ${path}`))
       .map(name => name.replace(` @${origin}`, ''))
       .sort()
-  return { adapter, ledger, get, prove, open }
+  return { adapter, ledger, factLog, servedIdParamsOf, get, prove, open }
 }
 
 const ALPHA = 'GET /api/items?alpha=:id'
@@ -260,6 +260,28 @@ describe('the open work of one route', () => {
     }
     assert.match(JSON.stringify(claim('GET /api/items')), /names several rows/)
     assert.match(JSON.stringify(claim('GET /api/items?gamma=:id')), /is no row of kovo-board open/)
+  })
+
+  it("never lends a readback's parameters to the browser's own request, which is stamped without a query", async () => {
+    const { ledger, factLog, servedIdParamsOf, get } = run()
+    await get('/api/catalog')
+    const readback = await get(`/api/items?alpha=${FIRST}`)
+    assert.deepEqual(servedIdParamsOf(readback), ['alpha'])
+    const navigatedTarget = { origin, method: 'POST', path: '/api/email', persona: null }
+    const receipt = { exchangeIds: [readback], navigatedTarget }
+    recordProveVerdict(
+      { ledger, factLog, servedIdParamsOf, bump: () => {} },
+      {
+        ...({ confirmed: true, oracle: 'browser_csrf', round: 2 } as const),
+        ...{ pathTemplate: '/api/email', probeMethod: 'POST' },
+        receipt: { round1: receipt, round2: receipt },
+      },
+      readback,
+    )
+    const proved = ledger.snapshot().operations.flatMap(o =>
+      o.proofs.map(p => [o.identity.operation.template, p.wireObservedServedIdParams]),
+    )
+    assert.deepEqual(proved, [['/api/email', []]])
   })
 
   it('stays split when the run resumes from its checkpoint', async () => {
