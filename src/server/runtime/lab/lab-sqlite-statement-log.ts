@@ -4,6 +4,10 @@
  * the DB taps' log (`lab-tap-statement-log.ts`): retained only while a bracket is open, closed after the kernel ring
  * drained. A bound value never rides the prepared text.
  *
+ * Coverage: a uprobe sees only the SQLite library it is attached on, and a target may map another one at any time. A bracket
+ * opens once every library mapped by then is hooked, and closes on a second look: one first hooked while it was open is a
+ * gap ({@link LabSqliteStatementLog.gap}), since it may have prepared a statement unseen.
+ *
  * Fail closed: a statement the sensor cut (`truncated`) or a gap in the sensor stream makes every open bracket `truncated`.
  */
 import { StatementBrackets } from './lab-tap-statement-log.ts'
@@ -14,8 +18,15 @@ export class LabSqliteStatementLog {
   readonly #brackets: StatementBrackets
   #inUse = false
 
-  constructor(fence: TapDrainFence) {
-    this.#brackets = new StatementBrackets(fence)
+  readonly #cover: TapDrainFence
+
+  /** `cover` hooks every SQLite library the target maps at the call (`undrained`: one may be left unhooked). */
+  constructor(fence: TapDrainFence, cover: TapDrainFence) {
+    this.#cover = cover
+    this.#brackets = new StatementBrackets(async signal => {
+      const drain = await fence(signal)
+      return drain.kind === 'drained' ? cover(signal) : drain
+    })
   }
 
   /** Whether the target ever prepared a statement: a runtime may link SQLite in and never use it. */
@@ -42,7 +53,9 @@ export class LabSqliteStatementLog {
     this.#brackets.unread(cause)
   }
 
-  open(): LabTapStatementBracket {
+  /** Hook what the target mapped so far, then retain; a library still unhooked is caught again at `close`. */
+  async open(signal: AbortSignal): Promise<LabTapStatementBracket> {
+    await this.#cover(signal)
     return this.#brackets.open()
   }
 }

@@ -188,7 +188,7 @@ async function openJournal(j: ProveStatementJournal, signal: AbortSignal): Promi
     }
     case 'wire_tap':
     case 'host_sensor': {
-      const bracket = j.log.open()
+      const bracket = j.kind === 'wire_tap' ? j.log.open() : await j.log.open(signal)
       // `close` drains the tap / sensor streams first: the probe's response can land before its statement is decoded.
       return { engine, kind: j.kind, close: s => bracket.close(s) }
     }

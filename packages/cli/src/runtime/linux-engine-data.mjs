@@ -4,7 +4,8 @@
 import { basename, join } from 'node:path'
 import { lockHolder } from '../setup-lock.mjs'
 import { engineEnded, tryEngineOn } from './linux-engine.mjs'
-import { engineRunsOn, stopSideEngines } from './linux-engine-folder.mjs'
+import { engineRunsOn } from './linux-engine-folder.mjs'
+import { stopSideEngines } from './linux-engine-stop.mjs'
 import { commandLine, exists, linuxPaths, listDir, realPath, RESUME_COMMAND, shQuote } from './linux-host.mjs'
 import { terminalRunner } from './linux-root-runner.mjs'
 
