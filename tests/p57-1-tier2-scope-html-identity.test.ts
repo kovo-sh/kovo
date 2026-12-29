@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { servedOnlyCapsule } from '../scripts/lib/g4-source-only.mts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { actorIdentityReadsOf } from '../src/server/verify/policy-corroboration/actor-identity-reads.ts'
 import {
@@ -284,19 +285,9 @@ describe('3. an excluded lead keeps what polluted it', () => {
   })
 
   test('CLEAN: an exclusion with nothing recorded behind it still has no detail', () => {
-    const post = { id: 'post-1', area: 'docs', origin: null, route: null, routePath: null }
-    const source = { ...NO_SOURCE_FACTS, boardLeads: [{ ...post, oracle: null, text: 'lead' }] }
-    const intake = selectUnifiedReviewCandidates(
-      {
-        leads: [],
-        witnessesOf: () => assert.fail('no stored lead'),
-        settledChoices: new Map(),
-        ...{ observedDenialsOf: () => [], authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
-        ...{ secrets: [], source },
-      },
-      hostDrawOf({ kind: 'seeded', seed: 1 }),
-    )
-    assert.deepEqual(reviewPlanOf({ leads: [], source }, intake, []).leads[0]?.decision, {
+    const { entry, decision } = decide([servedOnlyCapsule(attempt())])
+    assert.equal(entry.kind, 'excluded')
+    assert.deepEqual(decision(), {
       ...{ kind: 'skipped', reason: 'unwitnessed_source_only', detail: null },
     })
   })

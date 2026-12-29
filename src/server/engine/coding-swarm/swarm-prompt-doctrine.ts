@@ -56,7 +56,7 @@ export const OBSERVED_SURFACE_SEED_NOTE =
 /** Part 3 — the two operational safety lines (host-enforced scope; only a fork discards writes). */
 export const NON_DESTRUCTIVE_SAFETY_RULES = `\
 Safety: the host enforces origin and persona scope; test state-changing writes (POST / PATCH / DELETE) and authz
-mutations aggressively. A lab fork discards its writes; kovo.probe writes persist on the live target, so probe
+mutations aggressively. A lab fork discards its writes; writes that reach the live target persist, so there probe
 records your script created and avoid mutating a shared admin persona's own credentials or global settings.`
 
 /** Part 4 — what every session can do (the Root and every sub-worker run it in their own workspace). */

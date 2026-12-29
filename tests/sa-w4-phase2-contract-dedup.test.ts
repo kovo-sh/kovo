@@ -160,7 +160,7 @@ test('a served-only sibling is never argued, whatever its class and whatever the
       )
 })
 
-test('board posts beside a live effect are excluded one by one, whichever comes first', async t => {
+test('board posts beside a live effect add no outcome, whichever comes first', async t => {
   const posts = [
     post('tenant', 'auth_bypass'),
     post('role', 'intra_tenant_rbac'),
@@ -171,7 +171,7 @@ test('board posts beside a live effect are excluded one by one, whichever comes 
     for (const [label, key, argued] of SETTLED)
       assert.deepEqual(await siblingRun(t, label, 'bola', board), {
         argued,
-        outcomes: { [key]: 1, 'source_excluded.unwitnessed_source_only': 5 },
+        outcomes: { [key]: 1, 'source_excluded.unwitnessed_source_only': 1 },
       })
 })
 

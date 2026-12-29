@@ -259,8 +259,9 @@ test('the safety rule routes destructive writes to isolated prove rounds within 
   )
   assert.match(
     NON_DESTRUCTIVE_SAFETY_RULES,
-    /A lab fork discards its writes; kovo\.probe writes persist on the live target/,
+    /A lab fork discards its writes; writes that reach the live target persist, so there probe\nrecords your script created/,
   )
+  assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /kovo\.probe writes persist/)
   assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /never DELETE/)
   assert.equal(NON_DESTRUCTIVE_SAFETY_RULES.split('\n').length, 3)
   const res = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
