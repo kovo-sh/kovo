@@ -1,19 +1,23 @@
 /**
  * An actor's own ordinary `GET` under a permission / access / member path is no grant to it (rung 1, SYNTHETIC app): it
  * used to pollute every round it sat in (`sealed_grant_before_probe`), so the lead was never reviewed on its wire facts.
- *   TP     a plain view that answers a record clears, in the window and as a run-wide sibling;
- *   CLEAN  a real grant write, a cookie, a redeemed link, a value handed on, an action-shaped route and a read that may
- *          have unlocked the probed request all still veto.
+ *   TP     a view clears whatever its path spells and whatever format it answers, in the window and run-wide;
+ *   CLEAN  a real grant write, a cookie, a redeemed link, a value handed on, a grant verb and a read that may have
+ *          unlocked the probed request all still veto.
+ * A claim that is no access-control question is polluted by no grant at all, only by a change of the round's own state.
  * The kernel is unchanged: its `isEffectiveGrant` still reads each of these hops as a candidate grant.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { BROKER_CUT_MARK_HEADER } from '../src/server/core/http/stream-horizon.ts'
 import {
   isGrantOnWire,
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
   statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import { factScopeOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   sanitizeKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -21,6 +25,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
+import { WIRE_ONLY } from './helpers/review-offer.ts'
 
 const DOC = '/api/docs/7'
 const TOKEN = 'k7Qm2Xv9Rp4L'
@@ -74,6 +79,20 @@ const VIEWS = [
   '/api/members/42',
   '/api/v1/roles/3/permissions',
 ]
+/** Joined, dotted and nested spellings of the same views. */
+const PAGES = [
+  '/access-control/user-roles',
+  '/admin/user-roles/list.php',
+  '/project_members/list_all.php',
+  '/admin/roles/3/edit_form.php',
+  '/access-control/role_permissions/overview.html',
+  '/org/members/team-directory',
+]
+const HTML: Partial<KisFact> = {
+  responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+  responseBody: '<html><body><h1>Roles</h1><table><tr><td>Editor</td></tr></table></body></html>',
+}
+const refusedBefore = fact('r', 1, DOC, { status: 403, responseBody: '{}' })
 
 describe("the actor's own ordinary read under an authority path", () => {
   for (const path of VIEWS)
@@ -83,6 +102,41 @@ describe("the actor's own ordinary read under an authority path", () => {
       assert.ok(isGrantOnWire(g), 'the kernel still reads the hop as a candidate grant')
       assert.equal(codeOf(s), null)
       assert.equal(codeOf(roundOf(g, { runWide: true })), null, 'run-wide')
+    })
+
+  for (const path of PAGES)
+    test(`TP: GET ${path} answering a page pollutes nothing`, () => {
+      const g = hop(path, HTML)
+      assert.ok(isGrantOnWire(g), 'the kernel still reads the hop as a candidate grant')
+      assert.equal(codeOf(roundOf(g)), null)
+      assert.equal(codeOf(roundOf(g, { runWide: true })), null, 'run-wide')
+      assert.equal(codeOf(roundOf(hop(path))), null, 'as JSON')
+      const paged = hop(path, { ...HTML, query: { page: '2', sort: 'name' } })
+      assert.equal(codeOf(roundOf(paged)), null, 'a paged list')
+      // CLEAN: the same page on wire evidence that it conferred something.
+      const session = { ...HTML.responseHeaders, 'set-cookie': 'role_ctx=Rk7mQ2xLp9Wz; Path=/' }
+      vetoes('a cookie', roundOf(hop(path, { ...HTML, responseHeaders: session })))
+      vetoes('an invite', roundOf(hop(path, { ...HTML, query: { invite: TOKEN } })))
+      const valued = hop(path, { ...HTML, query: { t: TOKEN } })
+      assert.equal(codeOf(roundOf(valued)), null, 'an unnamed value alone')
+      vetoes('an unnamed value after a refusal', roundOf(valued, { before: [refusedBefore] }))
+      vetoes('a refusal before it', roundOf(g, { before: [refusedBefore] }))
+      vetoes('a write', roundOf(hop(path, { ...HTML, method: 'POST' })))
+    })
+
+  const REQUEST_ID = { requestHeaders: { 'X-Request-Id': 'req-1' } }
+  for (const [name, g] of [
+    ['a UUID', hop('/roles/550e8400-e29b-41d4-a716-446655440000/members')],
+    ['a 6-digit id', hop('/members/123456')],
+    ['a file name with a digit', hop('/members/doc_1.php?page=2', HTML)],
+    ['a slug with a digit', hop('/roles/team-2')],
+    ['a cursor', hop('/api/members/42?cursor=a1')],
+    ['a request id the probe never sent', hop('/api/permissions/summary', REQUEST_ID)],
+  ] as const)
+    test(`TP: ${name} is no redeemed token`, () => {
+      assert.equal(codeOf(roundOf(g)), null)
+      assert.equal(codeOf(roundOf(g, { runWide: true })), null, 'run-wide')
+      vetoes('CLEAN: after a refusal', roundOf(g, { before: [refusedBefore] }))
     })
 
   test('TP: a route that ends in its one authority word never was a candidate', () => {
@@ -104,12 +158,10 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
       `/team-invitations/${TOKEN}`,
       `/invitation_links/${TOKEN}`,
       `/share/${TOKEN}`,
-      `/api/memberships/${TOKEN}`,
-      `/api/collaborators/${TOKEN}`,
-      '/api/access/48291375',
       '/api/members/42/accept',
       '/api/team-members/redeem',
       '/api/members/join',
+      '/access/create',
     ])
       vetoes(path, roundOf(hop(path)))
   })
@@ -152,17 +204,25 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
     assert.equal(codeOf(roundOf(g)), null, 'its twin that presents none')
   })
 
-  test('an action-shaped route, a bare acknowledgement and an answer that is no JSON record', () => {
-    for (const path of [
-      '/api/memberships/42/approve',
-      '/api/memberships/approve/42',
-      '/api/memberships/approve-42',
-      '/api/members/42/43',
-    ])
-      vetoes(path, roundOf(hop(path)))
-    vetoes('acknowledged', roundOf(hop('/api/memberships/approve', answering({ ok: true }))))
-    vetoes('text', roundOf(hop(VIEWS[0]!, { responseBody: 'access granted' })))
-    vetoes('cut', roundOf(hop(VIEWS[0]!, { responseBody: '{"name":"Harb' })))
+  test('an unlisted action word or an odd answer counts once the probed request was refused before it', () => {
+    for (const g of [
+      hop('/api/memberships/42/approve'),
+      hop('/api/memberships/approve/42'),
+      hop('/api/members/42/43'),
+      hop('/api/memberships/approve-42'),
+      hop(`/api/memberships/${TOKEN}`),
+      hop(`/api/collaborators/${TOKEN}`),
+      hop('/api/access/48291375'),
+      hop('/api/memberships/approve', answering({ ok: true })),
+      hop(VIEWS[0]!, { responseBody: 'access granted' }),
+      hop(VIEWS[0]!, { responseBody: '{"name":"Harb' }),
+    ]) {
+      const name = `${g.path} ${g.responseBody}`
+      vetoes(name, roundOf(g, { before: [refusedBefore] }))
+      assert.equal(codeOf(roundOf(g)), null, `TP: ${name} unlocked nothing on the wire`)
+    }
+    const cut = { ...JSON_HDR, [BROKER_CUT_MARK_HEADER]: '1' }
+    vetoes('cut by the broker', roundOf(hop(VIEWS[0]!, { responseHeaders: cut })))
   })
 
   test('the probed request was refused before the read, or at no provable time', () => {
@@ -198,5 +258,53 @@ describe('CLEAN: a hop that may have changed what the actor may do', () => {
       },
     )
     assert.equal(codeOf(stamped), null, 'TP: host stamps place it after the read')
+  })
+})
+
+describe('a grant beside a claim that is no access-control question', () => {
+  const GRANTS: readonly KisFact[] = [
+    hop(`/invitations/${TOKEN}`),
+    hop(`${DOC}/shares`, { method: 'POST', status: 201, requestBody: '{"to":"member"}' }),
+    hop(VIEWS[0]!, { isShareOrGrantMutation: true }),
+  ]
+  const under = (oracle: string, s: KernelInputSnapshotV1): KernelInputSnapshotV1 => ({
+    ...s,
+    oracle,
+  })
+  const wireOf = (s: KernelInputSnapshotV1): string => {
+    const wire = thinWireEffectOf(s, WIRE_ONLY)
+    return wire.kind === 'refused' ? wire.reason : wire.kind
+  }
+
+  for (const oracle of ['oob_custody', 'ssrf'])
+    test(`TP: an ${oracle} lead keeps its review`, () => {
+      assert.equal(factScopeOf(oracle), 'not_access_control')
+      for (const g of GRANTS) {
+        const s = under(oracle, roundOf(g))
+        assert.equal(codeOf(s), null, `${g.method} ${g.path}`)
+        assert.equal(wireOf(s), 'source_only', 'reviewed, and never as a live effect')
+      }
+      // A grant of an earlier round that names the probed object.
+      const prior = roundOf(GRANTS[1]!, { runWide: true })
+      vetoes('its access-control twin', prior)
+      assert.equal(codeOf(under(oracle, prior)), null, 'a prior grant')
+    })
+
+  test('TP: nor does a grant frontier the kernel saw move', () => {
+    const reasonCode = 'db_row_diff_grant_frontier_moved'
+    const s = { ...roundOf(hop('/api/notes')), reasonCode }
+    assert.equal(codeOf(under('ssrf', s)), null)
+    assert.equal(codeOf(s), reasonCode, 'its access-control twin')
+  })
+
+  test('CLEAN: the same grant vetoes an access-control claim, or one no registry knows', () => {
+    for (const g of GRANTS)
+      for (const oracle of ['tenancy_canary', 'intra_tenant_rbac', 'egress_exfil', 'no_such_class'])
+        vetoes(`${oracle} ${g.path}`, under(oracle, roundOf(g)))
+  })
+
+  test("CLEAN: a change of the round's own state still pollutes it", () => {
+    const s = { ...roundOf(GRANTS[0]!), reasonCode: 'intervening_mutation' }
+    assert.equal(codeOf(under('ssrf', s)), 'intervening_mutation')
   })
 })
