@@ -266,3 +266,11 @@ test('verify gate script fails closed on failure, cancelled, skipped, and missin
   assert.notEqual(runGate(missing).status, 0, 'a missing required job must fail the gate')
   assert.notEqual(runGate({ ...all('success'), extra: { result: 'success' } }).status, 0, 'unlisted needs must fail the gate')
 })
+
+test('a re-run of either main workflow queues under its own sha, so a later push never cancels it', () => {
+  for (const file of ['verify.yml', 'candidate-smoke.yml']) {
+    const text = readFileSync(join(REPO_ROOT, '.github/workflows', file), 'utf8')
+    const group = /^concurrency:\n {2}group: (.+)$/m.exec(text)?.[1] ?? ''
+    assert.match(group, /\(github\.run_attempt > 1 && github\.sha\) \|\| github\.ref \}\}$/, file)
+  }
+})

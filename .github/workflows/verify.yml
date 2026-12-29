@@ -8,8 +8,10 @@ on:
 permissions:
   contents: read
 
+# `main` keeps one running and one waiting run, so each push replaces the waiting one. A re-run (attempt 2 on) is somebody
+# asking for this commit, e.g. a release candidate: it queues under its own sha, where no later push can cancel it.
 concurrency:
-  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || (github.run_attempt > 1 && github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # No pool worker is reachable from a GitHub runner: every step's scripts stay on the runner (run-batch.mjs `poolOffByEnv`).
