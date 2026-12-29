@@ -110,8 +110,7 @@ export interface BoundaryActor {
  * exchange producers set (the vault's typed `platformScope` flag is not on the exchange, so no optional kernel field
  * silently falls back for it).
  */
-export const holdsPlatformScope = (ex: BoundaryActor): boolean =>
-  isPlatformScopeToken(ex.actorRole)
+export const holdsPlatformScope = (ex: BoundaryActor): boolean => isPlatformScopeToken(ex.actorRole)
 
 /** The boundary party of an oracle-shaped actor (anonymous when persona / tenant / role is public). */
 export function boundaryPartyOf(ex: BoundaryActor): BoundaryParty {

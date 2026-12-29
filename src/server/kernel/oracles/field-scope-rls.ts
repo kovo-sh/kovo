@@ -685,7 +685,8 @@ const reject = (
   ctx?: Parameters<typeof verdict>[3],
 ) => verdict(false, stage, reason, ctx)
 
-const PLATFORM_SCOPE_REASON = 'p_low holds platform scope: its read is declared authority, no boundary'
+const PLATFORM_SCOPE_REASON =
+  'p_low holds platform scope: its read is declared authority, no boundary'
 
 /** The membership witness, never credited to a platform-scope outsider (its own refuting checks answer first). */
 function membershipVerdict(input: fsm.FieldScopeMembershipInput): fsm.FieldScopeMembershipVerdict {
