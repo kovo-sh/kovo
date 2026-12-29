@@ -187,6 +187,77 @@ describe('B. a row gone from a page that still answers 200', () => {
     assert.equal(deltaOf([full, full], [error]), null)
   })
 
+  // The page keeps its heading and says in the rows' place that there are none.
+  const EMPTY = '<p class="empty">Nobody here yet</p>'
+  const section = (rest: string) => `${NAV}<main><h1>Members</h1>${rest}</main>`
+  const cards = (rows: string) => section(`<p>People</p><div>${rows}</div>`)
+
+  test('TP: a cleared list replaced by an empty-state sentence', () => {
+    const table =
+      '<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>ada</td></tr></tbody></table>'
+    const cases: readonly (readonly [string, string, string])[] = [
+      ['a list', members('ada', 'eve'), section(EMPTY)],
+      ['a list of one row', members('ada'), section(EMPTY)],
+      ['a list element left empty', members('ada', 'eve'), section(`<ul></ul>${EMPTY}`)],
+      ['a table with its header', section(table), section(EMPTY)],
+      ['cards', cards('<article>ada</article><article>eve</article>'), cards(EMPTY)],
+      [
+        'no section',
+        `${NAV}<h1>Members</h1><ul><li>ada</li></ul>`,
+        `${NAV}<h1>Members</h1>${EMPTY}`,
+      ],
+      [
+        'one row and a notice',
+        members('ada', 'eve'),
+        section('<ul><li>ada</li></ul><p>Removed</p>'),
+      ],
+    ]
+    for (const [name, full, cleared] of cases) {
+      assert.ok(deltaOf([doc(full), doc(full)], [doc(cleared)]), name)
+      assert.ok(deltaOf([doc(full), doc(full)], [doc(cleared), doc(cleared)]), `${name}, twice`)
+    }
+  })
+
+  test('TP: an emptied JSON collection beside a new message', () => {
+    const full = { version: 'v1', members: [{ name: 'ada' }, { name: 'eve' }] }
+    const cleared = { version: 'v1', members: [], message: 'nobody here yet' }
+    const gone = ['members.0.name', 'members.1.name']
+    assert.deepEqual(deltaOf([page(full), page(full)], [page(cleared)]), gone)
+    const text = (body: unknown) => html(JSON.stringify(body))
+    const spelled = ['.members#0.name', '.members#1.name']
+    assert.deepEqual(deltaOf([text(full), text(full)], [text(cleared)]), spelled, 'undecoded')
+  })
+
+  test('CLEAN: an error page that keeps only the layout', () => {
+    const error = '<p>Something went wrong</p>'
+    const rows = '<ul><li>ada</li><li>eve</li></ul>'
+    const wrap = (main: string) => `<div>${NAV}${main}</div><footer>App A</footer>`
+    const site = (main: string) => `<h1>App A</h1>${NAV}${main}`
+    const cases: readonly (readonly [string, string, string])[] = [
+      ['the same section', members('ada', 'eve'), `${NAV}<main>${error}</main>`],
+      [
+        'a footer kept',
+        wrap(`<main><h1>Members</h1>${rows}</main>`),
+        wrap(`<main>${error}</main>`),
+      ],
+      ['no heading to keep', wrap(`<main>${rows}</main>`), wrap(`<main>${error}</main>`)],
+      ['no section', `${NAV}<h1>Members</h1>${rows}`, `${NAV}${error}`],
+      ["the site's own heading", site(`<main>${rows}</main>`), site(`<main>${error}</main>`)],
+    ]
+    for (const [name, full, view] of cases)
+      assert.equal(deltaOf([doc(full), doc(full)], [doc(view)]), null, name)
+  })
+
+  test('CLEAN: a JSON error that no longer holds the collection', () => {
+    const text = (body: unknown) => html(JSON.stringify(body))
+    for (const view of [page, text])
+      for (const data of [null, {}, { members: null }]) {
+        const full = view({ version: 'v1', data: { members: ['ada', 'eve'] } })
+        const error = view({ version: 'v1', data, error: 'later' })
+        assert.equal(deltaOf([full, full], [error]), null)
+      }
+  })
+
   test('CLEAN: another write between the reads may have deleted it', () => {
     const write = fact(7, 'ada', 'POST', page({ ok: true }))
     assert.equal(deltaOf([FULL, FULL], [LESS], [write]), null)
