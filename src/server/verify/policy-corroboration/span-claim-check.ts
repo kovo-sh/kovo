@@ -409,13 +409,17 @@ interpolates is what the code does; prose or a comment inside the string states 
 
 /**
  * The PROBE paragraph beside `rest`, the message's other text. Bodies are cut only when the request would pass the
- * provider's size limit, and the message then says so (the run timeline records it with the prompt).
+ * provider's size limit, what the claims quote of them last, and the message then says so (the run timeline records it with the prompt).
  */
-function probeLinesOf({ review }: SpanClaimCheckInput, rest: string): readonly string[] {
+function probeLinesOf(
+  { review, violationCase, steelmanDefense }: SpanClaimCheckInput,
+  rest: string,
+): readonly string[] {
   const others = [SPAN_CLAIM_SYSTEM_PROMPT, JSON.stringify(SPAN_CLAIM_TOOL), rest]
   const fitted = fitProbe(
     review.probe,
     others.reduce((bytes, text) => bytes + requestBytesOf(text), 0),
+    [violationCase, steelmanDefense],
   )
   switch (fitted.kind) {
     case 'whole':
