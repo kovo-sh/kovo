@@ -13,6 +13,7 @@ import { createVmRuntime, VM_PORTS } from './linux-vm-runtime.mjs'
 import * as macos from './macos.mjs'
 import { clearMachineOff, isMarkedOff } from './own-machine.mjs'
 import * as windows from './windows.mjs'
+import { wslenvWithoutPaths } from './windows-host.mjs'
 import { endKeeper, keeperNews, keeperState, keepWslUp, turnKeeperOff, turnKeeperOn, windowsDriveNote } from './wsl-guest.mjs'
 
 export { systemDocker } from './linux.mjs'
@@ -20,8 +21,10 @@ export { systemDocker } from './linux.mjs'
 /** Use the CLI's environment and runner for native runtime commands. */
 export function runtimeCommandContext(ctx) {
   return {
-    exec: (command, args, options) =>
-      ctx.runner(command, args, { ...options, env: { ...ctx.env, ...options?.env } }),
+    exec: (command, args, options) => {
+      const env = { ...ctx.env, ...options?.env }
+      return ctx.runner(command, args, { ...options, env: env.WSLENV ? { ...env, WSLENV: wslenvWithoutPaths(env.WSLENV) } : env })
+    },
     log: line => {
       if (ctx.env.KOVO_DEBUG) ctx.err(redactText(line))
     },
@@ -210,22 +213,39 @@ async function machineRuns(ctx) {
   }
 }
 
+/** @typedef {{ kind: 'mac' | 'windows', host: any }} OwnMachine a machine of Kovo's that an older Kovo let see this computer */
+
+/** @param {string | null} engine @returns {OwnMachine | null} null: an engine that this is not known of */
+function machineOfEngine(ctx, engine) {
+  const host = { ...hostFor(ctx, false), homedir: () => ctx.homedir }
+  if (ctx.platform === 'darwin' && engine === macos.KOVO_ENGINE_SOURCE) return { kind: 'mac', host }
+  if (ctx.platform === 'win32' && engine === 'wsl-kovo') return { kind: 'windows', host: { ...host, arch: arch() } }
+  return null
+}
+
 /**
  * The folders of this computer that the machine of a running engine sees. `not_checked`: an engine that this is not known of.
- * @param {string} engine @returns {Promise<import('./macos-folders.mjs').SharedFolders | { kind: 'not_checked' }>}
+ * @param {string} engine @returns {Promise<import('./shared-folders.mjs').SharedFolders | { kind: 'not_checked' }>}
  */
 export async function machineFolders(ctx, engine) {
-  if (ctx.platform !== 'darwin' || engine !== macos.KOVO_ENGINE_SOURCE) return { kind: 'not_checked' }
-  return macos.sharedFolders({ ...hostFor(ctx, false), homedir: () => ctx.homedir })
+  const machine = machineOfEngine(ctx, engine)
+  if (machine === null) return { kind: 'not_checked' }
+  return (machine.kind === 'mac' ? macos : windows).sharedFolders(machine.host)
 }
 
 /** Is the machine of this engine one that an older Kovo set up to share folders? It starts nothing. @param {string | null} engine */
-export const machineSetToShare = async (ctx, engine) =>
-  ctx.platform === 'darwin' && engine === macos.KOVO_ENGINE_SOURCE &&
-  macos.setToShareFolders({ ...hostFor(ctx, false), homedir: () => ctx.homedir })
+export async function machineSetToShare(ctx, engine) {
+  const machine = machineOfEngine(ctx, engine)
+  if (machine === null) return false
+  return machine.kind === 'mac' ? macos.setToShareFolders(machine.host) : windows.setToShare(machine.host)
+}
 
-/** Start the machine {@link machineFolders} finds folders in anew, without them. */
-export const closeMachineFolders = ctx => macos.closeFolders({ ...hostFor(ctx, false), homedir: () => ctx.homedir })
+/** Start the machine {@link machineFolders} finds folders in anew, without them. @param {string} engine */
+export async function closeMachineFolders(ctx, engine) {
+  const machine = machineOfEngine(ctx, engine)
+  if (machine === null) throw new CliError(`Kovo has no machine of its own for the engine ${engine}.`)
+  return (machine.kind === 'mac' ? macos : windows).closeFolders(machine.host)
+}
 
 /** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */
 export const onSystemDocker = (ctx, home) => ctx.platform !== 'win32' && !existsSync(setupStatePath(home))

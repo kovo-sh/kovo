@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { parseAgentEnvelope } from '../../src/shared/agent-contract/envelope.ts'
+import { looksAtDrives, NO_DRIVES } from './closed-distro.ts'
 import { repeatedFacts } from './envelope-repeats.ts'
 import './no-outside-fetch.ts'
 import { fittingRunner } from './windows-command-line.ts'
@@ -240,7 +241,10 @@ export function harness(t: TestContext, platform = 'linux') {
       ...overrides,
       runner: fittingRunner(
         (overrides.runner as Runner | undefined) ??
-          (async (cmd: string) => assert.fail(`Unexpected process ${cmd}`)),
+          (async (cmd: string, args: string[]) =>
+            cmd === 'wsl' && looksAtDrives(args)
+              ? NO_DRIVES
+              : assert.fail(`Unexpected process ${cmd}`)),
       ),
       setup: Object.fromEntries(
         Object.entries({ ...setup, ...((overrides.setup as object) ?? {}) }).filter(

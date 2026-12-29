@@ -1,7 +1,7 @@
 /**
  * What a person sees while setup runs: one living line under the running step (what happens, for how long, a bar where the
  * amount is known) and one short line per finished step. A stand-in console shows what the drawing leaves on the screen;
- * the script that feeds a file to a program runs under a real `sh`, and Ctrl+C goes to a real process.
+ * the program that is fed a file is a real one, and Ctrl+C goes to a real process.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,7 +15,7 @@ import {
   imageArchivePath,
   pullFollower,
 } from '../packages/cli/src/image-prefetch.mjs'
-import { feedFile } from '../packages/cli/src/runtime/windows.mjs'
+import { feedDistro } from '../packages/cli/src/runtime/windows.mjs'
 import { provisionDistro } from '../packages/cli/src/runtime/windows-distro.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { loadImages, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
@@ -384,30 +384,33 @@ const inDistro = bin => ({
 })
 
 test(
-  'a program that is fed a file tells how much of it is read, and keeps its exit code and its words',
+  'a program that is fed a file hears when it is over, and keeps its exit code and its words',
   { skip: process.platform !== 'linux' },
   async t => {
     const dir = tempDir(t)
     const file = join(dir, 'an archive $(x).tar')
     writeFileSync(file, Buffer.alloc(3 * MB))
-    const read = []
-    const slow =
-      'dd bs=1048576 count=1 of=/dev/null 2>/dev/null; sleep 1.5; cat >/dev/null; echo "$1" >&2; exit 7'
-    const res = await feedFile(
-      inDistro(dir),
-      file,
-      ['sh', '-c', slow, 'sh', 'its words'],
-      (bytes, size) => read.push([bytes, size]),
-    )
+    let read = 0
+    const feed = (path, argv, onFed = () => {}) =>
+      feedDistro(inDistro(dir), { kind: 'file', path }, argv, onFed)
+    const slow = 'head -c 1048576 >/dev/null; sleep 0.5; cat | wc -c; echo "$1" >&2; exit 7'
+    const pace = []
+    const res = await feed(file, ['sh', '-c', slow, 'sh', 'its words'], piece => {
+      read += piece.length
+      pace.push([Date.now(), read])
+    })
     assert.equal(res.code, 7, res.stderr)
     assert.equal(res.stderr.trim(), 'its words')
-    assert.ok(
-      read.some(([bytes, size]) => bytes === MB && size === 3 * MB),
-      JSON.stringify(read),
-    )
-    const gone = await feedFile(inDistro(dir), join(dir, 'gone'), ['cat'], () => {})
+    assert.equal(Number(res.stdout), 2 * MB, 'all of it')
+    assert.equal(read, 3 * MB)
+    // What has been told while the program did not read is what fits into the pipe.
+    const early = pace.filter(([at]) => at < pace[0][0] + 300).at(-1)[1]
+    assert.ok(early < 1.5 * MB, `${early} bytes were told as read`)
+    const gone = await feed(join(dir, 'gone'), ['cat'])
     assert.notEqual(gone.code, 0)
     assert.match(gone.stderr, /gone/)
+    // A program that has read enough is not one that got too little.
+    assert.equal((await feed(file, ['sh', '-c', 'head -c 9 >/dev/null'])).code, 0)
   },
 )
 
@@ -424,7 +427,7 @@ test(
       join(bin, 'docker'),
       `#!/bin/sh
 case "$1" in
-  load) dd bs=524288 count=1 of=/dev/null 2>/dev/null; sleep 1.3; cat >/dev/null; sleep 1.3 ;;
+  load) head -c 4194304 >/dev/null; sleep 1.3; cat >/dev/null; sleep 1.3 ;;
   image) [ "$2" = ls ] ;;
 esac\n`,
     )
@@ -442,29 +445,44 @@ esac\n`,
     const { kovoImage, workerImage } = resolveStackConfig(ctx, home, {}, { forUp: true })
     for (const image of [kovoImage, workerImage]) {
       mkdirSync(dirname(imageArchivePath(home, image)), { recursive: true })
-      writeFileSync(imageArchivePath(home, image), Buffer.alloc(MB))
+      writeFileSync(imageArchivePath(home, image), Buffer.alloc(8 * MB))
     }
     const told = []
     const results = await loadImages(ctx, home, (label, amount) =>
-      told.push(`${label}: ${amount === null ? 'unknown' : percentOf(amount)}`),
+      told.push({ label, at: Date.now(), percent: amount === null ? null : percentOf(amount) }),
     )
     assert.deepEqual(
       results.map(({ kind }) => kind),
       ['loaded', 'loaded'],
     )
+    const labels = told.map(({ label }) => label)
     assert.deepEqual(
-      told.filter(
-        (line, i) => line !== told[i - 1] && !line.endsWith(': 0') && !/2 of 2.*: 50$/.test(line),
-      ),
+      labels.filter((label, i) => label !== labels[i - 1]),
       [
-        'loading Kovo image 1 of 2 (1 MB): unknown',
-        'loading Kovo image 1 of 2 (1 MB): 25',
-        'unpacking Kovo image 1 of 2 (1 MB): unknown',
-        'loading Kovo image 2 of 2 (1 MB): unknown',
-        'loading Kovo image 2 of 2 (1 MB): 75',
-        'unpacking Kovo image 2 of 2 (1 MB): unknown',
+        'loading Kovo image 1 of 2 (8 MB)',
+        'unpacking Kovo image 1 of 2 (8 MB)',
+        'loading Kovo image 2 of 2 (8 MB)',
+        'unpacking Kovo image 2 of 2 (8 MB)',
       ],
     )
+    for (const [image, from] of [
+      [1, 0],
+      [2, 50],
+    ]) {
+      const of = what => told.filter(({ label }) => label.startsWith(`${what} Kovo image ${image}`))
+      assert.ok(of('unpacking').every(({ percent }) => percent === null))
+      const [first, ...loading] = of('loading')
+      assert.equal(first.percent, null)
+      const percents = loading.map(({ percent }) => percent)
+      assert.deepEqual(
+        percents,
+        percents.toSorted((a, b) => a - b),
+      )
+      assert.ok(percents[0] >= from && percents.at(-1) < from + 50, String(percents))
+      // While Docker has read half of it and rests, the amount stands there, but for what the pipe holds.
+      const rest = loading.findIndex(({ at }, i) => loading[i + 1]?.at - at > 700)
+      assert.ok(percents[rest] >= from + 25 && percents[rest] < from + 35, String(percents))
+    }
   },
 )
 

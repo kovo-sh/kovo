@@ -98,6 +98,8 @@ function kovo(t, { engine = 'wsl-kovo', answer = () => undefined } = {}) {
   const volumes = new Set()
   const ups = []
   const runner = fittingRunner(async (command, args, { env, input }) => {
+    // Compose's files, on their way into the distro: this Docker reads them here.
+    if (command === 'wsl') return ok()
     assert.equal(command, 'docker')
     const words = args[0] === 'compose' ? args.slice(args.lastIndexOf('-f') + 2) : args
     calls.push(args[0] === 'compose' ? `compose ${words.join(' ')}` : args.join(' '))

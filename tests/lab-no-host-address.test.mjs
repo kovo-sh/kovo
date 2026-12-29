@@ -16,6 +16,7 @@ import {
   readLabRecord,
 } from '../packages/cli/src/lab-boot.mjs'
 import { startLabBuild } from '../packages/cli/src/lab-build.mjs'
+import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { labComposeViolations } from '../packages/cli/src/lab-compose-policy.mjs'
 import { currentOverride, egressOverride } from '../packages/cli/src/lab-egress.mjs'
 import { buildNetworkArgs, checkHostClosed } from '../packages/cli/src/lab-host-wall.mjs'
@@ -158,6 +159,7 @@ async function buildOn(options, createFails = () => false) {
     fakedHosts: [],
     net: NET,
     deadline: 1,
+    files: FILES_HERE,
   }
   const build = await startLabBuild({ ...clock, platform: 'linux' }, engine, where)
   return {

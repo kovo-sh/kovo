@@ -218,7 +218,7 @@ export async function labRestore(ctx, input) {
   try {
     return await restoreAndReport(ctx, input)
   } finally {
-    dropLabModel(input.home, labProjectName(input.repo))
+    await dropLabModel(ctx, input.home, labProjectName(input.repo))
   }
 }
 

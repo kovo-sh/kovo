@@ -4,6 +4,7 @@ import { accessSync, constants, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { feedInput } from './feed-input.mjs'
 import { newestLines } from './newest-lines.mjs'
 import { textWriter } from './plain-characters.mjs'
 import { readPrivateFile } from './private-file.mjs'
@@ -98,6 +99,8 @@ const STDIO = { inherit: 'inherit', 'inherit-stdout': ['inherit', 'inherit', 'pi
  * for a log. If even those are too long for one text, the command counts as failed.
  * With `reply` stdin stays open until the command ends, or until Kovo does: it gets each line of stdout, and what it returns goes to
  * stdin as a line (null: nothing).
+ * With `feed` its stdin is a file or the output of another program (`feed-input.mjs`), and `onFed` gets every piece of it. When that
+ * did not give everything, the command has failed too, and its stderr starts with the reason.
  * A Windows system program runs by full path.
  */
 export function defaultRunner(command, args, options = {}) {
@@ -124,10 +127,13 @@ export function defaultRunner(command, args, options = {}) {
       for (const stream of [child.stdout, child.stderr])
         if (stream) createInterface({ input: stream }).on('line', options.onLine)
     }
+    /** @type {Promise<string | null>} */
+    let fed = Promise.resolve(null)
     if (child.stdin) {
       // A child may exit or close stdin before reading all its input (EPIPE): its exit code and stderr say why.
       child.stdin.on('error', () => {})
-      if (options.input !== undefined) child.stdin.end(options.input)
+      if (options.feed !== undefined) fed = feedInput(options.feed, child.stdin, options.env ?? process.env, options.onFed ?? (() => {}))
+      else if (options.input !== undefined) child.stdin.end(options.input)
       else if (options.reply === undefined) child.stdin.end()
       else {
         createInterface({ input: child.stdout }).on('line', line => {
@@ -140,10 +146,12 @@ export function defaultRunner(command, args, options = {}) {
       clearTimeout(timer)
       resolve({ code: 127, stdout: stdout.text(), stderr: stderr.text() || String(err.message) })
     })
-    child.on('close', code => {
+    child.on('close', async code => {
       clearTimeout(timer)
+      const unfed = await fed
       try {
-        resolve({ code: code ?? 1, stdout: stdout.text(), stderr: stderr.text() })
+        if (unfed === null) resolve({ code: code ?? 1, stdout: stdout.text(), stderr: stderr.text() })
+        else resolve({ code: code || 1, stdout: stdout.text(), stderr: `${unfed}\n${stderr.text()}` })
       } catch (error) {
         if (!(error instanceof RangeError)) throw error
         resolve({ code: 1, stdout: '', stderr: `The newest ${options.newestLines} lines are too long for one answer: ask for fewer.` })

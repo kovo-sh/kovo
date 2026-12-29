@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { planBaseImages, stageBaseImages } from '../packages/cli/src/lab-base-images.mjs'
+import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { labEngine } from '../packages/cli/src/lab-engine.mjs'
 import { pulledImages } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -89,7 +90,8 @@ async function stage(t, plan, { own = 'linux/arm64', images = {}, savesPlatform 
       composeArgv: args => ['docker', 'compose', ...args],
     },
   })
-  const result = await stageBaseImages(labEngine(ctx, home), { home, project: 'lab', plan })
+  const where = { home, project: 'lab', plan, files: FILES_HERE }
+  const result = await stageBaseImages(labEngine(ctx, home), where)
   const contextOf = (service, key) =>
     JSON.parse(result.override).services[service].build.additional_contexts[key]
   /** The pull and save commands, without the archive path. */

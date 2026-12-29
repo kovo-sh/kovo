@@ -290,7 +290,7 @@ test(
     })
     assert.equal(up.code, 0, up.stderr)
     assert.equal(await lab.saysUntil('web', 'first\n'), 'of the app;first\n')
-    dropLabModel(lab.home, lab.project)
+    await dropLabModel({}, lab.home, lab.project)
     assert.deepEqual(readdirSync(join(lab.home, 'labs')), [])
   },
 )
