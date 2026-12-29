@@ -11,6 +11,7 @@ import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { SurfaceSighting } from '../src/server/core/coverage/surface-ledger-types.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { rejectHintOf } from '../src/server/engine/coding-swarm/kovo-run-prove-text.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { claimOf, type FrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
@@ -105,6 +106,25 @@ describe('personaCoverage', () => {
       '/unsent': 'unserved',
       '/refused': 'unserved',
     })
+  })
+})
+
+describe('the single_persona_2xx hint of the Root brief', () => {
+  it('asks for the served persona on a foreign object, and reads no refusal as its authorization', () => {
+    const brief = renderRootBrief({
+      target: ORIGIN,
+      targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
+      maxChildren: 1,
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
+    })
+    const hint = /single_persona_2xx: ([^)]*)\)/.exec(brief)?.[1] ?? ''
+    assert.match(hint, /replay the same request as another persona/)
+    assert.match(hint, /as the served persona on an object of another tenant, owner or higher role/)
+    assert.match(
+      hint,
+      /a lower-ranked persona being refused never shows the served one is authorized/,
+    )
+    assert.doesNotMatch(brief, /only needs the same request/)
   })
 })
 

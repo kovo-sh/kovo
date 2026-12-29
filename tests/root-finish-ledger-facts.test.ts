@@ -8,6 +8,7 @@
  *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the model's
  *       advisory disposition beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
  *       repeated reject code (zero `(+N more)`), while call #1 is still accepted; an unbound plane is counted;
+ *       a held call and the spill also name every unproved write the target served, which hold nothing themselves;
  *   (d) Reflex #19: `hostFacts` carries the raw `status_403=<n>/<sends>` share of the run ledger's brokered sends.
  */
 import assert from 'node:assert/strict'
@@ -29,6 +30,8 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -103,6 +106,7 @@ function harness(
   refused: number,
   repeated: readonly RejectClassCount[],
   share: ForbiddenShare = { forbidden: 0, sends: 0 },
+  live: Partial<RootOrchestrationHost> = {},
 ) {
   const board = new SwarmBoard(() => {})
   const counters: string[] = []
@@ -129,6 +133,7 @@ function harness(
     spendUsd: () => 4,
     elapsedSec: () => 60,
     counter: name => void counters.push(name),
+    ...live,
   }
   const root = new RootOrchestrator({
     cfg: {
@@ -204,6 +209,87 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
     assert.equal((await h.finish()).kind, 'finished')
     assert.ok(h.counters.includes('root.finish.facts_plane_unbound'))
     assert.ok(!h.counters.includes('root.finish.facts_spilled'))
+  })
+})
+
+describe('(c) finish facts name every unproved served write', () => {
+  /** The real ledger and adapter: two served writes, and a served read, a refused, a redirected and an unsent write. */
+  function served() {
+    const ledger = new RunSurfaceLedger()
+    const adapter = new RunSurfaceAdapter({
+      ...{ target: ORIGIN, ledger, counter: () => {}, onAnomaly: () => {} },
+      personas: ['alice', 'bob'].map(id => ({ id, authenticated: true })),
+    })
+    let n = 0
+    const answer = (method: string, path: string, persona: string, status: number) => {
+      const id = `x${++n}`
+      const by = { exchangeId: id, persona, authenticated: true, status, locationTemplate: null }
+      const universe = { kind: 'canonical' } as const
+      const round = { universe, workerId: 'w1', roundId: id, liveExemplar: null }
+      const sent = ledger.recordExchange({ origin: ORIGIN, method, path, ...by, ...round })
+      assert.equal(sent.kind, 'recorded')
+    }
+    answer('PATCH', '/orders/7', 'alice', 200)
+    answer('PATCH', '/orders/7', 'bob', 403)
+    for (const persona of ['alice', 'bob']) answer('POST', '/notes', persona, 201)
+    answer('GET', '/orders/7', 'alice', 200)
+    answer('DELETE', '/orders/7', 'bob', 403)
+    answer('POST', '/moved', 'alice', 302)
+    adapter.seedDeclaredRoutes([{ method: 'PUT', pathTemplate: '/orders/{id}' }])
+    const judge = (method: string, path: string, persona: string) => {
+      const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
+      const by = { oracle: 'intra_tenant_rbac', persona, verdict }
+      const proof = { ...by, reasonCode: 'public_operation_veto', attestedOwners: [] }
+      assert.equal(ledger.recordProve({ origin: ORIGIN, method, path, ...proof }).kind, 'recorded')
+    }
+    return { adapter, judge }
+  }
+  const NAMED = '\n[host facts] unproved_served_writes=2 [POST /notes; PATCH /orders/:id]'
+
+  it('on a call held by a running sub-worker, until each write is judged', async () => {
+    const { adapter, judge } = served()
+    const live = { surfaceTally: () => adapter.tally(), activeChildren: () => 1 }
+    const h = harness(0, [], undefined, live)
+    const held = await h.finish()
+    assert.ok(held.kind === 'output')
+    assert.ok(held.text.includes(NAMED), held.text)
+    assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
+    judge('PATCH', '/orders/7', 'alice')
+    const next = await h.finish()
+    assert.ok(next.kind === 'output')
+    assert.ok(next.text.includes(' unproved_served_writes=1 [POST /notes]'), next.text)
+    for (const persona of ['alice', 'bob']) judge('POST', '/notes', persona)
+    const last = await h.finish()
+    assert.ok(last.kind === 'output')
+    assert.doesNotMatch(last.text, /unproved_served_writes/)
+  })
+
+  it('on a call paired with an unread tool result; the next call is accepted with both open', async () => {
+    const { adapter } = served()
+    const h = harness(0, [], undefined, { surfaceTally: () => adapter.tally() })
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-finish-writes-'))
+    try {
+      h.root.bindSharedPlane({ hostDir: dir, mountedAt: '/kovo-shared' })
+      h.root.noteToolResult()
+      const held = await h.finish()
+      assert.ok(held.kind === 'output')
+      assert.ok(held.text.endsWith(NAMED), held.text)
+      h.root.acknowledgeDeliveries()
+      assert.equal((await h.finish()).kind, 'finished', 'the names never hold a finish')
+      const facts = JSON.parse(readFileSync(join(dir, FINISH_FACTS_FILE), 'utf8'))
+      assert.deepEqual(
+        facts.unprovedServedWrites.map((w: { op: string; personas: string[] }) => [
+          w.op,
+          w.personas,
+        ]),
+        [
+          ['POST /notes', ['alice', 'bob']],
+          ['PATCH /orders/:id', ['alice']],
+        ],
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

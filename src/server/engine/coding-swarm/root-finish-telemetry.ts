@@ -2,7 +2,8 @@
  * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
  * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
  * no threshold, no share cap and no gate; the footer counts the long lists, and `kovo-board open` names their operations
- * (`board-frontier.ts`). `finish_scan` is held solely by the structural
+ * (`board-frontier.ts`). A held `finish_scan` and the spill name each unproved served write.
+ * `finish_scan` is held solely by the structural
  * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
  * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
  */
@@ -307,6 +308,22 @@ function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   ]
 }
 
+/** An unproved state-changing operation the target answered `2xx`. */
+export type UnprovedServedWrite = CrossPersonaRow | SinglePersonaRow
+
+/** Every unproved write answered `2xx`, the ones served to several personas first (the two lists share no row). */
+export const unprovedServedWritesOf = ({ rows }: UnprovedTally): UnprovedServedWrite[] =>
+  [...rows.crossPersona2xx, ...rows.singlePersona2xx].filter(r => r.access === 'write')
+
+/**
+ * The host-fact line a held `finish_scan` answers with: `unproved_served_writes=N [PATCH /a/:id; ...]`, every one named,
+ * on a line of its own; `''` when there is none. A fact beside the hold, never a reason for one.
+ */
+export function renderUnprovedServedWrites(u: UnprovedTally): string {
+  const named = renderNamedRows(unprovedServedWritesOf(u))
+  return named === '' ? '' : `\n[host facts] unproved_served_writes=${named}`
+}
+
 /**
  * The method-sibling counts: operations and paths a state-changing or server-declared method was never sent to.
  * `route-coverage.json` names every row under the same key, and `finish-facts.json` under `footer.surface.siblings`.
@@ -494,6 +511,8 @@ export interface FinishFacts {
   readonly boardLeads: readonly OpenBoardLead[]
   /** Every refused shared-explore write still open. */
   readonly refusedWrites: readonly RefusedWriteRow[]
+  /** Every write answered `2xx` with no settled access prove, by operation and persona (`unprovedServedWritesOf`). */
+  readonly unprovedServedWrites: readonly UnprovedServedWrite[]
 }
 
 /** Atomically (re)write the spill; returns the path commands read it at. */
