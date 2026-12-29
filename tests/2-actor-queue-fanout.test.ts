@@ -170,6 +170,7 @@ describe('an access verdict answers for its own persona', () => {
 describe('only a confirmation, a refutation or a sealed effect settles', () => {
   const OP = 'GET /reports/:id'
   const JUDGED_OPEN: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
+  const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
   const ALL = ['authz', 'input_execution', 'header_contract']
   const outstanding = (s: ReturnType<typeof surface>) =>
     s.adapter.tally().unproved.rows.open.map(r => r.outstandingProofFamilies)
@@ -181,6 +182,7 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
     ['wrong_oracle', JUDGED_OPEN],
     ['sandbox_api_misuse', JUDGED_OPEN], // the script's own defect
     ['effect_policy_open', UNARMED],
+    ['effect_policy_open', JUDGED_OPEN], // the review refused the round, or found no effect in it
     ['missing_host_victim_canary', UNARMED],
     ['public_operation_veto', UNARMED],
     ['never_registered_code', REJECTED],
@@ -203,7 +205,7 @@ describe('only a confirmation, a refutation or a sealed effect settles', () => {
     for (const persona of ['ada', 'mia']) s.answer('GET /reports/7', persona, 200)
     const seal = (persona: string) => {
       for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
-        s.judge('GET /reports/7', persona, JUDGED_OPEN, oracle, 'effect_policy_open')
+        s.judge('GET /reports/7', persona, SEALED, oracle, 'effect_policy_open')
     }
     seal('ada')
     assert.deepEqual([s.openServed(), s.openSource(), outstanding(s)], [[OP], [OP], [ALL]])

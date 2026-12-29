@@ -21,7 +21,6 @@ import type {
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import {
   routeSettlesNonAuthz,
@@ -227,10 +226,10 @@ function proofFamilyOf(route: ProveOracleDescriptor): ProofFamily {
 
 /**
  * Whether a verdict settles its claim in `family`: the kernel confirmed it, or its reject code is a refutation in the
- * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). An
- * `effect_policy_open` round settles access control alone: its effect is sealed and the policy review decides it, so no
- * further prove is owed there. A defect of the attempt or its script, an unarmed host and a missing or unregistered code
- * leave the claim owed, and so does a canary absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser
+ * shared reject lattice. The code decides, never the ledger outcome (most refutations are recorded `open`). A
+ * `policy_sealed` round settles access control alone: the policy review decides its sealed effect, so no further prove is
+ * owed there. An open policy without that seal, a defect of the attempt or its script, an unarmed host and a missing or
+ * unregistered code leave the claim owed, and so does a canary absence: the ledger holds no fact that the probe selected the owner's object. An uninvoked browser
  * binding settles only beside the host fact that its page rendered without the nonce.
  */
 function isSettling(
@@ -240,10 +239,11 @@ function isSettling(
   switch (verdict.kind) {
     case 'confirmed':
       return true
+    case 'policy_sealed':
+      return family === 'authz'
     case 'host_unarmed':
       return false
     case 'kernel_judged':
-      if (reasonCode === EFFECT_POLICY_OPEN) return family === 'authz'
       return (
         reasonCode !== null &&
         refutedReadingOf(reasonCode, 'unattested', nonceReflection) !== 'attempt_defect'

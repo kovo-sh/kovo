@@ -187,7 +187,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "locationTemplate, wireObservedServedIdParams, attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
-      "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
+      "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: ' +
       '[{op, origin, access, personas, refusedElsewhere}], ' +
