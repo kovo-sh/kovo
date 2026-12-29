@@ -2,7 +2,7 @@
 import type { ReproductionStep } from '../../../../shared/finding-reproduction.ts'
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { ShownText } from '../../../../shared/brands.ts'
-import { placeNumbers } from '../../../core/json/json-walk.ts'
+import { type JsonPlace, placeNumbers } from '../../../core/json/json-walk.ts'
 import { answerChangeOf, answerShows, holdsValue, nameText } from './answer-clue.ts'
 import {
   isCutInRecord,
@@ -47,7 +47,41 @@ function sendingsOf(requests: readonly RecordedRequest[]): readonly Sending[] {
 const isTogether = ({ all }: Sending): boolean =>
   all.slice(1).some((r, i) => r.startedAt < all[i]!.endedAt)
 
-/** The parts in which a request differs from an earlier one, in words. */
+/** The innermost place that holds all of `places`. It passes each place on the way up once, however many stand below it. */
+function placeAround(places: readonly JsonPlace[], numberOf: (at: JsonPlace) => number): JsonPlace {
+  const way: JsonPlace[] = []
+  const heights = new Map<number, number>()
+  for (let at: JsonPlace | null = places[0] ?? null; at !== null; at = at.around)
+    heights.set(numberOf(at), way.push(at) - 1)
+  let top = 0
+  for (const place of places)
+    for (let at: JsonPlace | null = place; at !== null; at = at.around) {
+      const height = heights.get(numberOf(at))
+      if (height !== undefined) {
+        top = Math.max(top, height)
+        break
+      }
+      // From here up the way is known, and `top` already holds where it ends.
+      heights.set(numberOf(at), 0)
+    }
+  return way[top]!
+}
+
+const isInBody = ({ place }: SentValue): boolean => place !== 'query' && place !== 'header'
+
+/** Where a body differs in more than one value: the object or list around them, or the whole body. */
+function otherContentsOf(
+  values: readonly SentValue[],
+  numberOf: (at: JsonPlace) => number,
+  clean: Redactor,
+): ShownText {
+  const places = values.flatMap(({ name }) => (typeof name === 'string' ? [] : [name]))
+  // The fields of a form stand in the body itself.
+  const name = places.length < values.length ? '' : nameText(placeAround(places, numberOf))
+  return name === '' ? say`another body` : say`other contents in ${code(clean.text(name))}`
+}
+
+/** The parts in which a request differs from an earlier one, in words; of a body the one place that holds all that differs. */
 function differencesOf(
   here: RecordedRequest,
   there: RecordedRequest,
@@ -73,10 +107,18 @@ function differencesOf(
     const all = joined(vs.map(clean.value), ', ')
     return all === '' ? say`nothing` : code(all)
   }
-  for (const key of new Set([...now.keys(), ...before.keys()])) {
+  const differing = [...new Set([...now.keys(), ...before.keys()])].flatMap(key => {
     const [a, b] = [now.get(key), before.get(key)]
-    if (a !== undefined && b !== undefined && sentAs(a) === sentAs(b)) continue
-    const name = code(clean.text(nameText((a ?? b)![0]!.name)))
+    if (a !== undefined && b !== undefined && sentAs(a) === sentAs(b)) return []
+    return [{ a, b, value: (a ?? b)![0]! }]
+  })
+  const inBody = differing.map(d => d.value).filter(isInBody)
+  for (const { a, b, value } of differing) {
+    if (inBody.length > 1 && isInBody(value)) {
+      if (value === inBody[0]) out.push(otherContentsOf(inBody, numberOf, clean))
+      continue
+    }
+    const name = code(clean.text(nameText(value.name)))
     if (a === undefined) out.push(say`no ${name}`)
     else if (b === undefined) out.push(say`${name} added, with ${shown(a)}`)
     // What differs is hidden on both sides.
