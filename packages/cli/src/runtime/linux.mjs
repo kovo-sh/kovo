@@ -3,44 +3,47 @@
 // (uidmap, nftables, the user bus, container limits, subuid range, userns sysctl, the rootlesskit and the scoped Chromium
 // AppArmor userns profiles) is written to ONE script the human runs.
 // `ensureRunning` restarts Kovo's engine on demand (e.g. after a reboot without linger).
-// The pinned downloads are in `linux-clients.mjs`; starting and watching dockerd is in `linux-engine.mjs`.
+// The pinned downloads are in `linux-clients.mjs`; starting and watching dockerd is in `linux-engine.mjs`; finding an engine is in
+// `linux-probe.mjs`, its container limits in `linux-limits.mjs`, and removing it in `linux-engine-removal.mjs`.
 // Every process / file / network effect goes through the injected `ctx`, so tests can fake them.
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { cannotScan } from '../container-limits.mjs'
-import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
-import { takeTurn } from '../setup-lock.mjs'
 import {
-  BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, managedDocker, PINS, programRuns, repairClients,
+  BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, managedDocker, PINS, repairClients,
 } from './linux-clients.mjs'
 import {
-  endBegunStart, endBegunStop, endLinger, engineEnv, engineIsOn, engineLogTail, engineProcess, engineStop, hasLinkedDataRoot,
-  isOurPid, kovosRuntimeDirs, kovosUnitFolders, longEngineWait, removeRuntimeFolders, removeUnit,
-  removeUnitFolders, restartEngine, startEngine, startLabs, stopService, updateUnit, waitForEngine,
+  endBegunStop, engineEnv, engineIsOn, engineLogTail, hasLinkedDataRoot, isOurPid, restartEngine, startEngine, startLabs,
+  updateUnit, waitForEngine,
 } from './linux-engine.mjs'
-import { answeringFolder, isSideFolder } from './linux-engine-folder.mjs'
+import { keptDataResult, leftDataResult, refusesData, setDataAside } from './linux-engine-data.mjs'
+import { cleanup, endEngine } from './linux-engine-removal.mjs'
 import { stopEngineProcess, stopSideEngines } from './linux-engine-stop.mjs'
-import { keptDataResult, leftDataResult, refusesData, setDataAside, sideDataFolders } from './linux-engine-data.mjs'
+import { engineTurn } from './linux-engine-turn.mjs'
 import {
-  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, run, runtimeDir, SERVICE_NAME, shQuote,
+  exists, identity, linuxArch, linuxPaths, readOrNull, RESUME_COMMAND, run, runtimeDir, SERVICE_NAME,
 } from './linux-host.mjs'
-import { kvmGroupChange, recordKvmGroupAsk } from './linux-kvm.mjs'
+import { recordKvmGroupAsk } from './linux-kvm.mjs'
+import {
+  askEngineRestart, cgroupInfo, engineLimitsGap, mayStopForLimits, stopIdleEngine, stopOwnEngine,
+} from './linux-limits.mjs'
+import {
+  blocked, clientArgv, clientUser, describe, detect, lackedPlugin, probe, ready, recordedEngineDir,
+} from './linux-probe.mjs'
 import { forgetRestart, mayAskRestart } from './linux-restart.mjs'
 import { reusedDockerNote } from './reused-docker.mjs'
 import {
-  blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, keptPackages, limitsGap, needsHuman,
-  rootlesskitStep, userBusFix, userThenSetup, writeRootUninstall,
+  blockedWithScript, chromiumFix, describeBlocked, dropOfferedScript, firewallFailure, hostFixes, needsHuman, rootlesskitStep,
+  userBusFix,
 } from './linux-root-fixes.mjs'
-import { terminalRunner } from './linux-root-runner.mjs'
-import { sayChanges, turnLine } from './stop-wait.mjs'
-import {
-  CGROUP_INFO_ARGS, engineCgroups, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT, userBus,
-} from './linux-session.mjs'
+import { engineCgroups, kvmGroupRoute, NO_USER_BUS, USER_BUS_HINT, userBus } from './linux-session.mjs'
 
 export {
   BUILDX_VERSION, clientsInstalled, COMPOSE_VERSION, DOCKER_VERSION, installClients, kovoClientsReady, PINS,
 } from './linux-clients.mjs'
 export { endLinger, engineProcess, systemdUnit } from './linux-engine.mjs'
+export { cleanup, retireEngine } from './linux-engine-removal.mjs'
 export { APPARMOR_PROFILE_NAME, linuxPaths, RESUME_COMMAND, SERVICE_NAME, shQuote } from './linux-host.mjs'
+export { detect, engineThatAnswers, systemDocker } from './linux-probe.mjs'
 export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
 
 /**
@@ -115,203 +118,7 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  *   still there, and the command in `remediation` goes on from here
  */
 
-/** `dev.kovo.run`: the label the server puts on every container of a scan (`LAB_LABELS.run`, `runNamespace`). */
-const CONTAINER_OWNER = `{{.ID}}|{{.Label "${PROJECT_LABEL}"}}|{{.Label "dev.kovo.run"}}`
 const USERNS_DENIED = 'fork/exec /proc/self/exe: permission denied'
-/** How rootlesskit's parent process says that it could not make its user namespace: the command it was given never ran. */
-const NO_USERNS = ['failed to start the child', 'failed to setup UID/GID map']
-
-/** Which docker CLI to drive: the system one unless it is a podman shim, else ours when installed. */
-async function dockerClients(ctx) {
-  const p = linuxPaths(ctx.homedir)
-  const clients = []
-  let podman = false
-  const sys = await run(ctx, 'docker', ['--version'])
-  if (sys.code === 0 && /podman/i.test(sys.stdout)) podman = true
-  else if (sys.code === 0) clients.push('docker')
-  if (await exists(ctx, p.docker)) clients.push(p.docker)
-  if (!podman) podman = (await run(ctx, 'podman', ['--version'])).code === 0
-  return { clients, podman }
-}
-
-/**
- * Readiness with a known engine + compose, as the Ready ADT. `docker` is the client argv prefix; compose defaults to
- * its plugin.
- * @param {string[]} docker @param {string[]} [compose]
- */
-function ready(engine, dockerHost, docker, compose = [...docker, 'compose']) {
-  return { kind: 'ready', engine, dockerHost, dockerArgv: args => [...docker, ...args], composeArgv: args => [...compose, ...args] }
-}
-
-/**
- * The argv prefix of a docker client: Kovo's own through {@link managedDocker}, the system one as is.
- * @param {ReturnType<typeof linuxPaths>} p @param {string} client `docker` or Kovo's pinned CLI path
- */
-const clientArgv = (p, client) => (client === p.docker ? managedDocker(p) : [client])
-/** Who runs Kovo's programs with this docker client. @param {ReturnType<typeof linuxPaths>} p @param {string} client */
-const clientUser = (p, client) => (client === p.docker ? 'kovo_docker' : 'other_docker')
-
-/** The caller-configured Docker CLI used by existing standalone stack installations. */
-export const systemDocker = () => ready('docker', null, ['docker'])
-
-const PODMAN_NOTE =
-  'Podman is installed but Kovo cannot use it yet (it rejects Kovo\'s seccomp profile); Kovo installs rootless Docker side by side.'
-
-/**
- * @typedef {Ready
- *   | { kind: 'needs_compose' | 'needs_buildx', engine: Ready['engine'], endpoint: string | null, client: string }
- *   | { kind: 'stopped' }
- *   | { kind: 'absent', podman: boolean }
- *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} Probe
- */
-
-/**
- * Find a working Docker engine: the CLI default (DOCKER_HOST / active context), `/var/run/docker.sock`, then
- * the rootless socket under the runtime dir. Ready needs a compose too (plugin, or Kovo's pinned binary). An engine of
- * Kovo's that does not serve Kovo's data ({@link isSideFolder}) is none: what a user makes in it would be lost.
- * @param {RuntimeCtx} ctx
- * @returns {Promise<Probe>}
- */
-async function probe(ctx) {
-  const p = linuxPaths(ctx.homedir)
-  if ((await linuxArch(ctx)) === null) {
-    return blocked('Kovo\'s rootless Docker supports x86_64 and aarch64 Linux only.', 'Install Docker Engine yourself, then re-run setup')
-  }
-  const { uid } = await identity(ctx)
-  const recorded = await recordedEngineDir(ctx)
-  const rootlessDirs = new Set([await runtimeDir(ctx, uid), ...(recorded === null ? [] : [recorded])])
-  const { clients, podman } = await dockerClients(ctx)
-  const endpoints = [null, 'unix:///var/run/docker.sock', ...[...rootlessDirs].map(dir => `unix://${join(dir, 'docker.sock')}`)]
-  for (const client of clients) {
-    const engine = client === 'docker' ? 'docker' : 'kovo-rootless-docker'
-    const [cmd, ...base] = clientArgv(p, client)
-    for (const endpoint of endpoints) {
-      const env = engineEnv(ctx, endpoint)
-      const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)
-      // Kovo's own docker program, when it is empty, succeeds and names no version: no engine answered.
-      if (info.code !== 0 || (client === p.docker && info.stdout.trim() === '')) continue
-      const folder = await answeringFolder(ctx, [cmd, ...base], env)
-      if (folder !== null && isSideFolder(p, folder)) {
-        ctx.log(`linux runtime: the engine at ${endpoint ?? 'CLI default endpoint'} serves ${folder}, not Kovo's data; not using it`)
-        continue
-      }
-      ctx.log(`linux runtime: ${engine} engine answers via ${endpoint ?? 'CLI default endpoint'}`)
-      if (client === p.docker) {
-        const lacks = await lackedPlugin(ctx)
-        return lacks === null ? ready(engine, endpoint, clientArgv(p, client)) : { kind: lacks, engine, endpoint, client }
-      }
-      if ((await run(ctx, cmd, [...base, 'compose', 'version'], env)).code === 0) return ready(engine, endpoint, [client])
-      if (!(await programRuns(ctx, 'other_docker', 'compose'))) return { kind: 'needs_compose', engine, endpoint, client }
-      return ready(engine, endpoint, [client], [p.compose])
-    }
-  }
-  if ((await readOrNull(ctx, p.manifest)) !== null && (await programsThere(ctx, p))) return { kind: 'stopped' }
-  return { kind: 'absent', podman }
-}
-
-/**
- * The Docker that answers now, for a stop of the Kovo in it. Only looks: nothing is started or prepared.
- * @param {RuntimeCtx} ctx
- * @returns {Promise<{ kind: 'none' } | { kind: 'answers', engine: Ready } | { kind: 'no_compose', engine: Ready }
- *   | { kind: 'unknown', reason: string }>} `no_compose`: `engine` can run docker commands, and no compose ones; `unknown`: Kovo
- *   could not look
- */
-export async function engineThatAnswers(ctx) {
-  const found = await probe(ctx)
-  switch (found.kind) {
-    case 'ready':
-      return { kind: 'answers', engine: found }
-    case 'needs_buildx':
-    case 'needs_compose': {
-      const engine = ready(found.engine, found.endpoint, clientArgv(linuxPaths(ctx.homedir), found.client))
-      // Only a build needs buildx.
-      return { kind: found.kind === 'needs_buildx' ? 'answers' : 'no_compose', engine }
-    }
-    case 'stopped':
-    case 'absent':
-      return { kind: 'none' }
-    case 'blocked':
-      return { kind: 'unknown', reason: found.reason }
-    default:
-      return assertNever(found)
-  }
-}
-
-/** Are the programs the engine starts with there, and does the docker that asks it run? The install record alone can outlive them. */
-async function programsThere(ctx, p) {
-  for (const path of [p.docker, p.dockerd, p.dockerdRootless, p.rootlesskit]) if (!(await exists(ctx, path))) return false
-  return programRuns(ctx, 'kovo_docker', 'docker')
-}
-
-/**
- * What Kovo's own client lacks, or has damaged: compose, or the buildx that lab boot builds with (`lab-build.mjs`).
- * @param {RuntimeCtx} ctx @returns {Promise<'needs_compose' | 'needs_buildx' | null>}
- */
-async function lackedPlugin(ctx) {
-  if (!(await programRuns(ctx, 'kovo_docker', 'compose'))) return 'needs_compose'
-  return (await programRuns(ctx, 'kovo_docker', 'buildx')) ? null : 'needs_buildx'
-}
-
-/**
- * @param {RuntimeCtx} ctx
- * @returns {Promise<DetectResult>}
- */
-export async function detect(ctx) {
-  return describe(ctx, await probe(ctx))
-}
-
-/** @param {RuntimeCtx} ctx @param {Probe} found @returns {Promise<DetectResult>} */
-async function describe(ctx, found) {
-  switch (found.kind) {
-    case 'ready':
-    case 'blocked':
-      return found
-    case 'needs_compose':
-    case 'needs_buildx':
-    case 'stopped':
-    case 'absent': {
-      // Report every one-time root step up front, before any download or engine start.
-      const engineRuns = found.kind === 'needs_compose' || found.kind === 'needs_buildx'
-      const fixes = engineRuns ? await chromiumFix(ctx) : await hostFixes(ctx, await identity(ctx))
-      if (fixes.kind === 'blocked') return describeBlocked(fixes)
-      const plan = missingPlan(found)
-      if (fixes.steps.length === 0) return { kind: 'missing', plan }
-      return { kind: 'missing', plan: `${plan} One-time root step first (one script, one password): ${fixes.reasons.join('; ')}.` }
-    }
-    default:
-      return assertNever(found)
-  }
-}
-
-/** @param {Extract<Probe, { kind: 'needs_compose' | 'needs_buildx' | 'stopped' | 'absent' }>} found */
-function missingPlan(found) {
-  switch (found.kind) {
-    case 'needs_compose':
-      return `Docker works but has no compose that runs; Kovo will install docker compose v${COMPOSE_VERSION}.`
-    case 'needs_buildx':
-      return `Kovo's docker buildx plugin is missing or does not run; Kovo will reinstall docker buildx v${BUILDX_VERSION}.`
-    case 'stopped':
-      return 'Kovo\'s rootless Docker is installed but not running; Kovo will start it.'
-    case 'absent': {
-      const plan = `Kovo will install rootless Docker ${DOCKER_VERSION} into ~/.kovo/runtime/docker (no sudo needed).`
-      return found.podman ? `${PODMAN_NOTE} ${plan}` : plan
-    }
-    default:
-      return assertNever(found)
-  }
-}
-
-/** Take the start lock of the engine. @param {RuntimeCtx} ctx @returns {Promise<() => void>} ends the turn */
-function engineTurn(ctx) {
-  const tell = sayChanges(ctx)
-  let logged = false
-  return takeTurn(linuxPaths(ctx.homedir).engineLock, ctx.sleep, async owner => {
-    if (!logged) ctx.log('linux runtime: waiting for another start of the engine')
-    logged = true
-    // This very command asks from two places at once: there is no other one to name.
-    if (owner.pid !== process.pid) tell(await turnLine(ctx, owner, "Kovo's Docker", await longEngineWait(ctx), ctx.now()))
-  })
-}
 
 /**
  * One command at a time looks for the engine, starts it and repairs it: a second one waits, then finds the engine of the first.
@@ -429,131 +236,6 @@ function couldNotStart(error) {
 async function lacksUserBus(ctx, engine) {
   const { info, dirs } = await cgroupInfo(ctx, engine)
   return (await engineCgroups(ctx, info, dirs)).kind === 'no_user_bus' && (await userBus(ctx, dirs[0])).kind !== 'running'
-}
-
-/**
- * The engine's own cgroup report, and the runtime dirs whose user bus it can use (this session's first).
- * @param {RuntimeCtx} ctx @param {Ready} engine
- */
-async function cgroupInfo(ctx, engine) {
-  const xdg = await runtimeDir(ctx, (await identity(ctx)).uid)
-  const [cmd, ...args] = engine.dockerArgv([...CGROUP_INFO_ARGS])
-  const socket = /^unix:\/\/(\/.+)$/.exec(engine.dockerHost ?? '')?.[1]
-  const dirs = socket === undefined ? [xdg] : [xdg, dirname(socket)]
-  return { info: await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost)), dirs }
-}
-
-/** {@link limitsGap} of an answering engine. @param {RuntimeCtx} ctx @param {Ready} engine */
-async function engineLimitsGap(ctx, engine) {
-  const { info, dirs } = await cgroupInfo(ctx, engine)
-  return limitsGap(ctx, info, dirs)
-}
-
-/**
- * Stop Kovo's own engine so it can start with other settings. Never one Kovo did not install, nor one with containers.
- * @param {RuntimeCtx} ctx @param {Ready} engine @returns {Promise<boolean>} stopped
- */
-async function stopIdleEngine(ctx, engine) {
-  const own = await engineProcess(ctx)
-  if (own.kind !== 'user_service' && own.kind !== 'background') return false
-  // Labs that the service still starts run in it too.
-  await endBegunStart(ctx)
-  const containers = await runningContainers(ctx, engine)
-  return containers !== null && containers.length === 0 && stopOwnEngine(ctx, own)
-}
-
-/** @param {RuntimeCtx} ctx @param {Extract<Awaited<ReturnType<typeof engineProcess>>, { kind: 'user_service' | 'background' }>} own */
-async function stopOwnEngine(ctx, own) {
-  if (own.kind === 'background') {
-    // It may have ended while this command waited for its turn, and another program can have its pid by now.
-    if (await isOurPid(ctx, own.pid)) await stopEngineProcess(ctx, { pid: own.pid, alive: () => isOurPid(ctx, own.pid) })
-    return true
-  }
-  return (await stopService(ctx, 'stop')).kind === 'stopped'
-}
-
-/**
- * The containers that run in the engine, with the compose project and the scan each belongs to; null when it does not say.
- * @param {RuntimeCtx} ctx @param {Ready} engine @returns {Promise<{ project: string, scan: string }[] | null>}
- */
-async function runningContainers(ctx, engine) {
-  const [cmd, ...args] = engine.dockerArgv(['ps', '--format', CONTAINER_OWNER])
-  const listed = await run(ctx, cmd, args, engineEnv(ctx, engine.dockerHost))
-  if (listed.code !== 0) return null
-  return listed.stdout.split('\n').filter(line => line.trim() !== '').map(line => {
-    const [, project = '', scan = ''] = line.trim().split('|')
-    return { project, scan }
-  })
-}
-
-/**
- * May the engine stop for a new start with limits? Also under Kovo's own containers when no scan needs them: setup brings Kovo
- * and its lab back afterwards. Anything else in it stays the user's decision.
- * @param {InstallCtx} ctx @param {Ready} engine @param {string} names the limits it lacks
- * @returns {Promise<{ kind: 'may_stop', own: Parameters<typeof stopOwnEngine>[1] }
- *   | { kind: 'not_ours' | 'other_containers' | 'did_not_stop' }
- *   | { kind: 'scans', scans: Exclude<ScanUse, { kind: 'none' }> }>}
- */
-async function mayStopForLimits(ctx, engine, names) {
-  const own = await engineProcess(ctx)
-  if (own.kind !== 'user_service' && own.kind !== 'background') return { kind: 'not_ours' }
-  await endBegunStart(ctx)
-  const containers = await runningContainers(ctx, engine)
-  if (containers === null) return { kind: 'did_not_stop' }
-  if (containers.length > 0) {
-    if (containers.some(({ project, scan }) => project === '' && scan === '')) return { kind: 'other_containers' }
-    const { project: server, scans } = await ctx.sandboxUse()
-    if (containers.some(({ project, scan }) => scan === '' && project !== server && !project.startsWith(LAB_PROJECT_PREFIX)))
-      return { kind: 'other_containers' }
-    if (scans.kind !== 'none') return { kind: 'scans', scans }
-    ctx.notice({ kind: 'engine_restarting', names })
-  }
-  return { kind: 'may_stop', own }
-}
-
-/**
- * Why the engine that has to start again was not stopped, and what the user decides.
- * @param {InstallCtx} ctx @param {Exclude<Awaited<ReturnType<typeof mayStopForLimits>>, { kind: 'may_stop' }>} left @param {string} names
- */
-async function askEngineRestart(ctx, left, names) {
-  const reason = `Docker started before this computer allowed it to limit containers (${names}), and it reads that only when it ` +
-    'starts. Scans cannot run until it starts again.'
-  const byHand = `When no scan is running, ${await engineStop(ctx)}`
-  const byHandOwn = `${byHand}. This stops everything that runs in Kovo's sandbox; setup starts it again`
-  switch (left.kind) {
-    case 'not_ours':
-      return blocked(`${reason} Kovo did not install it, so Kovo does not stop it.`, 'When no scan is running, restart Docker')
-    case 'other_containers':
-      return blocked(`${reason} Containers are running in it that are not Kovo's, so Kovo did not stop it.`, byHandOwn)
-    case 'did_not_stop':
-      return blocked(`${reason} Kovo could not stop it.`, byHandOwn)
-    case 'scans': {
-      const { scans } = left
-      if (scans.kind === 'unknown')
-        return blocked(`${reason} Kovo could not check whether a scan is running (${scans.reason}), so Kovo did not stop it.`, byHandOwn)
-      return blocked(
-        `${reason} A scan has not finished (${scans.ids.join(', ')}), so Kovo did not stop it.`,
-        'Ask the user: wait until the scan has finished, or stop it (`kovo runs stop <run-id>`). Setup then starts Docker again by itself',
-      )
-    }
-    default:
-      throw new Error(`unhandled engine stop: ${JSON.stringify(left)}`)
-  }
-}
-
-/** The background dockerd's recorded runtime dir. @returns {Promise<string | null>} */
-async function recordedEngineDir(ctx) {
-  const dir = (await readOrNull(ctx, linuxPaths(ctx.homedir).engineDir))?.trim()
-  return dir ? dir : null
-}
-
-/** @param {never} value */
-function assertNever(value) {
-  throw new Error(`unhandled runtime probe: ${JSON.stringify(value)}`)
-}
-
-function blocked(reason, title) {
-  return { kind: 'blocked', reason, remediation: userThenSetup(title) }
 }
 
 /**
@@ -728,140 +410,6 @@ async function engineDidNotStart(ctx, ident, mode) {
       { title: 'Inspect ~/.kovo/logs, fix the engine error, then re-run setup', command: RESUME_COMMAND },
     ],
   }
-}
-
-/**
- * Stop Kovo's engine for good and wait until it has ended: its data cannot be deleted under a running engine.
- * @param {RuntimeCtx} ctx @param {string[]} removed gets each path this removes
- */
-async function endEngine(ctx, removed) {
-  const p = linuxPaths(ctx.homedir)
-  const runtimeDirs = await kovosRuntimeDirs(ctx)
-  const hasUnit = await exists(ctx, p.unit)
-  const unitFolders = hasUnit || (await exists(ctx, p.unitFoldersMade)) ? await kovosUnitFolders(ctx) : []
-  if (hasUnit) {
-    const stop = await stopService(ctx, 'disable')
-    if (stop.kind === 'failed' && stop.running) throw new Error(`the service ${SERVICE_NAME} is still running: ${stop.reason}`)
-    await removeUnit(ctx)
-    await run(ctx, 'systemctl', ['--user', 'daemon-reload'])
-    removed.push(p.unit)
-  }
-  // `disable` needs the user manager, and an older Kovo deleted the unit without it: then the link is still there.
-  await ctx.fs.rm(p.unitLink, { recursive: true, force: true })
-  removed.push(...(await removeUnitFolders(ctx, unitFolders)))
-  const pid = (await readOrNull(ctx, p.pidfile))?.trim()
-  if (pid && /^\d+$/.test(pid)) {
-    if (await isOurPid(ctx, pid)) await stopEngineProcess(ctx, { pid, alive: () => isOurPid(ctx, pid) })
-    await ctx.fs.rm(p.pidfile, { recursive: true, force: true })
-    await ctx.fs.rm(p.engineDir, { recursive: true, force: true })
-    removed.push(p.pidfile)
-  }
-  removed.push(...(await removeRuntimeFolders(ctx, runtimeDirs)))
-}
-
-/**
- * Uninstall without --purge: stop Kovo's engine and turn it off, also for later starts of the computer. Its programs and data
- * stay, so a later install finds it stopped and starts it again on the same data.
- * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}
- */
-export async function retireEngine(ctx) {
-  try {
-    const endTurn = await engineTurn(ctx)
-    try {
-      await endEngine(ctx, [])
-    } finally {
-      endTurn()
-    }
-    return { kind: 'stopped' }
-  } catch (error) {
-    return { kind: 'failed', reason: String(error?.message ?? error) }
-  }
-}
-
-/**
- * Delete the engine's data, also what was set aside. Its image layers belong to subordinate uids, so rootlesskit deletes them
- * inside the user namespace. Lab data can be many gigabytes: there is no time limit, and `ctx.notice` says what goes on. The
- * data is moved aside first, so an engine that starts after a removal that was cut off starts empty, never on half of its data.
- * @param {RuntimeCtx} ctx
- */
-async function removeEngineData(ctx) {
-  const p = linuxPaths(ctx.homedir)
-  const now = Date.now()
-  for (const [i, path] of [p.dataRoot, ...(await sideDataFolders(ctx))].entries()) {
-    if (!(await exists(ctx, path))) continue
-    await ctx.fs.mkdir(p.removedData, { recursive: true, mode: 0o700 })
-    await ctx.fs.rename(path, join(p.removedData, `${now}-${i}`))
-  }
-  if (!(await exists(ctx, p.removedData))) return
-  ctx.notice({ kind: 'progress', label: "deleting the data of Kovo's sandbox, which can take several minutes", step: 1, total: 1 })
-  if (!(await exists(ctx, p.rootlesskit))) return removeWithoutRootlesskit(ctx, p.removedData)
-  const rm = await ctx.exec(p.rootlesskit, ['rm', '-rf', p.removedData], { env: ctx.env })
-  if (rm.code === 0) return
-  const said = rm.stderr.trim()
-  if (!NO_USERNS.some(text => said.includes(text)))
-    throw new Error(`could not delete ${p.removedData}: ${said || `rootlesskit exited ${rm.code}`}`)
-  ctx.log(`linux runtime: rootlesskit cannot make a user namespace, deleting without it: ${said}`)
-  await removeWithoutRootlesskit(ctx, p.removedData)
-}
-
-/**
- * rootlesskit is gone (an uninstall by an older Kovo could delete it and leave the data) or this computer denies it a user
- * namespace: the user's own files still go, and only root can delete the rest.
- */
-async function removeWithoutRootlesskit(ctx, path) {
-  try {
-    await ctx.fs.rm(path, { recursive: true, force: true })
-  } catch (error) {
-    const root = await terminalRunner(ctx)
-    const command = root.command(`rm -rf ${shQuote(path)}`)
-    throw new Error(`could not delete ${path} (${error?.code ?? error}). Run \`${command}\` (${root.how}), then uninstall again`)
-  }
-}
-
-/**
- * Stop Kovo's dockerd and remove only what Kovo installed, its programs last: when the engine or its data cannot be removed,
- * they stay for the next try. Lingering is turned off again when Kovo turned it on.
- * With `purge`, root-owned leftovers (AppArmor profiles, sysctl drop-ins) go into `~/.kovo-uninstall-root.sh` for the
- * human, and the kvm group change is named as optional. Packages Kovo's script installed are always named as optional. Kovo
- * never runs sudo itself.
- * @param {RuntimeCtx} ctx
- * @param {{ purge: boolean }} opts
- * @returns {Promise<CleanupResult>}
- */
-export async function cleanup(ctx, { purge }) {
-  const p = linuxPaths(ctx.homedir)
-  const removed = []
-  try {
-    // Until the programs and the install record are gone too: a command that waited must not start an engine from them.
-    const endTurn = await engineTurn(ctx)
-    try {
-      await endEngine(ctx, removed)
-      await removeEngineData(ctx)
-      if (await exists(ctx, p.root)) {
-        await ctx.fs.rm(p.root, { recursive: true, force: true })
-        removed.push(p.root)
-      }
-      removed.push(...(await endLinger(ctx)))
-    } finally {
-      endTurn()
-    }
-  } catch (error) {
-    return {
-      kind: 'blocked',
-      reason: `Kovo could not remove its sandbox: ${error?.message ?? error}`,
-      remediation: [{ title: 'Retry the uninstall', command: purge ? 'kovo uninstall --purge --json' : 'kovo uninstall --json' }],
-    }
-  }
-  const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none', packages: await keptPackages(ctx) }
-  const kvmGroup = purge ? await kvmGroupChange(ctx) : { kind: /** @type {const} */ ('none') }
-  // Without purge a later purge still has to name what the admin changed.
-  for (const path of [p.enableScript, ...(purge ? [p.rootLedger, p.kvmGroupAsked] : [])]) {
-    if (!(await exists(ctx, path))) continue
-    await ctx.fs.rm(path, { recursive: true, force: true })
-    removed.push(path)
-  }
-  ctx.log(`linux runtime: cleanup removed ${removed.length} path(s)`)
-  return { kind: 'cleaned', removed, rootFollowUp, kvmGroup }
 }
 
 /**
