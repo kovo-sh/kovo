@@ -38,6 +38,12 @@ import {
   type RearmRequest,
   flakeRetryRearms,
 } from './merge-train-head-refusal.mts'
+import {
+  type LandingNote,
+  noteOutlivedOwner,
+  refuseWhileLanding,
+  takeBackNote,
+} from './merge-train-landing-note.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
 import {
   type LeaseGlobs,
@@ -112,6 +118,8 @@ export interface TrainEntry {
   claimedAt?: string | null
   claimOwner?: unknown
   claimStop?: unknown
+  /** A process is landing this ticket now (merge-train-landing-note.mts). */
+  landingBy?: LandingNote
   landedSha?: string | null
   /** The main the ticket failed on; not stored before its first settle or re-arm. */
   failedMainSha: string | null
@@ -234,24 +242,43 @@ function emptyQueue(): TrainQueue {
   return { schema: QUEUE_SCHEMA, updatedAt: null, entries: [] }
 }
 
-/** Operator hold (merge-train-operator.mts `applyHold`) under the queue flock; returns the new hold. */
+/** Operator hold (merge-train-operator.mts `applyHold`) under the queue flock; returns the new hold. Throws
+ *  `TICKET_BEING_LANDED` over a ticket whose landing it could no longer stop; so does a drop. */
 export function setHold(
   branch: string,
   untilLanded: string | null,
   reason: string,
   file: string = queuePath(),
 ): op.OperatorHold | null {
-  return withQueue(file, q =>
-    op.applyHold(q, branch, untilLanded, reason, new Date().toISOString()),
-  )
+  return withQueue(file, q => {
+    if (untilLanded !== null) refuseWhileLanding(ticketOf(q, branch), 'hold')
+    return op.applyHold(q, branch, untilLanded, reason, new Date().toISOString())
+  })
 }
 
 /** Operator drop (merge-train-operator.mts `applyDrop`) under the queue flock; returns the dropped ticket count. */
 export function dropBranch(branch: string, reason: string, file: string = queuePath()): number {
-  return withQueue(file, q => op.applyDrop(q, branch, reason, new Date().toISOString()))
+  return withQueue(file, q => {
+    refuseWhileLanding(ticketOf(q, branch), 'drop')
+    return op.applyDrop(q, branch, reason, new Date().toISOString())
+  })
 }
 
-/** Read the queue (no lock). Missing -> empty; a corrupt file is a hard error (never silently reset). */
+const ticketOf = (q: TrainQueue, branch: string) => q.entries.find(e => e.branch === branch)
+
+/**
+ * A landing ended without a settle: its ticket stands as before. One that is `failed` again meets the re-slice rule it
+ * was spared while it was being landed (a newer slice enqueued meanwhile retires it). Returns the lines to log.
+ */
+export function endLandingNote(q: TrainQueue, e: TrainEntry): string[] {
+  takeBackNote(e)
+  return e.state === 'failed' ? reslice.retireSettledSlices(q, e, new Date().toISOString()) : []
+}
+
+/**
+ * Read the queue (no lock). Missing -> empty; a corrupt file is a hard error (never silently reset). A landing note whose
+ * owner died is ended in what it returns (persisted on next write), so no reader ever waits for a dead landing.
+ */
 export function readQueue(file: string = queuePath()): TrainQueue {
   if (!existsSync(file)) return emptyQueue()
   const data = JSON.parse(readFileSync(file, 'utf8'))
@@ -260,6 +287,7 @@ export function readQueue(file: string = queuePath()): TrainQueue {
   }
   migrateLegacyDerivedLeases(data.entries) // pre-0a648f0fa derived `lease` -> `derivedLease` (persisted on next write)
   migrateLegacyOpenP0Admissions(data.entries) // retired critical `open_p0` admission -> `high` (STRICT-CRITICAL)
+  for (const e of data.entries.filter(noteOutlivedOwner)) endLandingNote(data, e)
   return data
 }
 
@@ -343,7 +371,9 @@ export type EnqueueResult = TrainEntry & {
  * Pre-enqueue standing (pre-enqueue-deferral.mts, the verdict ledger beside the queue file): a head whose last
  * conclusive pre-enqueue check FAILED is refused unchanged (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`); every admitted
  * ticket carries its head's typed `preEnqueue` fact (`unverified` gates solo; `--status` shows it).
- * A new head over a live in-flight claim records that claim (`supersededClaim`, merge-train-superseded-claim.mts).
+ * A new head over a live in-flight claim records that claim (`supersededClaim`, merge-train-superseded-claim.mts), but a
+ * new head over a ticket that is being landed throws `TICKET_BEING_LANDED`: accepted, it would take the ticket the
+ * landing is recorded on. Transient like a busy queue lock: the same enqueue is taken once the landing ended.
  */
 export function enqueueBranch(
   ticket: EnqueueTicket,
@@ -398,6 +428,7 @@ export function enqueueBranch(
       ? repairEnqueueRefusal(cur, parkBinding)
       : moved && movedHeadEnqueueRefusal(cur, moved)
     if (refused) return { ...cur, enqueued: false, refused } as EnqueueResult
+    if (cur?.sha !== sha) refuseWhileLanding(cur, `enqueue of ${sha.slice(0, 12)}`)
     const standing = preEnqueueStanding(dirname(file), branch, sha)
     if (standing.kind === 'refused') {
       noteRefusedHead(cur, sha, at) // the next admitted head re-queues with cause pre_enqueue_refusal

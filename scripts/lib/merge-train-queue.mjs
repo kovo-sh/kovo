@@ -59,6 +59,7 @@ import { formatMergeLogClockLine } from './merge-log-clock.mts'
 import * as lane from './merge-train-priority.mts'
 import { overdueP0Tickets } from './merge-train-overdue-p0.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
+import { TICKET_BEING_LANDED } from './merge-train-landing-note.mts'
 import { inCriticalScope } from './merge-train-critical-scope.mts'
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
@@ -418,7 +419,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     },
     err => {
       process.stderr.write(`merge-train-queue: ${err.message}\n`)
-      process.exitCode = 1
+      process.exitCode = err.code === TICKET_BEING_LANDED ? 75 : 1 // retriable: taken once the landing ended
     },
   )
 }
