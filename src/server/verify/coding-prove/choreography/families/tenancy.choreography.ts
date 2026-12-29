@@ -71,6 +71,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../../prove-round-state.ts'
+import { effectiveRoundSignal } from '../../prove-round-lifecycle.ts'
 import { completeTenancyCausalArms } from '../refuters.ts'
 import { settleBracketedDbRowRead, settleOpenDbRowRead } from '../../prove-db-read-bracket.ts'
 import {
@@ -80,6 +81,7 @@ import {
   type CanarylessWriteSettlement,
 } from '../../prove-canaryless-write-settlement.ts'
 import { probeMovedCreditableCell } from '../../prove-db-peer-deferral.ts'
+import { captureRoundDbSnapshot } from '../../prove-db-row-bracket.ts'
 import { vetoConfirmedTenancy } from '../../support/cross-tenant-controls.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import { roundFirstSightOf, settlementAdoptedBindings } from '../../prove-auto-infer.ts'
@@ -367,14 +369,16 @@ async function settleBoundTenancy(
   // own-row run (`db_row_diff_window_intruded`). So is a canary write whose bracket shows it moved a cell the DB row diff
   // may credit. A miss or no bracket leaves the standing, except on a `required` replay: it exists for this verdict alone,
   // and its owner readback would land behind the peer's own-row run.
-  const canarylessWrite = !mutationMint && (mode === 'write' || mode === 'delete')
+  // A page probe's `s2PostProbe` is read here, not on arrival: before that decision and any host send below (a no-op when
+  // the probe's landing already read it, or no bracket is open).
+  const isMutation = mode === 'write' || mode === 'delete'
+  if (isMutation)
+    await captureRoundDbSnapshot(core, state, 's2PostProbe', effectiveRoundSignal(state.signal))
+  const canarylessWrite = !mutationMint && isMutation
   let db: CanarylessWriteSettlement | null | undefined
   // Why the mint-free lane that judged a canary-less probe missed it: it words the standing below, never decides it.
   let mintFreeMiss: MintFreeWriteMissFacts | null = null
-  if (
-    canarylessWrite ||
-    ((mode === 'write' || mode === 'delete') && probeMovedCreditableCell(state))
-  ) {
+  if (canarylessWrite || (isMutation && probeMovedCreditableCell(state))) {
     db = await settleBracketedDbRowDiff(buffer, core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled' && (db.result.confirmed || state.bracketPeer === 'required'))
       return db.result

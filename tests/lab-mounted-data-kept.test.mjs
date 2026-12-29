@@ -133,7 +133,8 @@ const ENGINES = {
         )
       const argv = args.slice(args.indexOf('--exec') + 1)
       if (argv[0] === 'docker') return docker(argv.slice(1), { input })
-      if (argv[0] === 'sh') return { code: 0, stdout: '', stderr: '' }
+      // The wall and the engine's start; a script with a file to feed to a program runs for real.
+      if (argv[0] === 'sh' && argv[1] !== '-s') return { code: 0, stdout: '', stderr: '' }
       return run(argv[0], argv.slice(1).map(inDistro), input)
     }
     const ctx = { exec, fs: fsp, homedir: () => user, log: () => {}, sleep: async () => {} }

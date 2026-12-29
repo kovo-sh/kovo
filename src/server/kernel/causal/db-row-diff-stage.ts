@@ -80,7 +80,6 @@ import {
   textOf,
   verifyDbRowWindow,
   victimOwner,
-  type DbRowOwnershipInput,
   type IndexedRow,
   type IndexedSnapshot,
 } from './db-row-ownership.ts'
@@ -158,8 +157,7 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
  * DJ-BHW S2: a body-keyed write may name a row by any key or value it carries (a batch, a link inside the subtree), so
  * every key-plane name and query / body value leaf is scanned against `s0` too, and (F1) its request target may name
  * no other target-table row at all, whoever owns it (Rule E: a body-value-addressed write alike). A frontier row sharing
- * the target's key is a second object too (`frontierRowSharesKey`: never a party's identity row, `users` 4 beside
- * `records` 4).
+ * the target's key is a second object too (`frontierRowSharesKey`), but for its declared 1:1 child (`extendsTarget`).
  */
 function targetAmbiguous(
   s0: IndexedSnapshot,
@@ -169,7 +167,19 @@ function targetAmbiguous(
   slot: WriteAddressSlot,
   owner: Owner,
 ): boolean {
-  if ([...s0.links.values()].some(link => frontierRowSharesKey(s0, link, r0))) return true
+  const catalog = s0.fact.linkCatalog
+  const sound = catalog?.sqliteFkCheckPassed !== false && isValidBaselineObjectId(b.targetPk) // small keys stay ambiguous
+  const extendsTarget = ({ row: { table, owner: o } }: IndexedRow): boolean => {
+    if (!sound || (o.kind === 'owned' && norm(o.principal) !== owner.principal)) return false
+    const [key, ref] = [table, b.targetTable].map(n => catalog?.tables.find(t => t.table === n))
+    if (key?.primaryKey.length !== 1 || ref?.primaryKey.length !== 1) return false
+    const fks = key.foreignKeys.filter(fk => fk.columns.includes(key.primaryKey[0]!))
+    const own = JSON.stringify([key.primaryKey, ref.table, ref.primaryKey])
+    const spelled = fks.map(fk => JSON.stringify([fk.columns, fk.refTable, fk.refColumns]))
+    return spelled.length > 0 && spelled.every(fk => fk === own)
+  }
+  if ([...s0.links.values()].some(l => frontierRowSharesKey(s0, l, r0) && !extendsTarget(l)))
+    return true
   const target = foldedId(b.targetPk)
   const named = slot.kind !== 'target' ? [...keyPlaneNames(values), ...values.carried] : []
   const addressed = new Set([...values.target, ...named].map(foldedId))

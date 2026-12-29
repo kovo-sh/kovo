@@ -217,7 +217,8 @@ export function memoryEvidenceLine(texts) {
  * compared with each other: a VM's clock can differ from the host's).
  * @typedef {{ id: string, service: string, oomKilled: boolean, exitCode: string, finishedAt: string }} ContainerStop
  * @typedef {{ kind: 'known', rows: ContainerStop[] } | { kind: 'unknown', reason: string }} ContainerStops
- * @typedef {{ project: string, before: ContainerStops }} BootStops `before`: read just before `compose up`
+ * @typedef {{ project: string, before: ContainerStops, since: string | null }} BootStops `before`: read just before `compose up`;
+ *   `since`: when this start began by the engine's clock, null when it does not say
  */
 const STOP_FORMAT =
   '{{.Id}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.FinishedAt}}'

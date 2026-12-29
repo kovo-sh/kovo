@@ -1,4 +1,5 @@
 // `kovo upgrade`: active-scan detection + in-place stack upgrade (pull what is missing, recreate, wait for /health).
+import { isDeepStrictEqual } from 'node:util'
 import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
@@ -6,7 +7,7 @@ import {
   resolveHome,
 } from './rpc.mjs'
 import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
-import { pinnedNote } from './install-behind.mjs'
+import { pinnedNote, updateWay } from './install-behind.mjs'
 import { installUpdate } from './install-update.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
@@ -15,7 +16,8 @@ import {
   recordServerPin, renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, stoppedDistroError, waitForHealth, writeAtomic,
   writeState,
 } from './stack.mjs'
-import { CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
+import { kovoCommand } from './user-command.mjs'
+import { assertNever, CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
 import { DEFAULT_IMAGE_TAG } from './version.mjs'
 
 /**
@@ -73,6 +75,36 @@ export async function listActiveScans(ctx, conn, token) {
 }
 
 /**
+ * How to get a newer Kovo, for an upgrade that found the server at the version of this CLI already. Asks no network, so it does not
+ * say that there is one. `command`: null when this install names one version.
+ * @param {object} ctx @param {{ dir?: string }} flags @returns {{ message: string, command: string | null }}
+ */
+function newerKovo(ctx, flags) {
+  const way = updateWay(ctx)
+  if (way.kind === 'pinned') return { message: `About a newer Kovo: ${pinnedNote(way.what)}.`, command: null }
+  const run = (/** @type {string} */ command, /** @type {string} */ then) =>
+    ({ message: `To get a newer Kovo, if there is one, run \`${command}\`${then}`, command })
+  // The commands that upgrade have to find the same Kovo home again.
+  const dir = flags.dir ? kovoCommand(['--dir', flags.dir], ctx).slice('kovo'.length) : ''
+  switch (way.kind) {
+    case 'installer':
+      return run(way.command, ', then `kovo setup --json`, which moves the server to it.')
+    case 'npx_setup':
+      return run(way.command, '. Its setup moves the server too; if it stops before the end, `kovo setup --json` goes on with it.')
+    case 'npm_global':
+      return run(way.command, `, then \`kovo upgrade${dir}\`, which moves the server to it.`)
+    case 'npx_run':
+      return run(`${way.command}${dir}`, ', which moves the server to it.')
+    default:
+      return assertNever(way.kind, 'way to update')
+  }
+}
+
+/** What an upgrade that changed no version says. @param {{ healthy: true | null, tag: string }} summary */
+const sameVersion = ({ healthy, tag }) =>
+  `No change of version: Kovo ${healthy ? 'runs' : 'is starting at'} ${tag}, as before. The server follows the version of this CLI.`
+
+/**
  * `kovo upgrade`: refuse while scans are active (unless --force), refresh the CLI-managed stack files
  * (compose + seccomp; `.env`, compose.override.yml, and Docker volumes are never touched), pull
  * the pinned kovo + kovo-worker images the engine does not have, recreate the containers with `docker compose up -d`, and wait
@@ -81,6 +113,8 @@ export async function listActiveScans(ctx, conn, token) {
  * newer commit that is no failure, but not done either: `env_missing` (run `remediation[].command`) with `complete: false`,
  * and its exit code with or without `--json`. An install that is the newest commit of its ref, or names one commit, is `ok`.
  * When Kovo could not check for a newer one it is an error; the installer line is given then too.
+ * A release install whose server already had the version of this CLI is `ok` with `kind: 'unchanged'`, never "upgraded", and
+ * `remediation` has the command that gets a newer Kovo.
  */
 export async function cmdUpgrade(ctx, flags) {
   if (!flags.json) return upgradeStack(ctx, flags)
@@ -115,6 +149,11 @@ export async function cmdUpgrade(ctx, flags) {
       ? envelope('env_missing', { complete: false, message: summary.message }, [fix])
       : envelope('error', { message: summary.message }, [fix])
     return emitAgentEnvelope(answer, { write: ctx.write })
+  }
+  if (summary.kind === 'unchanged') {
+    const { newer, ...data } = summary
+    const fixes = newer.command === null ? [] : [{ code: 'next_step', ...newer }]
+    return emitAgentEnvelope(envelope('ok', { ...data, message: `${sameVersion(summary)} ${newer.message}` }, fixes), { write: ctx.write })
   }
   const message = `Kovo ${summary.healthy ? 'upgraded' : 'upgrading'} to ${summary.tag}.`
   return emitAgentEnvelope(envelope('ok', { ...summary, message }, []), { write: ctx.write })
@@ -171,7 +210,8 @@ async function upgradeStack(ctx, flags) {
     return AGENT_EXIT_CODES.env_missing
   }
   requireStack(config)
-  const previousTag = readState(home).tag ?? null
+  const before = readState(home)
+  const previousTag = before.tag ?? null
 
   const version = await runCompose(ctx, config, ['version', '--short'], { cwd: ctx.cwd })
   if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
@@ -236,8 +276,11 @@ async function upgradeStack(ctx, flags) {
     await dropOlderImages(ctx, home, log)
   }
 
+  // The saved tag alone does not tell: an upgrade that failed half way has saved the new one.
+  const same = previousTag === config.tag && before.kovoImage === config.kovoImage && before.workerImage === config.workerImage &&
+    isDeepStrictEqual(before.server?.running, server.running)
   const summary = {
-    kind: 'upgraded',
+    ...(same ? { kind: 'unchanged', newer: newerKovo(ctx, flags) } : { kind: 'upgraded' }),
     dir: home,
     url: config.origin,
     from: previousTag,
@@ -253,10 +296,12 @@ async function upgradeStack(ctx, flags) {
   }
   if (flags.json) return summary
   ctx.out('')
-  ctx.out(`  ${healthy ? 'Upgraded' : 'Upgrading'} Kovo to ${config.tag}${previousTag && previousTag !== config.tag ? ` (from ${previousTag})` : ''}`)
+  if (summary.kind === 'unchanged') ctx.out(`  ${sameVersion(summary)}`)
+  else ctx.out(`  ${healthy ? 'Upgraded' : 'Upgrading'} Kovo to ${config.tag}${previousTag && previousTag !== config.tag ? ` (from ${previousTag})` : ''}`)
   ctx.out(`  URL        : ${config.origin}${healthy ? '' : '  (starting — check `kovo status`)'}`)
   ctx.out(`  Images     : ${config.kovoImage}, ${config.workerImage}`)
   ctx.out(`  Stack dir  : ${home} (.env and data volumes kept)`)
   ctx.out('')
+  if (summary.kind === 'unchanged') ctx.out(`  ${summary.newer.message}`)
   return 0
 }

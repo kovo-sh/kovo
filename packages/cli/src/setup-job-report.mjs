@@ -6,6 +6,7 @@ import { blockedHostsSummary } from './lab-egress.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, waitsOnHuman } from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
+import { percentOf } from './terminal-progress.mjs'
 import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
 import { assertNever } from './util.mjs'
 
@@ -162,10 +163,14 @@ export function setupRunStatus(home, state, step, now) {
   return { message: `Kovo setup is running (step: ${step}). Check again in a few seconds.`, job: null }
 }
 
+/** An amount as an agent reads it, with the percentage. @param {JobProgress} progress */
+const reportedProgress = progress =>
+  'amount' in progress ? { ...progress, amount: { ...progress.amount, percent: percentOf(progress.amount) } } : progress
+
 /** The `job` envelope data of a job still running. @param {Extract<JobPoll, { kind: 'running' }>} poll */
 export const runningJobData = poll => ({
   kind: 'running',
-  progress: poll.progress,
+  progress: reportedProgress(poll.progress),
   startedAt: new Date(poll.startedAt).toISOString(),
 })
 
@@ -276,7 +281,9 @@ export function labData(result) {
         stage: result.stage,
         fixBy: result.fixBy,
         blockedHosts: result.blockedHosts,
-        blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'failed', stage: result.stage }),
+        blockedSummary: blockedHostsSummary(result.blockedHosts, {
+          kind: 'failed', stage: result.stage, down: result.services.filter(s => !s.healthy).map(s => s.name),
+        }),
         baseImageRegistries: result.baseImageRegistries,
         credentialChecks: result.credentialChecks,
         buildHosts: result.buildHosts,

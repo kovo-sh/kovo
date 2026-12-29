@@ -21,7 +21,7 @@
  * (`src`/`source`, `dst`/`destination`/`target`, `ro`/`readonly`) canonicalise to one field each; naming one field
  * twice through different aliases is refused, so the engine can never pick a different alias than the check read.
  */
-import { checkLabAddHost, checkNetworkAlias } from './sandbox-rule-add-host.ts'
+import { checkHostName, checkLabAddHost, checkNetworkAlias } from './sandbox-rule-add-host.ts'
 import { checkLabBridgeIp, checkLabDnsServer } from './sandbox-rule-dns.ts'
 import { checkMount, checkReadOnlyVolumeMount, checkVolume } from './sandbox-rule-mounts.ts'
 import { checkContainerNetwork, checkNetworkConnectTarget } from './sandbox-rule-network.ts'
@@ -236,6 +236,8 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--name', ANY],
   ['--network', CONTAINER_NETWORK],
   ['--network-alias', ANY],
+  ['--hostname', valueFlag(checkHostName)],
+  ['--domainname', valueFlag(checkHostName)],
   ['--add-host', valueFlag(checkLabAddHost)],
   // The run's `kovo-net-sinkhole` (its resolver / pinned address) on the `--internal` lab bridge pool only.
   ['--dns', valueFlag(checkLabDnsServer)],

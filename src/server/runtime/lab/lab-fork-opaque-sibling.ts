@@ -65,6 +65,13 @@ export type OpaqueReadiness =
   /** Nothing to dial: it is as ready as its process is running. */
   | { readonly kind: 'process_up' }
 
+/** The name a container's processes know themselves by: a service that keys its on-disk state by it finds none under another. */
+interface HostIdentity {
+  readonly hostname: string
+  /** Empty when the live container has none. */
+  readonly domainname: string
+}
+
 /** One frozen sibling: everything a clone is launched from. */
 export interface OpaqueSiblingS0 {
   /** The live container's full id and name. */
@@ -76,6 +83,7 @@ export interface OpaqueSiblingS0 {
   readonly user: string
   /** Every DNS name the live sibling answers on the live network. */
   readonly aliases: readonly string[]
+  readonly hostIdentity: HostIdentity
   /** Its mounts, each by the `S_0` volume holding the copy (siblings that share a volume share the copy). */
   readonly mounts: readonly {
     readonly volume: string
@@ -164,6 +172,7 @@ interface LiveSibling {
   readonly user: string
   readonly launch: ContainerLaunchSpec
   readonly aliases: readonly string[]
+  readonly hostIdentity: HostIdentity
   readonly ports: readonly number[]
 }
 
@@ -231,6 +240,14 @@ const declaredTcpPorts = (doc: Record<string, unknown>): number[] =>
     return protocol === 'tcp' ? [Number(port)] : []
   })
 
+/** The host name an inspect document answers, the engine's own short-id default included; one without any throws. */
+function hostIdentityOf(doc: Record<string, unknown>, name: string): HostIdentity {
+  const { Hostname, Domainname } = asRecord(doc.Config)
+  const hostname = asString(Hostname)
+  if (hostname === '') throw new Error(`lab opaque freeze: inspect of ${name} answered no hostname`)
+  return { hostname, domainname: asString(Domainname) }
+}
+
 /** Read live sibling `id`, or refuse it: nothing here has touched it yet. */
 async function readSibling(io: FreezeIo, input: FreezeInput, id: string): Promise<LiveSibling> {
   const { host, signal, networkName } = input
@@ -273,6 +290,7 @@ async function readSibling(io: FreezeIo, input: FreezeInput, id: string): Promis
     uid: users[0].uid,
     user: forkUserOf(users[0]),
     aliases: [...new Set(attestedNames(doc, networkName, name))].sort(),
+    hostIdentity: hostIdentityOf(doc, name),
     ports: listening.filter(port => declared.has(port)),
   }
 }
@@ -570,7 +588,8 @@ async function sealCut(
   )
   const manifest: unknown[] = []
   const frozen: OpaqueSiblingS0[] = []
-  for (const [at, { id, name, user, aliases, ports, launch }] of siblings.entries()) {
+  for (const [at, sibling] of siblings.entries()) {
+    const { id, name, user, aliases, hostIdentity, ports, launch } = sibling
     const rootfs = cut.rootfs[at]
     if (rootfs === undefined) throw new Error(`lab opaque freeze: ${name} has no rootfs image`)
     const { image: _live, mounts: _mounts, ...rest } = launch
@@ -584,6 +603,7 @@ async function sealCut(
     ])
     frozen.push({
       ...{ live: { id, name }, image: rootfs.image, launch: rest, user, aliases },
+      hostIdentity,
       mounts: mounts.map(({ copy: volume, target, readOnly }) => ({ volume, target, readOnly })),
       readiness: readinessOf(await hasHealthcheck(io.docker, rootfs.image, signal), ports),
     })
@@ -673,7 +693,8 @@ function cloneRunArgs(input: {
   readonly env: NodeJS.ProcessEnv
 }): string[] {
   const { sibling, volumeOf } = input
-  const { launch, user, image } = sibling
+  const { launch, user, image, hostIdentity } = sibling
+  const { hostname, domainname } = hostIdentity
   const limits = mirrorContainerQuotas(launch.quotas, input.env)
   const { entrypoint } = launch
   const [head, args] =
@@ -681,6 +702,7 @@ function cloneRunArgs(input: {
   return [
     ...['run', '--detach', '--pull=never', '--name', input.name, '--network', input.network],
     ...sibling.aliases.flatMap(alias => ['--network-alias', alias]),
+    ...['--hostname', hostname, ...(domainname === '' ? [] : ['--domainname', domainname])],
     ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--memory', limits.memoryLimit, '--memory-swap', limits.memoryLimit],
     ...['--cpus', limits.cpus, '--pids-limit', String(limits.pidsLimit), ...input.labels],

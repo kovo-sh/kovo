@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process'
 import { z } from 'zod'
 import { PATCH_AUTHOR_BUDGETS } from '../core/budgets/run-safety-budgets-patch-author.ts'
-import { isSensitiveRepoRelativePath } from '../safety-primitives.ts'
+import { isPatchWithheldPath } from './patch-path-custody.ts'
 import { parseRipgrepJsonRecords } from './patch-search-records.ts'
 import { safeReadRepoFile } from './patch-workflow-git.ts'
 import { admitRawRepoRelPath, type RepoRelPath } from './patch-workflow-types.ts'
@@ -141,7 +141,7 @@ export async function runAuthorTool(
     if (admission.kind === 'refused')
       return JSON.stringify({ tool: 'read', file: req.file, error: admission.reason })
     const file = admission.path
-    if (isSensitiveRepoRelativePath(file)) {
+    if (isPatchWithheldPath(file)) {
       return JSON.stringify({ tool: 'read', file: req.file, error: 'path refused (sensitive)' })
     }
     const lines = readRepoFileLines(ctx, file, req)

@@ -1,5 +1,4 @@
 import { endpointSources } from '../../../domain.ts'
-import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'; export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import { resolveRunPersonas } from '../../boundary/custody/vault.ts'
 import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'

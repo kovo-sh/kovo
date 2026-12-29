@@ -503,6 +503,39 @@ const refutesTotal = (o: object, cents: number | undefined): boolean =>
     const major = typeof v === 'string' ? parseStrictAmount(v) : v
     return isCents(k) || typeof major !== 'number' || Math.round(major * 100) !== cents
   })
+/**
+ * recall-35a8b89733: whether order reads name two currencies, or one that is not text. An unset (`null`) currency names none.
+ * `unit` is as often the measure of a line item (`each`), so it names a currency only in reads where a record of the
+ * compared money (one holding a paid amount or a refund total, or a refund record) shows one. Then every `unit` counts.
+ */
+function namesTwoCurrencies(roots: readonly unknown[]): boolean {
+  const currencies: unknown[] = [],
+    units: unknown[] = [],
+    refunds = new Set<unknown>()
+  let unitIsMoney = false
+  const onEntry = (k: string, v: unknown): 'descend' => {
+    if (ECON_KEYS.refundRecords.includes(k.toLowerCase()))
+      for (const row of Array.isArray(v) ? v : [v]) refunds.add(row)
+    return 'descend'
+  }
+  const onObjectEnd = (o: object): void => {
+    const keys = Object.keys(o).map(k => k.toLowerCase())
+    const ofMoney =
+      refunds.has(o) || keys.some(k => ECON_KEYS.paid.includes(k) || ECON_KEYS.refTotal.includes(k))
+    if (ofMoney && keys.includes('unit')) unitIsMoney = true
+    for (const [k, v] of Object.entries(o)) {
+      if (k.toLowerCase() === 'unit') units.push(v)
+      else if (LEDGER_CURRENCY_KEYS.has(k.toLowerCase())) currencies.push(v)
+    }
+  }
+  const visitor = leafVisitor(() => undefined, { onEntry, onObjectEnd })
+  if (!roots.every(root => walkJsonBounded(root, visitor).kind === 'complete')) return true
+  const named = [...currencies, ...(unitIsMoney ? units : [])].filter(v => v !== null)
+  return (
+    named.some(v => typeof v !== 'string') ||
+    new Set(named.map(v => String(v).trim().toLowerCase())).size > 1
+  )
+}
 /** The order's cumulative refund totals in cents; `undefined` = that read shows no refund total at all. */
 export interface RefundReadTotals {
   readonly baseline: number | undefined
@@ -523,7 +556,7 @@ export function refundTotalReader(
   finJson: unknown,
 ): RefundReadTotals | undefined {
   if (!paidShownInCents([baseJson, finJson])) return undefined
-  if (mixedUnitRows([baseJson, finJson], LEDGER_CURRENCY_KEYS)) return undefined
+  if (namesTwoCurrencies([baseJson, finJson])) return undefined
   const isTotal = (v: unknown): boolean =>
     Number.isFinite(typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
   type Total = number | 'ambiguous' | undefined

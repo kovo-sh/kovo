@@ -207,6 +207,14 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   } catch (error) {
     // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
     if (!(error instanceof RpcServerError)) throw error
+    // Kovo's own limit on sessions: the server's words say what helps, and nothing is wrong with the account.
+    if (error.code === 'SESSION_LIMIT') {
+      return { status: 'error', check: unopenedCheck('failed'), say: handles => ({
+        message: `${subject(handles)} ${handles.length === 1 ? 'was' : 'were'} not checked: ${error.message}`,
+        fixes: [{ text: 'Test again once the other checks and scans are done', command: retry(handles) }],
+        facts: null,
+      }) }
+    }
     // The server's words are said once, in the message.
     return { status: 'error', check: unopenedCheck('failed'), say: handles => ({
       message: `${subject(handles)} did not sign in: ${error.message} ${signInNextStep('failed', persona)}`,

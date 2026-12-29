@@ -46,9 +46,11 @@ import {
   handleRestart,
   notifyStopped,
   setupSurface,
+  stepNumber,
+  WINDOW_MARGIN,
   windowOutput,
-  windowProgressLine,
 } from './setup-windows.mjs'
+import { screenOf, stepLines } from './terminal-progress.mjs'
 import {
   completed,
   connectModel,
@@ -84,7 +86,6 @@ import {
   labWarnings,
   pollLabTask,
   pollTask,
-  progressText,
   reviveLab,
   reviveStack,
   setupLabTask,
@@ -118,15 +119,36 @@ export { cmdUninstall } from './setup-uninstall.mjs'
 export async function cmdSetup(ctx, flags, overrides = {}) {
   // The window surface never depends on a TTY; its final lines share the window's margin.
   const windowed = setupSurface(ctx, flags, false).kind === 'resume_window'
-  return onboardingCommand(windowed ? windowOutput(ctx, process.stderr.columns ?? null) : ctx, flags, 'setup', async plainEmit => {
+  const inWindow = to => (windowed ? windowOutput(to, process.stderr.columns ?? null) : to)
+  const base = ctx
+  return onboardingCommand(inWindow(ctx), flags, 'setup', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
+    const tty = overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)
+    const surface = setupSurface(base, flags, tty)
+    const screen = surface.kind === 'agent' ? { kind: 'silent' } : (overrides.screen ?? screenOf(process.stderr, base))
+    const steps = stepLines({
+      screen,
+      // A console gets whole lines from the step it shows; plain lines get the margin of the window like all others.
+      print: screen.kind === 'console' ? base.err : inWindow(base).err,
+      margin: windowed ? (screen.kind === 'console' ? WINDOW_MARGIN.repeat(2) : WINDOW_MARGIN) : '',
+      now: base.now,
+      every: overrides.every,
+    })
+    ctx = {
+      ...inWindow({ ...base, err: screen.kind === 'console' ? steps.note : base.err }),
+      onJobProgress: ({ progress, startedAt }) => {
+        // A job that has not published progress yet has nothing to show under its step line.
+        if (progress.label === JOB_STARTING.label && progress.step === JOB_STARTING.step) return
+        steps.progress(progress.label, 'amount' in progress ? progress.amount : null, startedAt)
+      },
+    }
+    const { ask } = deps
+    deps.ask = question => steps.pausedFor(() => ask(question))
     const home = resolveHome(ctx)
     /** @type {{ code: string, message: string }[]} */
     let others = []
     const say = (status, message, data = {}, fixes = [], warnings = []) => plainEmit(status, message, data, fixes, [...warnings, ...others])
     const emit = chosenAppEmit(withInstallBehind(say, ctx), ctx, deps, home)
-    const tty = overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)
-    const surface = setupSurface(ctx, flags, tty)
     const interactive = surface.kind === 'terminal'
     const named = explicitApp(flags)
     runtimeFlag(ctx, flags)
@@ -190,26 +212,25 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     const show = (step, print) => {
       lock.setStep(step)
       if (!print) return
-      const text = step === 'model_key' ? modelKeyProgress(modelKeySource(ctx, home, flags)) : progress[step]
-      if (interactive) ctx.err(`[kovo] ${text}`)
-      if (interactive && step === 'runtime' && ctx.platform === 'win32') ctx.err(`[kovo] ${ADMIN_PROMPT}`)
-      // The window re-polls a running job: print each step line once.
-      if (window && shown !== step) ctx.err(windowProgressLine(SETUP_STEPS, step, text))
+      // The window re-polls a running job: a step that is shown goes on.
+      if (shown === step) return
       shown = step
+      const title = step === 'model_key' ? modelKeyProgress(modelKeySource(ctx, home, flags)) : progress[step]
+      const head = stepNumber(SETUP_STEPS, step)
+      steps.begin({ head, title, line: window ? `${WINDOW_MARGIN}${head} ${title}` : `[kovo] ${title}` })
+      if (interactive && step === 'runtime' && ctx.platform === 'win32') ctx.err(`[kovo] ${ADMIN_PROMPT}`)
+    }
+    /** The step that is shown is over. @param {import('./terminal-progress.mjs').StepEnd} how */
+    const endStep = how => {
+      steps.end(how)
+      shown = null
     }
     let stop = null
-    let lastProgress = null
     const recordEmit = (status, message, data = {}, ...rest) => {
       stop = { status, message, data }
       // The window has no agent to call back: it keeps polling a running job and prints its progress instead.
-      if (window && data.next?.kind === 'running') {
-        const line = `        ${progressText(data.job.progress)}`
-        // A job that has not published progress yet has nothing to show under its step line.
-        const placeholder = data.job.progress.label === JOB_STARTING.label && data.job.progress.step === JOB_STARTING.step
-        if (line !== lastProgress && !placeholder) ctx.err(line)
-        lastProgress = line
-        return AGENT_EXIT_CODES[status]
-      }
+      if (window && data.next?.kind === 'running') return AGENT_EXIT_CODES[status]
+      endStep(stepEndOf(status, data))
       return emit(status, message, data, ...rest)
     }
     try {
@@ -217,11 +238,12 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       do {
         stop = null
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
-        code = await runSetup(ctx, flags, deps, home, surface.kind, show, report)
+        code = await runSetup(ctx, flags, deps, home, surface.kind, { show, over: step => shown === step && endStep('done') }, report)
       } while (window && stop?.data?.next?.kind === 'running')
       if (window && stop) await notifyStopped(ctx, deps, stop, home)
       return code
     } catch (error) {
+      endStep('failed')
       if (window) await notifyStopped(ctx, deps, { status: 'error', message: String(error?.message ?? error), data: {} }, home)
       throw error
     } finally {
@@ -231,8 +253,22 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
   })
 }
 
-/** @param {import('./setup-windows.mjs').SetupSurface['kind']} surface */
-async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
+/** How the step that is shown ends with this answer. @returns {import('./terminal-progress.mjs').StepEnd} */
+function stepEndOf(status, data) {
+  if (data.next?.kind === 'running' && status === 'ok') return 'running'
+  if (status === 'needs_human') return 'person'
+  if (status === 'lab_file_needed') return 'agent'
+  if (status !== 'ok') return 'failed'
+  return data.complete === true ? 'done' : 'agent'
+}
+
+/**
+ * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface
+ * @param {{ show: (step: import('./setup-state.mjs').SetupStep, print: boolean) => void,
+ *   over: (step: import('./setup-state.mjs').SetupStep) => void }} lines the steps as the user sees them; `over`: this one is done, if
+ *   it is the one that is shown
+ */
+async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordEmit) {
   const interactive = surface === 'terminal'
   const deadline = ctx.now() + JOB_WAIT_MS
   const dataOf = now => statusData(now, labReturn(home, now, ctx.now()))
@@ -351,6 +387,12 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
    * no call blocks for minutes.
    */
   const installSandbox = async () => {
+    announce('runtime')
+    const job = await installOrPoll()
+    if (job.kind === 'finished' && job.result.kind === 'ready') over('runtime')
+    return job
+  }
+  const installOrPoll = async () => {
     if (ctx.platform === 'win32' || ctx.platform === 'linux') {
       const job = await installRuntimeJob(local, home, deps, deadline, reader)
       // "So Kovo uses Docker instead" is wrong when that cannot work; the refusal has the KVM reason too.
@@ -388,6 +430,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (live.kind === 'reopened' || live.kind === 'repaired')
     live = await reviveStack(local, home, state, deps, deadline, announce, reader)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
+  if (isPassed(state.steps.start)) over('start')
   tell(live.note)
   if (live.lab === 'unproven' && isPassed(state.steps.start)) {
     const limits = await limitsBeforeLab(local, home, deps, state, { deadline, reader, say })
@@ -403,6 +446,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       ? { kind: 'live', warnings: takeRestoreWarnings(home, state, ctx.now()) }
       : await reviveLab(local, home, state, deps, deadline, announce, reader)
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab, labReturn(home, state, ctx.now()))
+  if (isPassed(state.steps.lab_boot)) over('lab_boot')
   tellLabWarnings(lab.warnings)
   const call = {
     deadline,
@@ -412,7 +456,9 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     bringBack: async () => {
       const started = await reviveStack(local, home, state, deps, deadline, announce, reader)
       if (started.kind !== 'live') return { kind: 'kovo_down', started }
+      over('start')
       const back = await reviveLab(local, home, state, deps, deadline, announce, reader)
+      if (back.kind === 'live') over('lab_boot')
       return back.kind === 'live' ? back : { kind: 'lab_down', lab: back }
     },
   }
@@ -428,6 +474,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
       return emit(status, outcome.reason, keyRedoData(state, outcome), outcome.fixes ?? outcome.remediation)
     }
     state = advance(home, 'model_key', outcome, ctx.now())
+    over('model_key')
     dropPendingKey(home, kept)
     return null
   }
@@ -571,6 +618,8 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
           break
         }
         workerWarnings = worker.warnings
+        // Bringing Kovo and its lab back for the check has shown their steps instead.
+        show(step, true)
         if (worker.warnings.length === 0) await deps.removeOlderImages(local, home)
         // Setup ends in the chat: no browser opens and no sign-in link is spent (`kovo login` mints one on request).
         // Setup is finished: the logon task that resumes it after a restart has done its job.
@@ -586,6 +635,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     if (step === 'model_key' && outcome.kind !== 'done' && kept === null && keyReceived(home)) continue
     state = advance(home, step, outcome, ctx.now())
     appendSetupLog(home, `step=${step} outcome=${outcome.kind} ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)
+    if (outcome.kind === 'done' || outcome.kind === 'skipped') over(step)
     if (outcome.kind === 'skipped') continue
     if (outcome.kind === 'done') {
       if (step === 'model_key') dropPendingKey(home, kept)
@@ -600,6 +650,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (!revivedOnly) {
     const after = await reviveLab(local, home, state, deps, deadline, announce, reader)
     if (after.kind !== 'live') return emitLabRevival(emit, state, after, labReturn(home, state, ctx.now()))
+    over('lab_boot')
     tellLabWarnings(after.warnings)
   }
   if (revivedOnly) {

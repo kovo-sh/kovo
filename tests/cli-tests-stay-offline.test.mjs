@@ -22,10 +22,10 @@ function outcomes(t, helper) {
 import http from 'node:http'
 import test from 'node:test'
 import ${urlOf(helper)}
-import { imageDownloadMb } from ${urlOf('../packages/cli/src/image-prefetch.mjs')}
+import { imageDownloadSize } from ${urlOf('../packages/cli/src/image-prefetch.mjs')}
 test('asks a registry', async () => {
   const image = 'registry-1.docker.io/library/postgres:16'
-  assert.equal(await imageDownloadMb((url, init) => fetch(url, init), image), null)
+  assert.equal(await imageDownloadSize((url, init) => fetch(url, init), image), null)
 })
 test('asks this computer', async () => {
   const server = http.createServer((_req, res) => res.end('here'))

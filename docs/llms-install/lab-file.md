@@ -317,7 +317,8 @@ when that repo is not the setup app, so run it as given.
 
 ## When the boot fails
 
-Read `data.stage` (`validate`, `build`, `start`, `health` or `register`), `data.fixBy`, `message`, and `data.logs`.
+Read `data.stage` (`validate`, `build`, `start`, `health` or `register`), `data.fixBy`, `message`, and `data.logs` (what each
+service logged since this start, without lines of earlier ones).
 On `validate`, `message` names the line of the lab file to change.
 
 - `data.fixBy` `compose_file`: fix `<repo>/.kovo/lab.compose.yml` (wrong port, missing env var, missing service,
