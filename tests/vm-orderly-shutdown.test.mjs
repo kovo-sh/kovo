@@ -17,6 +17,7 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { removeVm, startVm, stopVm, vmPaths } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { lockRecord } from '../packages/cli/src/setup-lock.mjs'
 import { FAKE_DOCKER } from './helpers/fake-lab-docker.mjs'
@@ -63,6 +64,7 @@ function computer(t, { systemd = true, takesUnit = true } = {}) {
   writeFileSync(
     join(bin, 'docker'),
     `#!/bin/sh
+while [ "$1" = start ] && [ -e '${home}/hold' ]; do sleep 0.02; done
 [ "$1" != compose ] || cp '${guest}/labs-to-start' '${guest}/run-labs-stopping' '${guest}/synced' '${home}/'
 exec '${bin}/docker.cjs' "$@"
 `,
@@ -236,10 +238,25 @@ sh '${guest}/power-off' >/dev/null 2>&1 &
     leftInGuest: name => existsSync(join(guest, name)),
     pid: () => qemu?.pid ?? null,
     async start() {
+      const result = await this.startWithoutLabs()
+      await this.labsStarted()
+      return result
+    },
+    /** The start as Kovo sees it: the guest may still start its labs. */
+    async startWithoutLabs() {
       const opts = { cpus: 2, memoryMb: 2048, diskGb: 64, onProgress: () => {} }
       const result = await startVm(ctx, ARTIFACTS, opts)
       assert.equal(result.kind, 'running', result.reason)
       return result
+    },
+    /** The guest is done with its list of containers to start. */
+    async labsStarted() {
+      for (let i = 0; i < 1_000 && existsSync(join(guest, 'labs-to-start')); i++) await delay(10)
+    },
+    /** While this is held, `docker start` in the guest does not get done. @returns {() => void} lets go */
+    holdLabs() {
+      writeFileSync(join(home, 'hold'), '')
+      return () => rmSync(join(home, 'hold'))
     },
     /**
      * The user's systemd ends: it stops every unit, one that is ordered after another before that one. A scope's processes get a
@@ -317,6 +334,48 @@ test('after the restart the lab and Kovo run again, once', async t => {
   pc.guestBoots()
   await pc.start()
   assert.deepEqual(running(), ['kovo'])
+})
+
+const running = pc =>
+  pc
+    .containers()
+    .filter(c => c.running)
+    .map(c => c.id)
+
+/** A VM that was shut down in order with a lab in it, and has booted again. */
+async function rebooted(t) {
+  const pc = computer(t)
+  await pc.start()
+  pc.save(LAB_AND_KOVO)
+  await pc.shutdown()
+  pc.guestBoots()
+  return pc
+}
+
+test('a lab that needs long to start does not hold up what only needs Docker in the VM', async t => {
+  const pc = await rebooted(t)
+  const letGo = pc.holdLabs()
+  const start = pc.startWithoutLabs()
+  const first = await Promise.race([start, delay(10_000, 'Kovo waits for the lab', { ref: false })])
+  const during = running(pc)
+  letGo()
+  assert.equal(first.kind, 'running', String(first))
+  assert.deepEqual(during, ['kovo'])
+  await pc.labsStarted()
+  assert.deepEqual(running(pc), ['web', 'db', 'kovo'], 'the guest goes on by itself')
+})
+
+test('a VM that shuts down while it still starts a lab brings that lab back the next time', async t => {
+  const pc = await rebooted(t)
+  const letGo = pc.holdLabs()
+  await pc.startWithoutLabs()
+  const off = pc.shutdown()
+  await delay(300)
+  letGo()
+  await off
+  pc.guestBoots()
+  await pc.start()
+  assert.deepEqual(running(pc), ['web', 'db', 'kovo'])
 })
 
 test('a guest that cannot take the order is left to systemd at once, as before', async t => {

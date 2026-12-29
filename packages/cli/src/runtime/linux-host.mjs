@@ -61,6 +61,8 @@ export function linuxPaths(home, env) {
     pidfile: join(run, 'dockerd.pid'),
     /** Held by the one command that looks for, starts or repairs the engine. */
     engineLock: join(run, 'dockerd-start.lock'),
+    /** RootlessKit's own folder while the engine runs ({@link oneEngineEnv}). */
+    rootlesskitState: join(run, 'rootlesskit'),
     /** The background dockerd's XDG_RUNTIME_DIR (its socket's dir), written beside the pidfile. */
     engineDir: join(run, 'dockerd.runtime-dir'),
     xdgFallback: join(run, 'xdg-runtime'),
@@ -82,7 +84,7 @@ export function linuxPaths(home, env) {
     /** The slice its containers run in, and the script that stops the labs before the engine (`linux-lab-shutdown.mjs`). */
     sliceUnit: join(home, '.config', 'systemd', 'user', LAB_SLICE),
     labsScript: join(root, 'bin', 'kovo-labs'),
-    /** The containers that script stopped and starts again. */
+    /** The containers that script stopped and still has to start again. */
     labsToStart: join(run, 'labs-to-start'),
     /** Kovo turned the engine's service off, and the stop after that may have been interrupted: its next start turns it on again. */
     serviceOff: join(run, 'dockerd-service.off'),
@@ -95,6 +97,30 @@ export function linuxPaths(home, env) {
 
 /** Does this `/proc/<pid>/cmdline` name Kovo's engine folder? @param {ReturnType<typeof linuxPaths>} p @param {string} cmdline */
 export const isKovoEngine = (p, cmdline) => cmdline.includes(p.root) || cmdline.includes(p.rootAsGiven)
+
+/** The longest path of a unix socket (`sun_path`, without its NUL), and the longest name RootlessKit gives one in its folder. */
+const SOCKET_PATH_BYTES = 107
+const ROOTLESSKIT_SOCKET = 'gvisortapvsock/tap.sock'
+
+/**
+ * The environment that makes a second engine on Kovo's data impossible, whoever starts it: RootlessKit holds a kernel lock in its
+ * state folder as long as the engine runs, and ends when another one has it. By default that folder is in the runtime dir, and two
+ * engines can have two of those (a login, lingering). A home with a very long path has no room for RootlessKit's sockets: there
+ * only the look at the processes is left (`assertDataFree` in `linux-engine-folder.mjs`).
+ * @param {ReturnType<typeof linuxPaths>} p @returns {Record<string, string>}
+ */
+export const oneEngineEnv = ({ rootlesskitState: dir }) =>
+  (Buffer.byteLength(join(dir, ROOTLESSKIT_SOCKET)) > SOCKET_PATH_BYTES ? {} : { DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR: dir })
+
+/** The environment of a docker client that asks the engine at `endpoint`; null: the client's own default. */
+export function engineEnv(ctx, endpoint) {
+  const env = { ...ctx.env }
+  if (endpoint !== null) {
+    env.DOCKER_HOST = endpoint
+    delete env.DOCKER_CONTEXT
+  }
+  return env
+}
 
 /** POSIX single-quote for the human-facing script and commands. */
 export function shQuote(s) {

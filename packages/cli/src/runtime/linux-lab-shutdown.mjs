@@ -10,7 +10,7 @@
 // The unit has no time limit, so a container gets the time Compose gives it. The limit is the system's own, for the whole manager:
 // `TimeoutStopSec=` of `user@.service`, 120 s in systemd, less on some distributions. What still runs then is killed.
 //
-// The guest of Kovo's own VM stops its labs with the same script (`linux-vm-shutdown.mjs`).
+// The guest of Kovo's own VM stops and starts its labs with the same script (`linux-vm-shutdown.mjs`).
 import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
 import { shQuote } from './linux-host.mjs'
 
@@ -23,7 +23,8 @@ DefaultDependencies=no
 /**
  * What the engine's unit runs as `ExecStop=<script> stop` and `ExecStartPost=<script> start`. A stopped container with the restart
  * policy `unless-stopped` stays stopped when the engine starts again, and one that a shutdown ended does not: so those are written
- * down and started again. (`always` and `on-failure` do not tell the two apart.)
+ * down and started again. (`always` and `on-failure` do not tell the two apart.) Without systemd Kovo runs it itself, at the same
+ * two moments (`linux-engine-stop.mjs`, `startLabs`).
  * @param {ReturnType<typeof import('./linux-host.mjs').linuxPaths>} p
  */
 export const labsScript = p =>
@@ -40,29 +41,45 @@ export const STOP_TIME_FORMAT = '{{json .Config.StopTimeout}}'
 
 /**
  * Before the first lab stops, both files are whole, and the list is on the disk: whatever cuts the stop off, the next start finds it.
+ * A start takes each container off the list only once it runs, so one that is cut off loses none, and the stop after it keeps the
+ * rest. A container that cannot start stays on the list for the next start of the engine, as Docker's own restart policy has it:
+ * `resume`, which goes on with a start that was cut off, leaves it alone.
+ * A stop does not wait for a start that still runs, only for the one container that is starting. No start begins during a stop.
  * The first `docker` has no time limit: nothing here tells a Docker that never answers from a slow one, and a busy computer that
  * shuts down is slow. A limit would then take the orderly stop from a database, and gain nothing: the engine that hangs does not
  * end by itself either. Kovo says so while it waits, with the command that ends both (`stop-wait.mjs`).
  * @param {{ docker: string, labsToStart: string, stopTimes: string }} p @param {string} environment shell lines
  */
 const stopAndStart = (p, environment) => `#!/bin/sh
-# Kovo: stops the running labs with \`stop\` before Docker ends, and starts them again with \`start\`.
+# Kovo: stops the running labs with \`stop\` before Docker ends, and starts them again with \`start\` (\`resume\`: what is left).
 ${environment}docker=${shQuote(p.docker)}
 again=${shQuote(p.labsToStart)}
 times=${shQuote(p.stopTimes)}
 label=${PROJECT_LABEL}
+# The lines that come in are the new list. Whatever cuts this off, the old or the new one is whole.
+save() { cat >"$again.new" && mv "$again.new" "$again" && sync "$again"; }
+# Is it sure that this container does not exist any more? A Docker that does not answer says nothing.
+gone() { found=$("$docker" ps -aq --filter "id=$1") && [ -z "$found" ]; }
+exec 9>"$again.lock"
 case $1 in
-  start)
-    rm -f "$times"
-    [ -s "$again" ] || exit 0
-    ids=$(cat "$again")
-    rm -f "$again"
-    # $ids is several words.
-    # shellcheck disable=SC2086
-    exec "$docker" start $ids
+  start | resume)
+    flock -n 9
+    # 1: another start or a stop has the lock. A computer without flock goes on.
+    [ $? -ne 1 ] || exit 0
+    [ "$1" = start ] || [ ! -e "$times.tried" ] || exit 0
+    rm -f "$times" "$times.new" "$times.tried"
+    for id in $(cat "$again" 2>/dev/null); do
+      # A stop has begun.
+      [ ! -e "$times.new" ] || exit 0
+      "$docker" start "$id" || gone "$id" || continue
+      grep -vxF "$id" "$again" | save
+    done
+    if [ -s "$again" ]; then : >"$times.tried"; else rm -f "$again"; fi
     ;;
   stop)
-    rm -f "$times"
+    rm -f "$times" "$times.tried"
+    : >"$times.new"
+    flock 9
     projects=$("$docker" ps --filter "label=$label" --format "{{.Label \\"$label\\"}}") || exit
     labs=$(echo "$projects" | grep '^${LAB_PROJECT_PREFIX}' | sort -u)
     ids=$(for lab in $labs; do "$docker" ps -q --filter "label=$label=$lab"; done)
@@ -71,11 +88,15 @@ case $1 in
     # shellcheck disable=SC2086
     { date +%s; [ -z "$all" ] || "$docker" inspect --format '${STOP_TIME_FORMAT}' $all; } >"$times.new"
     mv "$times.new" "$times"
-    rm -f "$again"
-    [ -n "$ids" ] || exit 0
+    # What the last start did not get to counts as running.
+    left=$(cat "$again" 2>/dev/null)
     # shellcheck disable=SC2086
-    "$docker" inspect --format '{{if eq .HostConfig.RestartPolicy.Name "unless-stopped"}}{{.Id}}{{end}}' $ids | grep . >"$again"
-    sync "$again"
+    {
+      [ -z "$ids" ] ||
+        "$docker" inspect --format '{{if eq .HostConfig.RestartPolicy.Name "unless-stopped"}}{{.Id}}{{end}}' $ids | grep .
+      [ -z "$left" ] || echo "$left"
+    } | save
+    [ -s "$again" ] || rm -f "$again"
     # Each in the order of its services, as \`kovo down\` does it.
     for lab in $labs; do "$docker" compose -p "$lab" stop & done
     wait

@@ -12,9 +12,6 @@ import { kvmAccess, kvmGroupSteps } from './linux-kvm.mjs'
 /** The user manager appears within seconds of `loginctl enable-linger`. */
 const USER_MANAGER_POLLS = 10
 const USER_MANAGER_POLL_MS = 500
-/** dockerd stops its containers on SIGTERM before it exits. */
-const STOP_POLLS = 30
-const STOP_POLL_MS = 1_000
 const CGROUPFS_ARGS = Object.freeze(['--exec-opt', 'native.cgroupdriver=cgroupfs'])
 
 /** @param {string} uid */
@@ -157,28 +154,6 @@ function cgroupFacts(text) {
  */
 export const isUserBusFailure = text =>
   /(?:unable to start|error while starting) unit [^\n]*(?:Interactive authentication required|\/run\/systemd\/private)/.test(text)
-
-/**
- * Stop a live background dockerd and wait for it to exit (SIGKILL after the grace period). Throws when it still runs after that.
- * @param {{ exec(cmd: string, args: string[], opts?: object): Promise<{ code: number, stderr: string }>,
- *   sleep(ms: number): Promise<void> }} ctx
- * @param {string} pid @param {() => Promise<boolean>} alive
- */
-export async function stopDockerd(ctx, pid, alive) {
-  const ends = async () => {
-    for (let i = 0; i < STOP_POLLS; i++) {
-      if (!(await alive())) return true
-      await ctx.sleep(STOP_POLL_MS)
-    }
-    return false
-  }
-  await ctx.exec('kill', ['-TERM', pid], { timeoutMs: 10_000 })
-  if (await ends()) return
-  const kill = await ctx.exec('kill', ['-KILL', pid], { timeoutMs: 10_000 })
-  // A process that waits for a disk ends only after that: a signal that was sent is not yet an end.
-  if (kill.code === 0 ? await ends() : !(await alive())) return
-  throw new Error(`dockerd (pid ${pid}) is still running${kill.code === 0 ? '' : `: ${kill.stderr.trim()}`}`)
-}
 
 /**
  * The kvm-group route to the Kovo VM, when /dev/kvm exists but this user cannot open it. It needs no linger, no

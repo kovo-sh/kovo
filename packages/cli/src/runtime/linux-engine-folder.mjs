@@ -2,7 +2,6 @@
 // trial folder (`linux-engine-data.mjs`). Both answer on the same socket, and a trial whose `kovo` was killed goes on running:
 // that an engine answers never says that it is the one with the data.
 import { commandLineOrNull, isKovoEngine, linuxPaths, listDir, readOrNull, realPath, run } from './linux-host.mjs'
-import { stopDockerd } from './linux-session.mjs'
 
 /** @typedef {import('./linux-host.mjs').RuntimeCtx} RuntimeCtx */
 /** @typedef {{ pid: string, parent: string | null, folder: string }} EngineProcess */
@@ -20,16 +19,21 @@ export const sameFolder = (a, b) => realPath(a) === realPath(b)
 export const isSideFolder = (p, folder) => realPath(folder).startsWith(`${p.root}/`) && !sameFolder(folder, p.dataRoot)
 
 /**
- * Every live process of Kovo's engine that names a data folder. One that this user may not read (`/proc` can hide other users)
- * is not Kovo's: its engine runs as this user.
- * @param {RuntimeCtx} ctx @returns {Promise<EngineProcess[]>}
+ * Every live process of Kovo's engine. One that this user may not read (`/proc` can hide other users) is not Kovo's: its engine
+ * runs as this user.
+ * @param {RuntimeCtx} ctx @returns {Promise<{ pid: string, cmdline: string }[]>}
  */
-async function engineProcesses(ctx) {
+async function kovoProcesses(ctx) {
   const p = linuxPaths(ctx.homedir)
   const pids = (await listDir(ctx, '/proc')).filter(name => /^\d+$/.test(name))
-  const found = await Promise.all(pids.map(async pid => {
-    const cmdline = await commandLineOrNull(ctx, pid)
-    const folder = cmdline !== null && isKovoEngine(p, cmdline) ? DATA_ROOT_ARG.exec(cmdline)?.[1] : undefined
+  const found = await Promise.all(pids.map(async pid => ({ pid, cmdline: await commandLineOrNull(ctx, pid) })))
+  return found.flatMap(({ pid, cmdline }) => (cmdline !== null && isKovoEngine(p, cmdline) ? [{ pid, cmdline }] : []))
+}
+
+/** {@link kovoProcesses} that name a data folder. @param {RuntimeCtx} ctx @returns {Promise<EngineProcess[]>} */
+export async function engineProcesses(ctx) {
+  const found = await Promise.all((await kovoProcesses(ctx)).map(async ({ pid, cmdline }) => {
+    const folder = DATA_ROOT_ARG.exec(cmdline)?.[1]
     if (folder === undefined) return []
     const stat = await readOrNull(ctx, `/proc/${pid}/stat`)
     // `comm` (field 2) may hold spaces and parentheses: the parent's pid is the second field after its last `)`.
@@ -43,26 +47,26 @@ export async function engineRunsOn(ctx, folder) {
   return (await engineProcesses(ctx)).some(engine => sameFolder(engine.folder, folder))
 }
 
+/** The outermost of these processes, which ends the ones it started. @param {EngineProcess[]} engines */
+export const outermost = engines => engines.find(({ parent }) => !engines.some(({ pid }) => pid === parent))
+
 /**
- * Stop the engines a cut-off trial left behind, also one that no pidfile names. Only the holder of the start lock may: to
- * everyone else a trial that is going on looks the same.
+ * Throws when a live engine of Kovo's runs on `folder`: before every start of another one there.
+ * @param {RuntimeCtx} ctx @param {string} folder
+ */
+export async function assertDataFree(ctx, folder) {
+  const engine = outermost((await engineProcesses(ctx)).filter(one => sameFolder(one.folder, folder)))
+  if (engine === undefined) return
+  throw new Error(`an engine of Kovo's still runs on ${folder} (process ${engine.pid}), and a second one could ` +
+    `damage that data. End it with \`kill ${engine.pid}\``)
+}
+
+/**
+ * Does a container still run in an engine of Kovo's? containerd has a process of its own for each, which ends with it.
  * @param {RuntimeCtx} ctx
  */
-export async function stopSideEngines(ctx) {
-  const p = linuxPaths(ctx.homedir)
-  const stopped = new Set()
-  for (;;) {
-    const left = (await engineProcesses(ctx)).filter(({ folder }) => isSideFolder(p, folder))
-    // The outermost process ends the ones it started.
-    const first = left.find(({ parent }) => !left.some(({ pid }) => pid === parent))
-    if (first === undefined) return
-    const { pid, folder } = first
-    if (stopped.has(pid)) throw new Error(`the engine on ${folder} (pid ${pid}) did not stop`)
-    stopped.add(pid)
-    ctx.log(`linux runtime: stopping the engine that a cut-off check left on ${folder} (pid ${pid})`)
-    await stopDockerd(ctx, pid, async () => (await engineProcesses(ctx)).some(engine => engine.pid === pid))
-  }
-}
+export const containersRun = async ctx =>
+  (await kovoProcesses(ctx)).some(({ cmdline }) => cmdline.split('\0')[0].includes('/containerd-shim'))
 
 /**
  * Ask the engine behind this client for its data folder.

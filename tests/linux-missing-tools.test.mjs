@@ -96,6 +96,8 @@ function fakeHost({ commands = ['sudo'], files = {}, exec = hostExec(commands) }
     interactive: false,
     log: () => {},
     sleep: async ms => void slept.push(ms),
+    now: () => 0,
+    notice: () => {},
     fetch: async url => assert.fail(`no download expected: ${url}`),
     exec,
     fs: {
