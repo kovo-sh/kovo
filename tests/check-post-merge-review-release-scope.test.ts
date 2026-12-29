@@ -1,6 +1,7 @@
 /**
  * `check-post-merge-review.mts --fail-on-open --commit <sha>`: a release cut from a `release/v*` branch is blocked by
- * every open P0 whose code it may hold, and by nothing else. Real CLI, real git history, real ledger.
+ * every open P0 whose code it may hold (by ancestry or `git cherry-pick -x`), by every closed P0 whose code it may hold
+ * without the fix, and by nothing else. Real CLI, real git history, real ledger.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -46,8 +47,16 @@ function fixture(t: TestContext) {
     const done = spawnSync(process.execPath, argv, { cwd: dir, env, encoding: 'utf8' })
     return { code: done.status, stderr: done.stderr, json: JSON.parse(done.stdout || 'null') }
   }
+  /** Copies commits onto `release/v1` with `git cherry-pick -x`; returns its new tip. */
+  const pick = (...args: string[]): string => {
+    git('checkout', '-q', 'release/v1')
+    git('cherry-pick', '-x', '--allow-empty', ...args)
+    const tip = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+    return tip
+  }
   return {
-    ...{ dir, repo, m, release, ledger },
+    ...{ dir, repo, m, release, ledger, git, commit, pick },
     file: (...records: LedgerRecord[]) =>
       appendFileSync(ledger, records.map(r => `${JSON.stringify(r)}\n`).join('')),
     check: (...args: string[]) => check(repo, ...args),
@@ -61,6 +70,12 @@ const p0 = (id: string, base: string, head: string, over: object = {}): FindingR
   ...{ landed: ['agents/a'], base, head, ts: TS },
   ...over,
 })
+
+const closed = (id: string, by: string): LedgerRecord => ({
+  ...{ kind: 'close', id, by, verdict: { kind: 'fix' }, ts: TS },
+})
+const reasons = (json: { releaseScope: { blocking: Array<{ id: string; reason: string }> } }) =>
+  json.releaseScope.blocking.map(b => [b.id, b.reason])
 
 test('without --commit every open P0 blocks, and the output names no release scope', t => {
   const f = fixture(t)
@@ -167,4 +182,93 @@ test('review errors, pending reviews and unparsable lines still block a scoped c
     const { code, json } = f.check('--commit', f.release)
     assert.deepEqual([code, json.ok, json.openP0Count], [1, false, 0])
   }
+})
+
+test('an open P0 on a cherry-picked commit blocks, whether it is the head, a landed sha or inside the range', t => {
+  const f = fixture(t)
+  const m5 = f.commit('m5')
+  const [, , m2, m3, m4] = f.m
+  f.file(
+    p0('head', m2, m3),
+    p0('inside', m2, m4),
+    p0('landed', m4, m5, { landed: [m3] }),
+    p0('not-picked', m3, m5),
+  )
+  assert.equal(f.check('--commit', f.release).code, 0, 'nothing is picked yet')
+  const tip = f.pick(m3)
+  for (const wait of [[], ['--snapshot-pending-wait']]) {
+    const { code, json } = f.check('--commit', tip, ...wait)
+    assert.deepEqual([code, json.ok, json.openP0Count], [1, false, 3])
+    assert.deepEqual(reasons(json), [
+      ['head', 'in_release'],
+      ['inside', 'partly_in_release'],
+      ['landed', 'in_release'],
+    ])
+    assert.deepEqual(
+      json.releaseScope.excluded.map((x: { id: string }) => x.id),
+      ['not-picked'],
+    )
+  }
+})
+
+test('a cherry-picked merge brings every commit it merged', t => {
+  const f = fixture(t)
+  f.git('checkout', '-q', '-b', 'side')
+  const base = f.m[4]
+  const side = f.commit('side')
+  f.git('checkout', '-q', 'main')
+  f.git('merge', '-q', '--no-ff', '-m', 'Merge side', 'side')
+  const tip = f.pick('-m', '1', f.git('rev-parse', 'main'))
+  f.file(p0('side', base, side))
+  const { code, json } = f.check('--commit', tip)
+  assert.deepEqual([code, reasons(json)], [1, [['side', 'in_release']]])
+})
+
+test('a closed P0 blocks while the release holds its code without its fix', t => {
+  const f = fixture(t)
+  const [m0, m1, m2, m3, m4] = f.m
+  const fix = f.commit('fix-forward')
+  const tip = f.pick(m3)
+  f.file(
+    ...[p0('by-ancestry', m0, m1), p0('by-pick', m2, m3), p0('not-held', m3, m4)],
+    ...[p0('no-fix', m0, m1), p0('unplaced', ABSENT, m4), p0('minor', m0, m1, { severity: 'P1' })],
+    ...['by-ancestry', 'by-pick', 'not-held', 'unplaced', 'minor'].map(id => closed(id, fix)),
+    closed('no-fix', ABSENT),
+  )
+  for (const wait of [[], ['--snapshot-pending-wait']]) {
+    const { code, json } = f.check('--commit', tip, ...wait)
+    const { closedBlockingCount } = json.releaseScope
+    assert.deepEqual([code, json.ok, json.openP0Count, closedBlockingCount], [1, false, 0, 4])
+    assert.deepEqual(reasons(json), [
+      ['by-ancestry', 'fix_not_in_release'],
+      ['by-pick', 'fix_not_in_release'],
+      ['no-fix', 'fix_not_in_release'],
+      ['unplaced', 'unknown_ancestry'],
+    ])
+  }
+  assert.equal(f.check().code, 0, 'without --commit a closed P0 never blocks')
+})
+
+test('a closed P0 passes once the release holds its fix, by ancestry or cherry-pick', t => {
+  const f = fixture(t)
+  const [m0, m1, m2, m3] = f.m
+  const fix = f.commit('fix-forward')
+  f.file(p0('by-ancestry', m0, m1), p0('by-pick', m2, m3), p0('fixed-before-cut', m0, m1))
+  f.file(closed('by-ancestry', fix), closed('by-pick', fix), closed('fixed-before-cut', m2))
+  assert.deepEqual(reasons(f.check('--commit', f.pick(m3)).json), [
+    ['by-ancestry', 'fix_not_in_release'],
+    ['by-pick', 'fix_not_in_release'],
+  ])
+  const { code, json, stderr } = f.check('--commit', f.pick(fix))
+  assert.deepEqual([code, json.ok, json.releaseScope.blocking], [0, true, []], stderr)
+})
+
+test('a cherry-pick whose source is not in the repo leaves nothing excluded', t => {
+  const f = fixture(t)
+  f.file(p0('after-cut', f.m[3], f.m[4]))
+  f.git('checkout', '-q', 'release/v1')
+  const tip = f.commit(`fix\n\n(cherry picked from commit ${ABSENT})`)
+  const { code, json } = f.check('--commit', tip)
+  assert.deepEqual([code, json.ok, reasons(json)], [1, false, [['after-cut', 'unknown_ancestry']]])
+  assert.match(json.releaseScope.blocking[0].detail, new RegExp(ABSENT))
 })
