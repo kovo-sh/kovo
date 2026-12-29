@@ -37,8 +37,8 @@ import {
   guestSqlOf,
   runOnGuestImage,
   snapshotPodOf,
-  volumeReaderArgv,
 } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
+import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-stream.ts'
 import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snapshot.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { SandboxRuleRole } from '../src/server/runtime/lab/sandbox-rule.ts'

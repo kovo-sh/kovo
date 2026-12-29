@@ -14,7 +14,7 @@ import { checkMount } from './sandbox-rule-mounts.ts'
 type BindMount = Extract<AttachMount, { readonly kind: 'bind' }>
 
 /** One live mount source to copy, once however many siblings share the copy. */
-export interface LiveSource {
+interface LiveSource {
   /** Its {@link sourceKeyOf}. */
   readonly key: string
   /** Its `type=...,source=...`. */
@@ -23,6 +23,20 @@ export interface LiveSource {
   readonly label: string
   /** Numeric `uid:gid` that owns the copy. */
   readonly user: string
+}
+
+/** One live volume to copy. */
+export interface LiveVolume extends LiveSource {
+  readonly kind: 'volume'
+  readonly name: string
+  readonly uid: number
+  /** Some sibling writes it, so the clone must own every entry. */
+  readonly writable: boolean
+}
+
+/** One host path to copy: never read as root, whatever its entries' modes. */
+export interface LiveBind extends LiveSource {
+  readonly kind: 'bind'
 }
 
 /** A sibling's mounts that `S_0` holds a copy of, or why it can hold none. */
@@ -59,14 +73,15 @@ export const sourceKeyOf = (mount: AttachMount, user: string): string =>
 /** Every host path the siblings bind, once per user that reads it. */
 export function bindSourcesOf(
   siblings: readonly { readonly user: string; readonly mounts: readonly AttachMount[] }[],
-): LiveSource[] {
-  const sources = new Map<string, LiveSource>()
+): LiveBind[] {
+  const sources = new Map<string, LiveBind>()
   for (const { user, mounts } of siblings)
     for (const mount of mounts) {
       if (mount.kind !== 'bind') continue
       const key = sourceKeyOf(mount, user)
       const source = `type=bind,source=${mount.source}`
-      sources.set(key, { key, source, label: `host path ${mount.source}`, user })
+      const label = `host path ${mount.source}`
+      sources.set(key, { kind: 'bind', key, source, label, user })
     }
   return [...sources.values()]
 }

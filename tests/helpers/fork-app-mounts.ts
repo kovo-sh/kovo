@@ -4,6 +4,7 @@ import type {
   AttachForkVolumeClone,
   AttachForkVolumeIo,
   AttachMount,
+  PrimaryUser,
 } from '../../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
   cloneFrozenAppMounts,
@@ -21,15 +22,16 @@ export async function freezeAndCloneMounts(
     readonly mounts: readonly AttachMount[]
     readonly mountCache: LabForkMountCache
     readonly forkUser: string
+    readonly primaryUser: PrimaryUser
     readonly imageName: string
   },
   /** The `S_0` volumes, then the fork's own. */
   { held, clones }: Readonly<Record<'held' | 'clones', AttachForkVolumeClone[]>>,
   signal: AbortSignal,
 ) {
-  const { runId, forkUser, imageName, mounts } = input
+  const { runId, forkUser, primaryUser, imageName, mounts } = input
   const { shared, toCopy } = await splitAppMounts(io.exec, { ...input, signal })
-  const owned = { runId, user: forkUser, imageName }
+  const owned = { runId, user: forkUser, primaryUser, imageName }
   const copies = toCopy.map(mount => copyAppMount(io, owned, mount, held, signal))
   const copied = await settleForkSteps(copies, 'test S_0 mounts', signal)
   const frozen = [...shared, ...copied]

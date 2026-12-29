@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { volumeReaderArgv } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
+import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-stream.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 test('the reader of a live volume leaves no copy of it in the logs of the engine', () => {
