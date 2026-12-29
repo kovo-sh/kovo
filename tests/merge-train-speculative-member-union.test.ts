@@ -113,6 +113,7 @@ async function runPipeline(t: TestContext, select: SelectMember) {
     queue: {
       dequeueReadyBatch: () => batches.shift() ?? [],
       claimableTickets: () => batches.flat(),
+      fitsNextBatch: () => batches.length <= 1,
       criticalClaimable: () => false,
       batchPassRate: () => ({ p: 1, samples: 10 }),
       releaseClaims: claims => void batches.unshift([...claims]),

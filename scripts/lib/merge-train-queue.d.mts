@@ -10,6 +10,12 @@ export declare function claimableCount(file?: string): number
 export declare function claimableTickets(file?: string): readonly { readonly sha: string }[]
 /** Is a `critical` ticket of `scope` (merge-train-critical-scope.mts) claimable now? */
 export declare function criticalClaimable(file: string | undefined, scope: CriticalScope): boolean
+/** Would one head claim made now take every claimable ticket (that `admit` admits)? A read: nothing is claimed. */
+export declare function fitsNextBatch(opts?: {
+  readonly file?: string
+  readonly max?: number
+  readonly soloSlots?: number | null
+}): boolean
 /** Claim ready tickets oldest first (`criticalOnly`: only `critical` tickets of that scope; `max`: at most that many). */
 export declare function dequeueReadyBatch(opts?: {
   readonly file?: string

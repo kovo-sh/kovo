@@ -55,8 +55,8 @@
  * `CRITICAL_LANE regate reason=<why> on=<C_N> main=<sha>` (one solo gate on the actual main).
  *
  * Expected-value speculation (c89 M3, `SpeculationDecision`): no hold, no static lane freeze. Claimable tickets gate
- * speculatively as soon as two of them wait (or a critical one), strictly while P(pass) * gain > P(fail) * rework. The
- * speculative candidate is reused only when the head batch passes its gate first try: P(pass) is the measured share of recent batches that did
+ * speculatively as soon as they overflow the next batch (or one is critical), strictly while
+ * P(pass) * gain > P(fail) * rework. The speculative candidate is reused only when the head batch passes its gate first try: P(pass) is the measured share of recent batches that did
  * (merge-train-batch-size.mts `batchPassRate` over the queue's rolling window; no batch in the window: speculate).
  * A pass lands the next batch one gate sooner (gain = 1 gate run); a red head discards the speculative gate beside its
  * own bisect / solo fan-out (rework = 1 gate run):
@@ -68,10 +68,15 @@
  * re-armed after two gate failures in a row (it gates solo too): most re-armed heads pass their next gate, while holding
  * the queue behind them cost each waiting ticket a whole gate.
  *
- * One waiting branch: a lone non-critical ticket does not gate beside the head's running gate (`SPECULATIVE_DEFER
- * reason=one_branch_waiting`): two gates on the same nodes each ran about 95 s slower, a lone branch rarely repays that,
- * and a red head throws its gate away. Once the head's gate settled green it gates, with whatever is waiting by then; a
- * second waiting ticket or a critical one ends the wait at once (2026-12-26).
+ * Waiting tickets that fit the next batch: while ONE head claim made now would take every waiting ticket
+ * (merge-train-queue.mjs `fitsNextBatch`: the claim's own composition and adaptive size), none gates beside the head's
+ * running gate (`SPECULATIVE_DEFER reason=fits_next_batch`). Two gates on the same nodes slow each other: overlapping
+ * gates took 243 s at the median, lone ones 162 s (237 s and 167 s paired by hour), and 24 of 204 against 9 of 320 hit a
+ * test timeout over 55 s (36 h to 2026-12-29); a red head throws the second gate away. Once the head's gate settled green
+ * they gate together, with whatever is waiting by then; behind a red one they join its retest or gate as the next head
+ * (a red head that halves the size leaves the overflow for the batch after, as it always did). A ticket one claim would
+ * leave behind (over the size, another kernel class or gate lane, one that gates alone) or a critical one ends the wait
+ * at once.
  *
  * Critical (P0) waves: behind a head that already holds critical tickets (the critical lane runs only beside a head
  * without one), or for a non-emergency critical ticket (train tooling, operator merge-infra: it never preempts a
@@ -399,6 +404,8 @@ export interface SpeculativeIo {
     readonly dequeueReadyBatch: (o: QueueOpts) => QueueClaim[]
     /** The tickets a claim could take now (queued, or in flight under a dead consumer). */
     readonly claimableTickets: (file?: string) => readonly { readonly sha: string }[]
+    /** Would one head claim made now take every waiting ticket (merge-train-queue.mjs)? Claims nothing. */
+    readonly fitsNextBatch: (o: QueueOpts) => boolean
     /** A claimable `critical` ticket of `scope` (`emergency`: allowed to preempt a speculative gate)? */
     readonly criticalClaimable: (file: string | undefined, scope: CriticalScope) => boolean
     /** How often recent batches passed (merge-train-batch-size.mts `batchPassRate`). */
@@ -552,15 +559,14 @@ export async function runSpeculativeBatches(
       await Promise.race([sleep(pollMs), ended])
       if (halted()) return null
       if (fastLaneWaits(`SPECULATIVE_YIELD_FAST_LANE gate=${k} on=${onSha}`)) return null
-      const waiting = claimable().length
-      if (waiting === 0) continue
+      if (claimable().length === 0) continue
       if (codeStale(`SPECULATIVE_YIELD_CODE_STALE gate=${k} on=${onSha}`)) return null
       // The critical lane claims (and preempts with) only an emergency; any other critical ticket chains here: it
       // rides THIS speculation's wave, or (once a speculative gate is in flight) the next one, on that landing.
       if (laneOwnsCritical && io.queue.criticalClaimable(queueOpts.file, 'emergency')) continue
       const criticalReady = io.queue.criticalClaimable(queueOpts.file, 'any')
-      const lone = waiting === 1 && !criticalReady && on.gate === 'running'
-      const blocker = placementBlocker() ?? (lone ? 'one_branch_waiting' : null)
+      const fits = !criticalReady && on.gate === 'running' && io.queue.fitsNextBatch(queueOpts)
+      const blocker = placementBlocker() ?? (fits ? 'fits_next_batch' : null)
       if (blocker) {
         if (blocker !== deferred) log(`SPECULATIVE_DEFER reason=${blocker} gate=${k} on=${onSha}`)
         deferred = blocker
