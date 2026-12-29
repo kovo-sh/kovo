@@ -813,7 +813,8 @@ type JoinClassified = { readonly nonKernel?: unknown; readonly gateLane?: unknow
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:
  * an unverified ticket (but the first whose check never ran), or one re-armed after two gate failures in a row (`gateFailureStanding`), so a
  * repeatedly red branch never ejects riders from its batch again; as lead only, a critical one whose last gate reached
- * no verdict (`leadSoloReason`).
+ * no verdict (`leadSoloReason`). A critical ticket left queued keeps every non-critical one queued with it: none gates
+ * ahead of it.
  */
 export function isolateUnverified<
   T extends {
@@ -840,11 +841,14 @@ export function isolateUnverified<
     return { t, why: second ? ({ kind: 'second_never_checked' } as const) : why }
   })
   const left = reasons.filter(r => r.why !== null)
+  const criticalLeft = left.some(r => entryPriority(r.t) === 'critical')
+  const grouped = reasons.filter(r => r.why === null).map(r => r.t)
   return {
-    tickets: reasons.filter(r => r.why === null).map(r => r.t),
+    tickets: criticalLeft ? grouped.filter(t => entryPriority(t) === 'critical') : grouped,
     line: left.length
       ? `CLAIM_UNVERIFIED_LEFT_QUEUED branches=${left.map(r => r.t.branch).join(',')} ` +
-        `reasons=${left.map(r => r.why?.kind).join(',')} (gates solo when it leads)`
+        `reasons=${left.map(r => r.why?.kind).join(',')} (gates solo when it leads)` +
+        (criticalLeft ? ' riders=held (a critical ticket is left queued)' : '')
       : null,
   }
 }
