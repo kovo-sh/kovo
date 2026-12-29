@@ -162,7 +162,12 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-29 [ref:lab-file] What of `.kovo/` reaches an image: only files whose path is named, so mount test data. «Changing any other file there does not build the app again»
 - S4-09 [ref:lab-file] Relative paths are relative to `.kovo/`. «Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).»
 - S4-34 [ref:lab-file] What a scan can prove with which database; keep the app's own. «It cannot prove a change that only the database shows.» «Do not swap the app's database for another»
-- S4-35 [ref:lab-file] MySQL, MariaDB and MongoDB: a health check over the network and a named volume; fresh, made-up data. «The health check must pass only once the database takes connections from other containers.» «never a copy of a real one»
+- S4-35 [ref:databases] One example per database: a health check over the network and a named volume. «The health check must pass only once the database takes writes from other containers.»
+- S4-36 [ref:databases] Which databases keep data only in memory, need a memory setting, or cannot make the app's database. «DynamoDB Local and the Firestore emulator keep all data in memory by default» «SQL Server cannot make the app's database by itself»
+- S4-37 [ref:databases] SQL Server's licence terms are the user's decision: ask before writing the line. «only the user can decide that, so ask before you write that line»
+- S4-38 [ref:databases] The Firestore emulator is empty after a restart: boot with `--force`, which runs the seed again. «`kovo lab boot --force --json`»
+- S4-39 [ref:lab-file] Fresh, made-up data; which page has the database. «never a copy of a real one» «For any other database that runs in a container, read `kovo guide databases`.»
+- S4-40 [core] Read the databases page for any database but Postgres and SQLite. «When the app's database is neither Postgres nor SQLite»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
 - S4-32 [ref:lab-file] A seed that stops on a filled database runs once per lab data. «`sh.kovo.one-shot: 'once'`» «write no wrapper around it»
 - S4-33 [ref:lab-file] Every service such a seed writes to has a named volume; a label names the volumes when Kovo cannot tell. «Every service the seed writes to needs a named volume for its data folder» «sh.kovo.one-shot-data: 'db-data'»

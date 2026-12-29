@@ -124,45 +124,7 @@ another when the app's answers show it. It cannot prove a change that only the d
 database for another to get more out of a scan. The ready message names where the lab's data is (`data.database`), and the scan's
 `report.md` repeats what that means under "Not tested".
 
-The health check must pass only once the database takes connections from other containers. Several images first start a server
-for their own setup that only the container itself reaches, so ask over the network address, as here. MySQL:
-
-```yaml
-services:
-  db:
-    image: mysql:8.4
-    environment:
-      { MYSQL_ROOT_PASSWORD: lab, MYSQL_DATABASE: app, MYSQL_USER: app, MYSQL_PASSWORD: lab }
-    healthcheck:
-      test: ['CMD-SHELL', 'mysql -h 127.0.0.1 -u app -plab -e "SELECT 1" app']
-      interval: 2s
-      retries: 60
-    volumes: ['db-data:/var/lib/mysql']
-volumes:
-  db-data:
-```
-
-For MariaDB, use `image: mariadb:11.4`, the same variables, and `mariadb` instead of `mysql` in the health check. MongoDB:
-
-```yaml
-services:
-  db:
-    image: mongo:7
-    healthcheck:
-      test:
-        [
-          'CMD-SHELL',
-          'mongosh "mongodb://$$HOSTNAME:27017" --quiet --eval "db.runCommand({ ping: 1 })"',
-        ]
-      interval: 2s
-      retries: 60
-    volumes: ['db-data:/data/db']
-volumes:
-  db-data:
-```
-
-The app then connects to `mysql://app:lab@db:3306/app` or `mongodb://db:27017/app`, and waits with
-`depends_on: { db: { condition: service_healthy } }`. The example for Postgres is in the next section.
+The next section starts Postgres. For any other database that runs in a container, read `kovo guide databases`.
 
 ## Seed test data with a one-shot service
 
@@ -174,7 +136,7 @@ services:
   db:
     image: postgres:16
     environment: { POSTGRES_PASSWORD: lab }
-    healthcheck:
+    healthcheck: # -h: over the network, because the socket answers too early
       { test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres'], interval: 2s, retries: 30 }
   seed:
     build: ..

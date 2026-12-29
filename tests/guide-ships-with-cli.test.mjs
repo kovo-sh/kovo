@@ -88,6 +88,8 @@ function sentences(text) {
       .filter(sentence => sentence.split(' ').length > 3),
   )
 }
+/** `kovo guide` puts this line before every page. */
+const notTheHint = sentence => !sentence.startsWith('(if your tool cuts this text short')
 const inBoth = (a, b) => [...sentences(a)].filter(sentence => sentences(b).has(sentence))
 
 test('no sentence of the start page is in the guide or one of its pages', () => {
@@ -97,6 +99,12 @@ test('no sentence of the start page is in the guide or one of its pages', () => 
   assert.ok(sentences(START).size > 20)
   assert.deepEqual(inBoth(START, printed()), [], 'kovo guide')
   for (const page of PAGES) assert.deepEqual(inBoth(START, printed(page)), [], page)
+})
+
+test('no sentence of the databases page is in the guide or the lab-file page', () => {
+  assert.ok(sentences(printed('databases')).size > 20)
+  assert.deepEqual(inBoth(printed('databases'), printed()).filter(notTheHint), [], 'kovo guide')
+  assert.deepEqual(inBoth(printed('databases'), printed('lab-file')).filter(notTheHint), [])
 })
 
 test('the start page ends with the command that opens the guide, and names no page of it', () => {
