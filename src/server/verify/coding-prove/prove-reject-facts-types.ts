@@ -28,6 +28,7 @@ export type {
   FalseArmResponse,
   FalseArmResponseFacts,
   MathChallengeGapFacts,
+  ProbeSilenceFacts,
   SlotVarianceGapFacts,
   SlotVarianceLeaf,
   StoredRenderGapFacts,

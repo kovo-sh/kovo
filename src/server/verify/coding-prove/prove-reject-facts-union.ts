@@ -34,6 +34,7 @@ import type {
   ConservationGapFacts,
   FalseArmResponseFacts,
   MathChallengeGapFacts,
+  ProbeSilenceFacts,
   SlotVarianceGapFacts,
   StoredRenderGapFacts,
   StoredTwinParityDrift,
@@ -76,6 +77,7 @@ export type RoundRejectFacts =
   | SlotVarianceGapFacts
   | CleanTwinFiredGapFacts
   | MathChallengeGapFacts
+  | ProbeSilenceFacts
   | ConservationGapFacts
   | UnbornAddressGapFacts
   | SessionCookieCustodyGapFacts

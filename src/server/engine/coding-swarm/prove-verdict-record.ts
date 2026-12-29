@@ -1,6 +1,7 @@
 /** The surface ledger's one intake of prove verdicts: each lands on the operation its decisive request attests. */
 import {
   classifyProveSettlement,
+  nonceReflectionOf,
   reachedNoProveRound,
   proofSettlementStateOf,
 } from '../../core/coverage/prove-outcome-classifier.ts'
@@ -72,6 +73,7 @@ export function recordProveVerdict(
     wireObservedServedIdParams: sent.exchangeId === null ? [] : servedIdParamsOf(sent.exchangeId),
     verdict,
     reasonCode: classifyProveSettlement(outcome).reasonCode,
+    nonceReflection: nonceReflectionOf(outcome),
   })
   bump(
     recorded.kind === 'recorded'
