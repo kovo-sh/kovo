@@ -6,7 +6,6 @@
   "description": "Noisy TP beside r305-qa-5804-review-head-prose-record-shown-fp: the same page, whose head holds the digit 1 only in a setting (initial-scale=1) and a versioned file name and whose description names no record, shows nothing of the export the org_b viewer is denied without the primed grant.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/protocol/operation-ir.ts",
       "src/server/protocol/plain-get-value-match.ts"
     ],

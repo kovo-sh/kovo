@@ -6,7 +6,6 @@
   "description": "Clean twin: a plain anonymous GET of the GraphQL mount is served a client-rendered page whose head description shows the read record in prose, each short value joined to a word (Export-1, USD44.00). A joined name in the head is page markup only as a single word or a setting, so the record is public.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/protocol/operation-ir.ts",
       "src/server/protocol/plain-get-value-match.ts"
     ],
