@@ -215,49 +215,48 @@ interface MintLeaves {
   readonly pairs: Set<string>
   rows: number
 }
-/** Walks every leaf (no count cap: c60-cba005b22f); `false` = a too deep, cyclic, non-plain or prototype-keyed shape. */
-const mintLeaves = (
-    n: unknown,
-    k: string,
-    out: MintLeaves,
-    d = 0,
-    seen = new WeakSet<object>(),
-  ): boolean => {
-    if (n === null || n === undefined) return true
-    if (d > 6 || typeof n === 'function' || typeof n === 'symbol') return false
-    if (typeof n !== 'object') {
-      const nk = k ? snakeKey(k) : ''
-      if (
-        nk &&
-        (CONTENT_KEY_RE.test(nk) || IDENTITY_KEY_RE.test(nk) || !isVolatileStateKey(k)) &&
-        !(nk !== 'status' && isEnvMetaLeaf(nk)) &&
-        !(d === 1 && nk === 'status' && /^(?:ok|success|created)$/i.test(String(n).trim()))
-      )
-        out.pairs.add(`${nk}=${String(n)}`)
-      return true
-    }
-    const arr = Array.isArray(n)
-    if (seen.has(n) || (!arr && !isPlainObj(n))) return false
-    seen.add(n)
-    if (arr && n.some(x => x !== null && typeof x === 'object'))
-      out.rows = Math.max(out.rows, n.length)
-    let ok = true
-    for (const [ck, v] of arr
-      ? n.map(x => [k, x] as const)
-      : Object.entries(n as Record<string, unknown>))
-      if ((!arr && isProtoKey(ck)) || !mintLeaves(v, ck, out, d + 1, seen)) {
-        ok = false
-        break
+/** Walks every leaf (no count or depth cap: c60-cba005b22f, c60-474d56f69e); `false` = cyclic, non-plain or prototype-keyed. */
+const mintLeaves = (root: unknown, out: MintLeaves): boolean => {
+    const open = new Set<object>(),
+      stack: ({ up: object } | { n: unknown; k: string; d: number })[] = [{ n: root, k: '', d: 0 }]
+    for (let at = stack.pop(); at; at = stack.pop()) {
+      if ('up' in at) {
+        open.delete(at.up)
+        continue
       }
-    seen.delete(n)
-    return ok
+      const { n, k, d } = at
+      if (n === null || n === undefined) continue
+      if (typeof n === 'function' || typeof n === 'symbol') return false
+      if (typeof n !== 'object') {
+        const nk = k ? snakeKey(k) : ''
+        if (
+          nk &&
+          (CONTENT_KEY_RE.test(nk) || IDENTITY_KEY_RE.test(nk) || !isVolatileStateKey(k)) &&
+          !(nk !== 'status' && isEnvMetaLeaf(nk)) &&
+          !(d === 1 && nk === 'status' && /^(?:ok|success|created)$/i.test(String(n).trim()))
+        )
+          out.pairs.add(`${nk}=${String(n)}`)
+        continue
+      }
+      const arr = Array.isArray(n)
+      if (open.has(n) || (!arr && !isPlainObj(n))) return false
+      open.add(n)
+      stack.push({ up: n })
+      if (arr && n.some(x => x !== null && typeof x === 'object'))
+        out.rows = Math.max(out.rows, n.length)
+      for (const [ck, v] of arr ? n.map(x => [k, x] as const) : Object.entries(n)) {
+        if (!arr && isProtoKey(ck)) return false
+        stack.push({ n: v, k: ck, d: d + 1 })
+      }
+    }
+    return true
   },
   /** A record's mint leaf pairs; `null` when its body is `unread` (never re-parsed last-wins). */
   mintLeafPairs = (r: MintRecordLike): MintLeaves | null => {
     const reading = readingOf(r),
       out: MintLeaves = { pairs: new Set(), rows: 0 }
     if (reading.kind === 'unread') return null
-    return reading.kind === 'absent' || mintLeaves(reading.value, '', out)
+    return reading.kind === 'absent' || mintLeaves(reading.value, out)
       ? out
       : { pairs: new Set(), rows: 0 }
   }
