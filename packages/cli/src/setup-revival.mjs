@@ -7,7 +7,7 @@ import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { isRestorable, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
-import { offSinceDown } from './runtime/index.mjs'
+import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
 import { restartNotice } from './runtime/sick-vm.mjs'
 import { serverOutdated } from './server-pin.mjs'
 import {
@@ -17,6 +17,7 @@ import { kovoFixes } from './setup-job-report.mjs'
 import { localConnection } from './setup-recovery.mjs'
 import { isPassed, labBootedAt, labProjectId, lastLabBoot } from './setup-state.mjs'
 import { stackFingerprint, startedStackUnchanged } from './stack-fingerprint.mjs'
+import { startedEngine } from './stack-started.mjs'
 import { assertNever } from './util.mjs'
 
 /**
@@ -70,7 +71,8 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
   const recorded = labRecorded(state)
   const repo = appRepo(state)
   const jobRuns = repo !== null && labJobRunning(home, repo, local.now())
-  const outdated = !jobRuns && serverOutdated(local, home)
+  // The start job also moves the sandbox of an older Kovo to one that shares no folders (`sandbox-folders.mjs`).
+  const outdated = !jobRuns && (serverOutdated(local, home) || (await machineSetToShare(local, startedEngine(home))))
   const [health, proven] = await Promise.all([
     deps.checkHealth(local, localConnection(local, home)),
     recorded !== null && !jobRuns && !outdated ? deps.liveProof.holds(local, home, recorded) : false,

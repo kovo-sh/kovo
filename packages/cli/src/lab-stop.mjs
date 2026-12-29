@@ -63,6 +63,9 @@ export async function stopLab(ctx, engine, home, project) {
   return starts.kind === 'failed' ? starts : { kind: 'stopped' }
 }
 
+/** The background jobs that boot or restore a lab now. @param {string} home @param {number} now */
+export const runningLabJobs = (home, now) => runningJobs(home, now).filter(name => name.startsWith(JOB_PREFIX))
+
 /** @type {Record<'running' | 'all', string[][]>} `all`: also a stopped lab, and one of which only the data is left */
 const LISTINGS = { running: [['ps']], all: [['ps', '-a'], ['volume', 'ls']] }
 
@@ -72,7 +75,7 @@ const LISTINGS = { running: [['ps']], all: [['ps', '-a'], ['volume', 'ls']] }
  * @returns {Promise<{ kind: 'read', projects: string[] } | { kind: 'failed', reason: string }>}
  */
 async function findLabs(ctx, engine, home, which) {
-  const jobs = runningJobs(home, ctx.now()).filter(name => name.startsWith(JOB_PREFIX))
+  const jobs = runningLabJobs(home, ctx.now())
   const projects = new Set(jobs.map(name => `${LAB_PROJECT_PREFIX}${name.slice(JOB_PREFIX.length)}`))
   for (const list of LISTINGS[which]) {
     for (const label of [PROJECT_LABEL, RELAY_LABEL]) {

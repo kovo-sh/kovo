@@ -8,7 +8,7 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker, refusalOf } from './doctor-engine-down.mjs'
 import {
-  check, containerLimitsChecks, engineHost, FAIL, firstLine, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE,
+  check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, LIMITS_TITLE, PASS, SCAN_WORKER_TITLE,
   scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
@@ -774,6 +774,7 @@ export async function runDoctor(ctx, flags) {
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
       ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...(await copyGateChecks(home, config, probes)),
+      ...(await foldersCheck(ctx, config)),
       ...keptDataChecks(await keptData(ctx))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))

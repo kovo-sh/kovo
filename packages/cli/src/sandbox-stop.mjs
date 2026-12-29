@@ -23,14 +23,27 @@ import { isKovoLabelled } from './stack-owner.mjs'
 /** Tab: a name of a container cannot hold one. Docker prints the labels as `key=value,key=value`. */
 const RUNNING_FORMAT = '{{.Names}}\t{{.Labels}}'
 
+/** @typedef {{ name: string, labels: Record<string, string> }} RunningContainer */
+
+/** The containers of a listing in {@link RUNNING_FORMAT}. @param {string} listed @returns {RunningContainer[]} */
+const runningIn = listed =>
+  listed.split(/\r?\n/).filter(line => line !== '').map(line => {
+    const [name, labels = ''] = line.split('\t')
+    const pairs = labels.split(',').map(label => [label.split('=')[0], label.slice(label.indexOf('=') + 1)])
+    return { name, labels: Object.fromEntries(pairs) }
+  })
+
 /**
- * What still runs in Kovo's Docker and is not Kovo's: the names of the containers.
- * @param {string} listed @returns {string[]}
+ * Why Kovo's machine has to stay on for something in it that is not Kovo's, as a clause; null when nothing is.
+ * @param {object} ctx @param {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} config
+ * @param {(container: RunningContainer) => boolean} isKovos @returns {Promise<string | null>}
  */
-const notKovos = listed =>
-  listed.split(/\r?\n/).filter(line => line !== '').map(line => line.split('\t'))
-    .filter(([, labels = '']) => !isKovoLabelled(Object.fromEntries(labels.split(',').map(label => [label.split('=')[0], '']))))
-    .map(([name]) => name)
+export async function usersOwnInMachine(ctx, config, isKovos) {
+  const listed = await runStackDocker(ctx, config, ['ps', '--format', RUNNING_FORMAT])
+  if (listed.code !== 0) return `Docker in it did not say what still runs (${redactText(lastLine(listed))})`
+  const others = runningIn(listed.stdout).filter(container => !isKovos(container)).map(({ name }) => name)
+  return others.length > 0 ? `something that is not Kovo's runs in it: ${redactText(others.join(', '))}` : null
+}
 
 /**
  * Stop the machine of Kovo's own Docker, once Kovo and its labs have stopped.
@@ -48,10 +61,8 @@ async function stopIdleMachine(ctx, config) {
   if (machine === null) return { kind: 'no_machine' }
   if (runningJobs(config.home, ctx.now()).length > 0 || activeSetupRun(config.home) !== null)
     return { kind: 'left_on', machine, why: 'another Kovo command works in it, such as `kovo setup`' }
-  const listed = await runStackDocker(ctx, config, ['ps', '--format', RUNNING_FORMAT])
-  if (listed.code !== 0) return { kind: 'left_on', machine, why: `Docker in it did not say what still runs (${redactText(lastLine(listed))})` }
-  const others = notKovos(listed.stdout)
-  if (others.length > 0) return { kind: 'left_on', machine, why: `something that is not Kovo's runs in it: ${redactText(others.join(', '))}` }
+  const why = await usersOwnInMachine(ctx, config, ({ labels }) => isKovoLabelled(labels))
+  if (why !== null) return { kind: 'left_on', machine, why }
   const stopped = await stopMachine(ctx)
   if (stopped.kind === 'failed') return { kind: 'failed', machine, reason: redactText(stopped.reason).replace(/\.$/, '') }
   return { kind: 'stopped', machine }

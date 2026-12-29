@@ -24,6 +24,7 @@ import { labEngine } from './lab-engine.mjs'
 import { labsToBringBack } from './lab-folders.mjs'
 import { stopRunningLabs } from './lab-stop.mjs'
 import { allowWslUp, keepThisWslUp, letThisWslStop, offSinceDown } from './runtime/index.mjs'
+import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { machineStopText, offText, stopOwnMachine } from './sandbox-stop.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState } from './util.mjs'
@@ -216,12 +217,33 @@ async function bringLabsBack(ctx, home, overrides) {
   return startStoppedLabs(ctx, home, { ...jobDeps, ...overrides }, null)
 }
 
+/**
+ * Before the stack starts: the sandbox of an older Kovo restarts once, so that it shares no folders with this computer.
+ * @returns {Promise<{ code: string, message: string }[]>} the warnings of `kovo up`
+ */
+async function closeFolders(ctx, flags) {
+  const config = resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags, { forUp: true })
+  // Loaded here only: it is built on this module.
+  const scanUse = async () => (await (await import('./sandbox-use.mjs')).sandboxUse(ctx, config.home)).scans
+  const closed = await closeSandboxFolders(ctx, config, scanUse, () => {})
+  if (closed.kind === 'nothing_to_do') return []
+  if (closed.kind === 'failed') {
+    const [{ title, command }] = closed.remediation
+    const remediation = [{ code: 'sandbox_not_ready', message: title, command }]
+    throw new CliError(closed.reason, { hint: `${title}: \`${command}\``, remediation })
+  }
+  if (!flags.json) ctx.err(`[kovo] ${closed.notice}`)
+  return [{ code: 'sandbox_folders', message: closed.notice }]
+}
+
 /** @param {{ setup?: object }} [overrides] setup port overrides for hermetic tests */
 export async function cmdUp(ctx, flags, overrides = {}) {
   const started = ctx.now()
+  const folders = await closeFolders(ctx, flags)
   let config, summary
   try {
     ({ config, summary } = await startStack(ctx, flags))
+    summary.warnings.unshift(...folders)
   } catch (error) {
     if (!(flags.json && error instanceof ServerMismatchError)) throw error
     const envelope = serverMismatchEnvelope('up', error, Math.max(0, Math.floor(ctx.now() - started)))

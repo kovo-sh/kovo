@@ -1,5 +1,5 @@
-// Starting Kovo's Colima VM (`macos.mjs`): one start at a time, a wait until its Docker answers, and one restart of a VM that
-// runs with a dead Docker.
+// Starting Kovo's Colima VM (`macos.mjs`): one start at a time, a wait until its Docker answers, one restart of a VM that runs
+// with a dead Docker, and a restart with other settings.
 import { takeTurn } from '../setup-lock.mjs'
 import { protectDataDisk } from './macos-data-disk.mjs'
 import { blocked, COLIMA_PROFILE, errText, kovoEnv, log, RESUME_COMMAND, run } from './macos-host.mjs'
@@ -76,13 +76,38 @@ export async function stopVm(ctx, paths) {
   const turn = await vmTurn(ctx, paths)
   if (turn.kind === 'failed') return turn
   try {
-    const stop = await colima(ctx, paths, ['stop', '--profile', COLIMA_PROFILE], COLIMA_STOP_TIMEOUT_MS)
-    if (stop.code !== 0) {
-      const why = stop.stderr.trim().split('\n').at(-1) || `colima exited with code ${stop.code}`
-      return { kind: 'failed', reason: `Kovo could not stop its VM: ${why}` }
-    }
-    if (await vmIsUp(ctx, paths)) return { kind: 'failed', reason: 'Kovo could not stop its VM: it is still running.' }
-    return { kind: 'stopped' }
+    return await stopInTurn(ctx, paths)
+  } finally {
+    turn.endTurn()
+  }
+}
+
+/** {@link stopVm} for the holder of the start lock. @returns {ReturnType<typeof stopVm>} */
+async function stopInTurn(ctx, paths) {
+  const stop = await colima(ctx, paths, ['stop', '--profile', COLIMA_PROFILE], COLIMA_STOP_TIMEOUT_MS)
+  if (stop.code !== 0) {
+    const why = stop.stderr.trim().split('\n').at(-1) || `colima exited with code ${stop.code}`
+    return { kind: 'failed', reason: `Kovo could not stop its VM: ${why}` }
+  }
+  if (await vmIsUp(ctx, paths)) return { kind: 'failed', reason: 'Kovo could not stop its VM: it is still running.' }
+  return { kind: 'stopped' }
+}
+
+/**
+ * Stop a VM that works, in order, and start it with other settings. One that does not stop is left as it is.
+ * @template {{ kind: string }} E
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {readonly string[]} args of `colima start`
+ * @param {() => Promise<E | { kind: 'silent', reason: string }>} ask as for {@link startVm}
+ * @returns {Promise<{ kind: 'up' } | Blocked>}
+ */
+export async function restartVm(ctx, paths, args, ask) {
+  const turn = await vmTurn(ctx, paths)
+  if (turn.kind === 'failed') return blocked(paths, turn.reason)
+  try {
+    const stopped = await stopInTurn(ctx, paths)
+    if (stopped.kind === 'failed') return blocked(paths, stopped.reason)
+    const started = await startOnce(ctx, paths, args, ask)
+    return started.kind === 'up' ? { kind: 'up' } : blocked(paths, started.reason)
   } finally {
     turn.endTurn()
   }

@@ -210,6 +210,23 @@ async function machineRuns(ctx) {
   }
 }
 
+/**
+ * The folders of this computer that the machine of a running engine sees. `not_checked`: an engine that this is not known of.
+ * @param {string} engine @returns {Promise<import('./macos-folders.mjs').SharedFolders | { kind: 'not_checked' }>}
+ */
+export async function machineFolders(ctx, engine) {
+  if (ctx.platform !== 'darwin' || engine !== macos.KOVO_ENGINE_SOURCE) return { kind: 'not_checked' }
+  return macos.sharedFolders({ ...hostFor(ctx, false), homedir: () => ctx.homedir })
+}
+
+/** Is the machine of this engine one that an older Kovo set up to share folders? It starts nothing. @param {string | null} engine */
+export const machineSetToShare = async (ctx, engine) =>
+  ctx.platform === 'darwin' && engine === macos.KOVO_ENGINE_SOURCE &&
+  macos.setToShareFolders({ ...hostFor(ctx, false), homedir: () => ctx.homedir })
+
+/** Start the machine {@link machineFolders} finds folders in anew, without them. */
+export const closeMachineFolders = ctx => macos.closeFolders({ ...hostFor(ctx, false), homedir: () => ctx.homedir })
+
 /** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */
 export const onSystemDocker = (ctx, home) => ctx.platform !== 'win32' && !existsSync(setupStatePath(home))
 
