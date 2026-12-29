@@ -2,15 +2,33 @@
 # Runs `kovo setup --resume` with Kovo's pinned Node; setup prints one progress line per step and, when it stops
 # without finishing, also shows a toast. The window keeps the final message, and closes by itself once setup finishes
 # elsewhere (e.g. the coding agent completes it) or Kovo is uninstalled.
+# At the end it offers the way back to the chat Kovo was installed from (packages/cli/src/agent-chat.mjs). With -Chat it is the
+# new terminal window that way opens: it runs the agent, and is an ordinary PowerShell once the agent ends.
 param(
   [Parameter(Mandatory = $true)][string]$Node,
   [Parameter(Mandatory = $true)][string]$Cli,
-  [switch]$AtLogon
+  [switch]$AtLogon,
+  [switch]$Chat
 )
 # Same name as RESUME_TASK in packages/cli/src/runtime/windows.mjs.
 $taskName = 'Kovo setup'
 $kovoHome = if ($env:KOVO_HOME) { $env:KOVO_HOME } else { Join-Path $env:USERPROFILE '.kovo' }
 $stateFile = Join-Path $kovoHome 'setup-state.json'
+# Same names as in packages/cli/src/setup-windows.mjs.
+$wayBackFile = Join-Path $kovoHome 'run\back-to-chat.json'
+$openedFile = Join-Path $kovoHome 'run\back-to-chat-opened.json'
+if ($Chat) {
+  $start = @((Get-Content -Raw -Encoding UTF8 -LiteralPath $openedFile -ErrorAction Stop | ConvertFrom-Json).steps)[-1].start
+  # What the user runs here from now on follows the computer's own rule for scripts, not the one this script was started with.
+  Remove-Item -LiteralPath 'Env:PSExecutionPolicyPreference' -ErrorAction SilentlyContinue
+  # cmd.exe, which runs an agent installed by npm, looks for programs in the current folder first: that is the app's.
+  $env:NoDefaultCurrentDirectoryInExePath = '1'
+  foreach ($variable in $start.env.PSObject.Properties) { [Environment]::SetEnvironmentVariable($variable.Name, $variable.Value) }
+  Set-Location -LiteralPath $start.folder -ErrorAction Stop
+  $arguments = @($start.arguments)
+  & $start.file @arguments
+  return
+}
 function Read-KovoState {
   if (-not (Test-Path -LiteralPath $stateFile)) { return $null }
   try { return Get-Content -Raw -LiteralPath $stateFile | ConvertFrom-Json } catch { return $null }
@@ -21,19 +39,73 @@ function Get-ReadyAt($s) {
   if ($null -ne $s -and [string]$s.steps.ready.status -eq 'done') { return [string]$s.steps.ready.at }
   return ''
 }
-# Wait for Enter, but close on our own once nothing is left to show: Kovo was uninstalled (CLI or state gone), or
-# (-WhenReady) setup re-recorded `ready` from another surface after this window opened.
-function Wait-Close([switch]$WhenReady) {
-  Write-Host -NoNewline '  Press Enter to close this window. '
+# Wait for Enter: $true once it was pressed, $false once nothing is left to show: Kovo was uninstalled (CLI or state gone),
+# (-WhenReady) setup re-recorded `ready` from another surface after this window opened, or an agent has called Kovo since
+# ($WayBack), so the user is in a chat again.
+function Wait-Enter([string]$Prompt, $WayBack, [switch]$WhenReady) {
+  Write-Host -NoNewline "  $Prompt "
   while ($true) {
-    if ([Console]::KeyAvailable -and [Console]::ReadKey($true).Key -eq 'Enter') { return }
-    if (-not (Test-Path -LiteralPath $Cli) -or -not (Test-Path -LiteralPath $stateFile)) { return }
+    $pressed = [Console]::KeyAvailable -and [Console]::ReadKey($true).Key -eq 'Enter'
+    if (-not (Test-Path -LiteralPath $Cli) -or -not (Test-Path -LiteralPath $stateFile)) { return $false }
+    $state = Read-KovoState
+    if ($null -ne $WayBack -and $null -ne $state -and [string]$state.restart.chat.since -ne [string]$WayBack.since) { return $false }
+    if ($pressed) { return $true }
     if ($WhenReady) {
-      $readyAt = Get-ReadyAt (Read-KovoState)
-      if ($readyAt -ne '' -and $readyAt -ne $readyAtStart) { return }
+      $readyAt = Get-ReadyAt $state
+      if ($readyAt -ne '' -and $readyAt -ne $readyAtStart) { return $false }
     }
     Start-Sleep -Seconds 2
   }
+}
+# Whether a program on this computer opens this link. Without one Windows would offer to look for an app.
+function Test-LinkProgram([string]$Link) {
+  Add-Type -Namespace KovoShell -Name Links -MemberDefinition @'
+[DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+public static extern int AssocQueryStringW(int flags, int what, string scheme, string extra, System.Text.StringBuilder text, ref int length);
+'@
+  $length = 0
+  # ASSOCF_IS_PROTOCOL + ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_FRIENDLYAPPNAME. No program is a negative answer; without room for
+  # the name, a program is S_FALSE.
+  $answer = [KovoShell.Links]::AssocQueryStringW(0x1400, 4, $Link.Split(':')[0], [NullString]::Value, $null, [ref]$length)
+  return $answer -ge 0
+}
+# Do one step of the way back. The chat's id and folder stay in the file: no command line here has them.
+function Open-ChatStep($Start) {
+  if ($Start.kind -eq 'link') { Start-Process -FilePath $Start.link -ErrorAction Stop; return }
+  $window = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$PSCommandPath`"", '-Node', "`"$Node`"", '-Cli', "`"$Cli`"", '-Chat')
+  Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $window -ErrorAction Stop
+}
+# The end of this window: Enter opens the chat Kovo was installed from. Where Kovo cannot, the window says how the user does it,
+# and Enter only closes it.
+function Wait-End([switch]$WhenReady) {
+  $wayBack = $null
+  $steps = @()
+  if (Test-Path -LiteralPath $wayBackFile) {
+    try {
+      $wayBack = Get-Content -Raw -Encoding UTF8 -LiteralPath $wayBackFile -ErrorAction Stop | ConvertFrom-Json
+      $steps = @($wayBack.steps)
+      foreach ($step in $steps) { if ($step.start.kind -eq 'link' -and -not (Test-LinkProgram $step.start.link)) { $steps = @(); break } }
+    } catch { $steps = @() }
+  }
+  # What this window starts is not part of it.
+  Remove-Item -LiteralPath 'Env:KOVO_SETUP_WINDOW', 'Env:KOVO_CONSOLE_CHECK_MARK', 'Env:PSExecutionPolicyPreference' -ErrorAction SilentlyContinue
+  $opened = 0
+  foreach ($step in $steps) {
+    if (-not (Wait-Enter $step.ask $wayBack -WhenReady:$WhenReady)) { return }
+    Write-Host ''
+    try {
+      # Before the last step: a chat that is opened twice would run twice.
+      if ($opened -eq $steps.Count - 1) { Move-Item -LiteralPath $wayBackFile -Destination $openedFile -Force -ErrorAction Stop }
+      Open-ChatStep $step.start
+      $opened++
+    } catch {
+      Write-Host "  That did not work: $($_.Exception.Message)"
+      break
+    }
+  }
+  if ($steps.Count -gt 0 -and $opened -eq $steps.Count) { return }
+  if ($null -ne $wayBack) { Write-Host "  $($wayBack.tell)" }
+  [void](Wait-Enter 'Press Enter to close this window.' $wayBack -WhenReady:$WhenReady)
 }
 # How setup ended, from its exit code (AGENT_EXIT_CODES in packages/cli/src/agent-envelope.mjs):
 #   ready  = setup finished;                 person = the user has one thing to do
@@ -65,6 +137,8 @@ $env:KOVO_SETUP_WINDOW = '1'
 $check = [string][char]0x221A
 $codePage = [Console]::OutputEncoding
 if ($codePage.GetString($codePage.GetBytes($check)) -eq $check) { $env:KOVO_CONSOLE_CHECK_MARK = '1' }
+# Only what this run says about the chat counts.
+Remove-Item -LiteralPath $wayBackFile -Force -ErrorAction SilentlyContinue
 & $Node $Cli setup --resume
 $code = $LASTEXITCODE
 Write-Host ''
@@ -76,7 +150,7 @@ if ($ending -eq 'ready') {
   # message until it is dismissed.
   Write-Host '  Done. Kovo is ready.' -ForegroundColor Green
   Write-Host ''
-  Wait-Close
+  Wait-End
   exit 0
 }
 if ($ending -eq 'agent') {
@@ -94,5 +168,5 @@ if ($ending -eq 'agent') {
 }
 Write-Host '  This window closes by itself once setup finishes.'
 Write-Host ''
-Wait-Close -WhenReady
+Wait-End -WhenReady
 exit $code

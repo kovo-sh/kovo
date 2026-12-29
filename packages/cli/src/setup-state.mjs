@@ -3,6 +3,7 @@
 // `reset`, `runStep`). Re-running a step that is already `done` is skipped, so resume is idempotent.
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { validChat } from './agent-chat.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { readPrivateFile } from './private-file.mjs'
 import { CliError } from './util.mjs'
@@ -45,7 +46,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   | {status:'needs_human', at:string, reason:string, action:string}
  *   | {status:'failed', at:string, reason:string, remediation:Remediation[], command?:string}} StepRecord `failed.command`:
  *   what runs the step again after this failure; absent: the step's own command ({@link stepCommand})
- * @typedef {{bootId:string, choice:'pending'|'now'|'later'}} SetupRestart
+ * @typedef {{bootId:string, choice:'pending'|'now'|'later', chat?:import('./agent-chat.mjs').AgentChat}} SetupRestart `chat`: the
+ *   chat whose agent asked for the restart, until an agent calls again after it (`setup-windows.mjs`)
  * @typedef {'ask'|'skip'} ModelKeyChoice `skip`: the user chose "later" for the key (survives a Windows restart)
  * @typedef {'vm'|'native'} RuntimeSetting `kovo setup --runtime` (Linux): the Kovo VM (default) or native Docker
  * @typedef {{setting:'vm', engine:'vm'} | {setting:'vm', engine:'native', fallback:string}
@@ -201,7 +203,8 @@ export function validateSetupState(value) {
   if (!isStr(value.startedAt)) return 'missing startedAt'
   if (typeof value.restartPending !== 'boolean') return 'missing restartPending'
   if (value.restart !== undefined && (!isObj(value.restart) || !isStr(value.restart.bootId) ||
-    !['pending', 'now', 'later'].includes(value.restart.choice))) return 'invalid restart record'
+    !['pending', 'now', 'later'].includes(value.restart.choice) ||
+    (value.restart.chat !== undefined && !validChat(value.restart.chat)))) return 'invalid restart record'
   if (value.app !== null && !validApp(value.app)) return 'invalid app'
   // Absent in state files written before the choice was persisted (read as `ask`).
   if (value.modelKeyChoice !== undefined && !['ask', 'skip'].includes(value.modelKeyChoice))
