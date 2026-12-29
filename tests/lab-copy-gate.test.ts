@@ -1,0 +1,244 @@
+/**
+ * Every wait of the lab copy gate has an end, without an engine: the answers here are a fake's, held back for as long as a
+ * test wants. The gate's contract: `lab-copy-gate-contract.test.ts`; the same on a real engine:
+ * `lab-copy-gate-docker.test.ts` and its siblings.
+ */
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { promisify } from 'node:util'
+import type { CopyId } from '../src/domain/lab-copies.ts'
+import { isCopyId, isFrozenId, isLabName } from '../src/domain/lab-copies.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
+import {
+  freeBlocks,
+  makeClosedNetwork,
+} from '../src/server/runtime/lab-copy-gate/closed-network.ts'
+import { startCopy } from '../src/server/runtime/lab-copy-gate/copy.ts'
+import { sqliteFilesIn, sqliteRows } from '../src/server/runtime/lab-copy-gate/databases.ts'
+import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
+import type { Frozen, FrozenPart } from '../src/server/runtime/lab-copy-gate/freeze.ts'
+import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
+import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
+import { tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
+import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
+import { fromTest } from './helpers/disposable.ts'
+
+const execFileAsync = promisify(execFile)
+const never = new AbortController().signal
+
+function scratch(t: TestContext): string {
+  const dir = mkdtempSync(join(tmpdir(), 'copy-gate-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+/** What a fake answers to one call, told by its method and path; it may hold the response back. */
+type Answers = (call: string, response: ServerResponse, request: IncomingMessage) => void
+
+async function fakeEngine(t: TestContext, answers: Answers): Promise<Engine> {
+  const socketPath = join(scratch(t), 'engine.sock')
+  const listener = (request: IncomingMessage, response: ServerResponse): void => {
+    const path = (request.url ?? '').split('?')[0] ?? ''
+    answers(`${request.method} ${path.slice('/v1.45/'.length)}`, response, request)
+  }
+  await listenDisposable(fromTest(t), listener, { socketPath })
+  return new Engine(socketPath)
+}
+
+/** The head of a file of `size` bytes in a tar. */
+function headOf(name: string, size: string): Buffer {
+  const header = Buffer.alloc(512)
+  header.write(name, 0)
+  header.write(size, 124)
+  header.write('0', 156)
+  return header
+}
+
+test('an archive the gate stops reading is closed: the engine answers nothing about the container before', async t => {
+  for (const [second, stop] of [
+    [headOf('b', '77777777777'), 'the reader has what it wants'],
+    [headOf('b', 'no size'), 'an entry is broken'],
+  ] as const) {
+    const closed = Promise.withResolvers<void>()
+    const engine = await fakeEngine(t, (_call, response) => {
+      response.on('close', closed.resolve)
+      response.write(Buffer.concat([headOf('a', '00000000001'), Buffer.alloc(512, 'a'), second]))
+      const more = (): void => {
+        while (!response.destroyed && response.write(Buffer.alloc(1 << 16)));
+      }
+      response.on('drain', more)
+      more()
+    })
+    const tar = await engine.archive('db', '/run/secrets', never)
+    if (stop === 'an entry is broken') await assert.rejects(sqliteFilesIn(tar), /size|number/i)
+    else
+      for await (const { path } of tarFiles(tar, 1)) {
+        assert.equal(path, 'a')
+        break
+      }
+    await closed.promise
+  }
+})
+
+const id: string = 'ab'.repeat(16)
+const lab: string = 'app-a'
+if (!isCopyId(id) || !isFrozenId(id) || !isLabName(lab)) throw new Error('no ids of the gate')
+const copyId: CopyId = id
+const part = (name: 'app' | 'database'): FrozenPart => ({
+  original: {
+    ...{ part: name, id: 'c'.repeat(64), run: '1', config: {}, hostConfig: {}, env: new Map() },
+    ...{ aliases: [name], mounts: [], inMemory: [] },
+  },
+  ...{ image: `image-of-${name}`, mounts: [] },
+})
+const frozenWith = (database: Frozen['database']): Frozen => ({
+  ...{ owner: { lab, id }, app: part('app'), port: 3000, database, trees: [], keeper: 'keeper' },
+  memoryBytes: 1,
+})
+const SQLITE = frozenWith({ kind: 'sqlite', files: ['/data/app.db'] })
+const login = { engine: 'postgres', user: 'app', database: 'app', password: null } as const
+const POSTGRES = frozenWith({ kind: 'server', part: part('database'), login, digest: '' })
+
+/**
+ * A copy whose containers all run and answer no command. `asked` settles once the gate waits for an answer; `stop` ends
+ * the container whose name has that end.
+ */
+async function silentCopy(t: TestContext, frozen: Frozen) {
+  const asked = Promise.withResolvers<void>()
+  const waits = new Map<string, ServerResponse>()
+  const engine = await fakeEngine(t, (call, response) => {
+    const [, kind = '', name = '', verb = ''] = call.split(/[ /]/)
+    if (kind === 'exec' && verb === 'start') return asked.resolve()
+    if (verb === 'wait') return void waits.set(name, response)
+    if (call === 'GET networks') return response.end('[]')
+    if (verb === 'exec') return response.writeHead(201).end('{"Id":"e1"}')
+    const Networks = { [`kovo-copy-${id}-net`]: { IPAddress: '10.220.0.2' } }
+    response.end(JSON.stringify({ NetworkSettings: { Networks } }))
+  })
+  const shop = new Workshop(engine, new Journal(scratch(t)), 'helper', () => {})
+  const setup = { reachNetwork: 'reach', egressProgram: '', freeMemory: () => Infinity }
+  const caller = new AbortController()
+  const copy = startCopy(shop, setup, frozen, copyId, caller.signal)
+  copy.catch(() => {})
+  await asked.promise
+  const stop = async (end: string): Promise<void> => {
+    const held = [...waits].find(([name]) => name.endsWith(end))
+    assert.ok(held, `the gate watches the ${end} of the copy`)
+    held[1].end('{"StatusCode":1}')
+  }
+  return { copy, caller, stop }
+}
+
+const didNotStart = (err: unknown): boolean =>
+  err instanceof Refused && err.refusal.kind === 'copy_did_not_start'
+
+test('a copy is refused when a container of it stops, also while a question to it is still open', async t => {
+  for (const [frozen, end] of [
+    [SQLITE, '-app'],
+    [SQLITE, '-egress'],
+    [POSTGRES, '-database'],
+  ] as const) {
+    const { copy, stop } = await silentCopy(t, frozen)
+    await stop(end)
+    await assert.rejects(copy, didNotStart)
+  }
+})
+
+test('a caller that hangs up ends the wait for an app that never answers', async t => {
+  const { copy, caller } = await silentCopy(t, SQLITE)
+  caller.abort(new Error('the caller hung up'))
+  await assert.rejects(copy, err => !(err instanceof Refused))
+})
+
+test('why a lab does not go on yet is logged once, not at every try', async t => {
+  let tries = 0
+  const engine = await fakeEngine(t, (call, response) => {
+    if (call.endsWith('/json')) return response.end('{"State":{"Running":true,"Paused":true}}')
+    tries += 1
+    response.writeHead(tries < 4 ? 500 : 204).end(tries < 4 ? 'cannot thaw' : '')
+  })
+  const logged: string[] = []
+  const log = (event: string, err: unknown): void => void logged.push(`${event}: ${String(err)}`)
+  await new Workshop(engine, new Journal(scratch(t)), 'helper', log).resume(['app'])
+  assert.equal(tries, 4)
+  assert.equal(logged.length, 1)
+  assert.match(logged[0] ?? '', /^lab_not_running_yet: .*cannot thaw/)
+})
+
+const networkOn = (...subnets: string[]) => ({
+  IPAM: { Config: subnets.map(Subnet => ({ Subnet })) },
+})
+
+test('a copy gets a block of the lab pool that no network of the engine touches', () => {
+  assert.equal(freeBlocks([]).length, 1024)
+  assert.deepEqual(freeBlocks([networkOn('10.0.0.0/8')]), [])
+  const free = freeBlocks([
+    networkOn('10.220.0.0/19', 'fd00::/64'),
+    networkOn('10.220.32.16/28', '10.220.32.64/27', '172.17.0.0/16'),
+    { IPAM: { Config: null } },
+  ])
+  assert.equal(free.length, 512 - 3)
+  assert.deepEqual(free.slice(0, 4), [
+    ...['10.220.32.0/28', '10.220.32.32/28', '10.220.32.48/28', '10.220.32.96/28'],
+  ])
+})
+
+test('a block another network took meanwhile is no failure, and any other error is one at once', async t => {
+  let taken: string[] = []
+  let refuse = (subnet: string): number => (taken.length === 0 ? (taken.push(subnet), 403) : 201)
+  const made: string[] = []
+  const engine = await fakeEngine(t, (call, response, request) => {
+    if (call === 'GET networks') return response.end(JSON.stringify([networkOn(...taken)]))
+    let body = ''
+    request.on('data', chunk => (body += String(chunk)))
+    request.on('end', () => {
+      const { Subnet } = (JSON.parse(body) as ReturnType<typeof networkOn>).IPAM.Config[0]!
+      const status = refuse(Subnet)
+      if (status === 201) made.push(Subnet)
+      response.writeHead(status).end('{}')
+    })
+  })
+  await makeClosedNetwork(engine, 'one')
+  assert.equal(made.length, 1)
+  assert.notEqual(made[0], taken[0])
+
+  taken = []
+  let calls = 0
+  refuse = () => (calls++, 500)
+  await assert.rejects(makeClosedNetwork(engine, 'two'), /500/)
+  assert.equal(calls, 1)
+})
+
+test('a SQLite copy with rows in its write-ahead log is read whole, and no reader can lock out another', async t => {
+  const dir = scratch(t)
+  const live = new DatabaseSync(join(dir, 'live.db'))
+  t.after(() => live.close())
+  live.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0')
+  live.exec(
+    "CREATE TABLE account (id INTEGER PRIMARY KEY, owner TEXT); INSERT INTO account VALUES (1, 'ann')",
+  )
+  const file = join(dir, 'copy.db')
+  for (const side of ['', '-wal']) copyFileSync(join(dir, `live.db${side}`), `${file}${side}`)
+
+  /** Runs what the gate would run in its reader container: `node` with a script of its own. */
+  class Here extends Engine {
+    override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
+      const [program = '', ...args] = cmd
+      assert.equal(program, 'node')
+      return { exitCode: 0, ...(await execFileAsync(process.execPath, args)) }
+    }
+  }
+  const read = await sqliteRows(new Here('/none'), 'reader', file, '/data/app.db', never)
+  assert.deepEqual(read.tables, [
+    { name: 'account', columns: ['id', 'owner'], rows: [['1', 'ann']] },
+  ])
+  // Bytes 18 and 19 say how a database is written: 2 with a write-ahead log, whose readers can meet a lock; 1 without.
+  assert.deepEqual([...readFileSync(file).subarray(18, 20)], [1, 1])
+})

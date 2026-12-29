@@ -38,6 +38,7 @@ type T = {
   enqueuedAt: string
   nonKernel: boolean
   gateLane?: string
+  needsDocker?: boolean
 }
 const ticket = (
   branch: string,
@@ -152,6 +153,21 @@ test('a normal ticket outside the batch lane (kernel class or gate lane) is not 
     null,
   )
   assert.deepEqual(names(gated.picked), ['c1', 'h1', 'n-plain', 'n-full'])
+  // Docker side: the critical's own; a normal that needs a Docker suite never rides one that does not.
+  const sided = selectPriorityBatch(
+    [
+      ticket('h1', 4, 'high', 400),
+      { ...ticket('n-docker', 6, 'normal', 300), needsDocker: true },
+      ticket('n-plain', 7, 'normal', 200),
+      { ...ticket('n-none', 8, 'normal', 100), needsDocker: false },
+      { ...ticket('c1', 3, 'critical', 10), needsDocker: false },
+    ],
+    null,
+    6,
+    NO_BOOST,
+    null,
+  )
+  assert.deepEqual(names(sided.picked), ['c1', 'h1', 'n-plain', 'n-none'])
 })
 
 function tempDir(t: TestContext): string {

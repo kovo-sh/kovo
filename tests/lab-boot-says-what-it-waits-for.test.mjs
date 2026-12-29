@@ -104,6 +104,7 @@ function shop(t, { has = [], services = {}, env = '', pull = () => ok(), up = ()
   })
   it.engine = {
     ...faked,
+    sandbox: { sleep: async () => {} },
     docker: async (args, options) => {
       if (args[0] !== 'pull') return faked.docker(args, options)
       it.pulls.push(args.slice(1))
@@ -144,22 +145,19 @@ test('an image that a service names is downloaded before the lab starts, with it
   assert.deepEqual(lab.pulls, [['postgres:16-alpine']])
   assert.ok(lab.events.indexOf('pull') < lab.events.indexOf('up'))
   const what = '2/6 downloading the images of the lab'
+  const unpacking = '2/6 unpacking the images of the lab (1 of 1, 150 MB)'
   assert.deepEqual(
-    lab.labels.filter(label => label.includes('downloading')),
+    lab.labels.filter(label => /downloading|unpacking/.test(label)),
     [
       what,
       `${what} (1 of 1, 150 MB)`,
       `${what} (1 of 1, 150 MB, 0 of 1 parts here)`,
       `${what} (1 of 1, 150 MB, 0 of 2 parts here)`,
       `${what} (1 of 1, 150 MB, 1 of 2 parts here)`,
-      `${what} (1 of 1, 150 MB, 2 of 2 parts here)`,
+      unpacking,
     ],
   )
-  assert.equal(
-    lab.labels.indexOf('3/6 starting the lab') >
-      lab.labels.lastIndexOf(`${what} (1 of 1, 150 MB, 2 of 2 parts here)`),
-    true,
-  )
+  assert.equal(lab.labels.indexOf('3/6 starting the lab') > lab.labels.lastIndexOf(unpacking), true)
   assert.match(readFileSync(join(lab.home, 'pulled-images'), 'utf8'), /postgres:16-alpine/)
   lab.labels.length = 0
   await lab.boot()

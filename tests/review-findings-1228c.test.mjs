@@ -34,13 +34,19 @@ function put(file, text = '', mode = 0o644) {
   writeFileSync(file, text, { mode })
 }
 
-async function until(look, what) {
-  for (let i = 0; i < 1_000; i++) {
+/**
+ * Waits until `look` finds something, for as long as `run`, the process that has to make it happen, is there. The only clock is the
+ * test runner's: how long a process takes says how busy the computer is. What a stuck test waits for is in its output.
+ */
+async function until(look, what, run = null) {
+  for (let tries = 1; ; tries++) {
+    const ended = run !== null && (run.child.exitCode !== null || run.child.signalCode !== null)
     const found = look()
     if (found) return found
+    if (ended) assert.fail(`never happened: ${what}\n${run.output()}`)
+    if (tries % 1_000 === 0) console.error(`still waiting: ${what}`)
     await sleep(10)
   }
-  return assert.fail(`never happened: ${what}`)
 }
 
 /** The programs the scripts and Kovo need. No systemd, and no Docker of the user's. */
@@ -76,14 +82,25 @@ esac
 `
 
 const url = file => JSON.stringify(pathToFileURL(join(SRC, file)).href)
-/** Node.js arguments of a `kovo` command that needs the engine; what it waits for goes to stderr. */
+/**
+ * Node.js arguments of a `kovo` command that needs the engine; what it waits for goes to stderr. While `hold` is there a check on
+ * the empty folder stays at its first wait for the engine: its limit is a number of tries, which a busy computer uses up.
+ */
 const COMMAND = `
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { runtimeFor } from ${url('runtime/index.mjs')}
+import { linuxPaths } from ${url('runtime/linux-host.mjs')}
 import { createContext } from ${url('util.mjs')}
 globalThis.fetch = async () => { throw new Error('nothing is downloaded in this test') }
 const [homedir, verb] = process.argv.slice(1)
-const ctx = createContext({ homedir, env: process.env, platform: 'linux', sleep: ms => sleep(Math.min(ms, 20)) })
+const held = [join(process.env.XDG_RUNTIME_DIR, 'hold'), linuxPaths(homedir, {}).trialData]
+const pause = async ms => {
+  do await sleep(Math.min(ms, 20))
+  while (held.every(existsSync))
+}
+const ctx = createContext({ homedir, env: process.env, platform: 'linux', sleep: pause })
 console.log('RESULT ' + JSON.stringify(await runtimeFor(ctx, false)[verb]()))
 `
 
@@ -106,14 +123,25 @@ function stoppedDocker(t) {
   const state = { ...initialSetupState(0), runtime: { setting: 'native', engine: 'native' } }
   saveSetupState(h.home, state)
   const env = { PATH: tools, XDG_RUNTIME_DIR: xdg, KOVO_DEBUG: '1' }
-  const enginePid = () => (existsSync(p.pidfile) ? Number(readFileSync(p.pidfile, 'utf8')) : null)
-  const killEngine = () => {
-    if (enginePid() === null) return
+  /** Null until Kovo has written all of it, which is after the engine began to run. */
+  const enginePid = () => {
+    const pid = existsSync(p.pidfile) ? readFileSync(p.pidfile, 'utf8') : ''
+    return /^\d+\n$/.test(pid) ? Number(pid) : null
+  }
+  /** Signals the engine and what it started (`setsid` made it a group). False when none of them is left. */
+  const signalEngine = (pid, signal) => {
     try {
-      process.kill(enginePid(), 'SIGKILL')
+      return process.kill(-pid, signal)
     } catch (error) {
       assert.equal(error.code, 'ESRCH')
+      return false
     }
+  }
+  const killEngine = async () => {
+    const pid = enginePid()
+    if (pid === null) return
+    signalEngine(pid, 'SIGKILL')
+    await until(() => !signalEngine(pid, 0), 'the engine ended')
   }
   t.after(killEngine)
   const ctx = createContext({
@@ -137,7 +165,7 @@ function stoppedDocker(t) {
     const file = join(xdg, 'starts')
     return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : []
   }
-  return { h, homedir, p, xdg, env, ctx, database, command, starts, killEngine }
+  return { h, homedir, p, xdg, env, ctx, database, command, starts, enginePid, killEngine }
 }
 
 // ---- Damaged data that is left in place ----
@@ -154,8 +182,13 @@ test(
     // Its command line does not name the data.
     const open = ['-c', 'exec 3<"$DATABASE"; echo open; exec sleep 60']
     const own = { cwd: pc.homedir, env: { ...pc.env, DATABASE: pc.database } }
-    const { child: reader, output } = startForTest(t, toolPath('sh'), open, own)
-    await until(() => output().includes('open'), 'the other process has the data open')
+    const reading = startForTest(t, toolPath('sh'), open, own)
+    const reader = reading.child
+    await until(
+      () => reading.output().includes('open'),
+      'the other process has the data open',
+      reading,
+    )
 
     const explains = text => {
       assert.ok(text.includes(`process ${reader.pid} still uses it`), text)
@@ -208,7 +241,7 @@ for (const verb of ['ensureRunning', 'install']) {
             // The engine's data goes: from here on another command waits for the uninstall.
             waiting = command(verb)
             const waits = () => waiting.output().includes('waiting for another start')
-            await until(waits, 'the other command waits')
+            await until(waits, 'the other command waits', waiting)
           }
           return defaultRunner(cmd, args, options)
         },
@@ -260,16 +293,15 @@ test(
     }
 
     const check = pc.command('ensureRunning')
-    await until(() => pc.starts().includes(p.trialData), 'the check runs on the empty folder')
+    const checks = () => pc.starts().includes(p.trialData) && pc.enginePid() !== null
+    await until(checks, 'the check runs on the empty folder', check)
     assert.deepEqual(await named(), [aside], 'while the check runs')
 
     process.kill(-check.child.pid, 'SIGKILL')
     await check.ended
     assert.deepEqual(await named(), [aside], 'while the engine of a killed check serves it')
 
-    const engine = `/proc/${readFileSync(p.pidfile, 'utf8').trim()}/cmdline`
-    pc.killEngine()
-    await until(() => !existsSync(engine) || readFileSync(engine, 'utf8') === '', 'it ended')
+    await pc.killEngine()
     assert.deepEqual(await named(), [aside, p.trialData], 'when nothing uses it')
 
     // Between the steps of a check no engine runs: only the lock says that it goes on.

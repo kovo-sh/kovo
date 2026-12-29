@@ -1,0 +1,149 @@
+/**
+ * The lab copy gate against a real engine: a lab with Postgres, and everything the gate refuses. Its siblings:
+ * `lab-copy-gate-mysql-docker.test.ts` and `lab-copy-gate-sqlite-docker.test.ts`; the set-up they share, and how a run
+ * takes its things away: `helpers/lab-copy-gate-rig.ts`.
+ *
+ * Gate: only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image fails.
+ *
+ * @landing-docker-images node:24-bookworm-slim postgres:16-alpine redis:7-alpine
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import type { LabCopyAnswer } from '../src/domain/lab-copies.ts'
+import { LabCopyGate } from '../src/server/runtime/lab-copy-gate/gate.ts'
+import {
+  EGRESS_PROGRAM,
+  NODE,
+  Rig,
+  SOCKET,
+  docker,
+  expectKind,
+  live,
+  named,
+  skip,
+  wholeRound,
+} from './helpers/lab-copy-gate-rig.ts'
+import type { LabShape } from './helpers/lab-copy-gate-rig.ts'
+
+const POSTGRES = 'postgres:16-alpine'
+const REDIS = 'redis:7-alpine'
+
+const POSTGRES_LAB: LabShape = {
+  db: {
+    image: POSTGRES,
+    args: [
+      ...['--env', 'POSTGRES_USER=app', '--env', 'POSTGRES_PASSWORD=lab'],
+      ...['--env', 'POSTGRES_DB=app', '--env', 'POSTGRES_HOST_AUTH_METHOD=trust'],
+    ],
+  },
+  app: ['--user', '1000:1000', '--env', 'DB=postgres'],
+}
+
+describe('the lab copy gate with Postgres', { skip }, () => {
+  let rig: Rig
+  before(async () => {
+    rig = await Rig.open([POSTGRES, REDIS])
+  })
+  after(() => rig?.close())
+
+  const freezeOf = (lab: string): Promise<LabCopyAnswer> => rig.ask({ kind: 'freeze', lab })
+  const kind = async (answer: Promise<LabCopyAnswer>): Promise<string> => (await answer).kind
+
+  /** A gate of the same code in this process, with a state and a record of its own. */
+  const gateHere = (name: string, record: string, freeMemory: () => number) => {
+    const dir = join(rig.root, name)
+    mkdirSync(dir)
+    const recordFile = join(dir, 'labs.json')
+    writeFileSync(recordFile, record)
+    const gate = new LabCopyGate({
+      ...{ socketPath: SOCKET, recordFile, stateDir: dir, helperImage: NODE },
+      ...{ reachNetwork: rig.reachNetwork, egressProgram: readFileSync(EGRESS_PROGRAM, 'utf8') },
+      ...{ freeMemory, log: () => {} },
+    })
+    const never = new AbortController().signal
+    return (request: unknown) => gate.answer(JSON.stringify(request), never)
+  }
+
+  test('an app with Postgres: copied, changed, read and removed', async t => {
+    const lab = await rig.startLab('pg', POSTGRES_LAB)
+    await wholeRound(t, rig, { lab, uid: 1000, database: 'app', port: 5432 })
+  })
+
+  test('refusals of a lab with Postgres leave it running and leave nothing behind', async () => {
+    const lab = await rig.startLab('refused', POSTGRES_LAB)
+    const db = lab.db ?? ''
+    const redis = await rig.container('redis', ['--network', lab.network, REDIS])
+    assert.equal(await kind(freezeOf(rig.record('redis', lab.app, [db, redis]))), 'other_service')
+    assert.equal(await kind(freezeOf(rig.record('only-redis', lab.app, [redis]))), 'other_service')
+    await docker('rm', '--force', '--volumes', redis)
+
+    const extra = { kind: 'freeze', lab: lab.name, image: 'evil' }
+    assert.equal(await kind(rig.ask(extra)), 'malformed_request')
+    assert.equal(await kind(freezeOf(`${rig.tag}-nobody`)), 'lab_not_recorded')
+
+    // On a machine with one byte left.
+    const small = gateHere('small', readFileSync(rig.recordFile, 'utf8'), () => 1)
+    const { frozen } = expectKind(await small({ kind: 'freeze', lab: lab.name }), 'frozen')
+    assert.equal(await kind(small({ kind: 'copy', frozen })), 'too_little_memory')
+    expectKind(await small({ kind: 'remove', what: { kind: 'frozen', frozen } }), 'removed')
+    assert.deepEqual(await named(frozen), [])
+
+    // Postgres empties such a table when it starts after a crash: the copy would start healthy and hold less.
+    const sql = "CREATE UNLOGGED TABLE cache AS SELECT 'kept only while it runs' AS body"
+    await docker('exec', db, 'psql', '--username=app', '--command', sql)
+    const lost = expectKind(await freezeOf(lab.name), 'frozen')
+    assert.equal(await kind(rig.ask({ kind: 'copy', frozen: lost.frozen })), 'copy_differs')
+    const all = { kind: 'remove', what: { kind: 'lab', lab: lab.name } }
+    expectKind(await rig.ask(all), 'removed')
+    assert.deepEqual(rig.journal(lab.name, [lab.app, db]), { paused: [], made: [] })
+    assert.deepEqual(await live(lab), { uid: 1000, balance: '100' })
+    await rig.drop(lab.name, lab.containers, lab.network)
+  })
+
+  test('refusals of what a lab says or mounts', async () => {
+    const kindOf = async (name: string, args: string[], services: string[] = []) => {
+      const app = await rig.idle(name, args)
+      const lab = rig.record(name, app, services)
+      const answer = await freezeOf(lab)
+      assert.deepEqual(rig.journal(lab).made, [])
+      await rig.drop(lab, [app, ...services])
+      return answer.kind
+    }
+    const inMemory = await rig.container('memdb', [
+      ...['--network', rig.gate, '--tmpfs', '/var/lib/postgresql/data'],
+      ...['--env', 'POSTGRES_PASSWORD=lab', POSTGRES],
+    ])
+    // Over TCP, which the server its set-up runs for itself does not listen on.
+    const up = ['exec', inMemory, 'pg_isready', '--quiet', '--host=127.0.0.1']
+    await rig.comes('Postgres in memory', [inMemory], () =>
+      docker(...up).then(
+        () => true,
+        () => false,
+      ),
+    )
+    assert.equal(await kindOf('mem', [], [inMemory]), 'data_in_memory')
+    assert.equal(await kindOf('nothing', []), 'no_database_on_disk')
+    const alias = '$(touch /tmp/owned);--privileged'
+    assert.equal(await kindOf('hostile', ['--network-alias', alias]), 'unsafe_name')
+    assert.equal(
+      await kindOf('bind', ['--volume', `${rig.root}/record:/data`]),
+      'data_on_host_path',
+    )
+    assert.equal(await kindOf('cap', ['--cap-add', 'NET_ADMIN']), 'setting_not_copied')
+    const stopped = await rig.idle('stopped')
+    const plain = rig.record('stopped', stopped)
+    await docker('kill', stopped)
+    assert.equal(await kind(freezeOf(plain)), 'lab_not_running')
+
+    // A container named by anything but its full id spoils the whole record, whatever else is in it.
+    const labOf = (lab: string, container: string) => ({
+      ...{ lab, app: { container, port: 3000 }, services: [], kovo: [] },
+    })
+    const labs = [labOf('good', stopped), labOf('injected', '../../images/x?force=1')]
+    const spoilt = gateHere('spoilt', JSON.stringify({ version: 1, labs }), () => Infinity)
+    for (const { lab } of labs)
+      assert.equal(await kind(spoilt({ kind: 'freeze', lab })), 'record_unreadable')
+  })
+})

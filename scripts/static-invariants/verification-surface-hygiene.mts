@@ -26,9 +26,11 @@ const SPEC = `${SPEC_DIR}/decision-points.mts`
 const SHRINK_CORE = 'scripts/lib/shrink-core.mts'
 const PROVENANCE = 'scripts/lib/proof-gt-bundle-provenance.mts'
 
-/** The real-TCP host-pipeline suites (stems, directly under `tests/`). */
+/** The files of the two real-TCP host-pipeline suites (stems, directly under `tests/`). */
 const HOST_PIPELINE_SUITES: ReadonlySet<string> = new Set([
   'metamorphic-protocol-matrix',
+  'metamorphic-protocol-matrix-rows-2',
+  'metamorphic-protocol-matrix-scenarios',
   'metamorphic-benign-noise-invariance',
 ])
 /** Duplicate suites retired by the cutover whose names do not say `metamorph` (file stems). */
