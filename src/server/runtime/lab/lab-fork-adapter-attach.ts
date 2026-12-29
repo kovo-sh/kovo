@@ -177,7 +177,7 @@ export class AttachLabForks {
 
   constructor(deps: AttachLabForkDeps) {
     this.#deps = deps
-    this.#installed = new InstalledLabCopies(deps.healthTimeoutMs)
+    this.#installed = new InstalledLabCopies(deps.healthTimeoutMs, deps.supervisor.stateDir)
     const ingress = new AttachRunIngress(deps, deps.relayImage, deps.env)
     this.#forks = new LabForkCoordinator<AttachFacts, OriginKey>(
       {
@@ -293,7 +293,7 @@ export class AttachLabForks {
     const live = await withoutPrivateSiblingSqlite(exec, candidates)
     const selected = selectForkDbConnections(live)
     if (selected.kind === 'unavailable') {
-      const holders = live.map(conn => conn.container)
+      const holders = live.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
     }
     const { sql } = selected
@@ -346,6 +346,7 @@ export class AttachLabForks {
       env: template.env,
       extraEnv: {},
       forkUser,
+      primaryUser: template.user,
       mounts: template.mounts,
       networkName: network,
       otherNetworks: template.networks.filter(n => n !== network),

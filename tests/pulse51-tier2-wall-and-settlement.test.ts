@@ -160,8 +160,7 @@ test('3. four sealed effects and two board posts: one lane per effect, open toge
   const [settled] = run.eventsOf(TIER2_JUDGED_EVENT.settled)
   assert.equal(settled?.['argued'], 4)
   assert.equal(settled?.['wallExhausted'], 0)
-  const outcomes = settled?.['outcomes'] as Record<string, number>
-  assert.equal(outcomes['source_excluded.unwitnessed_source_only'], 2)
+  assert.deepEqual(settled?.['outcomes'], { 'abstain.attorney_failed': 4 }, 'a post has no outcome')
 })
 
 test('4. a wall that ends mid-pass, all four reviews open, keeps the settled verdict and records its end once', async t => {
@@ -193,10 +192,9 @@ test('4. a wall that ends mid-pass, all four reviews open, keeps the settled ver
     { errorName, leads, judged, wallExhausted, faulted, outcomes },
     {
       errorName: 'Tier2JudgedWallBudgetExhausted',
-      ...{ leads: 6, judged: 1, wallExhausted: 3, faulted: 0 },
+      ...{ leads: 4, judged: 1, wallExhausted: 3, faulted: 0 },
       outcomes: {
         judged: 1,
-        'source_excluded.unwitnessed_source_only': 2,
         'unsettled.wall_exhausted': 3,
       },
     },

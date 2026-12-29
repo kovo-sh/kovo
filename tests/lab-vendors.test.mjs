@@ -388,7 +388,7 @@ async function bootWith(t, repo, services) {
     kovoProject: 'kovo',
     docker: async args => assert.fail(`no docker call before the vendor check: ${args.join(' ')}`),
     compose: async args => {
-      let rest = args.slice(args.lastIndexOf('-f') + 2)
+      let rest = args.includes('-f') ? args.slice(args.lastIndexOf('-f') + 2) : args
       while (rest[0] === '--env-file') rest = rest.slice(2)
       if (rest[0] === 'config') return { code: 0, stdout: JSON.stringify(model), stderr: '' }
       if (rest[0] === 'version') return { code: 0, stdout: '5.8.1\n', stderr: '' }

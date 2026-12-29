@@ -384,9 +384,11 @@ export class RunSurfaceAdapter {
   /** Raw operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
     const snapshot = this.ledger.snapshot()
+    const anchored = this.ledger.anchoredFiles()
     return surfaceTallyOf({
       snapshot,
-      graph: this.codeGraph.unvisited(this.ledger.anchoredFiles()),
+      graph: this.codeGraph.unvisited(anchored),
+      unread: this.codeGraph.unread(anchored, snapshot.unanchoredSiblingFiles),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       unplaced: this.graphql.unplaced(),
       verbsSent: this.verbsSent,

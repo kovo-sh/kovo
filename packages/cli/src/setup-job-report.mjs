@@ -224,7 +224,8 @@ export function labOutcome(result, data, ctx) {
       return {
         kind: 'pending',
         status: 'lab_file_needed',
-        reason: `The app is chosen. Next, write its lab file: ${result.path} does not exist yet.`,
+        // The record of an older CLI has no `said`.
+        reason: `The app is chosen. Next, write its lab file: ${result.path} does not exist yet.${result.said ?? ''}`,
         fixes: labBootFixes(result, ctx),
         data,
       }

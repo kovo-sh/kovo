@@ -1,19 +1,27 @@
-/** The one provider call of `scripts/flash-dx-eval.mts`: an OpenAI-compatible `/chat/completions` request and its decoder. */
-import type { ReplyChannels } from './flash-dx-eval-graders.mts'
-import { isRecord } from './flash-dx-eval-spec.mts'
+/**
+ * The one provider call of `scripts/flash-dx-eval.mts`: an OpenAI-compatible `/chat/completions` request, its decoder, and
+ * the check that a provider the spec allows served the reply.
+ */
+import type { ProviderRouting } from '../../src/domain/provider.ts'
+import type { CheckFailure, ReplyChannels } from './flash-dx-eval-graders.mts'
+import { isRecord, type ReasoningEffort } from './flash-dx-eval-spec.mts'
 
 export interface CompletionRequest {
   readonly model: string
   readonly system: string
   readonly user: string
   readonly maxOutputTokens: number
-  /** Sent as `reasoning.max_tokens` (`null`: no reasoning cap is sent). */
-  readonly maxReasoningTokens: number | null
+  /** Sent as `reasoning` (`null`: the field is not sent). */
+  readonly reasoning: { readonly max_tokens: number } | { readonly effort: ReasoningEffort } | null
+  /** Sent as OpenRouter's `provider` (`null`: the field is not sent). */
+  readonly provider: ProviderRouting | null
 }
 
 export interface CompletionTelemetry {
   /** The upstream provider's own finish reason, before the gateway normalized it. */
   readonly nativeFinishReason: string | null
+  /** The upstream provider the gateway says served the reply (`provider`); `null` when it named none. */
+  readonly servingProvider: string | null
   readonly promptTokens: number | null
   /** Reasoning tokens included. */
   readonly completionTokens: number | null
@@ -53,6 +61,7 @@ export function decodeChatCompletion(body: unknown): CompletionResult {
     }
   const { content, reasoning, reasoning_content: reasoningContent, tool_calls } = choice.message
   const usage = isRecord(body) && isRecord(body.usage) ? body.usage : {}
+  const servingProvider = isRecord(body) ? stringOrNull(body.provider)?.trim() : undefined
   const details = isRecord(usage.completion_tokens_details) ? usage.completion_tokens_details : {}
   return {
     ok: true,
@@ -62,11 +71,74 @@ export function decodeChatCompletion(body: unknown): CompletionResult {
     // OpenRouter names the channel `reasoning`; DeepSeek's own endpoint names it `reasoning_content`.
     reasoning: stringOrNull(reasoning) ?? stringOrNull(reasoningContent) ?? '',
     toolCalls: toolCallsOf(tool_calls),
+    servingProvider: servingProvider || null,
     promptTokens: numOrNull(usage.prompt_tokens),
     completionTokens: numOrNull(usage.completion_tokens),
     reasoningTokens: numOrNull(details.reasoning_tokens),
     costUsd: numOrNull(usage.cost),
   }
+}
+
+/** Failure class of a reply served by a provider the spec does not allow, or by one the gateway did not name. */
+export const PROVIDER_NOT_ATTESTED = 'provider_not_attested'
+
+/** `StepFun` and `stepfun/fp8` name one provider: `/` starts an endpoint variant, case and punctuation do not count. */
+function providerNameOf(raw: string): { readonly name: string; readonly variant: string } {
+  const [name = '', ...variant] = raw
+    .toLowerCase()
+    .split('/')
+    .map(part => part.replace(/[^a-z0-9]/g, ''))
+  return { name, variant: variant.join('/') }
+}
+
+/**
+ * Whether the reply came from a provider `routing.only` / `routing.ignore` allow; `null` when it did, or neither is set.
+ * Gateways usually name the provider without its endpoint variant, so `only: ["stepfun/fp8"]` proves StepFun, not `fp8`.
+ * In doubt the reply is refused: an ignored variant refuses a bare provider name, and `ignore` matches prefixes both
+ * ways (`google-vertex` refuses `Google`), while `only` needs the served name to start with the allowed one.
+ */
+export function providerFailureOf(
+  routing: ProviderRouting | null,
+  servingProvider: string | null,
+): CheckFailure | null {
+  const { only, ignore } = routing ?? {}
+  if (only === undefined && ignore === undefined) return null
+  const refuse = (detail: string): CheckFailure => ({ failureClass: PROVIDER_NOT_ATTESTED, detail })
+  const served = providerNameOf(servingProvider ?? '')
+  if (served.name === '') return refuse('the response names no serving provider')
+  const sameVariant = (variant: string): boolean =>
+    variant === '' || served.variant === '' || variant === served.variant
+  const label = JSON.stringify(servingProvider)
+  const ignored = ignore?.find(slug => {
+    const { name, variant } = providerNameOf(slug)
+    return (served.name.startsWith(name) || name.startsWith(served.name)) && sameVariant(variant)
+  })
+  if (ignored !== undefined) return refuse(`served by ${label}: provider.ignore has ${ignored}`)
+  const allowed = only?.some(slug => {
+    const { name, variant } = providerNameOf(slug)
+    return served.name.startsWith(name) && sameVariant(variant)
+  })
+  return allowed === false
+    ? refuse(`served by ${label}: provider.only is ${only?.join(', ')}`)
+    : null
+}
+
+export interface ServingProviderCount {
+  /** `null`: replies whose provider the gateway did not name. */
+  readonly provider: string | null
+  readonly calls: number
+}
+
+/** Replies per serving provider, most first. */
+export function servingProviderCounts(
+  replies: readonly Pick<CompletionTelemetry, 'servingProvider'>[],
+): ServingProviderCount[] {
+  const counts = new Map<string | null, number>()
+  for (const { servingProvider } of replies)
+    counts.set(servingProvider, (counts.get(servingProvider) ?? 0) + 1)
+  return [...counts]
+    .map(([provider, calls]) => ({ provider, calls }))
+    .sort((a, b) => b.calls - a.calls)
 }
 
 export function chatCompletionsTransport(
@@ -84,9 +156,8 @@ export function chatCompletionsTransport(
           model: req.model,
           max_tokens: req.maxOutputTokens,
           temperature: 0,
-          ...(req.maxReasoningTokens === null
-            ? {}
-            : { reasoning: { max_tokens: req.maxReasoningTokens } }),
+          ...(req.reasoning === null ? {} : { reasoning: req.reasoning }),
+          ...(req.provider === null ? {} : { provider: req.provider }),
           usage: { include: true },
           messages: [
             ...(req.system ? [{ role: 'system', content: req.system }] : []),

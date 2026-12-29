@@ -55,6 +55,12 @@ function labsIn(file: string): readonly RecordedLab[] | null {
   return labs.every(lab => lab !== null) ? labs : null
 }
 
+/**
+ * The volume through which `kovo lab boot` hands a lab its app's folder (`packages/cli/src/lab-app-mounts.mjs`). A lab file may
+ * give one of its own volumes this name, so the name says nothing without the volume's options (`freeze.ts`).
+ */
+export const appFolderVolumeOf = (lab: LabName): string => `${lab}_kovo-app-folder`
+
 /** Every container of a recorded lab. */
 export const containersOf = ({ app, services, kovo }: RecordedLab): readonly string[] => [
   app.container,

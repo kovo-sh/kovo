@@ -32,9 +32,9 @@ import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factor
 
 /** The scoring objective, verbatim: every session head carries it byte-for-byte. */
 const SCORING_OBJECTIVE_PIN =
-  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; a round without ' +
-  'one can seal the live effect (`effect_policy_open`) policy review requires: seal it once per owner role and defect, ' +
-  'even with no denial. Probe with the ' +
+  'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
+  'can seal the live effect (`effect_policy_open`) for policy review: ' +
+  'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
 describe('kovo-board route in the worker tool docs; the scoring objective is untouched', () => {

@@ -3,14 +3,15 @@
  * lab copy gate, and Kovo's server modules in a container of their own that reaches both (`helpers/installed-lab-driver.ts`).
  * Orders at once overspend a wallet of the racy shop, and that is confirmed on copies; its repaired twin never is. The lab
  * itself takes no order. Without a gate, with a copy that answers in other words or one that is refused, the run is the one
- * it is today; when the gate dies in the middle, nothing false comes out and the lab is frozen again.
+ * it is today; when the gate dies in the middle, nothing false comes out and the lab is frozen again. When the server dies, the
+ * next one that starts has its copies removed, and those of a server that runs on stay.
  *
  * Gate: only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image fails.
  *
  * @landing-docker-images node:24-bookworm-slim postgres:16-alpine mysql:8.4.2
  */
 import assert from 'node:assert/strict'
-import { realpathSync, statSync } from 'node:fs'
+import { mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
@@ -45,6 +46,7 @@ const DATABASES: Readonly<Record<'postgres' | 'mysql', LabShape['db'] & {}>> = {
 describe('an installed lab with its gate and the server', { skip, concurrency: true }, () => {
   for (const db of ['postgres', 'mysql'] as const) describe(db, () => orders(db))
   describe('no copies', withoutCopies)
+  describe('a lost server', serverDies)
   describe('a lost gate', gateDies)
 })
 
@@ -73,10 +75,18 @@ function besideAGate() {
   }
 
   /** The server's side, on the networks an installation gives it: the lab's, the gate's and the copies'. */
-  function server(t: TestContext, lab: Lab, origin: string, gate = 'http://gate:7070'): Server {
+  function server(
+    t: TestContext,
+    lab: Lab,
+    origin: string,
+    gate = 'http://gate:7070',
+    kept: { readonly name: string; readonly stateDir: string } | null = null,
+  ): Server {
     const { uid, gid } = statSync(REPO)
     const modules = realpathSync(join(REPO, 'node_modules'))
-    const name = `${rig.tag}-kovo-${origin.length}-${Math.random().toString(16).slice(2, 10)}`
+    const drawn = `${rig.tag}-kovo-${origin.length}-${Math.random().toString(16).slice(2, 10)}`
+    const name = kept?.name ?? drawn
+    const state = ['--volume', `${kept?.stateDir}:/state`, '--env', 'DRIVER_STATE_DIR=/state']
     return startDriver(t, [
       ...['run', '--rm', '--interactive', '--name', name, '--pull=never', '--init'],
       ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
@@ -84,6 +94,7 @@ function besideAGate() {
       ...[lab.network, rig.gate, rig.reachNetwork].flatMap(net => ['--network', net]),
       ...['--volume', `${REPO}:/kovo:ro`, '--volume', `${modules}:${modules}:ro`],
       ...['--env', 'HOME=/tmp', '--env', 'KOVO_ALLOW_LOCAL_LAB=1'],
+      ...(kept === null ? [] : state),
       ...['--env', `${LAB_COPY_GATE_ENV}=${gate}`, '--workdir', '/kovo', NODE],
       ...['node', '/kovo/tests/helpers/installed-lab-driver.ts', origin],
     ])
@@ -167,6 +178,48 @@ function withoutCopies(): void {
     }
     const today = [false, 'intervening_mutations_not_excluded']
     assert.deepEqual(outcomes, [today, today, today])
+  })
+}
+
+function serverDies(): void {
+  const { theRig, shop, server, over } = besideAGate()
+  test('a server that is killed leaves no copies after the next start, and one that runs on keeps its own', async t => {
+    const rig = theRig()
+    const stateDir = join(rig.root, 'server-state')
+    mkdirSync(stateDir)
+    const named = (name: string) => ({ name: `${rig.tag}-kovo-${name}`, stateDir })
+    const [lost, kept] = [
+      await shop('lost', 'postgres', ['SHOP=racy']),
+      await shop('kept', 'postgres', ['SHOP=repaired']),
+    ]
+    const madeOf = ({ lab }: typeof lost) => rig.journal(lab.name).made.map(({ name }) => name)
+    const first = server(t, lost.lab, lost.origin, undefined, named('first'))
+    const other = server(t, kept.lab, kept.origin, undefined, named('other'))
+    assert.equal((await first.ready()).kind, 'forkable')
+    const before = await other.ready()
+    const others = madeOf(kept)
+    await docker('kill', '--signal', 'KILL', named('first').name)
+    await rig.turnsOver()
+    const left = madeOf(lost)
+    for (const part of ['-keeper', '-app', '-database', '-net'])
+      assert.ok(
+        left.some(name => name.endsWith(part)),
+        `${part} is there after the server is gone`,
+      )
+
+    const next = server(t, lost.lab, lost.origin, undefined, named('next'))
+    await next.start()
+    await rig.comes('the end of what the dead server left', [rig.gate], async () => {
+      return madeOf(lost).length === 0
+    })
+    assert.deepEqual(madeOf(kept), others, 'what a server that runs holds stays')
+    assert.equal((await other.ready()).s0Epoch, before.s0Epoch)
+    const out = await next.prove()
+    assert.equal(out.confirmed, true, out.detail)
+    assert.equal((await other.prove()).reason, 'burst_conserved')
+    await over(lost.lab, next)
+    await over(kept.lab, other)
+    assert.deepEqual(readdirSync(join(stateDir, 'lab-copies')), [])
   })
 }
 

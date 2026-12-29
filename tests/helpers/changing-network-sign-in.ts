@@ -73,7 +73,23 @@ const noToken = (status: number, error: string) => ({
   timeoutMs: 5_000,
 })
 
+/** Once the app has answered the password, the page asks it for something more, and the change costs only that. */
+const askedAfter = (answer: FlowRoute) => ({
+  routes: {
+    'GET /login': {
+      body: `${FORM}${ON_SUBMIT("write('/login', fields).then(() => fetch('/more')).catch(() => {})")}`,
+    },
+    'GET /more': {},
+    'POST /login': answer,
+  },
+  dropped: 'GET /more',
+  timeoutMs: 5_000,
+})
+
 export const SCENES = {
+  password_refused_before_drop: askedAfter({ status: 403, json: { error: 'no_entry' } }),
+  /** What was dropped may have been what signs the account in. */
+  password_taken_before_drop: askedAfter({ json: { next: '/more' } }),
   token_dropped: noToken(403, 'invalid_form_token'),
   /** The app looks at the password first. */
   token_dropped_password_named: noToken(400, 'password_incorrect'),

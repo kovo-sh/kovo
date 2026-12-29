@@ -214,12 +214,15 @@ export function summarizeRun(data, live, reportable) {
     },
     verifiedFindings: verified
       .sort((a, b) => severityRank(b.severity) - severityRank(a.severity))
-      .map(f => ({ id: f.id, severity: canonicalSeverity(f.severity), status: f.status, title: f.title, origin: f.origin, cwe: f.cwe ?? null })),
+      .map(f => ({ id: f.id, severity: canonicalSeverity(f.severity), status: f.status, title: shownTitle(f.title), origin: f.origin, cwe: f.cwe ?? null })),
     liveVerified: liveVerifiedSummary(live),
     sourceOnly: sourceOnlySummary(live),
     reports: (Array.isArray(data?.reports) ? data.reports : []).map(r => ({ id: r.id, version: r.version })),
   }
 }
+
+/** A title without secrets; the server stores it as the scan wrote it. @param {string | undefined} title */
+const shownTitle = title => (title === undefined ? title : redactText(title, { max: Number.POSITIVE_INFINITY }))
 
 function printSummary(ctx, s) {
   ctx.out(`Run       : ${s.id}`)

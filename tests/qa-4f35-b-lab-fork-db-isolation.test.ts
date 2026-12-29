@@ -9,8 +9,8 @@
  * - Several discovered DBs (any servers): all are selected; each server's members map onto that server's clone.
  * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
  * - Beside a server DB, a SQLite file is left out only when fresh inspects prove its container shares no mount and no
- *   network namespace with the primary, which cannot dial it either; a shared, joined, dialable or unreadable one stays
- *   ambiguous (pmr-7bc3a8fd2a43: its grants would be missing from a read of the whole lab).
+ *   network namespace with the primary; a shared, joined or unreadable one stays ambiguous. One the primary may dial is
+ *   left out as a standing gap (pmr-7bc3a8fd2a43: its grants would be missing from a read of the whole lab).
  * - Server engines (Postgres, MySQL, MariaDB, mixed) select and fork as cloned servers; a pair whose two sides are
  *   not one server engine (a SQLite fork, a MySQL live forked as MariaDB) cannot be isolated: the rewrite refuses.
  * - Booted-lab discovery never drops a gap: a second live Postgres whose `_FILE` secret is refused (or a run container
@@ -26,6 +26,7 @@ import { test } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import type { LabDbGap } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { pgForkConnections } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import {
@@ -54,7 +55,7 @@ function forkOutcome(
   env: Record<string, string>,
   extraEnv: Record<string, string>,
 ) {
-  const selected = selectForkDbConnections(conns)
+  const selected = selectForkDbConnections({ conns, gaps: [] })
   if (selected.kind === 'unavailable') return selected
   const forkOf = (live: DbConnection, at: number): DbConnection =>
     live.engine === 'sqlite' ? live : { ...live, database: `kovo_fork_${at}` }
@@ -102,21 +103,24 @@ test('a second DB reached through the libpq user-named default is forked onto it
 })
 
 test('every discovered server DB is selected, whatever the env names; a lone DB is itself', () => {
-  assert.deepEqual(selectForkDbConnections([CANONICAL, LIVE]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [CANONICAL, LIVE], gaps: [] }), {
     kind: 'selected',
-    sql: { kind: 'sql', connections: [CANONICAL, LIVE] },
+    sql: { kind: 'sql', connections: [CANONICAL, LIVE], gaps: [] },
   })
-  assert.deepEqual(selectForkDbConnections([LIVE]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [LIVE], gaps: [] }), {
     kind: 'selected',
-    sql: { kind: 'sql', connections: [LIVE] },
+    sql: { kind: 'sql', connections: [LIVE], gaps: [] },
   })
-  assert.deepEqual(selectForkDbConnections([]), { kind: 'selected', sql: { kind: 'none' } })
+  assert.deepEqual(selectForkDbConnections({ conns: [], gaps: [] }), {
+    kind: 'selected',
+    sql: { kind: 'none' },
+  })
   const sqlite: DbConnection = { engine: 'sqlite', container: 'a'.repeat(64), file: '/data/app.db' }
-  assert.deepEqual(selectForkDbConnections([LIVE, sqlite]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [LIVE, sqlite], gaps: [] }), {
     kind: 'unavailable',
     reason: 'db_connections_ambiguous',
   })
-  assert.deepEqual(selectForkDbConnections([LIVE, { ...LIVE }]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [LIVE, { ...LIVE }], gaps: [] }), {
     kind: 'unavailable',
     reason: 'db_connections_ambiguous',
   })
@@ -128,11 +132,11 @@ test('every discovered server DB is selected, whatever the env names; a lone DB 
     [mysql, mysqlSibling],
     [LIVE, mysql, mariadb],
   ])
-    assert.deepEqual(selectForkDbConnections(conns), {
+    assert.deepEqual(selectForkDbConnections({ conns, gaps: [] }), {
       kind: 'selected',
-      sql: { kind: 'sql', connections: conns },
+      sql: { kind: 'sql', connections: conns, gaps: [] },
     })
-  assert.deepEqual(selectForkDbConnections([mysql, sqlite]), {
+  assert.deepEqual(selectForkDbConnections({ conns: [mysql, sqlite], gaps: [] }), {
     kind: 'unavailable',
     reason: 'db_connections_ambiguous',
   })
@@ -355,7 +359,12 @@ async function selectedBeside(
 }
 
 const selects = (...connections: [DbConnection, ...DbConnection[]]) => ({
-  ...{ kind: 'selected', sql: { kind: 'sql', connections } },
+  ...{ kind: 'selected', sql: { kind: 'sql', connections, gaps: [] as readonly LabDbGap[] } },
+})
+/** The standing gap of the sidecar's SQLite `file`, by its short id whatever names the connection. */
+const unobserved = (file: string): LabDbGap => ({
+  ...{ permanence: 'standing', reason: 'sibling_private_sqlite_unobserved' },
+  detail: `sqlite@${'5'.repeat(12)}: ${file}`,
 })
 
 test('beside a server DB, SQLite private to an unrelated sidecar is no candidate of the fork', async () => {
@@ -384,13 +393,15 @@ test('beside a server DB, SQLite private to an unrelated sidecar is no candidate
   assert.deepEqual((await selectedBeside([LIVE, SIDECAR_DB], ...alone)).selection, selects(LIVE))
 })
 
-test('beside a server DB, SQLite of a service the primary can dial stays ambiguous', async () => {
+test('beside a server DB, SQLite of a service the primary can dial is left out as a standing gap', async () => {
   const on = (...networks: string[]) => ({
     Networks: Object.fromEntries(networks.map(network => [network, {}])),
   })
   const published = { '8080/tcp': [{ HostIp: '0.0.0.0', HostPort: '18080' }] }
   const own = [volumeAt('sidecar-data')]
   const primary = inspectedAs(PRIMARY, 'app-a_default', [volumeAt('app-data')])
+  const gaps = [unobserved('/state/s.db'), unobserved('/state/t.db')]
+  const expected = { kind: 'selected', sql: { kind: 'sql', connections: [LIVE], gaps } } as const
   for (const [what, sidecar, app] of [
     ['one compose network', inspectedAs(SIDECAR, 'app-a_default', own), primary],
     [
@@ -411,8 +422,51 @@ test('beside a server DB, SQLite of a service the primary can dial stays ambiguo
     ],
     ['a network the engine does not name', inspectedAs(SIDECAR, 'pasta', own, on()), primary],
   ] as const) {
-    const { selection } = await selectedBeside([LIVE, SIDECAR_DB], sidecar, app)
-    assert.deepEqual(selection, AMBIGUOUS, what)
+    const byName: DbConnection = { ...SIDECAR_DB, container: SIDECAR.name, file: '/state/t.db' }
+    const { selection } = await selectedBeside([SIDECAR_DB, LIVE, byName], sidecar, app)
+    assert.deepEqual(selection, expected, what)
+    // The primary's own SQLite file beside them is still one database too many.
+    const ofApp: DbConnection = { ...SIDECAR_DB, container: PRIMARY.id }
+    const mixed = await selectedBeside([LIVE, ofApp, SIDECAR_DB], sidecar, app)
+    assert.deepEqual(mixed.selection, AMBIGUOUS, what)
+  }
+  // A gap beside no database at all never reads as a stack without one.
+  assert.deepEqual(selectForkDbConnections({ conns: [], gaps }), AMBIGUOUS)
+})
+
+test('beside a server DB, a tmpfs in both containers is no mount they share', async () => {
+  const podman = { Type: 'tmpfs', Source: 'tmpfs', Destination: '/tmp', RW: true }
+  const docker = { ...podman, Source: '' }
+  const bare = { Type: 'tmpfs', Destination: '/tmp' }
+  const mariadb: DbConnection = { ...LIVE, engine: 'mariadb' }
+  const gaps = [unobserved('/state/s.db')]
+  for (const server of [LIVE, mariadb])
+    for (const ofPrimary of [podman, docker, bare])
+      for (const ofSidecar of [podman, docker, bare]) {
+        const { selection } = await selectedBeside(
+          [server, SIDECAR_DB],
+          inspectedAs(SIDECAR, 'app-a_default', [ofSidecar, volumeAt('sidecar-data')]),
+          inspectedAs(PRIMARY, 'app-a_default', [volumeAt('app-data'), ofPrimary]),
+        )
+        const expected = { kind: 'selected', sql: { kind: 'sql', connections: [server], gaps } }
+        assert.deepEqual(selection, expected, JSON.stringify([ofPrimary, ofSidecar]))
+      }
+  // Beside those tmpfs mounts, one mount both may have still keeps the file; only the type tells a tmpfs.
+  const unknown = { Type: 'other', Source: '/srv/data', Destination: '/state' }
+  const named = { ...unknown, Source: 'tmpfs' }
+  for (const [ofPrimary, ofSidecar] of [
+    [volumeAt('shared'), volumeAt('shared')],
+    [bindOf('/srv/data'), bindOf('/srv/data')],
+    [bindOf('/srv'), unknown],
+    [unknown, unknown],
+    [named, named],
+  ]) {
+    const { selection } = await selectedBeside(
+      [LIVE, SIDECAR_DB],
+      inspectedAs(SIDECAR, 'app-a_default', [podman, ofSidecar]),
+      inspectedAs(PRIMARY, 'app-a_default', [podman, ofPrimary]),
+    )
+    assert.deepEqual(selection, AMBIGUOUS, JSON.stringify([ofPrimary, ofSidecar]))
   }
 })
 
@@ -469,6 +523,8 @@ test('beside a server DB, SQLite of a container the engine does not settle stays
     inspectedAs(SIDECAR, 'bridge', 'none'),
     inspectedAs(SIDECAR, 'bridge', [{ Type: 'volume', Destination: '/state' }]),
     inspectedAs(SIDECAR, 'bridge', [{ Type: 'bind', Destination: '/state' }]),
+    inspectedAs(SIDECAR, 'bridge', [{ Type: 'other', Destination: '/state' }]),
+    inspectedAs(SIDECAR, 'bridge', [{ Source: 'tmpfs', Destination: '/tmp' }]),
     { ...apart, Id: '6'.repeat(64), Name: '/other' },
   ]
   for (const sidecar of unreadable) {

@@ -202,7 +202,7 @@ async function proveCell(
   route: Route,
 ) {
   const origin = await serveTarget(t, protocol, twin)
-  const kis = loopbackKisCapture(origin, MATRIX_PERSONAS)
+  const kis = loopbackKisCapture(t, origin, MATRIX_PERSONAS)
   const { host, factLog } = loopbackProveHost(t, origin, MATRIX_PERSONAS, {
     kernelSnapshots: kis.port,
     oobCustody: oobPort(origin),

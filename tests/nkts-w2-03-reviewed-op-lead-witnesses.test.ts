@@ -161,7 +161,7 @@ describe('LeadWitnesses', () => {
     assert.equal(decide({ kind: 'unreadable' }), 'snapshot_unresolved')
   })
 
-  test('a readable veto still refuses a partial set, and the board post on that object is excluded', () => {
+  test('a readable veto still refuses a partial set, and the board post on that object gets no decision', () => {
     assert.equal(decide(setOf([LIVE, publicObject])), 'anonymous_public_object')
     const boardOn = (witnesses: LeadWitnesses) =>
       intakeOf({
@@ -183,8 +183,8 @@ describe('LeadWitnesses', () => {
           ],
         },
       }).map(e => (e.kind === 'excluded' ? e.reason : e.kind))
-    assert.deepEqual(boardOn(setOf([LIVE, publicObject])), ['refused', 'unwitnessed_source_only'])
-    assert.deepEqual(boardOn(setOf([LIVE])), ['snapshot_unresolved', 'unwitnessed_source_only'])
+    assert.deepEqual(boardOn(setOf([LIVE, publicObject])), ['refused'])
+    assert.deepEqual(boardOn(setOf([LIVE])), ['snapshot_unresolved'])
   })
 
   test('the production pass opens no conversation on a live effect whose alternate cannot be read back', async t => {

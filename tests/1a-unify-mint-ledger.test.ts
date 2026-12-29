@@ -60,7 +60,7 @@ async function prove(t: TestContext, { script, guard = 'none', roster = [OLGA, M
       return [404, { error: 'not_found' }]
     return [200, { id: item.id, note: item.note }]
   })
-  const kis = loopbackKisCapture(origin, roster)
+  const kis = loopbackKisCapture(t, origin, roster)
   const { host, counters } = loopbackProveHost(t, origin, roster, { kernelSnapshots: kis.port })
   const out = await kis.prove(host, { oracle: 'tenancy_canary', mode: 'read', script })
   assert.equal(out.confirmed, false, JSON.stringify(out))

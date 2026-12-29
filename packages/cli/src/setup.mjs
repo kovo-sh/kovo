@@ -26,6 +26,9 @@ import {
   stoppedData,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
+import { settleBefore } from './nested-labs.mjs'
+import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
+import { labRecorded } from './setup-revival.mjs'
 import { pickNamedApp } from './named-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
@@ -34,7 +37,8 @@ import {
   chooseLinuxRuntime, ENGINE_RESTARTED, limitsBeforeLab, runtimeFlag, scanWorkerOutcome, stopSandboxBeforeReset, withNote,
 } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { recoverSandbox } from './setup-sandbox-gone.mjs'
+import { forgetGoneDocker, recoverSandbox } from './setup-sandbox-gone.mjs'
+import { recordStartedStack } from './stack-fingerprint.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
@@ -261,6 +265,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
     reset(home, ctx.now())
+    // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
+    recordStartedStack(home, null)
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
   }
@@ -425,12 +431,25 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, deadline, announce, reader)
     if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   }
-  if (isPassed(state.steps.start)) state = await stopLeftLabs(local, home, state, deps, say)
+  if (isPassed(state.steps.start)) {
+    state = await stopLeftLabs(local, home, state, deps, say)
+    const settled = await settleBefore(local, () => deps.labEngine(local, home), home, labRecorded(state))
+    settled.said.forEach(say)
+    // The proof is from before that.
+    if (settled.stopped.length > 0) live = { ...live, lab: 'unproven' }
+  }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
-  const lab =
-    live.lab === 'proven'
-      ? { kind: 'live', warnings: takeRestoreWarnings(home, state, ctx.now()) }
-      : await reviveLab(local, home, state, deps, deadline, announce, reader)
+  /** The app folder of a lab that the user stopped and does not want back now: setup goes on without it. @type {string | null} */
+  let rests = null
+  const mayStart = async repo => interactive && keyPrompt.kind === 'none' && rests === null && (await askToStartLab(deps, home, repo))
+  const bringLabBack = async () => {
+    const back = await reviveLab(local, home, state, deps, deadline, announce, reader)
+    if (back.kind !== 'stopped') return back
+    if (await mayStart(back.repo)) return reviveLab(local, home, state, deps, deadline, announce, reader)
+    rests = back.repo
+    return { kind: 'live', warnings: [] }
+  }
+  const lab = live.lab === 'proven' ? { kind: 'live', warnings: takeRestoreWarnings(home, state, ctx.now()) } : await bringLabBack()
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab, labReturn(home, state, ctx.now()))
   if (isPassed(state.steps.lab_boot)) over('lab_boot')
   tellLabWarnings(lab.warnings)
@@ -443,7 +462,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
       const started = await reviveStack(local, home, state, deps, deadline, announce, reader)
       if (started.kind !== 'live') return { kind: 'kovo_down', started }
       over('start')
-      const back = await reviveLab(local, home, state, deps, deadline, announce, reader)
+      const back = await bringLabBack()
       if (back.kind === 'live') over('lab_boot')
       return back.kind === 'live' ? back : { kind: 'lab_down', lab: back }
     },
@@ -502,6 +521,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         break
       }
       case 'runtime': {
+        await forgetGoneDocker(local, home)
         const job = await installSandbox()
         if (job.kind === 'running') return emitRunning(emit, state, step, job.poll)
         outcome = runtimeOutcome(job.result)
@@ -568,7 +588,12 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         }
         const repo = state.app.path
         await dropReadyOfDownLab(local, home, state, repo, deps, deadline, 'setup')
-        const task = await setupLabTask(local, home, state, repo, deps)
+        let task = await setupLabTask(local, home, state, repo, deps)
+        if (task.kind === 'stopped' && (await mayStart(repo))) task = await setupLabTask(local, home, state, repo, deps)
+        if (task.kind === 'stopped') {
+          outcome = labStopped(repo)
+          break
+        }
         if (task.kind === 'ask') {
           const fixes = [remediation('Boot the lab once its files are written', LAB_BOOT)]
           outcome = { kind: 'pending', status: 'ok', reason: task.reason, fixes }
@@ -635,7 +660,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
   // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
   // before the lab answers again.
   if (!revivedOnly) {
-    const after = await reviveLab(local, home, state, deps, deadline, announce, reader)
+    const after = await bringLabBack()
     if (after.kind !== 'live') return emitLabRevival(emit, state, after, labReturn(home, state, ctx.now()))
     over('lab_boot')
     tellLabWarnings(after.warnings)
@@ -657,6 +682,10 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
   if (keyReceived(home)) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
+  }
+  if (rests !== null) {
+    const { message, next, live: stopped, fixes } = labStoppedAnswer(rests)
+    return emit('needs_human', message, { ...stoppedData(state, next), live: stopped }, [...fixes, ...skippedFixes(state)], workerWarnings)
   }
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.
   const { dashboardUrl } = state.steps.ready.details

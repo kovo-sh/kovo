@@ -21,6 +21,8 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import yaml from 'js-yaml'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { markCopyDue } from '../packages/cli/src/lab-files.mjs'
+import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { stepsWithin } from '../packages/cli/src/path-containment.mjs'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
@@ -50,9 +52,10 @@ function folders(t) {
 
 /**
  * A lab whose lab file Compose turns into `web` and `db` with these mounts. `calls`: what Compose was asked to do, each with the model
- * it read; `engine.ran`: the containers of the last start, as `docker inspect` tells their mounts.
+ * it read; `engine.ran`: the containers of the last start, as `docker inspect` tells their mounts. `copy`: where the engine has a copy
+ * of the app, if it has; `kind`: what the source of the lab says it is, when the path does not tell.
  */
-function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null }) {
+function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null, kind = null }) {
   const at = folders(t)
   const { repo, write } = at
   const home = join(at.top, 'kovo-home')
@@ -110,7 +113,7 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null 
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
       if (cmd.startsWith('ps -aq --filter') && cmd.endsWith(`project=${project}`))
         return ok(state.ran === null ? '' : `${LAB_ID}\n`)
-      if (cmd.startsWith('inspect --type container') && cmd.includes('.Mounts}}]'))
+      if (cmd.startsWith('inspect --type container') && cmd.includes('{{json .Mounts}}'))
         return ok(`${JSON.stringify(state.ran ?? ['web', []])}\n`)
       if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
         return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
@@ -126,8 +129,7 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null 
     registerLabVendorRoutes: { hosts: [] },
     workspaceData: { projects: [] },
   }
-  const labSource = async () =>
-    copy === null ? { kind: 'host', path: repo } : { kind: 'distro', path: copy }
+  const labSource = async () => ({ kind: kind ?? (copy === null ? 'host' : 'distro'), path: root })
   const both = { repo, engine, home, labSource, onProgress: () => {} }
   const boot = () =>
     labBoot(
@@ -340,6 +342,37 @@ test('where the engine has a copy of the app every mount goes through the volume
       [[['app', 'data', '/data']], [['app', 'seed.sql', '/s']]],
     )
   }
+})
+
+test('a copy at the same path as the app, as in the VM on a Mac, counts as one too', async t => {
+  const volumes = { web: [['data', '/data', true]], db: [['seed.sql', '/s', true]] }
+  const app = lab(t, { volumes, kind: 'vm' })
+  for (const start of [app.boot, app.restore]) {
+    isReady(await start())
+    assert.deepEqual(
+      [app.started('web'), app.started('db')],
+      [[['app', 'data', '/data']], [['app', 'seed.sql', '/s']]],
+    )
+  }
+  const { restore: spec, ...record } = readLabRecord(app.home, app.project)
+  assert.equal(spec.copied, true)
+  const live = () => labLive(clock, app.engine, app.home, app.repo, async () => true, 0)
+  const bound = { Type: 'bind', Source: join(app.repo, 'data'), Destination: '/data', RW: false }
+  app.state.ran = ['web', [bound]]
+  assert.match((await live()).reason, /An older Kovo started the lab/)
+
+  // The record of an older Kovo does not say it: the lab stays as it is until something asks where the engine reads the app.
+  const { copied: _, ...older } = spec
+  writeLabRecord(app.home, app.project, { ...record, restore: older })
+  assert.deepEqual(await live(), { kind: 'live' })
+  markCopyDue(app.home, app.project)
+  isReady(await app.restore())
+  assert.deepEqual(app.started('web'), [['app', 'data', '/data']])
+
+  const own = lab(t, { volumes })
+  isReady(await own.boot())
+  assert.deepEqual(own.started('web'), [['bind', 'data', '/data']])
+  assert.equal(readLabRecord(own.home, own.project).restore.copied, false)
 })
 
 test('a lab file may not use the name of the volume', async t => {

@@ -31,6 +31,9 @@
     "RedactedWireBody": {
       "ownerFile": "src/server/core/redact/redact-heuristic.ts"
     },
+    "ShownText": {
+      "ownerFile": "src/server/app/export/reproduction/shown-text.ts"
+    },
     "KernelConfirmedVerdict": {
       "ownerFile": "src/server/kernel/spi.ts",
       "minter": "mintKernelConfirmedVerdict",

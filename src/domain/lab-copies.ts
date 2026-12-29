@@ -122,6 +122,11 @@ export type LabCopyAnswer =
        * nobody looked whether they are whole, and `read` does not show them. The lab's own text: untrusted.
        */
       readonly leftOut: readonly string[]
+      /**
+       * SQLite databases of the app that SQLite's own check could not look at whole, because it needs something only the app has,
+       * such as a sort order of its own. A copy has them as they are. The lab's own text: untrusted.
+       */
+      readonly notChecked: readonly string[]
     }
   | {
       readonly kind: 'copied'

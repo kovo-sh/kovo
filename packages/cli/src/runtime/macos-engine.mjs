@@ -8,6 +8,7 @@ import { NOT_RESTARTED } from './sick-vm.mjs'
 
 /**
  * @typedef {import('./macos-host.mjs').ExecResult} ExecResult
+ * @typedef {import('./last-docker.mjs').LastDocker} LastDocker
  * @typedef {import('./macos-host.mjs').MacPaths} MacPaths
  * @typedef {import('./macos-host.mjs').Ready} Ready
  * @typedef {import('./macos-host.mjs').Reuse} Reuse
@@ -60,8 +61,22 @@ export function macDockerSockets(ctx) {
   ]
 }
 
-/** Candidate engine endpoints in priority order (deduplicated). @returns {Promise<Endpoint[]>} */
-async function candidateEndpoints(ctx) {
+/**
+ * The endpoints where Kovo's Docker may be, in priority order (deduplicated): all for a first setup, else only those of the Docker
+ * that Kovo last ran in. Kovo's own socket is Kovo's own Docker, also when DOCKER_HOST or a docker context names it.
+ * @param {RuntimeCtx} ctx @param {LastDocker} last @returns {Promise<Endpoint[]>}
+ */
+export async function candidateEndpoints(ctx, last) {
+  // It may answer there although no variable or context of this shell names it.
+  if (last.kind === 'users' && last.host !== null) return [{ host: last.host, source: last.engine }]
+  const own = `unix://${macPaths(ctx).kovoSocket}`
+  const all = (await everyEndpoint(ctx)).map(e => (e.host === own ? { ...e, source: KOVO_ENGINE_SOURCE } : e))
+  if (last.kind === 'none') return all
+  return all.filter(({ host }) => (host === own) === (last.kind === 'own'))
+}
+
+/** @param {RuntimeCtx} ctx @returns {Promise<Endpoint[]>} */
+async function everyEndpoint(ctx) {
   const out = []
   const host = ctx.env.DOCKER_HOST?.trim()
   if (host) out.push({ host, source: 'DOCKER_HOST' })
@@ -101,10 +116,10 @@ const said = res => firstLine(res.stderr) || firstLine(res.stdout) || (res.code 
  * because its client lacks buildx, or has a compose or buildx too old for a lab: Kovo repairs the client instead
  * ({@link repairClient}). It does the same for Kovo's own VM when docker or compose does not run: that says nothing about the VM.
  * An engine of the user's without compose is passed over.
- * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {DockerCli[]} clis @returns {Promise<EngineProbe>}
+ * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {DockerCli[]} clis @param {LastDocker} last @returns {Promise<EngineProbe>}
  */
-export async function probeEngine(ctx, paths, clis) {
-  const endpoints = await candidateEndpoints(ctx)
+export async function probeEngine(ctx, paths, clis, last) {
+  const endpoints = await candidateEndpoints(ctx, last)
   log(ctx, `engine candidates: ${endpoints.map(e => `${e.source}=${e.host}`).join(', ') || 'none'}`)
   for (const endpoint of endpoints) {
     /** @type {NeedsProgram | null} what is missing for the client that got furthest */

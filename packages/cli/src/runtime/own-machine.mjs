@@ -16,6 +16,9 @@ const MACHINES = new Map([[VM_ENGINE, VM], [KOVO_ENGINE_SOURCE, VM], ['wsl-kovo'
 /** What the machine of this engine is called; null when Kovo has none there. @param {string} engine @returns {string | null} */
 export const machineOf = engine => MACHINES.get(engine) ?? null
 
+/** Kovo's own sandbox, with or without a machine, and not a Docker the user already had. @param {string} engine */
+export const isKovosEngine = engine => MACHINES.has(engine) || engine === 'kovo-rootless-docker'
+
 /** The machine Kovo would have on this system. @param {{ platform: string }} ctx */
 export const machineHere = ({ platform }) => (platform === 'win32' ? DISTRO : VM)
 

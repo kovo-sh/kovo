@@ -99,7 +99,7 @@ async function failedSignIn(exchange: CapturedExchange, over: Partial<FailedSign
     observer: {
       settleCustody: async () => ({
         ...{ exchanges: [exchange], truncated: false, sinceTyped },
-        sinceNetworkChange: [exchange],
+        ...{ beforeNetworkChange: [], sinceNetworkChange: [exchange] },
       }),
     },
     blocks: {

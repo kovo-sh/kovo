@@ -85,6 +85,7 @@ function harness(t: TestContext, opts: EngineOptions) {
       {
         ...{ runId: 'run-p31', primary: PRIMARY, mounts },
         ...{ forkUser: '1000:1000', imageName: 'kovo-relay:local' },
+        primaryUser: { kind: 'non_root', user: '1000:1000' },
         mountCache: new LabForkMountCache(),
       },
       { held, clones },

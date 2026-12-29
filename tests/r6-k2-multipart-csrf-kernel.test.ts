@@ -90,8 +90,7 @@ function payload(requestHeaders: Record<string, string>, requestBody: string): u
   const ex = { ...arm, pathAndQuery: '/p', status: 200, requestHeaders, requestBody }
   const av = sealArms([ex as never], {
     decodeJson: t => JSON.parse(t) as unknown,
-    isAccepted: () => true,
-    isStructuredFailure: () => false,
+    accepted: () => true,
     writeAccepted: () => true,
     responseJsonReading: () => ({ kind: 'observed', value: undefined }),
     formFields: () => assert.fail('urlencoded reader'),

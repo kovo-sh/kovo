@@ -400,7 +400,13 @@ export async function sqliteFilesIn(stream: AsyncIterable<Buffer>): Promise<stri
 /** What SQLite keeps beside a database while it is open: committed rows may be in no other place. */
 export const SQLITE_SIDE_FILES = ['-wal', '-journal'] as const
 
-/** The SQLite database at `file` in a reader container, once SQLite itself finished what was cut off. */
+/**
+ * Has SQLite finish what was cut off. Opened for writing once: the readers after it run side by side, and of several that open
+ * a database with a write-ahead log at once, one may find it locked; without such a log none can.
+ */
+const SETTLE = 'SELECT count(*) FROM sqlite_schema; PRAGMA journal_mode = DELETE'
+
+/** The SQLite database at `file` in a reader container, settled ({@link SETTLE}). */
 async function settledSqlite(
   engine: Engine,
   reader: string,
@@ -409,9 +415,7 @@ async function settledSqlite(
 ): Promise<{ readonly conn: DbConnection; readonly run: (sql: string) => Promise<string> }> {
   const conn: DbConnection = { engine: 'sqlite', container: reader, file }
   const { run } = await opened(engine, conn, signal)
-  // Opened for writing once. The readers after it run side by side, and of several that open a database with a write-ahead
-  // log at once, one may find it locked; without such a log none can.
-  await run('SELECT count(*) FROM sqlite_schema; PRAGMA journal_mode = DELETE', 'write')
+  await run(SETTLE, 'write')
   return { conn, run }
 }
 
@@ -427,19 +431,61 @@ export async function sqliteRows(
   return databaseRows(engine, conn, name, 'text', signal)
 }
 
-/** Whether SQLite finds nothing wrong with the database at `file` in a reader container. */
-export async function sqliteIsWhole(
+/**
+ * What SQLite's own check says of a database. `not_checked`: the check needs something that only the app has, such as a sort
+ * order the app registers for an index, so SQLite could not look at all of it and found nothing wrong in the rest.
+ */
+export type SqliteCheck = 'whole' | 'damaged' | 'not_checked'
+const isSqliteCheck = (said: string): said is SqliteCheck =>
+  said === 'whole' || said === 'damaged' || said === 'not_checked'
+
+/**
+ * Prints the {@link SqliteCheck} of the file named by its argument. SQLite's codes: 11 and 26 say that the file itself is
+ * broken or none of SQLite's, 1 that a statement cannot be run. Any other is a fault of the reader and ends it. Where the check
+ * of the whole file cannot be run, each table is checked for itself.
+ */
+const CHECK = `
+const { DatabaseSync } = require('node:sqlite')
+const codeOf = err => err.errcode & 255
+const saysDamaged = err => codeOf(err) === 11 || codeOf(err) === 26
+const check = (db, of) => {
+  try {
+    const rows = db.prepare('PRAGMA integrity_check' + of).all()
+    return rows.every(row => row.integrity_check === 'ok') ? 'whole' : 'damaged'
+  } catch (err) {
+    if (saysDamaged(err)) return 'damaged'
+    if (codeOf(err) === 1) return 'not_checked'
+    throw err
+  }
+}
+const checked = file => {
+  let db
+  try {
+    db = new DatabaseSync(file)
+    db.exec('${SETTLE}')
+  } catch (err) {
+    if (saysDamaged(err)) return 'damaged'
+    throw err
+  }
+  const whole = check(db, '')
+  if (whole !== 'not_checked') return whole
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()
+  const each = tables.map(({ name }) => check(db, '("' + name.replaceAll('"', '""') + '")'))
+  return each.includes('damaged') ? 'damaged' : 'not_checked'
+}
+console.log(checked(process.argv[1]))`
+
+/** What SQLite says of the database at `file` in a reader container. */
+export async function sqliteCheckOf(
   engine: Engine,
   reader: string,
   file: string,
   signal: AbortSignal,
-): Promise<boolean> {
-  try {
-    const { run } = await settledSqlite(engine, reader, file, signal)
-    return (await run('PRAGMA integrity_check')).trim() === 'ok'
-  } catch (err) {
-    // SQLite cannot even open it.
-    if (err instanceof ClientEnded) return false
-    throw err
-  }
+): Promise<SqliteCheck> {
+  const cmd = ['node', '--experimental-sqlite', '-e', CHECK, '--', file]
+  const { exitCode, stdout } = await engine.exec(reader, { cmd, env: ['NODE_OPTIONS='] }, signal)
+  if (exitCode !== 0) throw new ClientEnded(exitCode)
+  const said = stdout.trim()
+  if (isSqliteCheck(said)) return said
+  throw new Error('the check of a SQLite file gave no answer')
 }

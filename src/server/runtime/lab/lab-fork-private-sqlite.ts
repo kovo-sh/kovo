@@ -1,22 +1,25 @@
 /**
  * The live databases a fork has to redirect (`layer: runtime`, asked by both fork adapters before
- * `selectForkDbConnections`): beside a database server, a SQLite file inside a sibling the primary cannot reach is that
- * sibling's own state, not one of the app's databases. A sibling the primary can dial may answer from that file (the
- * grants of an authorization service), and a fork that left it out would read as the whole lab without them. So it is
- * left out only once a fresh `inspect` of both containers proves all of:
+ * `selectForkDbConnections`): beside a database server, a SQLite file inside a sibling is that sibling's own state, not
+ * one of the app's databases, once a fresh `inspect` of both containers proves all of:
  *
  *   - its container is not the primary;
- *   - they share no volume, and no mount source of one is, holds or lies in a mount source of the other;
+ *   - they share no volume, and no mount source of one is, holds or lies in a mount source of the other (a tmpfs is
+ *     always its container's own);
  *   - each runs in a network namespace whose owner is known, and not in the same one: a backend on
- *     `network_mode: "service:<front>"` may hold the app's own database;
- *   - the primary cannot dial it: one of them has no network, or they share none, neither runs in the host's, and the
- *     sibling publishes no port.
+ *     `network_mode: "service:<front>"` may hold the app's own database.
+ *
+ * The fork then goes without that file. If the primary may dial the sibling (they share a network, one runs in the
+ * host's, or the sibling publishes a port), the app may still answer from it (the grants of an authorization service):
+ * the file is a standing gap, so no read of the fork passes for the whole lab. If it cannot, nothing is missing.
  *
  * Whatever the engine does not settle keeps the file among the candidates, so the selection stays ambiguous.
  */
 import { posix } from 'node:path'
 import { z } from 'zod'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
+import { shortId } from './lab-db-anchor.ts'
+import type { LabDbGap } from './lab-db-anchor.ts'
 import { isClonedServerEngine } from './lab-fork-cloned-server.ts'
 import { overlaps } from './lab-fork-pg-mounts.ts'
 import { netnsOwnerOf } from './lab-netns-owner.ts'
@@ -25,9 +28,9 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const mountDoc = z
   .object({ Type: z.string(), Name: z.string().optional(), Source: z.string().optional() })
-  // A volume without a name, or a bind without a source, cannot be compared with any other mount.
-  .refine(({ Type, Name, Source }) =>
-    Type === 'volume' ? Boolean(Name) : Type !== 'bind' || Boolean(Source),
+  // A volume without a name, or any other mount but a tmpfs without a source, cannot be compared with another mount.
+  .refine(
+    ({ Type, Name, Source }) => Type === 'tmpfs' || Boolean(Type === 'volume' ? Name : Source),
   )
 
 const reachDoc = z.object({
@@ -71,9 +74,13 @@ async function reachOf(
   }
 }
 
+/** The mounts another container may have too: a tmpfs is its container's own, though Podman gives each one a `Source`. */
+const shareableMounts = ({ mounts }: ContainerReach) =>
+  mounts.filter(({ Type }) => Type !== 'tmpfs')
+
 const sharesMount = (a: ContainerReach, b: ContainerReach): boolean =>
-  a.mounts.some(({ Name: name = '', Source: source = '' }) =>
-    b.mounts.some(
+  shareableMounts(a).some(({ Name: name = '', Source: source = '' }) =>
+    shareableMounts(b).some(
       other =>
         (name !== '' && other.Name === name) ||
         (source !== '' &&
@@ -87,6 +94,8 @@ function apartInNetwork(a: ContainerReach, b: ContainerReach): boolean {
   const both = [a, b]
   // `ns:<path>` (Podman) names a namespace without its owner.
   if (both.some(({ networkMode }) => networkMode.startsWith('ns:'))) return false
+  // The host's own is one namespace, whichever containers run in it.
+  if (both.every(({ networkMode }) => networkMode === 'host')) return false
   const ofA = netnsOwnerOf(a, both)
   const ofB = netnsOwnerOf(b, both)
   return ofA !== null && ofB !== null && ofA !== ofB
@@ -104,6 +113,12 @@ function mayDial(app: ContainerReach, sibling: ContainerReach): boolean {
   return app.networks.some(network => sibling.networks.includes(network))
 }
 
+/** The databases a fork may redirect, and those it goes without although its app may read them. */
+export interface ForkDbCandidates {
+  readonly conns: readonly DbConnection[]
+  readonly gaps: readonly LabDbGap[]
+}
+
 /** `conns` without each SQLite file private to a sibling of `primary`; without a database server, `conns` as they are. */
 export async function withoutPrivateSiblingSqlite(
   exec: Pick<DbPlantExecutor, 'run'>,
@@ -112,7 +127,7 @@ export async function withoutPrivateSiblingSqlite(
     readonly conns: readonly DbConnection[]
     readonly signal: AbortSignal
   },
-): Promise<readonly DbConnection[]> {
+): Promise<ForkDbCandidates> {
   const { primary, conns, signal } = input
   const { id, name } = primary
   const holders = new Set(
@@ -120,7 +135,7 @@ export async function withoutPrivateSiblingSqlite(
       engine === 'sqlite' && container !== id && container !== name ? [container] : [],
     ),
   )
-  if (holders.size === 0 || !conns.some(isClonedServerEngine)) return conns
+  if (holders.size === 0 || !conns.some(isClonedServerEngine)) return { conns, gaps: [] }
   const read = async (ref: string): Promise<ContainerReach | null> => {
     try {
       return await reachOf(exec, ref, signal)
@@ -132,13 +147,22 @@ export async function withoutPrivateSiblingSqlite(
     }
   }
   const [app, ...siblings] = await Promise.all([id, ...holders].map(read))
-  if (app === null || app === undefined || app.name !== name) return conns
-  const apart = new Set<string>()
+  if (app === null || app === undefined || app.name !== name) return { conns, gaps: [] }
+  const apart = new Map<string, { readonly id: string; readonly dialable: boolean }>()
   for (const [at, holder] of [...holders].entries()) {
     const sibling = siblings[at] ?? null
     if (sibling === null || sibling.id === app.id) continue
     if (sharesMount(app, sibling) || !apartInNetwork(app, sibling)) continue
-    if (!mayDial(app, sibling)) apart.add(holder)
+    apart.set(holder, { id: sibling.id, dialable: mayDial(app, sibling) })
   }
-  return conns.filter(({ engine, container }) => engine !== 'sqlite' || !apart.has(container))
+  const gaps = conns.flatMap((conn): LabDbGap[] => {
+    const holder = conn.engine === 'sqlite' ? apart.get(conn.container) : undefined
+    if (conn.engine !== 'sqlite' || holder?.dialable !== true) return []
+    const detail = `sqlite@${shortId(holder.id)}: ${conn.file}`
+    return [{ permanence: 'standing', reason: 'sibling_private_sqlite_unobserved', detail }]
+  })
+  return {
+    conns: conns.filter(({ engine, container }) => engine !== 'sqlite' || !apart.has(container)),
+    gaps,
+  }
 }

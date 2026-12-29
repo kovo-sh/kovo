@@ -95,7 +95,7 @@ export const labForkDbSnapshots: ForkDbSnapshotBinder = fork => {
       return bindLabCopySnapshotPort(sql.read)
     case 'bound': {
       const exec = forkBoundExecutor(guestQueriesReported(sql.dbExecutor), lifetime)
-      const port = bindForkDbSnapshotPort({ exec, conns: sql.connections })
+      const port = bindForkDbSnapshotPort({ exec, conns: sql.connections, gaps: sql.gaps })
       if (port.kind === 'bound') lifetime.onBeforeTeardown(() => port.drainSessions('all'))
       return port
     }

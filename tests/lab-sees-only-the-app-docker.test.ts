@@ -78,7 +78,7 @@ function appLab(
   const top = mkdtempSync(join(tmpdir(), 'kovo-lab-sees-'))
   const [repo, beside, home] = [join(top, 'app'), join(top, 'beside'), join(top, 'home')]
   const project = `kovo-lab-sees-${randomBytes(4).toString('hex')}`
-  const write = (rel: string, text: string) => {
+  const write = (rel: string, text: string | Buffer) => {
     mkdirSync(dirname(join(repo, rel)), { recursive: true })
     writeFileSync(join(repo, rel), text)
   }
@@ -178,6 +178,39 @@ function appLab(
     ...{ mountsOf, args, bound, onDownload },
   }
 }
+
+test('a service gets the secrets and configs that move and those that stay', it, async t => {
+  const lab = appLab(
+    t,
+    `services:
+  web:
+    init: true
+    image: IMAGE
+    command: ['sleep', '600']
+    volumes: ['../data:/data']
+  db:
+    init: true
+    image: IMAGE
+    command: ['sh', '-c', 'cat /run/secrets/in /run/secrets/out /in /etc/out && echo && sleep 600']
+    secrets: [in, out]
+    configs: [in, { source: out, target: /etc/out }]
+secrets: { in: { file: ../data/key.txt }, out: { file: ../keys/key.txt } }
+configs: { in: { file: ../data/conf.txt }, out: { file: ../keys/conf.txt } }
+`,
+    {
+      ...{ 'data/key.txt': 'key in;', 'keys/key.txt': 'key out;' },
+      ...{ 'data/conf.txt': 'conf in;', 'keys/conf.txt': 'conf out;' },
+    },
+  )
+  const up = await lab.start()
+  assert.equal(up.code, 0, up.stderr)
+  const all = 'key in;key out;conf in;conf out;\n'
+  assert.equal(await lab.saysUntil('db', all), all)
+  const kinds = (await lab.mountsOf('db')).map((m: any) => `${m.Destination} ${m.Type}`).sort()
+  assert.deepEqual(kinds, [
+    ...['/etc/out bind', '/in volume', '/run/secrets/in volume', '/run/secrets/out bind'],
+  ])
+})
 
 const RUN = `init: true
     image: IMAGE`
@@ -564,6 +597,50 @@ test(
   },
 )
 
+test(
+  'a whole lab: a one-time seed that has finished keeps its container, and the lab is restored once',
+  it,
+  async t => {
+    const lab = await wholeLab(
+      t,
+      WHOLE.replace(
+        '  web:\n',
+        `  seed:
+    image: IMAGE
+    command: ['sh', '-c', 'echo ran >> /db/seeded']
+    labels: { sh.kovo.one-shot: once }
+    volumes: ['../data:/data:ro', 'db-data:/db']
+    depends_on: [db]
+  web:
+`,
+      ).replace("'./seed.sql:/seed.sql:ro']", "'./seed.sql:/seed.sql:ro', 'db-data:/db']") +
+        'volumes: { db-data: }\n',
+    )
+    isReady(await lab.boot())
+    const { args, override } = readLabRecord(lab.home, lab.project).restore
+    const up = ['-f', '-', 'up', '-d', '--no-build']
+    const old = await engine.compose([...args, ...up], { input: Buffer.from(override) })
+    assert.equal(old.code, 0, old.stderr)
+    assert.equal((await docker(['wait', lab.container('seed')])).stdout.trim(), '0')
+    const look = async (service: string) => {
+      const format = '{{.Id}} {{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}'
+      return (await docker(['inspect', '--format', format, lab.container(service)])).stdout
+    }
+    const all = () => Promise.all(['db', 'seed', 'web'].map(look))
+    const before = await all()
+    assert.match(before[1], /bind:\/data/)
+    assert.equal((await lab.live()).kind, 'down')
+    isReady(await lab.restore())
+    assert.deepEqual(await lab.live(), { kind: 'live' })
+    const after = await all()
+    assert.notEqual(after[0], before[0], 'db is mounted anew')
+    assert.equal(after[1], before[1], 'the seed stays as it ended')
+    isReady(await lab.restore())
+    assert.deepEqual(await all(), after, 'the second restore makes no container anew')
+    assert.deepEqual(await lab.live(), { kind: 'live' })
+  },
+)
+
 /**
  * Another program that does `once(n)` in the app's folder over and over, until `stop`, which waits for the end of a turn. It counts
  * its turns, so a test can tell that it was at work.
@@ -821,6 +898,55 @@ for (const [what, [labFile, files, named]] of Object.entries(READS))
     const { web, more } = read.model.services
     assert.deepEqual(web.environment, { EXTENDED: '1', OWN: '1' })
     assert.deepEqual(more.environment, { INCLUDED: '1' })
+  })
+
+const utf16 = (text: string) => Buffer.from(`\uFEFF${text}`, 'utf16le')
+const INCLUDING =
+  'include: [../more/lab.yml]\nservices: { web: { image: a, env_file: ../app.env } }\n'
+const INCLUDED = 'services: { more: { image: b, environment: { FROM: more } } }\n'
+/** The files of a lab, what Compose itself makes of them, and which one Kovo refuses (null: none). */
+const TEXTS: Record<string, [Record<string, string | Buffer>, 'reads' | 'fails', string | null]> = {
+  'UTF-8': [{}, 'reads', null],
+  'UTF-8 with a byte-order mark': [
+    {
+      [SHOWN]: `\uFEFF${INCLUDING}`,
+      'more/lab.yml': `\uFEFF${INCLUDED}`,
+      'app.env': '\uFEFFMARK=1\n',
+      '.env': '\uFEFFA=1\n',
+    },
+    'reads',
+    null,
+  ],
+  'a lab file in UTF-16': [{ [SHOWN]: utf16(INCLUDING) }, 'reads', SHOWN],
+  'a lab file in UTF-16 with the other byte order': [
+    { [SHOWN]: utf16(INCLUDING).swap16() },
+    'reads',
+    SHOWN,
+  ],
+  'an included file in UTF-16': [{ 'more/lab.yml': utf16(INCLUDED) }, 'reads', 'more/lab.yml'],
+  'the env file of a service in UTF-16': [{ 'app.env': utf16('MARK=1\n') }, 'fails', 'app.env'],
+  'the env file of the lab in UTF-16': [{ '.env': utf16('A=1\n') }, 'fails', '.env'],
+}
+for (const [what, [files, itself, refused]] of Object.entries(TEXTS))
+  test(`lab files must be UTF-8: ${what}`, it, async t => {
+    const lab = appLab(t, INCLUDING, {
+      ...{ 'more/lab.yml': INCLUDED, 'app.env': 'MARK=1\n', '.env': 'A=1\n' },
+    })
+    for (const [rel, text] of Object.entries(files)) lab.write(rel, text)
+    const compose = await engine.compose([...lab.args, 'config', '--format', 'json'])
+    assert.equal(compose.code === 0, itself === 'reads', compose.stderr)
+    const expected = { web: { MARK: '1' }, more: { FROM: 'more' } }
+    const environments = (model: any) =>
+      Object.fromEntries(Object.entries(model.services).map(([k, v]: any) => [k, v.environment]))
+    if (itself === 'reads') assert.deepEqual(environments(JSON.parse(compose.stdout)), expected)
+    const read = await lab.check()
+    if (refused === null) {
+      assert.equal(read.kind, 'allowed', read.hint)
+      assert.deepEqual(environments(read.model), expected)
+      return
+    }
+    assert.equal(read.kind, 'refused')
+    assert.ok(read.hint.includes(`: ${refused}: The file is not saved as UTF-8`), read.hint)
   })
 
 for (const reads of ['the app', 'a copy'] as const)

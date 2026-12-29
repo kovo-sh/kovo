@@ -66,7 +66,7 @@ async function sealedRound(t: TestContext, app: App) {
       return [200, { id: 'ws_1', title }]
     },
   )
-  const kis = loopbackKisCapture(origin, PERSONAS)
+  const kis = loopbackKisCapture(t, origin, PERSONAS)
   const { host } = loopbackProveHost(t, origin, PERSONAS, {
     kernelSnapshots: kis.port,
     redirects: 'recorded',

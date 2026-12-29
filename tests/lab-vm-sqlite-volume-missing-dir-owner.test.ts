@@ -93,6 +93,7 @@ describe('the SQLite volume of a pod', () => {
     assert.deepEqual(bound.sql, {
       kind: 'sql',
       connections: [{ engine: 'sqlite', container: 'fork-1', file: '/data/app.db' }],
+      gaps: [],
     })
     return { copies, mount: forkVolumeMountArgs(mount, live, cloneName, layout)[1] }
   }

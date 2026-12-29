@@ -37,7 +37,7 @@ const C = requireCanonicalOrigin('http://app-c.test')
 const OP = 'GET /api/docs/:id'
 const RBAC = 'intra_tenant_rbac'
 
-test('a post is excluded once, whichever origin it names or leaves ambiguous', () => {
+test('a post gets no intake decision, whichever origin it names or leaves ambiguous', () => {
   const at = (origin: string) => ({ origin, method: 'GET', pathTemplate: '/api/docs/:id' })
   const claim = post(OP, null)
   const boardLeads: BoardLeadPost[] = [claim, ...[A, B, C].map(origin => ({ ...claim, origin }))]
@@ -54,12 +54,7 @@ test('a post is excluded once, whichever origin it names or leaves ambiguous', (
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
-  assert.deepEqual(
-    decisions,
-    boardLeads.map(({ id }) => ({
-      ...{ kind: 'excluded', sourceLeadRef: id, reason: 'unwitnessed_source_only', absorbed: [] },
-    })),
-  )
+  assert.deepEqual(decisions, [])
 })
 
 describe('a protocol-state sub-oracle is its own contract', () => {

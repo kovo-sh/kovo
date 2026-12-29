@@ -114,7 +114,11 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
     siblings: [{ containerId: id, netnsOwner: { kind: 'own' } }],
     ...{ runId, networkName: network, helperImage: IMAGE, signal },
     ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache() },
-    ...{ app: { id: 'f'.repeat(64), user: '1000:1000', mounts: [] }, sentinel: undefined },
+    app: {
+      ...{ id: 'f'.repeat(64), user: '1000:1000', mounts: [] },
+      primaryUser: { kind: 'non_root', user: '1000:1000' },
+    },
+    sentinel: undefined,
   })
   if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
   const { siblings, held } = outcome.s0

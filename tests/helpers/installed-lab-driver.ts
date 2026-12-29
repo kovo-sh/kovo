@@ -7,7 +7,8 @@
  *
  * It takes one word per line and answers one JSON line each: `prove` (two orders at once from one wallet of twenty, three
  * times over), `ready` (makes sure a copy could be had), `page` (spends in a copy as a browser of a proof reaches it, and
- * says what the page and the lab itself show then) and `end` (the run ends).
+ * says what the page and the lab itself show then), `start` (what a server does when it starts) and `end` (the run ends).
+ * `DRIVER_STATE_DIR` is a state dir that outlives it.
  */
 import { lookup } from 'node:dns/promises'
 import { subscribe } from 'node:diagnostics_channel'
@@ -39,7 +40,7 @@ const runner = new LabRunner({
     engine.push(argv.join(' '))
     return Promise.reject(new Error('this server has no engine'))
   },
-  stateDir: mkdtempSync(join(tmpdir(), 'driver-')),
+  stateDir: process.env.DRIVER_STATE_DIR ?? mkdtempSync(join(tmpdir(), 'driver-')),
   env: process.env,
 })
 const scope = labRunAttachScope(false, origin)
@@ -140,6 +141,10 @@ async function answer(word: string): Promise<unknown> {
     }
     case 'page':
       return page()
+    case 'start':
+      // Without an engine it finds no containers of its own to clear up.
+      await runner.recoverOnStartup().catch(() => {})
+      return { asked: engine.splice(0).length }
     case 'end':
       await runner.disposeAttachForks(RUN)
       return { engine }

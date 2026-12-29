@@ -123,10 +123,12 @@ function capture(): { out: string; err: string; stdout: Writable; stderr: Writab
 const BASE: RecordBase = {
   schema: RED_REVERT_RECORD_SCHEMA,
   lockKey: 'k1',
+  lockId: 'rl-1',
   source: 'merge_batch_main_red',
   redSha: 'a'.repeat(40),
   tests: ['tests/x.test.ts'],
   at: '2026-01-01T00:00:00.000Z',
+  ...{ head: '', searched: [], settled: [] },
 }
 
 test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdicts stay FAIL_CLOSED', () => {

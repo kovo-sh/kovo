@@ -111,6 +111,7 @@ import {
 import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
+import { LiveSubframeReads } from './live-subframe-reads.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
 import { livePageJarOf } from './scoped-browser-live-page-jar.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
@@ -208,12 +209,15 @@ function tapContextOf(
   context: BrowserContext,
   entry: LiveEntryCustody,
   subresourceGate: SubresourceGatePolicy,
+  subframeReads: LiveSubframeReads,
 ): WireTapContext {
   return {
     route: async (url, handler) => {
       const gated = behindSubresourceGate(subresourceGate, handler)
       await routeEveryHop(context, url, route =>
-        hopRequestStore.run(route.request(), () => entry.route(route, gated)),
+        hopRequestStore.run(route.request(), () =>
+          subframeReads.track(route, () => entry.route(route, gated)),
+        ),
       )
     },
     addCookies: cookies => context.addCookies(cookies),
@@ -377,6 +381,7 @@ export async function openIsolatedLivePage(
   }
   const jarRunId = host.broker.resolveJarKey(jarScope, grant).runId
   const lifetime = new AbortController()
+  const subframeReads = new LiveSubframeReads()
   // Register-close-before-await (`browser-resource-custody.ts`): the teardown below keys on the resources that exist; a
   // proxy / context / page that arrives after an abort is disposed by `acquireUnderSignal` and never adopted.
   let proxy: EgressLoopbackProxy | null = null
@@ -393,6 +398,7 @@ export async function openIsolatedLivePage(
       unsubscribeRound()
       await tearDownLivePage({
         seal: () => witness.sealBeforeClose(),
+        settleReads: () => subframeReads.settle(signal),
         abortLifetime: () => lifetime.abort(new DOMException('live page closed', 'AbortError')),
         flushState: () => {
           wsTap.flush()
@@ -567,7 +573,7 @@ export async function openIsolatedLivePage(
             )
         },
       })
-    const tapContext = tapContextOf(leaseContext, entry, subresourceGate)
+    const tapContext = tapContextOf(leaseContext, entry, subresourceGate, subframeReads)
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {
       if (navigation !== null) return site(navigation)

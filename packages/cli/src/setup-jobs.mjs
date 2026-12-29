@@ -23,6 +23,7 @@ import { shutdownWarning } from './lab-shutdown-warning.mjs'
 import { forgetStanding, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labVmDeps } from './lab-vm.mjs'
 import { liveProof } from './live-proof.mjs'
+import { outerFirst } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
 import { outsideFetch } from './outside-request.mjs'
 import { recordingPull } from './pulled-image-ids.mjs'
@@ -316,7 +317,7 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
  * @returns {Promise<string[]>} the app folders whose lab is starting
  */
 export async function startStoppedLabs(ctx, home, deps, skip) {
-  const repos = labsToBringBack(home).map(({ repo }) => repo).filter(repo => repo !== skip)
+  const repos = outerFirst(labsToBringBack(home).map(({ repo }) => repo).filter(repo => repo !== skip))
   for (const repo of repos) {
     // From before the lab was stopped.
     dropOutdatedReady(home, labJobName(repo), ctx.now())
@@ -431,6 +432,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const runtime = await deps.runtime({ ...ctx, onRuntimeNotice }, false).ensureRunning()
       if (runtime.kind !== 'ready') return { kind: 'runtime_issue', result: runtime }
       const local = { ...ctx, stackRuntime: runtime }
+      const where = { engine: runtime.engine, host: runtime.dockerHost }
       const closed = await closeSandboxFolders(local, resolveStackConfig(local, home, {}, { forUp: true }),
         async () => (await deps.sandboxUse(local, home)).scans,
         () => onProgress({ label: 'restarting the sandbox once, without shared folders', step: 1, total: 3 }))
@@ -444,7 +446,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         (await deps.checkHealth(local, localConnection(local, home))).ok
       let starting = local
       if (!unchanged) {
-        recordStartedStack(home, null)
+        recordStartedStack(home, { fingerprint: null, ...where })
         onProgress({ label: 'loading the Kovo images', step: 2, total: 3 })
         /** @type {Tell} */
         const bringing = (label, amount) => onProgress(withAmount({ label, step: 2, total: 3 }, amount))
@@ -461,7 +463,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const token = await deps.readContainerSessionToken(local, config)
       writeSession(home, { url: config.url, origin: config.origin, token })
       // Read again: the first start may have given the stack its name.
-      recordStartedStack(home, { fingerprint: stackFingerprint(local, home), engine: runtime.engine })
+      recordStartedStack(home, { fingerprint: stackFingerprint(local, home), ...where })
       return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), closedNote, note]) ?? null }
     }
     default:

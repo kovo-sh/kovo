@@ -2,6 +2,7 @@
 import { chosenAppEmit } from './chosen-app-emit.mjs'
 import { withGuide } from './guide.mjs'
 import { withInstallBehind } from './install-behind.mjs'
+import { elsewhereWarnings } from './kovo-elsewhere.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
@@ -9,16 +10,19 @@ import { keyReceived, withReceivedKey } from './model-key-state.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
+import { labRecorded } from './setup-revival.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import {
   JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
 } from './setup-jobs.mjs'
+import { labsDueWarnings } from './nested-labs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
+import { labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 
 const STATUS = 'kovo status --json'
@@ -29,7 +33,10 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'status', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx, flags.dir)
-    const said = withKeptData(plainEmit, await keptData(ctx))
+    const elsewhere = activeSetupRun(home) ? [] : await elsewhereWarnings(ctx, home)
+    const plain = (status, message, data = {}, fixes = [], warnings = []) =>
+      plainEmit(status, message, data, fixes, [...warnings, ...elsewhere])
+    const said = withKeptData(plain, await keptData(ctx))
     const emit = withCreditWarning(chosenAppEmit(withInstallBehind(withGuide(said), ctx), ctx, deps, home), home, () => ctx.now())
     const run = activeSetupRun(home)
     // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.
@@ -81,8 +88,10 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         remediation('Continue setup', STEP_COMMAND_RESUME),
       ])
     }
-    /** What a finished restore of the lab has to tell; the next `kovo setup` still tells it. */
+    /** Labs that the next `kovo setup` stops, and what a finished restore of the lab has to tell, which that setup still tells. */
     let labSays = []
+    /** What there is to say of setup's lab when the user stopped it. */
+    let rests = lab === 'stopped' && data.next.step === 'lab_boot' ? labStoppedAnswer(state.app.path) : null
     if (isPassed(state.steps.start) && !state.restartPending) {
       // What is down now may be down because the job that was restoring it crashed: then say so.
       const downBecause = (step, message) => {
@@ -92,7 +101,10 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         return { message: restore.message, job: { job: restore.job } }
       }
       const health = await deps.checkHealth(ctx, localConnection(ctx, home))
-      if (health.ok && (await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS)).kind !== 'live') {
+      if (health.ok) labSays = await labsDueWarnings(ctx, () => deps.labEngine(ctx, home), home, labRecorded(state))
+      const live = health.ok ? await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS) : null
+      if (live?.kind === 'stopped') rests = labStoppedAnswer(live.repo)
+      else if (live !== null && live.kind !== 'live') {
         const command = STEP_COMMAND_RESUME
         const why = downBecause('lab_boot', 'The lab app is not running (for example after a restart). Run setup to restore it.')
         return emit(
@@ -100,6 +112,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           why.message,
           { ...data, ...why.job, complete: false, live: { kind: 'lab_down' }, next: { kind: 'run', step: 'lab_boot', command } },
           [remediation('Restore the lab and continue setup', command)],
+          labSays,
         )
       }
       if (!health.ok) {
@@ -125,7 +138,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           [remediation('Start Kovo again and continue setup', command)],
         )
       }
-      labSays = unreadRestoreWarnings(home, state) ?? []
+      labSays = [...labSays, ...(unreadRestoreWarnings(home, state) ?? [])]
     }
     if (data.complete && received) {
       const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }
@@ -143,8 +156,13 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           'setup to check it.',
         { ...data, complete: false, next },
         [remediation('Check that scans can run', STEP_COMMAND_RESUME)],
-        labSays,
+        [...labSays, ...(rests === null ? [] : [{ code: 'lab_stopped', message: rests.message }])],
       )
+    }
+    const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
+    if (rests !== null && !state.restartPending) {
+      const { message, next, live, fixes } = rests
+      return emit('ok', message, { ...data, complete: false, live, next }, [...fixes, ...skippedFixes(state)], [...labSays, ...workerSays])
     }
     const message = data.complete
       ? 'Kovo setup is complete.'
@@ -162,7 +180,6 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           ? data.next.remediation
           : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
     if (data.next.kind === 'failed') markFailureShown(home, state, data.next.step, ctx.now(), { kind: 'failure', reason: data.next.reason })
-    const workerSays = worker?.kind === 'unchecked' ? [uncheckedWarning(worker.reason)] : []
     return emit('ok', message, data, fixes, [...labSays, ...workerSays])
   })
 }

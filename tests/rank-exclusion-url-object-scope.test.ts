@@ -77,7 +77,7 @@ async function decided(t: TestContext, round: Round) {
     const page = { title: 'Team notes', ...seed }
     return [200, round.serves === 'record' ? { revision, page } : { revision, pages: [page] }]
   })
-  const kis = loopbackKisCapture(origin, ROSTER)
+  const kis = loopbackKisCapture(t, origin, ROSTER)
   const { host } = loopbackProveHost(t, origin, ROSTER, { kernelSnapshots: kis.port })
   const out = await kis.prove(host, { oracle: 'intra_tenant_rbac', script: scriptOf(round) })
   assert.equal(out.confirmed, false, out.hint ?? out.reasonCode ?? 'confirmed')

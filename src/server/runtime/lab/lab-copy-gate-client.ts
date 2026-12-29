@@ -90,6 +90,7 @@ const answer: z.ZodType<LabCopyAnswer> = z.union([
       copiedBytes: z.number(),
       startsEmpty: z.array(z.string()),
       leftOut: z.array(z.string()),
+      notChecked: z.array(z.string()),
     }),
     z.object({
       kind: z.literal('copied'),

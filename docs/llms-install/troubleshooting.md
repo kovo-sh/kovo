@@ -208,7 +208,8 @@ On a Docker that the user already had, Kovo runs that Docker's own programs. It 
 - buildx 0.13.0, or 0.17.0 when Docker Compose is 2.40.1 or newer, because such a Compose refuses an older buildx.
 
 The `docker-api`, `compose` and `buildx` rows of `kovo doctor --json` check them, and `kovo lab boot --json` stops with
-`data.fixBy` `this_computer` when Compose or buildx is too old. Tell the user what `message` says. There are two ways out:
+`data.fixBy` `this_computer` when Compose is missing, or when Compose or buildx is too old. Tell the user what `message` says.
+For programs that are too old there are two ways out:
 the user updates Docker with its plugins, or Kovo uses its own Docker in a small VM (`kovo setup --runtime vm --json`, on
 Linux with KVM). On macOS, `kovo setup --json` installs Kovo's own Compose and buildx and leaves the user's as they are.
 
@@ -244,6 +245,9 @@ setup starts the engine and Kovo again and restarts the recorded lab, checking t
 network before it reports ready. The restart runs in the background, so you may get "work in progress" answers first.
 If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts
 Kovo's managed engine by itself.
+
+A lab that was stopped with `kovo lab stop` stays stopped, also after a restart or an update: `data.live.kind` is then
+`lab_stopped`. It starts with `kovo lab boot --json`, or when the user says yes to `kovo setup` in a terminal.
 
 ## An account signed in, but the checked page answered 403
 

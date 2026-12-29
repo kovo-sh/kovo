@@ -1,99 +1,88 @@
 /** A recorded request as a cURL command without secrets, and what belongs where one was taken out. */
-import { redactHeaders } from '../../../redact.ts'
-import type { NamedSecret } from '../../../redact.ts'
-import { redact } from '../../../redact.ts'
-import { REDACTED, redactCredentialText } from '../../../../secret-redaction.ts'
-import { formatExchangeAsCurl } from '../../../../shared/curl-parser.ts'
-import type { RecordedRequest } from './recorded-requests.ts'
-
-/** The check only Kovo's own browser has. A normal browser shows the same script run as an alert box. */
-const ATTESTED_CALL = '__kovoAttestExecution'
-
-/** Everything that stands for a taken-out secret: `[redacted]`, `[redacted:model-key]`, `[persona:alice:secret]`. */
-// @syntactic-regex: redaction `[redacted:<kind>]` / `[persona:<handle>:secret]` — the host's own placeholders, never target text
-const PLACEHOLDER = /\[(?:redacted|persona)(?::[^\]\n]*)?\]/g
-
-/** Makes a text safe to show: every secret of the run and every credential-shaped value reads `[redacted]`. */
-export type Redactor = (text: string) => string
-
-export const redactorOf =
-  (secrets: readonly NamedSecret[]): Redactor =>
-  text =>
-    redactCredentialText(redact(text, secrets)).replace(PLACEHOLDER, REDACTED)
-
-export const holdsKovoCheck = (text: string): boolean => text.includes(ATTESTED_CALL)
+import type { ShownText } from '../../../../shared/brands.ts'
+import { REDACTED } from '../../../../secret-redaction.ts'
+import type { RecordedRequest, SentValue } from './recorded-requests.ts'
+import { code, curlOf, holdsKovoCheck, type Redactor, say } from './shown-text.ts'
 
 export const sendsKovoCheck = ({ pathAndQuery, body }: RecordedRequest): boolean =>
   holdsKovoCheck(pathAndQuery) || holdsKovoCheck(body ?? '')
 
-/** The same script as a normal browser can run it. */
-export const inNormalBrowser = (text: string): string => text.replaceAll(ATTESTED_CALL, 'alert')
+const isCut = (text: ShownText): boolean => text.includes(REDACTED)
 
-// @syntactic-regex: rfc RFC 8259 §4 — an object member name and the opening quote of its string value
-const JSON_MEMBER = /"([^"]+)"\s*:\s*"$/
-
-/** The names in front of each `[redacted]` of a query or body: `name=[redacted]` or `"name":"[redacted]"`. */
-function redactedNamesOf(text: string): readonly (string | null)[] {
-  return text
-    .split(REDACTED)
-    .slice(0, -1)
-    .map(before => {
-      const pair = before.slice(Math.max(before.lastIndexOf('&'), before.lastIndexOf('?')) + 1)
-      if (pair.endsWith('=')) return pair.slice(0, -1)
-      return JSON_MEMBER.exec(before)?.[1] ?? null
-    })
-}
-
-const HIDDEN_FIELD =
-  "in the body: a field that Kovo took out with its name. Copy the hidden fields of the app's own form."
+const HIDDEN_FIELD = say`in the body: a field that Kovo took out with its name. Copy the hidden fields of the app's own form.`
 
 export interface RedactedCommand {
-  readonly command: string
-  readonly fills: readonly string[]
+  readonly command: ShownText
+  readonly fills: readonly ShownText[]
+}
+
+/** What belongs in each `[redacted]` of the address or the body (`shown`) that sends `values`. */
+function valueFillsOf(
+  where: ShownText,
+  shown: ShownText,
+  values: readonly SentValue[],
+  clean: Redactor,
+): readonly ShownText[] {
+  if (!isCut(shown)) return []
+  const fills = values.flatMap((v): ShownText[] => {
+    const name = clean.text(v.name)
+    if (v.place === 'text') return []
+    // The record itself has the placeholder in the place of the whole field.
+    if (isCut(name)) return v.place === 'query' ? [] : [HIDDEN_FIELD]
+    if (clean.hides(v))
+      return [
+        say`${code(name)} ${where}: your own value. The report hides it because fields of this name often hold ${clean.takesOut}.`,
+      ]
+    return isCut(clean.value(v))
+      ? [
+          say`${code(name)} ${where}: your own value. The report hides what in it is ${clean.takesOut}.`,
+        ]
+      : []
+  })
+  return fills.length > 0
+    ? fills
+    : [say`${where}: your own value. The report hides what in it is ${clean.takesOut}.`]
 }
 
 /** `account`: the account's name as the steps print it. */
 export function redactedCommandOf(
   r: RecordedRequest,
-  account: string | null,
+  account: ShownText | null,
   clean: Redactor,
-  secrets: readonly NamedSecret[],
 ): RedactedCommand {
-  const headers = Object.entries(redactHeaders({ ...r.headers }, [...secrets])).map(
-    ([name, value]) => [name, clean(value)] as const,
+  const headers = Object.entries(r.headers).map(
+    ([name, value]) => [clean.text(name), clean.value({ place: 'header', name, value })] as const,
   )
-  const address = clean(inNormalBrowser(r.pathAndQuery))
-  const body = r.body === null ? null : clean(inNormalBrowser(r.body))
-  const command = formatExchangeAsCurl({
-    method: r.method,
-    origin: r.origin,
+  const address = clean.address(r.pathAndQuery)
+  const body = clean.body(r)
+  const command = curlOf({
+    method: clean.text(r.method),
+    origin: clean.text(r.origin),
     pathAndQuery: address,
-    reqHeaders: Object.fromEntries(headers),
+    headers,
     body,
   })
-  const hidden = headers.filter(([, value]) => value.includes(REDACTED)).map(([name]) => name)
-  const headerFill = (name: string): string => {
+  const hidden = headers.filter(([, value]) => isCut(value)).map(([name]) => name)
+  const headerFill = (name: ShownText): ShownText => {
     if (name.toLowerCase() === 'cookie')
       return account === null
-        ? '`cookie`: the cookie the app itself set in an earlier answer. Nobody is signed in.'
-        : `\`${name}\`: the session cookie of ${account}, after signing in.`
+        ? say`\`cookie\`: the cookie the app itself set in an earlier answer. Nobody is signed in.`
+        : say`${code(name)}: the session cookie of ${account}, after signing in.`
     return account === null
-      ? `\`${name}\`: the value your own browser sends in this header.`
-      : `\`${name}\`: the value the signed-in session of ${account} sends in this header.`
+      ? say`${code(name)}: the value your own browser sends in this header.`
+      : say`${code(name)}: the value the signed-in session of ${account} sends in this header.`
   }
-  const valueFill = (where: string, name: string | null): string =>
-    name === null
-      ? HIDDEN_FIELD
-      : `\`${name}\` ${where}: your own value. The report hides it because fields of this name often hold a secret.`
+  const inQuery = r.sent.filter(v => v.place === 'query')
+  const inBody = r.sent.filter(v => v.place !== 'query')
   return {
     command,
     fills: [
       ...new Set([
         ...hidden.map(headerFill),
-        ...redactedNamesOf(address).map(name => valueFill('in the address', name)),
-        ...redactedNamesOf(body ?? '').map(name => valueFill('in the body', name)),
+        ...valueFillsOf(say`in the address`, address, inQuery, clean),
+        ...(body === null ? [] : valueFillsOf(say`in the body`, body, inBody, clean)),
         ...(account !== null && hidden.length === 0
-          ? [`Add what the signed-in session of ${account} sends. Kovo recorded no such header.`]
+          ? [say`Add what the signed-in session of ${account} sends. Kovo recorded no such header.`]
           : []),
       ]),
     ],

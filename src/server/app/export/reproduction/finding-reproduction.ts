@@ -14,7 +14,8 @@ import { lookupVulnTaxonomy } from '../../../../vuln-taxonomy.ts'
 import { listProjectPersonas } from '../../../boundary/custody/vault.ts'
 import { FindingCodec } from '../../../core/dedup/finding-codec.ts'
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
-import type { NamedSecret } from '../../../redact.ts'
+import type { ShownText } from '../../../../shared/brands.ts'
+import type { RedactionPolicy } from '../../../redact.ts'
 import {
   accountsThatOpened,
   confirmedControlIds,
@@ -23,14 +24,9 @@ import { findings, type ReplayProofReceiptRow } from '../../../storage/schema.ts
 import type { Store } from '../../../store.ts'
 import { resolveOracleRoute } from '../../../verify/coding-prove/prove-oracle-routing.ts'
 import { lastRoundOf, loadRequests } from './recorded-requests.ts'
-import {
-  holdsKovoCheck,
-  inNormalBrowser,
-  redactorOf,
-  sendsKovoCheck,
-  type Redactor,
-} from './redacted-command.ts'
-import { accountName, code, requestStepsOf } from './request-steps.ts'
+import { sendsKovoCheck } from './redacted-command.ts'
+import { accountName, requestStepsOf } from './request-steps.ts'
+import { code, holdsKovoCheck, joined, type Redactor, redactorOf, say } from './shown-text.ts'
 
 export const NO_REQUEST = 'Kovo has no request on record that shows this finding.'
 export const REQUEST_GONE = 'A request this finding rests on is no longer on record in full.'
@@ -41,9 +37,7 @@ const NO_SCRIPT_ADDRESS =
 const OTHER_SITE =
   'A page of another website did this from the browser of a signed-in user. ' +
   'Kovo has on record what the account saw before and after, but not that page.'
-const CALLED_BACK =
-  'After these steps the app called an address that Kovo watches. ' +
-  'Put the address of a server of your own in its place and look for the call there.'
+const CALLED_BACK = say`After these steps the app called an address that Kovo watches. Put the address of a server of your own in its place and look for the call there.`
 
 /** What a stored proof says of itself: the name of its check and the form it ran in. */
 interface ProofKind {
@@ -77,20 +71,24 @@ function proofKindOf(
 }
 
 /** The page whose script ran, opened in a browser: Kovo's proof was that it ran, so no request shows it. */
-function openPageStep(opened: readonly (string | null)[], address: string): ReproductionStep {
+function openPageStep(
+  opened: readonly (string | null)[],
+  address: ShownText,
+  clean: Redactor,
+): ReproductionStep {
   const [who, ...others] = opened
-  const signedIn = 'the account that is to see the page (the run does not name one)'
+  const signedIn = say`the account that is to see the page (the run does not name one)`
   const as =
     who === undefined || others.length > 0
-      ? `Sign in to a browser as ${signedIn}`
+      ? say`Sign in to a browser as ${signedIn}`
       : who === null
-        ? 'Without signing in, start a browser'
-        : `Sign in to a browser as ${accountName(who)}`
+        ? say`Without signing in, start a browser`
+        : say`Sign in to a browser as ${accountName(who, clean)}`
   return {
-    text: `${as} and open ${code(address)}.`,
+    text: say`${as} and open ${code(address)}.`,
     command: null,
     fills: [],
-    look: 'An alert box opens: the page ran the script that was sent.',
+    look: say`An alert box opens: the page ran the script that was sent.`,
   }
 }
 
@@ -101,7 +99,6 @@ function stepsOf(
   receipt: ReplayProofReceiptRow | null,
   controls: ReadonlySet<string>,
   clean: Redactor,
-  secrets: readonly NamedSecret[],
 ): ReproductionSteps {
   const { route, storesContent } = proofKindOf(store, runId, finding, receipt)
   if (route?.spec.effectPlane === 'cross_site_boundary')
@@ -111,7 +108,7 @@ function stepsOf(
     : (finding.exchangeIds ?? [])
   const load = loadRequests(store, runId, cited, controls)
   if (load.kind === 'unreadable') return { kind: 'incomplete', why: REQUEST_GONE }
-  const round = lastRoundOf(load.requests)
+  const round = lastRoundOf(load.requests, clean.hides)
   const target = receipt?.receipt.target
   const page =
     route !== null && finding.cwe === SCRIPT_IN_BROWSER && target?.pathAndQuery !== undefined
@@ -134,14 +131,14 @@ function stepsOf(
     page === null || last === undefined
       ? []
       : accountsThatOpened(store.db, { ...page, runId, afterId: last.id, forkId: last.forkId })
-  const steps = [...requestStepsOf(round, proof, clean, secrets)]
+  const steps = [...requestStepsOf(round, proof, clean)]
   if (page !== null) {
-    const address = clean(inNormalBrowser(`${page.origin}${page.pathAndQuery}`))
-    steps.push(openPageStep(opened, address))
+    const address = clean.knowing(round).address(`${page.origin}${page.pathAndQuery}`)
+    steps.push(openPageStep(opened, address, clean))
   }
   const final = steps.at(-1)
   if (final !== undefined && receipt?.receipt.oobEventIds.length)
-    steps[steps.length - 1] = { ...final, look: `${final.look} ${CALLED_BACK}` }
+    steps[steps.length - 1] = { ...final, look: joined([final.look, CALLED_BACK], ' ') }
   const accounts = accountsOf(store, runId, [...round.map(r => r.account), ...opened], clean)
   return { kind: 'steps', accounts, steps, script: scriptOf(steps) }
 }
@@ -152,7 +149,7 @@ export function accountsOf(
   runId: string,
   handles: readonly (string | null)[],
   clean: Redactor,
-): readonly string[] {
+): readonly ShownText[] {
   const run = store.run(runId)
   const roles = new Map(
     listProjectPersonas(store, run.projectId).map(p => [p.handle, p.roleLabel] as const),
@@ -161,35 +158,39 @@ export function accountsOf(
     .filter(handle => handle !== null)
     .map(handle => {
       const role = roles.get(handle)
-      return role ? `${accountName(handle)} (role: ${clean(role)})` : accountName(handle)
+      const name = accountName(handle, clean)
+      return role ? say`${name} (role: ${clean.text(role)})` : name
     })
   return [...new Set(named)]
 }
 
 /** The steps as one shell script: every sentence a comment, every command as it is. */
-export const scriptOf = (steps: readonly ReproductionStep[]): string =>
-  steps
-    .map(({ text, command, fills, look }, i) =>
-      [
-        `# Step ${i + 1}. ${text}`,
-        ...fills.map(fill => `# [redacted] ${fill}`),
-        ...(command === null ? [] : [command]),
-        `# ${look}`,
-      ].join('\n'),
-    )
-    .join('\n\n')
+export const scriptOf = (steps: readonly ReproductionStep[]): ShownText =>
+  joined(
+    steps.map(({ text, command, fills, look }, i) =>
+      joined(
+        [
+          say`# Step ${i + 1}. ${text}`,
+          ...fills.map(fill => say`# [redacted] ${fill}`),
+          ...(command === null ? [] : [command]),
+          say`# ${look}`,
+        ],
+        '\n',
+      ),
+    ),
+    '\n\n',
+  )
 
 /**
  * Every finding of the run, or the one asked for, with a plain title and the steps that show it.
- * `secrets`: the run's, loaded fail-closed.
+ * `policy`: the run's, loaded fail-closed.
  */
 export function findingReproductionsOf(
   store: Store,
   runId: string,
-  options: { readonly secrets: readonly NamedSecret[]; readonly findingId?: string },
+  options: { readonly policy: RedactionPolicy; readonly findingId?: string },
 ): readonly FindingReproduction[] {
-  const { secrets } = options
-  const clean = redactorOf(secrets)
+  const clean = redactorOf(options.policy)
   const controls = confirmedControlIds(store.client, runId)
   const receipts = new Map(
     store.listReplaySpecs(runId).map(s => [s.findingId, singleProofOf(s.proofReceipt)]),
@@ -205,14 +206,14 @@ export function findingReproductionsOf(
       const receipt = receipts.get(row.id) ?? null
       const known = lookupVulnTaxonomy(receipt?.receipt.vulnClass)
       const isProved = receipt?.verification.rule.startsWith(RULE_PREFIX) === true
-      const written = clean(finding.title)
+      const written = clean.text(finding.title)
       const title = known !== null && isProved ? plainTitleOf(known.plainTitle, receipt) : null
       return {
         findingId: row.id,
-        title: title === null ? written : clean(title),
+        title: title === null ? written : clean.text(title),
         className: known?.label ?? null,
         note: title === null || written.startsWith(`${known?.label} on `) ? null : written,
-        reproduction: stepsOf(store, runId, finding, receipt, controls, clean, secrets),
+        reproduction: stepsOf(store, runId, finding, receipt, controls, clean),
       }
     })
 }

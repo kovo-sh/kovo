@@ -352,7 +352,8 @@ export async function startLayer({ argv, emulateCommand, tlsFile, log, stateDir 
   if (args.kind === 'usage') throw new LabFileFault(`usage: layer.mjs start --host <addr> --seed <file> --service <names>: ${args.message}`)
   let seed
   try {
-    seed = JSON.parse(readFileSync(args.seedPath, 'utf8'))
+    // Windows PowerShell saves UTF-8 with a byte-order mark.
+    seed = JSON.parse(readFileSync(args.seedPath, 'utf8').replace(/^\uFEFF/, ''))
   } catch (error) {
     throw new LabFileFault(`cannot read the seed ${args.seedPath}: ${error.message}`, { cause: error })
   }

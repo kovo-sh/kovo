@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { type ProviderRouting, providerRoutingSchema } from '../../src/domain/provider.ts'
 
 export type CheckSpec =
   | { readonly kind: 'ts-typecheck'; readonly oracle: string | null; readonly mode: string | null }
@@ -88,6 +89,9 @@ export type CustomGrader = (input: GraderInput) => CustomVerdict | Promise<Custo
 const REPLY_FORMATS = ['proof_script', 'json_object'] as const
 export type ReplyFormat = (typeof REPLY_FORMATS)[number]
 
+const REASONING_EFFORTS = ['low', 'medium', 'high'] as const
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
+
 export interface EvalSpec {
   readonly arms: readonly ArmSpec[]
   readonly scenarios: readonly ScenarioSpec[]
@@ -96,6 +100,10 @@ export interface EvalSpec {
   readonly maxOutputTokens: number | null
   /** The part of the output tokens reasoning may use; the rest is reserved for the answer (`null`: no cap is sent). */
   readonly maxReasoningTokens: number | null
+  /** Never set together with `maxReasoningTokens` (`null`: no effort is sent). */
+  readonly reasoningEffort: ReasoningEffort | null
+  /** OpenRouter's `provider` request field; its `only` / `ignore` are also checked on every reply (`null`: not sent). */
+  readonly provider: ProviderRouting | null
 }
 
 export class SpecError extends Error {
@@ -159,6 +167,15 @@ function optString(v: unknown, where: string, problems: string[]): string | null
     return null
   }
   return v.trim()
+}
+
+function optProvider(v: unknown, problems: string[]): ProviderRouting | null {
+  if (v === undefined) return null
+  const parsed = providerRoutingSchema.safeParse(v)
+  if (parsed.success) return parsed.data
+  for (const { path, message } of parsed.error.issues)
+    problems.push(`${['provider', ...path].join('.')}: ${message}`)
+  return null
 }
 
 function parseCheck(raw: unknown, where: string, problems: string[]): CheckSpec | null {
@@ -325,9 +342,26 @@ export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
   uniqueIds(scenarios, 'scenarios', problems)
   const maxOutputTokens = optPositiveInt(raw.maxOutputTokens, 'maxOutputTokens', problems)
   const maxReasoningTokens = optPositiveInt(raw.maxReasoningTokens, 'maxReasoningTokens', problems)
+  const reasoningEffort = optOneOf(
+    raw.reasoningEffort,
+    REASONING_EFFORTS,
+    'reasoningEffort',
+    problems,
+  )
+  if (raw.reasoningEffort !== undefined && raw.maxReasoningTokens !== undefined)
+    problems.push('reasoningEffort and maxReasoningTokens: set only one of them')
+  const provider = optProvider(raw.provider, problems)
   if (problems.length === 0) problems.push(...unpairedProblems(arms, scenarios))
   if (problems.length > 0) throw new SpecError(problems)
-  return { arms, scenarios, grader, maxOutputTokens, maxReasoningTokens }
+  return {
+    arms,
+    scenarios,
+    grader,
+    maxOutputTokens,
+    maxReasoningTokens,
+    reasoningEffort,
+    provider,
+  }
 }
 
 /** Import a custom grader module (`grade` or default export); `where` labels contract errors. */

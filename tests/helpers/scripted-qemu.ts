@@ -325,6 +325,7 @@ export function runOver(input: Awaited<ReturnType<typeof scripted>>['input']) {
             sql: {
               kind: 'sql',
               connections: [{ engine: 'sqlite', container: 'guest-app', file: '/db.sqlite' }],
+              gaps: [],
             },
           }),
         },

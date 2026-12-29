@@ -66,8 +66,8 @@ import { settleForkSteps } from './lab-fork-volume-clone.ts'
 import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import { backendOf } from './lab-fork-run-s0.ts'
-import type { RunS0 } from './lab-fork-run-s0.ts'
-import type { ForkSqlState, LabForkBackend, NonEmptySqlMembers } from './lab-s0-universe.ts'
+import type { LiveSqlMembers, RunS0 } from './lab-fork-run-s0.ts'
+import type { ForkSqlState, LabForkBackend } from './lab-s0-universe.ts'
 import { checkoutFaultOf, forkRefusal } from './lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { attestCleanS0Heap } from './vm/vm-clone-gates.ts'
@@ -76,11 +76,10 @@ import { attestCleanS0Heap } from './vm/vm-clone-gates.ts'
 export type ForkDb =
   | { readonly kind: 'none' }
   | { readonly kind: 'sqlite'; readonly s0: FrozenSqliteS0; readonly staging: ForkDbStaging }
-  | {
+  | (LiveSqlMembers & {
       readonly kind: 'cloned_server'
-      readonly live: NonEmptySqlMembers
       readonly servers: readonly [ClonedServerS0, ...ClonedServerS0[]]
-    }
+    })
 
 /** Everything one launch created so far; its teardown works from this alone. */
 export interface ForkBuild {
@@ -321,7 +320,11 @@ export function bindVolumeClone(
 ): BoundForkDb {
   return {
     rewrite,
-    sql: { kind: 'sql', connections: [{ engine: 'sqlite', container, file: rewrite.liveFile }] },
+    sql: {
+      kind: 'sql',
+      connections: [{ engine: 'sqlite', container, file: rewrite.liveFile }],
+      gaps: [],
+    },
     volume: { kind: 'clone', live: rewrite.volume, cloneName, layout },
     staged: { kind: 'none' },
   }
@@ -370,7 +373,7 @@ export async function copySqliteS0(
       cloned()
       return {
         rewrite: staging.rewrite,
-        sql: { kind: 'sql', connections: [connection] },
+        sql: { kind: 'sql', connections: [connection], gaps: [] },
         volume: { kind: 'live_mounts' },
         staged: mount,
       }
@@ -395,10 +398,10 @@ export function bindIsolatedDb(
         ...{ sql: { kind: 'none' }, ...unmounted },
       }
     case 'cloned_server': {
-      const { live } = db
+      const { live, gaps } = db
       const launch = pgClonedServerLaunch({ env, extraEnv, primaryContainer, live, isolation })
       const { rewrite, connections } = launch
-      return { rewrite, sql: { kind: 'sql', connections }, ...unmounted }
+      return { rewrite, sql: { kind: 'sql', connections, gaps }, ...unmounted }
     }
     default:
       return assertNever(db)
@@ -411,9 +414,7 @@ export const clonesIn = ({ clones, siblings }: ForkIsolation): string[] =>
 
 /** A fork's own databases with the executor that reaches them. */
 export const boundSqlOf = (sql: ForkSqlState, executor: () => ForkDbExecutor): BoundForkSql =>
-  sql.kind === 'none'
-    ? sql
-    : { kind: 'bound', connections: sql.connections, dbExecutor: executor() }
+  sql.kind === 'none' ? sql : { ...sql, kind: 'bound', dbExecutor: executor() }
 
 // ---- Teardown ----
 

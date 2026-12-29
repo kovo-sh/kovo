@@ -55,6 +55,8 @@ export type ClearProvenLock = (owns: (cur: RedLock) => boolean, sha: string) => 
 
 export type RevertLanding =
   | { readonly kind: 'landed'; readonly landedSha: string }
+  /** Every test the gate failed is red on `<base>` too (the lock now names them): no verdict on this revert. */
+  | { readonly kind: 'main_red'; readonly detail: string }
   | {
       readonly kind: 'failed'
       /** `fault`: infrastructure refused the landing, so the lock's revert is rebuilt and retried. */
@@ -283,6 +285,8 @@ function notLanded(s: SettledMerge<LandingRow>, gate: string): RevertLanding {
   switch (s.kind) {
     case 'terminal': {
       const { fault, status } = s.outcome
+      if (status === MERGE_STATUS.MAIN_RED)
+        return { kind: 'main_red', detail: `${gate}: ${status}${note}` }
       return {
         kind: 'failed',
         reason: fault === null ? 'land_failed' : 'fault',

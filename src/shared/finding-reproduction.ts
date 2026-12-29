@@ -2,27 +2,28 @@
  * How a reader repeats one finding by hand, as the server reads it from the run's evidence. The CLI's report and fix brief
  * and the dashboard all show these steps. Browser-safe. Every text is finished English and already redacted.
  */
+import type { ShownText } from './brands.ts'
 
 /** One thing to do, in order. */
 export interface ReproductionStep {
   /** Who does what, and how it differs from an earlier step. */
-  readonly text: string
+  readonly text: ShownText
   /** The request as a cURL command. `null`: an earlier step's command again, or something done in a browser. */
-  readonly command: string | null
+  readonly command: ShownText | null
   /** What belongs in each `[redacted]` of the command. */
-  readonly fills: readonly string[]
+  readonly fills: readonly ShownText[]
   /** What the app answered, and where the answer shows the finding. */
-  readonly look: string
+  readonly look: ShownText
 }
 
 export type ReproductionSteps =
   | {
       readonly kind: 'steps'
       /** Each test account the steps use, with its role. */
-      readonly accounts: readonly string[]
+      readonly accounts: readonly ShownText[]
       readonly steps: readonly ReproductionStep[]
       /** All steps as one commented shell script. */
-      readonly script: string
+      readonly script: ShownText
     }
   /** The evidence lacks a step, so the rest would show nothing: `why` says which, in one sentence. */
   | { readonly kind: 'incomplete'; readonly why: string }
@@ -32,11 +33,11 @@ export type ReproductionSteps =
 export interface FindingReproduction {
   readonly findingId: string
   /** What is wrong and what it means for the app, in plain words. */
-  readonly title: string
+  readonly title: ShownText
   /** What the finding is called in its class (`cross-site scripting`); `null`: the class is not known. */
   readonly className: string | null
   /** What the scan itself wrote on the finding, with its test accounts; `null`: nothing beyond the title. */
-  readonly note: string | null
+  readonly note: ShownText | null
   readonly reproduction: ReproductionSteps
 }
 
@@ -44,12 +45,12 @@ export interface FindingReproduction {
 export interface LiveVerifiedWriteUp {
   readonly assessmentId: string
   /** What is wrong and what it means for the app, in plain words. */
-  readonly title: string
+  readonly title: ShownText
   /** `null`: the class is not known. */
   readonly className: string | null
   readonly cwe: string | null
   /** Why the reviewer judged it a fault; `null`: not on record. */
-  readonly reason: string | null
+  readonly reason: ShownText | null
   readonly fix: string
   readonly reproduction: ReproductionSteps
 }

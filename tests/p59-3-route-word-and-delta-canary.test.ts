@@ -404,7 +404,7 @@ describe('B. sealed rounds of the real prove host', { concurrency: true }, () =>
         return [200, { ok: true }]
       },
     )
-    const kis = loopbackKisCapture(origin, PERSONAS)
+    const kis = loopbackKisCapture(t, origin, PERSONAS)
     const { host } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port })
     const out = await kis.prove(host, {
       oracle: 'cross_tenant_write',

@@ -1,6 +1,6 @@
 /**
  * R3-05 P0 kernel-r305-audit11-12-oob-a-eac1cc988889-p0-33d815917f (`serial_twin_race`, veto polarity): Audit 11 #3
- * narrowed the shared `isAccepted` to whole-ok (never a `207 Multi-Status`). A serial control twin that admitted every
+ * narrowed the shared credit acceptance to whole-ok (never a `207 Multi-Status`). A serial control twin that admitted every
  * request (one whole 2xx, then per-item-success `207`s) then counted only one serial success and confirmed an
  * idempotent endpoint as racy. A `207` whose items may have succeeded is neither a whole success nor a semantic
  * refusal, and never an explicit denial: the serial twin fails closed.
@@ -102,7 +102,7 @@ describe('serial_twin_race veto side never reads a 207 as an enforced refusal', 
 
   test('helper polarity: a 207 is no credit, no semantic refusal and no explicit denial', () => {
     const multi = ex(207, MULTI)
-    assert.equal(H.isAccepted(multi), false)
+    assert.equal(H.accepted(multi, 'credit'), false)
     assert.equal(H.isSemanticRefusal(multi), false)
     assert.equal(H.isExplicitDenial(multi), false)
     // R3-05 review: a top-level failure envelope never settles a 207's items (one may have succeeded beside it).
@@ -112,13 +112,13 @@ describe('serial_twin_race veto side never reads a 207 as an enforced refusal', 
       { results: [{ status: 200, ok: true }], error: 'partial' },
     ]) {
       const enveloped207 = ex(207, env)
-      assert.equal(H.isAccepted(enveloped207), false)
+      assert.equal(H.accepted(enveloped207, 'credit'), false)
       assert.equal(H.isSemanticRefusal(enveloped207), false)
       assert.equal(H.isExplicitDenial(enveloped207), false)
     }
     // Whole 2xx successes, 2xx failure envelopes and 4xx refusals keep their readings.
     assert.equal(H.isSemanticRefusal(ex(200, { ok: true })), true)
-    assert.equal(H.isAccepted(ex(200, { ok: true })), true)
+    assert.equal(H.accepted(ex(200, { ok: true }), 'credit'), true)
     assert.equal(H.isExplicitDenial(ex(200, { ok: false, error: 'x' })), true)
     assert.equal(H.isSemanticRefusal(ex(409, { error: 'x' })), true)
     assert.equal(H.isExplicitDenial(ex(403, null)), true)

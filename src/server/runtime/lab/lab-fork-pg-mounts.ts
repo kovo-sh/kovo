@@ -72,7 +72,7 @@ interface HostDevice {
 
 /** Inspect volume `name`; an answer that names no driver, or no mountpoint of a local volume, throws. */
 export async function inspectVolume(
-  exec: DbPlantExecutor,
+  exec: Pick<DbPlantExecutor, 'run'>,
   name: string,
   signal: AbortSignal,
 ): Promise<InspectedVolume> {

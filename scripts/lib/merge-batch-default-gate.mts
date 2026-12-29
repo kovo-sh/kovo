@@ -575,8 +575,8 @@ export function makeDefaultGate(
       const mark = !(r.ok && sweepMarks)
         ? null
         : fast?.files
-          ? recordGateUnitSkips({ repo: opts.repo, tipSha: req.tipSha, logPath: r.logPath })
-          : markScopedGatePass({ ...markAt(req), logPath: r.logPath })
+          ? recordGateUnitSkips({ ...markAt(req), logPath: r.logPath, env: process.env })
+          : markScopedGatePass({ ...markAt(req), logPath: r.logPath, env: process.env })
       if (mark?.line) process.stderr.write(`[merge-batch] ${mark.line}\n`)
       if (mark && !mark.ok) {
         const fault = `scoped gate PASS without its post-merge sweep mark (${mark.line})`
