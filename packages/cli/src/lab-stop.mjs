@@ -1,10 +1,10 @@
-// Stop a lab and keep it: `kovo down` does it to every running lab, `kovo uninstall` without `--purge` to every lab, and
-// `kovo setup` to the lab of an app the user moved on from. `kovo lab stop` does it to one lab, which then stays stopped until
-// somebody starts it (`restLab`). The containers and their data stay, so the normal restore
+// Stop a lab and keep it. `kovo down` does it to every running lab, and its next start brings them back (`stopLab`). `kovo lab stop`
+// does it to one lab, `kovo setup` to the lab of an app the user moved on from, and `kovo uninstall` without `--purge` to every lab:
+// those stay stopped until somebody starts them (`restLab`). The containers and their data stay, so the normal restore
 // (`lab-restore.mjs`) starts the lab again, as it does after a computer restart. (`kovo lab down` and
 // `kovo uninstall --purge` are the ones that remove a lab.)
 // A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). After an uninstall
-// there is no Kovo to do that, so there the containers stay as they are.
+// there is no Kovo to do that, so there only the restart policies go.
 import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
@@ -31,22 +31,16 @@ import { inspected } from './stack-owner.mjs'
  */
 
 /**
- * Stop one lab, which starts only through Kovo from then on.
+ * Stop one lab, which starts only through Kovo from then on: first a boot or restore under way, and what a start of Kovo's Docker still
+ * has to start of it, which would start containers again. Then its containers, a service before those it depends on. A shutdown of the
+ * computer stops them in the same order (`runtime/linux-lab-shutdown.mjs`).
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @returns {Promise<LabStop>}
  */
-export const stopLab = async (ctx, engine, home, project) => held(engine, project, await endLab(ctx, engine, home, project))
-
-/**
- * End one lab: first a boot or restore under way, and what a start of Kovo's Docker still has to start of it, which would start
- * containers again. Then its containers, a service before those it depends on. A shutdown of the computer stops it the same way
- * (`runtime/linux-lab-shutdown.mjs`).
- * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @returns {Promise<LabStop>}
- */
-async function endLab(ctx, engine, home, project) {
+export async function stopLab(ctx, engine, home, project) {
   const ended = await endLabJob(ctx, home, project)
   if (ended.kind === 'failed') return ended
   const stop = await stopContainers(engine, project)
-  return stop.kind === 'not_running' && ended.kind === 'ended' ? { kind: 'stopped' } : stop
+  return held(engine, project, stop.kind === 'not_running' && ended.kind === 'ended' ? { kind: 'stopped' } : stop)
 }
 
 /**
@@ -64,7 +58,7 @@ async function endLabJob(ctx, home, project) {
   return { kind: ended.kind }
 }
 
-/** What {@link endLab} does once no job starts the lab. @param {Engine} engine @param {string} project @returns {Promise<LabStop>} */
+/** What {@link stopLab} does once no job starts the lab. @param {Engine} engine @param {string} project @returns {Promise<LabStop>} */
 async function stopContainers(engine, project) {
   const { docker } = engine
   // When this fails, what runs stops all the same, and the answer is that failure.
@@ -111,12 +105,20 @@ async function setRestart({ docker }, policy, ids) {
 /**
  * Stop one lab, with its containers and data kept, so that nothing but a new start of it by somebody starts it. Docker starts a stopped
  * container with the policy `always` again when it starts itself, and one with `on-failure` that did not end with 0. So the containers
- * have no policy until {@link beginStart}.
+ * have no policy until {@link beginStart}, and start only through Kovo.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project
  * @param {'end' | 'ours'} job what to do with the lab's background job: `ours`: it is this process
  * @returns {Promise<LabStop>}
  */
-export async function restLab(ctx, engine, home, project, job) {
+export const restLab = async (ctx, engine, home, project, job) =>
+  held(engine, project, await restUnlocked(ctx, engine, home, project, job))
+
+/**
+ * {@link restLab}, but somebody can still start the containers without Kovo.
+ * @param {Clock} ctx @param {Engine} engine @param {string} home @param {string} project @param {'end' | 'ours'} job
+ * @returns {Promise<LabStop>}
+ */
+async function restUnlocked(ctx, engine, home, project, job) {
   const ended = job === 'ours' ? { kind: /** @type {const} */ ('idle') } : await endLabJob(ctx, home, project)
   if (ended.kind === 'failed') return ended
   /** @type {Record<string, string>} */
@@ -139,7 +141,7 @@ export async function restLab(ctx, engine, home, project, job) {
   clearStoppedByDown(home, project)
   if (stop.kind === 'failed') return stop
   if (failure !== null) return { kind: 'failed', reason: failure }
-  return held(engine, project, ended.kind === 'ended' || Object.keys(policies).length > 0 ? { kind: 'stopped' } : stop)
+  return ended.kind === 'ended' || Object.keys(policies).length > 0 ? { kind: 'stopped' } : stop
 }
 
 /**
@@ -278,7 +280,8 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
 }
 
 /**
- * Stop every lab of this Kovo and keep it for a later install (`kovo uninstall` without `--purge`).
+ * Stop every lab of this Kovo and keep it for a later install (`kovo uninstall` without `--purge`). Until then nothing starts one: the
+ * user's own Docker goes on without Kovo.
  * @param {Clock} ctx @param {Engine} engine @param {string} home @param {(project: string) => boolean} isOurs
  * @returns {Promise<{ kind: 'done', labs: KeptLab[] } | { kind: 'failed', reason: string }>}
  */
@@ -290,7 +293,7 @@ export async function stopAndKeepLabs(ctx, engine, home, isOurs) {
   for (const project of found.projects.filter(isOurs)) {
     const repo = labFolder(ctx, home, project)
     markKeptByUninstall(home, project, repo === null ? null : labBootedAt(loadSetupState(home, ctx.now()), repo))
-    labs.push({ project, repo, stop: await endLab(ctx, engine, home, project) })
+    labs.push({ project, repo, stop: await restUnlocked(ctx, engine, home, project, 'end') })
   }
   await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }

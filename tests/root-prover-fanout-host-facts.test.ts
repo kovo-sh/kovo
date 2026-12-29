@@ -192,6 +192,7 @@ describe('the unproved facts', () => {
     const facts = (): RootFooterFacts => ({
       ...{ budgetUsd: 10, spendUsd: 0, secondsLeft: null },
       ...{ maxChildren: 0, activeChildren: 0, idleSlots: 0 },
+      labCopy: { kind: 'idle' },
       openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
       servedLeads: [],
       uncollectedReports: 0,

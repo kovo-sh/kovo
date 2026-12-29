@@ -107,6 +107,7 @@ import { recordRunForkLaunches } from './run-fork-launch-log.ts'
 import {
   disposeRunForksThenDrain,
   labForkDbSnapshots,
+  RunLabCopy,
   runForkSourceOf,
   runForkUniverseBinding,
   startRunForkPrewarm,
@@ -160,6 +161,7 @@ export interface RunSession extends LiveRunSession {
   readonly labSensors: RunLabSensors
   /** The run's fork universe (`kovo.fork`) with its lab router's standby `prewarm` (`run-fork-prewarm.ts`). */
   readonly forkUniverse: ReturnType<typeof runForkUniverseBinding>
+  readonly labCopy: RunLabCopy
   /** Aborted on close: the session-lifetime prewarms (lab DB discovery, the hot standby fork) stop with it. */
   readonly prewarmSignal: AbortSignal
   /** Ends the drain-window hold of a Phase 1 unwinding past its deadline (`holdDrainForDeadlineUnwind`). */
@@ -560,6 +562,7 @@ export function openRunSession(
     statementJournal: runStatementJournalPort(labRunner, run.id),
     labSensors,
     forkUniverse,
+    labCopy: new RunLabCopy(graph.runtime.monotonicNow),
     oobTarget,
     labExtResolverMap,
     routes,
@@ -701,6 +704,7 @@ async function driveRunSession<R>(
     forkPrewarm = startRunForkPrewarm({
       runId: run.id,
       forkUniverse: session.forkUniverse,
+      labCopy: session.labCopy,
       sourceKind: source.kind,
       runSignal: AbortSignal.any([graph.signal, session.prewarmSignal]),
       now: graph.runtime.monotonicNow,

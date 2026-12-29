@@ -40,7 +40,7 @@ import { isPlainUtf8, NOT_UTF8, withoutMark } from './written-json.mjs'
  *   last changed. While both stay the same nothing was exchanged, not even for a moment
  * @typedef {(JudgedFiles & { opened: Map<string, Buffer | null>, fixed: string | null })
  *   | { kind: 'unread', where: string, reason: string } | RefusedRead} JudgedReads `opened`: what each file said, null for one that is
- *   not there; `fixed`: the first file that names another by its absolute path, which no copy can stand in for; `unread`: Compose
+ *   not there; `fixed`: the first file that names another by its absolute path, for which its copy has to stand in; `unread`: Compose
  *   could not parse the file `where`, and says why itself when it reads the lab
  * @typedef {(yaml: string, envFiles: string[]) => Promise<import('./lab-network.mjs').RunResult>} ParseYaml Compose's `config`
  *   of this text, in JSON; `envFiles`: host paths of the env files that only an included file has
@@ -401,12 +401,14 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
     const compose = (/** @type {string[]} */ call) => labCompose(engine, bound, { args: call, env: bound.env, held: true })
     /** @type {string | null} */
     let left = null
+    /** @type {ParseYaml} `own`: copies */
+    const parseCopy = (yaml, own) => {
+      const files = envArgs([...own, ...envFiles.map(copies.at)])
+      const call = ['-p', project, '--project-directory', dirname(copies.at(composePath)), '-f', '-', ...files]
+      return compose(call)(['config', '--format', 'json'], { input: Buffer.from(yaml), gives: copies.gives })
+    }
     const judged = await judgeLabReads(
-      (yaml, own) => {
-        const files = envArgs([...own, ...envFiles].map(copies.at))
-        const call = ['-p', project, '--project-directory', dirname(copies.at(composePath)), '-f', '-', ...files]
-        return compose(call)(['config', '--format', 'json'], { input: Buffer.from(yaml), gives: copies.gives })
-      },
+      (yaml, own) => parseCopy(yaml, own.map(copies.at)),
       lab,
       (path, bytes) => {
         if (copies.has(path)) copies.put(path, bytes)
@@ -415,8 +417,17 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
     )
     if (judged.kind === 'refused') return refusedRead(judged)
     if (judged.kind === 'unread') return changed(judged.where)
-    const kept = judged.fixed ?? left
-    if (kept !== null) return changed(kept)
+    if (left !== null) return changed(left)
+    if (judged.fixed !== null) {
+      // A copy of the app in the sandbox has no path of this computer. Elsewhere the copies are judged like the app: they may name
+      // each other, and nothing else. An address that Kovo cannot put a copy in place of (a variable of the shell, an escape) shows here.
+      if (isCopy || !copies.standIn()) return changed(judged.fixed)
+      const { folder } = copies.gives
+      const inCopies = { repo: copies.at(repo), border: folder, composePath: copies.at(composePath), envFiles: envFiles.map(copies.at) }
+      const stands = await judgeLabReads(parseCopy, inCopies)
+      const reads = JSON.stringify(judged.files.reads.map(copies.at).sort())
+      if (stands.kind !== 'judged' || JSON.stringify(stands.files.reads) !== reads) return changed(judged.fixed)
+    }
     const other = Object.keys({ ...texts, ...judged.files.texts }).find(path => texts[path] !== judged.files.texts[path])
     if (other !== undefined) return changed(relative(repo, other).split(sep).join('/'))
     const call = args.map((arg, i) => (['-f', '--env-file'].includes(args[i - 1] ?? '') ? copies.at(onHost(arg)) : arg))

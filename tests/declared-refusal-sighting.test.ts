@@ -107,9 +107,12 @@ const META = { meta: { apiVersion: 'v1' } }
 const SERVED = { success: true, data: RECORD, ...META }
 const hard = (body: object) => ({ ...read(3, null, '/api/admin/users', body), status: 401 })
 
-test('TP twin: metadata the app repeats at the same place in a 401 is no public sighting', () => {
+test('accepted limit: metadata the app repeats at the same place in a 401 keeps the veto', () => {
   const body = { ...REFUSED, data: null, ...META }
-  assert.equal(vetoBeside(body, SERVED, hard({ error: 'UNAUTHORIZED', ...META })), null)
+  assert.equal(
+    vetoBeside(body, SERVED, hard({ error: 'UNAUTHORIZED', ...META })),
+    'public_access_veto',
+  )
 })
 
 test('TP twin: the path the anonymous caller requested is no public sighting', () => {
@@ -176,9 +179,19 @@ test('clean twin: a 401 of another object of the same route that leaks its recor
   assert.equal(vetoOfLeak('/items/acme', '/items/globex', named), 'public_access_veto')
 })
 
-test('TP twin: a 401 of a different route shows the envelope, whatever ids either path holds', () => {
+test('accepted limit: a 401 of a different route proves no envelope, whatever ids either path holds', () => {
   for (const denied of ['/users/1', '/users/2', '/users', '/users/1/owners'])
-    assert.equal(vetoOfLeak('/items/1', denied), null, denied)
+    assert.equal(vetoOfLeak('/items/1', denied), 'public_access_veto', denied)
+})
+
+// @fixes pmr-5804190fe34d
+test('clean twin: a 401 of another tenant whose slug no body echoes proves no envelope', () => {
+  for (const [probe, denied] of [
+    ['/orgs/acme/billing', '/orgs/globex/billing'],
+    ['/billing/acme', '/billing/globex'],
+    ['/acme/billing', '/globex/billing'],
+  ] as const)
+    assert.equal(vetoOfLeak(probe, denied), 'public_access_veto', denied)
 })
 
 test('clean twin: a 401 below, above or at an alias of the page may show the same record', () => {

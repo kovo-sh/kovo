@@ -303,6 +303,24 @@ export function parseCanonicalOperationKey(raw: string): CanonicalOperationKey |
   return serializeOperationKey(method, path, opId, false)
 }
 
+/**
+ * `key`, parsed off `raw`, with the declarable query `raw` spells (`declarableQueryOf`): `GET /page.php?view=a/b` names one
+ * handler of the script, never each of them. A key read off a sent request also holds the filters sent beside it.
+ */
+export function withSpelledVariant(key: CanonicalOperationKey, raw: string): CanonicalOperationKey {
+  const { method, path } = splitLeadOperationKey(raw)
+  const query = spelledDeclarableQueryOf(method, path)
+  if (query === '') return key
+  const { method: verb, template } = operationPartsOf(key)
+  return serializeOperationKey(verb, `${template}${query}`, '', false)
+}
+
+/** {@link parseCanonicalOperationKey} that keeps the declarable query `raw` spells ({@link withSpelledVariant}). */
+export function parseVariantOperationKey(raw: string): CanonicalOperationKey | null {
+  const key = parseCanonicalOperationKey(raw)
+  return key === null ? null : withSpelledVariant(key, raw)
+}
+
 /** {@link parseCanonicalOperationKey} of a route spelled from source: its parameters (`{id}`, `<int:id>`) read `:id`. */
 export function parseSourceOperationKey(raw: string): CanonicalOperationKey | null {
   const key = parseCanonicalOperationKey(raw)

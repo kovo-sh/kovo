@@ -85,6 +85,11 @@ export interface UnreadSiblingDir {
   readonly unreadCount: number
   /** The first unread file in path order: one concrete place to start, never a rank. */
   readonly sample: string
+  /**
+   * Distinct operations with a handler in `dir` that this run saw answered `2xx`, as spelled or under a mount
+   * the app named. `0`: no such answer was joined to the directory, never proof that it is unserved.
+   */
+  readonly served2xxRoutes: number
 }
 
 /** What is left to try. Each count reaches `0` by an action the Root can take, so `0` everywhere is an exhausted surface. */

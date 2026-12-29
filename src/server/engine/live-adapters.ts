@@ -399,6 +399,7 @@ export function buildV9LiveSeam(
     v9StatementJournal: session.statementJournal, // Council 2 M2: the run's DB statement journals (SQL containment)
     v9FsSentinel: session.fsSentinel, // where `kovo.mint('fsSentinel')` plants: the run's lab mount
     v9ForkUniverse: session.forkUniverse, // P5C: the run's lab fork universe (`kovo.fork` / a `kovo.sync` probe's twins)
+    v9LabCopy: session.labCopy, // the Root's `lab_copy` footer fact
     // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.

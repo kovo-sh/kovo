@@ -51,6 +51,9 @@ export function readOpened(border, path) {
   }
 }
 
+/** A path that says the same in every kind of YAML text and in an env file. */
+const PLAIN_PATH = /^\/[\w./-]+$/
+
 /**
  * A new folder for copies in the one of this start, which goes with its end. It has the files as the app's repository has them.
  * @param {{ home: string, project: string, repo: string, border: string, root: string }} lab `root`: the app's folder as the engine sees it
@@ -63,13 +66,18 @@ export function copyFolder({ home, project, repo, border, root }) {
   const api = /^[A-Za-z]:[\\/]/.test(root) ? win32 : posix
   // Compose writes each `$` of a path twice.
   const doubled = (/** @type {string} */ path) => path.replaceAll('$', '$$$$')
+  const appCopy = at(repo)
   const appInCopy = api.join(api.sep, doubled(app.split(/[\\/]/).join(api.sep)))
   /** A path that Compose made from the place of a copy, as it is in the app. @param {any} value @returns {any} */
   const inApp = value => {
     if (Array.isArray(value)) return value.map(inApp)
-    if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, inApp(one)]))
-    const start = typeof value === 'string' ? value.indexOf(name) : -1
-    return start === -1 ? value : api.join(doubled(root), api.relative(appInCopy, value.slice(start + name.length) || api.sep))
+    if (value !== null && typeof value === 'object')
+      return Object.fromEntries(Object.entries(value).map(([key, one]) => [inApp(key), inApp(one)]))
+    if (typeof value !== 'string') return value
+    // The exact reverse of `standIn`: the path can be anywhere in a text, and more than once.
+    const back = value.replaceAll(appCopy, () => doubled(root))
+    const start = back.indexOf(name)
+    return start === -1 ? back : api.join(doubled(root), api.relative(appInCopy, back.slice(start + name.length) || api.sep))
   }
   /** @type {string[]} */
   const files = []
@@ -85,6 +93,15 @@ export function copyFolder({ home, project, repo, border, root }) {
       mkdirSync(dirname(copy), { recursive: true, mode: 0o700 })
       writeFileSync(copy, bytes, { mode: 0o600 })
       files.push(copy)
+    },
+    /**
+     * Let the copies stand in for files that are named by an absolute path in the app: in each copy, the app's folder becomes its copy.
+     * @returns {boolean} false: the path of the copy has a character that could mean something else in YAML or in an env file
+     */
+    standIn: () => {
+      if (!PLAIN_PATH.test(appCopy)) return false
+      for (const copy of files) writeFileSync(copy, readFileSync(copy, 'utf8').replaceAll(repo, () => appCopy))
+      return true
     },
   }
 }

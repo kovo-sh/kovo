@@ -74,6 +74,9 @@ export function formatFailCause(
   return `GATE_FILE_FAIL_CAUSE ${JSON.stringify({ file, cause: foldFlakeCauses(runs.map(failingRunCause)) })}`
 }
 
+/** Whether a gate log says why its files failed: a runner from before `GATE_FILE_FAIL_CAUSE` printed no such line. */
+export const namesFailCauses = (log: string): boolean => log.search(FAIL_CAUSE_RE) >= 0
+
 /** The files of a gate log whose every `GATE_FILE_FAIL_CAUSE` line says `timeout`. A malformed line voids them all. */
 export function timeoutCausedFiles(log: string): ReadonlySet<string> {
   const causes = new Map<string, FlakeCause[]>()

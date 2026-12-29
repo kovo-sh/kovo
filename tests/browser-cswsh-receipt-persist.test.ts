@@ -213,6 +213,7 @@ async function proveAndPersist(t: TestContext, policy: OriginPolicy) {
         v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
         v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
         v9StatementJournal: { kind: 'unavailable', reason: 'test_no_lab_db' },
+        v9LabCopy: { state: () => ({ kind: 'idle' }) },
         // A run without a lab: its sockets are judged on a target attested as never forkable.
         v9ForkUniverse: {
           kind: 'no_lab',

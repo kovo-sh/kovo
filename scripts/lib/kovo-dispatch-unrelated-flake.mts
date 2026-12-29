@@ -73,11 +73,13 @@ const WALL_CAP_CASE = '<timeout>'
 /** tests/helpers/shard-cpu-budget.ts `checkShardBudget` overrun verdict (`cpu <n>ms > <n>ms budget`): a calibrated
  *  timing check, so a loaded host misses it and an idle one passes (timing evidence, never an assertion). */
 const CPU_BUDGET_VERDICT_RE = /\bcpu \d+ms > \d+ms budget\b/
-/** A timeout / load failure: the runner's wall-cap kill, a node:test case timeout, a child spawn timeout, a shard
- *  CPU-budget overrun. */
+/** A time limit the test itself found passed, and threw: a child spawn timeout, a shard CPU-budget overrun. */
+const THROWN_TIMEOUT_RE = new RegExp(
+  String.raw`\bspawnSync\b.*\bETIMEDOUT\b|` + CPU_BUDGET_VERDICT_RE.source,
+)
+/** A timeout / load failure: the runner's wall-cap kill, a node:test case timeout, or a thrown one. */
 const TIMEOUT_SIGNAL_RE = new RegExp(
-  String.raw`\bTIMEOUT \(>\s*\d+|\btest timed out after \d+\s*ms\b|\bspawnSync\b.*\bETIMEDOUT\b|` +
-    CPU_BUDGET_VERDICT_RE.source,
+  String.raw`\bTIMEOUT \(>\s*\d+|\btest timed out after \d+\s*ms\b|` + THROWN_TIMEOUT_RE.source,
 )
 /** Runner substrings of timing / CPU evidence on a log line (run-fast-tests.sh + fast-test-hang-classifier.mts). */
 const TIMING_TOKENS: readonly string[] = [
@@ -106,6 +108,8 @@ function logLines(text: string): string[] {
 /** One run-fast-tests FAIL row: whether its listed cases are all timeouts, and those timeout case names. */
 interface FailBlock {
   readonly allTimeout: boolean
+  /** One of its timeouts was thrown by the test (`THROWN_TIMEOUT_RE`). */
+  readonly thrown: boolean
   readonly timeoutCases: readonly string[]
 }
 /** file -> FAIL block. All-timeout needs >= 1 listed case, every unlisted failure listed, each one a timeout or a
@@ -134,6 +138,7 @@ function failBlocks(lines: readonly string[]): ReadonlyMap<string, FailBlock> {
     const prior = blocks.get(head[2])
     blocks.set(head[2], {
       allTimeout: allTimeout && (prior?.allTimeout ?? true),
+      thrown: (prior?.thrown ?? false) || timeout.some(c => THROWN_TIMEOUT_RE.test(c.text)),
       timeoutCases: [...(prior?.timeoutCases ?? []), ...timeout.map(c => c.name)],
     })
   }
@@ -177,6 +182,14 @@ export function gateTimeoutFiles(text: string): ReadonlySet<string> {
   const manifest = manifestTimeouts(lines)
   if (manifest === null || lines.some(l => HARD_FAIL_RE.test(l))) return new Set()
   return new Set([...timeouts, ...manifest].filter(f => !blocked.has(f)))
+}
+/**
+ * The files of a gate log whose FAIL rows are all timeouts, one of them thrown by the test itself (`THROWN_TIMEOUT_RE`).
+ * The runner types that `failure` like any other throw (`GATE_FILE_FAIL_CAUSE`): only the row says it is a timeout. Pure.
+ */
+export function thrownTimeoutFiles(text: string): ReadonlySet<string> {
+  const rows = [...failBlocks(logLines(text))]
+  return new Set(rows.filter(([, b]) => b.allTimeout && b.thrown).map(([f]) => f))
 }
 /** Per-file flake evidence: `FLAKY_PASS:` / `OPEN_HANDLE_HANG` always count, then `gateTimeoutFiles`. */
 function fileEvidence(text: string): FileEvidence {

@@ -21,7 +21,7 @@ import {
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { idleSurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 const SECRET_COOKIE = 'sid=s3cr3t-cookie-value'
@@ -52,7 +52,6 @@ function harness(ledger: ReturnType<typeof createSwarmRunLedger>) {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: 1, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -63,7 +62,7 @@ function harness(ledger: ReturnType<typeof createSwarmRunLedger>) {
     forbiddenShare: () => ({ forbidden: ledger.sends403, sends: ledger.sends }),
     authenticatedPersonaSends: () => authenticatedPersonaSends(ledger.sendsByPersona, PERSONAS),
     personaExchanges: () => [],
-    ...emptySurfaceHost(),
+    ...idleSurfaceHost(),
     spendUsd: () => 1,
     elapsedSec: () => 60,
     counter: name => void counters.push(name),

@@ -26,8 +26,14 @@ import {
   parseSurfaceCheckpoint,
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { confirmedSubjectOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import { SourceLeadEmitter } from '../src/server/engine/coding-swarm/source-leads.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import { tappedHop } from './helpers/route-hops.ts'
+import { operationMatchesLeadRoute } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { variantIdentityOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
+import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const A = 'http://app-a.test'
 const BILLING = 'GET /Modules.php?modname=Billing/View.php'
@@ -251,5 +257,152 @@ describe('open work named by a script URL', () => {
     assert.equal(names('/Modules.php?sort=name', BARE), true)
     assert.equal(names('/Modules.php?modname=Billing/View.php&sort=name', BILLING), true)
     assert.equal(names('/Modules.php?modname=Billing/View.php', STAFF), false)
+  })
+})
+
+/** One run board behind the real lead verbs, whose wire is the route ledger file the real hop tap and fold wrote. */
+function leadHarness(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'rfef-s2-leads-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
+  mkdirSync(plane.hostDir)
+  const { board } = factBoundBoard()
+  const adapter = new RunSurfaceAdapter({
+    target: A,
+    ledger: new RunSurfaceLedger(),
+    counter: () => {},
+    personas: [{ id: 'mia', authenticated: true, role: 'member' }],
+    onAnomaly: () => {},
+  })
+  const sourceRoutes = new SourceRouteSink()
+  sourceRoutes.bind({
+    repoRoot: null,
+    plane,
+    routeLedger: adapter,
+    spillRouteCoverage: () => {},
+  })
+  const rt = {
+    kernel: { postSourceLead: () => {} },
+    repo: null,
+    telemetry: { recordCounter: () => {}, recordEvent: () => {} },
+  } as unknown as MinimalSwarmRuntime
+  const emitter = new SourceLeadEmitter({
+    ...{ rt, board, workerId: 'w1', area: 'src', plane },
+    role: { kind: 'subworker', brief: 'verify leads' },
+    ledger: { sourceRoutes },
+  })
+  const run = (...argv: string[]) => emitter.runBoardCommand(argv, undefined)
+  let seq = 0
+  return {
+    ok: (...argv: string[]) => {
+      const out = run(...argv)
+      assert.equal(out.exitCode, 0, out.text)
+      return out.text
+    },
+    refused: (reason: RegExp, ...argv: string[]) => {
+      const out = run(...argv)
+      assert.equal(out.exitCode, 2, out.text)
+      assert.match(out.text, reason)
+    },
+    lead: (op: string) => {
+      const out = run('lead', 'src', '--route', op, '--oracle', 'bola', `any member reads ${op}`)
+      assert.equal(out.exitCode, 0, out.text)
+    },
+    explore: (roundId: string, op: string) => {
+      const [method, path] = split(op)
+      const exchange = {
+        ...{ exchangeId: `x${++seq}`, persona: 'mia', method, path, status: 403 },
+        ...{ bytes: 2, preview: '{}', bodyDigest: `sha256:${seq}`, foreignCanaryHits: [] },
+      }
+      adapter.foldExplore({
+        ...{ workerId: 'w1', roundId, personaCount: 1, plane: plane.hostDir },
+        exchanges: tapExchanges(adapter, A, [exchange]),
+      })
+    },
+    /** One confirmed receipt whose probe sent `op`, keyed as `prove-host` and the worker loop key it. */
+    confirm: (op: string, pathTemplate: string, script = split(op)[1]) => {
+      const [method, pathAndQuery] = split(op)
+      const probe = {
+        ...{ origin: A, method, pathAndQuery, rawRequestUrl: `${A}${script}` },
+        requestHeaders: {},
+      }
+      const identity = variantIdentityOf(probe)
+      const operationKey = confirmedSubjectOf(
+        {
+          pathTemplate,
+          probeMethod: identity.method,
+          probeDispatch: identity.dispatch,
+          probeProtocolOp: null,
+        },
+        undefined,
+      )
+      return board.markConfirmed({
+        ...{ kind: 'floor', workerId: 'w1', oracle: 'bola', receiptId: `rc${++seq}` },
+        ...{ operationKey, origin: toCanonicalOrigin(A) },
+      })
+    },
+    states: () => board.leads.rows().map(r => r.state.kind),
+  }
+}
+
+describe('a lead on one query variant of a script', () => {
+  it('a confirmation closes its own variant and leaves the sibling open', t => {
+    const h = leadHarness(t)
+    for (const op of [BILLING, STAFF, BARE]) h.lead(op)
+    assert.ok(h.confirm(`${BILLING}&sort=name&id=7`, '/Modules.php'))
+    // The bare script names every handler of it; a sibling variant is another handler.
+    assert.deepEqual(h.states(), ['settled_confirmed', 'open', 'settled_confirmed'])
+    assert.ok(h.confirm(STAFF, '/Modules.php'), 'a sibling is no duplicate confirmation')
+    assert.deepEqual(h.states(), ['settled_confirmed', 'settled_confirmed', 'settled_confirmed'])
+  })
+
+  it('a confirmation naming no variant, or one the host wrote into the request, closes neither', t => {
+    const h = leadHarness(t)
+    for (const op of [BILLING, STAFF]) h.lead(op)
+    h.confirm(BARE, '/Modules.php')
+    h.confirm(BILLING, '/Modules.php', '/Modules.php?modname={{handle}}')
+    assert.deepEqual(h.states(), ['open', 'open'])
+  })
+
+  it('wire rows of one variant show on and acquit that variant only', t => {
+    const h = leadHarness(t)
+    for (const op of [BILLING, STAFF]) h.lead(op)
+    h.explore('r1', BILLING)
+    assert.match(h.ok('claim', '1'), /observed_wire=mia 403 w1:r1/)
+    assert.match(h.ok('claim', '2'), /observed_wire=unprobed/)
+    const acquit = (seq: string, round: string) =>
+      ['acquit', seq, '--basis', 'wire', '--round', round, 'the member is refused'] as const
+    h.explore('r2', `${BILLING}&sort=name`)
+    h.refused(/recorded no exchange of your explore round r2/, ...acquit('2', 'r2'))
+    h.ok(...acquit('1', 'r2'))
+    assert.deepEqual(h.states(), ['acquitted', 'claimed'])
+    h.explore('r3', STAFF)
+    h.ok(...acquit('2', 'r3'))
+  })
+
+  it('REST routes, their queries and undeclared dispatches match as before', t => {
+    const matches = (route: string, operationKey: string) =>
+      operationMatchesLeadRoute({ origin: null, route }, { origin: null, operationKey })
+    for (const [route, op, expected] of [
+      ['GET /items/:id', 'GET /items/42', true],
+      ['GET /items/42', 'GET /items/:id', true],
+      ['GET /items?page=2', 'GET /items?sort=name', true],
+      ['GET /items/:id', 'DELETE /items/:id', false],
+      ['GET /items/:id', 'GET /orders/:id', false],
+      ['POST /index.php?action=remove', 'POST /index.php?action=remove', true],
+      ['POST /index.php?action=remove', 'POST /index.php?action=add', false],
+      [BILLING, BILLING, true],
+      [BILLING, STAFF, false],
+      [BILLING, BARE, false],
+      [BARE, BILLING, true],
+    ] as const)
+      assert.equal(matches(route, op), expected, `${route} <- ${op}`)
+
+    const h = leadHarness(t)
+    h.lead('GET /items/{id}')
+    h.explore('r1', 'GET /items/42?tab=open')
+    assert.match(h.ok('claim', '1'), /observed_wire=mia 403 w1:r1/)
+    h.confirm('GET /items/42', '/items/:id')
+    assert.deepEqual(h.states(), ['settled_confirmed'])
   })
 })

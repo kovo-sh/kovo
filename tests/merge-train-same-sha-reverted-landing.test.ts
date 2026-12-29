@@ -103,7 +103,8 @@ function landThenRevert(f: ReturnType<typeof fixture>) {
     ticket: { kind: 'owed', branch: FIRST, sha, reason: 'reverted' },
     ...{ joined: [], head: landing, searched: [], settled: [] },
   })
-  assert.ok(settleOwedReopen({ stateDir, queueFile: file, now: () => at, log: () => {} }))
+  const io = { repo: f.repo, base: 'main', push: false, stateDir, queueFile: file }
+  assert.ok(settleOwedReopen({ ...io, now: () => at, log: () => {} }))
   const e = readQueue(file).entries.find(x => x.branch === FIRST)
   assert.deepEqual([e?.state, e?.status, e?.landedSha], ['failed', 'REVERTED_RED', landing])
 }

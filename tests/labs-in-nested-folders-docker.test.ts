@@ -4,7 +4,9 @@
  *
  * - the containers and the volume stay, and no restart or crash of the engine and no `docker start` starts one of them;
  * - control: after a plain `docker stop`, a restart of the engine starts `always` and `on-failure` again;
- * - the next start through Kovo brings back the same containers, with their policies and data.
+ * - the next start through Kovo brings back the same containers, with their policies and data;
+ * - all of that holds too for a lab that `kovo setup` stops because the user moved on to another app;
+ * - then a lab in a folder inside this one's may start, which it may not after a plain `docker stop`.
  *
  * The engine that restarts is one of its own, without rights on this computer and without a network: the test starts it in namespaces
  * of its own (Linux with `dockerd`, `unshare` and a systemd user session; elsewhere that test is skipped and says so).
@@ -28,9 +30,11 @@ const { containerStops }: any = await cli('lab-boot-diagnostics.mjs')
 const { GATE_IMAGE }: any = await cli('lab-egress.mjs')
 const { labProjectName }: any = await cli('lab-engine.mjs')
 const { rememberLabFolder }: any = await cli('lab-folders.mjs')
-const { beginStart, stopRunningLabs }: any = await cli('lab-stop.mjs')
+const { beginStart, restLab, stopRunningLabs }: any = await cli('lab-stop.mjs')
 const { bringLabUp }: any = await cli('lab-up-failure.mjs')
 const { mayRunHere }: any = await cli('nested-labs.mjs')
+const { stopLeftLabs }: any = await cli('setup-app.mjs')
+const { initialSetupState }: any = await cli('setup-state.mjs')
 
 const skip = process.env['KOVO_REQUIRE_DOCKER_TESTS'] !== '1' && 'set KOVO_REQUIRE_DOCKER_TESTS=1'
 type Res = { code: number; stdout: string; stderr: string }
@@ -127,6 +131,18 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     const { status, data } = JSON.parse(out)
     assert.deepEqual([status, data.lab], ['ok', { kind: 'stopped' }], out)
   }
+  const setupMovesOn = async () => {
+    const state = { ...initialSetupState(0), leftLabs: [repo] }
+    const deps = { restLab, labEngine: () => engine }
+    const said: string[] = []
+    const next = await stopLeftLabs(clock, home, state, deps, (text: string) => said.push(text))
+    assert.equal(next.leftLabs, undefined, said.join())
+  }
+  /** Whether a lab may start in a folder inside this one's. */
+  const innerMayStart = async () => {
+    const at = { ...clock, platform: 'linux' }
+    return (await mayRunHere(at, engine, home, join(repo, 'api'))).kind === 'free'
+  }
   const idOf = (name: string) =>
     ask('ps', '-aq', '--no-trunc', '--filter', `name=^${project}-${name}-1$`)
   const each = async (format: string) => {
@@ -192,6 +208,10 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     await start()
   }
   rememberLabFolder(home, project, repo)
+  assert.equal(await innerMayStart(), false)
+  await ask('stop', '-t', '0', ...Object.values<string>(ids))
+  assert.equal(await innerMayStart(), false, 'control: a plain stop keeps the policies')
+  await start()
   const setPolicies = async (policyOf: (name: string) => string) => {
     for (const name of SERVICES) await ask('update', '--restart', policyOf(name), ids[name])
   }
@@ -200,6 +220,10 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
   const stops: Record<string, () => Promise<Record<string, string>>> = {
     'kovo lab stop': async () => {
       await labStop()
+      return Object.fromEntries(SERVICES.map(name => [name, 'no:0']))
+    },
+    'a switch of setup to another app': async () => {
+      await setupMovesOn()
       return Object.fromEntries(SERVICES.map(name => [name, 'no:0']))
     },
     'kovo down': async () => {
@@ -237,6 +261,8 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     // Docker has written down that they did not start.
     if (again !== null) await engineRestarts(again.crash)
     assert.deepEqual([await running(), await starts()], [[], atRest], how)
+    // Asked last: a lab that may start makes the ones beside it start only through Kovo.
+    assert.equal(await innerMayStart(), true, how)
     if (how.startsWith('a stop')) await setPolicies(own)
     await start()
     assert.deepEqual(await running(), SERVICES)

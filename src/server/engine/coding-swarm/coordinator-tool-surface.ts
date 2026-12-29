@@ -97,7 +97,9 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (the open_work ' +
     'counts of [host progress]; null: nothing left), untriedServedWrites (writes answered 2xx that no prove was sent on), ' +
     'unreadSiblingDirs (directories of registered route handlers with source files no command or anchor named: dir, ' +
-    'unreadCount, sample), unprovedServedReads (reads answered 2xx to a persona with no settled access prove there yet), ' +
+    'unreadCount, sample, served2xxRoutes: distinct operations with a handler there that this run saw answered 2xx, as ' +
+    'spelled or under a mount the app named; 0: no 2xx answer was joined to the directory, never proof that it is ' +
+    'unserved), unprovedServedReads (reads answered 2xx to a persona with no settled access prove there yet), ' +
     'singlePersonaServedOps (unproved operations never answered 2xx to two personas in the same state)}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
