@@ -1,10 +1,10 @@
 /**
- * @kernel recall-12fecd9b94: the own-collection GET veto reads what a response holds, never how large it is.
+ * @kernel recall-12fecd9b94, narrowed by P0 kernel-r305-recall-12fecd9b9-0877c9bfb02e-p0-224a681705.
  *
  * One member credential reads a static admin report: 403, then 200 once a spoofed role header is added. The report is
- * an object keyed by account, so it lists no collection. It confirmed with 20 accounts and was vetoed with thousands,
- * only because the JSON walk hit its ceiling. FP twins: the caller's own collection placed past the node or the depth
- * ceiling still holds the veto.
+ * an object keyed by account. A body the JSON walk reads whole and that lists no collection confirms. A body past the
+ * node or depth ceiling is only partly read: with no tenant named in it, it may be the caller's own collection keyed by
+ * id, so it holds the own-collection GET veto. A report that names another tenant confirms at any size or depth.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -99,11 +99,11 @@ function verify(cls: string, json: unknown) {
   return verifyCompositeReceipt(receipt, { entries }, { signingKey: KEY })
 }
 
-const accounts = (n: number) =>
+const accounts = (n: number, tenant: Record<string, string> = {}) =>
   Object.fromEntries(
     Array.from({ length: n }, (_, i) => [
       `acct_${i}`,
-      { owner: `person${i}@example.test`, balanceCents: 1000 + i, plan: 'team' },
+      { ...tenant, owner: `person${i}@example.test`, balanceCents: 1000 + i, plan: 'team' },
     ]),
   )
 const nest = (v: unknown, n: number): unknown => (n === 0 ? v : { a: nest(v, n - 1) })
@@ -116,15 +116,32 @@ const LARGE = { accounts: accounts(3000) }
 const DEEP = { accounts: accounts(20), tree: nest({ note: 'leaf' }, 20) }
 const CLASSES = ['broken_access_control', 'bfla']
 
-test('TP: an account-keyed admin report confirms at any size or depth', () => {
+const OTHER = { tenantId: 'tenant-a' }
+
+test('TP: an account-keyed admin report confirms when read whole, and at any size when it names another tenant', () => {
   assert.equal(scanPayloadShape(SMALL).clipped, false)
-  for (const json of [LARGE, DEEP]) {
+  const foreign = {
+    'foreign, large': { accounts: accounts(3000, OTHER) },
+    'foreign, deep': { ...DEEP, accounts: accounts(20, OTHER) },
+  }
+  for (const json of Object.values(foreign)) {
     assert.deepEqual(scanPayloadShape(json), { arr: false, sens: false, clipped: true })
   }
   for (const cls of CLASSES) {
-    for (const [label, json] of Object.entries({ SMALL, LARGE, DEEP })) {
+    for (const [label, json] of Object.entries({ SMALL, ...foreign })) {
       const res = verify(cls, json)
       assert.equal(res.confirmed, true, `${cls} ${label}: ${res.reason}`)
+    }
+  }
+})
+
+test('FP: a clipped body keyed by id, naming no tenant, may be the own collection and holds the veto', () => {
+  for (const cls of CLASSES) {
+    for (const [label, json] of Object.entries({ LARGE, DEEP })) {
+      assert.deepEqual(scanPayloadShape(json), { arr: false, sens: false, clipped: true }, label)
+      const res = verify(cls, json)
+      assert.equal(res.confirmed, false, `${cls} ${label}`)
+      assert.match(res.reason ?? '', OWN_COLLECTION, `${cls} ${label}`)
     }
   }
 })
