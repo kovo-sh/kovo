@@ -217,34 +217,27 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     for (const name of SERVICES) await ask('update', '--restart', policyOf(name), ids[name])
   }
   const own = (name: string) => POLICIES[name as keyof typeof POLICIES]
-  /** Each leaves the lab at rest, and says which restart policies its containers have then. */
-  const stops: Record<string, () => Promise<Record<string, string>>> = {
-    'kovo lab stop': async () => {
-      await labStop()
-      return Object.fromEntries(SERVICES.map(name => [name, 'no:0']))
-    },
-    'a switch of setup to another app': async () => {
-      await setupMovesOn()
-      return Object.fromEntries(SERVICES.map(name => [name, 'no:0']))
-    },
+  const noPolicies = Object.fromEntries(SERVICES.map(name => [name, 'no:0']))
+  /** Each leaves the lab at rest. */
+  const stops: Record<string, () => Promise<void>> = {
+    'kovo lab stop': labStop,
+    'a switch of setup to another app': setupMovesOn,
     'kovo down': async () => {
       const down = await stopRunningLabs(clock, engine, home, false)
       const stopped = { name: repo, stop: { kind: 'stopped' }, returns: false }
       assert.deepEqual(down, { kind: 'done', labs: [stopped] })
-      return policies
     },
     'a stop by an older Kovo, and the start of a lab in the folder around': async () => {
       await ask('stop', '-t', '0', ...Object.values<string>(ids))
       await setPolicies(() => 'unless-stopped')
       const outer = { ...clock, platform: 'linux' }
       assert.deepEqual(await mayRunHere(outer, engine, home, top), { kind: 'free' })
-      return Object.fromEntries(SERVICES.map(name => [name, 'unless-stopped:0']))
     },
   }
   for (const [how, stop] of Object.entries(stops)) {
     const atRest = await starts()
-    const resting = await stop()
-    assert.deepEqual([await running(), await each(POLICY)], [[], resting], how)
+    await stop()
+    assert.deepEqual([await running(), await each(POLICY)], [[], noPolicies], how)
     const byHand = async () => {
       for (const name of SERVICES) {
         const res = await docker(['start', ids[name]])
@@ -264,9 +257,12 @@ async function stopAndStart(t: TestContext, { env, image, again }: Engine) {
     assert.deepEqual([await running(), await starts()], [[], atRest], how)
     // Asked last: a lab that may start makes the ones beside it start only through Kovo.
     assert.equal(await innerMayStart(), true, how)
-    if (how.startsWith('a stop')) await setPolicies(own)
     await start()
     assert.deepEqual(await running(), SERVICES)
+    if (how.startsWith('a stop')) {
+      assert.deepEqual([...new Set(Object.values(await each(POLICY)))], ['unless-stopped:0'])
+      await setPolicies(own)
+    }
     assert.deepEqual([await each('{{.Id}}'), await each(POLICY)], [ids, policies])
     assert.deepEqual(
       await starts(),

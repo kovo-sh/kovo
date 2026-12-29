@@ -35,7 +35,10 @@ const OLDER = {
   'notes the container without a lock': startWithoutLock,
   'notes the container with a lock': startWithLock,
 }
-/** A start without the turn goes on with the lab's next container, c, before Kovo gets on: a line about that may come too. */
+/**
+ * A start without the turn, or without the queue for it, can go on with the lab's next container, c, before Kovo gets on: a line
+ * about that may come too.
+ */
 const aboutB = said => said.filter(line => !line.includes(`${LAB}-c-1`))
 
 describe('a stop while an older Kovo starts the labs again', { concurrency: true }, () => {
@@ -102,7 +105,7 @@ describe('a stop while an older Kovo starts the labs again', { concurrency: true
         pc.clear('slow-b')
       })
       assert.equal((await pc.down()).labs[0]?.stop.kind, 'stopped')
-      assert.deepEqual(time.said, [LAUNCH, slowLine(`kill -KILL ${pc.world.pid}`), DONE])
+      assert.deepEqual(aboutB(time.said), [LAUNCH, slowLine(`kill -KILL ${pc.world.pid}`), DONE])
       await start
       assert.deepEqual([pc.running(), pc.toStart()], [[], []])
     },

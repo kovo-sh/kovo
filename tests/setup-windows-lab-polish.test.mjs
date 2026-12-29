@@ -9,6 +9,7 @@ import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { labCommand } from '../packages/cli/src/lab-repo.mjs'
 import { keyPromptCommand } from '../packages/cli/src/openrouter-auth.mjs'
+import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { userShellQuote } from '../packages/cli/src/user-command.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -35,6 +36,9 @@ test('setup polling a lab reboot after `kovo lab down` copies the repo into the 
     schema: JOB_SCHEMA,
     kind: 'running',
     pid: process.pid,
+    // As every real record: without it a job counts as alive only if it began after this boot, by the clock of the poll. The
+    // fake clock below runs minutes ahead, which on a computer that just started is before the boot.
+    identity: identityOf(process.pid),
     task,
     startedAt: Date.now(),
     progress,

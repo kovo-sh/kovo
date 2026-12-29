@@ -198,7 +198,7 @@ async function settleLabs(ctx, engineOf, home, target) {
   }
   for (const project of read.resting.filter(one => !running.has(one))) {
     try {
-      await startOnlyThroughKovo(engineOf(), project)
+      await startOnlyThroughKovo(engineOf(), home, project)
     } catch (error) {
       done.said.push(`Do not start the containers of ${project} yourself: Kovo could not prevent that (${reasonOf(error)}).`)
     }
@@ -268,7 +268,7 @@ export async function mayRunHere(ctx, engine, home, repo) {
   }
   for (const { lab, how } of others) {
     try {
-      await startOnlyThroughKovo(engine, lab.project)
+      await startOnlyThroughKovo(engine, home, lab.project)
     } catch (error) {
       const reason = `The app folder ${repo} ${LIES[how]}, in ${lab.repo}, which has to stay stopped while this one runs. Kovo could ` +
         `not make sure of that, so it did not start this lab: ${reasonOf(error)}.`

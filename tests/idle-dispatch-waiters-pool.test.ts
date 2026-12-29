@@ -193,6 +193,9 @@ describe('idle post-job placements', () => {
     }
     await free('kovo-worker-2', opus!) // a node the older Neon review cannot use
     assert.ok(!neon!.placed() && !late!.placed())
+    // The first release still has the younger one look at the pool: a slot freed before that look would be its own.
+    const looks = () => p.picks().filter(who => who === 'opus-late').length
+    await until('opus-late has its refusal', 10_000, () => looks() >= 2)
     await free('kovo-worker-1', neon!) // its own node: before the younger session that could use it too
     assert.ok(!late!.placed())
   })
