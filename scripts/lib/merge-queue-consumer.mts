@@ -62,7 +62,7 @@ export interface DaemonDeps {
   log: (msg: string) => void
   /** Has merge-train code changed since this process loaded it? Read on every wake, a red lock included. */
   codeFreshness: CodeFreshness
-  /** Every wake: re-open the ticket a landed red-revert still owes (merge-train-red-revert.mts `settleOwedReopen`). */
+  /** Every wake: re-open the ticket a landed red-revert still owes (merge-train-red-revert-ticket.mts `settleOwedReopen`). */
   settleOwedReopen: () => boolean
   /** Red-lock wake: one red-revert attempt, then the lock's owed proof (merge-train-red-revert.mts); true = resume now.
    *  `abortSignal` is the daemon's second-signal abort: it kills the attempt's merge-batch gate group. */
