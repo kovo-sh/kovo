@@ -11,7 +11,8 @@
  * answer, and an answered token inside a request. No token shape excuses a value: a letters-only code reads like a word, so
  * any answered run inside a value the request presents keeps its hop. A JSON key is the app's schema, and `true`, `false`
  * and `null` are its grammar: a key counts only when its shape is no word's, a literal never. An answer the host did not
- * read whole (cut, binary, a repeated key) may hide the value, so it keeps its hop too. A live-target hop, a hop no dispatch attests and an unreadable request
+ * read whole (cut, binary, a repeated key) may hide the value, so it keeps its hop too.
+ * A live-target hop, a hop no dispatch attests and an unreadable request
  * set nothing aside, so the kernel's own run vetoes keep judging them.
  */
 import { REDACTION_SENTINEL_RE } from '../../boundary/custody/derived.ts'
