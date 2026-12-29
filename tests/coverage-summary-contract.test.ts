@@ -315,6 +315,41 @@ test('a route known with and without its path prefix counts once, by the prefixe
   assert.deepEqual([found, notRequested], [1, []])
 })
 
+test('a route with and without its prefix still counts once after a pause, and a copied answer never joins them', () => {
+  const { ledger, find, send, prove } = surfaceLedger()
+  ledger.recordMount({ kind: 'served_spec', origin: APP, path: '/api' })
+  find('served_spec', '/api/users')
+  find('source_attested', '/users')
+  send('/api/users')
+  send('/users', 404)
+  find('source_attested', '/home')
+  send('/home', 302, '/en/home') // the app's own redirect
+  find('source_attested', '/en/home')
+  send('/en/home')
+  prove('/api/users', { kind: 'kernel_judged', outcome: 'enforced_control' })
+  const once = { kind: 'recorded', found: 2, requested: 2, proved: 1, notRequested: [] }
+  let saved: RestorableSurface = ledger.snapshot()
+  assert.deepEqual(reported(saved), once, 'the run never paused')
+
+  /** The run paused, and goes on in a new session. */
+  const resume = (from: RestorableSurface) => {
+    const next = new RunSurfaceLedger()
+    next.restore(from)
+    return next.snapshot()
+  }
+  for (const pauses of [1, 2]) {
+    saved = resume(saved)
+    assert.deepEqual(reported(saved), once, `after pause ${pauses}`)
+  }
+  // Another run's answers do not say what this run's app serves, however often this run pauses.
+  const copied = asPriorRun(ledger.snapshot())
+  for (const surface of [copied, resume(resume(copied))])
+    assert.deepEqual(reported(surface), {
+      ...{ kind: 'recorded', found: 4, requested: 0, proved: 0 },
+      notRequested: ['GET /api/users', 'GET /en/home', 'GET /home', 'GET /users'],
+    })
+})
+
 test('a page nobody requested is listed, also where an API route under a prefix has its name', () => {
   const { ledger, find, send, prove } = surfaceLedger()
   ledger.recordMount({ kind: 'served_spec', origin: APP, path: '/api' })

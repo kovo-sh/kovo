@@ -16,18 +16,17 @@ import type { AnswersSeen, CheckAnswer } from './signed-out-differential.ts'
 export type AppSays = readonly AppFact[]
 
 interface Value {
-  readonly name: string | null
+  /** The keys that lead to it in a JSON answer; null for a text of a page. */
+  readonly path: readonly string[] | null
   readonly text: string
 }
 
 /** Every value of a JSON answer with its place; the items of a list share the place of the list. */
-function jsonValues(json: unknown, name: string): Value[] {
+function jsonValues(json: unknown, path: readonly string[]): Value[] {
   if (json === null || json === '') return []
-  if (Array.isArray(json)) return json.flatMap(item => jsonValues(item, name))
-  if (typeof json !== 'object') return [{ name, text: String(json) }]
-  return Object.entries(json).flatMap(([key, value]) =>
-    jsonValues(value, name === '' ? key : `${name}.${key}`),
-  )
+  if (Array.isArray(json)) return json.flatMap(item => jsonValues(item, path))
+  if (typeof json !== 'object') return [{ path, text: String(json) }]
+  return Object.entries(json).flatMap(([key, value]) => jsonValues(value, [...path, key]))
 }
 
 /** What a page holds beside its text. */
@@ -41,13 +40,13 @@ const pageValues = (html: string): Value[] =>
     .replace(NO_TEXT, '\n')
     .replace(TAG, '\n')
     .split('\n')
-    .map(part => ({ name: null, text: decodeHtmlCharRefs(part, 'text').trim() }))
+    .map(part => ({ path: null, text: decodeHtmlCharRefs(part, 'text').trim() }))
 
 function valuesOf(text: string): Value[] {
   const start = text.trimStart()[0]
   if (start !== '{' && start !== '[') return pageValues(text)
   try {
-    return jsonValues(JSON.parse(text), '')
+    return jsonValues(JSON.parse(text), [])
   } catch {
     return pageValues(text)
   }
@@ -146,6 +145,20 @@ function nameReader(persona: ResolvedPersona) {
   }
 }
 
+/** Whether the broker took something out of a text. */
+const isRedacted = (text: string): boolean =>
+  text.includes('[redacted') || text.includes('[persona:')
+
+/** Stands for a key that may be a secret: some apps use an invite code or an address as one. */
+const HIDDEN_KEY = '[hidden]'
+
+/** The name a reader sees. Each key is judged like a value, on its own: joined by dots, plain ones look like one token soon. */
+const shownName = (path: readonly string[], read: ReturnType<typeof nameReader>): string =>
+  path
+    .map(key => read(oneLine(key)).text)
+    .map(key => (isRedacted(key) || mayBeSecret(key) ? HIDDEN_KEY : key))
+    .join('.')
+
 const bodyOf = ({ body }: CheckAnswer): string => (body.kind === 'complete' ? body.text : '')
 
 /** What the answers to `persona` say of it, in the order of the page. Their bodies are the broker's, already redacted. */
@@ -157,7 +170,7 @@ export function appSays(
   const [first, ...later] = account
   if (first === undefined) return []
   const read = nameReader(persona)
-  const keyOf = ({ name, text }: Value): string => JSON.stringify([name, oneLine(text)])
+  const keyOf = ({ path, text }: Value): string => JSON.stringify([path, oneLine(text)])
   const keysOf = (answer: CheckAnswer) => new Set(valuesOf(bodyOf(answer)).map(keyOf))
   const again = later.map(keysOf)
   const signedOut = nobody.map(keysOf)
@@ -167,7 +180,7 @@ export function appSays(
   const values = [
     ...(address === undefined || nobody.some(answer => answer.redirectPath === redirectPath)
       ? []
-      : [{ name: 'address', text: address }]),
+      : [{ path: ['address'], text: address }]),
     ...valuesOf(bodyOf(first)).filter(value => {
       const key = keyOf(value)
       return again.every(keys => keys.has(key)) && !signedOut.some(keys => keys.has(key))
@@ -177,12 +190,12 @@ export function appSays(
   for (const value of values) {
     const { text, raw, own } = read(oneLine(value.text))
     // A value the broker took out says nothing, not even whether another account has the same.
-    if (text === '' || text.includes('[redacted') || text.includes('[persona:') || isInstant(text))
-      continue
+    if (text === '' || isRedacted(text) || isInstant(text)) continue
     // `readRecord` reads the user's id at the top, or in the one object that the answer wraps.
-    const isId = text === id && value.name?.split('.').at(-1) === 'id'
+    const isId = text === id && value.path?.at(-1) === 'id'
     facts.set(keyOf(value), {
-      ...{ name: value.name, text: mayBeSecret(text) ? null : text, own: own || isId },
+      name: value.path === null ? null : shownName(value.path, read),
+      ...{ text: mayBeSecret(text) ? null : text, own: own || isId },
       digest: createHash('sha256').update(raw).digest('hex'),
     })
   }

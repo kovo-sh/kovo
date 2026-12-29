@@ -301,6 +301,62 @@ test('an ordinary address is shown whole', () => {
     assert.deepEqual(shownOf(address), [address])
 })
 
+test('the name of a field is judged like a value', async t => {
+  const token = 'Zk4nQ8vT2xR6bM1cYw7p'
+  const as = (role: string) => ({
+    ...{
+      email: 'ada@app-a.test',
+      invites: { [token]: role },
+      [`https://app-a.test/i/${token}`]: 1,
+    },
+    ...{ [tokenOf('ada')]: 'mine', team: { address1: { street_name: 'Elm' } } },
+  })
+  for (const json of [true, false]) {
+    const { stdout } = await personaTest(
+      t,
+      {
+        ada: { tenant: 'org-a', privilege: 'admin', answer: as('editor') },
+        bob: { tenant: 'org-a', privilege: 'member', answer: as('viewer') },
+      },
+      { json },
+    )
+    assert.ok(!stdout.includes(token), stdout)
+    assert.match(stdout, /ada \(added as org-a, admin\): .*invites\.\[hidden\]: editor/)
+    // Keys that are plain one by one stay, however long they are together.
+    assert.match(stdout, /team\.address1\.street_name: Elm/)
+  }
+})
+
+test("a field that is named by the account's sign-in name shows its handle, on one line", () => {
+  const persona = {
+    ...{ id: 'p-1', handle: 'ada', roleLabel: 'member', authKind: 'login', headerName: null },
+    ...{ originAllowlist: [], canaryMarkers: [], secret: 'pass' },
+    loginConfig: { adapter: 'browser_session', email: 'Ada.Lovelace@app-a.test' },
+  } as unknown as ResolvedPersona
+  const text = JSON.stringify({
+    roles: { 'ada.lovelace@app-a.test': 'owner', '[persona:ada:secret]': 'lead' },
+    ...{ '[redacted]': 'x', 'two\n\u001b[2Jlines': 'y' },
+  })
+  const answerOf = (text: string) => ({
+    ...{ status: 200, redirectPath: null, throttled: null },
+    body: { kind: 'complete', text } as const,
+  })
+  const facts = appSays(
+    { account: [answerOf(text)], nobody: [answerOf('{}')] },
+    persona,
+    'application/json',
+  )
+  assert.deepEqual(
+    facts.map(({ name, text }) => [name, text]),
+    [
+      ['roles.ada', 'owner'],
+      ['roles.ada', 'lead'],
+      ['[hidden]', 'x'],
+      ['two [2Jlines', 'y'],
+    ],
+  )
+})
+
 test('the sign-in name shows as the handle, and only what stays the same and nobody else gets counts', () => {
   const persona = {
     ...{ id: 'p-1', handle: 'billing-1', roleLabel: 'member', authKind: 'login', headerName: null },

@@ -174,6 +174,7 @@ export function sharedApex(hosts: readonly string[]) {
 }
 
 export const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+export const isWindows = () => typeof navigator !== 'undefined' && /^Win/.test(navigator.platform)
 export const modKey = () => (isMac() ? '⌘' : 'Ctrl')
 
 /** Body text for display: JSON is pretty-printed, anything else is returned as is; empty → ''. */
