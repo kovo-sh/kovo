@@ -12,7 +12,7 @@ import {
 } from './span-attestor.ts'
 import type { SpanClaimCheck, SpanClaimOutcome, SpanClaimReview } from './span-claim-check.ts'
 import { SUBMIT_VERDICT_TOOL_NAME } from './submit-verdict.ts'
-import { SOURCE_FACT_KEYS, type FactScope } from './verdict-facts-shared.ts'
+import { SOURCE_FACT_KEYS } from './verdict-facts-shared.ts'
 
 /** The one answer to a conviction resting on a claim the evidence does not establish: the exact finding, no hint of a label. */
 export const unestablishedCorrectionOf = (detail: string): string => `\
@@ -69,13 +69,12 @@ export async function checkSpanClaims(
   claim: {
     readonly packet: ReviewPacket
     readonly review: SpanClaimReview
-    readonly scope: FactScope
     readonly reply: DefenseAttorneyReply
     /** Index-aligned: every citation of the reply verified, in order. */
     readonly verified: readonly CitedSpan[]
   },
 ): Promise<SpanClaimOutcome> {
-  const { packet, review, scope, reply, verified } = claim
+  const { packet, review, reply, verified } = claim
   const cited = verified.map(({ path, startLine, endLine }, i) => ({
     ...{ path, startLine, endLine, role: reply.citations[i]!.role },
   }))
@@ -84,7 +83,6 @@ export async function checkSpanClaims(
     const finding = await pass.attorney.spanClaims.verify(
       {
         review,
-        scope,
         violationCase: reply.violationCase,
         steelmanDefense: reply.steelmanDefense,
         platformGlobalAuthority: reply.platformGlobalAuthority,

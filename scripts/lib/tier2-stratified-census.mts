@@ -213,7 +213,6 @@ function screenCasesOf(
       probe: claimProbe,
       offer: {
         labels: [a!, b!, c!],
-        scope: 'access_control',
         operation: { kind: 'decoded', effect: isWrite ? 'write' : 'read' },
         conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
       },

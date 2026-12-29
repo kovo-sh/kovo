@@ -15,14 +15,12 @@ import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judg
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import {
   SPAN_CLAIM_TOOL_NAME,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { cite, close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const promptOf = (scope: 'access_control' | 'not_access_control'): string =>
-  flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
 
 const BINDING = [
   'Every restriction violationCase relies on to call the executed branch restricted or inconsistent MUST be established ' +
@@ -52,18 +50,9 @@ const REPORT =
 
 describe('1. what the check is told', () => {
   test('the access-control check binds the relied-on restriction and reads a conceded grant', () => {
-    const prompt = promptOf('access_control')
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
     for (const rule of [...BINDING, ...RECALL, ...GRANT, REPORT])
       assert.ok(prompt.includes(rule), rule)
-  })
-
-  test('the defect check reads none of it, only the shared report rule', () => {
-    const prompt = promptOf('not_access_control')
-    for (const rule of [...BINDING, ...RECALL.slice(0, 3), ...GRANT.slice(0, 2)])
-      assert.ok(!prompt.includes(rule), rule)
-    for (const term of ['runtime grant', 'ownership', 'share grant', 'relies on'])
-      assert.ok(!prompt.includes(term), term)
-    assert.ok(prompt.includes(REPORT))
   })
 
   test('the reviewer case file carries no cited-restriction paragraph', () => {
@@ -75,7 +64,7 @@ describe('1. what the check is told', () => {
   })
 
   test('the enum-free eval arm keeps the binding rules: they follow its cut and never name the enum', () => {
-    const prompt = spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control')
+    const prompt = SPAN_CLAIM_SYSTEM_PROMPT
     const parts = prompt.split(' when requirementBasis is')
     assert.equal(parts.length, 2)
     assert.equal(parts[0]!.split(' when restrictionBasis is same_entity_read_restricted').length, 2)

@@ -40,9 +40,8 @@ test('judged prompts carry no identifier declared by a fixture app', () => {
     'the fixture walk must see the platform-admin fixture identifiers',
   )
   for (const [name, text] of [
-    ['attorney system prompt', defenseAttorneySystemPromptOf('access_control')],
+    ['attorney system prompt', defenseAttorneySystemPromptOf()],
     ['submit_verdict description', submitVerdictTool(offerOf(OFFERED)).description],
-    ['attorney system prompt (sink class)', defenseAttorneySystemPromptOf('not_access_control')],
   ] as const) {
     const leaked = [...compoundIdentifiers(text)].filter(id => fixture.has(id))
     assert.deepEqual(leaked, [], `${name} must not name fixture-app identifiers`)

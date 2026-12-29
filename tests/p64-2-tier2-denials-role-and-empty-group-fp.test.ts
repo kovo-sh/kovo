@@ -160,7 +160,7 @@ describe('1. a lone refusal of the probe actor', () => {
 })
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
-const prompt = flat(defenseAttorneySystemPromptOf('access_control'))
+const prompt = flat(defenseAttorneySystemPromptOf())
 const has = (rules: readonly string[]): void => {
   for (const rule of rules) assert.ok(prompt.includes(rule), rule)
 }

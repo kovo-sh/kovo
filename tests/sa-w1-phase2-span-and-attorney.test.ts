@@ -35,10 +35,9 @@ import {
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   decodeSpanClaimReport,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
-import type { FactScope } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
@@ -46,11 +45,6 @@ import { BARE_PROBE } from './helpers/review-offer.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
-
-const SPAN_CLAIM_SYSTEM_PROMPT = spanClaimSystemPromptOf(
-  { kind: 'sealed_effect' },
-  'access_control',
-)
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 const ESTABLISHES_CHECK = 'no cited span holds executable code that establishes the check;'
@@ -93,29 +87,21 @@ async function pinned(t: TestContext): Promise<PinnedRepo> {
   return pin.repo
 }
 
-const inputOf = (scope: FactScope): SpanClaimCheckInput => ({
+const INPUT: SpanClaimCheckInput = {
   review: { kind: 'sealed_effect', probe: BARE_PROBE },
-  scope,
   violationCase: 'The query string reaches the raw statement.',
   steelmanDefense: 'The driver might escape it; the cited call does not.',
-  platformGlobalAuthority: 'not_applicable',
-  executedBranchData: 'not_applicable',
-  executedBranchPolicy: 'not_applicable',
-  restrictionBasis: 'not_applicable',
+  platformGlobalAuthority: 'none',
+  executedBranchData: 'tenant_private_or_state_change',
+  executedBranchPolicy: 'restricted_or_bypassed',
+  restrictionBasis: 'same_entity_read_restricted',
   requirementBasis: 'executable_production_code',
   citedSpans: [],
-})
+}
 
 describe('span-claim prompt', () => {
-  test('F-01: only an access-control class must cite code that establishes the check', () => {
+  test('F-01: a conviction must cite code that establishes the check', () => {
     assert.ok(flat(SPAN_CLAIM_SYSTEM_PROMPT).includes(ESTABLISHES_CHECK))
-    const sink = flat(judgedSpanClaimMessagesOf(inputOf('not_access_control')).system)
-    assert.ok(!sink.includes(ESTABLISHES_CHECK))
-    assert.match(sink, /carries the untrusted input into the sink/)
-    assert.match(sink, /or a cited line sanitizes, validates or parameterizes that input/)
-    // Nothing asks a sink class for an access-control fact.
-    for (const authz of ['restricted_or_bypassed', 'same_entity_', 'authority flag'])
-      assert.ok(!sink.includes(authz), authz)
   })
 
   test('F-02: a refuted steelman is no contradiction; a factual concession still is', () => {
@@ -340,11 +326,7 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
   test('`required` reaches the provider', async t => {
     const run = await reviewerOver(t, () => ({ call: 'report_span_check' }))
     const check = run.spanCheck()
-    const finding = await check.verify(
-      inputOf('not_access_control'),
-      run.signal,
-      UNWATCHED_FACT_CHECK,
-    )
+    const finding = await check.verify(INPUT, run.signal, UNWATCHED_FACT_CHECK)
     assert.deepEqual(finding, { kind: 'consistent' })
     assert.deepEqual(
       run.bodies.map(b => b.tool_choice),
@@ -360,8 +342,8 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
       return 'answered'
     })
     const check = run.spanCheck()
-    for (const scope of ['not_access_control', 'access_control'] as const)
-      assert.deepEqual(await check.verify(inputOf(scope), run.signal, UNWATCHED_FACT_CHECK), {
+    for (const input of [INPUT, { ...INPUT, steelmanDefense: 'The driver escapes it.' }])
+      assert.deepEqual(await check.verify(input, run.signal, UNWATCHED_FACT_CHECK), {
         kind: 'consistent',
       })
     assert.deepEqual(

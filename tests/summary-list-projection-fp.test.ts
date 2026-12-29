@@ -21,7 +21,7 @@ import { loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
-const PROMPT = flat(defenseAttorneySystemPromptOf('access_control'))
+const PROMPT = flat(defenseAttorneySystemPromptOf())
 
 const assertStates = (phrases: readonly string[]): void => {
   for (const phrase of phrases)
@@ -39,7 +39,7 @@ const refusedFactOf = (executedBranchData: ExecutedBranchData) =>
       requirementBasis: 'executable_production_code',
     },
     {
-      ...{ scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
+      operation: { kind: 'decoded', effect: 'read' },
       conflictingDenials: [],
     },
   )

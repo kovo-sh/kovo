@@ -303,7 +303,7 @@ describe('what a write probe did', () => {
 })
 
 test('each fact value is defined once in the reviewer prompt, and never again in the tool schema', () => {
-  const prompt = defenseAttorneySystemPromptOf('access_control')
+  const prompt = defenseAttorneySystemPromptOf()
   const labels = [
     'EXPLICIT_RESTRICTION_VIOLATED',
     'INTENTIONALLY_OPEN_OR_UNSPECIFIED',

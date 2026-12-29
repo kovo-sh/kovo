@@ -20,7 +20,7 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import {
   decodeSpanClaimReport,
   spanClaimProbeOf,
-  spanClaimSystemPromptOf,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimUserMessageOf,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { WIRE_READING_GUIDE } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
@@ -108,7 +108,6 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
     }
     const message = spanClaimUserMessageOf({
       review: { kind: 'sealed_effect', probe },
-      scope: 'access_control',
       violationCase: 'x2 serves the record of the counterparty.',
       steelmanDefense: 'The record may be shared.',
       platformGlobalAuthority: 'none',
@@ -123,21 +122,19 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
       assert.ok(!message.includes(raw), raw)
   })
 
-  test('the prompt of either scope says how to read the three fields', () => {
-    for (const scope of ['access_control', 'not_access_control'] as const) {
-      const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope))
-      assert.ok(prompt.includes("each step's exchangeId, slot, party"))
-      assert.ok(
-        prompt.includes('actor is the party that sent the probe, counterparty the other party'),
-      )
-      assert.ok(prompt.includes('means the timeline step with that exchangeId'))
-    }
+  test('the prompt says how to read the three fields', () => {
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
+    assert.ok(prompt.includes("each step's exchangeId, slot, party"))
+    assert.ok(
+      prompt.includes('actor is the party that sent the probe, counterparty the other party'),
+    )
+    assert.ok(prompt.includes('means the timeline step with that exchangeId'))
   })
 })
 
 describe('2. the overturning rules stand', () => {
   test('deliberate-open, conceded and baseless convictions are still contradicted', () => {
-    const prompt = flat(spanClaimSystemPromptOf({ kind: 'sealed_effect' }, 'access_control'))
+    const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
     for (const rule of [
       'executedBranchPolicy is restricted_or_bypassed yet the cited executed-branch lines explicitly override, reset or ' +
         'widen an inherited / parent scope by design, or the steelmanDefense concedes the executed branch is a ' +
@@ -183,6 +180,6 @@ describe('3. one data-scope rule for every wire review', () => {
 
   test('the guide states it, and the wire reviewer reads the guide', () => {
     for (const rule of RULES) assert.ok(flat(WIRE_READING_GUIDE).includes(rule), rule)
-    assert.ok(defenseAttorneySystemPromptOf('access_control').includes(WIRE_READING_GUIDE))
+    assert.ok(defenseAttorneySystemPromptOf().includes(WIRE_READING_GUIDE))
   })
 })

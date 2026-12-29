@@ -20,9 +20,9 @@ import type {
 } from '../engine/coding-swarm/swarm-llm-types.ts'
 import {
   decodeSpanClaimReport,
+  SPAN_CLAIM_SYSTEM_PROMPT,
   SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
-  spanClaimSystemPromptOf,
   spanClaimUserMessageOf,
   type SpanClaimCheckEnd,
   type SpanClaimCheckInput,
@@ -50,7 +50,7 @@ export interface SpanClaimMessages {
 
 /** The check's messages over the attorney's argued facts. */
 export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaimMessages => ({
-  system: spanClaimSystemPromptOf(input.review, input.scope),
+  system: SPAN_CLAIM_SYSTEM_PROMPT,
   user: spanClaimUserMessageOf(input),
 })
 

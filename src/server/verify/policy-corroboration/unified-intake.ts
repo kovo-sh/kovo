@@ -515,7 +515,6 @@ function decideLead(
   const { snapshot, caseLead } = witness
   const { secrets } = input
   const doc = defenseCaseDocOf({ lead: caseLead, snapshot, secrets, draw, observedDenials }, shown)
-  const scope = factScopeOf(kisOracleIdentityOf(snapshot))
   return {
     kind: 'review',
     ...reviewRefOf(lead, choice),
@@ -526,9 +525,11 @@ function decideLead(
       effect: settled.effect,
       bearing: settled.bearing,
       premise: {
-        scope,
         operation: reviewedOperationOf(snapshot),
-        conflictingDenials: conflictingDenialsOf(scope, doc.observedDenials),
+        conflictingDenials: conflictingDenialsOf(
+          factScopeOf(kisOracleIdentityOf(snapshot)),
+          doc.observedDenials,
+        ),
       },
     },
   }

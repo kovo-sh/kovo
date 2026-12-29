@@ -1,10 +1,9 @@
 /**
- * Every review prompt is built from evidence-tagged sections (`review-prompt.ts`): a prompt of one evidence reads exactly
- * its own sections and never types as another's. The review of a sealed effect keeps every rule about recorded exchanges.
+ * The one review prompt keeps every rule about recorded exchanges, and only a sealed effect is ever briefed with it.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
   runTier2JudgedPass,
@@ -12,19 +11,9 @@ import {
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
-import {
-  buildReviewPrompt,
-  everyReview,
-  sourceClaimReview,
-  wireReview,
-  type ReviewPrompt,
-} from '../src/server/verify/policy-corroboration/review-prompt.ts'
 import type { PinnedRepo } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import {
-  DEFECT_WIRE_READING_GUIDE,
-  WIRE_READING_GUIDE,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { WIRE_READING_GUIDE } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { capsule } from './helpers/non-authz-twins.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
@@ -39,43 +28,10 @@ const flat = (text: string): string => text.replace(/\s+/g, ' ')
 const timesIn = (prompt: string, rule: string): number => flat(prompt).split(flat(rule)).length - 1
 const WIRE_RULES = [WIRE_READING_GUIDE, BASIS_WIRE_RULE, WIRE_ROLE_RULE]
 
-describe('buildReviewPrompt', () => {
-  const SECTIONS = [everyReview('a'), wireReview('b'), sourceClaimReview('c'), everyReview('d')]
-
-  test('each evidence reads exactly its own sections, in order and verbatim', () => {
-    assert.equal(buildReviewPrompt('sealed_wire', SECTIONS), 'abd')
-    assert.equal(buildReviewPrompt('recorded_wire_unproved', SECTIONS), 'abd')
-    assert.equal(buildReviewPrompt('source_claim', SECTIONS), 'acd')
-  })
-
-  test('a prompt of one evidence, or a raw string, does not type as a source claim prompt', () => {
-    const claim: ReviewPrompt<'source_claim'> = buildReviewPrompt('source_claim', SECTIONS)
-    // @ts-expect-error a sealed prompt may hold rules about recorded exchanges
-    const sealed: ReviewPrompt<'source_claim'> = buildReviewPrompt('sealed_wire', SECTIONS)
-    // @ts-expect-error so may a prompt over recorded exchanges that prove nothing
-    const recorded: ReviewPrompt<'source_claim'> = buildReviewPrompt(
-      'recorded_wire_unproved',
-      SECTIONS,
-    )
-    // @ts-expect-error only `buildReviewPrompt` mints one
-    const raw: ReviewPrompt<'source_claim'> = `${claim}`
-    assert.deepEqual([claim, sealed, recorded, raw], ['acd', 'abd', 'abd', 'acd'])
-  })
-})
-
-describe('rendered prompts', () => {
-  test('a review of a sealed effect reads every rule about recorded exchanges, and no source role rule', () => {
-    const prompt = defenseAttorneySystemPromptOf('access_control')
-    for (const rule of WIRE_RULES) assert.equal(timesIn(prompt, rule), 1, rule)
-    assert.equal(timesIn(prompt, SOURCE_ROLE_RULE), 0)
-  })
-
-  test('a class that is no access-control class reads its own wire guide and no role rule', () => {
-    const prompt = defenseAttorneySystemPromptOf('not_access_control')
-    assert.equal(timesIn(prompt, DEFECT_WIRE_READING_GUIDE), 1)
-    for (const rule of [WIRE_ROLE_RULE, SOURCE_ROLE_RULE])
-      assert.equal(timesIn(prompt, rule), 0, rule)
-  })
+test('a review of a sealed effect reads every rule about recorded exchanges, and no source role rule', () => {
+  for (const rule of WIRE_RULES)
+    assert.equal(timesIn(defenseAttorneySystemPromptOf(), rule), 1, rule)
+  assert.equal(timesIn(defenseAttorneySystemPromptOf(), SOURCE_ROLE_RULE), 0)
 })
 
 const leadOf = (id: string, oracle: string): StoredVerificationLead => ({
@@ -157,5 +113,5 @@ test('the review pass briefs the sealed effect alone, with the prompt of its own
     signal: new AbortController().signal,
   })
   assert.deepEqual([...briefs.keys()], ['sealed'])
-  assert.equal(briefs.get('sealed')!.system, defenseAttorneySystemPromptOf('access_control'))
+  assert.equal(briefs.get('sealed')!.system, defenseAttorneySystemPromptOf())
 })

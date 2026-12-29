@@ -132,7 +132,7 @@ export function briefOf(c: ScreenCase, armId: ArmId): AttorneyBrief {
   const arm = ARMS[armId]
   return {
     leadId: `${c.key}.${armId}`,
-    system: arm.systemOf(defenseAttorneySystemPromptOf(c.offer.scope)),
+    system: arm.systemOf(defenseAttorneySystemPromptOf()),
     caseFile: c.caseFile,
     priorBodies: c.priorBodies,
     verdictTool: arm.toolOf(submitVerdictTool(c.offer)),
