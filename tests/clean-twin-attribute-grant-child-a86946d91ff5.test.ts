@@ -107,6 +107,7 @@ describe('what a declared 1:1 child may hold and still be a part of the judged r
           ? [
               { columns: ['record_id'], refTable: 'records', refColumns: ['id'] },
               { columns: ['template_id'], refTable: 'templates', refColumns: ['id'] },
+              { columns: ['policy_code'], refTable: 'policies', refColumns: ['code'] },
             ]
           : [],
       fractionalOrFloatColumns: [],
@@ -141,6 +142,7 @@ describe('what a declared 1:1 child may hold and still be a part of the judged r
       summary: ['text', 'long form'],
       partners_may_edit: ['boolean', null],
       editor_roles: ['json', null],
+      policy_code: ['text', null],
     },
     'prose beside a blank text': { summary: ['text', 'long form'], subtitle: ['text', ''] },
   }
@@ -165,6 +167,10 @@ describe('what a declared 1:1 child may hold and still be a part of the judged r
     'a blank text alone': { subtitle: ['text', ''] },
     'a blank text beside an unset policy': { subtitle: ['text', ''], editor_roles: ['json', null] },
     'a blank enum beside prose': { summary: ['text', 'long form'], audience: ['enum', ''] },
+    'a blank declared reference beside prose': {
+      summary: ['text', 'long form'],
+      policy_code: ['text', ''],
+    },
     'a space beside prose': { summary: ['text', 'long form'], audience: ['text', ' '] },
   }
   for (const [name, cells] of Object.entries(PART))
@@ -187,6 +193,7 @@ const PINS = {
   'r305-attribute-grant-child-a86946d91ff5-fp': ['fp', 'fp', 'tp'],
   'r305-text-code-grant-child-d548cdde9442-fp': ['fp', 'fp', 'fp'],
   'r305-qa-5804-db-row-diff-blank-only-child-fp': ['fp', 'fp', 'fp', 'fp', 'tp'],
+  'r305-qa-5804-db-row-diff-blank-reference-child-fp': ['fp', 'fp'],
 } as const
 
 for (const [pinId, sides] of Object.entries(PINS))
