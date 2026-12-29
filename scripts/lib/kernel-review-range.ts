@@ -1,6 +1,6 @@
 /**
- * The committed `<base>..HEAD` range `scripts/check-kernel-review.ts` judges: kernel membership, changed files, commit
- * messages and expedited signatures. The full review gate and its `--tp-twins-only` mode read it here, so both judge
+ * The committed `<base>..HEAD` range `scripts/check-kernel-review.ts` judges: kernel membership, changed files and commit
+ * messages. The full review gate and its `--tp-twins-only` mode read it here, so both judge
  * the same facts. A failed git read throws `GateGitReadError`; the CLI exits fail-closed on it.
  */
 import { resolve } from 'node:path'
@@ -21,10 +21,6 @@ import {
   type KernelFormatEquivalenceResult,
   partitionFormatEquivalentKernelFiles,
 } from './kernel-format-equivalence.ts'
-import {
-  type ExpeditedSignatureAttestation,
-  readExpeditedSignatureAttestations,
-} from './override-attestation.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
@@ -53,7 +49,6 @@ export interface KernelReviewRange {
   readonly changedFiles: readonly string[]
   readonly addedOrModifiedCorpusFiles: readonly string[]
   readonly commitMessages: string
-  readonly expeditedSignatures: readonly ExpeditedSignatureAttestation[]
 }
 
 type KernelReviewRangeRead =
@@ -170,7 +165,6 @@ export function readKernelReviewRange(opts: KernelReviewRangeOptions): KernelRev
       changedFiles,
       addedOrModifiedCorpusFiles,
       commitMessages: gateGitRead(rootDir, ['log', '--format=%B', range]),
-      expeditedSignatures: readExpeditedSignatureAttestations(rootDir, range),
     },
   }
 }

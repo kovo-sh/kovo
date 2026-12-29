@@ -1,25 +1,11 @@
 /**
- * Governance-override authentication (bls-05 K-03, bls-08 A-9) for the R3-05 kernel review lane
- * (`scripts/check-kernel-review.ts`).
- *
- * - `Expedited-kernel-fix: <operator-id> <reason>` skips synchronous review ONLY when the commit whose own trailer
- *   block carries it is cryptographically signed with git `%G?` = `G` (a good signature from a key the verifying
- *   host's git trust store accepts: `gpg.ssh.allowedSignersFile` for SSH signing, the OpenPGP trust db for GPG) AND
- *   `<operator-id>` names that verified signer (`%GS` principal, or the e-mail of an OpenPGP `Name <email>` UID).
- *   The host trust store IS the operator allowlist: it lives outside the repository, so a branch cannot add itself,
- *   and worker sessions never hold operator signing keys. Unsigned / untrusted / mismatched overrides fail closed.
- * - `Kernel-gate-override: <ticket> <justification>` must carry, in the same commit's git trailer block, a
- *   `Reviewed-by: <reviewer-model-id> <case-id>` with a concrete reviewer and an FP parity corpus case.
+ * Reviewer trailers of the R3-05 kernel review lane (`scripts/check-kernel-review.ts`) and of the parity gate's
+ * `Kernel-gate-override: <ticket> <justification>`, which must carry, in the same commit's git trailer block, a
+ * `Reviewed-by: <reviewer-model-id> <case-id>` with a concrete reviewer and an FP parity corpus case.
  *
  * Also the single home of the reviewer-identity grammar (`extractModelFamily`, `isConcreteReviewerModelId`).
  */
-import { gateGitRead } from './gate-git.mts'
-import {
-  parseExpeditedOverrideTrailer,
-  PLACEHOLDER_MODEL_IDS,
-  trailerValues,
-  type ExpeditedOverrideTrailer,
-} from './kernel-post-review.ts'
+import { PLACEHOLDER_MODEL_IDS, trailerValues } from './kernel-post-review.ts'
 
 /**
  * Normalize a model identifier (e.g. `claude-opus-4-6`, `google/gemini-2.5-pro`, `opencode-glm-5`)
@@ -121,118 +107,6 @@ export function parseReviewedByTrailers(commitMessages: string): {
     })
   }
   return { parsed, malformed }
-}
-
-// ------------------------------------------------------------------------------------------------
-// Expedited-kernel-fix: signed-operator authentication (K-03)
-// ------------------------------------------------------------------------------------------------
-
-/** git `%G?` of the one acceptable status: a good signature from a key the host trust store accepts. */
-export const TRUSTED_SIGNATURE_STATUS = 'G'
-
-/** Signature facts git attests for ONE commit whose own trailer block carries `Expedited-kernel-fix:`. */
-export interface ExpeditedSignatureAttestation {
-  commit: string
-  trailer: ExpeditedOverrideTrailer
-  /** git `%G?` (`G` good+trusted; `U` good but untrusted key; `N` unsigned; `B`/`X`/`Y`/`R`/`E` bad/expired/error). */
-  status: string
-  /** git `%GS` signer identity (SSH allowed-signers principal, or OpenPGP `Name <email>` UID). */
-  signer: string
-}
-
-export type AuthenticatedExpeditedOverride = ExpeditedOverrideTrailer & {
-  commit: string
-  signer: string
-}
-
-export type ExpeditedAuthOutcome =
-  | { ok: true; override: AuthenticatedExpeditedOverride }
-  | { ok: false; reason: string }
-
-const FIELD_SEP = '\x1f'
-const RECORD_SEP = '\x1e'
-
-/**
- * Reads the signature attestation of every commit in `range` whose OWN git trailer block carries a well-formed
- * `Expedited-kernel-fix:` trailer. Verdict-bearing: a failed git read throws `GateGitReadError` (fail closed).
- * `log.showSignature` is forced off so verification chatter never interleaves with the formatted records.
- */
-export function readExpeditedSignatureAttestations(
-  rootDir: string,
-  range: string,
-): ExpeditedSignatureAttestation[] {
-  const log = gateGitRead(rootDir, [
-    '-c',
-    'log.showSignature=false',
-    'log',
-    '--format=%H%x1f%B%x1e',
-    range,
-  ])
-  const out: ExpeditedSignatureAttestation[] = []
-  for (const record of log.split(RECORD_SEP)) {
-    const sep = record.indexOf(FIELD_SEP)
-    if (sep < 0) continue
-    const commit = record.slice(0, sep).trim()
-    const trailer = parseExpeditedOverrideTrailer(record.slice(sep + 1)).valid
-    if (!commit || !trailer) continue
-    const sig = gateGitRead(rootDir, [
-      '-c',
-      'log.showSignature=false',
-      'log',
-      '-1',
-      '--format=%G?%x1f%GS',
-      commit,
-    ])
-    const [status = '', signer = ''] = sig.replace(/\r?\n$/, '').split(FIELD_SEP)
-    out.push({ commit, trailer, status: status.trim(), signer: signer.trim() })
-  }
-  return out
-}
-
-/** `<operator-id>` names the verified signer: the exact principal / UID, or the e-mail of a `Name <email>` UID. */
-function signerNamesOperator(signer: string, operatorId: string): boolean {
-  const want = operatorId.trim().toLowerCase()
-  const have = signer.trim().toLowerCase()
-  if (!want || !have) return false
-  if (have === want) return true
-  return /<([^<>\s]+)>$/.exec(have)?.[1] === want
-}
-
-/**
- * Accepts the expedited override only via an attestation with a trusted signature (`%G?` = `G`) whose signer is
- * the trailer's `<operator-id>`. No attestation (unsigned range, or an in-process caller without git facts),
- * an untrusted key, or a signer/operator mismatch fails closed with the reason of every rejected candidate.
- */
-export function authenticateExpeditedOverride(
-  attestations: readonly ExpeditedSignatureAttestation[],
-): ExpeditedAuthOutcome {
-  if (attestations.length === 0) {
-    return {
-      ok: false,
-      reason:
-        'no signed commit carries the "Expedited-kernel-fix:" trailer (the override must be in the trailer block of a ' +
-        'commit signed by the named operator; git %G? must be "G")',
-    }
-  }
-  const rejected: string[] = []
-  for (const a of attestations) {
-    const at = a.commit.slice(0, 12)
-    if (a.status !== TRUSTED_SIGNATURE_STATUS) {
-      rejected.push(
-        `${at}: signature status "${a.status || '?'}" (need "G": a good signature from a key in the ` +
-          "verifying host's git trust store, e.g. gpg.ssh.allowedSignersFile)",
-      )
-      continue
-    }
-    if (!signerNamesOperator(a.signer, a.trailer.operatorId)) {
-      rejected.push(
-        `${at}: signed by "${a.signer}", but the trailer names operator "${a.trailer.operatorId}"`,
-      )
-      continue
-    }
-    return { ok: true, override: { ...a.trailer, commit: a.commit, signer: a.signer } }
-  }
-  return { ok: false, reason: rejected.join('; ') }
 }
 
 // ------------------------------------------------------------------------------------------------
