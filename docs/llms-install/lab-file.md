@@ -110,6 +110,56 @@ An image gets a file in `.kovo/` only when the Dockerfile, the lab file or the a
 (`.kovo/build.sh`), and never `.env`, `lab.json` or the lab file. Changing any other file there does not build the app
 again, so mount test data and seed scripts (`./seed.sql:/seed.sql:ro`) instead of running them from the image.
 
+## The app's database
+
+Use the database the app itself uses: any that runs in a container starts in a lab. Use a fresh database with made-up data, never a
+copy of a real one.
+
+| Database | In a lab | What a scan can prove | Private copy for a scan |
+|---|---|---|---|
+| Postgres, MySQL, MariaDB, SQLite | yes | what the app's answers show | not in a lab of `kovo lab boot` |
+| MongoDB, Firestore, Elasticsearch and any other | yes, when it runs in a container | what the app's answers show | no |
+
+So a scan works on the lab's own data, whichever database it is. It can prove that one account reads, changes or deletes what belongs to
+another when the app's answers show it. It cannot prove a change that only the database shows. Do not swap the app's
+database for another to get more out of a scan. The ready message names where the lab's data is (`data.database`), and the scan's
+`report.md` repeats what that means under "Not tested".
+
+The health check must pass only once the database takes connections from other containers. Several images first start a server
+for their own setup that only the container itself reaches, so ask over the network address, as here. MySQL:
+
+```yaml
+services:
+  db:
+    image: mysql:8.4
+    environment: { MYSQL_ROOT_PASSWORD: lab, MYSQL_DATABASE: app, MYSQL_USER: app, MYSQL_PASSWORD: lab }
+    healthcheck:
+      test: ['CMD-SHELL', 'mysql -h 127.0.0.1 -u app -plab -e "SELECT 1" app']
+      interval: 2s
+      retries: 60
+    volumes: ['db-data:/var/lib/mysql']
+volumes:
+  db-data:
+```
+
+For MariaDB, use `image: mariadb:11.4`, the same variables, and `mariadb` instead of `mysql` in the health check. MongoDB:
+
+```yaml
+services:
+  db:
+    image: mongo:7
+    healthcheck:
+      test: ['CMD-SHELL', 'mongosh "mongodb://$$HOSTNAME:27017" --quiet --eval "db.runCommand({ ping: 1 })"']
+      interval: 2s
+      retries: 60
+    volumes: ['db-data:/data/db']
+volumes:
+  db-data:
+```
+
+The app then connects to `mysql://app:lab@db:3306/app` or `mongodb://db:27017/app`, and waits with
+`depends_on: { db: { condition: service_healthy } }`. The example for Postgres is in the next section.
+
 ## Seed test data with a one-shot service
 
 When the app has its own seed or migration command, run it in a service that waits for a healthy database, runs once
@@ -120,7 +170,7 @@ services:
   db:
     image: postgres:16
     environment: { POSTGRES_PASSWORD: lab }
-    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U postgres'], interval: 2s, retries: 30 }
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres'], interval: 2s, retries: 30 }
   seed:
     build: ..
     command: ['npm', 'run', 'db:seed'] # the app's own seed command

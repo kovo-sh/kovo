@@ -16,6 +16,7 @@ import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactText } from './fix-prompt.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
+import { databaseGap } from './lab-database.mjs'
 import { ensureLabGitignore, readLabManifest } from './lab-repo-config.mjs'
 import { loadSetupState, labProjectId } from './setup-state.mjs'
 
@@ -101,14 +102,19 @@ const isLabOf = ({ home, nowMs }, repo, projectId) =>
   labProjectId(loadSetupState(home, nowMs), repo) === projectId || readLabRecord(home, labProjectName(repo))?.projectId === projectId
 
 /**
- * What of the app the lab leaves out, as `.kovo/lab.json` lists it. @param {RunExportInput} input @param {string} repo
- * @param {string} projectId @returns {{ kind: 'listed', services: import('./lab-repo-config.mjs').NotCovered[] } | { kind: 'unread', reason: string }}
+ * What of the app the lab leaves out, as `.kovo/lab.json` lists it, and what the last boot said of its data (`database`, null:
+ * nothing to say). @param {RunExportInput} input @param {string} repo @param {string} projectId
+ * @returns {({ kind: 'listed', services: import('./lab-repo-config.mjs').NotCovered[] } | { kind: 'unread', reason: string })
+ *   & { database: string | null }}
  */
 function leftOut(input, repo, projectId) {
   // `--repo` can name the folder of an app that was tested somewhere else.
-  if (!isLabOf(input, repo, projectId)) return { kind: 'listed', services: [] }
+  if (!isLabOf(input, repo, projectId)) return { kind: 'listed', services: [], database: null }
+  const database = databaseGap(readLabRecord(input.home, labProjectName(repo))?.database)
   const manifest = readLabManifest(repo)
-  return manifest.kind === 'invalid' ? { kind: 'unread', reason: manifest.reason } : { kind: 'listed', services: manifest.notCovered }
+  return manifest.kind === 'invalid'
+    ? { kind: 'unread', reason: manifest.reason, database }
+    : { kind: 'listed', services: manifest.notCovered, database }
 }
 
 function isDir(path) {
@@ -179,13 +185,15 @@ function fenced(lang, text) {
 
 /** @param {ReturnType<typeof leftOut>} gaps @returns {string[]} */
 function gapLines(gaps) {
-  if (gaps.kind === 'unread') return ['', `Kovo could not read which services the lab leaves out: ${gaps.reason}`]
-  if (gaps.services.length === 0) return []
-  return [
-    '', '## Not tested', '',
-    'The lab does not have these services of the app, so this scan says nothing about the code that needs them:', '',
-    ...gaps.services.map(({ name, why }) => `- ${name} (${why})`),
-  ]
+  const unread = gaps.kind === 'unread' ? ['', `Kovo could not read which services the lab leaves out: ${gaps.reason}`] : []
+  const left = gaps.kind === 'listed' && gaps.services.length > 0
+    ? [
+        '', 'The lab does not have these services of the app, so this scan says nothing about the code that needs them:', '',
+        ...gaps.services.map(({ name, why }) => `- ${name} (${why})`),
+      ]
+    : []
+  const data = gaps.database === null ? [] : ['', gaps.database]
+  return [...unread, ...(left.length + data.length > 0 ? ['', '## Not tested', ...left, ...data] : [])]
 }
 
 /** @param {RouteSurface} surface */

@@ -414,6 +414,6 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const { origin, projectId } = record
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,
-    credentialChecks,
+    credentialChecks, database: record.database,
   }
 }

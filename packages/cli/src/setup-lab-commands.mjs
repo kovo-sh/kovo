@@ -3,6 +3,7 @@ import { dropRead, isStop, markRead } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
+import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { planLab } from './lab-plan.mjs'
@@ -134,7 +135,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const still = standing === null
       ? ''
       : ' It still runs as the last boot left it, so nothing was started; to start it again anyway, add `--force`.'
-    const notes = `${still}${openHereText(result)}${vendors}${routed}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
+    const notes = `${still}${openHereText(result)}${vendors}${routed}${databaseNote(result.database)}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
     return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
       remediation('Continue setup'),
     ])

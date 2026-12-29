@@ -4,6 +4,7 @@ import { assetOriginForEnvironment, isLocalLabEnvEnabled } from '../../../domain
 import type { importProjectSpec } from '../../../domain.ts'
 import { listProjectPersonas } from '../../boundary/custody/vault.ts'
 import { personaAccessMatrix } from '../../persona-privilege.ts'
+import { labRunAttachScope } from '../../runtime/lab/lab-fork-adapter-attach.ts'
 import { listModelProfiles, modelReady } from '../../runtime/llm/model-settings.ts'
 import { toClientProject } from '../../storage/store-projects-core.ts'
 import { deleteProjectWithActiveGuard } from '../../store.ts'
@@ -51,6 +52,11 @@ function projectData({ store, vcs }: ActionContext, data: { projectId: string })
     localLabEnvEnabled: isLocalLabEnvEnabled(),
     // Typed N-persona access matrix from the crawler's own selector (non-secret metadata only).
     personaAccess: personaAccessMatrix(listProjectPersonas(db, data.projectId)),
+    // Origins whose runs bind no lab, by the rule a run itself opens with: no proof there gets a copy of the app or its data.
+    // `kovo lab boot` tells the user (`packages/cli/src/lab-database.mjs`).
+    neverForkedOrigins: detail.assets
+      .map(asset => asset.origin)
+      .filter(origin => labRunAttachScope(false, origin).kind === 'no_lab'),
   }
 }
 
