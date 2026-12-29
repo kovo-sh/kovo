@@ -11,6 +11,16 @@ export const SNAPSHOT_HOST_MANIFESTS: Readonly<Record<'x86_64' | 'aarch64', Snap
 /** `process.arch` as the artifacts spell it; `null` for a CPU nothing is pinned for. */
 export function vmArch(nodeArch: string): 'x86_64' | 'aarch64' | null
 
+/** The CPU whose pinned snapshot-host bundle a host runs, or why it runs none (macOS, Apple Silicon included). */
+export type SnapshotHostTarget =
+  | { readonly kind: 'pinned'; readonly arch: 'x86_64' | 'aarch64' }
+  | {
+      readonly kind: 'unsupported'
+      readonly gap: { readonly reason: string; readonly detail: string }
+    }
+
+export function snapshotHostTarget(platform: string, nodeArch: string): SnapshotHostTarget
+
 /** Why the unpacked QEMU and socat bundle under `kovoHome` differs from its pins; empty when every byte matches. */
 export function snapshotBundleGaps(
   ctx: { readonly fs: typeof fs },
