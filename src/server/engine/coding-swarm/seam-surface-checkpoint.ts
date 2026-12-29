@@ -15,6 +15,7 @@ import {
   type SurfaceOperationRecord,
   type ProofSettlementState,
 } from '../../core/coverage/surface-ledger-types.ts'
+import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { wasSent } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -47,7 +48,7 @@ const universeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unattested') }),
 ])
 const answerSchema = z.strictObject({ ...legacyAnswerFields, universe: universeSchema })
-/** A version-3 answer never recorded its universe: it is `unattested`, never assumed to be the live target's. */
+/** A version-2 or version-3 answer never recorded its universe: it is `unattested`, never assumed to be the live target's. */
 const legacyAnswerSchema = z
   .strictObject(legacyAnswerFields)
   .transform(a => ({ ...a, universe: { kind: 'unattested' as const } }))
@@ -125,6 +126,42 @@ const legacyProofSchema = z
     return z.NEVER
   })
 
+/** The settlement a version-2 outcome names. Its `open` never said whether a kernel judged the round: read as unjudged. */
+function settlementOfOutcome(
+  outcome: ObligationOutcome,
+): z.infer<typeof legacySettlementSchema> {
+  switch (outcome) {
+    case 'confirmed':
+    case 'enforced_control':
+    case 'not_applicable':
+      return { kind: 'kernel_judged', outcome }
+    case 'transient_error':
+    case 'blocked_missing_prereq':
+      return { kind: 'unjudged', gap: outcome }
+    case 'open':
+      return { kind: 'unjudged', gap: 'host_unarmed' }
+    default:
+      return assertNever(outcome, 'version-2 outcome')
+  }
+}
+
+/** A version-2 proof is a version-3 one saved before it named its settlement. */
+const unsettledProofSchema = z
+  .strictObject({
+    ...proofFields,
+    outcome: z.enum([
+      'confirmed',
+      'enforced_control',
+      'not_applicable',
+      'blocked_missing_prereq',
+      'transient_error',
+      'open',
+    ]),
+    receiptId: text.nullable(),
+  })
+  .transform(p => ({ ...p, settlement: settlementOfOutcome(p.outcome) }))
+  .pipe(legacyProofSchema)
+
 const operationFields = {
   origin: text,
   /** `METHOD /template[?dispatch][#protocol-op]`. */
@@ -151,21 +188,21 @@ const checkpointSchema = z.strictObject({
   ),
   mounts,
 })
-/** A row saved before answers named their universe and proofs their closed verdict: read, never written. */
-const legacyCheckpointSchema = z.strictObject({
-  version: z.literal(3),
+/** Rows saved before answers named their universe and proofs their closed verdict: read, never written. */
+const legacyBodyOf = <P extends z.ZodType>(proof: P) => ({
   operations: z.array(
     z.strictObject({
       ...operationFields,
       answers: z.array(legacyAnswerSchema),
-      proofs: z.array(legacyProofSchema),
+      proofs: z.array(proof),
     }),
   ),
   mounts,
 })
 const readableCheckpointSchema = z.discriminatedUnion('version', [
   checkpointSchema,
-  legacyCheckpointSchema,
+  z.strictObject({ version: z.literal(3), ...legacyBodyOf(legacyProofSchema) }),
+  z.strictObject({ version: z.literal(2), ...legacyBodyOf(unsettledProofSchema) }),
 ])
 
 /** What a checkpoint holds: every recorded fact but the concrete paths (a resumed run probes its own). */
