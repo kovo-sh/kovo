@@ -7,8 +7,11 @@
  * a malformed reply, a timeout / spawn error, or no culprit takes today's path on the original batch.
  * Hermetic: real temp git repos + real runMergeBatch; injected fake model + fake gate; the default reviewer model is
  * exercised for real through its `KOVO_OPUS_REVIEW_CMD` bash stub. No network, no real LLM.
+ * runMergeBatch drives git via spawnSync, which blocks its process: each end-to-end case runs in a child process of its
+ * own (this file again, `KOVO_TEST_TRIAGE_CASE` naming the case), so the cases run side by side. A worker
+ * thread per case measured slower than running them one by one.
  */
-import { after, before, describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,9 +35,57 @@ import {
   BATCH_DECISION_LEDGER_FILE,
   type BatchDecisionRow,
 } from '../scripts/lib/merge-batch-decision-ledger.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const mb = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mjs')).href)
+const MERGE_BATCH = pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mjs')).href
+
+const CASE_ENV = 'KOVO_TEST_TRIAGE_CASE'
+/** The one end-to-end case this process runs; undefined in the process that registers the tests. */
+const CHILD_CASE = process.env[CASE_ENV]
+/** The last line a child prints, only once its case and cleanups are through: exit 0 alone is no pass. */
+const CASE_PASSED = 'triage-case: passed\n'
+/** A case child registers no tests: it only runs its case. */
+const suite: (name: string, fn: () => void) => void =
+  CHILD_CASE === undefined ? (name, fn) => void describe(name, fn) : () => {}
+
+interface CaseContext {
+  after(cleanup: () => void): void
+}
+const childCases = new Map<string, (t: CaseContext) => Promise<void>>()
+
+/** Register an end-to-end case as a test that runs `fn` in its own process and fails with the error printed there. */
+function e2e(name: string, fn: (t: CaseContext) => Promise<void>): void {
+  if (CHILD_CASE !== undefined) {
+    assert.ok(!childCases.has(name), `duplicate case: ${name}`)
+    childCases.set(name, fn)
+    return
+  }
+  test(name, async t => {
+    const r = await spawnAsync(t, process.execPath, [fileURLToPath(import.meta.url)], {
+      cwd: process.cwd(),
+      // `--test-isolation=none` sets no NODE_TEST_CONTEXT: without it the child would not count as a test run.
+      env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8', [CASE_ENV]: name },
+      signal: t.signal,
+    })
+    const output = `${r.stdout}${r.stderr}`
+    assert.equal(r.status, 0, `the case failed in its process:\n${output}`)
+    assert.ok(r.stdout.endsWith(CASE_PASSED), `the process ended before its case did:\n${output}`)
+  })
+}
+
+/** Case child: run the named case and its cleanups, then report the pass. */
+async function runChildCase(name: string): Promise<void> {
+  const fn = childCases.get(name)
+  assert.ok(fn, `no such case: ${name}`)
+  const cleanups: Array<() => void> = []
+  try {
+    await fn({ after: cleanup => void cleanups.push(cleanup) })
+  } finally {
+    for (const cleanup of cleanups) cleanup()
+  }
+  process.stdout.write(CASE_PASSED)
+}
 
 const GIT_ENV = {
   ...process.env,
@@ -48,7 +99,7 @@ const GIT_ENV = {
 /** A failing test file no member touches: the blame step is `ambiguous`, so today's path is the solo fan-out. */
 const FAILING = 'tests/shared.test.ts'
 
-function setup(t: TestContext, names: readonly string[]) {
+function setup(t: CaseContext, names: readonly string[]) {
   const repo = mkdtempSync(join(tmpdir(), 'kovo-triage-repo-'))
   const stateDir = mkdtempSync(join(tmpdir(), 'kovo-triage-state-'))
   t.after(() => {
@@ -111,18 +162,21 @@ const reply = (members: Array<[string, string]>) =>
     })),
   })
 
-/** runMergeBatch's telemetry goes to stderr; each end-to-end run reads only the lines written during its own run. */
-const errLines: string[] = []
-const realWrite = process.stderr.write
-before(() => {
+/** The stderr `fn` writes. The patch stays in this case's own process: no other case writes there. */
+async function withStderr<T>(fn: () => Promise<T>): Promise<{ value: T; stderr: string }> {
+  assert.ok(CHILD_CASE !== undefined, 'stderr is only captured in a case process')
+  const lines: string[] = []
+  const realWrite = process.stderr.write
   process.stderr.write = ((chunk: string | Uint8Array) => {
-    errLines.push(String(chunk))
+    lines.push(String(chunk))
     return true
   }) as typeof process.stderr.write
-})
-after(() => {
-  process.stderr.write = realWrite
-})
+  try {
+    return { value: await fn(), stderr: lines.join('') }
+  } finally {
+    process.stderr.write = realWrite
+  }
+}
 
 async function run(
   env: Env,
@@ -137,29 +191,31 @@ async function run(
   topUp: TopUp = NO_TOP_UP,
 ) {
   const prompts: string[] = []
-  const errFrom = errLines.length
-  const s = await mb.runMergeBatch(
-    {
-      repo: env.repo,
-      branches,
-      base: 'main',
-      remoteGate: 'off',
-      stateDir: env.stateDir,
-      opusReview: false,
-      ...lanes,
-    },
-    {
-      gate,
-      topUp,
-      kernelReview: () => ({ ok: true }),
-      skipSync: true,
-      rerunOnBase: async () => ({ kind: 'conclusive', value: {} }), // branch-caused: never MAIN_RED / FLAKY
-      rerunChecksOnBase: async () => ({ kind: 'conclusive', value: { failing: new Map() } }), // static: green on base
-      smartTriageModel: (req: Parameters<TriageModel>[0]) => {
-        prompts.push(req.prompt)
-        return model(req)
+  const mb = await import(MERGE_BATCH)
+  const { value: s, stderr } = await withStderr<any>(() =>
+    mb.runMergeBatch(
+      {
+        repo: env.repo,
+        branches,
+        base: 'main',
+        remoteGate: 'off',
+        stateDir: env.stateDir,
+        opusReview: false,
+        ...lanes,
       },
-    },
+      {
+        gate,
+        topUp,
+        kernelReview: () => ({ ok: true }),
+        skipSync: true,
+        rerunOnBase: async () => ({ kind: 'conclusive', value: {} }), // branch-caused: never MAIN_RED / FLAKY
+        rerunChecksOnBase: async () => ({ kind: 'conclusive', value: { failing: new Map() } }), // static: green on base
+        smartTriageModel: (req: Parameters<TriageModel>[0]) => {
+          prompts.push(req.prompt)
+          return model(req)
+        },
+      },
+    ),
   )
   const row = (b: string): Row => s.results.find((r: Row) => r.branch === b)
   const file = join(env.stateDir, BATCH_DECISION_LEDGER_FILE)
@@ -171,7 +227,7 @@ async function run(
         .map(l => JSON.parse(l) as BatchDecisionRow)
         .filter(r => r.kind.startsWith('triage_'))
     : []
-  return { s, row, stderr: errLines.slice(errFrom).join(''), prompts, ledger }
+  return { s, row, stderr, prompts, ledger }
 }
 
 /** Every merged branch rode a passing gate (the model never lands anything). */
@@ -183,51 +239,52 @@ function assertLandedOnlyOnPass(merged: readonly string[], passed: readonly stri
     )
 }
 
-// Sequential on purpose: runMergeBatch drives git via spawnSync (blocks the event loop), so concurrent cases would
-// each burn their per-case timeout on the whole suite's git work and time out under gate load.
-describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () => {
-  test('a named culprit leaves, the rest re-gates ONCE and lands, the culprit fails on its own gate', async t => {
-    const env = setup(t, ['b1', 'b2', 'b3'])
-    const { gate, gated, passed } = gateOf(env, 'b2')
-    const model: TriageModel = async () => ({
-      ok: true,
-      text: reply([
-        ['b1', 'safe'],
-        ['b2', 'culprit'],
-        ['b3', 'unsure'],
-      ]),
-    })
-    const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-    assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2']])
-    assert.deepEqual(s.merged, ['b1', 'b3'])
-    assertLandedOnlyOnPass(s.merged, passed)
-    assert.equal(row('b2').status, 'GATE_FAILED')
-    assert.match(
-      row('b2').note,
-      /^gate failed/,
-      'the verdict rests on the solo gate, not on model text',
-    )
-    assert.doesNotMatch(row('b2').note, /smart triage/)
-    assert.match(stderr, /SMART_TRIAGE batch=[0-9a-f]{12} culprits=b2 regate=b1,b3\n/)
-    assert.equal(prompts.length, 1)
-    assert.match(prompts[0], /tests\/shared\.test\.ts/)
-    assert.match(prompts[0], /AssertionError: expected 1 got 2/)
-    assert.match(prompts[0], /### branch b2 @ [0-9a-f]{40}[\s\S]*\+b2/)
-    assert.deepEqual(
-      ledger.map(r => r.kind),
-      [
-        'triage_verdict',
-        'triage_verdict',
-        'triage_verdict',
-        'triage_eject',
-        'triage_regate',
-        'triage_regate',
-      ],
-    )
-    const [rest, culprit] = ledger.slice(-2)
-    assert.deepEqual(rest, { ...rest, branches: ['b1', 'b3'], outcome: 'pass' })
-    assert.deepEqual(culprit, { ...culprit, branches: ['b2'], outcome: 'fail' })
-  })
+const endToEndCases = () => {
+  e2e(
+    'a named culprit leaves, the rest re-gates ONCE and lands, the culprit fails on its own gate',
+    async t => {
+      const env = setup(t, ['b1', 'b2', 'b3'])
+      const { gate, gated, passed } = gateOf(env, 'b2')
+      const model: TriageModel = async () => ({
+        ok: true,
+        text: reply([
+          ['b1', 'safe'],
+          ['b2', 'culprit'],
+          ['b3', 'unsure'],
+        ]),
+      })
+      const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+      assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2']])
+      assert.deepEqual(s.merged, ['b1', 'b3'])
+      assertLandedOnlyOnPass(s.merged, passed)
+      assert.equal(row('b2').status, 'GATE_FAILED')
+      assert.match(
+        row('b2').note,
+        /^gate failed/,
+        'the verdict rests on the solo gate, not on model text',
+      )
+      assert.doesNotMatch(row('b2').note, /smart triage/)
+      assert.match(stderr, /SMART_TRIAGE batch=[0-9a-f]{12} culprits=b2 regate=b1,b3\n/)
+      assert.equal(prompts.length, 1)
+      assert.match(prompts[0], /tests\/shared\.test\.ts/)
+      assert.match(prompts[0], /AssertionError: expected 1 got 2/)
+      assert.match(prompts[0], /### branch b2 @ [0-9a-f]{40}[\s\S]*\+b2/)
+      assert.deepEqual(
+        ledger.map(r => r.kind),
+        [
+          'triage_verdict',
+          'triage_verdict',
+          'triage_verdict',
+          'triage_eject',
+          'triage_regate',
+          'triage_regate',
+        ],
+      )
+      const [rest, culprit] = ledger.slice(-2)
+      assert.deepEqual(rest, { ...rest, branches: ['b1', 'b3'], outcome: 'pass' })
+      assert.deepEqual(culprit, { ...culprit, branches: ['b2'], outcome: 'fail' })
+    },
+  )
 
   /** The train's port: `waiting` joins the first retest that asks. */
   const waitingTickets = (env: Env, waiting: readonly string[]) => {
@@ -249,7 +306,7 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     ]),
   })
 
-  test('a red topped-up retest splits as usual: only the bad joined ticket fails', async t => {
+  e2e('a red topped-up retest splits as usual: only the bad joined ticket fails', async t => {
     const env = setup(t, ['b1', 'b2', 'b3', 'w1', 'w2'])
     const { gate, gated, passed } = gateOf(env, 'w1')
     const w = waitingTickets(env, ['w1', 'w2'])
@@ -269,149 +326,168 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     assert.equal(w.asked.length, 1, 'the split halves are never topped up again')
   })
 
-  test('a retest red on a new test asks again: two culprits leave one by one, nothing splits', async t => {
-    const names = ['b1', 'b2', 'b3', 'b4']
-    const env = setup(t, names)
-    const gated: string[][] = []
-    const passed: string[][] = []
-    // b2 breaks the first test and hides b4, which breaks another one (2026-12-26 07:38Z).
-    const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
-      gated.push(branches)
-      const inTip = env.members(tipSha)
-      const failing = inTip.includes('b2')
-        ? FAILING
-        : inTip.includes('b4')
-          ? 'tests/b4.test.ts'
-          : ''
-      if (!failing) return (passed.push(branches), { ok: true })
-      const logPath = join(env.stateDir, `gate-${gated.length}.log`)
-      writeFileSync(logPath, `FAIL ${failing}\n  AssertionError: expected 1 got 2\n`)
-      return { ok: false, logPath }
-    }
-    let ask = 0
-    const model: TriageModel = async () => ({
-      ok: true,
-      text: reply([[ask++ === 0 ? 'b2' : 'b4', 'culprit']]),
-    })
-    const { s, row, stderr, prompts } = await run(env, model, names, gate, { drumLeads: ['b1'] })
-    assert.equal(prompts.length, 2)
-    assert.deepEqual(gated, [names, ['b1', 'b3', 'b4'], ['b2'], ['b1', 'b3'], ['b4']])
-    assert.deepEqual(s.merged, ['b1', 'b3'])
-    assertLandedOnlyOnPass(s.merged, passed)
-    assert.deepEqual([row('b2').status, row('b4').status], ['GATE_FAILED', 'GATE_FAILED'])
-    assert.doesNotMatch(stderr, /PIGGYBACK_EJECT|BINARY_SPLIT/)
-  })
+  e2e(
+    'a retest red on a new test asks again: two culprits leave one by one, nothing splits',
+    async t => {
+      const names = ['b1', 'b2', 'b3', 'b4']
+      const env = setup(t, names)
+      const gated: string[][] = []
+      const passed: string[][] = []
+      // b2 breaks the first test and hides b4, which breaks another one (2026-12-26 07:38Z).
+      const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
+        gated.push(branches)
+        const inTip = env.members(tipSha)
+        const failing = inTip.includes('b2')
+          ? FAILING
+          : inTip.includes('b4')
+            ? 'tests/b4.test.ts'
+            : ''
+        if (!failing) return (passed.push(branches), { ok: true })
+        const logPath = join(env.stateDir, `gate-${gated.length}.log`)
+        writeFileSync(logPath, `FAIL ${failing}\n  AssertionError: expected 1 got 2\n`)
+        return { ok: false, logPath }
+      }
+      let ask = 0
+      const model: TriageModel = async () => ({
+        ok: true,
+        text: reply([[ask++ === 0 ? 'b2' : 'b4', 'culprit']]),
+      })
+      const { s, row, stderr, prompts } = await run(env, model, names, gate, { drumLeads: ['b1'] })
+      assert.equal(prompts.length, 2)
+      assert.deepEqual(gated, [names, ['b1', 'b3', 'b4'], ['b2'], ['b1', 'b3'], ['b4']])
+      assert.deepEqual(s.merged, ['b1', 'b3'])
+      assertLandedOnlyOnPass(s.merged, passed)
+      assert.deepEqual([row('b2').status, row('b4').status], ['GATE_FAILED', 'GATE_FAILED'])
+      assert.doesNotMatch(stderr, /PIGGYBACK_EJECT|BINARY_SPLIT/)
+    },
+  )
 
-  test('a red mixed batch asks the model before it splits by priority, a critical one included', async t => {
-    const names = ['b1', 'b2', 'b3']
-    const model: TriageModel = async () => ({ ok: true, text: reply([['b3', 'culprit']]) })
-    // No culprit named: the priority split runs exactly as before.
-    const unsure = setup(t, names)
-    const u = gateOf(unsure, 'b3')
-    const none: TriageModel = async () => ({ ok: true, text: reply([['b3', 'unsure']]) })
-    const n = await run(unsure, none, names, u.gate, { drumLeads: ['b1'] })
-    assert.match(n.stderr, /SMART_TRIAGE .*fallback="no culprit named"/)
-    assert.match(n.stderr, /PIGGYBACK_EJECT drum=b1 piggybacked=b2,b3 /)
-    assert.deepEqual([...n.s.merged].sort(), ['b1', 'b2'])
-    const critical = setup(t, names)
-    const c = gateOf(critical, 'b3')
-    const k = await run(critical, model, names, c.gate, { priorities: { b1: 'critical' } })
-    assert.deepEqual(c.gated, [names, ['b1', 'b2'], ['b3']], 'a critical batch asks first too')
-    assert.doesNotMatch(k.stderr, /PIGGYBACK_EJECT/)
-    assert.deepEqual(k.s.merged, ['b1', 'b2'])
-    assert.equal(k.row('b3').status, 'GATE_FAILED')
-    // Main is red: the emergency fix never waits for the model.
-    const red = setup(t, names)
-    writeFileSync(join(red.stateDir, 'main-red.lock'), 'source=merge_batch_main_red\n')
-    const lanes = { priorities: { b1: 'critical' }, clearRedLock: true }
-    const e = await run(red, model, names, gateOf(red, 'b3').gate, lanes)
-    assert.match(e.stderr, /PIGGYBACK_EJECT critical=b1 /)
-    assert.ok(e.s.merged.includes('b1'))
-  })
+  e2e(
+    'a red mixed batch asks the model before it splits by priority, a critical one included',
+    async t => {
+      const names = ['b1', 'b2', 'b3']
+      const model: TriageModel = async () => ({ ok: true, text: reply([['b3', 'culprit']]) })
+      // No culprit named: the priority split runs exactly as before.
+      const unsure = setup(t, names)
+      const u = gateOf(unsure, 'b3')
+      const none: TriageModel = async () => ({ ok: true, text: reply([['b3', 'unsure']]) })
+      const n = await run(unsure, none, names, u.gate, { drumLeads: ['b1'] })
+      assert.match(n.stderr, /SMART_TRIAGE .*fallback="no culprit named"/)
+      assert.match(n.stderr, /PIGGYBACK_EJECT drum=b1 piggybacked=b2,b3 /)
+      assert.deepEqual([...n.s.merged].sort(), ['b1', 'b2'])
+      const critical = setup(t, names)
+      const c = gateOf(critical, 'b3')
+      const k = await run(critical, model, names, c.gate, { priorities: { b1: 'critical' } })
+      assert.deepEqual(c.gated, [names, ['b1', 'b2'], ['b3']], 'a critical batch asks first too')
+      assert.doesNotMatch(k.stderr, /PIGGYBACK_EJECT/)
+      assert.deepEqual(k.s.merged, ['b1', 'b2'])
+      assert.equal(k.row('b3').status, 'GATE_FAILED')
+      // Main is red: the emergency fix never waits for the model.
+      const red = setup(t, names)
+      writeFileSync(join(red.stateDir, 'main-red.lock'), 'source=merge_batch_main_red\n')
+      const lanes = { priorities: { b1: 'critical' }, clearRedLock: true }
+      const e = await run(red, model, names, gateOf(red, 'b3').gate, lanes)
+      assert.match(e.stderr, /PIGGYBACK_EJECT critical=b1 /)
+      assert.ok(e.s.merged.includes('b1'))
+    },
+  )
 
-  test('a crash on one side of a priority split surfaces only after the other side has settled', async t => {
-    const names = ['b1', 'b2', 'b3']
-    const env = setup(t, names)
-    const none: TriageModel = async () => ({ ok: true, text: reply([['b3', 'unsure']]) })
-    let first = true
-    let inFlight = 0
-    // The lead's own gate crashes at once; the riders' gates pass a little later and land.
-    const gate = async ({ branches }: { branches: string[] }) => {
-      if (first) {
-        first = false
-        const logPath = join(env.stateDir, 'gate-first.log')
+  e2e(
+    'a crash on one side of a priority split surfaces only after the other side has settled',
+    async t => {
+      const names = ['b1', 'b2', 'b3']
+      const env = setup(t, names)
+      const none: TriageModel = async () => ({ ok: true, text: reply([['b3', 'unsure']]) })
+      let first = true
+      let inFlight = 0
+      // The lead's own gate crashes at once; the riders' gates pass a little later and land.
+      const gate = async ({ branches }: { branches: string[] }) => {
+        if (first) {
+          first = false
+          const logPath = join(env.stateDir, 'gate-first.log')
+          writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
+          return { ok: false, logPath }
+        }
+        if (branches.join() === 'b1') throw new Error('gate crashed')
+        inFlight++
+        await new Promise(r => setTimeout(r, 200))
+        inFlight--
+        return { ok: true }
+      }
+      const main = () =>
+        spawnSync('git', ['rev-parse', 'main'], { cwd: env.repo, encoding: 'utf8' }).stdout.trim()
+      await assert.rejects(run(env, none, names, gate, { drumLeads: ['b1'] }), /gate crashed/)
+      assert.equal(inFlight, 0, 'no rider gate outlives the batch')
+      assert.deepEqual(
+        env.members(main()),
+        ['b2', 'b3'],
+        'the riders landed before the batch ended',
+      )
+    },
+  )
+
+  e2e(
+    'a model-named culprit whose own gate passes lands: a claim alone never fails a ticket',
+    async t => {
+      const env = setup(t, ['b1', 'b2', 'b3'])
+      // The batch red is a fresh flake: only the first gate fails. The model still names b2.
+      const gated: string[][] = []
+      const passed: string[][] = []
+      const gate = async ({ branches }: { branches: string[] }) => {
+        gated.push(branches)
+        if (gated.length > 1) return (passed.push(branches), { ok: true })
+        const logPath = join(env.stateDir, 'gate-1.log')
         writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
         return { ok: false, logPath }
       }
-      if (branches.join() === 'b1') throw new Error('gate crashed')
-      inFlight++
-      await new Promise(r => setTimeout(r, 200))
-      inFlight--
-      return { ok: true }
-    }
-    const main = () =>
-      spawnSync('git', ['rev-parse', 'main'], { cwd: env.repo, encoding: 'utf8' }).stdout.trim()
-    await assert.rejects(run(env, none, names, gate, { drumLeads: ['b1'] }), /gate crashed/)
-    assert.equal(inFlight, 0, 'no rider gate outlives the batch')
-    assert.deepEqual(env.members(main()), ['b2', 'b3'], 'the riders landed before the batch ended')
-  })
+      const model: TriageModel = async () => ({ ok: true, text: reply([['b2', 'culprit']]) })
+      const { s, row } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+      // Its pass beside the rest's gate is on the old base: it lands only on a gate over what the rest landed.
+      assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2'], ['b2']])
+      assert.deepEqual([...s.merged].sort(), ['b1', 'b2', 'b3'])
+      assertLandedOnlyOnPass(s.merged, passed)
+      assert.notEqual(row('b2').status, 'GATE_FAILED')
+    },
+  )
 
-  test('a model-named culprit whose own gate passes lands: a claim alone never fails a ticket', async t => {
-    const env = setup(t, ['b1', 'b2', 'b3'])
-    // The batch red is a fresh flake: only the first gate fails. The model still names b2.
-    const gated: string[][] = []
-    const passed: string[][] = []
-    const gate = async ({ branches }: { branches: string[] }) => {
-      gated.push(branches)
-      if (gated.length > 1) return (passed.push(branches), { ok: true })
-      const logPath = join(env.stateDir, 'gate-1.log')
-      writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
-      return { ok: false, logPath }
-    }
-    const model: TriageModel = async () => ({ ok: true, text: reply([['b2', 'culprit']]) })
-    const { s, row } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-    // Its pass beside the rest's gate is on the old base: it lands only on a gate over what the rest landed.
-    assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2'], ['b2']])
-    assert.deepEqual([...s.merged].sort(), ['b1', 'b2', 'b3'])
-    assertLandedOnlyOnPass(s.merged, passed)
-    assert.notEqual(row('b2').status, 'GATE_FAILED')
-  })
+  e2e(
+    'a red re-gate falls back to the solo fan-out; a wrongly named culprit is never blamed',
+    async t => {
+      const env = setup(t, ['b1', 'b2', 'b3'])
+      const { gate, gated, passed } = gateOf(env, 'b2')
+      // Wrong culprit: b1 leaves and passes its own gate beside the re-gate (b2 + b3), which is red on the known test ->
+      // blame is ambiguous -> solo fan-out of b2, b3; b3 lands first, so b1 lands on one more gate over the new base.
+      const model: TriageModel = async () => ({ ok: true, text: reply([['b1', 'culprit']]) })
+      const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+      assert.deepEqual(gated.slice(0, 3), [['b1', 'b2', 'b3'], ['b2', 'b3'], ['b1']])
+      assert.deepEqual(
+        gated.slice(3, 5).sort(),
+        [['b2'], ['b3']],
+        'solo fan-out over the re-gated members only',
+      )
+      assert.deepEqual(gated.slice(5), [['b1']], 'the named culprit re-gates on what landed')
+      assert.deepEqual([...s.merged].sort(), ['b1', 'b3'])
+      assertLandedOnlyOnPass(s.merged, passed)
+      assert.notEqual(row('b1').status, 'GATE_FAILED', 'the innocent model-named b1 is not blamed')
+      assert.equal(row('b2').status, 'GATE_FAILED')
+      assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=b1 regate=b2,b3\n/)
+      assert.equal(
+        prompts.length,
+        1,
+        'triage runs once: a re-gate red on the same test never re-triages',
+      )
+      const regates = ledger.filter(r => r.kind === 'triage_regate')
+      assert.deepEqual(
+        regates.map(r => [r.branches, r.outcome]),
+        [
+          [['b2', 'b3'], 'fail'],
+          [['b1'], 'pass'],
+        ],
+      )
+    },
+  )
 
-  test('a red re-gate falls back to the solo fan-out; a wrongly named culprit is never blamed', async t => {
-    const env = setup(t, ['b1', 'b2', 'b3'])
-    const { gate, gated, passed } = gateOf(env, 'b2')
-    // Wrong culprit: b1 leaves and passes its own gate beside the re-gate (b2 + b3), which is red on the known test ->
-    // blame is ambiguous -> solo fan-out of b2, b3; b3 lands first, so b1 lands on one more gate over the new base.
-    const model: TriageModel = async () => ({ ok: true, text: reply([['b1', 'culprit']]) })
-    const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-    assert.deepEqual(gated.slice(0, 3), [['b1', 'b2', 'b3'], ['b2', 'b3'], ['b1']])
-    assert.deepEqual(
-      gated.slice(3, 5).sort(),
-      [['b2'], ['b3']],
-      'solo fan-out over the re-gated members only',
-    )
-    assert.deepEqual(gated.slice(5), [['b1']], 'the named culprit re-gates on what landed')
-    assert.deepEqual([...s.merged].sort(), ['b1', 'b3'])
-    assertLandedOnlyOnPass(s.merged, passed)
-    assert.notEqual(row('b1').status, 'GATE_FAILED', 'the innocent model-named b1 is not blamed')
-    assert.equal(row('b2').status, 'GATE_FAILED')
-    assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=b1 regate=b2,b3\n/)
-    assert.equal(
-      prompts.length,
-      1,
-      'triage runs once: a re-gate red on the same test never re-triages',
-    )
-    const regates = ledger.filter(r => r.kind === 'triage_regate')
-    assert.deepEqual(
-      regates.map(r => [r.branches, r.outcome]),
-      [
-        [['b2', 'b3'], 'fail'],
-        [['b1'], 'pass'],
-      ],
-    )
-  })
-
-  test('a static-only red gate never asks the model: line blame ejects the cited owner', async t => {
+  e2e('a static-only red gate never asks the model: line blame ejects the cited owner', async t => {
     const env = setup(t, ['b1', 'b2', 'b3'])
     const gated: string[][] = []
     const passed: string[][] = []
@@ -444,7 +520,7 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     )
   })
 
-  test("malformed JSON takes today's path (binary split of the whole batch)", async t => {
+  e2e("malformed JSON takes today's path (binary split of the whole batch)", async t => {
     const env = setup(t, ['b1', 'b2', 'b3'])
     const { gate, gated, passed } = gateOf(env, 'b2')
     const model: TriageModel = async () => ({ ok: true, text: 'b2 is the culprit, probably' })
@@ -467,9 +543,19 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
       ['triage_fallback'],
     )
   })
-})
+}
+if (CHILD_CASE === undefined)
+  describe(
+    'merge-batch smart triage (runMergeBatch, fake model + fake gate)',
+    { concurrency: true },
+    endToEndCases,
+  )
+else {
+  endToEndCases()
+  await runChildCase(CHILD_CASE)
+}
 
-describe('runSmartTriage (pure orchestration)', () => {
+suite('runSmartTriage (pure orchestration)', () => {
   const group = [
     { name: 'a', sha: '1' },
     { name: 'b', sha: '2' },
@@ -623,7 +709,7 @@ describe('runSmartTriage (pure orchestration)', () => {
   })
 })
 
-describe('reviewerTriageModel (the post-merge reviewer invocation, real bash stub)', () => {
+suite('reviewerTriageModel (the post-merge reviewer invocation, real bash stub)', () => {
   test('runs the reviewer command with the prompt file and returns its stdout', async t => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-triage-stub-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
