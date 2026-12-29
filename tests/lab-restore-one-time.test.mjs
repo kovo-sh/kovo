@@ -9,15 +9,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { LAB_UP_ARGS } from '../packages/cli/src/lab-engine.mjs'
-import {
-  bootedLab,
-  DB,
-  LABELLED,
-  needs,
-  NET,
-  WAITED_ON,
-  WEB,
-} from './helpers/one-time-lab.mjs'
+import { bootedLab, DB, LABELLED, needs, NET, WAITED_ON, WEB } from './helpers/one-time-lab.mjs'
 
 for (const [what, services] of [
   ['the app waits for', WAITED_ON],

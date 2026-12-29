@@ -280,7 +280,8 @@ const DOCKER_INIT = Object.freeze(['/sbin/docker-init', '/usr/sbin/docker-init']
 function hasOwnFiles(diff, service, mounted) {
   const rows = diff.split(/\r?\n/).filter(line => /^[ACD] \//.test(line)).map(line => ({ kind: line[0], path: line.slice(2) }))
   const folders = new Set(rows.map(({ path }) => posix.dirname(path)))
-  const put = [...DOCKER_INIT, ...mounted, ...memoryFolders(service), ...(service.configs ?? []).map(({ source, target }) => target ?? `/${source}`)]
+  const configs = (service.configs ?? []).map(({ source, target }) => target ?? `/${source}`)
+  const put = [...DOCKER_INIT, ...mounted, ...memoryFolders(service), ...configs]
   return rows.some(({ kind, path }) =>
     kind !== 'D' && !folders.has(path) && !isScratch(path) && !put.some(at => path === at || path.startsWith(`${at}/`)))
 }

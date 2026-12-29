@@ -120,7 +120,9 @@ function nameReader(persona: ResolvedPersona) {
   const [local = ''] = signIn.split('@')
   const labels = [privilege, roleLabel, tenantRef].map(label => spaced(label ?? ''))
   // An account called `admin` is no way to tell its name from its role.
-  const names = [local, handle].map(spaced).filter(name => name.trim() !== '' && !labels.includes(name))
+  const names = [local, handle]
+    .map(spaced)
+    .filter(name => name.trim() !== '' && !labels.includes(name))
   /** Whether `text` has the name anywhere but in a label: the tenant `user-ada` does not name `ada`, `Signed in as ada` does. */
   const isNamedBy = (text: string, name: string): boolean => {
     let rest = spaced(text)

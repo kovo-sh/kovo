@@ -59,7 +59,8 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  *   Kovo's `override` adds, when any service is a one-shot; `recreate`: the lab's networks were made anew, so every container
  *   is too (its volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone; `seeded`: the
  *   seeds not to run again (`settleOnceSeeds`)
- * @returns {Promise<{ kind: 'up', refilled: boolean, doubts: import('./lab-oneshot.mjs').RefillDoubt[] } | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult }>} `up`: the compose call that
+ * @returns {Promise<{ kind: 'up', refilled: boolean, doubts: import('./lab-oneshot.mjs').RefillDoubt[] }
+ *   | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult }>} `up`: the compose call that
  *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied; `doubts`: stores they did not fill again
  */
 export async function bringLabUp(ctx, start) {

@@ -102,39 +102,49 @@ async function lab(t: TestContext, store: object, volumes: object = {}) {
     )
   }
   assert.equal((await up('boot')).kind, 'up')
-  const writes = async () => (await compose(['exec', '-T', 'store', 'node', '-e', READ])).stdout.trim()
+  const writes = async () =>
+    (await compose(['exec', '-T', 'store', 'node', '-e', READ])).stdout.trim()
   assert.equal(await writes(), '1', 'the seed filled it')
   const restarted = async () => {
     const res = await compose(['restart', '--timeout', '2', '--no-deps', 'store'])
     assert.equal(res.code, 0, res.stderr)
   }
-  const said = () => forgetfulStores(engine, project, own, { supabase: false, readyMade: () => true })
+  const said = () =>
+    forgetfulStores(engine, project, own, { supabase: false, readyMade: () => true })
   return { up, writes, restarted, said }
 }
 
 const required = process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
 const skip = required ? false : 'set KOVO_REQUIRE_DOCKER_TESTS=1 to run it on a real engine'
 
-test('data in the program is gone after a restart of its container, and the seed fills it again', { skip }, async t => {
-  const { up, writes, restarted, said } = await lab(t, {})
-  assert.deepEqual(await said(), [{ service: 'store', keeps: 'memory', refill: 'by_kovo' }])
-  assert.deepEqual(await up('restart'), { kind: 'up', refilled: false, doubts: [] })
-  await restarted()
-  assert.equal(await writes(), '0', 'the restart emptied it')
-  assert.deepEqual(await up('restart'), { kind: 'up', refilled: true, doubts: [] })
-  assert.equal(await writes(), '1')
-  assert.deepEqual(await up('restart'), { kind: 'up', refilled: false, doubts: [] })
-  assert.equal(await writes(), '1', 'filled once')
-})
+test(
+  'data in the program is gone after a restart of its container, and the seed fills it again',
+  { skip },
+  async t => {
+    const { up, writes, restarted, said } = await lab(t, {})
+    assert.deepEqual(await said(), [{ service: 'store', keeps: 'memory', refill: 'by_kovo' }])
+    assert.deepEqual(await up('restart'), { kind: 'up', refilled: false, doubts: [] })
+    await restarted()
+    assert.equal(await writes(), '0', 'the restart emptied it')
+    assert.deepEqual(await up('restart'), { kind: 'up', refilled: true, doubts: [] })
+    assert.equal(await writes(), '1')
+    assert.deepEqual(await up('restart'), { kind: 'up', refilled: false, doubts: [] })
+    assert.equal(await writes(), '1', 'filled once')
+  },
+)
 
-test('data in a file of the container is still there, and no seed runs into it', { skip }, async t => {
-  const { up, writes, restarted, said } = await lab(t, { environment: { FILE: '/srv/writes' } })
-  assert.deepEqual(await said(), [{ service: 'store', keeps: 'unsure', refill: 'by_command' }])
-  await restarted()
-  const doubts = [{ kind: 'cannot_tell', service: 'store' }]
-  assert.deepEqual(await up('restart'), { kind: 'up', refilled: false, doubts })
-  assert.equal(await writes(), '1')
-})
+test(
+  'data in a file of the container is still there, and no seed runs into it',
+  { skip },
+  async t => {
+    const { up, writes, restarted, said } = await lab(t, { environment: { FILE: '/srv/writes' } })
+    assert.deepEqual(await said(), [{ service: 'store', keeps: 'unsure', refill: 'by_command' }])
+    await restarted()
+    const doubts = [{ kind: 'cannot_tell', service: 'store' }]
+    assert.deepEqual(await up('restart'), { kind: 'up', refilled: false, doubts })
+    assert.equal(await writes(), '1')
+  },
+)
 
 test('data in a volume is still there, and there is nothing to say', { skip }, async t => {
   const store = { environment: { FILE: '/data/writes' }, volumes: ['data:/data'] }

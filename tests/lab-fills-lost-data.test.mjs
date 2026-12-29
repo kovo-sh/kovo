@@ -76,7 +76,10 @@ for (const [what, services] of [
 
   test(`data in a volume needs no seed and no word, with a seed ${what}`, async t => {
     for (const Mounts of [[VOLUME], [{ Type: 'bind', RW: true, Destination: '/data' }]]) {
-      const lab = await bootedLab(t, services, { db: { Mounts, diff: ['A /db.pid'] }, web: NOTHING })
+      const lab = await bootedLab(t, services, {
+        db: { Mounts, diff: ['A /db.pid'] },
+        web: NOTHING,
+      })
       lab.reboot()
       const result = await lab.restore()
       assert.equal(result.kind, 'ready', JSON.stringify(result))
@@ -138,7 +141,10 @@ test('only files that may hold data count as files of the container', async () =
   assert.deepEqual(await decide(services, { db: empty }, ['db']), { again: ['seed'], doubts: [] })
   assert.deepEqual(await decide(services, { db: empty }, []), NONE, 'it was not started since')
   // What the real Firestore emulator writes: a log, which looks like a journal of a database.
-  const log = { ...empty, diff: [...noData, 'C /root', 'A /root/logs', 'A /root/logs/09.30.41.log'] }
+  const log = {
+    ...empty,
+    diff: [...noData, 'C /root', 'A /root/logs', 'A /root/logs/09.30.41.log'],
+  }
   const doubts = [{ kind: 'cannot_tell', service: 'db' }]
   assert.deepEqual(await decide(services, { db: log }, ['db']), { again: [], doubts })
   assert.deepEqual(await decide(services, { db: empty }, ['db'], { diffFails: true }), {
@@ -176,10 +182,16 @@ test('a seed that also fills data that is still there does not run again, and an
 
 test('the lab says in a warning what it did not fill, and why', async t => {
   const users = { image: 'users:1', ...NET }
-  const depends_on = { ...needs('db', 'service_healthy').depends_on, ...needs('users', 'service_healthy').depends_on }
+  const depends_on = {
+    ...needs('db', 'service_healthy').depends_on,
+    ...needs('users', 'service_healthy').depends_on,
+  }
   const services = { ...WAITED_ON, users, seed: { ...WAITED_ON.seed, depends_on } }
   const lab = await bootedLab(t, services, { users: NOTHING, web: NOTHING })
-  assert.match(databaseNote(lab.ready.database), /users keeps its data nowhere on disk, .*does not run it again by itself/)
+  assert.match(
+    databaseNote(lab.ready.database),
+    /users keeps its data nowhere on disk, .*does not run it again by itself/,
+  )
   lab.reboot()
   const result = await lab.restore()
   assert.equal(seedRuns(lab.state), 0)
@@ -219,7 +231,11 @@ test('the ready message names a store that a restart empties, and what happens t
   const said = async (services, disk) => {
     const { ready, home, repo } = await bootedLab(t, services, disk)
     const { database } = ready
-    assert.deepEqual(readLabRecord(home, labProjectName(repo)).database, database, 'the record keeps it')
+    assert.deepEqual(
+      readLabRecord(home, labProjectName(repo)).database,
+      database,
+      'the record keeps it',
+    )
     assert.ok(labDataPlaces(database).every(isLabDataStore), JSON.stringify(database))
     return { database, note: databaseNote(database) }
   }
@@ -227,16 +243,28 @@ test('the ready message names a store that a restart empties, and what happens t
   assert.equal(memory.database.kind, 'forgetful')
   assert.deepEqual(memory.database.places, ['db (postgres:16)'])
   assert.match(memory.note, /The lab's data is in db \(postgres:16\)\./)
-  assert.match(memory.note, /db keeps its data nowhere on disk, so a restart empties it, and Kovo then fills it again/)
+  assert.match(
+    memory.note,
+    /db keeps its data nowhere on disk, so a restart empties it, and Kovo then fills it again/,
+  )
   assert.doesNotMatch(memory.note, /web keeps/)
 
   const tmpfs = { ...WAITED_ON, db: { ...WAITED_ON.db, tmpfs: ['/data'] } }
-  assert.match((await said(tmpfs, { db: NOTHING })).note, /nowhere on disk, .* Kovo then fills it again/)
+  assert.match(
+    (await said(tmpfs, { db: NOTHING })).note,
+    /nowhere on disk, .* Kovo then fills it again/,
+  )
   const { seed: _none, ...unseeded } = { ...tmpfs, web: LABELLED.web }
-  assert.match((await said(unseeded, { db: NOTHING })).note, /nowhere on disk, so a restart empties it\.$/)
+  assert.match(
+    (await said(unseeded, { db: NOTHING })).note,
+    /nowhere on disk, so a restart empties it\.$/,
+  )
 
   const own = await said(WAITED_ON, { db: OWN_FILES })
-  assert.match(own.note, /db has no volume, so Kovo cannot tell whether its data outlives a restart\./)
+  assert.match(
+    own.note,
+    /db has no volume, so Kovo cannot tell whether its data outlives a restart\./,
+  )
   assert.match(own.note, SEED_AGAIN)
 
   const kept = await said(WAITED_ON, {})
@@ -257,12 +285,23 @@ const PROJECT = '11111111-1111-4111-8111-111111111111'
 const ORIGIN = 'http://app-a-web:3000'
 
 /** What the server's browser saw when the app turned an account away. */
-const REFUSED = { step: 'password', url: `${ORIGIN}/login`, httpStatus: 200, cause: { kind: 'credentials_refused' } }
+const REFUSED = {
+  step: 'password',
+  url: `${ORIGIN}/login`,
+  httpStatus: 200,
+  cause: { kind: 'credentials_refused' },
+}
 
 /** `kovo persona test` in the lab's folder; `outcomes`: by handle, how the account did before and does now. */
-async function personaTest(t, outcomes, { tested = Object.keys(outcomes), lab = true, signIn = REFUSED } = {}) {
+async function personaTest(
+  t,
+  outcomes,
+  { tested = Object.keys(outcomes), lab = true, signIn = REFUSED } = {},
+) {
   const names = new Map(Object.keys(wire.SERVER_FNS).map(name => [wire.serverFnId(name), name]))
-  const now = Object.fromEntries(Object.entries(outcomes).map(([handle, [before]]) => [handle, before]))
+  const now = Object.fromEntries(
+    Object.entries(outcomes).map(([handle, [before]]) => [handle, before]),
+  )
   const row = handle => ({
     ...{ id: `id-${handle}`, handle, roleLabel: 'member', tenantRef: handle, privilege: 'member' },
     ...{ authKind: 'login', originAllowlist: [ORIGIN] },
@@ -278,7 +317,10 @@ async function personaTest(t, outcomes, { tested = Object.keys(outcomes), lab = 
       const handle = wire.decodePayload(JSON.parse(text)).data.personaId.slice(3)
       const outcome = (now[handle] = outcomes[handle][1])
       // The server opens the check page only after a sign-in that worked.
-      const page = outcome === 'ok' ? { path: '/', status: 200, signIn: null } : { path: null, status: null, signIn }
+      const page =
+        outcome === 'ok'
+          ? { path: '/', status: 200, signIn: null }
+          : { path: null, status: null, signIn }
       result = { origin: ORIGIN, ...page, outcome, ok: outcome === 'ok', authHint: '' }
     }
     res.writeHead(200, { 'content-type': 'application/json' })
@@ -301,11 +343,16 @@ async function personaTest(t, outcomes, { tested = Object.keys(outcomes), lab = 
   const io = { stdout: text => (stdout += text), stderr: () => {} }
   const ctx = createContext({ env: {}, homedir: home, cwd: repo, sleep: async () => {}, ...io })
   const url = `http://127.0.0.1:${server.address().port}`
-  await cmdPersonaTest(ctx, { dir: home, url, token: 'a'.repeat(64), project: PROJECT, json: true }, tested)
+  await cmdPersonaTest(
+    ctx,
+    { dir: home, url, token: 'a'.repeat(64), project: PROJECT, json: true },
+    tested,
+  )
   const { data, remediation } = JSON.parse(stdout)
   return { message: data.message, fixes: remediation, repo }
 }
-const LOST = /^No test account of the lab signs in any more, although .* did before\. .* lost its test data/
+const LOST =
+  /^No test account of the lab signs in any more, although .* did before\. .* lost its test data/
 
 test('when every account that worked is refused, the lost data is named before a password or a CAPTCHA', async t => {
   for (const now of ['rejected', 'blocked']) {
@@ -318,7 +365,11 @@ test('when every account that worked is refused, the lost data is named before a
     assert.match(fixes[0].command, /^kovo lab boot --force --json --repo /)
     assert.ok(fixes[0].command.includes(repo), fixes[0].command)
   }
-  const last = await personaTest(t, { ada: ['rejected', 'rejected'], bob: ['ok', 'rejected'] }, { tested: ['bob'] })
+  const last = await personaTest(
+    t,
+    { ada: ['rejected', 'rejected'], bob: ['ok', 'rejected'] },
+    { tested: ['bob'] },
+  )
   assert.match(last.message, LOST, 'the last account that worked is refused too')
 })
 
@@ -330,7 +381,10 @@ test('nothing is said of lost data when an account still works, none ever did, o
     [{ ada: [null, 'rejected'], bob: ['rejected', 'rejected'] }],
     [refused, { lab: false }],
     [{ ada: ['ok', 'rate_limited'], bob: ['ok', 'rate_limited'] }],
-    [refused, { signIn: { step: 'open_sign_in', cause: { kind: 'page_unanswered', pageLoad: 'failed' } } }],
+    [
+      refused,
+      { signIn: { step: 'open_sign_in', cause: { kind: 'page_unanswered', pageLoad: 'failed' } } },
+    ],
   ]) {
     const { message } = await personaTest(t, outcomes, options)
     assert.doesNotMatch(message, /lost its test data/, JSON.stringify([outcomes, options]))

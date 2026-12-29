@@ -18,7 +18,9 @@ const fail = stderr => ({ code: 1, stdout: '', stderr })
 export const NET = { networks: { default: null } }
 export const DB = { image: 'postgres:16', ...NET }
 export const WEB = { image: 'app-a', expose: ['3000'], ...NET }
-export const needs = (service, condition) => ({ depends_on: { [service]: { condition, required: true } } })
+export const needs = (service, condition) => ({
+  depends_on: { [service]: { condition, required: true } },
+})
 /** The app waits for the seed. */
 export const WAITED_ON = {
   db: DB,
@@ -70,7 +72,8 @@ export async function bootedLab(t, services, disk = {}) {
     made: {},
     diffFails: false,
   }
-  const mountsOf = name => state.disk[name]?.Mounts ?? (state.disk[name] === undefined ? [VOLUME] : [])
+  const mountsOf = name =>
+    state.disk[name]?.Mounts ?? (state.disk[name] === undefined ? [VOLUME] : [])
   // The engine's clock: every start and stop is a second after the one before.
   let seconds = 0
   const tick = () => new Date(Date.UTC(2026, 0, 1) + ++seconds * 1000).toISOString()
@@ -147,7 +150,9 @@ export async function bootedLab(t, services, disk = {}) {
         return ok(lines.join('\n'))
       }
       if (args[0] === 'diff')
-        return state.diffFails ? fail('diff broke') : ok((state.disk[args[1]]?.diff ?? []).join('\n'))
+        return state.diffFails
+          ? fail('diff broke')
+          : ok((state.disk[args[1]]?.diff ?? []).join('\n'))
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')

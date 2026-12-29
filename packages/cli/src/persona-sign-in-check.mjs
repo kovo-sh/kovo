@@ -411,7 +411,8 @@ export function lostAccountsAdvice(after, done, database, repo, ctx) {
   const known = stores.length === 0 ? '' : ` (${stores.join(' and ')} ${stores.length === 1 ? 'has' : 'have'} no volume)`
   return {
     message: `No test account of the lab signs in any more, although ${worked.join(', ')} did before. If the lab or the computer was `
-      + `restarted since, the lab may have lost its test data${known}: then the passwords are not the problem, and the lab's seed has to run again.`,
+      + `restarted since, the lab may have lost its test data${known}: then the passwords are not the `
+      + "problem, and the lab's seed has to run again.",
     fix: {
       text: 'If the lab was restarted since the accounts last signed in, run its seed again, then test again',
       command: kovoCommand([...SEED_AGAIN.split(' ').slice(1), '--repo', repo], ctx),

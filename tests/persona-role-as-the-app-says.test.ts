@@ -206,8 +206,16 @@ test('a page that greets the account names it, although its tenant has the same 
 
 test('a tenant that has the name of the account in it still tells two accounts apart', async t => {
   const { message } = await personaTest(t, {
-    ada: { tenant: 'user-ada', privilege: 'member', answer: { ...user(1, 'ada', 'member'), org: 'user-ada' } },
-    bob: { tenant: 'user-bob', privilege: 'member', answer: { ...user(2, 'bob', 'member'), org: 'user-bob' } },
+    ada: {
+      tenant: 'user-ada',
+      privilege: 'member',
+      answer: { ...user(1, 'ada', 'member'), org: 'user-ada' },
+    },
+    bob: {
+      tenant: 'user-bob',
+      privilege: 'member',
+      answer: { ...user(2, 'bob', 'member'), org: 'user-bob' },
+    },
   })
   assert.doesNotMatch(message, SAME)
 })
