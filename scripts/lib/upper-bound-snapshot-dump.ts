@@ -89,6 +89,7 @@ const CAPSULE_SCOPE: Readonly<Record<PersistedKisOracle, CapsuleScope>> = {
   matrix_sweep: sealedBy(),
   economic_conservation: sealedBy(),
   query_differential: sealedBy('query_differential'),
+  field_scope_rls: sealedBy('field_scope_rls'),
 }
 
 /** Whether a capsule persisted under `capsuleOracle` can stand for a verdict settled under route `attemptOracle`. */

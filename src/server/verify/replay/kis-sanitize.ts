@@ -47,6 +47,7 @@ import {
   type CredentialSlotSeal,
   isKisCredentialKey,
 } from './kis-credential-slot-seal.ts'
+import { fieldScopeShieldsOf, withDistinctRedactions } from './kis-field-scope-capsule.ts'
 import { fingerprintOf } from './kis-fingerprint.ts'
 import { isCredentialNumber, sanitizeBodyText, sealCredentialFields } from './kis-body-seal.ts'
 import {
@@ -621,6 +622,7 @@ function capsuleShieldOf(
     ...capsuleShieldedCanariesOf(s),
     ...(core === undefined ? [] : authzCoreCanariesOf(core).flatMap(mintWireSpellings)),
     ...(payload.kind === 'causal' ? forgedSlotTokens(payload.capsule.causal) : []),
+    ...(payload.kind === 'scenario' ? fieldScopeShieldsOf(payload.capsule.scenario) : []),
   ]
   const forged = payload.kind === 'causal' ? forgedCredentialLine(payload.capsule.causal) : null
   // A host-forged credential line is host evidence the kernel compares verbatim (never an issued credential).
@@ -651,10 +653,11 @@ function capsuleShieldOf(
  */
 export function sanitizeKisArmsWith(
   kernelMaskedCredential: KisMaskedCredentialPredicate,
-  s: KernelInputSnapshotV1,
+  recorded: KernelInputSnapshotV1,
   texts: KisTextWork,
   isWanted: (arm: KisArm) => boolean,
 ): readonly KisArm[] {
+  const s = withDistinctRedactions(recorded, texts)
   const wanted = kisArmsOf(s).filter(isWanted)
   if (wanted.length === 0) return []
   const { byPrincipal, wire } = armSealsOf(capsuleShieldOf(kernelMaskedCredential, s, texts))
@@ -680,9 +683,10 @@ export function sanitizeKisArmsWith(
  */
 export function sanitizeKernelInputSnapshotWith(
   kernelMaskedCredential: KisMaskedCredentialPredicate,
-  s: KernelInputSnapshotV1,
+  recorded: KernelInputSnapshotV1,
   texts: KisTextWork = DIRECT_TEXT_WORK,
 ): KernelInputSnapshotV1 {
+  const s = withDistinctRedactions(recorded, texts)
   const payload = kisPayloadOf(s)
   const shield = capsuleShieldOf(kernelMaskedCredential, s, texts)
   const { arms, authzCore } = sealExchanges(s, shield)

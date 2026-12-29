@@ -1,7 +1,8 @@
 /**
  * C103-W0-D: Kernel-Input Snapshot capsules for the scenario oracle families whose kernel input is neither exchange
  * facts nor a `CausalProofRequest`: `same_tenant_refused_then_done` (tracked Residual Heuristic Debt until it migrates
- * to `CausalProofRequest`), `economic_conservation` (`kis-conservation-capsule.ts`) and `query_differential` (`kis-query-differential-capsule.ts`).
+ * to `CausalProofRequest`), `economic_conservation` (`kis-conservation-capsule.ts`), `query_differential`
+ * (`kis-query-differential-capsule.ts`) and `field_scope_rls` (`kis-field-scope-capsule.ts`).
  * One `scenario` capsule (a tagged union per family) carries the
  * exact evaluated kernel input, so `evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` re-derives the live verdict
  * offline instead of returning `null`.
@@ -34,6 +35,11 @@ import {
   hydrateConservationInput,
   type KisConservationInput,
 } from './kis-conservation-capsule.ts'
+import {
+  fieldScopeInputParses,
+  replayFieldScopeRound,
+  type KisFieldScopeInput,
+} from './kis-field-scope-capsule.ts'
 import { kisWireExchange, kisWireWitness, remintWireWitness } from './kis-wire-witness.ts'
 import type { QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -84,6 +90,7 @@ export type KisScenarioCapsule =
       /** Who sent each arm; absent only on a capsule persisted before the host recorded it (every arm `unrecorded`). */
       readonly senders?: ArmSenders
     }
+  | { readonly family: 'field_scope_rls'; readonly input: KisFieldScopeInput }
 export type KisScenarioFamily = KisScenarioCapsule['family']
 
 /** A `schemaVersion: 1` scenario capsule (`oracle` = its family, discriminated by `scenario`). */
@@ -103,7 +110,7 @@ interface ScenarioVerdict {
 }
 /**
  * One live scenario kernel evaluation the scenario tap captures: the exact native input + the kernel's verdict
- * (`query_differential` is captured by its projector: `captureQueryDifferentialSnapshot`).
+ * (`query_differential` and `field_scope_rls` are captured by their projectors).
  */
 export type KisScenarioEvaluation =
   | {
@@ -121,6 +128,7 @@ export type KisScenarioRequest =
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: EconomicConservationInput }
   | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
+  | { readonly family: 'field_scope_rls'; readonly input: KisFieldScopeInput }
 
 // ------------------------------------------------------------------------------------------------
 // Capture
@@ -400,6 +408,7 @@ const SCENARIO_FAMILIES: Readonly<Record<KisScenarioFamily, true>> = {
   same_tenant_refused_then_done: true,
   economic_conservation: true,
   query_differential: true,
+  field_scope_rls: true,
 }
 export const isKisScenarioFamily = (oracle: string): oracle is KisScenarioFamily =>
   Object.hasOwn(SCENARIO_FAMILIES, oracle)
@@ -429,6 +438,7 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
   if (c.family === 'query_differential')
     return queryDiffRoundParses(i) && armSendersParse(c.senders)
   if (c.family === 'economic_conservation') return conservationInputParses(i)
+  if (c.family === 'field_scope_rls') return fieldScopeInputParses(i)
   return (
     Array.isArray(i.transcript) &&
     i.transcript.every(isRec) &&
@@ -444,13 +454,14 @@ export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioReq
   const c = s.scenario
   if (c.family === 'same_tenant_refused_then_done') return { family: c.family, input: c.input }
   if (c.family === 'query_differential') return { family: c.family, input: c.input }
+  if (c.family === 'field_scope_rls') return { family: c.family, input: c.input }
   return { family: c.family, input: hydrateConservationInput(c.input) }
 }
 
 /** The kernel facade members a scenario capsule replays through (the live settlement's own calls). */
 export type ScenarioReplayKernel = Pick<
   BoundKernel,
-  'evaluateSameTenantRefusedThenDone' | 'evaluateUniversalImpact'
+  'evaluateSameTenantRefusedThenDone' | 'evaluateUniversalImpact' | 'evaluateFieldScopeRls'
 >
 
 /** Re-evaluate a scenario capsule against the unchanged kernel. */
@@ -460,6 +471,7 @@ export function evaluateScenarioSnapshot(
 ): KisKernelResult {
   const r = hydrateScenarioRequest(s)
   if (r.family === 'query_differential') return replayQueryDifferentialRound(r.input)
+  if (r.family === 'field_scope_rls') return replayFieldScopeRound(kernel, r.input)
   const v =
     r.family === 'same_tenant_refused_then_done'
       ? kernel.evaluateSameTenantRefusedThenDone(r.input)
