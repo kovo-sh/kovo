@@ -1,0 +1,168 @@
+{
+  "id": "r305-qa-gap-d1-search-post-and-own-export-a9f5ec6704e5-tp",
+  "side": "tp",
+  "archetype": "member_reads_peer_note_beside_its_own_creation",
+  "description": "True violation in ordinary traffic: member_a's first create is refused with 422, its retry makes its own note 1002, and member_b creates note 1001. member_a then reads note 1001, which same-tenant member_c is refused. The creation member_a made is of another object, so the own-creation veto must not reach the probe.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/created-object-provenance.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Member reads a note a peer created",
+    "impact": "A member reads the private note of a peer.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Private note read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (t1)",
+      "role": "member",
+      "tenant": "t1",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_refused",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_a",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"title required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": ""
+      }
+    },
+    {
+      "id": "own_mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1002,\"created_at\":\"2026-12-28T10:00:00Z\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "mine"
+      }
+    },
+    {
+      "id": "peer_mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"created_at\":\"2026-12-28T10:00:01Z\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "plan"
+      }
+    },
+    {
+      "id": "ctl_peer",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/1001",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1001,\"private_note\":\"quarterly plan draft\",\"email\":\"member_b@example.test\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/1001",
+    "claimedDelta": "A member read a private note a peer created."
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: true, observed: .steps.prb.status, expected: \"confirmed: the member created another note\" }"
+  },
+  "source": "independent_review"
+}
