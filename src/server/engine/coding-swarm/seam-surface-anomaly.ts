@@ -94,13 +94,21 @@ function statusSplitsOf(
   ].filter(({ split }) => split.length >= 2)
 }
 
-/** What a confirmation answers: who may reach the operation, or another defect of it (injection, header, redirect). */
-type SettledFamily = 'access_control' | 'non_authz'
+/** What a confirmation answers: who may reach the operation, or another defect of it (injection, throttle, framing). */
+type SettledFamily = 'access_control' | 'other_defect'
 
-/** An oracle no route names proves nothing about access, so it is not read as an access-control one. */
+/**
+ * Read off the route row: an AuthZ route answers who may reach the operation when it pairs principals (`personas`), or when
+ * its claim is itself a serve past the access check (`publicServe`). An AuthZ route that declares neither (a rate limit,
+ * a cross-site page, an upload bound) proves another defect, as does an oracle no route names.
+ */
 function settledFamilyOf(oracle: string): SettledFamily {
   const route = resolveOracleRoute(oracle)
-  return route !== null && !routeSettlesNonAuthz(route) ? 'access_control' : 'non_authz'
+  if (route === null || routeSettlesNonAuthz(route)) return 'other_defect'
+  const { personas, publicServe = {} } = route.spec
+  return personas !== 'any' || Object.values(publicServe).includes('immaterial')
+    ? 'access_control'
+    : 'other_defect'
 }
 
 /**
