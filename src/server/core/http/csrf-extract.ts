@@ -156,6 +156,39 @@ const looksLikeHtml = (mediaType: string, body: string): boolean =>
 const resolvedUrlOf = (href: string, base: URL): URL | null =>
   URL.canParse(href, base) ? new URL(href, base) : null
 
+/** The URL a page's relative references resolve against: the first `<base href>`, else the page's own URL. */
+function documentBaseOf(tokens: readonly HtmlToken[], pageUrl: URL): URL {
+  const baseHref = renderedTags(tokens, 'base')
+    .map(tag => attributeOf(tag, 'href'))
+    .find(href => href !== null)
+  return (baseHref ? resolvedUrlOf(baseHref, pageUrl) : null) ?? pageUrl
+}
+
+/** The attribute each element names its target URL with: where a page's links lead and its forms submit. */
+const TARGET_ATTRIBUTES = [
+  ['a', 'href'],
+  ['area', 'href'],
+  ['form', 'action'],
+] as const
+
+/** Every URL on the page's own origin that a rendered link or form of an HTML page names, resolved as a browser does. */
+export function sameOriginHtmlTargets(
+  mediaType: string,
+  body: string,
+  pageUrl: URL,
+): readonly URL[] {
+  if (!body || !looksLikeHtml(mediaType, body)) return []
+  const tokens = htmlTokens(boundedCsrfHtmlScanWindow(body))
+  const base = documentBaseOf(tokens, pageUrl)
+  return TARGET_ATTRIBUTES.flatMap(([element, attribute]) =>
+    renderedTags(tokens, element).flatMap(tag => {
+      const spelled = attributeOf(tag, attribute)
+      const target = spelled ? resolvedUrlOf(spelled, base) : null
+      return target?.origin === pageUrl.origin ? [target] : []
+    }),
+  )
+}
+
 /** One operation a rendered `<form>` submits to. */
 export interface HtmlFormAction {
   /** `GET`, `POST`, or the verb a `POST` form's own `_method` field asks the app to run. */
@@ -177,10 +210,7 @@ function sameOriginForms(
   const html = boundedCsrfHtmlScanWindow(body)
   const scopes = htmlFormScopes(html)
   if (scopes.length === 0) return []
-  const baseHref = renderedTags(htmlTokens(html), 'base')
-    .map(tag => attributeOf(tag, 'href'))
-    .find(href => href !== null)
-  const base = (baseHref ? resolvedUrlOf(baseHref, pageUrl) : null) ?? pageUrl
+  const base = documentBaseOf(htmlTokens(html), pageUrl)
   return scopes.flatMap(scope => {
     const action = attributeOf(scope.form, 'action')
     const target = action ? resolvedUrlOf(action, base) : pageUrl

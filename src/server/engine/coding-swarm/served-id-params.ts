@@ -1,11 +1,16 @@
 /**
  * Which query parameters of a request carried the id of an object the app had already served: read off the run's host fact
- * log by exact value, never by a parameter's name or an id's shape. The open-work lists keep one operation apart per
- * distinct set of them (`GET /items?alpha=:id` beside `GET /items?beta=:id`); any other value (a page, a filter, an id
- * nothing served yet) names no parameter. Only names ever leave this module, never a value.
+ * log by exact value, never by a parameter's name. An id is served by a JSON body's own id field, or by an `:id` segment
+ * (the shared path normalizer's) of an answered path, a `Location`, or a same-origin link or form of an HTML page. The
+ * open-work lists keep one operation apart per distinct set of them (`GET /items?alpha=:id` beside `GET /items?beta=:id`);
+ * any other value (a page, a filter, an id nothing served yet) names no parameter. Only names ever leave this module,
+ * never a value.
  */
 import { servedObjectIdsOf } from '../../boundary/transport/run-disposable-objects.ts'
+import { sameOriginHtmlTargets } from '../../core/http/csrf-extract.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { foldHostMarkers } from '../../core/url/host-marker-path.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { redact } from '../../redact.ts'
@@ -20,6 +25,26 @@ const nameSetOf = (names: Iterable<string>): readonly string[] => [...new Set(na
 const isPrintable = (name: string): boolean =>
   name !== '' && foldHostMarkers(`?${name}`) === `?${name}` && redact(name) === name
 
+/** The concrete segments of a pathname that the shared path normalizer folds to `:id` (a literal `:id` names no object). */
+function pathIdsOf({ pathname }: URL): string[] {
+  const shaped = normalizePathTemplate(pathname).split('/').filter(Boolean)
+  const segments = pathname.split('/').filter(Boolean)
+  return segments.filter((segment, i) => shaped[i] === ID_VALUE && segment !== ID_VALUE)
+}
+
+/** Every same-origin URL one answer served: its own path and page targets on a `2xx`, its `Location` on a `2xx` / `3xx`. */
+function servedUrlsOf(fact: HostExchangeFact, url: URL, isJson: boolean): readonly URL[] {
+  const { status, responseHeaders, rawResponseBody } = fact
+  if (status === null || status < 200 || status > 399) return []
+  const location = headerCI(responseHeaders, 'location')
+  const to = location === '' ? null : URL.parse(location, url)
+  const redirect = to?.origin === url.origin ? [to] : []
+  if (status > 299) return redirect
+  const mediaType = headerCI(responseHeaders, 'content-type')
+  const targets = isJson ? [] : sameOriginHtmlTargets(mediaType, rawResponseBody ?? '', url)
+  return [url, ...redirect, ...targets]
+}
+
 /** Reads one exchange's parameters; the names are sorted and distinct (`[]`: none carried a served id). */
 export type ServedIdParamsOf = (exchangeId: string) => readonly string[]
 
@@ -33,12 +58,16 @@ export function servedIdParamsReader(
 ): ServedIdParamsOf {
   const servedIds = new Set<string>()
   const paramsByExchange = new Map<string, readonly string[]>()
-  const fold = ({ exchangeId, origin, pathAndQuery, rawResponseBody }: HostExchangeFact): void => {
-    const query = URL.parse(pathAndQuery, origin)?.searchParams ?? new URLSearchParams()
+  const fold = (fact: HostExchangeFact): void => {
+    const url = URL.parse(fact.pathAndQuery, fact.origin)
+    const query = url?.searchParams ?? new URLSearchParams()
     const carriers = [...query].filter(([name, value]) => servedIds.has(value) && isPrintable(name))
-    paramsByExchange.set(exchangeId, nameSetOf(carriers.map(([name]) => name)))
-    for (const id of servedObjectIdsOf(tryParseJson(rawResponseBody ?? undefined)))
-      servedIds.add(id)
+    paramsByExchange.set(fact.exchangeId, nameSetOf(carriers.map(([name]) => name)))
+    const json = tryParseJson(fact.rawResponseBody ?? undefined)
+    for (const id of servedObjectIdsOf(json)) servedIds.add(id)
+    if (url === null) return
+    for (const served of servedUrlsOf(fact, url, json !== undefined))
+      for (const id of pathIdsOf(served)) servedIds.add(id)
   }
   return exchangeId => {
     if (factLog && factLog.size > paramsByExchange.size)
