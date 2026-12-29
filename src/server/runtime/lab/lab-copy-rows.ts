@@ -4,7 +4,7 @@
  * over the answered rows takes the place of a database client, and every reader above it stays the same.
  *
  * One answer holds every row of one moment, so it is what a read-only transaction would show. Every call of the port asks
- * the gate again, and `readSnapshot` serves all of its reads from the one answer it asked for. Nothing here can write.
+ * the gate again and is served from that one answer, with the databases there are at that moment. Nothing here can write.
  */
 import type { LabCopyAnswer, LabCopyDatabase } from '../../../domain/lab-copies.ts'
 import { DbPlantProtocolError } from './db-engine/stream.ts'
@@ -58,8 +58,10 @@ const UNANSWERED = {
   deletePlantedRows: refusing('no delete'),
 } satisfies Partial<DbPlant>
 
+const NO_CATALOG = { columns: [], primaryKeys: [], foreignKeys: [], uniqueKeys: [] } as const
+
 /** The reads of a `DbPlant` over the rows of one answer. */
-function plantOver(db: LabCopyDatabase): DbPlant {
+function plantOver(db: LabCopyDatabase): LabCopyPlant {
   // The gate hands on what its readers decoded; every cell is validated here again.
   const graph: DbSchemaGraph = buildSchemaGraph(db.engine, db.catalog as DbCatalogRows)
 
@@ -164,44 +166,32 @@ function plantOver(db: LabCopyDatabase): DbPlant {
       reqs.map(({ table, columns }) => selected(table, [], columns, () => true)),
     readSnapshot: (_signal, body) => body(view),
   }
-  return view
+  return { plant: view, graph }
 }
 
-/** One database of a copy as its readers know it. */
+/** One database of a copy as its readers know it, at the moment of one answer. */
 export interface LabCopyPlant {
   readonly plant: DbPlant
   readonly graph: DbSchemaGraph
 }
 
-/** The databases a copy has now. Each one's plant asks for its rows again at every call. */
-export async function labCopyPlants(
+/**
+ * The databases a copy has now, at each reading. A database keeps its place for as long as the copy lives: one that comes
+ * later (an app may keep a file for each customer) goes behind the others, and the place of one that is gone holds no table.
+ */
+export function labCopyPlants(
   read: ReadLabCopy,
+): (
   signal: AbortSignal,
-): Promise<{ readonly plants: readonly LabCopyPlant[]; readonly everyDatabase: boolean }> {
-  const { databases: found, everyDatabase } = await read(signal)
-  const plants = await Promise.all(
-    found.map(async ({ name }) => {
-      const now = async (s: AbortSignal): Promise<DbPlant> => {
-        const db = (await read(s)).databases.find(one => one.name === name)
-        if (db === undefined) throw new DbPlantProtocolError(`copy rows: no database ${name}`)
-        return plantOver(db)
-      }
-      const plant: DbPlant = {
-        ...UNANSWERED,
-        labProvenance: 'sandbox-lab',
-        introspect: async s => (await now(s)).introspect(s),
-        checkForeignKeys: async s => (await now(s)).checkForeignKeys(s),
-        readback: async (cell, s) => (await now(s)).readback(cell, s),
-        lookupKeys: async (reqs, s) => (await now(s)).lookupKeys(reqs, s),
-        lookupContainingKeys: async (reqs, s) => (await now(s)).lookupContainingKeys(reqs, s),
-        selectRows: async (reqs, s) => (await now(s)).selectRows(reqs, s),
-        selectMatching: async (reqs, s) => (await now(s)).selectMatching(reqs, s),
-        scanRows: async (reqs, s) => (await now(s)).scanRows(reqs, s),
-        readSnapshot: async (s, body) => body(await now(s)),
-      }
-      const db = found.find(one => one.name === name)!
-      return { plant, graph: await plantOver(db).introspect(signal) }
-    }),
-  )
-  return { plants, everyDatabase }
+) => Promise<{ readonly plants: readonly LabCopyPlant[]; readonly everyDatabase: boolean }> {
+  const seen = new Map<string, LabCopyDatabase['engine']>()
+  return async signal => {
+    const { databases, everyDatabase } = await read(signal)
+    const now = new Map(databases.map(db => [db.name, db]))
+    for (const { name, engine } of databases) seen.set(name, engine)
+    const plants = [...seen].map(([name, engine]) =>
+      plantOver(now.get(name) ?? { engine, name, catalog: NO_CATALOG, tables: [], unreadable: [] }),
+    )
+    return { plants, everyDatabase }
+  }
 }

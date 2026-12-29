@@ -468,6 +468,8 @@ export interface Round {
   readonly port: number | null
   /** The folders its app keeps in memory. */
   readonly startsEmpty?: readonly string[]
+  /** The SQLite files in its app's container that are no data of the app. */
+  readonly leftOut?: readonly string[]
   /** Looks at the first copy: its containers' names start with `own`, `rows` is what the gate read of it, `read` asks again. */
   readonly also?: (
     own: string,
@@ -478,7 +480,7 @@ export interface Round {
 
 /** Freeze, two copies, spend in one of them, read both, look for a way out, remove; then the lab goes too. */
 export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promise<void> {
-  const { lab, uid, database, port, startsEmpty = [], also } = round
+  const { lab, uid, database, port, startsEmpty = [], leftOut = [], also } = round
   const containers = [lab.app, ...(lab.db === null ? [] : [lab.db])]
   const state = (): Promise<string[]> =>
     Promise.all(containers.map(id => inspect(id, '{{json .State.StartedAt}} {{.State.Status}}')))
@@ -489,6 +491,7 @@ export async function wholeRound(t: TestContext, rig: Rig, round: Round): Promis
   const frozen = expectKind(await rig.ask({ kind: 'freeze', lab: lab.name }), 'frozen')
   const freezeMs = performance.now() - from
   assert.deepEqual(frozen.startsEmpty, startsEmpty)
+  assert.deepEqual(frozen.leftOut, leftOut)
   assert.deepEqual(await state(), before, 'the lab runs on, and nothing restarted it')
   // The lab moves on after the freeze; no copy may see it.
   assert.deepEqual(await live(lab, 'POST'), { uid, balance: '90' })

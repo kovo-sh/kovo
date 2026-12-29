@@ -37,8 +37,8 @@ export interface CopySetup extends Room {
 export interface Copy {
   readonly owner: Owner
   readonly app: string
-  /** What the app mounts: a SQLite file may be in any of these folders, also one that the copy made itself. */
-  readonly folders: readonly string[]
+  /** What the app was started as: a SQLite file may be in any folder it mounts, also one that the copy made itself. */
+  readonly startedAs: FrozenPart
   readonly database:
     | { readonly kind: 'server'; readonly container: string; readonly login: ServerLogin }
     | { readonly kind: 'sqlite' }
@@ -207,7 +207,7 @@ export async function startCopy(
     return exitCode === 0 ? null : stderr.trim()
   })
   return {
-    copy: { owner, app, folders: frozen.app.mounts.map(({ target }) => target), database: own },
+    copy: { owner, app, startedAs: frozen.app, database: own },
     answer: { kind: 'copied', copy: id, reach: { host: egress.name, port: RELAY_PORT } },
   }
 }
@@ -220,7 +220,7 @@ const OF_THE_COPY = "The copy's database does not answer Kovo's questions."
  */
 export async function readCopy(
   shop: Workshop,
-  { owner, app, folders, database }: Copy,
+  { owner, app, startedAs, database }: Copy,
   signal: AbortSignal,
 ): Promise<Extract<LabCopyAnswer, { readonly kind: 'rows' }>> {
   const { engine, log } = shop
@@ -239,7 +239,7 @@ export async function readCopy(
     take =>
       shop.whilePaused([app], signal, async pause => {
         if ((await shop.state(app)).running) await pause([app])
-        const [serving, searching] = [ofServer(), sqliteFilesNow(engine, app, folders, signal)]
+        const [serving, searching] = [ofServer(), sqliteFilesNow(engine, app, startedAs, signal)]
         // An archive that is still open would keep the app from going on.
         await Promise.allSettled([serving, searching])
         served = await serving

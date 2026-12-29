@@ -32,8 +32,8 @@ import type { Original, OriginalMount } from './original.ts'
 import { Refused, asList, asRecord, asText } from './refusal.ts'
 import { bytesOf, demandDisk } from './room.ts'
 import type { Room } from './room.ts'
-import { inReader, namesUnsafeJournal, ownSqliteFiles, pathIn } from './sqlite-files.ts'
-import type { SqliteFile } from './sqlite-files.ts'
+import { databasesOf, inReader, namesUnsafeJournal, ownSqliteFiles } from './sqlite-files.ts'
+import type { AppMount, SqliteFile } from './sqlite-files.ts'
 import { keptFolder } from './workshop.ts'
 import type { Owner, Workshop } from './workshop.ts'
 
@@ -49,12 +49,7 @@ interface FrozenTree {
 export interface FrozenPart {
   readonly original: Original
   readonly image: string
-  readonly mounts: readonly {
-    /** Into {@link Frozen.trees}. */
-    readonly tree: number
-    readonly target: string
-    readonly readOnly: boolean
-  }[]
+  readonly mounts: readonly AppMount[]
 }
 
 export type FrozenDatabase =
@@ -276,23 +271,26 @@ export async function freeze(
       throw new Refused('copy_differs', "The copy of the lab's data is not what the lab held.")
     return files
   }
-  const found: string[][] = []
-  for (const [at, { base }] of [...trees.values()].entries()) found.push(await verified(at, base))
-
-  const sqlite: SqliteFile[] = appPart.mounts.flatMap(({ tree, target }) =>
-    (found[tree] ?? []).map(path => ({
-      name: pathIn(target, path),
-      at: { container: keeper, path: `${keptFolder(tree)}/${path}` },
-    })),
-  )
+  const mounted = new Map<number, readonly string[]>()
+  const bases = [...trees.values()].map(({ base }) => base)
+  for (const [at, base] of bases.entries()) mounted.set(at, await verified(at, base))
   const body = { ...app.config, Image: appPart.image, HostConfig: { NetworkMode: 'none' } }
   const files = await shop.container(owner, 'files', body)
-  for (const name of await ownSqliteFiles(engine, files, signal))
-    sqlite.push({ name, at: { container: files, path: name } })
+  const own = await ownSqliteFiles(engine, files, signal)
+  const { databases, leftOut } = databasesOf(app, appPart.mounts, own, mounted)
+  const sqlite = databases.map(({ name, tree, path }) => ({
+    name,
+    at:
+      tree === null
+        ? { container: files, path }
+        : { container: keeper, path: `${keptFolder(tree)}/${bases[tree]}${path}` },
+  })) satisfies SqliteFile[]
   if (login === null && sqlite.length === 0)
     throw new Refused(
       'no_database_on_disk',
-      'Kovo found no database of the lab on disk. One that is only in memory cannot be copied.',
+      leftOut.length === 0
+        ? 'Kovo found no database of the lab on disk. One that is only in memory cannot be copied.'
+        : 'Kovo found SQLite files only where an app keeps no data. If one is its database, name it in a setting of the app.',
     )
   if (sqlite.length > 0 && namesUnsafeJournal(app))
     throw new Refused(
@@ -331,5 +329,13 @@ export async function freeze(
   const copiedBytes = cut.copied.reduce((sum, { bytes }) => sum + bytes, 0)
   // The engine's own `/dev` holds no data of anybody's.
   const startsEmpty = app.inMemory.filter(folder => folder !== '/dev')
-  return { frozen, answer: { kind: 'frozen', frozen: id, pausedMs, copiedBytes, startsEmpty } }
+  const answer = {
+    kind: 'frozen',
+    frozen: id,
+    pausedMs,
+    copiedBytes,
+    startsEmpty,
+    leftOut,
+  } as const
+  return { frozen, answer }
 }
