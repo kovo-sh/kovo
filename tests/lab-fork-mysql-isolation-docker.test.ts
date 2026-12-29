@@ -138,7 +138,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   t.after(async () => {
     const containers = await ids('container')
     if (containers.length > 0)
-      await raw(['container', 'rm', '--force', ...containers]).catch(() => '')
+      await raw(['container', 'rm', '--force', '--volumes', ...containers]).catch(() => '')
     const volumes = await ids('volume')
     if (volumes.length > 0) await raw(['volume', 'rm', '--force', ...volumes]).catch(() => '')
     const networks = await ids('network')
@@ -416,7 +416,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   }
 
   // 5. Teardown leaves nothing the code under test created (the test's own probes leave the bridge first).
-  await docker(['rm', '--force', ...probes.values()], signal)
+  await docker(['rm', '--force', '--volumes', ...probes.values()], signal)
   await stopForkIsolation(io, ledger)
   assert.deepEqual(ledger.created, [])
   await dropServerS0(io, runId, s0)

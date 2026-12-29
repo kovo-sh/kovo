@@ -243,7 +243,7 @@ test(
           .filter(Boolean)
       const containers = await ids('container')
       if (containers.length > 0)
-        await raw(['container', 'rm', '--force', ...containers]).catch(() => '')
+        await raw(['container', 'rm', '--force', '--volumes', ...containers]).catch(() => '')
       const volumes = await ids('volume')
       if (volumes.length > 0) await raw(['volume', 'rm', '--force', ...volumes]).catch(() => '')
       const networks = await ids('network')
