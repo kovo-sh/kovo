@@ -21,19 +21,25 @@
  * refused unless every chain hop / control exchange is cited and recorded and the persisted class IS the kernel-verified
  * terminal class.
  */
-import { httpMethods, type HttpMethod, type SecondaryEndpointAnchor } from '../../../domain.ts'
+import {
+  httpMethods,
+  type CodeLocation,
+  type HttpMethod,
+  type SecondaryEndpointAnchor,
+} from '../../../domain.ts'
 import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import { requestMethodOf } from '../../core/http/request-method.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
-import { mintOperationKey } from '../../protocol/operation-key.ts'
+import { mintOperationKey, withOperationSuffix } from '../../protocol/operation-key.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import {
   buildConfirmedProbeReplaySpec,
   calibratedConfirmedSeverity,
   confirmedCvssOf,
+  findingPlacesOf,
   kernelCustodyReceiptRow,
   kernelCustodyTenancyOf,
   type ConfirmedSeverityInput,
@@ -53,6 +59,7 @@ import { wsEndpointOf } from '../../verify/coding-prove/prove-cross-site-cswsh.t
 import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
 import { resolveConfirmedOpId } from '../../verify/confirmed-finding-identity.ts'
+import { NO_FINDING_PLACES, type FindingPlaceReader } from './finding-place.ts'
 import { assertNever } from './seam-contracts.ts'
 import { navigatedTargetIn } from './seam-verdict-target-route.ts'
 import type {
@@ -232,6 +239,8 @@ export function calibrationFieldOf(ref: HostReceiptRef): {
 /** `bindHostReceiptPersistence` always returns the calibrated arm of {@link HostReceiptRef}. */
 export type PersistHostConfirmedReceipt = (
   receipt: HostConfirmedProofReceipt,
+  /** Names the function in the source that answered a request; the run's own reader, never the receipt's word. */
+  placeOf: FindingPlaceReader,
 ) => HostReceiptRef | null
 
 /** Bind the run's `FindingSink`, fact log and secrets into the seam's direct host-receipt persistence port. */
@@ -239,9 +248,10 @@ export function bindHostReceiptPersistence(deps: {
   readonly sink: FindingSink
   readonly factLog: HostFactLog
   readonly secrets: readonly NamedSecret[]
-}): PersistHostConfirmedReceipt {
+}): (receipt: HostConfirmedProofReceipt, placeOf?: FindingPlaceReader) => HostReceiptRef | null {
   const kernel = createProveHostKernel()
-  return receipt => persistHostConfirmedReceipt({ ...deps, kernel }, receipt)
+  return (receipt, placeOf = NO_FINDING_PLACES) =>
+    persistHostConfirmedReceipt({ ...deps, kernel, placeOf }, receipt)
 }
 
 /**
@@ -472,13 +482,16 @@ function compositeIsBound(r: HostConfirmedProofReceipt, cited: ReadonlySet<strin
  * the rounds' host-recorded planting writes (a reflected / DOM round cites none), so the latest recorded one (whose
  * actor the page attribution already carries) is the planting write. Read from the fact log, never a model-claimed URL.
  */
-function plantingWriteAnchorOf(
+const plantingWriteOf = (
   r: HostConfirmedProofReceipt,
   recorded: readonly Readonly<HostExchangeFact>[],
+): Readonly<HostExchangeFact> | null =>
+  r.target.kind === 'executing_page' ? (recorded.at(-1) ?? null) : null
+
+function plantingWriteAnchorOf(
+  write: Readonly<HostExchangeFact>,
   secrets: readonly NamedSecret[],
-): SecondaryEndpointAnchor | null {
-  const write = r.target.kind === 'executing_page' ? recorded.at(-1) : undefined
-  if (!write) return null
+): SecondaryEndpointAnchor {
   return {
     origin: write.origin,
     method: write.method.toUpperCase(),
@@ -486,6 +499,26 @@ function plantingWriteAnchorOf(
     role: 'planting_write',
     exchangeId: write.exchangeId,
   }
+}
+
+/** The places of the functions that answered the finding's request and the write that stored its content, if certain. */
+function codeLocationsOf(
+  placeOf: FindingPlaceReader,
+  target: ResolvedReceiptTarget,
+  storing: Readonly<HostExchangeFact> | null,
+): CodeLocation[] {
+  const placed = (
+    r: Pick<ResolvedReceiptTarget, 'origin' | 'method' | 'pathAndQuery' | 'operationKey'>,
+  ): CodeLocation | null => {
+    const opId = resolveConfirmedOpId({ endpoint: r.operationKey })
+    const path = withOperationSuffix(r.pathAndQuery, opId)
+    return placeOf({ origin: r.origin, method: r.method, path })
+  }
+  return findingPlacesOf({
+    answering: placed(target),
+    storing:
+      storing && placed({ ...storing, operationKey: storing.operation.operationKey }),
+  })
 }
 
 /** The test for the host-minted value a stamped arm mutated its request with; `null`: a baseline or an unstamped hop. */
@@ -546,6 +579,7 @@ function persistHostConfirmedReceipt(
     readonly factLog: HostFactLog
     readonly secrets: readonly NamedSecret[]
     readonly kernel: BoundKernel
+    readonly placeOf: FindingPlaceReader
   },
   r: HostConfirmedProofReceipt,
 ): CalibratedHostReceiptRef | null {
@@ -613,7 +647,9 @@ function persistHostConfirmedReceipt(
   // Host-stamped operation identity (shared decoder): distinct operations on one multiplexed URL never collapse.
   const opId = resolveConfirmedOpId({ endpoint: target.operationKey })
   const chain = r.target.kind === 'chain_composite' ? r.target.chain : null
-  const plantingWrite = plantingWriteAnchorOf(r, recorded, secrets)
+  const storing = plantingWriteOf(r, recorded)
+  const plantingWrite = storing && plantingWriteAnchorOf(storing, secrets)
+  const codeLocations = codeLocationsOf(deps.placeOf, target, storing)
   const ref = deps.sink.confirm({
     kind: 'kernel',
     ...(chain ? { composite: chain.grade } : {}),
@@ -657,6 +693,7 @@ function persistHostConfirmedReceipt(
       verification: reason,
       exchangeIds,
       ...(plantingWrite ? { secondaryEndpoints: [plantingWrite] } : {}),
+      ...(codeLocations.length > 0 ? { codeLocations } : {}),
     },
   })
   const calibration: HostReceiptCalibration = {

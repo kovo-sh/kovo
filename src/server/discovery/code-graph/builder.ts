@@ -176,6 +176,9 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
     `INSERT INTO calls (file_id, caller_id, line, callee, receiver, receiver_kind, receiver_name, node_type)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
+  const insArgFn = db.prepare(
+    'INSERT INTO argument_functions (file_id, start_offset, end_offset) VALUES (?, ?, ?)',
+  )
   const insHref = db.prepare(
     'INSERT INTO header_refs (def_id, role, head, via, line) VALUES (?, ?, ?, ?, ?)',
   )
@@ -264,6 +267,7 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
         receiverName: c.receiverName,
       })
     }
+    for (const a of f.argumentFunctions) insArgFn.run(fid, a.start, a.end)
     for (const h of f.headerRefs) {
       const did = ids[h.defLocalId]!
       insHref.run(did, h.role, h.head, h.via, h.line)

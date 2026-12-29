@@ -51,6 +51,12 @@ CREATE TABLE calls(
   node_type     TEXT    NOT NULL
 ) STRICT;
 
+CREATE TABLE argument_functions(
+  file_id      INTEGER NOT NULL REFERENCES files(id),
+  start_offset INTEGER NOT NULL,
+  end_offset   INTEGER NOT NULL
+) STRICT;
+
 CREATE TABLE header_refs(
   id     INTEGER PRIMARY KEY,
   def_id INTEGER NOT NULL REFERENCES defs(id),
@@ -111,6 +117,7 @@ CREATE INDEX defs_path      ON defs(path, start_line, end_line);
 CREATE INDEX defs_parent    ON defs(parent_id);
 CREATE INDEX calls_callee   ON calls(callee);
 CREATE INDEX calls_caller   ON calls(caller_id);
+CREATE INDEX argument_functions_file ON argument_functions(file_id, start_offset);
 CREATE INDEX header_refs_head ON header_refs(role, head);
 CREATE INDEX header_refs_def  ON header_refs(def_id);
 CREATE INDEX typed_bindings_name ON typed_bindings(name, scope_id);
