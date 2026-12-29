@@ -1,0 +1,305 @@
+/**
+ * `kovo lab stop` on a real engine, for a lab with one service per restart policy that notes each of its starts in the lab's volume:
+ *
+ * - the containers and the volume stay, and a restart of the engine or of another container starts none of them;
+ * - control: after a plain `docker stop`, a restart of the engine starts `always` and `on-failure` again;
+ * - the next start of the lab brings back the same containers, with their policies and data.
+ *
+ * The engine that restarts is one of its own, without rights on this computer and without a network: the test starts it in namespaces
+ * of its own (Linux with `dockerd`, `unshare` and a systemd user session; elsewhere that test is skipped and says so).
+ * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls one pinned image.
+ */
+import assert from 'node:assert/strict'
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+
+const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
+const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
+const { runCli }: any = await cli('cli.mjs')
+const { containerStops }: any = await cli('lab-boot-diagnostics.mjs')
+const { GATE_IMAGE }: any = await cli('lab-egress.mjs')
+const { labProjectName }: any = await cli('lab-engine.mjs')
+const { beginStart }: any = await cli('lab-stop.mjs')
+const { bringLabUp }: any = await cli('lab-up-failure.mjs')
+
+const skip = process.env['KOVO_REQUIRE_DOCKER_TESTS'] !== '1' && 'set KOVO_REQUIRE_DOCKER_TESTS=1'
+type Res = { code: number; stdout: string; stderr: string }
+type Options = { input?: Buffer }
+type Engine = { env: NodeJS.ProcessEnv; image: string; restart: (() => Promise<void>) | null }
+
+const execFileAsync = promisify(execFile)
+/** One command run to its end, whatever its exit code. */
+async function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, options: Options = {}) {
+  const running = execFileAsync(cmd, args, { env, maxBuffer: Infinity })
+  running.child.stdin?.end(options.input)
+  return running.then(
+    ({ stdout, stderr }): Res => ({ code: 0, stdout, stderr }),
+    (error): Res => ({
+      code: Number(error.code) || 1,
+      stdout: error.stdout,
+      stderr: error.stderr || String(error.message),
+    }),
+  )
+}
+
+const POLICIES = {
+  always: 'always',
+  stopped: 'unless-stopped',
+  failing: 'on-failure:5',
+  plain: 'no',
+}
+const SERVICES = Object.keys(POLICIES)
+/** Without a handler for the stop signal, so that its stop is a failure (137), as with many a real service. */
+const APP =
+  "require('fs').appendFileSync('/data/' + process.env.NAME, 'started\\n'); setInterval(() => {}, 1000)"
+const LOCKED = { cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], network_mode: 'none' }
+
+async function stopAndStart(t: TestContext, { env, image, restart }: Engine) {
+  const docker = (args: string[], options?: Options) => run('docker', args, env, options)
+  const ask = async (...args: string[]) => {
+    const res = await docker(args)
+    assert.equal(res.code, 0, `docker ${args.slice(0, 3).join(' ')}: ${res.stderr}`)
+    return res.stdout.trim()
+  }
+  const top = mkdtempSync(join(tmpdir(), 'kovo-lab-stop-'))
+  const [repo, home, user] = ['app', 'kovo-home', 'user'].map(name => join(top, name))
+  for (const dir of [join(repo, '.kovo'), home, user]) mkdirSync(dir, { recursive: true })
+  const project = labProjectName(repo)
+  const file = join(repo, '.kovo', 'lab.compose.yml')
+  const services = Object.fromEntries(
+    Object.entries(POLICIES).map(([name, policy]) => [
+      name,
+      {
+        ...{ image, restart: policy, stop_grace_period: '0s', volumes: ['data:/data'], ...LOCKED },
+        ...{ entrypoint: ['node', '-e', APP], environment: { NAME: name } },
+      },
+    ]),
+  )
+  writeFileSync(file, JSON.stringify({ services, volumes: { data: {} } }))
+  const compose = (args: string[], options?: Options) =>
+    docker(['compose', '-p', project, '-f', file, ...args], options)
+  const neighbour = `${project}-neighbour`
+  t.after(async () => {
+    await docker(['rm', '-f', neighbour])
+    const down = await compose(['down', '--volumes', '--timeout', '0'])
+    rmSync(top, { recursive: true, force: true })
+    assert.equal(down.code, 0, down.stderr)
+  })
+  const config = await compose(['config', '--format', 'json'])
+  assert.equal(config.code, 0, config.stderr)
+
+  const runner = (cmd: string, args: string[], options?: Options) => run(cmd, args, env, options)
+  const clock = { now: Date.now, sleep: (ms: number) => delay(ms) }
+  const sandbox = { ...clock, homedir: user, env: {}, runner, err: () => {} }
+  const engine = { kovoProject: `${project}-none`, docker, compose, sandbox }
+  /** What a boot and a restore do with the containers. */
+  const start = async () => {
+    assert.deepEqual(await beginStart(engine, home, project, repo), { kind: 'begun' })
+    const drops = Object.fromEntries(SERVICES.map(name => [name, { cap_drop: ['ALL'] }]))
+    const up = await bringLabUp(clock, {
+      ...{ attempt: 'boot', engine, lab: compose, recreate: false, seeded: new Set() },
+      boot: { project, before: await containerStops(engine, project) },
+      override: JSON.stringify({ services: drops }),
+      deadline: Date.now() + 120_000,
+      model: JSON.parse(config.stdout),
+    })
+    assert.equal(up.kind, 'up', JSON.stringify(up))
+  }
+  const labStop = async () => {
+    let out = ''
+    await runCli(['lab', 'stop', '--app-folder', repo, '--json'], {
+      ...{ ...clock, env: { KOVO_HOME: home, KOVO_DISABLE_UPDATE_CHECK: '1' }, homedir: user },
+      ...{ cwd: top, platform: 'linux', runner, setup: { labEngine: () => engine } },
+      ...{ stdout: (text: string) => (out += text), stderr: () => {} },
+    })
+    const { status, data } = JSON.parse(out)
+    assert.deepEqual([status, data.lab], ['ok', { kind: 'stopped' }], out)
+  }
+  const idOf = (name: string) =>
+    ask('ps', '-aq', '--no-trunc', '--filter', `name=^${project}-${name}-1$`)
+  const each = async (format: string) => {
+    const found = await Promise.all(
+      SERVICES.map(async name => [name, await ask('inspect', '-f', format, await idOf(name))]),
+    )
+    return Object.fromEntries(found)
+  }
+  const running = async () => {
+    const states = await each('{{.State.Running}}')
+    return SERVICES.filter(name => states[name] === 'true')
+  }
+  const POLICY =
+    '{{.HostConfig.RestartPolicy.Name}}:{{.HostConfig.RestartPolicy.MaximumRetryCount}}'
+  /** How often each service started, by the notes in the volume. */
+  const starts = async () => {
+    const lines = "require('fs').readFileSync('/data/' + n, 'utf8').split('\\n').length - 1"
+    const count = `for (const n of ${JSON.stringify(SERVICES)}) console.log(${lines})`
+    const flags = [
+      '--rm',
+      '--network',
+      'none',
+      '--cap-drop',
+      'ALL',
+      '-v',
+      `${project}_data:/data:ro`,
+    ]
+    return (await ask('run', ...flags, '--entrypoint', 'node', image, '-e', count)).split('\n')
+  }
+
+  await start()
+  assert.deepEqual(await running(), SERVICES)
+  const [ids, policies] = [await each('{{.Id}}'), await each(POLICY)]
+  const idle = ['--entrypoint', 'node', image, '-e', 'setInterval(() => {}, 1000)']
+  const alone = [
+    '--network',
+    'none',
+    '--cap-drop',
+    'ALL',
+    '--restart',
+    'always',
+    '--stop-timeout',
+    '1',
+  ]
+  await ask('run', '-d', '--name', neighbour, ...alone, ...idle)
+  const startedAt = () => ask('inspect', '-f', '{{.State.Running}} {{.State.StartedAt}}', neighbour)
+  /** The engine starts what it starts by itself: it is through once the neighbour runs again, and a moment later. */
+  const engineRestarts = async (restartEngine: () => Promise<void>) => {
+    const before = await startedAt()
+    await restartEngine()
+    for (let now = before; now === before || !now.startsWith('true'); now = await startedAt())
+      await delay(200)
+    await delay(3_000)
+  }
+
+  let runs = 1
+  if (restart !== null) {
+    await ask('stop', '-t', '0', ...Object.values<string>(ids))
+    await engineRestarts(restart)
+    const back = await running()
+    t.diagnostic(`control: after a plain stop, the engine started ${back.join(' and ')} again`)
+    assert.deepEqual(back, ['always', 'failing'])
+    await ask('stop', '-t', '0', ...Object.values<string>(ids))
+    await start()
+  }
+  for (const round of [1, 2]) {
+    await labStop()
+    assert.deepEqual(await running(), [])
+    if (restart !== null) await engineRestarts(restart)
+    await ask('restart', '-t', '0', neighbour)
+    await delay(1_000)
+    assert.deepEqual(await running(), [])
+    assert.deepEqual(new Set(Object.values(await each(POLICY))), new Set(['no:0']))
+    const before = await starts()
+    await start()
+    assert.deepEqual(await running(), SERVICES)
+    assert.deepEqual([await each('{{.Id}}'), await each(POLICY)], [ids, policies])
+    assert.deepEqual(
+      await starts(),
+      before.map(count => String(Number(count) + 1)),
+    )
+    runs = round
+  }
+  const what = restart === null ? 'another container' : 'the engine and of another container'
+  t.diagnostic(
+    `${runs} times: a restart of ${what} started nothing, and the next start all with its data`,
+  )
+}
+
+test(
+  'kovo lab stop holds when another container restarts, and the next start has the data',
+  { skip },
+  async t => {
+    const pulled = await run('docker', ['pull', '--quiet', GATE_IMAGE], process.env)
+    assert.equal(pulled.code, 0, pulled.stderr)
+    await stopAndStart(t, { env: process.env, image: GATE_IMAGE, restart: null })
+  },
+)
+
+/** `$1`: a folder for the engine's data and socket. It is root only in its own user namespace. */
+const OWN_ENGINE = `
+mount -t tmpfs none /run && mount -t cgroup2 none /sys/fs/cgroup && mkdir /sys/fs/cgroup/init || exit 1
+for p in $(cat /sys/fs/cgroup/cgroup.procs); do echo $p >/sys/fs/cgroup/init/cgroup.procs; done 2>/dev/null
+export XDG_RUNTIME_DIR=/run
+exec dockerd --data-root "$1/data" --exec-root /run/d --pidfile /run/d.pid -H "unix://$1/s.sock" --bridge=none \\
+  --iptables=false --ip6tables=false --config-file "$1/none.json"`
+const ROOT_INSIDE = ['--user', '--map-auto', '--map-root-user']
+const SPACES = [
+  ...ROOT_INSIDE,
+  '--mount',
+  '--net',
+  '--pid',
+  '--cgroup',
+  '--fork',
+  '--kill-child',
+  '--mount-proc',
+]
+const SCOPE = ['--user', '--scope', '--quiet', '-p', 'Delegate=yes', 'unshare', ...SPACES]
+
+test(
+  'kovo lab stop holds when the engine restarts, and the next start has the data',
+  { skip },
+  async t => {
+    const can = spawnSync('systemd-run', [...SCOPE, 'dockerd', '--version'], { encoding: 'utf8' })
+    if (can.status !== 0)
+      return t.skip(`no engine of its own here: ${String(can.error ?? can.stderr).trim()}`)
+    // On a disk: the engine cannot lay its images over a RAM file system in a user namespace everywhere.
+    const cache = join(homedir(), '.cache')
+    mkdirSync(cache, { recursive: true })
+    const dir = mkdtempSync(join(cache, 'kovo-own-engine-'))
+    writeFileSync(join(dir, 'none.json'), '{}')
+    const env: NodeJS.ProcessEnv = { ...process.env, DOCKER_HOST: `unix://${join(dir, 's.sock')}` }
+    delete env['DOCKER_CONTEXT']
+    const log = join(dir, 'log')
+    const begin = async () => {
+      const host = { defer: (end: () => unknown) => t.after(async () => void (await end())) }
+      const command = [...SCOPE, 'sh', '-c', OWN_ENGINE, 'sh', dir]
+      const { child: started } = spawnDisposable(host, 'systemd-run', command, {
+        stdio: ['ignore', openSync(log, 'a'), openSync(log, 'a')],
+      })
+      const ended = new Promise<void>(done => started.on('exit', () => done()))
+      while ((await run('docker', ['version'], env)).code !== 0) {
+        assert.equal(started.exitCode, null, readFileSync(log, 'utf8').slice(-2_000))
+        await delay(200)
+      }
+      return { pid: started.pid, ended }
+    }
+    let own: Awaited<ReturnType<typeof begin>> | null = null
+    /** An orderly stop, as the service manager does it: the signal is for `dockerd`, the one child of `unshare`. */
+    const end = async () => {
+      if (own === null) return
+      const [child] = readFileSync(`/proc/${own.pid}/task/${own.pid}/children`, 'utf8').split(' ')
+      process.kill(Number(child), 'SIGTERM')
+      await own.ended
+      own = null
+    }
+    t.after(async () => {
+      await end()
+      // What the engine wrote belongs to users of its namespace.
+      const gone = await run('unshare', [...ROOT_INSIDE, 'rm', '-rf', dir], process.env)
+      assert.equal(gone.code, 0, gone.stderr)
+    })
+    own = await begin()
+    const pulled = await run('docker', ['pull', '--quiet', GATE_IMAGE], process.env)
+    assert.equal(pulled.code, 0, pulled.stderr)
+    const saved = join(dir, 'image.tar')
+    for (const [args, on] of [
+      [['save', '-o', saved, GATE_IMAGE], process.env],
+      [['load', '-i', saved], env],
+    ] as const) {
+      const done = await run('docker', [...args], on)
+      assert.equal(done.code, 0, done.stderr)
+    }
+    const image = (await run('docker', ['images', '-aq', '--no-trunc'], env)).stdout.trim()
+    const restart = async () => {
+      await end()
+      own = await begin()
+    }
+    await t.test('stop, restart, start', nested => stopAndStart(nested, { env, image, restart }))
+  },
+)

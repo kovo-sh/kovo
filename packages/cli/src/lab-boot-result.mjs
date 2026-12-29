@@ -21,13 +21,15 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
  *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
  *       | import('./lab-copy-gate.mjs').CopiesWarning
- *       | import('./lab-address.mjs').AddressWarning | import('./lab-shutdown-warning.mjs').ShutdownWarning)[], blockedHosts: BlockedHost[],
+ *       | import('./lab-address.mjs').AddressWarning
+ *       | import('./nested-labs.mjs').StoppedWarning
+ *       | import('./lab-shutdown-warning.mjs').ShutdownWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],
  *     database: import('./lab-database.mjs').LabDatabase,
  *     buildHosts: BuildHostsReport }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[], buildHosts: BuildHostsReport }
  *   | { kind: 'vendor_choice', reason: string, questions: import('./lab-vendors.mjs').VendorQuestion[] }
- *   | { kind: 'lab_file_missing', path: string }
+ *   | { kind: 'lab_file_missing', path: string, said: string }
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string,
  *     fixes: import('./lab-network.mjs').KovoFix[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[],
@@ -37,7 +39,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   `baseImageRegistries`: the registries the engine pulled the builds' base images from.
  *   `credentialChecks`: every made-up credential Kovo sent the lab's fakes, and whether they refused it.
  *   `buildHosts`: the hosts the image builds are locked to, and those this boot's build learned.
- *   `lab_file_missing`: nobody wrote the lab compose file (`path`) yet, the normal state right after the app is chosen.
+ *   `lab_file_missing`: nobody wrote the lab compose file (`path`) yet, the normal state right after the app is chosen;
+ *   `said`: what Kovo did about a lab that still ran, else ''.
  *   `vendor_choice`: a vendor the lab uses needs the user's fake/test/off choice (`lab-vendors.mjs`)
  * @typedef {Extract<LabBootResult, { kind: 'failed' }>} LabBootFailure
  * @typedef {import('./lab-engine.mjs').LabRpc} LabRpc
