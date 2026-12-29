@@ -151,7 +151,10 @@ test("an uninstall without --purge names the VM it keeps, also without Kovo's ow
 
 // ---- The data of a vendor's stand-in
 
-/** The keeper of GitHub's data over an Emulate that holds `world.notes`; it is dead once `world.dies` and asked to save. */
+/**
+ * The keeper of GitHub's data over an Emulate that holds `world.notes`; it is dead once `world.dies` and asked to save, and lives
+ * but gives nothing while `world.refuses`.
+ */
 async function standIn(dir, world, seed = 'one') {
   const logs = []
   const keeper = await openKeeper({
@@ -164,6 +167,7 @@ async function standIn(dir, world, seed = 'one') {
     if (message.type !== 'kovo:snapshot') return
     if (world.dies) return channel.closed()
     const { type, id } = message
+    if (world.refuses) return channel.answer({ type, id, kind: 'failed', why: 'not now' }, emulate)
     channel.answer({ type, id, kind: 'taken', state: Buffer.from(world.notes) }, emulate)
   }
   channel.answer({ type: 'kovo:hello', kind: 'ready' }, emulate)
@@ -180,6 +184,7 @@ async function standIn(dir, world, seed = 'one') {
   return { logs, write, stop, report }
 }
 const RESTORED = { service: 'github', data: 'restored' }
+const OLDER = { service: 'github', data: 'older' }
 const lost = why => ({ service: 'github', data: 'lost', why })
 
 test('a stand-in that dies during a save has at the next start what was saved before', async t => {
@@ -213,7 +218,7 @@ test('a save that the disk refuses leaves the state before it as it was', async 
   chmodSync(dir, 0o700)
   assert.match(first.logs.join('\n'), /last changes not saved.*EACCES/)
   const next = await standIn(dir, world)
-  assert.deepEqual([next.report, world.notes], [RESTORED, 'a customer'])
+  assert.deepEqual([next.report, world.notes], [OLDER, 'a customer'])
   await next.stop()
 })
 
@@ -251,7 +256,48 @@ test('a start that ends before Emulate serves drops nothing, whatever its seed w
     ...{ renew: async () => [], log: () => {} },
   })
   const next = await standIn(dir, world)
-  assert.deepEqual([next.report, world.notes], [RESTORED, 'a customer'])
+  assert.deepEqual([next.report, world.notes], [OLDER, 'a customer'])
+  await next.stop()
+  const last = await standIn(dir, world)
+  assert.deepEqual([last.report, world.notes], [RESTORED, 'a customer'], 'its start saved again')
+  await last.stop()
+})
+
+test('each start says that the last changes were not saved, until a save works again', async t => {
+  const dir = folder(t)
+  const world = { notes: '', dies: false }
+  const first = await standIn(dir, world)
+  await first.write('a customer')
+  world.dies = true
+  await first.write('a customer and one more')
+  for (const start of ['second', 'third']) {
+    const { report } = await standIn(dir, world)
+    assert.deepEqual([report, world.notes], [OLDER, 'a customer'], start)
+  }
+
+  world.dies = false
+  const next = await standIn(dir, world)
+  assert.deepEqual(next.report, OLDER)
+  world.refuses = true
+  await next.write('not saved at once')
+  world.refuses = false
+  await next.write('a customer and another')
+  await next.stop()
+  const last = await standIn(dir, world)
+  assert.deepEqual([last.report, world.notes], [RESTORED, 'a customer and another'])
+  await last.stop()
+})
+
+test('a start whose first save fails lost nothing of the app, and one that never saved lost everything', async t => {
+  const dir = folder(t)
+  const world = { notes: '', dies: true }
+  await standIn(dir, world)
+  const second = await standIn(dir, world)
+  assert.deepEqual(second.report, { service: 'github', data: 'new' })
+  await second.write('a customer')
+  world.dies = false
+  const next = await standIn(dir, world)
+  assert.deepEqual([next.report, world.notes], [lost('not_saved'), 'seeded'])
   await next.stop()
 })
 
