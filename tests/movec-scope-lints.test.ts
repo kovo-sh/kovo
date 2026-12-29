@@ -4,10 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import {
-  isSensitiveRepoEntry,
-  isSensitiveRepoRelativePath,
-} from '../src/server/orchestration/planner/exec-recon-planner.ts'
+import { isSecretWorkspaceDir, isSecretWorkspacePath } from '../src/server/core/fs/secret-workspace-path.ts'
 import { Store } from '../src/server/store.ts'
 import { canonicalPathAndQuery, hasUnsafeAdmissionPath } from '../src/server/core/scope/policy.ts'
 import {
@@ -372,12 +369,12 @@ test('R2-H-5: setScope persists operator-declined hosts, blocks re-admission, an
 })
 
 test('H-39 sibling: repo-entry sensitivity primitives refuse secrets, keys, and VCS internals', () => {
-  assert.equal(isSensitiveRepoEntry('.env', '.env', false), true)
-  assert.equal(isSensitiveRepoEntry('.env.production.js', '.env.production.js', false), true)
-  assert.equal(isSensitiveRepoEntry('.ssh', '.ssh', true), true)
-  assert.equal(isSensitiveRepoRelativePath('.ssh/helper.ts'), true)
-  assert.equal(isSensitiveRepoRelativePath('.git/config'), true)
-  assert.equal(isSensitiveRepoRelativePath('src/sibling.ts'), false)
+  assert.equal(isSecretWorkspacePath('.env'), true)
+  assert.equal(isSecretWorkspacePath('.env.production.js'), true)
+  assert.equal(isSecretWorkspaceDir('.ssh'), true)
+  assert.equal(isSecretWorkspacePath('.ssh/helper.ts'), true)
+  assert.equal(isSecretWorkspacePath('.git/config'), true)
+  assert.equal(isSecretWorkspacePath('src/sibling.ts'), false)
 })
 
 test('C1 path canonicalization: allows %2F in query parameters while rejecting unsafe pathname syntax and query control chars', () => {

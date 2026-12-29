@@ -184,7 +184,8 @@ function segmentsOf(path: string): readonly string[] | null {
  */
 function secretLeafCause(base: string): WithheldCause | null {
   if (isExactSecretName(base)) return 'secret_filename'
-  if (tableHas(SECRET_EXTENSIONS, extname(base))) return 'secret_extension'
+  // `extname('.token')` is empty, so a bare dotfile is looked up whole.
+  if (tableHas(SECRET_EXTENSIONS, extname(base) || base)) return 'secret_extension'
   return isSshIdentityBase(base) || isCredentialFileBase(base) ? 'secret_filename' : null
 }
 
