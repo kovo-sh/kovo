@@ -308,12 +308,21 @@ function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   ]
 }
 
-/** An unproved state-changing operation the target answered `2xx`. */
-export type UnprovedServedWrite = CrossPersonaRow | SinglePersonaRow
+/** An unproved operation the target answered `2xx`. */
+export type UnprovedServedRow = CrossPersonaRow | SinglePersonaRow
 
-/** Every unproved write answered `2xx`, the ones served to several personas first (the two lists share no row). */
-export const unprovedServedWritesOf = ({ rows }: UnprovedTally): UnprovedServedWrite[] =>
-  [...rows.crossPersona2xx, ...rows.singlePersona2xx].filter(r => r.access === 'write')
+/** Every unproved `access` answered `2xx`, the ones served to several personas first (the two lists share no row). */
+const unprovedServedOf = (
+  { rows }: UnprovedTally,
+  access: UnprovedServedRow['access'],
+): UnprovedServedRow[] =>
+  [...rows.crossPersona2xx, ...rows.singlePersona2xx].filter(r => r.access === access)
+
+export const unprovedServedWritesOf = (u: UnprovedTally): UnprovedServedRow[] =>
+  unprovedServedOf(u, 'write')
+
+export const unprovedServedReadsOf = (u: UnprovedTally): UnprovedServedRow[] =>
+  unprovedServedOf(u, 'read')
 
 /**
  * The host-fact line a held `finish_scan` answers with: `unproved_served_writes=N [PATCH /a/:id; ...]`, every one named,
@@ -512,7 +521,7 @@ export interface FinishFacts {
   /** Every refused shared-explore write still open. */
   readonly refusedWrites: readonly RefusedWriteRow[]
   /** Every write answered `2xx` with no settled access prove, by operation and persona (`unprovedServedWritesOf`). */
-  readonly unprovedServedWrites: readonly UnprovedServedWrite[]
+  readonly unprovedServedWrites: readonly UnprovedServedRow[]
 }
 
 /** Atomically (re)write the spill; returns the path commands read it at. */

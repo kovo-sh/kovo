@@ -80,6 +80,15 @@ export interface StoredPolicyCorroboratedAssessment {
   readonly standing: AssessmentStanding
 }
 
+/** An assessment whose backing lead still stands, so it always carries that lead's `vulnClass`: the only exported kind. */
+export interface StandingPolicyCorroboratedAssessment extends StoredPolicyCorroboratedAssessment {
+  readonly standing: Extract<AssessmentStanding, { kind: 'standing' }>
+}
+
+export const isStandingAssessment = (
+  a: StoredPolicyCorroboratedAssessment,
+): a is StandingPolicyCorroboratedAssessment => a.standing.kind === 'standing'
+
 interface PolicyCorroboratedSource {
   readonly db: StoreDb
   transaction<T>(fn: () => T, options: { behavior: 'immediate' }): T
