@@ -24,10 +24,10 @@ import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { BurstRelease } from './prove-burst.ts'
 import { ledgerArmsOf } from './prove-exported-artifact-ledger-arms.ts'
 import type { ProveWitnessKind } from './prove-block-option-shape.ts'
+import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 
 export { isProveWitnessKind, PROVE_WITNESS_KINDS } from './prove-block-option-shape.ts'
 export type { ProveWitnessKind } from './prove-block-option-shape.ts'
-import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 
 /**
  * The `kovo.mint(kind)` a composite mint's per-arm ledger entry came from: a composite mint (`mathChallenge`,
