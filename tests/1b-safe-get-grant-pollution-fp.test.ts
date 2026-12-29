@@ -1,0 +1,173 @@
+/**
+ * An actor's own ordinary `GET` under a permission / access / member path is no grant to it (rung 1, SYNTHETIC app): it
+ * used to pollute every round it sat in (`sealed_grant_before_probe`), so the lead was never reviewed on its wire facts.
+ *   TP     a plain view that answers a record clears, in the window and as a run-wide sibling;
+ *   CLEAN  a real grant write, a cookie, a redeemed link, a value handed on, an action-shaped route and a read that may
+ *          have unlocked the probed request all still veto.
+ * The kernel is unchanged: its `isEffectiveGrant` still reads each of these hops as a candidate grant.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  isGrantOnWire,
+  NO_RUN_AUTHORITY,
+  SEALED_GRANT_BEFORE_PROBE,
+  statePollutionOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import {
+  sanitizeKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
+import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
+
+const DOC = '/api/docs/7'
+const TOKEN = 'k7Qm2Xv9Rp4L'
+const JSON_HDR = { 'content-type': 'application/json' }
+const answering = (body: unknown): Partial<KisFact> => ({ responseBody: JSON.stringify(body) })
+
+const fact = (id: string, seq: number, path: string, over: Partial<KisFact> = {}): KisFact => ({
+  ...{ exchangeId: id, seq, origin: ORIGIN, method: 'GET', path, status: 200 },
+  ...{ actorPersona: 'member', actorTenant: 'org-a', isAnonymous: false },
+  ...{ stateUniverse: { kind: 'canonical' }, requestHeaders: {}, responseHeaders: JSON_HDR },
+  ...over,
+})
+const hop = (path: string, over: Partial<KisFact> = {}): KisFact =>
+  fact('g', 2, path, { ...answering({ name: 'Harbour', total: 3 }), ...over })
+
+const roundOf = (
+  g: KisFact,
+  {
+    probed = {},
+    before = [],
+    runWide = false,
+  }: {
+    probed?: Partial<KisFact>
+    before?: readonly KisFact[]
+    runWide?: boolean
+  } = {},
+): KernelInputSnapshotV1 => {
+  const probe = fact('p', 3, DOC, { ...answering({ id: 7, title: 'Plan' }), ...probed })
+  const s = exportSnapshotOf([...before, g, probe], 'p')
+  return sanitizeKernelInputSnapshot({
+    ...s,
+    claims: {
+      ...s.claims,
+      transcript: [...before.map(f => f.exchangeId), ...(runWide ? [] : ['g']), 'p'],
+      priorRunGrants: runWide ? ['g'] : [],
+    },
+  })
+}
+const codeOf = (s: KernelInputSnapshotV1): string | null =>
+  statePollutionOf(s, NO_RUN_AUTHORITY)?.code ?? null
+const vetoes = (name: string, s: KernelInputSnapshotV1): void =>
+  assert.equal(codeOf(s), SEALED_GRANT_BEFORE_PROBE, name)
+
+const VIEWS = [
+  '/api/permissions/summary',
+  '/projects/12/members/42',
+  '/org/access/overview',
+  '/api/members/42',
+  '/api/v1/roles/3/permissions',
+]
+
+describe("the actor's own ordinary read under an authority path", () => {
+  for (const path of VIEWS)
+    test(`TP: GET ${path} pollutes nothing`, () => {
+      const g = hop(path)
+      const s = roundOf(g)
+      assert.ok(isGrantOnWire(g), 'the kernel still reads the hop as a candidate grant')
+      assert.equal(codeOf(s), null)
+      assert.equal(codeOf(roundOf(g, { runWide: true })), null, 'run-wide')
+    })
+
+  test('TP: a route that ends in its one authority word never was a candidate', () => {
+    const g = hop('/projects/12/access')
+    assert.equal(isGrantOnWire(g), false)
+    assert.equal(codeOf(roundOf(g)), null)
+  })
+
+  test('TP: with the session both requests carry', () => {
+    const auth = { requestHeaders: { authorization: 'Bearer Sess9f8e7d6c5b4a' } }
+    assert.equal(codeOf(roundOf(hop(VIEWS[0]!, auth), { probed: auth })), null)
+  })
+})
+
+describe('CLEAN: a hop that may have changed what the actor may do', () => {
+  test('an invitation or share link redeems its token', () => {
+    for (const path of [
+      `/invitations/${TOKEN}`,
+      `/team-invitations/${TOKEN}`,
+      `/invitation_links/${TOKEN}`,
+      `/share/${TOKEN}`,
+      `/api/memberships/${TOKEN}`,
+      `/api/collaborators/${TOKEN}`,
+      '/api/access/48291375',
+      '/api/members/42/accept',
+      '/api/team-members/redeem',
+      '/api/members/join',
+    ])
+      vetoes(path, roundOf(hop(path)))
+  })
+
+  test('a real write', () => {
+    const sent = { requestHeaders: JSON_HDR, requestBody: '{"role":"editor"}' }
+    for (const method of ['POST', 'PUT', 'PATCH'])
+      for (const path of VIEWS) vetoes(`${method} ${path}`, roundOf(hop(path, { method, ...sent })))
+  })
+
+  test('an answer that set a cookie, issued a credential or moved the client', () => {
+    const moved: readonly Record<string, string>[] = [
+      { 'set-cookie': 'role_ctx=Rk7mQ2xLp9Wz; Path=/' },
+      { 'x-auth-token': TOKEN },
+      { location: '/home' },
+      { refresh: '0; url=/home' },
+    ]
+    for (const extra of moved)
+      for (const path of VIEWS)
+        vetoes(
+          `${path} ${Object.keys(extra)[0]}`,
+          roundOf(hop(path, { responseHeaders: { ...JSON_HDR, ...extra } })),
+        )
+  })
+
+  test('a request that carries something of its own', () => {
+    const path = VIEWS[0]!
+    vetoes('a query', roundOf(hop(`${path}?redeem=tok`)))
+    vetoes('a query record', roundOf(hop(path, { query: { redeem: 'tok' } })))
+    vetoes('a header', roundOf(hop(path, { requestHeaders: { 'x-invite': TOKEN } })))
+    vetoes('a body', roundOf(hop(path, { requestBody: '{"grant":"admin"}' })))
+    const override = { requestHeaders: { 'x-http-method-override': 'PUT' } }
+    vetoes('an override', roundOf(hop(path, override), { probed: override }))
+    vetoes('a host flag', roundOf(hop(path, { isShareOrGrantMutation: true })))
+  })
+
+  test('a value the read showed and the probe presents', () => {
+    const g = hop('/api/v1/roles/3/permissions', answering({ roleId: 3, invite: 'xkqvbnmwzrtp' }))
+    vetoes('presented', roundOf(g, { probed: { query: { t: 'xkqvbnmwzrtp' } } }))
+    assert.equal(codeOf(roundOf(g)), null, 'its twin that presents none')
+  })
+
+  test('an action-shaped route, a bare acknowledgement and an answer that is no JSON record', () => {
+    for (const path of [
+      '/api/memberships/42/approve',
+      '/api/memberships/approve/42',
+      '/api/memberships/approve-42',
+      '/api/members/42/43',
+    ])
+      vetoes(path, roundOf(hop(path)))
+    vetoes('acknowledged', roundOf(hop('/api/memberships/approve', answering({ ok: true }))))
+    vetoes('text', roundOf(hop(VIEWS[0]!, { responseBody: 'access granted' })))
+    vetoes('cut', roundOf(hop(VIEWS[0]!, { responseBody: '{"name":"Harb' })))
+  })
+
+  test('the probed request was refused before the read, or at no provable time', () => {
+    const refused = (seq: number | null): KisFact =>
+      fact('r', 1, DOC, { seq, status: 403, responseBody: '{}' })
+    vetoes('refused before', roundOf(hop(VIEWS[0]!), { before: [refused(1)] }))
+    vetoes('unordered', roundOf(hop(VIEWS[0]!), { before: [refused(null)] }))
+    const other = { ...refused(1), actorPersona: 'guest' }
+    assert.equal(codeOf(roundOf(hop(VIEWS[0]!), { before: [other] })), null, "another's refusal")
+  })
+})
