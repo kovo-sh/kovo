@@ -51,6 +51,7 @@ Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-ma
 | D (soaks)            | `$0` CLI                     | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                                                        |
 
 - **False-negative rows** (Lens A `delta`): every delta also reports the recall it may lose: class `over-veto` (a new or tightened veto or reject path rejects a realistic true positive) or `recall-drop` (a silent fail-closed drop, a narrowed matcher, or a dropped header, signal or param), each with its TP twin and clean twin ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); every such row goes to Step 3c.
+- **Kernel files (`scripts/kernel-manifest.json`, plus all of `src/server/kernel/` and `src/server/proof-kernel/`): changed code and real cases only.** Only Lens A reports on them; the subsystem, hotspot and sibling-sweep lenses leave them out, because live runs and the fuzzers cover unchanged kernel code. File a kernel `over-veto` or `recall-drop` row only with a recorded live-app or benchmark miss (cite the run) or a regression (it confirmed before the audited change and does not now). File a kernel false positive only with a test that fails today ([New kernel rules need a real miss](../../../AGENTS.md#engineering-defaults)).
 - **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; the gate attaches `adtDebtHotspots` (the worst raw-string and loose-type clusters) as its starting points; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
 
 ```bash
@@ -74,7 +75,7 @@ concrete failing scenario, then either promote to P1 (record it, route to Step 3
 For each P1 candidate, dispatch one `opus` `--mode implement` job with `--hold` on a throwaway `bh-proof-<sha>` branch to
 write a failing test or a base-vs-head harness. Its result decides confirmation, the test is reused by the fix stream, and
 the throwaway branch never merges ([`reference.md` §3c](reference.md#3c-proof-carrying-lens)).
-Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` verdict makes it P1.
+Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` verdict makes it P1. A kernel false-positive row needs its failing test here too; without one, drop it unrecorded.
 
 ## Step 3d — Recurring-class escalation
 
@@ -91,7 +92,7 @@ Every `over-veto` or `recall-drop` row gets a TP-twin proof; only a `CONFIRMED` 
    `activeLeaseFiles`; one branch per fix, disjoint lease, `<5s` class regression guard, `0.0%` clean-twin FP:
    - **Non-kernel / non-agent-doc (including Law-preserving harness bug fixes):**
      `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --priority p3` (use `--priority p0 --critical-reason p0` for a confirmed FP, or `main-red` for red `main`).
-   - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER blind-land.** Route strictly through R3-05 `--allow-kernel --kernel-review` (or `--hold --allow-kernel`) per [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rules 2 and 6.
+   - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER blind-land.** Route strictly through R3-05 `--allow-kernel --kernel-review` (or `--hold --allow-kernel`) per [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rules 2 and 6. Default fix for a false positive: delete the rule or let it stay silent, never a new exception, and check each deletion against the benchmark. It is P0 only when it reproduces from recorded real-app traffic.
    - Human-only items ([#2–#3](../room-manager/rules/human-only-decisions.md)): record `open`, one card per that rule (no `recommended`; `Lean:` + per-option `lean=`).
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** hand off to `@meta-agent-docs-skills` ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
    - Overlapping lease, ambiguous, or design-level → keep `open` and report in Step 5.
