@@ -336,7 +336,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const override = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
   const before = await containerStops(engine, project)
-  const deadline = ctx.now() + LAB_BOOT_WAIT_MS
+  let deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
   const states = () => readServiceStates(lab)
   const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model, supabase, states })
@@ -392,7 +392,10 @@ async function bootLab(ctx, input, secrets, egress) {
   // Another lab may have started meanwhile.
   const still = await beside()
   if (still.kind === 'refused') return failed('start', 'kovo', [], still.reason + (await stop()), still.fixes)
+  const askedAt = ctx.now()
   const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
+  // Turning local labs on restarts Kovo, which may download its images first: that uses up none of the lab's time.
+  deadline += ctx.now() - askedAt
   if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason, kovo.fixes)
   // The entry networks, then any other network an Emulate sidecar answers on (probed after the app answers).
   const networks = new Map(targets.map(t => [t.network.name, t.alias]))
