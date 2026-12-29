@@ -533,9 +533,15 @@ kill -s TERM "$run"; wait "$run"`
             '✖ b (3ms)',
             '✖ failing tests:',
             '',
+            'test at tests/b.test.ts:223:3',
             '✖ b (3ms)',
             '  Error: the cause',
             ...Array.from({ length: 9 }, (_, i) => `      at f${i} (x.ts:1:1)`),
+            "    code: 'ERR_ASSERTION',",
+            '    actual: 1,',
+            '    expected: 2,',
+            "    diff: 'simple'",
+            '  }',
           ].join('\n'),
           FIDELITY_RC: '0',
         },
@@ -554,7 +560,7 @@ kill -s TERM "$run"; wait "$run"`
       else
         assert.match(
           report ?? '',
-          /: the suite exited 1: .*✖ b \(3ms\)\|  Error: the cause(?! *\| *at )/,
+          /^merge-docker-suite: \S+ failed: ✖ b \(3ms\)\|  Error: the cause\| +actual: 1,\| +expected: 2,$/,
         )
     }
     for (const [host, why] of [

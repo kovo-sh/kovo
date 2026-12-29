@@ -36,9 +36,11 @@ async function runStep<T>(
   env: NodeJS.ProcessEnv,
 ): Promise<InfraVerdict<T>> {
   const end = await runTrainChild({
-    args: [SELF, step, JSON.stringify(request)],
+    argv: [process.execPath, SELF, step, JSON.stringify(request)],
+    cwd: process.cwd(),
     env,
     say: stderrLine,
+    stop: null,
   })
   const read = (code: number): T | null => {
     if (code !== 0) return null

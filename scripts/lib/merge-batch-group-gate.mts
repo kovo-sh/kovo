@@ -20,7 +20,14 @@ import {
 } from './merge-batch-run-state.mts'
 import { DEFAULT_SHARD_REQUEST } from './merge-batch-shard-request.mts'
 import { landingTurns } from './merge-batch-solo-fanout.mts'
-import { createTipChecks, type TipCheckDeps, type TipChecks } from './merge-batch-spec-checks.mts'
+import {
+  createTipChecks,
+  mayLand,
+  startChecks,
+  type StartedChecks,
+  type TimeCheck,
+  type TipCheckDeps,
+} from './merge-batch-spec-checks.mts'
 import { composeConflictMessage } from './merge-conflict-message.mts'
 import { gateResultOutcome, type MergeOutcome } from './merge-infra-verdict.mts'
 import type { createGateHealthRecorder } from './gate-worker-health-evidence.mts'
@@ -30,10 +37,7 @@ import type { GateRequest, GateResult } from './merge-train-speculative.mts'
 
 type Regate = Made<typeof planRegate>
 type RegateReason = Parameters<typeof planRegate>[0]['reason']
-type GateReply = Omit<GateResult, 'checks'> & {
-  readonly checks?: Promise<TipChecks | null>
-  readonly placeMs?: number
-}
+type GateReply = GateResult & { readonly placeMs?: number }
 
 /** One gated group. An empty `group` (`NothingGated`) carries no other field: read `group.length` first. */
 export interface GroupGate {
@@ -47,7 +51,8 @@ export interface GroupGate {
   readonly host: string
   /** LANDING_TIMING compose + gate of this group. */
   readonly timing: PhaseMs
-  readonly checks: Promise<TipChecks | null>
+  /** Null: none were started (a red gate that never said it runs); a landing runs them itself. */
+  readonly checks: StartedChecks | null
   /** Set by the landing whose post-gate checks failed. */
   readonly landingFault?: string
   /** Set by the settle that lands a FLAKY gate: the landed rows' note. */
@@ -78,6 +83,8 @@ export function createGroupGate(d: {
   readonly timing: LandingTiming
   readonly landingChecks: TipCheckDeps['landingChecks']
   readonly kernelReview: KernelReview
+  /** merge-batch-flake-attribution.mts `mayLandRedGate`. */
+  readonly mayLandRed: (logPath: string) => boolean
   readonly now: () => number
   readonly say: (line: string) => void
   readonly set: SetRow
@@ -93,6 +100,7 @@ export function createGroupGate(d: {
     timing,
     landingChecks,
     kernelReview,
+    mayLandRed,
     now,
     say,
     set,
@@ -137,10 +145,15 @@ export function createGroupGate(d: {
     }
     state.gateCalls += 1
     const names = built.included.map(b => b.name)
-    let onStarted!: () => void
-    const started = new Promise<void>(res => {
-      onStarted = res
-    })
+    // The tip's post-gate checks start once the gate child runs (off the critical path; land() awaits them) — never
+    // before it, so their blocking spawns cannot delay the gate.
+    const started: { checks: StartedChecks | null } = { checks: null }
+    const start = (): StartedChecks => {
+      const at = { baseSha, tipSha: built.tip }
+      return track(
+        startChecks(at, stop => tipChecks(baseSha, built.tip, names, timed(rec), stop), say),
+      )
+    }
     const gated = timing.timeAsync(rec, 'gate', () =>
       gate({
         baseSha,
@@ -149,33 +162,29 @@ export function createGroupGate(d: {
         hint,
         ...(host ? { host } : {}),
         branches: names,
-        onStarted,
+        onStarted: () => void (started.checks ??= start()),
         priorityLane: 'landing', // GATE-CPU-PRIORITY: the head / bisect / solo gate of the batch being landed
         shardRequest: regate ? regate.request : DEFAULT_SHARD_REQUEST,
       }),
     )
-    // The tip's post-gate checks start once the gate child runs (off the critical path; land() awaits them) — never
-    // before it, so their blocking spawns cannot delay the gate. A gate that never signals start: after it settles; a
-    // reused speculative verdict brings the checks started beside ITS gate (land() re-checks base, tip and refs).
-    const checks = Promise.race([
-      started.then(() => null),
-      gated.then(
-        g => g.checks ?? null,
-        () => null,
-      ),
-    ])
-      .then(pre => pre ?? postGateChecks(baseSha, built.tip, names, rec))
-      .catch(() => null)
-    const g = await gated
+    const g = await gated.catch(async (err: unknown) => {
+      await started.checks?.stop()
+      throw err
+    })
+    // A reused speculative verdict brings the checks started beside ITS gate (land() re-checks base, tip and refs); a
+    // passing gate that never signalled its start gets them now. A tip that cannot land has no use for any.
+    if (g.checks) started.checks ??= track(g.checks)
+    const outcome = gateResultOutcome({ ...g })
+    if (outcome.kind === 'pass') started.checks ??= start()
+    if (!mayLand(outcome, g.logPath, mayLandRed)) await started.checks?.stop()
     health.gate({
       host: g.host || '',
       sha: g.gatedTip || built.tip,
       logPath: g.logPath || '',
-      unavailable: gateResultOutcome(g).kind === 'infra_fault',
+      unavailable: outcome.kind === 'infra_fault',
     })
     rec.gate_place = (rec.gate_place ?? 0) + (g.placeMs ?? 0)
     // gatedTip: a reused speculative verdict lands its exact gated commit (same base + tree, checked by the wrapper).
-    const outcome = gateResultOutcome(g)
     return {
       group: built.included,
       baseSha,
@@ -186,7 +195,7 @@ export function createGroupGate(d: {
       logPath: g.logPath || '',
       host: g.host || '',
       timing: rec,
-      checks,
+      checks: started.checks,
     }
   }
   /** Pre-landing checks of the exact (base, tip, members) (lib/merge-batch-spec-checks.mts): the merge-stream.sh parity
@@ -198,8 +207,23 @@ export function createGroupGate(d: {
     landingChecks,
     kernelReview,
   })
+  const timed =
+    (rec: PhaseMs): TimeCheck =>
+    (phase, run) =>
+      timing.timeAsync(rec, phase, run)
   const postGateChecks = (baseSha: string, tip: string, refs: readonly string[], rec: PhaseMs) =>
-    tipChecks(baseSha, tip, refs, (phase, run) => timing.timeAsync(rec, phase, run))
+    tipChecks(baseSha, tip, refs, timed(rec), null)
+  /** Checks started beside a gate of this run and not settled yet. */
+  const running = new Set<StartedChecks>()
+  const track = (checks: StartedChecks): StartedChecks => {
+    running.add(checks)
+    void checks.settled.then(() => running.delete(checks))
+    return checks
+  }
+  /** The end of the batch run: nothing lands any more, so no check may keep the consumer (and its lock) waiting. */
+  const stopChecks = async (): Promise<void> => {
+    await Promise.all([...running].map(c => c.stop()))
+  }
   /** One REGATE line + the re-gate plan of `res` (last gated on res.baseSha) re-gating on `to`. */
   const regateOf = (
     res: GroupGate,
@@ -216,5 +240,5 @@ export function createGroupGate(d: {
       git: args => git(repo, [...args], { allowFail: true }),
       tickets: () => readQueue(rawOpts.trainQueueFile || queuePath()).entries,
     })
-  return { test: test as TestGroup, postGateChecks, regateOf }
+  return { test: test as TestGroup, postGateChecks, regateOf, stopChecks }
 }
