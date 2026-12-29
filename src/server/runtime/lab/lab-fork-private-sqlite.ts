@@ -13,21 +13,32 @@
  * host's, or the sibling publishes a port), the app may still answer from it (the grants of an authorization service):
  * the file is a standing gap, so no read of the fork passes for the whole lab. If it cannot, nothing is missing.
  *
+ * The primary's own SQLite file beside a database server (one its image ships, say) is left out too, always as a
+ * standing gap: the fork runs on its own copy, which no read of the fork covers. It stays a candidate when the file or one
+ * of its journals is on a host bind the primary may write, or on a mount the engine does not describe. A primary
+ * without a database server keeps its SQLite file as the database the fork redirects.
+ *
  * Whatever the engine does not settle keeps the file among the candidates, so the selection stays ambiguous.
  */
 import { posix } from 'node:path'
 import { z } from 'zod'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { shortId } from './lab-db-anchor.ts'
-import type { LabDbGap } from './lab-db-anchor.ts'
+import type { LabDbGap, StandingLabDbGapReason } from './lab-db-anchor.ts'
 import { isClonedServerEngine } from './lab-fork-cloned-server.ts'
-import { overlaps } from './lab-fork-pg-mounts.ts'
+import { covers, overlaps } from './lab-fork-pg-mounts.ts'
 import { netnsOwnerOf } from './lab-netns-owner.ts'
 import type { NetnsMember } from './lab-netns-owner.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const mountDoc = z
-  .object({ Type: z.string(), Name: z.string().optional(), Source: z.string().optional() })
+  .object({
+    Type: z.string(),
+    Name: z.string().optional(),
+    Source: z.string().optional(),
+    Destination: z.string().optional(),
+    RW: z.boolean().optional(),
+  })
   // A volume without a name, or any other mount but a tmpfs without a source, cannot be compared with another mount.
   .refine(
     ({ Type, Name, Source }) => Type === 'tmpfs' || Boolean(Type === 'volume' ? Name : Source),
@@ -113,13 +124,35 @@ function mayDial(app: ContainerReach, sibling: ContainerReach): boolean {
   return app.networks.some(network => sibling.networks.includes(network))
 }
 
+/** Whether a file on this mount is out of the host's reach: a volume, a tmpfs, or a host bind the container only reads. */
+const holdsPrivately = ({ Type, RW }: z.infer<typeof mountDoc>): boolean =>
+  Type === 'volume' || Type === 'tmpfs' || (Type === 'bind' && RW === false)
+
+/** Whether SQLite `file` of `app` and each of its journals is in the container's own rootfs or on a private mount. */
+function ownsSqliteFile({ mounts }: ContainerReach, file: string): boolean {
+  if (!posix.isAbsolute(file) || posix.normalize(file) !== file) return false
+  const placed = mounts.map(mount => ({
+    mount,
+    // Without the slash at its end, if it has one.
+    at: posix.isAbsolute(mount.Destination ?? '') ? posix.resolve(mount.Destination ?? '') : null,
+  }))
+  if (placed.some(({ at }) => at === null)) return false
+  return [file, `${file}-wal`, `${file}-shm`, `${file}-journal`].every(path => {
+    const covering = placed.flatMap(({ mount, at }) =>
+      at !== null && covers(at, path) ? [{ mount, depth: at.length }] : [],
+    )
+    const deepest = Math.max(...covering.map(({ depth }) => depth))
+    return covering.every(({ mount, depth }) => depth < deepest || holdsPrivately(mount))
+  })
+}
+
 /** The databases a fork may redirect, and those it goes without although its app may read them. */
 export interface ForkDbCandidates {
   readonly conns: readonly DbConnection[]
   readonly gaps: readonly LabDbGap[]
 }
 
-/** `conns` without each SQLite file private to a sibling of `primary`; without a database server, `conns` as they are. */
+/** `conns` without each SQLite file private to `primary` or to a sibling of it; without a database server, `conns` as they are. */
 export async function withoutPrivateSiblingSqlite(
   exec: Pick<DbPlantExecutor, 'run'>,
   input: {
@@ -130,12 +163,15 @@ export async function withoutPrivateSiblingSqlite(
 ): Promise<ForkDbCandidates> {
   const { primary, conns, signal } = input
   const { id, name } = primary
+  const isPrimary = (container: string): boolean => container === id || container === name
+  const ofPrimary = conns.some(c => c.engine === 'sqlite' && isPrimary(c.container))
   const holders = new Set(
     conns.flatMap(({ engine, container }) =>
-      engine === 'sqlite' && container !== id && container !== name ? [container] : [],
+      engine === 'sqlite' && !isPrimary(container) ? [container] : [],
     ),
   )
-  if (holders.size === 0 || !conns.some(isClonedServerEngine)) return { conns, gaps: [] }
+  if ((holders.size === 0 && !ofPrimary) || !conns.some(isClonedServerEngine))
+    return { conns, gaps: [] }
   const read = async (ref: string): Promise<ContainerReach | null> => {
     try {
       return await reachOf(exec, ref, signal)
@@ -155,14 +191,21 @@ export async function withoutPrivateSiblingSqlite(
     if (sharesMount(app, sibling) || !apartInNetwork(app, sibling)) continue
     apart.set(holder, { id: sibling.id, dialable: mayDial(app, sibling) })
   }
-  const gaps = conns.flatMap((conn): LabDbGap[] => {
-    const holder = conn.engine === 'sqlite' ? apart.get(conn.container) : undefined
-    if (conn.engine !== 'sqlite' || holder?.dialable !== true) return []
-    const detail = `sqlite@${shortId(holder.id)}: ${conn.file}`
-    return [{ permanence: 'standing', reason: 'sibling_private_sqlite_unobserved', detail }]
-  })
-  return {
-    conns: conns.filter(({ engine, container }) => engine !== 'sqlite' || !apart.has(container)),
-    gaps,
+  const kept: DbConnection[] = []
+  // By detail: a container may be named by its id and by its name.
+  const gaps = new Map<string, LabDbGap>()
+  const leaveOut = (reason: StandingLabDbGapReason, holder: string, file: string): void => {
+    const detail = `sqlite@${shortId(holder)}: ${file}`
+    gaps.set(detail, { permanence: 'standing', reason, detail })
   }
+  for (const conn of conns) {
+    const sibling = apart.get(conn.container)
+    if (conn.engine !== 'sqlite') kept.push(conn)
+    else if (isPrimary(conn.container) && ownsSqliteFile(app, conn.file))
+      leaveOut('primary_sqlite_unobserved', app.id, conn.file)
+    else if (sibling === undefined) kept.push(conn)
+    else if (sibling.dialable)
+      leaveOut('sibling_private_sqlite_unobserved', sibling.id, conn.file)
+  }
+  return { conns: kept, gaps: [...gaps.values()] }
 }

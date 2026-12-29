@@ -29,7 +29,8 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
  * alias answered by several outside containers, a DSN that may dial an outside container in a way the host does not
  * read, a server listed only by an app login that sees its own databases, a database name its client would read as a
  * connection string, a reached catalog with no table, a container that names no DB engine at all (env contract,
- * SQLite file), or a SQLite file of a sibling the fork's app may dial, whose rows no read of the fork covers.
+ * SQLite file), or a SQLite file beside a database server whose rows no read of the fork covers: one of a sibling the
+ * fork's app may dial, or one of the primary itself.
  */
 export type StandingLabDbGapReason =
   | 'secret_file_refused'
@@ -40,6 +41,7 @@ export type StandingLabDbGapReason =
   | 'no_tables'
   | 'no_engine_env'
   | 'sibling_private_sqlite_unobserved'
+  | 'primary_sqlite_unobserved'
 
 /** A read that failed this time: the outside containers' endpoints, or a candidate DB (its container, catalog, files). */
 export type TransientLabDbGapReason = 'neighbours_unread' | 'db_unreachable'
