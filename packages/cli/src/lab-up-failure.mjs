@@ -55,7 +55,8 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  * what is left is started again without the one-shots that are done, as long as another one got done since the last call.
  *
  * Services that share a new volume are created one after another (`lab-shared-volumes.mjs`). When two collide in one all the same,
- * nothing has started yet: Kovo empties the volume and starts once more.
+ * nothing has started yet: Kovo empties the volume and starts once more. A creation that fails there for another reason ends the
+ * start, and the new volumes it was filling go, so that the next start fills them from the beginning.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx
  * @param {{ attempt: UpAttempt, engine: import('./lab-network.mjs').LabEngine,
  *   boot: import('./lab-boot-diagnostics.mjs').BootStops, lab: import('./lab-egress.mjs').LabCompose, override: string,
@@ -64,8 +65,9 @@ import { dockerFailure, parseComposePs } from './stack.mjs'
  *   is too (its volumes stay), and every one-shot runs as on a boot: what a seed left outside a volume is gone; `seeded`: the
  *   seeds not to run again (`settleOnceSeeds`)
  * @returns {Promise<{ kind: 'up', refilled: boolean, doubts: import('./lab-oneshot.mjs').RefillDoubt[] }
- *   | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult }>} `up`: the compose call that
- *   failed; `refilled`: finished one-shots ran again to fill data a stop had emptied; `doubts`: stores they did not fill again
+ *   | { kind: 'failed', up: import('./lab-egress.mjs').LabComposeResult, halfFilled: string[] }>} `up`: the compose call that
+ *   failed; `halfFilled`: new volumes that may hold a part of their files and that Kovo could not remove (`halfFilledNote`);
+ *   `refilled`: finished one-shots ran again to fill data a stop had emptied; `doubts`: stores they did not fill again
  */
 export async function bringLabUp(ctx, start) {
   const { attempt, engine, boot, lab, override, deadline, model, recreate, seeded } = start
@@ -93,12 +95,12 @@ export async function bringLabUp(ctx, start) {
   } else if (attempt === 'restart' && declared.some(name => oneShots.has(name))) {
     const ps = await lab(PS_ARGS)
     // Without the states Kovo cannot tell a finished seed: never run one again on a guess.
-    if (ps.code !== 0) return { kind: 'failed', up: ps }
+    if (ps.code !== 0) return { kind: 'failed', up: ps, halfFilled: [] }
     const before = parseComposePs(ps.stdout)
     // Should this restart fail before the seed runs, its old end is still before the emptied service's start, so the next
     // one runs it.
     const refill = await oneShotsToRefill(engine, boot.project, model)
-    if (refill.kind === 'unknown') return { kind: 'failed', up: { ...refill.said, refused: { kind: 'none', port: null } } }
+    if (refill.kind === 'unknown') return { kind: 'failed', up: { ...refill.said, refused: { kind: 'none', port: null } }, halfFilled: [] }
     refilled = refill.services.length > 0
     doubts = refill.doubts
     const unfinished = new Set(before.filter(s => !completedOneShot(s, oneShots)).map(s => s.service))
@@ -111,21 +113,29 @@ export async function bringLabUp(ctx, start) {
   }
   const unawaited = new Set([...labelled].filter(name => !declared.some(s => Object.hasOwn(model.services?.[s]?.depends_on ?? {}, name))))
   const needs = (/** @type {string} */ name) => Object.keys({ ...model.services?.[name]?.depends_on, ...added[name]?.depends_on })
-  const create = (/** @type {string[]} */ names) => upOnly(['up', '--no-start', '--no-build'], names)
+  // Like the `up` that follows: a container of a service that is no longer in the lab file can hold a name that a new one needs.
+  const orphans = attempt === 'boot' ? ['--remove-orphans'] : []
+  const create = (/** @type {string[]} */ names) => upOnly(['up', '--no-start', '--no-build', ...orphans], names)
   const startAll = async () => {
-    await createApart(engine, { project: boot.project, model, needs, starting, create })
-    return first()
+    const apart = await createApart(engine, { project: boot.project, model, needs, starting, create })
+    return apart.kind === 'failed' ? apart : { kind: /** @type {const} */ ('started'), up: await first() }
   }
-  let up = await startAll()
-  const { refused } = up
+  let begun = await startAll()
+  const { refused } = begun.up
   if (refused?.kind === 'refused' && refused.collidedIn !== null && (await emptyAgain(ctx, engine, refused.collidedIn, deadline)))
-    up = await startAll()
+    begun = await startAll()
+  let { up } = begun
+  if (begun.kind === 'failed') {
+    const halfFilled = []
+    for (const volume of begun.filling) if (!(await emptyAgain(ctx, engine, volume, deadline))) halfFilled.push(volume)
+    return { kind: 'failed', up, halfFilled }
+  }
   for (let done = 0; up.code !== 0; ) {
     const read = await serviceStates(lab)
     const states = read.some(s => oneShots.has(s.service)) ? await statesOfStart(engine, boot, read, finished) : read
     const outcome = oneShotOutcome(states, oneShots, unawaited)
     const doneNow = states.filter(s => completedOneShot(s, oneShots)).length
-    if (outcome.kind === 'failed' || doneNow <= done) return { kind: 'failed', up }
+    if (outcome.kind === 'failed' || doneNow <= done) return { kind: 'failed', up, halfFilled: [] }
     done = doneNow
     // A declared service without a container is why `up` failed: name it too, so the next call fails on it as well.
     const missing = declared.filter(name => !labelled.has(name) && !seeded.has(name) && !states.some(s => s.service === name))

@@ -113,9 +113,16 @@ export async function otherDockers(ctx, last) {
   const homedir = () => ctx.homedir
   switch (ctx.platform) {
     case 'linux': {
-      const docker = args => host.exec('docker', args)
-      const users = last.kind === 'own' && (await engineInUse(docker, ctx.homedir)).kind === 'other'
-      return users ? [{ own: false, engine: 'docker', seenHome: home => home, docker }] : []
+      if (last.kind !== 'own') return []
+      const ask = args => host.exec('docker', args)
+      /** @type {ReturnType<typeof engineInUse> | null} */
+      let whose = null
+      // The docker command can also lead to Kovo's own.
+      const docker = async args => {
+        whose ??= engineInUse(ask, ctx.homedir)
+        return (await whose).kind === 'other' ? ask(args) : { code: 1, stdout: '', stderr: 'no Docker of the user answers' }
+      }
+      return [{ own: false, engine: 'docker', seenHome: home => home, docker }]
     }
     case 'darwin':
       return macos.otherDockers({ ...host, homedir }, last)
@@ -123,6 +130,20 @@ export async function otherDockers(ctx, last) {
       return windows.otherDockers({ ...host, homedir, arch: arch() }, last)
     default:
       return []
+  }
+}
+
+/** Is Kovo's own sandbox on this Mac or Windows computer, on or off? Its files say so: no Docker and no machine is asked. */
+export async function ownSandboxHere(ctx) {
+  const host = hostFor(ctx, false)
+  const homedir = () => ctx.homedir
+  switch (ctx.platform) {
+    case 'darwin':
+      return macos.ownSandboxHere({ ...host, homedir })
+    case 'win32':
+      return windows.ownSandboxHere({ ...host, homedir, arch: arch() })
+    default:
+      return false
   }
 }
 

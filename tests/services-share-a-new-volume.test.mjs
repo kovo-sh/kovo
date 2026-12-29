@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { labCompose } from '../packages/cli/src/lab-repo-config.mjs'
+import { halfFilledNote } from '../packages/cli/src/lab-shared-volumes.mjs'
 import { bringLabUp, diagnoseFailedUp } from '../packages/cli/src/lab-up-failure.mjs'
 
 const PROJECT = 'kovo-lab-app-a'
@@ -16,6 +17,7 @@ const VOLUME = `${PROJECT}_nodemods`
 const FOLDER = `/var/lib/docker/volumes/${VOLUME}/_data`
 const MKDIR = `failed to mkdir ${FOLDER}/pg: mkdir ${FOLDER}/pg: file exists`
 const SYMLINK = `failed to create symlink: ${FOLDER}/.bin/x: symlink ../x ${FOLDER}/.bin/x: file exists`
+const NO_SPACE = `failed to copy ${FOLDER}/pg: write ${FOLDER}/pg/a.js: no space left on device`
 const mounts = (...sources) => ({
   volumes: sources.map(source => ({ type: 'volume', source, target: `/app/${source}` })),
 })
@@ -27,7 +29,10 @@ const after = (...names) => ({
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const bad = stderr => ({ code: 1, stdout: '', stderr })
 
-/** A lab of `services`; `env`: its `.kovo/.env`. `collisions`: how many full starts collide whatever Kovo does. */
+/**
+ * A lab of `services`; `env`: its `.kovo/.env`. `collisions`: how many full starts collide whatever Kovo does. `it.breaks`: how a
+ * creation ahead ends, by its number: `half` way through the files, or before there is a `volume`.
+ */
 function world(t, services, { env = '', collisions = 0, error = MKDIR } = {}) {
   const repo = mkdtempSync(join(tmpdir(), 'kovo-shared-volume-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
@@ -38,6 +43,10 @@ function world(t, services, { env = '', collisions = 0, error = MKDIR } = {}) {
   const model = { name: PROJECT, services, volumes }
   const it = { repo, model, containers: new Map(), filled: new Set(), ups: [], docker: [], now: 0 }
   it.collisions = collisions
+  /** The volumes there are, and those of them with a part of their files. */
+  it.there = new Set()
+  it.partial = new Set()
+  it.breaks = new Map()
   /** How often Docker still says that a volume is in use, as while it fills it for a container that Compose gave up on. */
   it.busy = 0
   const volumesOf = name => (services[name].volumes ?? []).map(v => `${PROJECT}_${v.source}`)
@@ -49,7 +58,17 @@ function world(t, services, { env = '', collisions = 0, error = MKDIR } = {}) {
     const names = at === -1 ? Object.keys(services) : args.slice(at + 1)
     const starts = !args.includes('--no-start')
     const made = names.filter(name => !it.containers.has(name))
-    it.ups.push({ starts, names, made })
+    it.ups.push({ starts, names, made, orphans: args.includes('--remove-orphans') })
+    const breaks = starts ? undefined : it.breaks.get(it.ups.filter(call => !call.starts).length)
+    const said = `Error response from daemon: ${NO_SPACE}`
+    const refusing = [` Container ${PROJECT}-${made.at(-1)}-1 Creating `, said].join('\n')
+    if (breaks === 'volume') return bad(refusing)
+    for (const volume of names.flatMap(volumesOf)) it.there.add(volume)
+    if (breaks === 'half') {
+      for (const volume of volumesOf(made.at(-1)).filter(v => !it.filled.has(v)))
+        it.partial.add(volume)
+      return bad(refusing)
+    }
     const sideBySide = (a, b) => a !== b && !needs(a, b) && !needs(b, a)
     const fills = (a, b) => volumesOf(a).some(v => !it.filled.has(v) && volumesOf(b).includes(v))
     const met = made.filter(a => made.some(b => sideBySide(a, b) && fills(a, b)))
@@ -85,11 +104,12 @@ function world(t, services, { env = '', collisions = 0, error = MKDIR } = {}) {
         line.includes('.Mounts') ? volumesOf(name).join(',') : `${name} ${state}`
       return ok(rows.map(row).join('\n'))
     }
+    if (line === 'volume ls -q') return it.deaf ? bad('no answer') : ok([...it.there].join('\n'))
     if (args[0] === 'rm') for (const id of args.slice(2)) it.containers.delete(id)
     if (args[0] === 'volume' && args[1] === 'rm') {
       const users = [...it.containers.keys()].filter(name => volumesOf(name).includes(args[2]))
       if (users.length > 0 || it.busy-- > 0) return bad(`remove ${args[2]}: volume is in use`)
-      it.filled.delete(args[2])
+      for (const volumes of [it.filled, it.there, it.partial]) volumes.delete(args[2])
     }
     return ok()
   }
@@ -124,6 +144,82 @@ function world(t, services, { env = '', collisions = 0, error = MKDIR } = {}) {
 }
 const UP = { kind: 'up', refilled: false, doubts: [] }
 
+test('a creation that fails half way through the files ends the start, and the next start fills the volume from the beginning', async t => {
+  for (const attempt of ['boot', 'restart']) {
+    const names = ['cron', 'web', 'worker']
+    const it = world(t, Object.fromEntries(names.map(name => [name, mounts('nodemods')])))
+    it.breaks.set(1, 'half')
+    const started = await it.start(attempt)
+    assert.equal(started.kind, 'failed')
+    assert.deepEqual(
+      it.ups.map(call => call.names),
+      [['cron']],
+    )
+    assert.deepEqual([[...it.there], [...it.partial], started.halfFilled], [[], [], []])
+    assert.equal(halfFilledNote(started.halfFilled), '')
+    const why = await it.why(started, attempt)
+    assert.match(why.hint, /no space left on device/)
+    assert.deepEqual(
+      why.services.map(s => s.name),
+      ['cron'],
+    )
+
+    assert.deepEqual(await it.start(attempt), UP)
+    assert.deepEqual([...it.partial], [])
+  }
+})
+
+test('only a volume that this start made and did not fill goes after a failed creation', async t => {
+  const services = {
+    ...{ a: mounts('nodemods'), b: mounts('nodemods', 'cache', 'own'), c: mounts('cache') },
+    ...{ d: mounts('nodemods', 'kept'), e: mounts('kept') },
+  }
+  const it = world(t, services)
+  it.there.add(`${PROJECT}_kept`)
+  it.breaks.set(2, 'half')
+  const started = await it.start()
+  assert.equal(started.kind, 'failed')
+  assert.deepEqual(it.ahead(), [['a'], ['b']])
+  // `a` has filled its volume, and nobody knows what is in the one from before.
+  assert.deepEqual([...it.there].sort(), [`${PROJECT}_kept`, VOLUME])
+  assert.ok(it.containers.has('a'))
+
+  const old = world(t, { web: mounts('kept'), worker: mounts('kept') })
+  old.there.add(`${PROJECT}_kept`)
+  old.breaks.set(1, 'half')
+  assert.equal((await old.start()).kind, 'failed')
+  assert.ok(!old.docker.some(line => line.startsWith('volume rm')))
+})
+
+test('a creation that fails before there is a volume ends the start at once', async t => {
+  const it = world(t, { web: mounts('nodemods'), worker: mounts('nodemods') })
+  it.breaks.set(1, 'volume')
+  assert.equal((await it.start()).kind, 'failed')
+  assert.equal(it.ups.length, 1)
+  assert.equal(it.now, 0)
+  assert.ok(!it.docker.some(line => line.startsWith('volume rm')))
+})
+
+test('a half-filled volume that Docker does not let go is named, with the way to be rid of it', async t => {
+  const it = world(t, { web: mounts('nodemods'), worker: mounts('nodemods') })
+  it.breaks.set(1, 'half')
+  it.busy = Number.POSITIVE_INFINITY
+  const started = await it.start('boot', { deadline: 2_000 })
+  assert.deepEqual([started.kind, started.halfFilled], ['failed', [VOLUME]])
+  assert.match(
+    halfFilledNote(started.halfFilled),
+    /could not remove the new volume kovo-lab-app-a_nodemods.*`kovo lab down --json`/,
+  )
+})
+
+test('nothing is created ahead when Docker does not say which volumes there are', async t => {
+  const it = world(t, { web: mounts('nodemods'), worker: mounts('nodemods') })
+  it.deaf = true
+  const started = await it.start()
+  assert.deepEqual([started.kind, started.up.stderr], ['failed', 'no answer'])
+  assert.equal(it.ups.length, 0)
+})
+
 test('two or four services on one new volume are not created at the same moment', async t => {
   for (const names of [
     ['web', 'worker'],
@@ -138,6 +234,7 @@ test('two or four services on one new volume are not created at the same moment'
         names.slice(0, -1).map(name => [name]),
       )
       assert.equal(it.ups.length, names.length)
+      assert.ok(it.ups.every(call => call.orphans === (attempt === 'boot')))
       assert.ok([...it.containers.values()].every(({ state }) => state === 'running'))
     }
   }

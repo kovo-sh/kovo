@@ -13,7 +13,7 @@ import {
   check, containerLimitsChecks, engineHost, FAIL, firstLine, foldersCheck, isProbeFailure, PASS, scanWorkerCheck, WARN,
 } from './doctor-scan-checks.mjs'
 import { keptData, keptDataChecks } from './kept-data.mjs'
-import { whereChecks } from './kovo-elsewhere.mjs'
+import { askWhere } from './kovo-elsewhere.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { checkCompose, updateDockerTool } from './runtime/docker-tools.mjs'
@@ -119,6 +119,7 @@ async function doctorWhileOff(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   const on = 'The next `kovo setup` or `kovo up` starts both.'
+  const where = askWhere(ctx, home)
   const rows = await Promise.all([
     timed(ctx, async () => nodeCheck(ctx)),
     timed(ctx, async () => stackFilesCheck(home, stackPaths(home))),
@@ -126,12 +127,12 @@ async function doctorWhileOff(ctx, flags) {
   ])
   const unchecked = Object.entries(TITLES).map(([id, title]) =>
     ({ ...check(id, title, ALWAYS_REQUIRED.has(id), WARN, 'not checked: Kovo is off'), durationMs: 0 }))
-  const more = [...(await whereChecks(ctx, home)), ...keptDataChecks(await keptData(ctx))]
+  const more = keptDataChecks(await keptData(ctx))
   const checks = [...rows, ...unchecked, ...more.map(row => ({ ...row, durationMs: 0 }))]
   const allPassed = `kovo doctor: ${offText(ctx)} That is no fault. ${on} What needs Kovo on was not checked.`
   const allowLocalLab = ctx.env.KOVO_ALLOW_LOCAL_LAB === '1' || localLabConsent(home).kind === 'enabled'
   const runtimeProfile = { status: 'unavailable', allowLocalLab, detail: offText(ctx), hint: on }
-  return reportDoctor(ctx, flags, { started, home, checks, runtimeProfile, tag: config.tag, allPassed })
+  return reportDoctor(ctx, flags, { started, home, checks, where, runtimeProfile, tag: config.tag, allPassed })
 }
 
 export async function runDoctor(ctx, flags) {
@@ -148,6 +149,7 @@ export async function runDoctor(ctx, flags) {
     ? await keeperState({ ...engineHost(ctx), sleep: ctx.sleep })
     : { kind: /** @type {const} */ ('not_wsl') }
 
+  const where = askWhere(ctx, home)
   // Independent probes start immediately; dependent checks chain on exactly the facts they need.
   const dockerInfo = probes.docker(['info', '--format', '{{.ServerVersion}}'])
   const dockerOkP = dockerInfo.then(info => info.code === 0)
@@ -293,43 +295,57 @@ export async function runDoctor(ctx, flags) {
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
       ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...(await copyGateChecks(home, config, probes)),
-      ...(await foldersCheck(ctx, config)), ...(await whereChecks(ctx, home)),
-      ...keptDataChecks(await keptData(ctx))],
+      ...(await foldersCheck(ctx, config)), ...keptDataChecks(await keptData(ctx))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = profileBehindDocker(await runtimeProfileP, await hostNeedsP)
-  return reportDoctor(ctx, flags, { started, home, checks, runtimeProfile, tag: config.tag, allPassed: ALL_PASSED })
+  return reportDoctor(ctx, flags, { started, home, checks, where, runtimeProfile, tag: config.tag, allPassed: ALL_PASSED })
 }
 
+/** The rows as a table. @param {any[]} checks */
+const rowsText = checks => table(checks.map(c => [c.status, c.title, c.detail]), ['STATUS', 'CHECK', 'DETAIL'])
+
+/** What to do about the rows that did not pass. @param {any[]} checks @returns {string[]} */
+const hintLines = checks =>
+  checks.filter(c => c.status !== PASS && c.hint).flatMap(c =>
+    [`${c.status === FAIL ? 'fix' : 'tip'}: ${c.hint}`, ...(c.remediation ?? []).map(r => `  run: ${r.command}`)])
+
 /**
+ * The row about the other Docker on this computer comes last. Kovo sets that Docker no time to answer, so while it does not, the
+ * others are shown, and what doctor waits for. That row is never a required one, so what they say of Kovo holds.
  * @param {object} ctx @param {{ json?: boolean }} flags
- * @param {{ started: number, home: string, checks: any[], runtimeProfile: any, tag: string, allPassed: string }} report
+ * @param {{ started: number, home: string, checks: any[], where: ReturnType<typeof askWhere>, runtimeProfile: any, tag: string,
+ *   allPassed: string }} report
  */
-async function reportDoctor(ctx, flags, { started, home, checks, runtimeProfile, tag, allPassed }) {
-  const ok = checks.every(c => !c.required || c.status !== FAIL)
+async function reportDoctor(ctx, flags, { started, home, checks: others, where, runtimeProfile, tag, allPassed }) {
+  const known = await where.byNow()
+  const shown = [...others, ...(known ?? [])]
+  const ok = shown.every(c => !c.required || c.status !== FAIL)
   if (flags.json) {
+    // The one envelope has every row, so what is known by now goes to stderr.
+    if (known === null) ctx.err(`${rowsText(shown)}\n[kovo] ${where.waitText()}`)
+    const checks = [...others, ...(await where.rows)]
     emitAgentEnvelope(doctorEnvelope(ctx, started, { ok, dir: home, checks, runtimeProfile }, allPassed), { write: ctx.write })
-  } else {
-    ctx.out(table(checks.map(c => [c.status, c.title, c.detail]), ['STATUS', 'CHECK', 'DETAIL']))
-    if (runtimeProfile.status === 'profiled') {
-      const { engine, serverVersion, rootless, builder, network } = runtimeProfile.profile
-      const networkName = network.kind === 'podman' ? network.backend || 'unreported' : 'bridge'
-      ctx.out(`Container runtime: ${engine} ${serverVersion}, ${rootless ? 'rootless' : 'rootful'}, ${builder.kind}, ${networkName}`)
-    } else {
-      ctx.out(`tip: ${runtimeProfile.detail} ${runtimeProfile.hint}`)
-    }
-    const hints = checks.filter(c => c.status !== PASS && c.hint)
-    if (hints.length) {
-      ctx.out('')
-      for (const c of hints) {
-        ctx.out(`${c.status === FAIL ? 'fix' : 'tip'}: ${c.hint}`)
-        for (const r of c.remediation ?? []) ctx.out(`  run: ${r.command}`)
-      }
-    }
-    ctx.out('')
-    ctx.out(ok ? allPassed : 'kovo doctor: required checks failed.')
-    // Informational only: never changes the exit code and stays silent when offline.
-    await maybePrintUpdateHint(ctx, flags, tag)
+    return ok ? 0 : 1
   }
+  ctx.out(rowsText(shown))
+  if (runtimeProfile.status === 'profiled') {
+    const { engine, serverVersion, rootless, builder, network } = runtimeProfile.profile
+    const networkName = network.kind === 'podman' ? network.backend || 'unreported' : 'bridge'
+    ctx.out(`Container runtime: ${engine} ${serverVersion}, ${rootless ? 'rootless' : 'rootful'}, ${builder.kind}, ${networkName}`)
+  } else {
+    ctx.out(`tip: ${runtimeProfile.detail} ${runtimeProfile.hint}`)
+  }
+  const hints = hintLines(shown)
+  if (hints.length) ctx.out(['', ...hints].join('\n'))
+  ctx.out('')
+  ctx.out(ok ? allPassed : 'kovo doctor: required checks failed.')
+  if (known === null) {
+    ctx.out(`\n${where.waitText()}`)
+    const late = await where.rows
+    ctx.out(['', rowsText(late), ...hintLines(late)].join('\n'))
+  }
+  // Informational only: never changes the exit code and stays silent when offline.
+  await maybePrintUpdateHint(ctx, flags, tag)
   return ok ? 0 : 1
 }

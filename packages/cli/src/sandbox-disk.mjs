@@ -54,7 +54,8 @@ export async function sandboxOnDisk(ctx, home) {
     const wanted = [{ ref: kovoImage, bytes: SERVER_IMAGE_BYTES }, { ref: workerImage, bytes: WORKER_IMAGE_BYTES }]
     // Setup prefers a Docker that answers to Kovo's own sandbox, except where Kovo ran in that, and on Linux once the VM is chosen.
     const vm = ctx.platform === 'linux' && selectedLinuxEngine(home) === 'vm'
-    const users = vm || lastDocker(ctx, home).kind === 'own' ? null : await answeringDocker(ctx, wanted)
+    const last = lastDocker(ctx, home)
+    const users = vm || last.kind === 'own' ? null : await answeringDocker(ctx, last, wanted)
     return users ?? (await ownSandbox(ctx, home, ownData(ctx, vm), wanted))
   } catch (error) {
     return { kind: 'unknown', reason: String(error?.message ?? error), folder: null }
@@ -155,10 +156,13 @@ function dockerSockets(ctx) {
 
 /**
  * The Docker that answers now, which setup reuses; null when none does. Podman's `docker` has no DockerRootDir, so it never counts.
- * @param {object} ctx @param {WantedImage[]} wanted @returns {Promise<SandboxOnDisk | null>}
+ * Once Kovo ran in one, and its address is on record, only that one is asked.
+ * @param {object} ctx @param {Exclude<import('./runtime/last-docker.mjs').LastDocker, { kind: 'own' }>} last
+ * @param {WantedImage[]} wanted @returns {Promise<SandboxOnDisk | null>}
  */
-async function answeringDocker(ctx, wanted) {
-  for (const endpoint of [null, ...dockerSockets(ctx).map(socket => `unix://${socket}`)]) {
+async function answeringDocker(ctx, last, wanted) {
+  const everywhere = () => [null, ...dockerSockets(ctx).map(socket => `unix://${socket}`)]
+  for (const endpoint of last.kind === 'users' && last.host !== null ? [last.host] : everywhere()) {
     const docker = args => ctx.runner('docker', args, { env: engineEnv(ctx, endpoint), timeoutMs: DOCKER_TIMEOUT_MS })
     const info = await docker(['info', '--format', '{{.DockerRootDir}}'])
     const root = info.code === 0 ? info.stdout.trim() : ''
