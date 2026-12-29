@@ -10,6 +10,7 @@ import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-heade
 import { decodeRawWireJson } from '../evidence-view/wire-completeness.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { ImpactStep, ActorIdentity } from '../ir/oracle-invariants-types.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { canonicalizeReflectionText } from '../fact-graph/text-codecs.ts'
 import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
@@ -435,8 +436,9 @@ function dataValues(value: unknown): readonly string[] | null {
   return out
 }
 
-/** The values a successful credentialed exchange beside the probe shows; `null` when its body has no single reading. */
+/** The values a successful credentialed exchange beside the probe shows; `null` when its body is cut or has no single reading. */
 function shownValues(step: ImpactStep): readonly string[] | null {
+  if (carriesBrokerCutMark(step.responseHeaders)) return null
   const text = typeof step.body === 'string' ? step.body : ''
   let value: unknown = step.json ?? null
   if (text.trim() !== '') {
@@ -449,6 +451,16 @@ function shownValues(step: ImpactStep): readonly string[] | null {
     value = decoded.value
   }
   return dataValues(value)
+}
+
+/** The request headers whose value names one of `tenants` (a header may select the tenant a call reads); order aside. */
+function tenantHeaders(step: ImpactStep, tenants: readonly string[]): string {
+  const naming = Object.entries(step.requestHeaders ?? {}).flatMap(([name, value]) => {
+    const readings = textReadings(value)
+    const names = readings === null || tenants.some(t => readings.some(r => r.includes(t)))
+    return names ? [JSON.stringify([name.trim().toLowerCase(), value])] : []
+  })
+  return naming.sort().join()
 }
 
 /**
@@ -486,15 +498,18 @@ function claimRestsOnRefusedCalls(
   const tenants = steps
     .flatMap(s => [s.actor.tenant, ...(s.actor.tenants ?? [])])
     .flatMap(t => (t?.trim() ? [t.trim().toLowerCase()] : []))
+  if (tenantHeaders(anon, tenants) !== tenantHeaders(probe, tenants)) return false
   const data = shown.filter(v => !tenants.includes(v))
   const isClaimed = (frame: unknown): boolean => {
     const values = dataValues(frame) ?? []
     return values.some(v => v.includes(tenant)) && values.some(v => data.includes(v))
   }
   const mayNameClaim = (frame: unknown): boolean => {
-    // The whole JSON text: a member name or an empty record names the claim too.
-    const said = textReadings(JSON.stringify(frame) ?? '')
-    return said === null || [...tenants, ...shown].some(n => said.some(t => t.includes(n)))
+    // The whole JSON text: a member name or an empty record names the claim too. JSON escapes may hide a value there.
+    const text = textReadings(JSON.stringify(frame) ?? '')
+    const values = dataValues(frame)
+    if (text === null || values === null) return true
+    return [...tenants, ...shown].some(n => [...text, ...values].some(t => t.includes(n)))
   }
   return split.refused.some(isClaimed) && !split.others.some(mayNameClaim)
 }

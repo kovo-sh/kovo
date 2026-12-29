@@ -810,7 +810,8 @@ function foldedReadings(text: string): readonly string[] {
 
 /**
  * The JSON-RPC calls of one socket conversation that the probe was served and the anonymous caller was refused, apart
- * from everything else either was sent ({@link wsRefusedCallSplit}); `null` when either window is not known in full.
+ * from everything else either was sent ({@link wsRefusedCallSplit}); `null` when either window is not known in full,
+ * or when the two were opened on different targets (a templated path or a query may name another object).
  */
 export function wsCallsRefusedToAnon(
   anonReqInput: ProtocolRequestInput,
@@ -821,6 +822,8 @@ export function wsCallsRefusedToAnon(
   const anon = decodeProtocolRequest(anonReqInput),
     probe = decodeProtocolRequest(probeReqInput)
   if (anon.transport !== 'ws' || probe.transport !== 'ws') return null
+  if (anonReqInput.origin !== probeReqInput.origin || anonReqInput.path !== probeReqInput.path)
+    return null
   if (opaqueReasonOf(anon) !== null || opaqueReasonOf(probe) !== null) return null
   if (carriesBrokerCutMark(anonResInput.headers) || carriesBrokerCutMark(probeResInput.headers))
     return null

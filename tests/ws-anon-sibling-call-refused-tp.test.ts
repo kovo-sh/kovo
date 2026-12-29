@@ -152,3 +152,66 @@ test('TP twin: the same two calls sent as one JSON-RPC batch frame confirm too',
   const v = replayCase(conversation(batch(STATUS, REFUSED), batch(STATUS, EXPORT), CALLS))
   assert.equal(v.confirmed, true, v.reason)
 })
+
+/** `c` with the named exchanges overridden. */
+const withExchanges = (c: CorpusCase, over: Record<string, Partial<Exchange>>): CorpusCase => ({
+  ...c,
+  exchanges: c.exchanges.map(x => ({ ...x, ...over[x.id] })),
+})
+/** The same override on the member's refused control and on the probe. */
+const member = (over: Partial<Exchange>): Record<string, Partial<Exchange>> => ({
+  hop2_ctl: over,
+  hop2_prb: over,
+})
+
+test('clean twin: a refusal recorded for another target, conversation or tenant header lifts nothing', () => {
+  const c = conversation(frames(STATUS, REFUSED), frames(STATUS, EXPORT))
+  const path = c.exchanges.find(x => x.id === 'hop2_prb')!.pathAndQuery
+  const nonce = c.exchanges.find(x => x.id === 'hop2_prb')!.requestHeaders
+  const at = (query: string): Partial<Exchange> => ({ pathAndQuery: `${path}?export=${query}` })
+  const org = (id: number): Partial<Exchange> => ({
+    pathAndQuery: `/api/v1/orgs/${id}/exports/full`,
+  })
+  const select = (id: string): Partial<Exchange> => ({
+    requestJson: { frames: [{ type: 'select', org: id }, ...CALLS] },
+  })
+  const header = { requestHeaders: { ...nonce, 'x-org': 'org_b' } }
+  const same: Record<string, CorpusCase> = {
+    query: withExchanges(c, { ...member(at('exp-1')), anon_public: at('exp-1') }),
+    path_id: withExchanges(c, { ...member(org(11)), anon_public: org(11), hop2_rb: org(11) }),
+    earlier_frame: withExchanges(c, { ...member(select('b')), anon_public: select('b') }),
+    header: withExchanges(c, {
+      ...member(header),
+      anon_public: { requestHeaders: { 'x-org': 'org_b' } },
+    }),
+  }
+  for (const [label, twin] of Object.entries(same))
+    assert.equal(replayCase(twin).confirmed, true, `TP twin, same ${label}`)
+  const elsewhere: Record<string, CorpusCase> = {
+    query: withExchanges(same.query!, { anon_public: at('exp-9') }),
+    path_id: withExchanges(same.path_id!, { anon_public: org(22) }),
+    earlier_frame: withExchanges(same.earlier_frame!, { anon_public: select('z') }),
+    header: withExchanges(same.header!, { anon_public: { requestHeaders: { 'x-org': 'org_a' } } }),
+    no_header: withExchanges(same.header!, { anon_public: { requestHeaders: {} } }),
+  }
+  for (const [label, twin] of Object.entries(elsewhere))
+    assert.deepEqual(replayCase(twin), REJECTED, label)
+})
+
+test('clean twin: a cut readback, or a public value JSON escapes, keeps the veto', () => {
+  const shows = (report: string, readback: Record<string, unknown>): CorpusCase => {
+    const pub = { jsonrpc: '2.0', id: 1, result: { report } }
+    return withExchanges(conversation(frames(pub, REFUSED), frames(pub, PREFS)), {
+      hop2_rb: { body: JSON.stringify({ tenantId: 'org_b', by: 'dual_member', ...readback }) },
+    })
+  }
+  assert.equal(replayCase(shows('alpha', {})).confirmed, true, 'whole readback')
+  const cut = withExchanges(shows('alpha', {}), {
+    hop2_rb: {
+      responseHeaders: { 'content-type': 'application/json', 'x-kovo-truncated': '1' },
+    },
+  })
+  assert.deepEqual(replayCase(cut), REJECTED, 'cut readback')
+  for (const report of ['alpha', 'a\fb', 'C:\\north+x', 'C:\\north%20x', 'a "b"\nc'])
+    assert.deepEqual(replayCase(shows(report, { report })), REJECTED, JSON.stringify(report))
+})

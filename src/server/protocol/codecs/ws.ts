@@ -559,7 +559,7 @@ function rpcCallsAnswered(
   answers: (item: unknown) => boolean,
 ): ReadonlyMap<string, readonly string[]> {
   if (framing.kind !== 'jsonrpc_ws') return new Map()
-  const sent = wsWindowFrames({ json: bodyJsonOf(request), bodyText: bodyTextOf(request) })
+  const sent = sentFrames(request)
   const items = wsRpcReplyItems(replies.flatMap(wsWindowFrames)).items
   const idsByCall = new Map<string, string[]>()
   for (const { rpcIdKey: id } of framing.calls) {
@@ -573,6 +573,9 @@ function rpcCallsAnswered(
   }
   return new Map([...idsByCall].filter(([, ids]) => ids.every(isAnswered)))
 }
+
+const sentFrames = (request: WireBodyReading): readonly unknown[] =>
+  wsWindowFrames({ json: bodyJsonOf(request), bodyText: bodyTextOf(request) })
 
 /** One call frame without its id, key order aside. */
 function callText(frame: unknown): string {
@@ -591,7 +594,8 @@ export interface WsRefusedCallSplit {
 
 /**
  * recall-886374b60c: splits off the JSON-RPC calls the probe was served and the anonymous caller was refused (a typed
- * refusal of the same call, under its own id, in every reading); `null` when there is none. A refused call alone makes
+ * refusal of the same call, under its own id, in every reading); `null` when there is none. An earlier frame may select
+ * the object a later call reads, so both callers must have sent the same frames in order. A refused call alone makes
  * nothing private: the caller must show that the claim rests on `refused` and on nothing in `others`.
  */
 export function wsRefusedCallSplit(
@@ -599,6 +603,8 @@ export function wsRefusedCallSplit(
   probe: WsRpcExchange,
   isTypedRefusal: (error: unknown) => boolean,
 ): WsRefusedCallSplit | null {
+  const [anonSent, probeSent] = [anon, probe].map(x => sentFrames(x.request).map(callText))
+  if (JSON.stringify(anonSent) !== JSON.stringify(probeSent)) return null
   const refusedCalls = rpcCallsAnswered(
     anon,
     item =>
