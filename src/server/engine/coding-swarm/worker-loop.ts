@@ -30,13 +30,12 @@ import { settledOracleRefsOf } from './seam-receipt-identity.ts'
 import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { recordBoardConfirmation } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
-import { renderSwarmBoardEvent } from './swarm-board.ts'
 import type { Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import { UNRECORDED_AGENT, type LoopTimeline } from '../../observability/loop-timeline.ts'
 import type { CallFacts } from '../../observability/loop-call-facts.ts'
 import { redact } from '../../redact.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
-import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
+import type { SwarmBoard } from './swarm-board.ts'
 import * as role from './root-session.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER, type SwarmRoleMeter } from './types.ts'
 import { buildWorkerSystemPrompt, sessionKindOf } from './swarm-prompt-doctrine.ts'
@@ -80,7 +79,6 @@ import {
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { SessionShell } from './session-shell.ts'
 import { LENGTH_CONTINUATION_NOTICE, WorkerTurnShape } from './worker-turn-shape.ts'
-import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
 import { ContractBreachLatch } from './swarm-contracts.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
 import { isPromptTooLarge } from './swarm-llm-types.ts'
@@ -93,6 +91,13 @@ import { WorkerShellHealth } from './shell-health.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
 import { servedTurnMessage, tallyExploreExchanges } from './worker-turn-records.ts'
 import { CallObserver, watchLeads } from './worker-call-facts.ts'
+import {
+  acknowledgeWorkerEvents,
+  deliverBoardDelta,
+  freshTurnBoundary,
+  runRootTurnBoundary,
+  type TurnBoundaryDeps,
+} from './turn-boundary.ts'
 
 export type {
   SwarmLlmToolCall,
@@ -172,11 +177,11 @@ class MinimalCodingWorker {
   /** Last staged `--prove` execution number (`p<N>`): each is staged as `exchanges/p<N>.{js,out,json}`. */
   private proveSeq = 0
   private readonly progress: TurnProgress // host progress meter (its line reads `unbounded` / `none` without a runway)
+  private readonly boundary: TurnBoundaryDeps // what runs between two model calls (`turn-boundary.ts`)
+  private readonly shown = freshTurnBoundary() // what the boundary already showed this session
   private readonly workspace: SwarmWorkspace | null
   private readonly deadlineMs: () => number | null
   private emptyResets = 0 // fresh sessions the Root's spent empty-response retries opened
-  private seenResets = 0 // the checkpoint reset whose resume facts were appended
-  private roleProgress = role.FRESH_ROLE_PROGRESS // the role facts this session was already shown
   private readonly turnShape = new WorkerTurnShape()
   private readonly breach = new ContractBreachLatch()
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
@@ -264,6 +269,15 @@ class MinimalCodingWorker {
       now: this.now,
       counter: (name, delta) => this.counter(name, delta),
     })
+    this.boundary = {
+      o,
+      session: this.session,
+      progress: this.progress,
+      swarmCounter: this.swarmCounter,
+      turns: () => this.turns,
+      beginTurn: () => this.recorder.beginTurn(this.turns + 1),
+      latestRound: () => (this.exploreSeq > 0 ? `r${this.exploreSeq}` : null),
+    }
   }
 
   async run(): Promise<MinimalWorkerResult> {
@@ -276,27 +290,10 @@ class MinimalCodingWorker {
     this.recorder = rt.loopTimeline.openAgent({ kind, sessionId, signal, scrub })
     let stopReason: MinimalWorkerStopReason = 'finished'
     for (;;) {
-      if (signal.aborted) {
-        stopReason = 'aborted'
+      const next = await runRootTurnBoundary(this.boundary, this.shown)
+      if (next.kind === 'stop') {
+        stopReason = next.reason
         break
-      }
-      this.recorder.beginTurn(this.turns + 1)
-      await this.deliverBoardDelta()
-      await session.checkpointIfOverflowing()
-      if (session.checkpointResets !== this.seenResets) await this.appendResumeFacts()
-      if (!this.o.admitTurn()) {
-        stopReason = 'budget'
-        break
-      }
-      // Append-only host progress line (never a rewrite of prior history; the KV-cached prefix stays intact); a fresh
-      // session opens with its brief. An unbounded run has no runway to report: only its role facts carry a line.
-      if (session.sessionTurns > 0) {
-        const roleFacts = role.roleProgressFacts(this.o.role, this.swarmCounter, this.roleProgress)
-        this.roleProgress = roleFacts.state
-        if (this.o.runway.kind === 'bounded' || roleFacts.text !== '') {
-          const content = `${this.progress.line(this.turns)}${roleFacts.text}`
-          await session.append({ role: 'user', content }, { metadata: { hostProgress: true } })
-        }
       }
       let res: SwarmLlmResponse
       const turnStartMs = this.now()
@@ -337,6 +334,7 @@ class MinimalCodingWorker {
       // The first turn after a checkpoint reset had only pointers to the archived results: it read no delivery yet.
       const resumed = session.checkpointResets > 0 && session.sessionTurns === 0
       if (!resumed) role.acknowledgeRoleDeliveries(this.o.role)
+      acknowledgeWorkerEvents(this.o.role, this.shown, res)
       this.o.board.reads.acknowledge(workerId, session.seenSeq)
       session.noteResponse(res) // re-bases the proactive overflow estimate on the provider-reported usage
       this.o.ledger.turns += 1
@@ -372,16 +370,17 @@ class MinimalCodingWorker {
           continue
         }
         if (textOnly.kind === 'exhausted' && (await this.emptyResponseReset())) continue
-        // A Root reply never ends the scan; a child's second text-only reply ends its session.
-        const notice = textOnly.kind === 'reply' ? role.narrationNotice(this.o.role) : null
-        if (notice !== null) {
-          await session.append({ role: 'user', content: notice }, { metadata: { narration: true } })
-          continue
-        }
         if (textOnly.kind === 'reply') {
+          // A Root reply never ends the scan; a child's second text-only reply ends its session.
+          const after = role.afterReply(this.o.role)
+          if (after.kind === 'notice') {
+            const metadata = { narration: true }
+            await session.append({ role: 'user', content: after.text }, { metadata })
+          }
+          if (after.kind !== 'may_end') continue
           this.leads.finalReply(this.turnShape.reply) // persisted before the session ends
           // Only a note addressed to this worker holds it open; sibling board traffic never buys an exiting child a turn.
-          const late = await this.deliverBoardDelta()
+          const late = await deliverBoardDelta(this.boundary)
           const unread = late.some(
             e => e.kind === 'note' && e.audience === 'worker' && e.toWorkerId === workerId,
           )
@@ -427,19 +426,6 @@ class MinimalCodingWorker {
     return true
   }
 
-  /** Append the role's unseen board events (one `user` message) and advance the session's board cursor. */
-  private async deliverBoardDelta(): Promise<readonly SwarmBoardEvent[]> {
-    const { session } = this
-    const { cursor, events } = role.unseenBoardEvents(this.o, session.seenSeq, this.swarmCounter)
-    if (events.length > 0) {
-      const title = `Board update (#${session.seenSeq + 1}..#${cursor}):`
-      const content = [title, ...events.map(renderSwarmBoardEvent)].join('\n')
-      await session.append({ role: 'user', content })
-    }
-    session.seenSeq = cursor
-    return events
-  }
-
   /** One served turn, appended verbatim with its usage. */
   private appendServedTurn(res: SwarmLlmResponse, turnStartMs: number): Promise<void> {
     return this.session.append(...servedTurnMessage(res, this.now() - turnStartMs))
@@ -455,18 +441,6 @@ class MinimalCodingWorker {
     board.reads.acknowledge(workerId, this.session.seenSeq)
     this.leads.finalReply(this.turnShape.reply)
     await this.appendServedTurn(res, turnStartMs)
-  }
-
-  /** A fresh `wN.rK` session's resume facts (latest `r<N>`); the role's footer re-bases to a full one. */
-  private async appendResumeFacts(): Promise<void> {
-    this.seenResets = this.session.checkpointResets
-    const latestRound = this.exploreSeq > 0 ? `r${this.exploreSeq}` : null
-    this.roleProgress = role.FRESH_ROLE_PROGRESS // the fresh context was shown no footer
-    const content = renderCheckpointResumeFacts({ reset: this.seenResets, latestRound })
-    await this.session.append(
-      { role: 'user', content },
-      { metadata: { checkpointResumeFacts: true } },
-    )
   }
 
   private counter(name: string, delta = 1): void {

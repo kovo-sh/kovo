@@ -347,6 +347,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         counter,
       },
     })
+    orchestrator.bindWorkerEvents(p.events)
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)

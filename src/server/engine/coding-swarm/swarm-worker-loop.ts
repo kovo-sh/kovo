@@ -15,6 +15,7 @@
  *   - Root messages are targeted board notes (`SwarmBoard.postMessage`); a child reads them through its O(N) scoped
  *     board view before its next turn, in the same session (its KV-cached prefix stays byte-identical). One no turn of
  *     the child read before it settled is listed in its report (`undelivered_messages=#N`), never silently dropped.
+ *   - `events` (`root-worker-events.ts`) pushes each settled report to the Root and holds a parked Root until one arrives.
  *   - `wait()` wakes on a swarm event — a child exits, posts a board note other than a lead, or a finding is confirmed — or a physical
  *     heartbeat, never on a board event the Root's latest turn already read (`SwarmBoard.reads`), and returns raw per-child facts `{ workerId, area, status, turns, wireHops, proves, confirmed,
  *     elapsedSec }` (host-counted at the child's own runtime / board seams, never model claims), plus the board's
@@ -61,7 +62,7 @@ import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import { absorbProviderOutages, type RunOutageAccount } from './root-provider-outage.ts'
 import { messagesPast } from './board-read-cursors.ts'
-import { boardLeadRows, type OpenBoardLead } from './root-finish-telemetry.ts'
+import type { OpenBoardLead } from './root-finish-telemetry.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type { RootHostSummary } from './root-surface-facts.ts'
 import type {
@@ -69,6 +70,11 @@ import type {
   RootWaitDelivery,
   RootWorkerSpec,
 } from './root-orchestration.ts'
+import {
+  RootWorkerEvents,
+  type LiveWorkerCounters,
+  type SettledWorkerReport,
+} from './root-worker-events.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import { stoppedWorkerHoldsNoClaim } from './swarm-contracts.ts'
@@ -86,7 +92,6 @@ import {
   sessionStopCause,
   stoppedByRootSummary,
   workerStatusOf,
-  type SwarmWorkerStatus,
   type WorkerStopCause,
 } from './worker-stop-cause.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker-loop.ts'
@@ -143,30 +148,13 @@ function boardWake(e: SwarmBoardEvent): 'board_post' | 'confirmed' | null {
   }
 }
 
-/** Raw per-worker facts (the `wait_for_workers` contract). */
-export interface SwarmWorkerFacts {
-  readonly workerId: string
-  readonly area: string
-  readonly status: SwarmWorkerStatus
-  readonly turns: number
-  /** Host-recorded wire exchanges: direct broker sends + explore-round exchanges + non-dry-run prove timelines. */
-  readonly wireHops: number
-  /** Non-dry-run `kovo-run --prove` rounds the host ran for this child. */
-  readonly proves: number
-  /** Board `confirmed` events attributed to this child (live, one per boarded receipt). */
-  readonly confirmed: number
-  readonly elapsedSec: number
-}
-
-/** A settled worker: its final facts plus its final reply (or an explicit `empty_exit` line). */
-export interface SwarmWorkerReport extends SwarmWorkerFacts {
-  readonly summary: string
-}
+/** A settled worker as a `wait_for_workers` result carries it. */
+export type SwarmWorkerReport = SettledWorkerReport
 
 export interface SwarmWaitResult {
   readonly wokeOn: readonly SwarmWakeReason[]
   readonly reports: readonly SwarmWorkerReport[]
-  readonly workers: readonly SwarmWorkerFacts[]
+  readonly workers: readonly LiveWorkerCounters[]
   /** Board leads open right now: not claimed, acquitted or confirmed. */
   readonly openLeadCount: number
   /** The open leads posted or given back since the previous `wait()` that no Root turn has read, board order (`openSnapshot`). */
@@ -232,17 +220,14 @@ export class SwarmWorkerPool {
   private readonly runtime: HostRuntime
   private readonly workers = new Map<string, PoolWorker>()
   private readonly running = new Set<PoolWorker>()
-  private unreported: SwarmWorkerReport[] = []
-  /** Newest board seq per wake kind since the previous `wait()` (`Infinity`: an exit no board read covers). */
+  /** The settled reports and wakes the Root's session reads. */
+  readonly events: RootWorkerEvents
+  /** Newest board seq per board wake kind since the previous `wait()`. */
   private readonly wakes = new Map<SwarmWakeReason, number>()
-  /** Pending `wait()` callers, each released once by the next swarm event (or its own abort signal). */
-  private readonly waiters = new Set<() => void>()
   /** Peak live agents so far (the Root is agent #1 from boot). */
   private peakAgents = 0
   /** Set by `dispose()`: an abandoned child settling later never writes to the run's disposed board. */
   private disposed = false
-  /** Board head at the previous `wait()`: `openLeads` reports only leads opened or changed after it. */
-  private lastOpenLeadsBoardSeq = 0
   /** KOVO-NEXT-P3: pass@k siblings forked over one verified KV prefix; settling a sibling's own lead cancels it. */
   private readonly forks: AttemptGroupForks
 
@@ -250,6 +235,13 @@ export class SwarmWorkerPool {
     this.o = o
     this.runtime = o.rt.hostRuntime
     this.forks = new AttemptGroupForks(o.counter)
+    this.events = new RootWorkerEvents({
+      board: o.board,
+      runtime: this.runtime,
+      rootId: COORDINATOR_BOARD_ID,
+      running: () => this.activeFacts(),
+      counter: o.counter,
+    })
     this.notePeak(1)
     o.board.listen(e => {
       if (e.kind === 'confirmed') {
@@ -257,8 +249,10 @@ export class SwarmWorkerPool {
         const w = this.workers.get(e.workerId)
         if (w !== undefined) w.confirmed += 1
       }
+      this.events.progressed(e.workerId)
       const reason = boardWake(e)
-      if (reason !== null) this.notify(reason, e.seq)
+      if (reason !== null) this.wakes.set(reason, e.seq)
+      this.events.wake()
     })
   }
 
@@ -275,9 +269,9 @@ export class SwarmWorkerPool {
     )
   }
 
-  /** Settled sub-worker reports the next `wait()` delivers (the Root's `uncollected_reports`). */
+  /** Settled sub-worker reports not handed to the Root yet (its `uncollected_reports`). */
   get uncollected(): number {
-    return this.unreported.length
+    return this.events.queued
   }
 
   isRunning(workerId: string): boolean {
@@ -321,6 +315,7 @@ export class SwarmWorkerPool {
     }
     this.workers.set(spec.workerId, w)
     this.running.add(w)
+    this.events.started(spec.workerId)
     this.notePeak(1 + this.running.size)
     counter('worker.started')
     w.done = this.runWorker(w)
@@ -374,43 +369,25 @@ export class SwarmWorkerPool {
       remainingMs,
       (waitSec ?? Infinity) * 1000,
     )
+    const beatAtMs = this.runtime.monotonicNow() + heartbeatMs
     let heartbeat = false
     while (!this.wakePending() && !signal.aborted) {
-      await new Promise<void>(resolve => {
-        const beat = (): void => {
-          heartbeat = true
-          release()
-        }
-        const timer = this.runtime.schedule(heartbeatMs, beat, 'ref')
-        const release = (): void => {
-          timer.dispose()
-          this.waiters.delete(release)
-          signal.removeEventListener('abort', release)
-          resolve()
-        }
-        this.waiters.add(release)
-        signal.addEventListener('abort', release, { once: true })
-      })
+      const leftMs = Math.max(0, Math.ceil(beatAtMs - this.runtime.monotonicNow()))
+      heartbeat = (await this.events.next(signal, leftMs)) === 'elapsed'
       if (heartbeat) break
     }
-    const wokeOn = [...this.unreadWakes(), ...(heartbeat ? ['heartbeat' as const] : [])]
+    const wokeOn: SwarmWakeReason[] = [
+      ...this.unreadWakes(),
+      ...(heartbeat ? (['heartbeat'] as const) : []),
+    ]
     this.wakes.clear()
-    const reports = this.unreported
-    this.unreported = []
-    const { board, counter } = this.o
-    const cursor = { delivered: this.lastOpenLeadsBoardSeq, read: this.rootReadSeq() }
-    const { openLeadCount, opened } = board.leads.openSnapshot(cursor)
-    const openLeads = boardLeadRows(opened)
-    this.lastOpenLeadsBoardSeq = board.head
-    if (openLeads.length > 0) {
-      counter('root.host_facts_injected')
-      counter('root.open_leads_listed', openLeads.length)
-    }
+    const reports = this.events.takeReports()
+    const { openLeadCount, openLeads } = this.events.openLeadsDelta()
     return { wokeOn, reports, workers: this.activeFacts(), openLeadCount, openLeads }
   }
 
   /** Facts of every running sub-worker. */
-  activeFacts(): SwarmWorkerFacts[] {
+  activeFacts(): LiveWorkerCounters[] {
     return [...this.running].map(w => this.facts(w))
   }
 
@@ -435,13 +412,11 @@ export class SwarmWorkerPool {
   /** Drop all run-scoped state (after `drain()`). */
   dispose(): void {
     this.disposed = true
-    this.lastOpenLeadsBoardSeq = 0
     for (const w of this.workers.values()) w.grace.dispose()
     this.workers.clear()
     this.running.clear()
-    this.unreported = []
     this.wakes.clear()
-    for (const release of [...this.waiters]) release()
+    this.events.dispose()
   }
 
   /** Every currently running child settled (launches made meanwhile are awaited by the caller's next loop). */
@@ -454,20 +429,11 @@ export class SwarmWorkerPool {
     return this.unreadWakes().length > 0 || this.running.size === 0
   }
 
-  /** The board seq the Root's latest served turn had in context. */
-  private rootReadSeq(): number {
-    return this.o.board.reads.of(COORDINATOR_BOARD_ID)
-  }
-
-  /** The stored wake kinds whose newest event is past the Root's read cursor. */
+  /** A queued report, and the board wake kinds whose newest event is past the Root's read cursor. */
   private unreadWakes(): SwarmWakeReason[] {
-    const read = this.rootReadSeq()
-    return [...this.wakes].filter(([, seq]) => seq > read).map(([reason]) => reason)
-  }
-
-  private notify(reason: SwarmWakeReason, seq: number): void {
-    this.wakes.set(reason, seq)
-    for (const release of [...this.waiters]) release()
+    const read = this.o.board.reads.of(COORDINATOR_BOARD_ID)
+    const board = [...this.wakes].filter(([, seq]) => seq > read).map(([reason]) => reason)
+    return this.uncollected > 0 ? [...board, 'worker_exit'] : board
   }
 
   /** Raise the recorded peak (the counter's total IS the peak: only the increase is added). */
@@ -612,8 +578,7 @@ export class SwarmWorkerPool {
     o.counter(`worker.stop.${workerStatusOf(cause)}`)
     this.noteUndeliveredMessages(w)
     w.timeline.stopped(cause, w.summary, held)
-    this.unreported.push(this.report(w))
-    this.notify('worker_exit', Number.POSITIVE_INFINITY)
+    this.events.settled({ ...this.facts(w), summary: w.summary })
     try {
       stoppedWorkerHoldsNoClaim(o.board.leads, workerId)
     } catch (err) {
@@ -632,16 +597,12 @@ export class SwarmWorkerPool {
     w.summary = w.summary === '' ? line : `${line}\n${w.summary}`
   }
 
-  private facts(w: PoolWorker): SwarmWorkerFacts {
+  private facts(w: PoolWorker): LiveWorkerCounters {
     const elapsedSec = Math.round(((w.endedMs ?? this.runtime.wallNow()) - w.startedMs) / 1000)
     const { stopped, turns, wireHops, proves, confirmed } = w
     const status = stopped === null ? 'running' : workerStatusOf(stopped)
     const { workerId, area } = w.spec
     return { workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec }
-  }
-
-  private report(w: PoolWorker): SwarmWorkerReport {
-    return { ...this.facts(w), summary: w.summary }
   }
 
   /** The worker's runtime: every host-recorded wire exchange and non-dry-run prove round counted (ports unchanged). */
@@ -654,6 +615,7 @@ export class SwarmWorkerPool {
         send: async (persona, req) => {
           const res = await broker.send(persona, req)
           w.wireHops += 1
+          this.events.progressed(w.spec.workerId)
           return res
         },
       },
@@ -662,6 +624,7 @@ export class SwarmWorkerPool {
         runExploreScript: async input => {
           const out = await kernel.runExploreScript(input)
           w.wireHops += out.exchanges.length + out.browserExchanges
+          this.events.progressed(w.spec.workerId)
           return out
         },
         runProofScript: async input => {
@@ -669,6 +632,7 @@ export class SwarmWorkerPool {
           if (input.dryRun !== true) {
             w.proves += 1
             w.wireHops += out.timeline?.length ?? 0
+            this.events.progressed(w.spec.workerId)
           }
           return out
         },
@@ -687,7 +651,7 @@ export class SwarmWorkerPool {
       runtime: this.runtime,
       counter,
     })
-    const forks = this.forks
+    const { forks, events } = this
     return {
       model: llm.model,
       ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
@@ -695,6 +659,7 @@ export class SwarmWorkerPool {
         forks.observeRequest(w.spec.workerId, req.messages) // attempt siblings: byte-identical KV prefix or throw
         const res = await llm.complete(req)
         w.turns += 1
+        events.progressed(w.spec.workerId)
         return res
       },
       calls: () => llm.calls(),

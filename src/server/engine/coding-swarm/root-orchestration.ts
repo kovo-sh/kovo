@@ -20,11 +20,11 @@
  *     the run signal are untouched, and the child's report reaches the Root through `wait_for_workers` once it settles.
  *   - `finish_scan({ disposition, summary })` (C87 M2): accepted on the first valid call. The holds are structural
  *     (`FCJ-DISPATCH-3`): while runway remains, sub-workers still running (the live `active_children=N`) or settled
- *     reports not delivered yet (`uncollected_reports`) return one raw `[host facts]` line plus the next
- *     `wait_for_workers` delivery (the held call joins the workers, so re-issuing it never busy-polls), and so
- *     does a `finish_scan` paired with a `wait_for_workers` that delivered new reports / open leads, or with any
- *     non-control tool result (`noteToolResult`), earlier in the SAME Root turn (the model has not read them yet; `acknowledgeDeliveries` clears it once a turn was served with them
- *     in context, so a checkpoint reset in between keeps the hold); a spent budget or window
+ *     reports not delivered yet (`uncollected_reports`) return one raw `[host facts]` line at once, and the session
+ *     parks until a worker has something for the Root (`takeYield`), so re-issuing it never busy-polls. A tool result
+ *     the model has not read yet (`noteToolResult`, a delivering `wait_for_workers` included) holds it too and is
+ *     never parked on; `acknowledgeDeliveries` clears it once a turn was served with it
+ *     in context, so a checkpoint reset in between keeps the hold. A spent budget or window
  *     accepts at once (the host drains any sub-worker). No reflection, tier-0, runway or label gate: the disposition
  *     is the model's advisory
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
@@ -101,6 +101,7 @@ import {
 import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
+import type { RootWorkerEventsPort } from './root-worker-events.ts'
 import { RouteCoverageSpill } from './route-coverage-spill.ts'
 import { forkBranchFactor } from './worker-prefix-fork.ts'
 
@@ -160,20 +161,11 @@ export interface RootWaitDelivery {
   readonly openLeads: number
 }
 
-/** New `wait_for_workers` deliveries and non-control tool results that no served Root turn has read yet. */
-interface UnreadDelivery {
-  readonly reports: number
-  readonly openLeads: number
-  readonly toolResults: number
-}
-
 /** Sub-worker results a `finish_scan` waits for. */
 interface ChildrenInFlight {
   readonly active: number
   readonly uncollected: number
 }
-
-const NOTHING_UNREAD: UnreadDelivery = { reports: 0, openLeads: 0, toolResults: 0 }
 
 /** `stopWorker` result: the abort was raised now, was already raised earlier, or the worker is not running. */
 export type RootStopWorkerOutcome = 'stop_requested' | 'already_stopping' | 'not_running'
@@ -246,8 +238,12 @@ export class RootOrchestrator {
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
   private finished: TerminalDisposition | null = null
-  /** Results appended since the last served turn that read them (`acknowledgeDeliveries`). */
-  private unread: UnreadDelivery = NOTHING_UNREAD
+  /** Tool results appended since the last served turn that read them (`acknowledgeDeliveries`). */
+  private unreadToolResults = 0
+  /** The Root's last turn left it nothing to do but wait for its workers. */
+  private yielded = false
+  /** The worker pool's events (`null` until `bindWorkerEvents`). */
+  private events: RootWorkerEventsPort | null = null
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
   private plane: RunSharedPlane | null = null
   /** The `route-coverage.json` writer, bound with the plane. */
@@ -293,9 +289,32 @@ export class RootOrchestrator {
     )
   }
 
-  /** One non-control tool result (`bash`) was appended to the Root's current turn: unread until its next turn. */
+  /** Bind the events of the run's worker pool, before the Root's session starts. */
+  bindWorkerEvents(events: RootWorkerEventsPort): void {
+    this.events = events
+  }
+
+  get workerEvents(): RootWorkerEventsPort {
+    if (this.events === null) throw new Error('RootOrchestrator: no worker events bound')
+    return this.events
+  }
+
+  /** The Root has nothing to do until a worker does: its session parks at the next turn boundary. */
+  yieldToWorkers(): void {
+    this.yielded = true
+  }
+
+  /** Whether the last turn yielded (read once, at the turn boundary). */
+  takeYield(): boolean {
+    const { yielded } = this
+    this.yielded = false
+    return yielded
+  }
+
+  /** One result (`bash`, a delivering wait) was appended to the Root's current turn: its next turn reads it at once. */
   noteToolResult(): void {
-    this.unread = { ...this.unread, toolResults: this.unread.toolResults + 1 }
+    this.unreadToolResults += 1
+    this.yielded = false
   }
 
   /** Ask for a rewrite of `/kovo-shared/route-coverage.json` in the background (`kovo-board route`). */
@@ -320,11 +339,11 @@ export class RootOrchestrator {
   }
 
   /**
-   * The Root was served a turn with every earlier tool result (each `wait_for_workers` delivery included) in context:
-   * a `finish_scan` in that turn or later is no longer paired with an unread delivery.
+   * The Root was served a turn with every earlier tool result in context: a `finish_scan` in that turn or later is no
+   * longer paired with an unread one.
    */
   acknowledgeDeliveries(): void {
-    this.unread = NOTHING_UNREAD
+    this.unreadToolResults = 0
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -525,12 +544,7 @@ export class RootOrchestrator {
     const delivery = await this.o.host.waitForWorkers(waitSec, () =>
       rootHostSummaryOf(this.surface()),
     )
-    const { reports, openLeads } = this.unread
-    this.unread = {
-      ...this.unread,
-      reports: reports + delivery.reports,
-      openLeads: openLeads + delivery.openLeads,
-    }
+    if (delivery.reports + delivery.openLeads > 0) this.noteToolResult()
     const brought = { reports: delivery.reports, openLeads: delivery.openLeads }
     return answer(delivery.text, { kind: 'delivered', ...brought })
   }
@@ -599,8 +613,8 @@ export class RootOrchestrator {
     const { host } = this.o
     const spent = this.runwaySpent()
     const inFlight = spent ? null : this.childrenInFlight()
-    const held = inFlight === null ? null : await this.joinChildrenInFlight(inFlight)
-    const unread = spent || held !== null ? null : this.unreadDelivery()
+    const held = inFlight === null ? null : this.holdOnChildren(inFlight)
+    const unread = spent || held !== null ? null : this.unreadResults()
     if (unread !== null) return output(unread)
     await this.spillFinishFacts(disposition, held === null ? 'accepted' : 'held_children_in_flight')
     if (held !== null) return output(held)
@@ -715,25 +729,11 @@ export class RootOrchestrator {
     return !(budget > 0) || spend < budget
   }
 
-  /**
-   * `wait_for_workers` deliveries or other tool results no served turn has read yet (paired with `finish_scan` in one
-   * turn, or archived by a checkpoint reset first): one raw fact line, applied by a call in a later turn.
-   */
-  private unreadDelivery(): RootAnswer | null {
-    const { reports, openLeads, toolResults } = this.unread
-    const facts: string[] = []
-    if (reports > 0 || openLeads > 0) {
-      this.o.host.counter('root.finish.held_same_turn_delivery')
-      facts.push(
-        `${WAIT_FOR_WORKERS_PI_TOOL.name} delivered reports=${reports} open_leads=${openLeads}`,
-      )
-    }
-    if (toolResults > 0) {
-      this.o.host.counter('root.finish.held_same_turn_tool_results')
-      facts.push(`tool calls returned tool_results=${toolResults}`)
-    }
-    if (facts.length === 0) return null
-    const reason = `${facts.join(' and ')} that no earlier turn has read yet`
+  /** Tool results no served turn has read yet: one raw fact line, applied by a call in a later turn. */
+  private unreadResults(): RootAnswer | null {
+    if (this.unreadToolResults === 0) return null
+    this.o.host.counter('root.finish.held_same_turn_tool_results')
+    const reason = `tool calls returned tool_results=${this.unreadToolResults} that no earlier turn has read yet`
     return answer(
       `[host facts] finish_scan not applied: ${reason}; a finish_scan in a later turn applies` +
         this.unprovedServedWrites(),
@@ -754,22 +754,19 @@ export class RootOrchestrator {
   }
 
   /**
-   * Hold a `finish_scan` on the children in flight. The held call waits like `wait_for_workers` and returns what it
-   * delivered: an earlier wait may have woken on a board post, and a Root that only re-issues `finish_scan` would otherwise spend a turn per poll and never collect the report.
+   * Hold a `finish_scan` on the children in flight, at once. With only running workers left to wait for, the session
+   * parks (`takeYield`), so a Root that only re-issues `finish_scan` spends one turn per worker event, never one per poll.
    */
-  private async joinChildrenInFlight({
-    active,
-    uncollected,
-  }: ChildrenInFlight): Promise<RootAnswer> {
+  private holdOnChildren({ active, uncollected }: ChildrenInFlight): RootAnswer {
     this.o.host.counter('root.finish.refused_children_in_flight')
-    const { text: delivered } = await this.wait({})
+    if (uncollected === 0 && this.unreadToolResults === 0) this.yieldToWorkers()
     const why = 'sub-worker results not delivered yet'
     const counts = `active_children=${active} uncollected_reports=${uncollected}`
     return answer(
       `[host facts] finish_scan not applied: ${why} (${counts}; ` +
         `${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}\n` +
-        `[host facts] ${WAIT_FOR_WORKERS_PI_TOOL.name} delivery (a finish_scan in a later turn applies once no sub-worker ` +
-        `result is outstanding): ${delivered}${this.unprovedServedWrites()}`,
+        '[host facts] each report also arrives by itself before a later turn; a finish_scan applies once no sub-worker ' +
+        `result is outstanding${this.unprovedServedWrites()}`,
       { kind: 'held_back', reason: `${why} (${counts})` },
     )
   }
