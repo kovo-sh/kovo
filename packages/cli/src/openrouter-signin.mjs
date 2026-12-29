@@ -353,7 +353,7 @@ export async function browserSignIn(ctx, home, options) {
         reason: 'Kovo could not start the OpenRouter sign-in listener.',
         remediation: [
           {
-            title: 'Paste an existing OpenRouter key instead',
+            title: 'Give Kovo an existing OpenRouter key instead',
             command: 'kovo setup --json --key-stdin',
           },
         ],

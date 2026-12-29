@@ -8,9 +8,9 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { replaceFile } from './private-file.mjs'
-import { runWindowsPowerShell } from './runtime/index.mjs'
 import { MARK_BEGIN, MARK_END } from './user-command.mjs'
 import { MIN_NODE_VERSION } from './version.mjs'
+import { addToUserPath } from './windows-user-path.mjs'
 
 const INSTALLERS = 'https://raw.githubusercontent.com/kovo-sh/kovo'
 
@@ -315,14 +315,7 @@ export async function addToPath(ctx, kovoDir) {
 
 /** @param {object} ctx @param {string} binDir @returns {Promise<boolean>} */
 async function addToWindowsPath(ctx, binDir) {
-  const result = await runWindowsPowerShell(
-    ctx,
-    '$ErrorActionPreference = "Stop"; $bin = $env:KOVO_ADD_BIN; ' +
-      '$entries = @([string][Environment]::GetEnvironmentVariable("Path", "User") -split ";" | Where-Object { $_ }); ' +
-      'if (-not ($entries | Where-Object { $_.TrimEnd("\\") -ieq $bin })) ' +
-      '{ [Environment]::SetEnvironmentVariable("Path", ((@($bin) + $entries) -join ";"), "User") }',
-    { env: { KOVO_ADD_BIN: binDir } },
-  )
-  if (result.code !== 0) ctx.err(`[kovo] ${result.stderr.trim()}`)
-  return result.code === 0
+  const change = await addToUserPath(ctx, binDir)
+  if (change.kind === 'failed') ctx.err(`[kovo] ${change.reason}`)
+  return change.kind !== 'failed'
 }

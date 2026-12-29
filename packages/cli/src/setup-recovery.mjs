@@ -41,7 +41,7 @@ export const SKIP_MODEL_KEY = remediation(
 /** @param {string} command the call that picks the key up: the same one `next.command` names */
 const modelKeyFixes = command => [
   remediation('Check again after the browser sign-in', command),
-  remediation('Pipe an existing OpenRouter key instead', 'kovo setup --json --key-stdin'),
+  remediation('Give Kovo an existing OpenRouter key instead', 'kovo setup --json --key-stdin'),
   SKIP_MODEL_KEY,
 ]
 

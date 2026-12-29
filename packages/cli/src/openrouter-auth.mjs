@@ -79,9 +79,9 @@ function scrub(text, key) {
 }
 
 const RETRY_OAUTH = 'Run `kovo setup --json` again for a fresh OpenRouter sign-in link, '
-  + 'or pipe an existing key into `kovo setup --json --key-stdin`.'
+  + 'or give Kovo an existing key with `kovo setup --json --key-stdin`.'
 const REJECTED_KEY = 'OpenRouter rejected that key; sign in again or paste a different key.'
-const RETRY_KEY = 'Sign in again with `kovo setup --json`, or pipe a different key into `kovo setup --json --key-stdin`.'
+const RETRY_KEY = 'Sign in again with `kovo setup --json`, or give Kovo a different key with `kovo setup --json --key-stdin`.'
 
 /** True when Kovo runs over SSH: a localhost sign-in link or dashboard would land on another computer. */
 export const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').trim() || String(env.SSH_TTY ?? '').trim())
@@ -133,7 +133,7 @@ export function callbackPage(outcome) {
     : {
         title: 'Sign-in failed',
         body: `Kovo could not finish the OpenRouter sign-in: ${escapeHtml(outcome.reason)} `
-          + 'Go back to your terminal or coding agent and run kovo setup --json to try again.',
+          + 'Go back to your terminal or coding agent to try again.',
       }
 }
 

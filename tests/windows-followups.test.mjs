@@ -94,16 +94,13 @@ test('the remote key steps put the command on a line of its own', () => {
 
 // --- Notifications and the restart ---
 
-test('a stop where the agent moves next notifies that Kovo is running, not that something is wrong', async () => {
+test('a stop where the agent moves next notifies that Kovo is running, not that something is wrong', async t => {
+  const { cli, home } = harness(t, 'win32')
+  await cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
   const shown = async (status, data) => {
     const toasts = []
     const deps = { notify: async (_ctx, title, body, url) => void toasts.push([title, body, url]) }
-    await notifyStopped(
-      { now: () => 0 },
-      deps,
-      { status, message: 'Why it stopped.', data },
-      '/nowhere',
-    )
+    await notifyStopped({ now: () => 0 }, deps, { status, message: 'Why it stopped.', data }, home)
     return toasts
   }
   const running = [['Kovo is running', 'Go back to your coding agent to continue.', undefined]]

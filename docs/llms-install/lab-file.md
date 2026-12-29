@@ -276,8 +276,9 @@ init of its own that must be process 1 (s6-overlay, systemd), which would not st
 `kovo lab down --json` stops the lab and removes its containers, network and volumes. It also stops a boot that is still
 running: the next call then returns `ok` with `data.job.kind` `cancelled` (nothing failed), and the one after boots again.
 
-Kovo runs one lab at a time of two whose app folders lie one inside the other; two apps side by side in one repository can run together,
-and so can one lab for the whole repository. `kovo lab stop --app-folder <path> --json` stops a lab and keeps its data until
+Kovo runs one lab at a time of two whose app folders lie one inside the other. The exception is Kovo's own Windows sandbox: each app has
+a copy of its own there, so both may run. Two apps side by side in one repository can run together, and so can one lab for the whole
+repository. `kovo lab stop --app-folder <path> --json` stops a lab and keeps its data until
 `kovo lab boot` starts it again.
 
 `kovo lab boot` and `kovo lab down` act on `--repo <path>` when given; else on the git repo holding the current

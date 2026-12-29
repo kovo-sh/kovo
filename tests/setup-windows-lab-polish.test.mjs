@@ -11,7 +11,7 @@ import { labCommand } from '../packages/cli/src/lab-repo.mjs'
 import { keyPromptCommand } from '../packages/cli/src/openrouter-auth.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { userShellQuote } from '../packages/cli/src/user-command.mjs'
-import { harness } from './helpers/cli-setup-harness.ts'
+import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const DISTRO_ROOT = '/var/lib/kovo/apps/repo-0123abcd'
 
@@ -69,6 +69,8 @@ test('a lab failure the resume window shows stays for the agent: its next `kovo 
     boots += 1
     return { kind: 'error', reason: `the web container exited (boot ${boots})` }
   }
+  // An agent has driven this setup.
+  await h.cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
   const window = await h.cli(['setup', '--skip-model-key', '--app-current'], {
     env: { KOVO_SETUP_WINDOW: '1' },
   })
@@ -99,6 +101,8 @@ test('the agent reads a failure the window showed through `kovo setup --json` to
     boots += 1
     return { kind: 'error', reason: `the web container exited (boot ${boots})` }
   }
+  // An agent has driven this setup.
+  await h.cli(['setup', '--json'], { setup: { browserSignIn: waitingSignIn } })
   await h.cli(['setup', '--skip-model-key', '--app-current'], { env: { KOVO_SETUP_WINDOW: '1' } })
   const read = await h.cli(['setup', '--json'])
   assert.equal(read.envelope?.status, 'lab_boot_failed', JSON.stringify(read.data))

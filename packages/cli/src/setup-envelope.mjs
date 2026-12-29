@@ -3,6 +3,7 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { redactText } from './fix-prompt.mjs'
 import { withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
+import { personFix, personText, setUpByPerson } from './setup-person.mjs'
 import { remediation, withJsonFlag } from './setup-recovery.mjs'
 import { slimSetupData } from './setup-slim.mjs'
 
@@ -53,9 +54,11 @@ function emitOnboarding(
     )
   }
   const print = status === 'ok' ? ctx.out : ctx.err
-  print(message)
-  for (const warning of warnings) print(warning.message)
-  for (const item of fixes) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
+  const alone = setUpByPerson(resolveHome(ctx, flags.dir), ctx.now())
+  const words = text => (alone ? personText(text) : text)
+  print(words(message))
+  for (const warning of warnings) print(words(warning.message))
+  for (const item of alone ? fixes.map(personFix) : fixes) print(`  ${item.text}${item.command ? ` (${item.command})` : ''}`)
   return exitCode
 }
 

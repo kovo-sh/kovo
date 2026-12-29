@@ -189,8 +189,11 @@ test('without an agent, the window and the terminal print the explanation and th
   h.state.rebooted = true
   publish(h.home, { ...listener(h.home), expiresAt: 0 })
   h.toasts.length = 0
-  const window = await h.cli(['setup', '--resume'], WINDOW)
+  // It waits for the sign-in as long as the link lasts.
+  const window = await h.cli(['setup', '--resume'], { ...WINDOW, sleep: () => endLink(h.home) })
+  assert.equal(window.code, 3)
   assertExplains(`${window.stderr.replace(/\s+/g, ' ')} `, link(2))
+  assert.equal(h.toasts.length, 1)
   assert.equal(h.toasts[0].body, 'Kovo needs access to an AI model to test your app.')
   assert.equal(h.toasts[0].url, undefined)
   assert.deepEqual(seen.opened, [])
