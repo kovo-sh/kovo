@@ -1,7 +1,7 @@
 /**
  * The Root's `lab_copy` footer fact (Rung 1, `$0`, < 5s, no Docker / live LLM): the real `startRunForkPrewarm` over a
  * fork port whose first copy the test holds open, read through the seam's host facts by a real coordinator run.
- *   - while the first copy is prepared every Root turn reads its whole elapsed seconds and what waits for it;
+ *   - while the first copy is prepared every Root turn after the opening one reads its whole elapsed seconds and what waits for it;
  *   - it disappears once the prewarm settles, however it ends, without a `lab_copy=none`;
  *   - a run that prepares nothing never shows it, and nothing here gates a tool call.
  */
@@ -57,23 +57,28 @@ function heldPrewarm(sourceKind: 'llm' | 'null' = 'llm') {
   return { clock, held, labCopy, done: handle.done }
 }
 
-/** Runs a Root of three turns over `labCopy`: the `[host progress]` line each turn read. */
+/**
+ * Runs a Root of four turns over `labCopy`: the `[host progress]` line each turn after the opening one read (a session
+ * opens on its brief alone).
+ */
 async function rootFooters(labCopy: RunLabCopy, afterTurn: (turn: number) => Promise<void>) {
   const footers: string[] = []
+  let turns = 0
   const llm: SwarmLlmPort = {
     model: 'mock',
     calls: () => 0,
     spendUsd: () => 0,
     async complete(r) {
-      const turn = footers.length
+      const turn = turns++
       const lines = r.messages
         .filter(m => m.role !== 'system')
         .flatMap(m => (m.content ?? '').split('\n'))
         .filter(line => line.includes('[host progress]'))
-      footers.push(lines.at(-1) ?? '')
+      assert.equal(lines.length, turn, 'one line per turn after the opening one')
+      if (turn > 0) footers.push(lines.at(-1) ?? '')
       await afterTurn(turn)
       const [name, args] =
-        turn < 2
+        turn < 3
           ? ['message_worker', { workerId: 'w9', message: 'status?' }]
           : ['finish_scan', { disposition: 'inconclusive', summary: 'done' }]
       return {
@@ -124,8 +129,8 @@ describe('Root lab_copy footer fact', () => {
     const run = heldPrewarm()
     run.clock.ms += 3_999
     const [first, second, third] = await rootFooters(run.labCopy, async turn => {
-      if (turn === 0) run.clock.ms += 90_000
-      if (turn !== 1) return
+      if (turn === 1) run.clock.ms += 90_000
+      if (turn !== 2) return
       run.held.resolve({ kind: 'ready' })
       await run.done
     })
