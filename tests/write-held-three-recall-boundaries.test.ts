@@ -150,19 +150,44 @@ describe('an action beside a grant whose request states no amount', () => {
 
 describe('a POST at an address that was not found after a delete', () => {
   const AT = '/notes/n-1'
-  const recreates = (before: FactExchange, status = 200): boolean =>
+  const recreates = (before: FactExchange, status = 200, answer: unknown = { id: 'n-1' }) =>
     recreatesTarget(
-      { ...send('POST', AT, { title: 'restored' }), status },
+      json(AT, answer, {
+        ...{ method: 'POST', status, requestHeaders: JSON_TYPE },
+        ...{ requestJson: { title: 'restored' }, requestBody: '{"title":"restored"}' },
+      }),
       html(AT, '<h1>Not Found</h1>', 404),
       json(AT, { error: 'no' }, { method: 'DELETE', status: 403 }),
       before,
     )
-  test('TP: the address held one record', () => {
+  test('TP twin: the address held one record, and the answer of the POST names it', () => {
     assert.equal(recreates(json(AT, { id: 'n-1', title: 'kept' })), true)
   })
   test('REJECT: the address held a list or a page, or names no value of the record it served', () => {
     assert.equal(recreates(html(AT, '<h1>kept</h1>')), false)
     assert.equal(recreates(json(AT, { items: [{ id: 'n-2', title: 'kept' }] })), false)
+  })
+  test('TP: a list of scalars, or an envelope around the record, adds no row', () => {
+    assert.equal(recreates(json(AT, { id: 'n-1', tags: ['a', 'b'] })), true)
+    assert.equal(recreates(json(AT, { note: { id: 'n-1', title: 'kept' } })), true)
+  })
+  test('REJECT: a list of child rows beside or inside the object may have gained one', () => {
+    const note = { id: 'n-1', title: 'kept' }
+    const comments = [{ id: 'c-1', noteId: 'n-1' }]
+    assert.equal(recreates(json(AT, { note, comments })), false)
+    assert.equal(recreates(json(AT, { note, comments: [] })), false)
+    assert.equal(recreates(json(AT, { ...note, comments })), false)
+  })
+  test('REJECT: the segment is only a parent id, a type name or a nested record', () => {
+    assert.equal(recreates(json(AT, { id: 'c-1', noteId: 'n-1' })), false)
+    assert.equal(recreates(json(AT, { id: 'c-1', type: 'n-1' })), false)
+    assert.equal(recreates(json(AT, { id: 'c-1', note: { id: 'n-1' } })), false)
+  })
+  test('REJECT: the answer of the POST names another row, or none', () => {
+    const note = json(AT, { id: 'n-1', title: 'kept' })
+    assert.equal(recreates(note, 200, { id: 'c-1' }), false)
+    assert.equal(recreates(note, 200, { id: 'c-1', itemId: 'n-1' }), false)
+    assert.equal(recreates(note, 200, { ok: true }), false)
   })
   test('REJECT: the address held a list, or the POST was refused', () => {
     assert.equal(recreates(json(AT, [{ id: 'n-1' }, { id: 'n-2' }])), false)
