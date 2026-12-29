@@ -156,15 +156,25 @@ export function isStepSemanticSuccess(step: ImpactStep, dReq?: DecodedOperation)
   return req.transport === 'rest' ? !isSemanticDenial(res) : isSemanticSuccess(res)
 }
 
+/**
+ * R3-05: a multi-item reply (a batch, a socket window) that reads as a failure still served what it carried, so data beside
+ * the failure keeps the public veto on every transport whose codec reports it.
+ */
 export function isAnonPublicCandidateSuccess(step: ImpactStep, dReq?: DecodedOperation): boolean {
   if (!isSuccessStatus(step.status)) return false
   const req = dReq ?? decodeStepRequest(step)
   const res = decodeStepResponse(step, req)
   if (req.transport === 'rest') return !isSemanticDenial(res)
-  if (req.transport === 'graphql' || req.transport === 'trpc' || req.transport === 'jsonrpc') {
-    return isSemanticSuccess(res) || res.hasSubstantiveData
+  switch (req.transport) {
+    case 'graphql':
+    case 'trpc':
+    case 'jsonrpc':
+    case 'ws':
+      return isSemanticSuccess(res) || res.hasSubstantiveData
+    case 'socketio':
+    case 'next-action':
+      return isSemanticSuccess(res)
   }
-  return isSemanticSuccess(res)
 }
 
 function normRoute(step: Pick<ImpactStep, 'route' | 'pathAndQuery'>): string {

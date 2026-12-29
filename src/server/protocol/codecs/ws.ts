@@ -14,6 +14,7 @@ import type {
   ArgSlot,
   CodecRequestMatch,
   CodecResponseDecode,
+  JsonRpcDecodedCall,
   OperationFidelity,
   OutcomeFacts,
   ProtocolRequestView,
@@ -59,6 +60,7 @@ import {
   rpcBatchRefused,
   rpcFraming,
   rpcStreamServesBeside,
+  rpcIdKey,
   type WireOpId,
   wireOpId,
   wsRpcReplyItems,
@@ -488,10 +490,24 @@ export function decodeWsResponse(
   const res = joined === null ? wire : { ...wire, bodyText: joined, json: jsonValueOf(joined) }
   const frames = wsFramesOf(res.json, res.bodyText)
   const body = classifyWsReply(res, framing, frames)
+  if (framing.kind !== 'jsonrpc_ws') return body
   const replyFrames = frames ?? (res.json === undefined ? [] : [res.json])
-  return framing.kind === 'jsonrpc_ws'
-    ? reconcileRpcReplyIds(framing.calls, wsRpcReplyItems(replyFrames), body)
-    : body
+  const reply = wsRpcReplyItems(replyFrames)
+  const read = reconcileRpcReplyIds(framing.calls, reply, body)
+  return read.outcome !== 'ok' &&
+    outcomeFromHttpStatus(res.status) === 'ok' &&
+    servesRpcCall(framing.calls, reply.items)
+    ? { ...read, hasSubstantiveData: true }
+    : read
+}
+
+/**
+ * R3-05: some reply item answers one of the request's calls by id with data. An unrelated frame of the same window (a
+ * broadcast, another channel's error) may fail the whole reading, never hide that the call was served.
+ */
+function servesRpcCall(calls: readonly JsonRpcDecodedCall[], items: readonly unknown[]): boolean {
+  const asked = new Set(calls.flatMap(c => (c.rpcIdKey === '' ? [] : [c.rpcIdKey])))
+  return items.some(item => asked.has(rpcIdKey(item)) && decodeWsFrameOutcome(item).substantive)
 }
 
 function classifyWsReply(
