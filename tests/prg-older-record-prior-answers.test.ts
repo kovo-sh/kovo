@@ -1,20 +1,18 @@
 // @kernel
 /**
  * Every kind of answer before the probe that shows a record proves it older than an anonymous PRG create, so its delete
- * explains no dropped row; an answer that shows no such record keeps the create credited.
+ * explains no dropped row. On a server-rendered list no answer does: a link names no row (an accepted sound limit).
  * Same app as `prg-older-record-shown-elsewhere.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
 import { test } from 'node:test'
-import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { prgRounds } from './helpers/prg-html-round.ts'
 
-const base = loadCorpus(resolve(import.meta.dirname, '..')).find(
-  c => c.id === 'r305-prg-own-link-deleted-890f2c56afbd-tp',
-)!
+const { html: base, json: jsonRound } = prgRounds()
 type Exchange = CorpusCase['exchanges'][number]
 
-/** The confirming round (record 41 is created, shown and deleted), with one more owner exchange before the probe. */
+/** The server-rendered round (record 41 is created, shown and deleted), with one more owner exchange before the probe. */
 const confirms = (extra: Partial<Exchange>): boolean => {
   const read = base.exchanges.find(x => x.id === 'before')!
   const exchanges = base.exchanges.flatMap(x =>
@@ -47,7 +45,8 @@ test('FP: an answer before the probe shows record 41', () => {
     assert.equal(confirms(extra), false, label)
 })
 
-test('TP twin: an answer before the probe shows no record 41', () => {
+test('sound limit: a page names no row, whatever the earlier answers show; a JSON list confirms', () => {
+  assert.equal(replayCase(jsonRound).confirmed, true, 'TP twin')
   for (const [label, extra] of Object.entries({
     'not found': { pathAndQuery: '/app/contacts/41', status: 404, body: '<h1>Not found</h1>' },
     'a longer id': page('<a href="/app/contacts/410">Lin</a>'),
@@ -56,5 +55,5 @@ test('TP twin: an answer before the probe shows no record 41', () => {
     'another JSON record': json({ items: [{ id: 40, count: 41 }] }),
     'another redirect': redirect('/app/contacts/39'),
   }))
-    assert.equal(confirms(extra), true, label)
+    assert.equal(confirms(extra), false, label)
 })

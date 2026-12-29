@@ -1,8 +1,8 @@
 // @kernel
 /**
- * Proof for one over-veto candidate on `statesMove` (`src/server/kernel/support/write-held.ts`): a wallet that applies
- * the same debit twice is a double effect. A later accepted credit explains why the balance rose again, whether its
- * amount travels as a JSON number, a form field or a decimal string, and whether one or two credits add up to the rise.
+ * A wallet that applies the same debit twice is a double effect. A later balance that rose again is explained only by an
+ * accepted write to the wallet itself (`src/server/kernel/support/write-held.ts`). A credit that states the very amount, in
+ * any encoding and in one part or two, is tied to no object by the wire, so it fails closed (an accepted sound limit).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -60,6 +60,11 @@ const confirms = (encode: Encode, later: readonly ImpactStep[], enforced = false
 }
 const credit = (encode: Encode, amount: number, at = 6) =>
   act(`credit-${at}`, at, 'credit', encode(amount))
+/** A write to the wallet itself. */
+const reset: ImpactStep = {
+  ...act('reset', 6, 'reset', jsonOf({ balance: 90 })),
+  ...{ method: 'PATCH', pathAndQuery: WALLET, route: WALLET },
+}
 const raised = read('later', 8, 90)
 
 describe('repeated debit, then an accepted credit of the same amount', () => {
@@ -68,11 +73,14 @@ describe('repeated debit, then an accepted credit of the same amount', () => {
     test(`${name}: TP: the double debit confirms when nothing follows it`, () => {
       assert.equal(confirms(encode, []), true)
     })
-    test(`${name}: TP: one credit of 10 explains the later balance`, () => {
-      assert.equal(confirms(encode, [credit(encode, 10), raised]), true)
+    test(`${name}: TP: a write to the wallet itself explains the later balance`, () => {
+      assert.equal(confirms(encode, [reset, raised]), true)
     })
-    test(`${name}: TP: two credits of 5 explain the later balance`, () => {
-      assert.equal(confirms(encode, [credit(encode, 5, 5), credit(encode, 5, 6), raised]), true)
+    test(`${name}: sound limit: one credit of 10 explains nothing`, () => {
+      assert.equal(confirms(encode, [credit(encode, 10), raised]), false)
+    })
+    test(`${name}: sound limit: nor do two credits of 5`, () => {
+      assert.equal(confirms(encode, [credit(encode, 5, 5), credit(encode, 5, 6), raised]), false)
     })
     test(`${name}: REJECT: no write, or a credit of 3, explains the later balance`, () => {
       assert.equal(confirms(encode, [raised]), false)

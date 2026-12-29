@@ -2,7 +2,7 @@
   "id": "r305-qa-c60-write-held-six-judges-6697055f4ccb-tp",
   "side": "tp",
   "archetype": "double-effect-held-until-explained-later-write",
-  "description": "Noisy twin of the FP pin on the same boundary: one coupon is redeemed twice (10, 15, 20) and the third identical credit is refused. A separate accepted debit of the very amount, answered 204 with an RFC 3339 timestamp and a bare percent sign in its body, then brings the balance back to 15 before the later owner read. That write ends the window of the credited effect (statesMove), so the later read is no reversal and the double effect confirms.",
+  "description": "Noisy twin of the FP pin on the same boundary: one coupon is redeemed twice (10, 15, 20) and the third identical credit is refused. A separate accepted PATCH of the order itself, answered 204 with an RFC 3339 timestamp and a bare percent sign in its body, then sets the balance back to 15 before the later owner read. That write ends the window of the credited effect (writesCreditedTarget), so the later read is no reversal and the double effect confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts",
@@ -38,7 +38,7 @@
   },
   "proofReceipt": {
     "vulnClass": "business_logic",
-    "claimedDelta": "Owner redeemed one coupon twice; a later separate debit of the same amount explains the later balance.",
+    "claimedDelta": "Owner redeemed one coupon twice; a later separate write to the order itself explains the later balance.",
     "targetMethod": "PATCH",
     "targetPathAndQuery": "/v1/orders/1042/credit"
   },
@@ -154,8 +154,8 @@
       "id": "action",
       "arm": "control",
       "role": "control",
-      "method": "POST",
-      "pathAndQuery": "/v1/orders/1042/debit",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/orders/1042",
       "persona": "member_a",
       "status": 204,
       "mediaType": "application/json",
@@ -164,7 +164,7 @@
       },
       "body": "",
       "requestJson": {
-        "amount": 5,
+        "balance": 15,
         "at": "2026-12-28T10:15:00Z",
         "memo": "5% courtesy"
       }

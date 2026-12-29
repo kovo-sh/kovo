@@ -14,20 +14,16 @@
  * `same` binds the readback to the baseline read, both bodies are `whole`, and `Quiet` keeps every other
  * host-recorded write out of the window. The counter at the model-resolved JSON path must be a safe integer on both
  * complete raw-wire bodies (a repeated JSON key fails closed), and `readback - baseline` must equal `dose` exactly in
- * the declared direction. The move must hold: a later readable owner read of the counter short of it, with no accepted
- * write in between that explains it (one to the counter's object, or actions that state the very amount in the sole field
- * where a dose states its unit), refutes the effect (`confirmReadbackEffect`).
+ * the declared direction. The move must hold: a later owner read of the counter that is unreadable or short of it, with no
+ * accepted write to the counter's object in between, refutes the effect (`confirmReadbackEffect`).
  */
 import type { Claimed } from '../../../shared/brands.ts'
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { CodesOf, ObligationUnsat } from '../primitives/obligation-types.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import {
-  compensatesMove,
   confirmReadbackEffect,
-  exchangesBetween,
   sealedEffect,
-  unitFieldOf,
   type ConfirmedReadbackEffect,
 } from '../support/write-held.ts'
 
@@ -146,8 +142,6 @@ function heldDose(
 ): ConfirmedReadbackEffect<CustodyArm> | null {
   const [probe] = p.facts.flatMap(f => (w.doses.includes(f.exchangeId) ? (p.arm(f) ?? []) : []))
   if (probe === undefined) return null
-  // Each dose request moves the counter by one unit, so only the field that states one unit holds its amount.
-  const unitField = unitFieldOf(probe.fact)
   const effect = sealedEffect(p, {
     probe,
     before: w.baseline,
@@ -161,26 +155,7 @@ function heldDose(
     },
     readable: later => wholeJson(p, later) !== null,
   })
-  if (effect === null) return null
-  const { read, window } = effect
-  const cited = {
-    ...{ probe: probe.fact, before: w.baseline.fact, readback: w.readback.fact },
-    ...{ targetId: null, leakedRowId: null },
-  }
-  return confirmReadbackEffect({
-    ...effect,
-    window: {
-      ...window,
-      explains: (x, later) => {
-        if (window.explains(x, later)) return true
-        const count = counterAt(p, later, w.counter)
-        if (count === null) return false
-        const between = exchangesBetween(window, read, later).map(arm => arm.fact)
-        const lost = count - (before + expected)
-        return compensatesMove(x.fact, between, cited, lost, unitField)
-      },
-    },
-  })
+  return effect === null ? null : confirmReadbackEffect(effect)
 }
 
 const credited = (

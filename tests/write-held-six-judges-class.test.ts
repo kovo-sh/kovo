@@ -2,7 +2,8 @@
 /**
  * R3-05 six-judge class: a judge that credits an effect from one readback must also ask whether a later answer to the
  * same read still shows it (`confirmReadbackEffect`, `src/server/kernel/support/write-held.ts`). A clean app may show a
- * pending change once and then drop it. The three judges with held proofs of their own (auth bypass, count dose, repeated
+ * pending change once and then drop it. A later answer that cannot be read (refused, not found, failed or cut) fails
+ * closed, as it does in `writeHeld`. The three judges with held proofs of their own (auth bypass, count dose, repeated
  * transition) are pinned in their files; this one pins the webhook (`c60-ab01e7c82d`), the anonymous persistence
  * (`c60-0a7e94ea7d`) and the mixed race (`c60-b6c7994e25`), the shared function, its type and its static guard.
  */
@@ -25,7 +26,6 @@ import {
   confirmReadbackEffect,
   type ConfirmedReadbackEffect,
   recordedFact,
-  statesMove,
   writesCreditedTarget,
 } from '../src/server/kernel/support/write-held.ts'
 import { assessBusinessLogicImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
@@ -95,11 +95,11 @@ describe('webhook delivery readback (c60-ab01e7c82d)', () => {
     assert.equal(binds([remove(`${LIST}/${row.id}`, 403), gone]), false)
     assert.equal(binds([remove(`${LIST}/evt_other001`, 204), gone]), false)
   })
-  test('TP: a later refused, failed or unparsed answer says nothing (recall-c631b296e1)', () => {
+  test('REJECT: a later unparsed answer never shows the delivery held; the adapter re-reads only a 2xx', () => {
     for (const status of [401, 404, 429, 503])
       assert.equal(binds([list('later', 5, [], { status, json: { error: 'no' } })]), true)
     const cut = { json: undefined, body: '{"data":[' }
-    assert.equal(binds([list('later', 5, [], cut)]), true)
+    assert.equal(binds([list('later', 5, [], cut)]), false)
   })
   test('TP: another reader or another page says nothing', () => {
     const peer = {
@@ -183,9 +183,9 @@ describe('anonymous persistence (c60-0a7e94ea7d)', () => {
     return prgPersistenceWitness(all, probe, target, isRead, []).kind === 'persisted'
   }
   const link = (id: number, text: string) => `<a href="${PAGE}/${id}">${text}</a>`
-  test('TP: a server-rendered row names its record by the item link that shows the value (recall-e53bf073c9)', () => {
+  test('sound limit: a server-rendered row names no record, even by an item link that shows the value', () => {
     const row = `<table><tr><td>${link(41, CANARY)}</td><td>${link(41, 'Open')}</td></tr></table>`
-    assert.equal(pageCleaned(row, 41), true)
+    assert.equal(pageCleaned(row, 41), false)
     assert.equal(pageCleaned(row, 40), false)
   })
   test('REJECT: a page that ties the submission to no one row names none', () => {
@@ -203,9 +203,9 @@ describe('anonymous persistence (c60-0a7e94ea7d)', () => {
     for (const [name, body] of Object.entries(pages))
       assert.equal(pageCleaned(body, 40), false, name)
   })
-  test('TP: a later refused or unparsed answer says nothing (recall-c631b296e1)', () => {
+  test('REJECT: a later unparsed answer never shows the submission held; the witness re-reads only a 2xx', () => {
+    assert.equal(persists([rows('later', 5, [], { json: undefined, body: '{"items":[' })]), false)
     assert.equal(persists([rows('later', 5, [], { status: 503 })]), true)
-    assert.equal(persists([rows('later', 5, [], { json: undefined, body: '{"items":[' })]), true)
   })
 })
 
@@ -322,8 +322,8 @@ describe('mixed race (c60-b6c7994e25)', () => {
     )
     assert.equal(verdict([reset, profile('later', 6, [P1], 1400)]).confirmed, true)
   })
-  test('TP: a later refused answer says nothing (recall-c631b296e1)', () => {
-    assert.equal(verdict([profile('later', 5, [], 1300, 503)]).confirmed, true)
+  test('REJECT: a later failed answer never shows the effects held', () => {
+    assert.equal(verdict([profile('later', 5, [], 1300, 503)]).confirmed, false)
   })
 })
 
@@ -352,8 +352,8 @@ describe('repeated transition (c60-6da250952a): what explains a reversed double 
   }
   const reversed = read('later', 8, wallet(90))
 
-  test('TP: a credit of the very amount, or a write to the wallet itself', () => {
-    assert.equal(confirms([act('credit', 6, 'credit', { amount: 10 }), reversed]), true)
+  test('TP: a write to the wallet itself; a credit of the very amount is a sound limit', () => {
+    assert.equal(confirms([act('credit', 6, 'credit', { amount: 10 }), reversed]), false)
     const put = { method: 'PUT', pathAndQuery: WALLET }
     assert.equal(confirms([act('edit', 6, '', { balance: 90 }, put), reversed]), true)
   })
@@ -363,44 +363,22 @@ describe('repeated transition (c60-6da250952a): what explains a reversed double 
     const refused = { status: 409, json: { error: 'no' } }
     assert.equal(confirms([act('credit', 6, 'credit', { amount: 10 }, refused), reversed]), false)
   })
-  test('split credits explain the move only when all accepted ones add up to it (recall-b30c5e1e01)', () => {
+  test('sound limit: split credits explain nothing, whatever they add up to', () => {
     const credit = (at: number, amount: unknown, over = {}) =>
       act(`credit-${at}`, at, 'credit', { amount }, over)
-    assert.equal(confirms([credit(5, '4.5'), credit(6, 5.5), reversed]), true)
+    assert.equal(confirms([credit(5, '4.5'), credit(6, 5.5), reversed]), false)
     assert.equal(confirms([credit(5, 4), credit(6, 5), reversed]), false)
     const refused = { status: 409, json: { error: 'no' } }
     assert.equal(confirms([credit(5, 5), credit(6, 5, refused), reversed]), false)
     assert.equal(confirms([credit(5, 5), credit(9, 5), reversed]), false, 'sent after the read')
     assert.equal(confirms([credit(5, 5), credit(6, 'five'), reversed]), false)
   })
-  test('statesMove: further debits never compensate a balance that rose', () => {
-    const fact = (s: ImpactStep) => {
-      const built = recordedFact(s)
-      assert.ok(built)
-      return built
-    }
-    const headers = { requestHeaders: JSON_TYPE }
-    const more = (at: number, amount: number) =>
-      fact(act(`more-${at}`, at, 'debit', { amount, note: `n${at}` }, headers))
-    const round = {
-      probe: fact(act('second', 3, 'debit', { amount: 10 }, headers)),
-      ...{ before: fact(read('mid', 2, wallet(90))), readback: fact(read('after', 4, wallet(80))) },
-      ...{ targetId: 'w-1', leakedRowId: null },
-    }
-    const explains = (...amounts: readonly number[]): boolean => {
-      const between = amounts.map((amount, i) => more(5 + i, amount))
-      return between.some(w => statesMove(w, between, round, 10))
-    }
-    assert.equal(explains(5, 5), false)
-    assert.equal(explains(10), false)
-    assert.equal(explains(-10), true, 'a negative debit gives it back')
-  })
   test('REJECT: a numeral in a field that is not the amount, or an action on another wallet', () => {
     assert.equal(confirms([act('note', 6, 'notes', { text: '10' }), reversed]), false)
     const sibling = { pathAndQuery: '/api/wallets/w-2/credit' }
     assert.equal(confirms([act('credit', 6, 'credit', { amount: 10 }, sibling), reversed]), false)
   })
-  test('a deleted row explains only its own loss (recall-259727434d)', () => {
+  test('no deleted row explains the loss of a created one, its own delete included (a sound limit)', () => {
     const COUPON = '/api/coupons/c-1'
     const list = (id: string, at: number, ids: readonly string[]) => {
       const json = { id: 'c-1', redemptions: ids.map(row => ({ id: row, amount: 10 })) }
@@ -429,19 +407,20 @@ describe('repeated transition (c60-6da250952a): what explains a reversed double 
         allTranscriptSteps: steps,
       }).evidence.repeatedTransition
     }
-    assert.equal(holds(['r2'], ['r0', 'r1']), true)
-    assert.equal(holds(['r1', 'r2'], ['r0']), true)
+    assert.equal(holds(['r2'], ['r0', 'r1']), false)
+    assert.equal(holds(['r1', 'r2'], ['r0']), false)
     assert.equal(holds(['r1'], ['r0']), false, 'the app dropped r2 itself')
     assert.equal(holds(['r1'], ['r0', 'r1']), false, 'r1 is still there and r2 is not')
     assert.equal(holds(['r0'], ['r0', 'r1']), false, 'the delete names a sibling')
   })
-  test('TP: a further debit, or a later refused read, leaves the double effect standing', () => {
+  test('TP: a further debit leaves the double effect standing; a later failed or gone read does not', () => {
     assert.equal(confirms([read('later', 8, wallet(70))]), true)
-    assert.equal(confirms([read('later', 8, { error: 'busy' }, 503)]), true)
+    assert.equal(confirms([read('later', 8, { error: 'busy' }, 503)]), false)
+    assert.equal(confirms([read('later', 8, { error: 'gone' }, 404)]), false)
   })
 })
 
-describe('a write to the record the probe wrote and the readback shows (recall-3cb592a9af)', () => {
+describe('sound limit: a write to the record the probe wrote, which another path reads back (recall-3cb592a9af)', () => {
   const fact = (over: Partial<ImpactStep>) => {
     const built = recordedFact(step('x', 0, over))
     assert.ok(built)
@@ -460,7 +439,7 @@ describe('a write to the record the probe wrote and the readback shows (recall-3
 
   test('by the path both wrote', () => {
     const probe = send('/api/users/7', { name: 'new' })
-    assert.equal(explains(probe, send('/api/users/7', { name: 'old' })), true)
+    assert.equal(explains(probe, send('/api/users/7', { name: 'old' })), false)
     assert.equal(explains(probe, send('/api/users/8', { name: 'old' })), false)
     assert.equal(explains(probe, send('/api/users/7?dryRun=true', { name: 'old' })), false)
     assert.equal(explains(probe, send('/api/users/7', { name: 'old' }, 403)), false)
@@ -468,7 +447,7 @@ describe('a write to the record the probe wrote and the readback shows (recall-3
   })
   test('by the own-id argument both sent', () => {
     const probe = send('/api/users/update', { id: 7, name: 'new' })
-    assert.equal(explains(probe, send('/api/users/update', { id: 7, name: 'old' })), true)
+    assert.equal(explains(probe, send('/api/users/update', { id: 7, name: 'old' })), false)
     assert.equal(explains(probe, send('/api/users/update', { id: 8, name: 'old' })), false)
     assert.equal(explains(probe, send('/api/users/update', { id: 8, age: 7 })), false)
   })
@@ -499,7 +478,8 @@ describe('confirmReadbackEffect', () => {
   test('the window end decides', () => {
     assert.equal(confirm([])?.read, READ)
     assert.ok(confirm([{ at: 2, value: 'new' }]))
-    assert.ok(confirm([{ at: 2, value: null }]))
+    assert.equal(confirm([{ at: 2, value: null }]), null, 'an unreadable later answer')
+    assert.ok(confirm([{ at: 3, value: null }], 2), 'TP: a write in between explains it')
     assert.equal(confirm([{ at: 2, value: 'old' }]), null)
     assert.equal(confirm([{ at: 1, value: 'old' }]), null, 'a concurrent read counts as later')
   })

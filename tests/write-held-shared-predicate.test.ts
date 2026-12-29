@@ -148,12 +148,14 @@ describe('per-write headers never select a resource (recall-7833be7a19)', () => 
     'If-Modified-Since': 'Sun, 27 Dec 2026 00:00:00 GMT',
     'If-Unmodified-Since': 'Sun, 27 Dec 2026 00:00:00 GMT',
     Prefer: 'return=minimal',
-    'Idempotency-Key': 'k-1',
   }
   test('TP: a later write carrying any of them still ends the window', () => {
     for (const [name, value] of Object.entries(PER_WRITE))
       assert.equal(held([edit({ [name]: value }), REVERTED]), true, name)
     assert.equal(held([edit(PER_WRITE), REVERTED]), true)
+  })
+  test('sound limit: a later write under an idempotency key explains nothing', () => {
+    assert.equal(held([edit({ 'Idempotency-Key': 'k-1' }), REVERTED]), false)
   })
   test('FP: beside one, another selector header, query, id case or child still addresses a sibling', () => {
     assert.equal(held([edit({ ...PER_WRITE, 'X-Env': 'staging' }), REVERTED]), false)

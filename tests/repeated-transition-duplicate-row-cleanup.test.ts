@@ -1,10 +1,10 @@
 // @kernel
 /**
- * Repeated transition: a tester's cleanup DELETE of the duplicate row explains the later, shorter readback.
+ * Repeated transition: no cleanup DELETE of a created row explains a later, shorter readback (an accepted sound limit).
  *
  * A single-use coupon is redeemed twice by identical requests and one owner reads one, two, then three redemption rows.
- * The tester then deletes the row the duplicate created and reads the coupon once more. The double redemption was real:
- * the recorded DELETE took the row away, not the app. The clean twins have no such write (the app dropped the
+ * The tester then deletes the row the duplicate created and reads the coupon once more. The kernel counts no rows across
+ * attempts, so that round fails closed; a write to the coupon itself still ends the window. The clean twins have no such write (the app dropped the
  * duplicate itself) or no duplicate at all (the app answered the replay with the first row).
  */
 import assert from 'node:assert/strict'
@@ -37,6 +37,10 @@ const redeem = (id: string, row: string): Draft => ({
   ...{ id, arm: 'probe', method: 'POST', path: ROWS, status: 201 },
   ...{ json: { id: row }, requestJson: { amount: 10 } },
 })
+const edit: Draft = {
+  ...{ id: 'edit', arm: 'control', method: 'PATCH', path: COUPON, status: 200 },
+  ...{ json: { id: 'c-1' }, requestJson: { redemptions: ['r0', 'r1'] } },
+}
 const remove = (row: string, status = 204): Draft => ({
   ...{ id: `delete-${row}`, arm: 'control', method: 'DELETE', path: `${ROWS}/${row}`, status },
   json: status === 204 ? null : { error: 'not_found' },
@@ -87,12 +91,16 @@ describe('repeated transition: a double redemption whose duplicate row is cleane
     confirms(DOUBLE)
   })
 
-  test('TP twin: a cleanup DELETE of the row the duplicate created explains the shorter later read', () => {
-    confirms([...DOUBLE, remove('r2'), read('later', ['r0', 'r1'])])
+  test('TP twin: a write to the coupon itself explains the shorter later read', () => {
+    confirms([...DOUBLE, edit, read('later', ['r0', 'r1'])])
   })
 
-  test('TP twin: a cleanup DELETE of the row the first redemption created explains it too', () => {
-    confirms([...DOUBLE, remove('r1'), read('later', ['r0', 'r2'])])
+  test('sound limit: a cleanup DELETE of the row the duplicate created explains nothing', () => {
+    rejects([...DOUBLE, remove('r2'), read('later', ['r0', 'r1'])])
+  })
+
+  test('sound limit: nor does one of the row the first redemption created', () => {
+    rejects([...DOUBLE, remove('r1'), read('later', ['r0', 'r2'])])
   })
 })
 

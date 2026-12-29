@@ -31,26 +31,20 @@
  *
  * A `2xx` alone never shows that a write touched a row: one whose own response attests an effect on none (a zero
  * `Content-Range` total, an empty representation, a delete's zero or `false` receipt) ends no window ({@link attestsNoRow}).
+ *
+ * Only a write the wire ties to the credited object ends a window. An inline clean-up known only by a page's markup, by an
+ * amount it states, by the shape of a listing or by the vocabulary of its answer explains nothing: such a round fails closed.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
-import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
-import { decodeHtmlWireCharRefs } from '../../core/http/html-wire-codec.ts'
-import { ENVELOPE_SLOT_FOLD } from '../../protocol/operation-ir.ts'
 import { foldOutcome, writeAccepted } from '../../protocol/wire-outcome.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
-import {
-  boundedCanonicalJson,
-  collectJsonLeavesBounded,
-  type JsonLeaf,
-  leafVisitor,
-  walkJsonBounded,
-} from './bounded-json-walk.ts'
+import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
 import {
   credentialFreeDenial,
@@ -61,8 +55,7 @@ import {
 } from './delete-held.ts'
 import { foldIdentityText } from './entity-handle.ts'
 import { bindEvidence, operationBindingSuffix, operationRequirement } from './evidence-binding.ts'
-import { htmlElementSpans, type HtmlElementSpan } from './html-element-spans.ts'
-import { principalPlanesOf, sealedResponseJsonReadings } from './principal-planes.ts'
+import { sealedResponseJsonReadings } from './principal-planes.ts'
 import {
   credentialHeaderEntries,
   nonCredHeadersMatch,
@@ -114,28 +107,16 @@ export interface RowCleanupClaim<A extends SealedArm> extends WriteHeldClaim<A> 
   readonly deletesRow: (x: A, id: string) => boolean
 }
 
-/** The preferences under which an accepted write still commits: response forms, counts, an upsert merge, a commit. */
-// @syntactic-regex: rfc RFC 7240 §4.2 `return` and the PostgREST `Prefer` tokens — closed set.
-const COMMITTED_WRITE_PREFERENCES: ReadonlySet<string> = new Set([
-  'return=minimal',
-  'return=representation',
-  'return=headers-only',
-  'count=exact',
-  'count=planned',
-  'count=estimated',
-  'count=none',
-  'resolution=merge-duplicates',
-  'missing=default',
-  'tx=commit',
-])
-
 /**
- * Every RFC 7240 preference of one `Prefer` / `Preference-Applied` value leaves the write committed (`recall-ee253ad20c`).
- * Any other one may change what the write does (a rollback, a dry run, deferred processing, a duplicate ignored), so a
- * write under it never provably committed: an unknown or parameterized (`;`) preference is never read as harmless.
+ * Every preference of one `Prefer` / `Preference-Applied` value is an RFC 7240 §4.2 response form, so the write commits. Any
+ * other one may change what the write does (a rollback, a dry run, deferred processing, a duplicate ignored), so a write
+ * under it never provably committed.
  */
 const committedWritePreferences = (value: string): boolean =>
-  value.split(',').every(p => COMMITTED_WRITE_PREFERENCES.has(p.trim().toLowerCase()))
+  value.split(',').every(p => {
+    const preference = p.trim().toLowerCase()
+    return preference === 'return=minimal' || preference === 'return=representation'
+  })
 
 /** No RFC 9110 §14.4 `Content-Range` in `value` counts a complete length of zero (an exact count of the rows written). */
 const countsSomeRow = (value: string): boolean =>
@@ -241,14 +222,14 @@ export interface EffectWindow<X> {
   readonly precedes: (a: X, b: X) => boolean
   /** `x` may be the credited read sent again by the same reader (veto polarity). */
   readonly mayReread: (x: X) => boolean
-  /** `x` was answered whole and readable. A refused, failed, cut or unparsed answer says nothing of the effect. */
+  /** `x` was answered whole and readable, so the credit's reading applies to it. Any other answer never holds the effect. */
   readonly readable: (x: X) => boolean
   /** The accepted write `w` provably explains that `later` no longer shows the effect (credit polarity). */
   readonly explains: (w: X, later: X) => boolean
 }
 
 /** The exchanges the host order proves to lie between two reads of the round. */
-export const exchangesBetween = <X>(
+const exchangesBetween = <X>(
   { round, precedes }: Pick<EffectWindow<X>, 'round' | 'precedes'>,
   read: X,
   later: X,
@@ -271,9 +252,9 @@ export interface ConfirmedReadbackEffect<X> {
 
 /**
  * THE one way to credit an effect from a readback (R3-05 six-judge class: `c60-ac9a888137`, `c60-012258f8c8`,
- * `c60-6da250952a`, `c60-ab01e7c82d`, `c60-0a7e94ea7d`, `c60-b6c7994e25`). `null` when a later readable answer to the
- * same read no longer shows it and no accepted write between the two explains the change. Unlike {@link writeHeld}, a
- * later answer that is not readable says nothing either way (`recall-c631b296e1`).
+ * `c60-6da250952a`, `c60-ab01e7c82d`, `c60-0a7e94ea7d`, `c60-b6c7994e25`). `null` when a later answer to the same read is
+ * unreadable (refused, not found, failed, cut or unparsed) or no longer shows it, and no accepted write between the two
+ * explains the change: fail closed, as {@link writeHeld} does.
  */
 export function confirmReadbackEffect<X>(
   effect: PersistedEffect<X>,
@@ -282,7 +263,7 @@ export function confirmReadbackEffect<X>(
   const held = heldToWindowEnd(read, {
     ...w,
     endedBefore: later => exchangesBetween(w, read, later).some(x => w.explains(x, later)),
-    holds: later => !w.readable(later) || shows(later),
+    holds: later => w.readable(later) && shows(later),
   })
   return held && shows(read) ? (Object.freeze({ read }) as ConfirmedReadbackEffect<X>) : null
 }
@@ -307,16 +288,15 @@ const sameResource = (a: FactExchange, b: FactExchange): boolean =>
   sameBasePath(a.pathAndQuery, b.pathAndQuery) && sameQueryReading(a.pathAndQuery, b.pathAndQuery)
 
 /**
- * RFC 9110 conditional headers and the idempotency key: they say how one write is applied, never which resource it
- * addresses (`recall-7833be7a19`). `Prefer` is one of them only by its value ({@link isPerWriteHeader}).
+ * RFC 9110 conditional headers: they say how one write is applied, never which resource it addresses
+ * (`recall-7833be7a19`). `Prefer` is one of them only by its value ({@link isPerWriteHeader}).
  */
-// @syntactic-regex: rfc RFC 9110 §13.1 preconditions and the `Idempotency-Key` field — closed set.
+// @syntactic-regex: rfc RFC 9110 §13.1 preconditions — closed set.
 const PER_WRITE_HEADERS: ReadonlySet<string> = new Set([
   'if-match',
   'if-none-match',
   'if-modified-since',
   'if-unmodified-since',
-  'idempotency-key',
 ])
 
 /** A header that never selects a resource: a {@link PER_WRITE_HEADERS} one, or a `Prefer` that leaves the write committed. */
@@ -381,79 +361,12 @@ const ownIdsOf = (record: Record<string, unknown>): readonly string[] =>
     isRecordIdKey(k) && (typeof v === 'string' || typeof v === 'number') ? [String(v)] : [],
   )
 
-/** The HTML elements that hold one row of a listing. */
-// @syntactic-regex: wire-grammar WHATWG HTML §4.4.8 `li` and §4.9.8 `tr` — closed set
-const ROW_ELEMENTS: ReadonlySet<string> = new Set(['li', 'tr'])
-
-/** The id the link `s` of `page` names: an item directly or further below the page's own path (`null`: no item link). */
-function linkedItemOf(page: FactExchange, s: HtmlElementSpan): string | null {
-  const href = s.name === 'a' ? s.attributes.find(a => a.name === 'href')?.value : undefined
-  if (href === undefined) return null
-  let url: URL
-  try {
-    url = new URL(decodeHtmlWireCharRefs(href), new URL(page.pathAndQuery, page.origin))
-  } catch {
-    return null // an unparseable link names no item
-  }
-  const [base, at] = [segmentsOf(page), url.pathname.split('/').filter(Boolean)]
-  if (url.origin !== page.origin || !isPrefix(base, at)) return null
-  return at[base.length] ?? null
-}
-
-/** The whole text and elements of a server-rendered `page` (`null`: cut, unbalanced, or it sets its own link base). */
-function renderedPage(
-  page: FactExchange,
-): { readonly text: string; readonly spans: readonly HtmlElementSpan[] } | null {
-  const { response } = principalPlanesOf(page)
-  if (response.kind !== 'whole') return null
-  const spans = htmlElementSpans(response.text)
-  if (spans === null || spans.some(s => s.name === 'base')) return null
-  return { text: response.text, spans }
-}
-
-/**
- * The ids of the rows that show `canary` on a server-rendered `page` (`recall-e53bf073c9`), as its own links spell them
- * ({@link linkedItemOf}). Each occurrence of `canary` must sit in the text or attributes of an item link, or else in the
- * innermost row element, which must nest no other row, whose item links must all name one id, and one of whose item links
- * shows `canary` itself. `null` for a page {@link renderedPage} cannot read, or any occurrence that no row names (a flash
- * message beside the list). A link that shows no `canary`, or an id that another row links too, may be a reference to another
- * record, never the row's own for sure (a pending row that links a related contact, listed on no page the round read).
- */
-function linkedRowIdsOf(page: FactExchange, canary: string): readonly string[] | null {
-  const rendered = renderedPage(page)
-  if (rendered === null || canary === '') return null
-  const { text, spans } = rendered
-  const isRow = (s: HtmlElementSpan): boolean => ROW_ELEMENTS.has(s.name)
-  const holds = (outer: HtmlElementSpan, s: HtmlElementSpan): boolean =>
-    s.start >= outer.start && s.end <= outer.end
-  const links = spans.flatMap(s => {
-    const id = linkedItemOf(page, s)
-    return id === null ? [] : [{ s, id, inRow: spans.some(row => isRow(row) && holds(row, s)) }]
-  })
-  const ids = new Set<string>()
-  for (let at = text.indexOf(canary); at >= 0; at = text.indexOf(canary, at + 1)) {
-    const around = spans.filter(s => s.start <= at && at + canary.length <= s.end)
-    const holder = around.findLast(s => isRow(s) || links.some(l => l.s === s))
-    if (holder === undefined) return null
-    if (spans.some(s => s !== holder && holds(holder, s) && isRow(s))) return null
-    const named = new Set(links.flatMap(l => (holds(holder, l.s) ? [l.id] : [])))
-    if (named.size !== 1) return null
-    const [id] = [...named] as [string]
-    const row = around.findLast(isRow) ?? holder
-    if (links.some(l => l.id === id && l.inRow && !holds(row, l.s))) return null
-    if (!links.some(l => holds(row, l.s) && text.slice(l.s.start, l.s.end).includes(canary)))
-      return null
-    ids.add(id)
-  }
-  return ids.size > 0 ? [...ids] : null
-}
-
 /**
  * The own ids of every record that shows `canary` at `key` (`null`: at any key) in `readback`: the innermost object around
  * each such leaf.
  * `null` unless every JSON reading was walked whole, names the same non-empty id set, and gives each of those records
- * exactly one own id (a leaf outside any record, or a record with no id or several, names no row for sure). A
- * server-rendered page names its rows by their links ({@link linkedRowIdsOf}).
+ * exactly one own id (a leaf outside any record, or a record with no id or several, names no row for sure), so
+ * a server-rendered page names none.
  */
 export function canaryRowIdsOf(
   readback: FactExchange,
@@ -487,8 +400,7 @@ export function canaryRowIdsOf(
     return walked.kind === 'complete' && !ambiguous && ids.size > 0 ? ids : null
   }
   const json = jsonReadingsOf(readback)
-  // A page has no keys, so only a claim over any key reads one.
-  if (json === null) return key === null ? linkedRowIdsOf(readback, canary) : null
+  if (json === null) return null
   const [first, ...rest] = json.map(idsIn)
   if (!first) return null
   const agrees = rest.every(ids => ids?.size === first.size && [...ids].every(id => first.has(id)))
@@ -530,39 +442,6 @@ function createdRowId(
   return fresh.length === 1 ? fresh[0]! : null
 }
 
-/** The own ids of each outermost record of `root`, and whether a list holds a record beside or above one (`null`: cut). */
-function outermostRecords(
-  root: unknown,
-): { readonly records: readonly (readonly string[])[]; readonly listed: boolean } | null {
-  const records: (readonly string[])[] = []
-  let listed = Array.isArray(root)
-  const walked = walkJsonBounded(
-    root,
-    leafVisitor(() => undefined, {
-      onEntry: (_key, value) => {
-        if (Array.isArray(value) && value.some(x => x !== null && typeof x === 'object'))
-          listed = true
-        return 'descend'
-      },
-      skipObject: record => {
-        const own = ownIdsOf(record)
-        if (own.length > 0) records.push(own)
-        return own.length > 0
-      },
-    }),
-  )
-  return walked.kind === 'complete' ? { records, listed } : null
-}
-
-/**
- * The own ids of the sole outermost record of `root` when no list holds a record beside or above it (a list inside the
- * record never counts). `null` for a collection, for several records, for none, or when the walk was cut.
- */
-function singletonIds(root: unknown): readonly string[] | null {
-  const outer = outermostRecords(root)
-  return outer !== null && !outer.listed && outer.records.length === 1 ? outer.records[0]! : null
-}
-
 /**
  * The target's id as the wire spells it: the sole spelling of `hint` among the probe's path segments and decoded
  * arguments, else among the readback request's. `null` (no later write provably names it) when neither carries it, when
@@ -580,99 +459,6 @@ function wireTargetId(
     for (const only of spellings) return only
   }
   return null
-}
-
-/** The decoded markup and text runs of a server-rendered `page`, and its elements (`null`: {@link renderedPage} reads none). */
-function pageTextOf(page: FactExchange): {
-  readonly markup: string
-  readonly runs: readonly string[]
-  readonly spans: readonly HtmlElementSpan[]
-} | null {
-  const rendered = renderedPage(page)
-  if (rendered === null) return null
-  const runs = htmlDomTokens(rendered.text).tokens.flatMap(t => {
-    if (t.kind === 'text') return [decodeHtmlWireCharRefs(t.raw)]
-    return t.kind === 'rawText' ? [decodeHtmlWireCharRefs(t.text)] : []
-  })
-  return { markup: decodeHtmlWireCharRefs(rendered.text), runs, spans: rendered.spans }
-}
-
-/**
- * `w` puts back the text the probe replaced on one server-rendered record (`recall-3991293d0d`): it sends the probe's own
- * operation again, and the page before the probe is the readback with each text the probe sent replaced by the one `w`
- * sends in the same field. Both pages have the same elements and no row element ({@link ROW_ELEMENTS}), so nothing was
- * added or pushed off. Any other text of `w` may be a newer row on a page that shows only the newest one. The readback
- * must show the restored text nowhere, in any letter case: a page with a fixed number of slots whose entries share one text
- * reads the same whether the canary replaced that text or took a slot of its own.
- */
-function restoresPageText(
-  w: FactExchange,
-  readback: FactExchange,
-  probe: FactExchange,
-  before: FactExchange,
-): boolean {
-  if (!sameResource(w, probe) || !bindEvidence([operationRequirement(probe, w)]).bound) return false
-  const [was, now] = [pageTextOf(before), pageTextOf(readback)]
-  if (was === null || now === null || !sameResource(before, readback)) return false
-  const sameElements =
-    was.spans.length === now.spans.length &&
-    was.spans.every((s, i) => s.name === now.spans[i]!.name && !ROW_ELEMENTS.has(s.name))
-  if (!sameElements || was.runs.length !== now.runs.length) return false
-  const swaps = argLeavesOf(w).flatMap(l => {
-    const written = String(argLeafAt(probe, l.path)?.value ?? '')
-    const restored = String(l.value)
-    const isShown = written !== '' && now.runs.some(run => run.includes(written))
-    return isShown && restored && written !== restored ? [{ written, restored }] : []
-  })
-  const markup = now.markup.toLowerCase()
-  if (swaps.some(({ restored }) => markup.includes(restored.toLowerCase()))) return false
-  const undone = now.runs.map(run =>
-    swaps.reduce((text, { written, restored }) => text.replaceAll(written, () => restored), run),
-  )
-  return (
-    undone.every((run, i) => run === was.runs[i]) && now.runs.some((run, i) => run !== was.runs[i])
-  )
-}
-
-/**
- * `w` may only add a row beside the credited one: a `POST` where the readback lists records, after a probe that was refused
- * or that names no `target`, so its answer names no created row ({@link createdRowId} cannot tell the rows apart then). A
- * readback that was not found lists nothing, so the read `before` the probe says what its address holds
- * (`recall-1f6fa91021`). A server-rendered page may always be a listing when the round names no `target`, unless `w`
- * provably restores its text ({@link restoresPageText}).
- */
-function mayAddListedRow(
-  w: FactExchange,
-  readback: FactExchange,
-  probe: FactExchange,
-  before: FactExchange,
-  target: string | null,
-): boolean {
-  if (w.method !== 'POST' || (target !== null && !isRefusedExchange(probe))) return false
-  const gone = outcomeIsNotFound(foldStatus(readback.status)) && sameResource(before, readback)
-  const json = jsonReadingsOf(gone ? before : readback)
-  if (json !== null) return json.some(r => outermostRecords(r)?.listed !== false)
-  return target === null && !restoresPageText(w, readback, probe, before)
-}
-
-/**
- * The probe replaced a singleton in place and minted it a new row id (`recall-0fb4689cf4`): a REST `PUT` to the
- * readback's own path and query, where the read before it and the readback each show one unlisted record, the latter `created`.
- * The method alone proves nothing (a `PUT` may add a row to a collection), nor does the shape (a `POST` may add a row
- * to a log that shows its newest one). `created` is absent from `before` ({@link createdRowId}), so the record changed.
- */
-function replacedInPlace(
-  created: string,
-  readback: FactExchange,
-  probe: FactExchange,
-  before: FactExchange,
-): boolean {
-  if (probe.transport !== 'rest' || probe.method !== 'PUT') return false
-  if (![readback, before].every(r => sameResource(probe, r))) return false
-  const [was, now] = [before, readback].map(f => jsonReadingsOf(f)?.map(singletonIds))
-  return (
-    was?.every(ids => ids !== null) === true && now?.every(ids => ids?.includes(created)) === true
-  )
 }
 
 /** The id in `w`'s path when it is an item path directly below the readback's or the probe's own path, else `null`. */
@@ -699,109 +485,36 @@ function deletesCreatedRow(
 
 const HTTP_NO_CONTENT = 204
 
-/** Every record of `f`'s JSON readings under each of its own ids. */
-function recordsById(f: FactExchange): ReadonlyMap<string, readonly Record<string, unknown>[]> {
-  const byId = new Map<string, Record<string, unknown>[]>()
-  const collect = leafVisitor(() => undefined, {
-    skipObject: record => {
-      for (const id of ownIdsOf(record)) byId.set(id, [...(byId.get(id) ?? []), record])
-      return false
-    },
-  })
-  for (const root of jsonReadingsOf(f) ?? []) walkJsonBounded(root, collect)
-  return byId
-}
-
 const sameJson = (a: unknown, b: unknown): boolean => {
   const [x, y] = [boundedCanonicalJson(a), boundedCanonicalJson(b)]
   return x.kind === 'ok' && y.kind === 'ok' && x.value === y.value
 }
 
-/** An envelope member that states success by itself: `ok` / `success: true`, or an `error` that is `false` or zero. */
-const statesSuccess = (key: string, value: unknown): boolean => {
-  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
-  if (slot === 'ok' || slot === 'success') return value === true
-  return slot === 'error' && (value === false || value === 0 || value === '0')
-}
-
-/**
- * A member of `envelope` that reports no error, so it counts no rows: `error: false`, `errors: []`, or a zero `code`
- * beside a member that {@link statesSuccess}. Alone, a zero `code` may be the failure value (`1` for success). A member
- * that only `echoesRow` data (the `success` column of the row the answer names) states nothing of the write.
- */
-const reportsNoError = (
-  envelope: Record<string, unknown>,
-  key: string,
-  value: unknown,
-  echoesRow: (key: string, value: unknown) => boolean,
-): boolean => {
-  const slot = ENVELOPE_SLOT_FOLD.get(key.toLowerCase())
-  if (slot === 'errors') return Array.isArray(value) && value.length === 0
-  if (slot === 'error') return statesSuccess(key, value)
-  if (slot !== 'code' || (value !== 0 && value !== '0')) return false
-  return Object.entries(envelope).some(([k, v]) => statesSuccess(k, v) && !echoesRow(k, v))
-}
-
 /**
  * The response body of the accepted write `w` may attest that it touched no row: any reading of it is an empty list, or `w`
- * is a `DELETE` whose answer holds a zero, a `false` or an empty list anywhere, whatever its key (`{"deleted":0}`). Only
- * a member the `readback` shows alike on the record of the same own id is that row's own data (`"archived":false` of a
- * returned representation), never a receipt, and only when the answer returns that row whole: `{"id":7,"deleted":false}`
- * may be the receipt of a row that has a `deleted` column. The root object's own {@link reportsNoError} members are none
- * either. A cut body may hold one. An empty or non-JSON body attests nothing, nor does a `204` (RFC 9110 §15.3.5).
+ * is a `DELETE` whose answer holds a zero, a `false` or an empty list anywhere, whatever its key (`{"deleted":0}`). A cut
+ * body may hold one. An empty or non-JSON body attests nothing, nor does a `204` (RFC 9110 §15.3.5).
  */
-function attestsNoRow(w: FactExchange, readback: FactExchange): boolean {
+function attestsNoRow(w: FactExchange): boolean {
   if (w.status === HTTP_NO_CONTENT) return false
   const sealed = sealedResponseJsonReadings(w)
   if (sealed.kind === 'cut') return true
-  if (sealed.readings.some(r => Array.isArray(r) && r.length === 0)) return true
+  const isEmptyList = (value: unknown): boolean => Array.isArray(value) && value.length === 0
+  if (sealed.readings.some(isEmptyList)) return true
   if (w.method !== 'DELETE') return false
-  const shown = recordsById(readback)
-  return sealed.readings.some(root => {
-    const enclosing: Record<string, unknown>[] = []
-    let none = false
-    /** The shown records of the innermost answered object's own ids that hold this very member. */
-    const rowsShowing = (key: string, value: unknown): readonly Record<string, unknown>[] =>
-      ownIdsOf(enclosing.at(-1) ?? {}).flatMap(id =>
-        (shown.get(id) ?? []).filter(row => Object.hasOwn(row, key) && sameJson(row[key], value)),
-      )
-    const echoesRow = (key: string, value: unknown): boolean => rowsShowing(key, value).length > 0
-    const isRowData = (key: string, value: unknown): boolean => {
-      const answered = enclosing.at(-1) ?? {}
-      return rowsShowing(key, value).some(row =>
-        Object.keys(row).every(k => Object.hasOwn(answered, k)),
-      )
-    }
-    const walked = walkJsonBounded(
-      root,
-      leafVisitor(
-        value => {
-          if (value === 0 || value === '0' || value === false) none = true
-        },
-        {
-          onEntry: (key, value) => {
-            if (isRowData(key, value)) return 'skip'
-            const envelope = enclosing.at(-1)
-            if (
-              envelope !== undefined &&
-              envelope === root &&
-              reportsNoError(envelope, key, value, echoesRow)
-            )
-              return 'skip'
-            if (Array.isArray(value) && value.length === 0) none = true
-            return 'descend'
-          },
-          // Called on entry to every object, so it opens the record that `onObjectEnd` closes.
-          skipObject: record => {
-            enclosing.push(record)
-            return false
-          },
-          onObjectEnd: () => void enclosing.pop(),
-        },
-      ),
-    )
-    return none || walked.kind !== 'complete'
-  })
+  let none = false
+  const receipts = leafVisitor(
+    value => {
+      if (value === 0 || value === '0' || value === false) none = true
+    },
+    {
+      onEntry: (_key, value) => {
+        if (isEmptyList(value)) none = true
+        return 'descend'
+      },
+    },
+  )
+  return !sealed.readings.every(r => walkJsonBounded(r, receipts).kind === 'complete') || none
 }
 
 /**
@@ -819,7 +532,7 @@ const acceptedBesideReadback = (
   [readback, probe].some(c => sameSelectorHeaders(w, c)) &&
   writeAccepted(w).kind !== 'not_accepted' &&
   !w.hasTypedDenialError &&
-  !attestsNoRow(w, readback)
+  !attestsNoRow(w)
 
 /**
  * `w` is an accepted REST `DELETE` of the leaked row `id`, at its item path ({@link itemIdBelow}) and under a query the
@@ -837,85 +550,6 @@ const deletesLeakedRow = (
   [readback, probe].some(c => sameQueryReading(w.pathAndQuery, c.pathAndQuery)) &&
   segmentsOf(readback).at(-1) !== id &&
   itemIdBelow(w, readback, probe) === id
-
-/** Every scalar leaf of `f`'s decoded arguments (none when they were not read whole). */
-const argLeavesOf = (f: FactExchange): readonly JsonLeaf[] => {
-  const leaves = f.decodeSucceeded ? collectJsonLeavesBounded(f.args) : null
-  return leaves?.kind === 'ok' ? leaves.value : []
-}
-
-/** The scalar `f` sends at the argument path `path`. */
-const argLeafAt = (f: FactExchange, path: string): JsonLeaf | undefined =>
-  argLeavesOf(f).find(l => l.path === path)
-
-/** The place of a leaf, whatever list position its row holds: a listing may move a row between two reads. */
-// @syntactic-regex: wire-grammar the `[0]` list positions of a `JsonLeaf` path.
-const placeOf = (l: JsonLeaf): string => l.path.replace(/\[\d+\]/g, '[]')
-
-/**
- * `before` already held the record `row` at every place where the `readback` names it by own id (list positions apart), so
- * the probe changed that record and did not create it. An unread or server-rendered read shows no such place.
- */
-const heldRowBefore = (before: FactExchange, readback: FactExchange, row: string): boolean => {
-  const placesIn = (root: unknown): ReadonlySet<string> => {
-    const leaves = collectJsonLeavesBounded(root)
-    const named = leaves.kind === 'ok' ? leaves.value : []
-    return new Set(
-      named.flatMap(l => (isRecordIdKey(l.key) && String(l.value) === row ? [placeOf(l)] : [])),
-    )
-  }
-  const [was, now] = [before, readback].map(f => jsonReadingsOf(f)?.map(placesIn) ?? [])
-  const shown = [...new Set(now!.flatMap(places => [...places]))]
-  return (
-    shown.length > 0 &&
-    was!.length > 0 &&
-    was!.every(places => shown.every(place => places.has(place)))
-  )
-}
-
-/** The cited arms that say which record a later write changed. */
-type ShownRowArms = Pick<RecordedRound, 'probe' | 'before' | 'readback'>
-
-/**
- * `w` is an accepted write to the very record the probe wrote and the readback shows as `row`, whatever path reads it back
- * (`recall-3cb592a9af`: `PATCH /users/7` beside `GET /me`): both went to one resource whose path ends in `row`, or whose
- * same operation takes `row` in the same own-id argument. Where the probe may have created the record, `w` may be that
- * create sent again (a redelivery under one event id), which never explains why the record is gone: the read before the
- * probe must hold the record ({@link heldRowBefore}), unless both are a `PATCH` of its own path.
- */
-const rewritesShownRow = (
-  w: FactExchange,
-  { probe, before, readback }: ShownRowArms,
-  row: string,
-): boolean => {
-  if (!acceptedBesideReadback(w, readback, probe) || !sameResource(w, probe)) return false
-  const byPath = segmentsOf(probe).at(-1) === row
-  const patches = byPath && [w, probe].every(f => f.method === 'PATCH')
-  if (!patches && (before === null || !heldRowBefore(before, readback, row))) return false
-  if (byPath) return true
-  if (!bindEvidence([operationRequirement(probe, w)]).bound) return false
-  const named = (f: FactExchange): readonly string[] =>
-    argLeavesOf(f).flatMap(l => (isRecordIdKey(l.key) && String(l.value) === row ? [l.path] : []))
-  const own = named(probe)
-  return named(w).some(path => own.includes(path))
-}
-
-/**
- * `row` is the id of an item link on a server-rendered readback, and the page before the probe may have linked it already
- * while the probe never named it: the credited row may then only refer to that older record, whose own row a new one
- * pushed off the page.
- */
-const mayBeOlderRecord = ({ probe, before, readback }: ShownRowArms, row: string): boolean => {
-  if (before === null || jsonReadingsOf(readback) !== null) return false
-  const page = renderedPage(before)
-  if (page !== null && page.spans.every(s => linkedItemOf(before, s) !== row)) return false
-  return !segmentsOf(probe).includes(row) && argLeavesOf(probe).every(l => String(l.value) !== row)
-}
-
-/** `w` cleans up the row `row` the readback shows: it deletes it, or writes it again where the probe changed it. */
-const changesShownRow = (w: FactExchange, arms: ShownRowArms, row: string): boolean =>
-  (deletesLeakedRow(w, arms.readback, arms.probe, row) && !mayBeOlderRecord(arms, row)) ||
-  rewritesShownRow(w, arms, row)
 
 /**
  * The path prefix, strictly below the readback's own path, that names the item `target`: where the probe's path carries
@@ -941,8 +575,8 @@ function itemPathOf(
  * neither the readback nor the probe sent may address a sibling, whatever its path, and never names it
  * ({@link sameResource}); nor does any write whose selector headers are neither's ({@link sameSelectorHeaders}). The id is
  * `targetId` as the wire spells it ({@link wireTargetId}). A write that adds another row beside the target never names it:
- * the create the probe ran, run again, or a `POST` to the item's collection ({@link mayAddListedRow} when no answer names it).
- * A `PUT` that replaced a singleton in place adds none, whatever row id it minted ({@link replacedInPlace}).
+ * the create the probe ran, run again, or a `POST` to the item's collection. So a REST `POST` never names it when the round
+ * spells no target id, or when the probe was refused: no answer then says which row that id is.
  */
 function writesReadbackTarget(
   w: FactExchange,
@@ -953,21 +587,20 @@ function writesReadbackTarget(
 ): boolean {
   if (!acceptedBesideReadback(w, readback, probe)) return false
   const probesOperation = bindEvidence([operationRequirement(probe, w)]).bound
-  const created = probesOperation ? createdRowId(probe, before, readback) : null
-  if (created !== null && !replacedInPlace(created, readback, probe, before)) return false
+  if (probesOperation && createdRowId(probe, before, readback) !== null) return false
   const target = wireTargetId(targetId, probe, readback)
   if (w.transport === 'rest') {
+    if (w.method === 'POST' && (target === null || isRefusedExchange(probe))) return false
     const cited = [readback, probe]
     if (!cited.some(c => sameQueryReading(w.pathAndQuery, c.pathAndQuery))) return false
     const [at, base] = [segmentsOf(w), segmentsOf(readback)]
     const item = target === null ? null : itemPathOf(target, readback, probe)
-    const mayAdd = mayAddListedRow(w, readback, probe, before, target)
     if (sameBasePath(w.pathAndQuery, readback.pathAndQuery)) {
-      if (!cited.some(c => sameResource(w, c)) || mayAdd) return false
+      if (!cited.some(c => sameResource(w, c))) return false
       const listsItem = item?.length === base.length + 1 && isPrefix(item, segmentsOf(probe))
       return !(w.method === 'POST' && listsItem)
     }
-    if (isPrefix(base, at) && sameResource(w, probe) && !mayAdd) return true
+    if (isPrefix(base, at) && sameResource(w, probe)) return true
     if (item !== null && isPrefix(item, at)) return true
     if (deletesCreatedRow(w, readback, probe, before)) return true
   }
@@ -989,10 +622,21 @@ const commitsWrite = (w: FactExchange): boolean =>
   everyHeader(w.responseHeaders, 'content-range', countsSomeRow)
 
 /**
- * `w` may have put the object a delete `probe` removed back at `readback`'s own address: an accepted `PUT` / `POST` naming
- * it ({@link writesReadbackTarget}) under no preference that may leave it uncommitted ({@link committedWritePreferences}),
- * whose response counts no zero rows written ({@link countsSomeRow}). A `DELETE` never explains a served object, and a
- * partial update of one shows it lived.
+ * The address of `read` names the one object it serves: its last path segment is the spelling of a value in the served JSON
+ * record. A listing, or a page, names none, so a `POST` there may add a row beside the others.
+ */
+const namesServedObject = (read: FactExchange): boolean => {
+  const last = segmentsOf(read).at(-1)
+  const served = jsonReadingsOf(read)
+  if (last === undefined || served === null) return false
+  return served.every(r => !Array.isArray(r) && leafSpellings(r, last)?.has(last) === true)
+}
+
+/**
+ * `w` may have put the object a delete `probe` removed back where `before` served it and `readback` found nothing: an
+ * accepted, committed `PUT` to exactly that address under the readback's own selector headers, or a `POST` where that
+ * address names the object ({@link namesServedObject}, `recall-1f6fa91021`). A `DELETE` never explains a served object, and
+ * a partial update of one shows it lived.
  */
 export const recreatesTarget = (
   w: FactExchange,
@@ -1000,9 +644,11 @@ export const recreatesTarget = (
   probe: FactExchange,
   before: FactExchange,
 ): boolean =>
-  (w.method === 'PUT' || w.method === 'POST') &&
+  (w.method === 'PUT' || (w.method === 'POST' && namesServedObject(before))) &&
   commitsWrite(w) &&
-  writesReadbackTarget(w, readback, probe, before, null)
+  acceptedBesideReadback(w, readback, probe) &&
+  [w, before].every(x => sameResource(x, readback)) &&
+  sameSelectorHeaders(w, readback)
 
 /**
  * `later` is a request attested credential-free beside a credentialed `owner` that was answered not found, or refused in
@@ -1128,10 +774,9 @@ export function sealedEffect(
   })
   if (claim === null) return null
   const { leakedRowId: row } = c
-  const arms = { probe: c.probe.fact, before: c.before.fact, readback: c.read.fact }
   const ends = committedAfter(
     claim,
-    x => claim.writesTarget(x) || (row !== null && changesShownRow(x.fact, arms, row)),
+    x => claim.writesTarget(x) || (row !== null && claim.deletesRow(x, row)),
   )
   return {
     read: claim.readback,
@@ -1289,188 +934,4 @@ export const writesCreditedTarget = (w: FactExchange, r: RecordedRound): boolean
   commitsWrite(w) &&
   ((!mayCreateAgain(w, r) &&
     writesReadbackTarget(w, r.readback, r.probe, r.before ?? r.readback, r.targetId)) ||
-    (r.leakedRowId !== null && changesShownRow(w, r, r.leakedRowId)))
-
-/** `f` is an action directly below the readback's own path (`/wallets/7/credit` of `/wallets/7`). */
-const actsOn = (f: FactExchange, readback: FactExchange): boolean => {
-  const [at, base] = [segmentsOf(f), segmentsOf(readback)]
-  return at.length === base.length + 1 && isPrefix(base, at)
-}
-
-/** The amount a leaf states: a JSON number, or its plain decimal spelling (a form field, a quoted or padded amount). */
-const amountOf = ({ value }: JsonLeaf): number | null => {
-  if (typeof value === 'number') return value
-  // @syntactic-regex: rfc RFC 8259 §6 number without an exponent.
-  return typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value) : null
-}
-
-/** `a` and `b` are one amount, up to the rounding of a decimal balance. */
-const sameAmount = (a: number, b: number): boolean =>
-  Math.abs(Math.abs(a) - Math.abs(b)) <= 1e-9 * Math.max(1, Math.abs(b))
-
-/** `w` is another accepted action on the readback's object, beside the probe's own. */
-const actsBesideProbe = (w: FactExchange, r: RecordedRound): boolean =>
-  !replays(w, r.probe) &&
-  commitsWrite(w) &&
-  [w, r.probe].every(f => f.transport === 'rest' && actsOn(f, r.readback)) &&
-  acceptedBesideReadback(w, r.readback, r.probe)
-
-/** The amount `f` states at the argument path `path` (`null`: none there, or its arguments were not read whole). */
-const amountAt = (f: FactExchange, path: string): number | null => {
-  const leaf = argLeafAt(f, path)
-  return leaf === undefined ? null : amountOf(leaf)
-}
-
-/**
- * `w`, one of the writes `between` the credited read and a later one, compensates the very amount the value moved by
- * (`recall-b30c5e1e01`, `recall-a3862d6f15`): in one of the `fields` where the probe states its own amount, and in any
- * encoding, all accepted actions `between` on `w`'s path add up to it. The same number in any other field (a limit, a
- * page size) is no amount. An action that states none there, or an unread one among them, explains no move.
- */
-export function compensatesMove(
-  w: FactExchange,
-  between: readonly FactExchange[],
-  r: RecordedRound,
-  move: number,
-  fields: readonly string[],
-): boolean {
-  if (!Number.isFinite(move) || move === 0 || !actsBesideProbe(w, r)) return false
-  const actions = between.filter(x => sameResource(x, w) && actsBesideProbe(x, r))
-  return fields.some(path => {
-    const own = amountAt(r.probe, path)
-    if (own === null) return false
-    // An unread amount makes the sum `NaN`, which equals no move.
-    const sum = actions.reduce((total, x) => total + (amountAt(x, path) ?? Number.NaN), 0)
-    // On the probe's own endpoint the probe's sign moves the value further on, never back.
-    return sameAmount(sum, move) && !(sameResource(w, r.probe) && sum * own > 0)
-  })
-}
-
-/** The numbers `f` states in its arguments, a record's own id apart (`null`: its arguments were not read whole). */
-const statedNumbers = (f: FactExchange): readonly JsonLeaf[] | null => {
-  const leaves = f.decodeSucceeded ? collectJsonLeavesBounded(f.args) : null
-  if (leaves?.kind !== 'ok') return null
-  return leaves.value.filter(l => !isRecordIdKey(l.key) && amountOf(l) !== null)
-}
-
-/** Every number `f` answers, by {@link placeOf} (`null`: its JSON was not read whole). */
-const answeredNumbers = (f: FactExchange): readonly (readonly [string, number])[] | null => {
-  const walks = (jsonReadingsOf(f) ?? []).map(collectJsonLeavesBounded)
-  if (walks.length === 0) return null
-  const numbers: (readonly [string, number])[] = []
-  for (const walk of walks) {
-    if (walk.kind !== 'ok') return null
-    for (const leaf of walk.value) {
-      const n = amountOf(leaf)
-      if (n !== null) numbers.push([placeOf(leaf), n])
-    }
-  }
-  return numbers
-}
-
-/**
- * `move` may be the app taking back what the probe and its repeats added: it is no smaller than what one attempt changed in
- * some number of the readback (or a read is unread). A smaller loss leaves part of the repeated effect in place. A number is
- * compared with every one at its place, in any row: the credited row may have moved in the listing.
- */
-const mayUndoAttempts = ({ before, readback }: RecordedRound, move: number): boolean => {
-  const was = before === null ? null : answeredNumbers(before)
-  const now = answeredNumbers(readback)
-  if (was === null || now === null) return true
-  return now.some(([place, n]) =>
-    was.some(([at, m]) => {
-      const added = Math.abs(n - m)
-      return at === place && added > 0 && (Math.abs(move) >= added || sameAmount(added, move))
-    }),
-  )
-}
-
-/**
- * {@link compensatesMove} for a probe that states no amount at all, such as a coupon code (`recall-354cb7af94`): no field of
- * it says where an amount goes. So the accepted actions `between` must leave no choice: all of them were read, every number
- * they state sits in one field of `w`'s own endpoint, which is not the probe's, and those numbers add up to the move. A loss
- * of one attempt's worth or more never counts ({@link mayUndoAttempts}): the app voiding one grant or all of them looks the
- * same, and a setting may hold that number by chance.
- */
-function solelyStatesMove(
-  w: FactExchange,
-  between: readonly FactExchange[],
-  r: RecordedRound,
-  move: number,
-): boolean {
-  if (!Number.isFinite(move) || move === 0 || !actsBesideProbe(w, r)) return false
-  if (sameResource(w, r.probe) || mayUndoAttempts(r, move)) return false
-  const [field, ...others] = statedNumbers(w) ?? []
-  if (field === undefined || others.length > 0) return false
-  let sum = 0
-  for (const x of between.filter(b => actsBesideProbe(b, r))) {
-    const stated = statedNumbers(x)
-    if (stated === null) return false
-    const onEndpoint = sameResource(x, w)
-    if (stated.length !== (onEndpoint ? 1 : 0)) return false
-    // A number in another field than `w`'s makes the sum `NaN`, which equals no move.
-    if (onEndpoint) sum += amountAt(x, field.path) ?? Number.NaN
-  }
-  return sameAmount(sum, move)
-}
-
-/**
- * {@link compensatesMove} for a probe whose amount the judge does not know: any number it states may be it. A probe that was
- * read whole and states none is judged by {@link solelyStatesMove}.
- */
-export const statesMove = (
-  w: FactExchange,
-  between: readonly FactExchange[],
-  r: RecordedRound,
-  move: number,
-): boolean =>
-  statedNumbers(r.probe)?.length === 0
-    ? solelyStatesMove(w, between, r, move)
-    : compensatesMove(
-        w,
-        between,
-        r,
-        move,
-        argLeavesOf(r.probe).map(l => l.path),
-      )
-
-/**
- * The sole argument path where a unit-dose `probe` states one unit, a record's own id apart. None when it states no unit,
- * or states one in two fields: nothing on the wire then says which of them is the amount.
- */
-export function unitFieldOf(probe: FactExchange): readonly string[] {
-  const units = argLeavesOf(probe).filter(
-    leaf => !isRecordIdKey(leaf.key) && Math.abs(amountOf(leaf) ?? 0) === 1,
-  )
-  return units.length === 1 ? units.map(l => l.path) : []
-}
-
-/** One accepted attempt of a repeated write, between the reads around it. */
-export interface RecordedAttempt {
-  readonly before: FactExchange
-  readonly probe: FactExchange
-  readonly readback: FactExchange
-}
-
-/**
- * How many of the rows the `attempts` created ({@link createdRowId}) `later` lacks because a write `between` deleted exactly
- * that row (`recall-259727434d`). Zero when any of them is gone with no such delete: the app dropped that one itself.
- */
-export function cleanedUpRows(
-  attempts: readonly RecordedAttempt[],
-  between: readonly FactExchange[],
-  later: FactExchange,
-): number {
-  const shown = jsonReadingsOf(later)
-  if (shown === null) return 0
-  const gone = attempts.flatMap(({ probe, before, readback }) => {
-    const id = createdRowId(probe, before, readback)
-    const isGone = id !== null && shown.every(r => leafSpellings(r, id)?.size === 0)
-    return isGone ? [{ id, probe, readback }] : []
-  })
-  const isDeleted = ({ id, probe, readback }: (typeof gone)[number]): boolean =>
-    between.some(
-      w => !replays(w, probe) && commitsWrite(w) && deletesLeakedRow(w, readback, probe, id),
-    )
-  return gone.every(isDeleted) ? gone.length : 0
-}
+    (r.leakedRowId !== null && deletesLeakedRow(w, r.readback, r.probe, r.leakedRowId)))

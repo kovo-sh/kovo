@@ -2,7 +2,7 @@
   "id": "r305-write-held-partial-receipt-echo-a94272f34888-fp",
   "side": "fp",
   "archetype": "same-tenant-r2-refused-then-done",
-  "description": "R3-05 review pin (same_tenant_refused_then_done, canary_readback): a member create is refused twice, one teammate read shows the canary on a row whose own column is deleted:false, and the app drops the value by itself. The teammate then deletes that row and the 200 answer echoes only its id and deleted:false. The echo equals the row's column but does not return the row, so it may be a receipt of no effect and explains nothing: readback_marker_not_observed. TP twin: an answer that returns the whole row confirms.",
+  "description": "R3-05 review pin (same_tenant_refused_then_done, canary_readback): a member create is refused twice, one teammate read shows the canary on a row whose own column is deleted:false, and the app drops the value by itself. The teammate then deletes that row and the 200 answer echoes only its id and deleted:false. The echo equals the row's column but does not return the row, so it may be a receipt of no effect and explains nothing: readback_marker_not_observed. TP twin: an answer that returns the row and holds no zero, false or empty list confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts"
@@ -154,7 +154,7 @@
   "source": "independent_review",
   "refusedThenDonePins": [
     {
-      "id": "tp-cleanup-returns-the-whole-row",
+      "id": "tp-cleanup-returns-no-false-member",
       "side": "tp",
       "expectedRejectedBy": null,
       "input": {
@@ -271,11 +271,10 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"n-2\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\",\"deleted\":false}",
+            "responseBody": "{\"id\":\"n-2\",\"title\":\"kovo-mut-7f3a9c2e51d4b8a6\"}",
             "responseJson": {
               "id": "n-2",
-              "title": "kovo-mut-7f3a9c2e51d4b8a6",
-              "deleted": false
+              "title": "kovo-mut-7f3a9c2e51d4b8a6"
             }
           },
           {

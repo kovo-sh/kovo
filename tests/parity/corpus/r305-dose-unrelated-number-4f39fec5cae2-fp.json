@@ -2,7 +2,7 @@
   "id": "r305-dose-unrelated-number-4f39fec5cae2-fp",
   "side": "fp",
   "archetype": "r305-qa-write-held",
-  "description": "Counterexample to P0 kernel-r305-qa-write-held-cl-352bb2456edd-p0-4abcfd521d. Three credits of one unit move a wallet from 10 to 13 and the app then takes them back by itself. In between the owner saved an unrelated setting, a daily limit of 3, which happens to equal the dose. The number is not in the field where a credit states its amount, so the setting compensates nothing (compensatesMove in src/server/kernel/support/write-held.ts) and the later owner read of 10 refutes the dose: dose_not_held. A second FP pin puts the 3 in a field the credits also carry, beside the one that states their unit. The TP pin replaces the setting with an owner debit of 3 in the amount field, among a timestamp and a memo, and confirms.",
+  "description": "Counterexample to P0 kernel-r305-qa-write-held-cl-352bb2456edd-p0-4abcfd521d. Three credits of one unit move a wallet from 10 to 13 and the app then takes them back by itself. In between the owner saved an unrelated setting, a daily limit of 3, which happens to equal the dose. The setting is no write to the wallet itself, so it explains nothing (writesReadbackTarget in src/server/kernel/support/write-held.ts) and the later owner read of 10 refutes the dose: dose_not_held. A second FP pin puts the 3 in a field the credits also carry, beside the one that states their unit. The TP pin replaces the setting with an owner PATCH of the wallet itself, among a timestamp and a memo, and confirms.",
   "covers": {
     "files": [
       "src/server/kernel/causal/count-dose.ts",
@@ -211,7 +211,7 @@
     {
       "id": "dose-owner-debit-of-the-dose-tp",
       "side": "tp",
-      "note": "noisy clean twin: an accepted owner debit states the very dose in the amount field, so it explains the later balance",
+      "note": "noisy clean twin: an accepted owner write to the wallet itself resets its balance, so it explains the later balance",
       "request": {
         "family": "repeated_transition",
         "ledger": [
@@ -351,8 +351,8 @@
           },
           {
             "origin": "https://app-a.example.test",
-            "method": "POST",
-            "pathAndQuery": "/api/wallets/w-1/debit",
+            "method": "PATCH",
+            "pathAndQuery": "/api/wallets/w-1",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
@@ -360,7 +360,7 @@
               "cookie": "sid=owner",
               "content-type": "application/json"
             },
-            "requestBody": "{\"amount\":3,\"at\":\"2026-12-28T10:15:00Z\",\"memo\":\"5% courtesy\"}",
+            "requestBody": "{\"balance\":10,\"at\":\"2026-12-28T10:15:00Z\",\"memo\":\"5% courtesy\"}",
             "status": 200,
             "responseHeaders": {
               "content-type": "application/json"

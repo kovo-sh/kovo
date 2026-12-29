@@ -1,7 +1,8 @@
 /**
  * @kernel R3-05 rule 8 closed loop for P0 kernel-r305-qa-write-held-cl-352bb2456edd-p0-4abcfd521d: an accepted setting whose
  * number equals the dose excused a counter the app took back by itself. Clean-twin Family DM rebuilds that wire from the
- * confirming count-dose seeds; an action that states the dose where each dose states its unit still confirms.
+ * confirming count-dose seeds; only a write to the counter's own object explains the loss, and no action that states the dose
+ * does, a real compensation included (an accepted sound limit: the wire ties its number to no object).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -20,16 +21,19 @@ import { createKernel } from '../src/server/kernel/index.ts'
 const FAMILY = CLEAN_TWIN_MUTATORS.filter(
   m => mutatorCategoryOf(m.name) === 'r305_dm_dose_unrelated_number',
 )
-/** The seeds whose TP twin (a real compensation) confirms. */
+/** The seeds whose TP twin (a write to the counter's own object) confirms. */
 const SEEDS = loadAllCorpusSeeds().causal.filter(({ subject }) => {
-  const twin = dropDoseAfterAction(subject, R305_DM_COMPENSATION)
+  const twin = dropDoseAfterAction(subject, dose => ({ reset: dose }), 'counter_object')
   return twin.applied && evaluateFuzzSubject(twin.mutated).confirmed
 })
 
-test('@kernel Family DM: a real compensation confirms on a seed, an unrelated number on none', () => {
+test('@kernel Family DM: a write to the counter object confirms on a seed, an action that states a number on none', () => {
   assert.equal(FAMILY.length, R305_DM_VARIANTS.excuseDoseByUnrelatedNumber.length)
   assert.ok(SEEDS.length > 0, 'no confirming count-dose seed')
-  for (const { subject } of SEEDS)
+  for (const { subject } of SEEDS) {
+    const compensated = dropDoseAfterAction(subject, R305_DM_COMPENSATION)
+    assert.ok(compensated.applied)
+    assert.equal(evaluateFuzzSubject(compensated.mutated).confirmed, false, 'a stated amount')
     for (const m of FAMILY) {
       const r = m.mutate(subject)
       assert.ok(r.applied, String(m.variant))
@@ -37,6 +41,7 @@ test('@kernel Family DM: a real compensation confirms on a seed, an unrelated nu
       assert.equal(v.confirmed, false, String(m.variant))
       assert.match(String(v.rejectedBy), /^causal_effect_unwitnessed\b/, String(m.variant))
     }
+  }
 })
 
 for (const id of [

@@ -7,13 +7,11 @@
  * existing contact it may duplicate, under the submitted value. The app drops the held row by itself.
  */
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
 import { test } from 'node:test'
-import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { prgRounds } from './helpers/prg-html-round.ts'
 
-const base = loadCorpus(resolve(import.meta.dirname, '..')).find(
-  c => c.id === 'r305-prg-own-link-deleted-890f2c56afbd-tp',
-)!
+const { html: base, json: jsonRound } = prgRounds()
 const CANARY = '5e2b9d7a1c4f80e63b9a2d5c7f1e4a08@kovo-mint.invalid'
 const row = (id: number, text: string) => `<li><a href="/app/contacts/${id}">${text}</a></li>`
 const LIN = row(39, 'Lin')
@@ -39,10 +37,11 @@ test('control: the only read before the probe links record 41, so its delete exp
   assert.equal(v.confirmed, false, v.reason)
 })
 
-test('TP twin: record 41 is new when no read before the probe links it', () => {
+test('sound limit: a page names no row even when no read before the probe links it; a JSON list confirms', () => {
+  assert.equal(replayCase(jsonRound).confirmed, true, 'TP twin')
   for (const reads of [{ first: LIN }, { first: LIN, second: LIN + row(40, 'Grace owner-note') }]) {
     const v = replayCase(round(reads))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.confirmed, false, v.reason)
   }
 })
 

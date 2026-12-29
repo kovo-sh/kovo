@@ -1,11 +1,9 @@
 /**
  * @kernel
- * A host-randomized count dose stays proven after a compensating cleanup. Three refused-to-peers credits move an owner's
- * wallet 10 -> 13; the owner then debits the same 3 through the wallet's own action path and reads 10 again. That
- * accepted action states the very amount where the credit states its own, so it explains the change (`compensatesMove`).
- * Without it, or when it is refused, states another amount, or holds the number in an unrelated field, the later read
- * refutes the dose. Driven
- * through the sole facade (`createKernel().evaluateCausalProof`) on a real sealed ledger.
+ * A host-randomized count dose stays proven only while the counter holds. Three refused-to-peers credits move an owner's
+ * wallet 10 -> 13; a later owner read of 10 refutes the dose unless an accepted write to the wallet itself lies between.
+ * An action that states a number, a debit of the very dose included, is tied to no object by the wire, so it explains
+ * nothing (an accepted sound limit). Driven through the sole facade (`createKernel().evaluateCausalProof`) on a real sealed ledger.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -108,9 +106,10 @@ describe('count_dose: a compensating action on the same counter', () => {
     }
   })
 
-  test('TP: an accepted owner debit of the very dose explains the later read at the baseline', () => {
+  test('sound limit: an accepted owner debit of the very dose explains nothing', () => {
     const r = settle([...flawed, debit(200, 3), reread])
-    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.ok, false)
+    assert.equal(r.rejectCode, 'causal_effect_unwitnessed', JSON.stringify(r))
   })
 
   test('REJECT: the app refuses the credits, so the balance never moved', () => {
@@ -138,7 +137,7 @@ describe('count_dose: a compensating action on the same counter', () => {
     }
   })
 
-  test('TP: the owner debits the dose in two parts, beside an unrelated setting', () => {
+  test('sound limit: a debit of the dose in two parts explains nothing', () => {
     const settings = exchange(
       'owner',
       'POST',
@@ -149,7 +148,8 @@ describe('count_dose: a compensating action on the same counter', () => {
     )
     const part = (id: string, amount: number): Step => [id, act('owner', 'debit', 200, amount)]
     const r = settle([...flawed, part('d-1', 1), ['settings', settings], part('d-2', 2), reread])
-    assert.equal(r.ok, true, JSON.stringify(r))
+    assert.equal(r.ok, false)
+    assert.equal(r.rejectCode, 'causal_effect_unwitnessed', JSON.stringify(r))
   })
 
   test('REJECT: credits that state a unit in two fields do not say which one is the amount', () => {
@@ -159,9 +159,9 @@ describe('count_dose: a compensating action on the same counter', () => {
     assert.equal(r.rejectCode, 'causal_effect_unwitnessed', JSON.stringify(r))
   })
 
-  test("a record's own id is no amount: the debit still explains the change, the id never does", () => {
+  test("REJECT: neither a debit nor an action that states a record's own id explains the change", () => {
     const credits = round(200, 13, { itemId: 1 })
-    assert.equal(settle([...credits, debit(200, 3), reread]).ok, true)
+    assert.equal(settle([...credits, debit(200, 3), reread]).ok, false)
     const pin = exchange('owner', 'POST', `${WALLET}/pin`, 200, { ok: true }, { itemId: 3 })
     assert.equal(settle([...credits, ['pin', pin], reread]).ok, false, 'excused by the id')
   })

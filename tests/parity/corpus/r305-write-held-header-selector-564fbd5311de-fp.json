@@ -2,7 +2,7 @@
   "id": "r305-write-held-header-selector-564fbd5311de-fp",
   "side": "fp",
   "archetype": "r305-qa-write-held",
-  "description": "Independent R3-05 review counterexample to the fix of P0 kernel-r305-qa-write-held-re-038cdb468115-p0-63f4c9774c. The app selects the environment by a request header. It serves the value written to note 7301 under X-Env: prod to one owner readback and drops it. The owner then saves the same path under X-Env: staging, and a later owner read under X-Env: prod shows the old value. The later write addresses a sibling the round never named, so writeHeld (src/server/kernel/support/write-held.ts) must not end its window on it: readback_unstable. The TP pin saves the note under X-Env: prod, which does explain the old value, and confirms.",
+  "description": "Independent R3-05 review counterexample to the fix of P0 kernel-r305-qa-write-held-re-038cdb468115-p0-63f4c9774c. The app selects the environment by a request header. It serves the value written to note 7301 under X-Env: prod to one owner readback and drops it. The owner then saves the same path under X-Env: staging, and a later owner read under X-Env: prod shows the old value. The later write addresses a sibling the round never named, so writeHeld (src/server/kernel/support/write-held.ts) must not end its window on it: readback_unstable. The TP pin saves the note under X-Env: prod, which does explain the old value, and confirms. That save is a PATCH of the note, which mints no row.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts"
@@ -407,7 +407,7 @@
             "exchangeId": "later_write",
             "seq": 15,
             "origin": "https://app.example.test",
-            "method": "PUT",
+            "method": "PATCH",
             "pathAndQuery": "/api/notes/7301",
             "actorPersona": "owner",
             "status": 200,

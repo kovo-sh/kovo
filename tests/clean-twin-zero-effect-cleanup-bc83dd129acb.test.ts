@@ -88,6 +88,11 @@ test('@kernel clean twin: a zero receipt vetoes in any shape, beside the row or 
   assert.equal(verdictOf({ ok: true }, { 'Content-Range': 'items */0' }), DROPPED)
 })
 
+test('@kernel sound limit: a returned row whose own column is false may be a receipt', () => {
+  for (const body of [ROW, [ROW], { ...ROW, at: 1 }])
+    assert.equal(verdictOf(body), DROPPED, JSON.stringify(body))
+})
+
 test('@kernel TP twin: an answer that attests no zero effect still explains the missing row', () => {
   for (const body of [
     null,
@@ -95,9 +100,8 @@ test('@kernel TP twin: an answer that attests no zero effect still explains the 
     { ok: true },
     { deleted: 1 },
     { deleted: ['n-2'] },
-    ROW,
-    [ROW],
-    { ...ROW, at: 1 },
+    { id: ROW.id, title: ROW.title },
+    [{ id: ROW.id, title: ROW.title, at: 1 }],
   ])
     assert.equal(verdictOf(body), null, JSON.stringify(body))
   for (const range of ['*/1', '0-0/1', '0-0/*', '*/*'])

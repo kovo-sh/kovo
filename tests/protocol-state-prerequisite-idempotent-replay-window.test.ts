@@ -3,7 +3,8 @@
  * P0 kernel-r305-qa-recall-db70f3-bdde51b7fdd1-p0-b45e55cb39: a retry of an earlier write under its old idempotency key
  * runs nothing, yet it explained why a value the app served once was gone. A later write ends the write-held window only
  * when no replay may have answered it. The window claim itself, then the real prove host over a 127.0.0.1 app that keeps
- * an idempotency store. Synthetic apps only.
+ * an idempotency store. A key header the round's own requests lack may select another resource, so even a fresh one fails
+ * closed (an accepted sound limit); no key, or a fresh one in the body, still ends the window. Synthetic apps only.
  */
 import assert from 'node:assert/strict'
 import type { ServerResponse } from 'node:http'
@@ -79,11 +80,14 @@ describe('a later write ends the window only as its own execution (@kernel)', ()
     }).writesTarget(later)
   const setup = (key: string) => arm(1, 'PATCH', { role: 'user' }, key)
 
-  it('TP twin: a fresh key, no key, or a key first used later leaves the write its own execution', () => {
-    assert.equal(ends(restore()), true)
-    assert.equal(ends(restore(), [setup('k-0')]), true)
+  it('TP twin: no key leaves the write its own execution', () => {
+    assert.equal(ends(restore({ requestHeaders: {} })), true)
     assert.equal(ends(restore({ requestHeaders: {} }), [setup('k-1')]), true)
-    assert.equal(ends(restore(), [arm(8, 'PATCH', { role: 'user' }, 'k-1')]), true)
+  })
+  it('sound limit: a fresh key, or one first used later, ends nothing', () => {
+    assert.equal(ends(restore()), false)
+    assert.equal(ends(restore(), [setup('k-0')]), false)
+    assert.equal(ends(restore(), [arm(8, 'PATCH', { role: 'user' }, 'k-1')]), false)
   })
   it('FP twin: a key some request may have carried before it never does', () => {
     assert.equal(ends(restore(), [setup('k-1')]), false)
@@ -109,9 +113,12 @@ describe('a later write ends the window only as its own execution (@kernel)', ()
     assert.equal(ends(bodyKeyed(6, 'k-1'), [{ ...setup('k-0'), requestBody: '{"role":' }]), false)
   })
   it('FP twin: a response that attests a replay never does', () => {
-    const answered = (h: Headers) => restore({ responseHeaders: { ...JSON_HDR, ...h } })
+    const answered = (h: Headers) =>
+      restore({ requestHeaders: {}, responseHeaders: { ...JSON_HDR, ...h } })
     assert.equal(ends(answered({ 'Idempotent-Replayed': 'true' })), false)
-    assert.equal(ends(answered({ 'Idempotent-Replayed': 'false', 'Idempotency-Key': 'k-1' })), true)
+    assert.equal(ends(answered({ 'Idempotent-Replayed': 'false' })), true)
+    const echoed = { ...JSON_HDR, 'Idempotent-Replayed': 'false', 'Idempotency-Key': 'k-1' }
+    assert.equal(ends({ ...bodyKeyed(6, 'k-1'), responseHeaders: echoed }), true)
   })
 })
 
@@ -186,7 +193,7 @@ describe('an idempotent retry through the real prove host (loopback)', () => {
     const patch = (json: string, key: string | null = null) =>
       `kovo.user('member').fetch(kovo.args.base + '/account', { method: 'PATCH', json: ${json}` +
       `${key === null ? '' : `, headers: { 'Idempotency-Key': '${key}' }`} })`
-    const prove = (v: string, retryKey: string) =>
+    const prove = (v: string, retryKey: string | null) =>
       rt.kernel.runProofScript({
         oracle: 'authority_twin_mass_assign',
         script: [
@@ -211,7 +218,7 @@ describe('an idempotent retry through the real prove host (loopback)', () => {
           base: `/${v}`,
         },
       })
-    const vuln = await prove('vuln', 'restore-1')
+    const vuln = await prove('vuln', null)
     assert.equal(vuln.confirmed, true, JSON.stringify([vuln.reasonCode, vuln.hint]))
     const clean = await prove('flash', 'setup-1')
     assert.equal(clean.confirmed, false)

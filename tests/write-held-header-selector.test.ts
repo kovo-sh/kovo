@@ -47,11 +47,13 @@ test('FP: a write under another selector value, or under none, explains nothing'
     { 'x-env': 'prod', 'x-org': 'o2' },
   ]
   for (const selector of selectors)
-    assert.equal(confirms('PUT', { ...ORIGIN, ...JSON_TYPE, ...selector }), false)
+    for (const method of ['PUT', 'PATCH'])
+      assert.equal(confirms(method, { ...ORIGIN, ...JSON_TYPE, ...selector }), false)
 })
 test("TP twin: an owner write on the probe's or the readback's header plane ends the window", () => {
   const round = { ...ORIGIN, 'x-env': 'prod' }
-  assert.equal(confirms('PUT', { ...round, ...JSON_TYPE }), true)
+  assert.equal(confirms('PATCH', { ...round, ...JSON_TYPE }), true)
+  assert.equal(confirms('PUT', { ...round, ...JSON_TYPE }), false, 'sound limit: it mints a row')
   assert.equal(confirms('DELETE', round), true)
-  assert.equal(confirms('PUT', { ...round, ...JSON_TYPE, 'x-csrf-token': 'owner-token' }), true)
+  assert.equal(confirms('PATCH', { ...round, ...JSON_TYPE, 'x-csrf-token': 'owner-token' }), true)
 })

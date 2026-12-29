@@ -271,9 +271,8 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"code\":0,\"success\":true,\"message\":\"deleted\"}",
+            "responseBody": "{\"success\":true,\"message\":\"deleted\"}",
             "responseJson": {
-              "code": 0,
               "success": true,
               "message": "deleted"
             }
@@ -442,10 +441,9 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"n-2\",\"code\":0,\"success\":true}",
+            "responseBody": "{\"id\":\"n-2\",\"success\":true}",
             "responseJson": {
               "id": "n-2",
-              "code": 0,
               "success": true
             }
           },

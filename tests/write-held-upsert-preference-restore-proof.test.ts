@@ -1,8 +1,8 @@
 /**
  * @kernel
- * `recall-ee253ad20c`: an owner restore that upserts (`Prefer: resolution=merge-duplicates`) or asks for a count commits
- * like a plain one, so it explains why the probe's value is gone. A preference that may leave the write uncommitted, and
- * any parameterized or unknown one, still explains nothing. Synthetic app only.
+ * An owner restore under an RFC 7240 §4.2 `return=minimal` / `return=representation` preference commits like a plain one, so
+ * it explains why the probe's value is gone. Every other preference explains nothing: one that may leave the write
+ * uncommitted, a parameterized or unknown one, and a PostgREST token (`recall-ee253ad20c`, an accepted sound limit).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -91,7 +91,17 @@ const judge = (cases: Preferences, held: boolean): void => {
   }
 }
 
-test('TP: a restore under a preference that leaves it committed ends the window', () => {
+test('TP: a restore under an RFC 7240 response form ends the window', () => {
+  judge(
+    [
+      [null, null],
+      ['return=minimal', null],
+      ['Return=Representation', 'return=representation'],
+    ],
+    true,
+  )
+})
+test('sound limit: a restore under a PostgREST preference explains nothing', () => {
   judge(
     [
       ['resolution=merge-duplicates,return=representation', null],
@@ -105,7 +115,7 @@ test('TP: a restore under a preference that leaves it committed ends the window'
       ['missing=default', 'missing=default'],
       ['tx=commit', 'tx=commit'],
     ],
-    true,
+    false,
   )
 })
 test('FP: a restore that may have been rolled back, deferred or ignored explains nothing', () => {

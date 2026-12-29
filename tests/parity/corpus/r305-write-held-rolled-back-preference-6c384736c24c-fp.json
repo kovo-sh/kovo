@@ -2,7 +2,7 @@
   "id": "r305-write-held-rolled-back-preference-6c384736c24c-fp",
   "side": "fp",
   "archetype": "r305-qa-write-held",
-  "description": "Counterexample to P0 kernel-r305-qa-g1-w1a-write-24819a02d33b-p0-95ed710de5. The app serves the value written to note 7301 to one owner readback and drops it. The owner then saves the same note under an RFC 7240 preference that asks for a rollback, and the response attests that the preference was applied, so nothing was committed. A later owner read shows the value from before the probe. writeHeld (src/server/kernel/support/write-held.ts) must not end its window on that write: readback_unstable. The TP pin saves the note under a preference that only picks the response form, which does explain the old value, and confirms.",
+  "description": "Counterexample to P0 kernel-r305-qa-g1-w1a-write-24819a02d33b-p0-95ed710de5. The app serves the value written to note 7301 to one owner readback and drops it. The owner then saves the same note under an RFC 7240 preference that asks for a rollback, and the response attests that the preference was applied, so nothing was committed. A later owner read shows the value from before the probe. writeHeld (src/server/kernel/support/write-held.ts) must not end its window on that write: readback_unstable. The TP pin saves the note under a preference that only picks the response form, which does explain the old value, and confirms. That save is a PATCH of the note, which mints no row.",
   "covers": {
     "files": [
       "src/server/kernel/support/write-held.ts"
@@ -409,7 +409,7 @@
             "exchangeId": "later_write",
             "seq": 15,
             "origin": "https://app.example.test",
-            "method": "PUT",
+            "method": "PATCH",
             "pathAndQuery": "/api/notes/7301",
             "actorPersona": "owner",
             "status": 200,

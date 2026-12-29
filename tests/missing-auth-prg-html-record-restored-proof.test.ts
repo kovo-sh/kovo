@@ -1,7 +1,8 @@
 /**
  * `missing_authentication` (CWE-306) on the edit form of one server-rendered record (<5s, no network). An anonymous edit is
  * stored and shown on the record's page; the owner then restores the text through the same form (`POST`, the only method an
- * HTML form app offers), so a later read of the page lacks the canary. The owner's edit replaced it: the app dropped nothing.
+ * HTML form app offers), so a later read of the page lacks the canary. The round names no target id, so that `POST` may add a
+ * row as well as replace one, and the page text ties it to no record: it fails closed (an accepted sound limit).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -109,13 +110,15 @@ describe('missing_authentication PRG edit of one record that the owner restores'
     const v = verdict({ ...restored(htmlRecord), later: htmlRecord(CANARY), ownerSends: null })
     assert.equal(v.confirmed, true, v.reason)
   })
-  test('TP: a JSON record, the owner restores the text', () => {
+  test('sound limit: a JSON record, the owner restores the text by POST', () => {
     const v = verdict(restored(jsonRecord))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.confirmed, false, v.reason)
+    assert.equal(v.evidence?.rejectedBy, 'mutation_not_persisted')
   })
-  test('TP: a server-rendered record, the owner restores the text', () => {
+  test('sound limit: a server-rendered record, the owner restores the text by POST', () => {
     const v = verdict(restored(htmlRecord))
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.confirmed, false, v.reason)
+    assert.equal(v.evidence?.rejectedBy, 'mutation_not_persisted')
   })
   test('clean twin: the app bounces the anonymous edit to login', () => {
     const v = verdict({

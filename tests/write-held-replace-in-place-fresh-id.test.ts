@@ -1,7 +1,8 @@
 /**
  * @kernel
- * `recall-0fb4689cf4`: a `PUT` that replaces a singleton in place may answer with a new revision's row id. The same
- * `PUT` sent again names the same singleton, so it ends the write-held window. A create that adds a row beside the
+ * A `PUT` that replaces a singleton in place may answer with a new revision's row id. The wire does not tell it from a `PUT`
+ * that adds a row, so the same `PUT` sent again fails closed (`recall-0fb4689cf4`, an accepted sound limit); a `PATCH` or
+ * `DELETE` of the singleton's own path still ends the window. A create that adds a row beside the
  * others, sent again, names another row whatever its method: a value dropped beside it still rejects. Synthetic apps only.
  */
 import assert from 'node:assert/strict'
@@ -61,8 +62,12 @@ describe('a singleton whose PUT re-mints its row id', () => {
       send('PUT', PATH, row(id, text), { text }, status)
     const round = [read('r1', 'old'), put('r2', 'mark'), read('r2', 'mark')] as const
 
-    test(`TP twin: the same PUT sent again ends the window (${name})`, () => {
-      assert.equal(held(round, put('r3', 'old'), read('r3', 'old')), true)
+    test(`TP twin: a PATCH of the same path ends the window (${name})`, () => {
+      const patch = send('PATCH', PATH, row('r2', 'old'), { text: 'old' })
+      assert.equal(held(round, patch, read('r2', 'old')), true)
+    })
+    test(`sound limit: the same PUT sent again explains nothing (${name})`, () => {
+      assert.equal(held(round, put('r3', 'old'), read('r3', 'old')), false)
     })
     test(`FP: a value dropped with no later write still rejects (${name})`, () => {
       assert.equal(held(round, read('r1', 'old')), false)

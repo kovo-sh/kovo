@@ -2,7 +2,8 @@
 /**
  * R3-05 closed loop: an accepted write that only looks like the reason never excuses an effect the app dropped by itself.
  * Family DO builds both wires from the confirming corpus rounds: slots of equal text, and a setting that holds the voided
- * total. Beside each, the write that provably explains the loss still confirms.
+ * total. Beside each, the write that restores the page text or
+ * states less than one grant fails closed as well (an accepted sound limit): the wire ties neither to the credited object.
  */
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
@@ -53,7 +54,7 @@ const FAMILIES = [
 ] as const
 
 for (const { family, size, seed, twin } of FAMILIES)
-  test(`FP: family ${family}, every mutant of a confirming round rejects beside its TP twin`, () => {
+  test(`FP: family ${family}, every mutant of a confirming round rejects, and so does its look-alike restore`, () => {
     const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(p => mutatorCategoryOf(p.name) === family)
     assert.equal(points.length, size)
     const mutated = new Set<string>()
@@ -64,7 +65,7 @@ for (const { family, size, seed, twin } of FAMILIES)
         const label = `${c.id} ${String(p.variant)}`
         assert.equal(replayed(r).confirmed, false, label)
         const v = replayed(twin(subjectOf(c)))
-        assert.equal(v.confirmed, true, `TP twin of ${label}: ${v.reason}`)
+        assert.equal(v.confirmed, false, `sound limit: ${label}`)
         mutated.add(c.id)
       }
     assert.ok(mutated.has(seed), [...mutated].join())

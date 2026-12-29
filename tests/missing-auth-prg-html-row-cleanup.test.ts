@@ -1,7 +1,8 @@
 /**
  * `missing_authentication` (CWE-306) Post-Redirect-Get readback on a server-rendered list whose created row is deleted
  * afterwards (<5s, no network). An accepted `DELETE` of the very row that showed the anonymous canary explains why a
- * later read of the same page lacks it, whether the list is JSON or HTML. Without that delete, with a delete of another
+ * later read of the same page lacks it when the list is JSON, whose record names its own id. An HTML list names no row, so
+ * the same round fails closed there (an accepted sound limit). Without that delete, with a delete of another
  * row, or on an app that enforces the check, nothing confirms.
  */
 import assert from 'node:assert/strict'
@@ -116,9 +117,10 @@ describe('missing_authentication PRG readback whose created row is cleaned up', 
     const v = verdict({ render: json, ...cleaned })
     assert.equal(v.confirmed, true, v.reason)
   })
-  test('TP: a server-rendered list, the owner deletes the canary row', () => {
+  test('sound limit: a server-rendered list, the owner deletes the canary row', () => {
     const v = verdict({ render: html, ...cleaned })
-    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.confirmed, false, v.reason)
+    assert.equal(v.evidence?.rejectedBy, 'mutation_not_persisted')
   })
   for (const [name, render] of Object.entries({ html, json })) {
     test(`clean twin (${name}): the pending row was shown once and dropped with no delete`, () => {

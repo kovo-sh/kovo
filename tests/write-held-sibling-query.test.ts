@@ -70,8 +70,15 @@ for (const [name, row] of Object.entries(answers))
         assert.equal(held(round, put('r3', 'other', at), read('r1', 'old')), false, at)
     })
     test('TP twin: a write under the same query ends the window', () => {
+      const patch = (at: string) => send('PATCH', at, row('r2', 'other'), { text: 'other' })
+      for (const at of SAME) assert.equal(held(round, patch(at), read('r2', 'other')), true, at)
+      for (const at of SIBLINGS)
+        assert.equal(held(round, patch(at), read('r2', 'other')), false, at)
+    })
+    test('the probe sent again under the same query ends it only when it minted no row', () => {
+      const mints = name === 'mints a new row id'
       for (const at of SAME)
-        assert.equal(held(round, put('r3', 'other', at), read('r3', 'other')), true, at)
+        assert.equal(held(round, put('r3', 'other', at), read('r3', 'other')), !mints, at)
     })
     test('TP twin: a sibling write beside a value that still shows changes nothing', () => {
       const other = put('r3', 'other', SIBLINGS[1])

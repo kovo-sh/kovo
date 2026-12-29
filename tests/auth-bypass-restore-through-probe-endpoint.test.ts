@@ -1,7 +1,8 @@
 /**
  * @kernel AUTH-BYPASS-WRITE-HELD: an anonymous caller renames a user through `PATCH /api/users/7`, the owner sees it on
  * `GET /api/me`, puts the old name back through the same `PATCH /api/users/7`, and reads `/api/me` again. The owner's
- * accepted restore is why the name is gone, so the bypass still confirms. The clean twins differ in one fact each: the app
+ * accepted restore goes to another path than the read's, so the wire does not tie it to the credited record and the round fails
+ * closed (an accepted sound limit); a restore at the read's own path still confirms. The clean twins differ in one fact each: the app
  * refuses the anonymous write, or no accepted write to that user lies between the two reads.
  */
 import assert from 'node:assert/strict'
@@ -64,8 +65,12 @@ describe('auth_bypass state_delta: a restore through the endpoint the probe wrot
   test('the round confirms before any restore', () => {
     assert.equal(judge(crossed), 'confirmed')
   })
-  test('TP twin: the owner restores the name through the same endpoint, then reads it back', () => {
-    assert.equal(judge([...crossed, restore, restoredRead]), 'confirmed')
+  test('TP twin: the owner restores the name at the read path, then reads it back', () => {
+    const own = { ...restore, pathAndQuery: '/api/me' }
+    assert.equal(judge([...crossed, own, restoredRead]), 'confirmed')
+  })
+  test('sound limit: a restore through the endpoint the probe wrote explains nothing', () => {
+    assert.equal(judge([...crossed, restore, restoredRead]), 'auth_bypass_content_unproven')
   })
   test('clean twin: the app refuses the anonymous write, so the name never changes', () => {
     const enforced = [
