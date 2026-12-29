@@ -10,6 +10,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { redactText } from './fix-prompt.mjs'
 import { CliError } from './util.mjs'
+import { quoteWindowsArg } from './windows-command-line.mjs'
 import { windowsExe } from './windows-exe.mjs'
 
 /** Win32_ProcessStartup.CreateFlags: Detached_Process (8) | Create_New_Process_Group (512), like Node's `detached`. */
@@ -80,23 +81,4 @@ function startWithoutInheritedHandles(ports, args, env) {
   if (!result.error && result.status === 0 && /^[1-9][0-9]*$/.test(stdout)) return Number(stdout)
   const detail = result.error?.message ?? (String(result.stderr ?? '').trim().split('\n').at(-1) || `exit ${result.status}`)
   throw new CliError(`Kovo could not start a background process: ${redactText(detail, { max: 300 })}`)
-}
-
-/**
- * One argument quoted for the Microsoft C runtime / CommandLineToArgvW rules that `node.exe` parses its argv with:
- * always quoted; a run of backslashes is doubled before a quote (escaped or closing), and quotes are escaped.
- * @param {string} arg
- */
-function quoteWindowsArg(arg) {
-  let quoted = '"'
-  let backslashes = 0
-  for (const char of arg) {
-    if (char === '\\') {
-      backslashes += 1
-      continue
-    }
-    quoted += char === '"' ? `${'\\'.repeat(backslashes * 2 + 1)}"` : `${'\\'.repeat(backslashes)}${char}`
-    backslashes = 0
-  }
-  return `${quoted}${'\\'.repeat(backslashes * 2)}"`
 }

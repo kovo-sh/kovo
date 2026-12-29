@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { withEgressFakes } from './helpers/lab-egress-engine.ts'
+import { startsBuildGate, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const PKG_SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
 const lab: any = await import(pathToFileURL(join(PKG_SRC, 'lab-boot.mjs')).href)
@@ -177,7 +177,9 @@ async function bootWithBuild(t: test.TestContext, build: Res) {
     networks: { default: { name: `${f.project}_default` } },
   }
   const { engine } = fakeEngine(String(4 * GIB))
-  engine.compose = async (args: string[]) => {
+  const { compose } = engine
+  engine.compose = async (args: string[], options?: { input?: Buffer }) => {
+    if (startsBuildGate(args)) return compose(args, options)
     let rest = args.slice(args.lastIndexOf('-f') + 2)
     while (rest[0] === '--env-file') rest = rest.slice(2)
     if (rest[0] === 'config') return ok(JSON.stringify(model))

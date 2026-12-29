@@ -12,7 +12,8 @@ import type { RepoInvariant } from '../check-repo-invariants.mts'
 const ROOT = 'packages/cli/src'
 const SOURCE = /\.m?[jt]s$/
 const MENTIONS = /\b(?:compose|runCompose)\b/
-/** `labCompose` itself, and the engine: what it is made of, and the ordered stop, which reads no env file and gives no text. */
+/** `labCompose` itself, and the engine: what it is made of, and the calls that read no env file: the ordered stop,
+ * which gives no text, and the start of a container that Kovo describes itself. */
 const OWNERS = new Set([`${ROOT}/lab-repo-config.mjs`, `${ROOT}/lab-engine.mjs`])
 /** Hands the engine's `compose` on, to see whether it was asked at all; it calls nothing itself. */
 const WRAPPER = `${ROOT}/lab-boot-diagnostics.mjs`

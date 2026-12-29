@@ -11,7 +11,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { blockedLine, savedDigest, withEgressFakes } from './helpers/lab-egress-engine.ts'
+import {
+  blockedLine,
+  buildGateConfig,
+  savedDigest,
+  withEgressFakes,
+} from './helpers/lab-egress-engine.ts'
 
 const CLI = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const load = file => import(pathToFileURL(join(CLI, 'src', file)).href)
@@ -449,13 +454,9 @@ test('boot: a base image the engine cannot pull fails the build with the pull ou
 
 test('build gate: registry hosts that only served base images are gone; package registries and Docker Hub (syntax frontends) stay', async t => {
   const f = fixture(t, { dockerfile: 'FROM node:22\n' })
-  const gateCalls = []
-  assert.equal(
-    (await boot(f, withEgressFakes(engineFor(f).engine, { calls: gateCalls }))).kind,
-    'ready',
-  )
-  const run = gateCalls.find(c => c[0] === 'run' && c.includes('-d'))
-  const config = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+  const buildGates = []
+  assert.equal((await boot(f, withEgressFakes(engineFor(f).engine, { buildGates }))).kind, 'ready')
+  const config = buildGateConfig(buildGates[0])
   for (const gone of ['ghcr.io', 'pkg-containers.githubusercontent.com'])
     assert.ok(!config.allow.includes(gone), `build no longer allows ${gone}`)
   for (const kept of [
@@ -478,11 +479,10 @@ test('boot: .kovo/lab.json buildHosts are allowed while images build and never a
     manifest: { buildHosts: ['Downloads.Example.com'] },
   })
   const { engine, calls } = engineFor(f)
-  const gateCalls = []
-  const result = await boot(f, withEgressFakes(engine, { calls: gateCalls }))
+  const buildGates = []
+  const result = await boot(f, withEgressFakes(engine, { buildGates }))
   assert.equal(result.kind, 'ready', JSON.stringify(result))
-  const run = gateCalls.find(c => c[0] === 'run' && c.includes('-d'))
-  const buildConfig = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))
+  const buildConfig = buildGateConfig(buildGates[0])
   assert.ok(buildConfig.allow.includes('downloads.example.com'))
   assert.ok(buildConfig.resolve.includes('downloads.example.com'))
   const up = calls.find(c => c.args.includes('up'))
