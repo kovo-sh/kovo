@@ -220,7 +220,10 @@ function recordsHolding(root: unknown, secret: string): Set<object> {
   return out
 }
 
-/** Own scalar values of each served record holding both secrets, lower-cased. */
+/**
+ * Own scalar values of each served record holding both secrets, lower-cased. `served` is decoded, so a number past 2^53
+ * is its double here: compare {@link decodedSpelling} too.
+ */
 function sharedRecordValues(served: unknown, a: string, b: string): Set<string> {
   const other = recordsHolding(served, b)
   const shared = [...recordsHolding(served, a)].filter(r => other.has(r))
@@ -231,6 +234,10 @@ function sharedRecordValues(served: unknown, a: string, b: string): Set<string> 
       .map(v => String(v).toLowerCase()),
   )
 }
+
+/** `value` as a decoded response spells it: a numeral takes its double's digits. Only ever read to veto. */
+const decodedSpelling = (value: string): string =>
+  isNumeral(value) ? String(Number(value)) : value.toLowerCase()
 
 /**
  * The leaked leg names an object the actor itself addressed or numbered in its leaking write (module doc). `served` is
@@ -252,7 +259,8 @@ export function redeemsOwnObject(
   const carried = [...leakedValues, ...leaked.request.headerValues]
   return addressed.some(v => {
     const attested = data.has(v.toLowerCase())
-    if (shared.has(v.toLowerCase()) && names(carried, v, true)) return true
+    const sharesRecord = shared.has(v.toLowerCase()) || shared.has(decodedSpelling(v))
+    if (sharesRecord && names(carried, v, true)) return true
     return names(leakedValues, v, attested) && !names(ownValues, v, attested)
   })
 }
