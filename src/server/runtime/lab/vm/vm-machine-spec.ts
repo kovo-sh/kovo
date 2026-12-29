@@ -5,18 +5,33 @@
  * snapshot whose digest differs from the running builder's must be recaptured, never restored.
  */
 import { createHash } from 'node:crypto'
-import { VM_DISK_NODE, VM_NET_ID, VM_RAM_ID, VM_SERIAL } from '../sandbox-rule-vm.ts'
+import { assertNever } from '../../../../shared/run-status.ts'
+import { VM_DISK_NODE, VM_MACHINE, VM_NET_ID, VM_RAM_ID, VM_SERIAL } from '../sandbox-rule-vm.ts'
+import type { VmAccel, VmArch } from '../sandbox-rule-vm.ts'
 
-/** An executable run through its bundled musl loader: `argv` is the whole prefix, the program included. */
+/** How to run a host executable (on Linux through its bundled musl loader): `argv` ends with the program itself. */
 export interface VmLauncher {
   readonly argv: readonly string[]
   readonly env: Readonly<Record<string, string>>
 }
 
+/** The CPU and accelerator pairs a VM can have. One that names neither is x86_64 on KVM. */
+type VmPlatform =
+  | { readonly arch?: 'x86_64'; readonly accel?: 'kvm' }
+  | { readonly arch: 'aarch64'; readonly accel: VmAccel }
+
 /** What the guest's hardware is; part of {@link CanonicalVmArgv.topologyDigest}. */
-export interface VmMachineShape {
+export type VmMachineShape = VmPlatform & {
   readonly cpus: number
   readonly memoryMiB: number
+}
+
+/** A kernel QEMU loads itself, for a guest whose board has no BIOS to read a boot sector with (aarch64 `virt`). */
+export interface VmDirectKernel {
+  readonly kernelPath: string
+  readonly initrdPath: string
+  /** The kernel command line; the grammar requires `console=ttyAMA0` in it. */
+  readonly kernelAppend: string
 }
 
 /** A guest TCP address whose every connection starts one relay to `socketPath`. */
@@ -30,6 +45,8 @@ export interface VmMachineSpec {
   /** `capture` boots from its disk; `restore` waits for `migrate-incoming`. */
   readonly mode: 'capture' | 'restore'
   readonly shape: VmMachineShape
+  /** Absent: the disk's own boot sector. The grammar refuses one on x86_64. */
+  readonly directKernel?: VmDirectKernel
   /** QEMU's data directory (SeaBIOS, option ROMs). */
   readonly firmwareDir: string
   readonly ramFile: string
@@ -43,7 +60,10 @@ export interface VmMachineSpec {
   readonly backingDisk: string
   readonly qmpSocket: string
   readonly pidfile: string
-  /** This VM's own generation id (UUID): the guest kernel reseeds when it changes. */
+  /**
+   * This VM's own generation id (UUID): the guest kernel reseeds when it changes. An aarch64 argv does not carry it (QEMU
+   * has `vmgenid` on x86 boards only), so until such a guest gets it another way, its clone fails the generation gate.
+   */
   readonly generationId: string
   readonly hostForwards: readonly { readonly hostPort: number; readonly guestPort: number }[]
   readonly guestForwards: readonly VmGuestForward[]
@@ -56,18 +76,33 @@ export interface CanonicalVmArgv {
   readonly topologyDigest: string
 }
 
-/** The device topology, in bus order. `vmgenid` is listed without its per-VM value. */
+function generationDevices(arch: VmArch): readonly (readonly [string, string])[] {
+  switch (arch) {
+    case 'x86_64':
+      return [['-device', 'vmgenid']]
+    case 'aarch64':
+      return []
+    default:
+      return assertNever(arch, 'VM arch')
+  }
+}
+
+/**
+ * The device topology, in bus order. `vmgenid` is listed without its per-VM value. The CPU and accelerator are in it as
+ * `-machine` and `-accel`, so no two platforms share a digest.
+ */
 function deviceTopology(shape: VmMachineShape): readonly (readonly [string, string])[] {
+  const { arch = 'x86_64', accel = 'kvm' } = shape
   return [
-    ['-machine', `q35,memory-backend=${VM_RAM_ID}`],
-    ['-accel', 'kvm'],
+    ['-machine', VM_MACHINE[arch]],
+    ['-accel', accel],
     ['-cpu', 'host'],
     ['-smp', String(shape.cpus)],
     ['-m', `${shape.memoryMiB}M`],
     ['-device', `virtio-blk-pci,drive=${VM_DISK_NODE}`],
     ['-device', `virtio-net-pci,netdev=${VM_NET_ID}`],
     ['-device', 'virtio-rng-pci'],
-    ['-device', 'vmgenid'],
+    ...generationDevices(arch),
     ['-serial', VM_SERIAL],
   ]
 }
@@ -77,6 +112,10 @@ export const topologyDigestOf = (shape: VmMachineShape): string =>
   createHash('sha256')
     .update(JSON.stringify(deviceTopology(shape)))
     .digest('hex')
+
+function directKernelArgv({ kernelPath, initrdPath, kernelAppend }: VmDirectKernel): string[] {
+  return ['-kernel', kernelPath, '-initrd', initrdPath, '-append', kernelAppend]
+}
 
 export function buildCanonicalVmArgv(spec: VmMachineSpec): CanonicalVmArgv {
   const topology = deviceTopology(spec.shape)
@@ -106,6 +145,7 @@ export function buildCanonicalVmArgv(spec: VmMachineSpec): CanonicalVmArgv {
         flag,
         value === 'vmgenid' ? `vmgenid,guid=${spec.generationId}` : value,
       ]),
+      ...(spec.directKernel === undefined ? [] : directKernelArgv(spec.directKernel)),
       ...['-qmp', `unix:${spec.qmpSocket},server=on,wait=off`],
       ...['-display', 'none', '-pidfile', spec.pidfile, '-daemonize'],
       ...(spec.mode === 'restore' ? ['-incoming', 'defer'] : []),
