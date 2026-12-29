@@ -5,10 +5,15 @@
  *
  *   - Provisioned once per host by {@link provisionVmGuestImage} (`scripts/pool-join.sh --unpack-snapshot-host`), never
  *     by a run: a run reads it ({@link readVmGuestImage}) or forks by cold Docker.
- *   - x86_64 only: its boot sector and loader are BIOS code.
- *   - Named by its recipe (`guest-<sha256 of every build input>`): a changed recipe is another image.
- *   - A build is not byte-reproducible, so its SHA-256 is recorded beside it, with the agent key drawn for that build.
- *     Both files are `0600`. Every capture hashes the image again (`assertGuestImageIntact`).
+ *   - One recipe per CPU. x86_64 boots from its disk's own boot sector. aarch64 has no BIOS to read one with, so its disk
+ *     is the bare root filesystem, and QEMU loads the kernel and initrd left beside it ({@link VmGuestBoot}).
+ *   - Named by its recipe (`guest-<sha256 of every build input>`, `guest-aarch64-<sha256>`): a changed recipe is another
+ *     image, and a changed x86_64 one makes every provisioned host build again.
+ *   - A build is not byte-reproducible, so the SHA-256 of each file is recorded beside it, with the agent key drawn for that
+ *     build. All files are `0600`. Every capture hashes the image again (`assertGuestImageIntact`).
+ *   - The generation id: an x86_64 guest reads its `vmgenid` device. QEMU has none for aarch64, so there the host sends the
+ *     id over the agent's authenticated channel (`generation_reset`), and the guest reports it only once its kernel RNG has
+ *     mixed it in and reseeded. A clone nobody reset still reports its template's id, which the clone gate refuses.
  *   - The guest's app port answers for one container the host names (`app_route`), dialed inside that container's own
  *     network namespace: its bridge needs no gateway address, and none of its ports is published.
  *   - A port of a live peer's stand-in (`peer_route`) is listened on inside that container's network namespace, and dialed
@@ -18,8 +23,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { assertNever } from '../../../../shared/run-status.ts'
+import type { VmArch } from '../sandbox-rule-vm.ts'
 import { errorText, runHostTool } from './vm-guest-engine.ts'
 import type { VmGuestContract } from './vm-guest-engine.ts'
+import type { VmDirectKernel } from './vm-machine-spec.ts'
 import { sha256OfFile } from './vm-template-store.ts'
 
 /** The ports the image fixes. */
@@ -35,15 +43,17 @@ const KEY_FILE = 'agent.key'
 const BASE_IMAGE =
   'alpine:3.24.0@sha256:a2d49ea686c2adfe3c992e47dc3b5e7fa6e6b5055609400dc2acaeb241c829f4'
 
-/** The guest's end of `vm-guest-agent.ts`, and the forward of the app port. */
-const AGENT = String.raw`
-import hashlib, hmac, json, mmap, os, secrets, socket, socketserver, struct, threading, time, uuid
-KEY = bytes.fromhex(open("/agent.key").read().strip())
-ROUTE = None
-def mac(direction, parts):
-    text = json.dumps(["kovo-vm-guest/1", direction, *parts], separators=(",", ":"), ensure_ascii=False)
-    return hmac.new(KEY, text.encode(), hashlib.sha256).hexdigest()
-def generation():
+/** The part of the guest agent that knows where this CPU's generation id comes from. */
+interface GenerationSource {
+  /** Python that defines `generation()`: the id the guest kernel has reseeded for, or an exception. */
+  readonly source: string
+  /** Agent operations only this CPU's guest has. */
+  readonly operations: string
+}
+
+/** The `vmgenid` device, read where the firmware says it is. */
+const VMGENID_DEVICE: GenerationSource = {
+  source: String.raw`def generation():
     with open("/sys/firmware/qemu_fw_cfg/by_name/etc/vmgenid_addr/raw", "rb") as f:
         at = struct.unpack("<Q", f.read(8))[0]
     fd = os.open("/dev/mem", os.O_RDONLY)
@@ -51,7 +61,41 @@ def generation():
     page = mmap.mmap(fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ, offset=base)
     raw = page[at - base:at - base + 16]
     page.close(); os.close(fd)
-    return str(uuid.UUID(bytes_le=raw))
+    return str(uuid.UUID(bytes_le=raw))`,
+  operations: '',
+}
+
+/**
+ * What the kernel's own `vmgenid` driver does with a new id (mix it in, reseed), asked for by the host: `RNDADDENTROPY`
+ * (credited as no entropy) and `RNDRESEEDCRNG`. The old id is dropped first, so a failed reseed leaves none to report.
+ */
+const HOST_SENT_GENERATION: GenerationSource = {
+  source: String.raw`import fcntl
+GENERATION = None
+def generation():
+    if GENERATION is None: raise RuntimeError("the host has sent no generation id")
+    return GENERATION
+def reset_generation(text):
+    global GENERATION
+    GENERATION = None
+    own = uuid.UUID(text)
+    with open("/dev/urandom", "rb") as rng:
+        fcntl.ioctl(rng, 0x40085203, struct.pack("ii16s", 0, 16, own.bytes)) # RNDADDENTROPY
+        fcntl.ioctl(rng, 0x5207) # RNDRESEEDCRNG
+    GENERATION = str(own)`,
+  operations: `
+        if req["op"] == "generation_reset": reset_generation(req["generationId"])`,
+}
+
+/** The guest's end of `vm-guest-agent.ts`, and the forward of the app port. */
+const agentOf = ({ source, operations }: GenerationSource): string => String.raw`
+import hashlib, hmac, json, mmap, os, secrets, socket, socketserver, struct, threading, time, uuid
+KEY = bytes.fromhex(open("/agent.key").read().strip())
+ROUTE = None
+def mac(direction, parts):
+    text = json.dumps(["kovo-vm-guest/1", direction, *parts], separators=(",", ":"), ensure_ascii=False)
+    return hmac.new(KEY, text.encode(), hashlib.sha256).hexdigest()
+${source}
 def pump(a, b):
     try:
         while (data := a.recv(65536)): b.sendall(data)
@@ -71,7 +115,7 @@ class Agent(socketserver.StreamRequestHandler):
         req = json.loads(sealed["body"]); reply = {"ok": True}; engine = None
         if req["op"] == "clock_step": time.clock_settime_ns(time.CLOCK_REALTIME, int(req["realtimeNs"]))
         if req["op"] in ("clock_step", "clock_read"): reply["realtimeNs"] = str(time.time_ns())
-        if req["op"] == "vmgenid_read": reply["generationId"] = generation()
+        if req["op"] == "vmgenid_read": reply["generationId"] = generation()${operations}
         if req["op"] == "app_route":
             ROUTE = (os.open("/proc/%d/ns/net" % req["pid"], os.O_RDONLY), req["ip"], req["port"])
         if req["op"] == "peer_route": peer_route(req)
@@ -112,12 +156,12 @@ threading.Thread(target=Server(("0.0.0.0", ${VM_GUEST_PORTS.appPort}), App).serv
 Server(("0.0.0.0", ${VM_GUEST_PORTS.agentPort}), Agent).serve_forever()
 `
 
-const INIT = `#!/bin/sh
+const initOf = (modules: string): string => `#!/bin/sh
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
 mount -t proc proc /proc; mountpoint -q /sys || mount -t sysfs sys /sys; mount -o remount,rw /
 mkdir -p /dev/pts /dev/shm; mount -t devpts pts /dev/pts; mount -t tmpfs shm /dev/shm
 mount -t tmpfs run /run; mount -t tmpfs tmp /tmp; mount -t cgroup2 cgroup /sys/fs/cgroup
-for m in virtio_net virtio_rng overlay bridge veth qemu_fw_cfg vmgenid; do modprobe $m; done
+for m in virtio_net virtio_rng overlay bridge veth${modules}; do modprobe $m; done
 ip link set lo up; ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0; ip route add default via 10.0.2.2
 dockerd --bridge=none --iptables=false --ip6tables=false >/var/log/dockerd.log 2>&1 &
 exec python3 /agent.py >/var/log/agent.log 2>&1
@@ -132,8 +176,12 @@ LABEL kovo
   APPEND root=/dev/vda2 rootfstype=ext4 rw modules=virtio_pci,virtio_blk,ext4 init=/guest-init quiet
 `
 
-/** An MBR disk: a FAT boot partition with syslinux and the kernel, and the ext4 root (sparse: a run's images fit it). */
-const DOCKERFILE = `FROM ${BASE_IMAGE} AS root
+/** The one kernel command line of an aarch64 guest. `sandbox-rule-vm.ts` requires its console on the board's UART. */
+const AARCH64_KERNEL_APPEND =
+  'console=ttyAMA0 root=/dev/vda rootfstype=ext4 rw modules=virtio_pci,virtio_blk,ext4 init=/guest-init quiet'
+
+/** The guest's root filesystem, its kernel and its initrd. `from` is the base image, with the platform it is pulled for. */
+const rootStage = (from: string): string => `FROM ${from} AS root
 RUN apk add --no-cache linux-virt python3 docker-engine containerd runc iproute2 iptables kmod
 RUN kver=$(ls /lib/modules) && mkinitfs -F "base ext4 virtio" -o /boot/kovo-initrd "$kver"
 COPY agent.py /agent.py
@@ -141,7 +189,10 @@ COPY ${KEY_FILE} /agent.key
 COPY guest-init /guest-init
 RUN chmod 755 /guest-init && chmod 600 /agent.key && rm -f /var/run/docker.sock && \\
   mkdir -m 1777 ${VM_GUEST_STAGE_DIR}
-FROM ${BASE_IMAGE} AS disk
+`
+
+/** An MBR disk: a FAT boot partition with syslinux and the kernel, and the ext4 root (sparse: a run's images fit it). */
+const X86_64_DOCKERFILE = `${rootStage(BASE_IMAGE)}FROM ${BASE_IMAGE} AS disk
 RUN apk add --no-cache syslinux mtools dosfstools e2fsprogs qemu-img sfdisk
 COPY --from=root / /rootfs/
 COPY syslinux.cfg /syslinux.cfg
@@ -158,86 +209,218 @@ FROM scratch
 COPY --from=disk /out/guest.qcow2 /guest.qcow2
 `
 
-const RECIPE = {
-  ...{ 'agent.py': AGENT, 'guest-init': INIT },
-  ...{ 'syslinux.cfg': SYSLINUX, Dockerfile: DOCKERFILE },
+const ARM64_BASE = `--platform=linux/arm64 ${BASE_IMAGE}`
+/** A disk that is one ext4 filesystem (sparse, as above), with the kernel and initrd that boot it beside it. */
+const AARCH64_DOCKERFILE = `${rootStage(ARM64_BASE)}FROM ${ARM64_BASE} AS disk
+RUN apk add --no-cache e2fsprogs qemu-img
+COPY --from=root / /rootfs/
+RUN set -e; mkdir -p /out; img=/out/raw; truncate -s 64G $img; mke2fs -q -t ext4 -d /rootfs $img; \\
+  qemu-img convert -O qcow2 $img /out/guest.qcow2; rm $img; \\
+  cp /rootfs/boot/vmlinuz-virt /out/vmlinuz; cp /rootfs/boot/kovo-initrd /out/initrd
+FROM scratch
+COPY --from=disk /out/ /
+`
+
+/** How a CPU's guest starts, and so which files a build leaves. */
+type RecipeBoot =
+  | { readonly kind: 'boot_sector' }
+  | { readonly kind: 'direct_kernel'; readonly kernelAppend: string }
+
+interface GuestRecipe {
+  /** The file name, without its extension, of everything this recipe provisions. */
+  readonly name: string
+  /** The build context, without the key. */
+  readonly context: Readonly<Record<string, string>>
+  readonly boot: RecipeBoot
 }
-const RECIPE_ID = createHash('sha256').update(JSON.stringify(RECIPE)).digest('hex')
+
+const idOf = (inputs: object): string =>
+  createHash('sha256').update(JSON.stringify(inputs)).digest('hex')
+
+// The key order is part of the x86_64 id.
+const X86_64_CONTEXT = {
+  ...{ 'agent.py': agentOf(VMGENID_DEVICE), 'guest-init': initOf(' qemu_fw_cfg vmgenid') },
+  ...{ 'syslinux.cfg': SYSLINUX, Dockerfile: X86_64_DOCKERFILE },
+}
+const AARCH64_CONTEXT = {
+  ...{ 'agent.py': agentOf(HOST_SENT_GENERATION), 'guest-init': initOf('') },
+  Dockerfile: AARCH64_DOCKERFILE,
+}
+const AARCH64_BOOT = { kind: 'direct_kernel', kernelAppend: AARCH64_KERNEL_APPEND } as const
+
+const RECIPES: Readonly<Record<VmArch, GuestRecipe>> = {
+  x86_64: {
+    name: `guest-${idOf(X86_64_CONTEXT)}`,
+    context: X86_64_CONTEXT,
+    boot: { kind: 'boot_sector' },
+  },
+  aarch64: {
+    name: `guest-aarch64-${idOf({ context: AARCH64_CONTEXT, boot: AARCH64_BOOT })}`,
+    context: AARCH64_CONTEXT,
+    boot: AARCH64_BOOT,
+  },
+}
 
 const sealSchema = z.strictObject({ sha256: z.hash('sha256'), agentKey: z.hex().length(64) })
+const directKernelSealSchema = sealSchema.extend({
+  kernelSha256: z.hash('sha256'),
+  initrdSha256: z.hash('sha256'),
+})
+
+/** What starts the guest: its disk's own boot sector, or a kernel QEMU is given, each file with its sealed SHA-256. */
+type VmGuestBoot =
+  | { readonly kind: 'boot_sector' }
+  | {
+      readonly kind: 'direct_kernel'
+      readonly directKernel: VmDirectKernel
+      readonly kernelSha256: string
+      readonly initrdSha256: string
+    }
 
 export interface VmGuestImage {
   readonly kind: 'provisioned'
   readonly path: string
   readonly sha256: string
   readonly agentKey: Buffer
+  readonly boot: VmGuestBoot
 }
 
 export type VmGuestImageReading =
   | VmGuestImage
   | { readonly kind: 'not_provisioned'; readonly detail: string }
 
-/** Where this recipe's image and its seal are. */
-const filesIn = (kovoHome: string) => {
+/** Where `arch`'s image, its seal and (for a direct kernel) its boot files are. */
+const filesIn = (kovoHome: string, arch: VmArch) => {
   const dir = join(kovoHome, 'vm', 'images')
-  const base = join(dir, `guest-${RECIPE_ID}`)
-  return { dir, image: `${base}.qcow2`, seal: `${base}.json` }
+  const base = join(dir, RECIPES[arch].name)
+  return {
+    ...{ dir, image: `${base}.qcow2`, seal: `${base}.json` },
+    ...{ kernel: `${base}.vmlinuz`, initrd: `${base}.initrd` },
+  }
 }
 
-/** The image this recipe left in `kovoHome`. Its bytes are not hashed here: the capability probe and each capture do. */
-export async function readVmGuestImage(kovoHome: string): Promise<VmGuestImageReading> {
-  const { image, seal } = filesIn(kovoHome)
+/**
+ * The image `arch`'s recipe left in `kovoHome` (x86_64 when none is named). Its bytes are not hashed here: the capability
+ * probe and each capture do, and {@link vmGuestImageProblem} on demand.
+ */
+export async function readVmGuestImage(
+  kovoHome: string,
+  arch: VmArch = 'x86_64',
+): Promise<VmGuestImageReading> {
+  const { image, seal, kernel, initrd } = filesIn(kovoHome, arch)
+  const { boot } = RECIPES[arch]
   try {
-    const { sha256, agentKey } = sealSchema.parse(JSON.parse(await readFile(seal, 'utf8')))
-    return {
-      kind: 'provisioned',
-      path: image,
-      sha256,
-      agentKey: Buffer.from(agentKey, 'hex'),
+    const sealed: unknown = JSON.parse(await readFile(seal, 'utf8'))
+    const provisioned = ({ sha256, agentKey }: z.infer<typeof sealSchema>, how: VmGuestBoot) =>
+      ({
+        kind: 'provisioned',
+        path: image,
+        sha256,
+        agentKey: Buffer.from(agentKey, 'hex'),
+        boot: how,
+      }) as const
+    switch (boot.kind) {
+      case 'boot_sector':
+        return provisioned(sealSchema.parse(sealed), boot)
+      case 'direct_kernel': {
+        const { kernelSha256, initrdSha256, ...rest } = directKernelSealSchema.parse(sealed)
+        const { kernelAppend } = boot
+        const directKernel = { kernelPath: kernel, initrdPath: initrd, kernelAppend }
+        return provisioned(rest, { kind: boot.kind, directKernel, kernelSha256, initrdSha256 })
+      }
+      default:
+        return assertNever(boot, 'guest boot')
     }
   } catch (err) {
     return { kind: 'not_provisioned', detail: `${seal}: ${errorText(err)}` }
   }
 }
 
-/** Build the image into `kovoHome` unless an intact one is there. Rejects when the build fails; nothing partial is left. */
+/** The first file of `image` whose bytes are not the sealed ones, with why; `null` when it is intact. */
+export async function vmGuestImageProblem(
+  { path, sha256, boot }: VmGuestImage,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const files = [{ path, sha256 }]
+  switch (boot.kind) {
+    case 'boot_sector':
+      break
+    case 'direct_kernel':
+      files.push(
+        { path: boot.directKernel.kernelPath, sha256: boot.kernelSha256 },
+        { path: boot.directKernel.initrdPath, sha256: boot.initrdSha256 },
+      )
+      break
+    default:
+      return assertNever(boot, 'guest boot')
+  }
+  for (const file of files) {
+    const actual = await sha256OfFile(file.path, signal).catch(errorText)
+    if (actual !== file.sha256) return `${file.path}: ${actual}, sealed as ${file.sha256}`
+  }
+  return null
+}
+
+/**
+ * Build `arch`'s image (x86_64 when none is named) into `kovoHome` unless an intact one is there. Rejects when the build
+ * fails; nothing partial is left.
+ */
 export async function provisionVmGuestImage(input: {
   readonly kovoHome: string
   readonly env: NodeJS.ProcessEnv
   readonly signal: AbortSignal
+  readonly arch?: VmArch
 }): Promise<VmGuestImage> {
-  const { kovoHome, env, signal } = input
-  const present = await readVmGuestImage(kovoHome)
-  if (present.kind === 'provisioned') {
-    const actual = await sha256OfFile(present.path, signal).catch(errorText)
-    if (actual === present.sha256) return present
-  }
-  const { dir, image, seal } = filesIn(kovoHome)
+  const { kovoHome, env, signal, arch = 'x86_64' } = input
+  const present = await readVmGuestImage(kovoHome, arch)
+  if (present.kind === 'provisioned' && (await vmGuestImageProblem(present, signal)) === null)
+    return present
+  signal.throwIfAborted()
+  const { context: recipe, boot } = RECIPES[arch]
+  const { dir, image, seal, kernel, initrd } = filesIn(kovoHome, arch)
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const work = await mkdtemp(join(dir, 'build-'))
   try {
     const context = join(work, 'context')
     const out = join(work, 'out')
     await mkdir(context, { mode: 0o700 })
-    const agentKey = randomBytes(32)
-    const files = { ...RECIPE, [KEY_FILE]: agentKey.toString('hex') }
-    for (const [name, text] of Object.entries(files))
+    const agentKey = randomBytes(32).toString('hex')
+    for (const [name, text] of Object.entries({ ...recipe, [KEY_FILE]: agentKey }))
       await writeFile(join(context, name), text, { mode: 0o600 })
     const build = ['docker', 'build', '--quiet', '--output', `type=local,dest=${out}`, context]
     await runHostTool(build, env, signal)
-    const built = join(out, 'guest.qcow2')
-    await chmod(built, 0o600)
-    const sha256 = await sha256OfFile(built, signal)
+    /** Take one file of the build: its SHA-256 as built, and where it goes. */
+    const take = async (name: string, to: string) => {
+      const built = join(out, name)
+      await chmod(built, 0o600)
+      return { built, to, sha256: await sha256OfFile(built, signal) }
+    }
+    const disk = await take('guest.qcow2', image)
+    const taken = [disk]
+    let facts: z.infer<typeof sealSchema> = { sha256: disk.sha256, agentKey }
+    switch (boot.kind) {
+      case 'boot_sector':
+        break
+      case 'direct_kernel': {
+        const [vmlinuz, ramdisk] = [await take('vmlinuz', kernel), await take('initrd', initrd)]
+        taken.push(vmlinuz, ramdisk)
+        const bootFacts = { kernelSha256: vmlinuz.sha256, initrdSha256: ramdisk.sha256 }
+        facts = { ...facts, ...bootFacts }
+        break
+      }
+      default:
+        return assertNever(boot, 'guest boot')
+    }
     const sealed = join(work, 'seal.json')
-    await writeFile(sealed, JSON.stringify({ sha256, agentKey: agentKey.toString('hex') }), {
-      mode: 0o600,
-    })
-    // The old seal goes first: whatever a crash leaves between these is `not_provisioned`, never a mismatched pair.
+    await writeFile(sealed, JSON.stringify(facts), { mode: 0o600 })
+    // The old seal goes first: whatever a crash leaves between these is `not_provisioned`, never a mismatched set.
     await rm(seal, { force: true })
-    await rename(built, image)
+    for (const { built, to } of taken) await rename(built, to)
     await rename(sealed, seal)
-    return { kind: 'provisioned', path: image, sha256, agentKey }
   } finally {
     await rm(work, { recursive: true, force: true })
   }
+  const provisioned = await readVmGuestImage(kovoHome, arch)
+  if (provisioned.kind === 'not_provisioned') throw new Error(provisioned.detail)
+  return provisioned
 }

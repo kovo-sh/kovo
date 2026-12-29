@@ -18,6 +18,7 @@ import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import type { SnapshotHostTarget } from '../packages/cli/src/runtime/vm-artifacts.mjs'
 
 type Entry =
   | { kind: 'file'; path: string; mode: number; data: Buffer }
@@ -49,8 +50,11 @@ interface DownloadModule {
   ): Promise<{ kind: 'ok'; path: string } | { kind: 'failed'; reason: string }>
 }
 interface Manifests {
-  VM_MANIFESTS: object
-  SNAPSHOT_HOST_MANIFESTS: object
+  VM_MANIFESTS: { x86_64: object }
+  SNAPSHOT_HOST_MANIFESTS: { x86_64: object }
+}
+interface EntryModule extends Manifests {
+  snapshotHostTarget(platform: string, nodeArch: string): SnapshotHostTarget
 }
 declare function fakeFetch(
   url: string,
@@ -68,7 +72,7 @@ const manifests = (await import(
 )) as Manifests
 const entryModule = (await import(
   '../packages/cli/src/runtime/vm-artifacts.mjs' as string
-)) as Manifests
+)) as EntryModule
 
 function tempDir(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-vm-modules-'))
@@ -79,6 +83,34 @@ function tempDir(t: TestContext): string {
 test('the entry module re-exports the pinned manifests themselves', () => {
   assert.equal(entryModule.VM_MANIFESTS, manifests.VM_MANIFESTS)
   assert.equal(entryModule.SNAPSHOT_HOST_MANIFESTS, manifests.SNAPSHOT_HOST_MANIFESTS)
+})
+
+test('every pinned byte of the x86_64 bundles is unchanged, key order included', () => {
+  const digest = (manifest: object) =>
+    createHash('sha256').update(JSON.stringify(manifest)).digest('hex')
+  assert.deepEqual(
+    [manifests.VM_MANIFESTS.x86_64, manifests.SNAPSHOT_HOST_MANIFESTS.x86_64].map(digest),
+    [
+      'b7eff01ca1a3ba85552b0cac53b05a8770206ee91128bd2c92eeffa2aeb92f8a',
+      '571bb6233fa7ca2c7feaa048fa0dd69dea7600988e2a8e1652e1f93f9d246e61',
+    ],
+  )
+})
+
+test('only a Linux host of a pinned CPU has a snapshot-host bundle', () => {
+  const { snapshotHostTarget } = entryModule
+  assert.deepEqual(snapshotHostTarget('linux', 'x64'), { kind: 'pinned', arch: 'x86_64' })
+  assert.deepEqual(snapshotHostTarget('linux', 'arm64'), { kind: 'pinned', arch: 'aarch64' })
+  for (const [platform, arch, reason] of [
+    ['linux', 'riscv64', 'unsupported_arch'],
+    ['darwin', 'arm64', 'hvf_not_enabled'],
+    ['darwin', 'x64', 'unsupported_platform'],
+    ['win32', 'arm64', 'unsupported_platform'],
+  ] as const) {
+    const target = snapshotHostTarget(platform, arch)
+    assert.ok(target.kind === 'unsupported', `${platform} ${arch}`)
+    assert.equal(target.gap.reason, reason)
+  }
 })
 
 describe('vm-download', () => {
