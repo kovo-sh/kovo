@@ -520,6 +520,8 @@ export interface SettledExchanges {
   readonly truncated: boolean
   /** The answers that began after the last typed value (all of them when none was); not `whole` when one was not recorded. */
   readonly sinceTyped: { readonly exchanges: readonly CapturedExchange[]; readonly whole: boolean }
+  /** The answers that began before the network first changed under the browser; all of them when it never did. */
+  readonly beforeNetworkChange: readonly CapturedExchange[]
   /** The answers that began after the network last changed under the browser; none when it never did. */
   readonly sinceNetworkChange: readonly CapturedExchange[]
 }
@@ -550,7 +552,7 @@ export function createCustodyExchangeRecorder(): {
   const refusedLines = new Set<string>()
   let truncated = false
   let typedAt = 0
-  let networkChangedAt: number | null = null
+  let networkChangedAt: { readonly first: number; readonly last: number } | null = null
   /** The recorder was full before an answer that came after the last typed value. */
   let missedSinceTyped = false
   let cutOff: () => void = () => {}
@@ -609,7 +611,8 @@ export function createCustodyExchangeRecorder(): {
       missedSinceTyped = false
     },
     onNetworkChange() {
-      networkChangedAt = pending.length
+      const last = pending.length
+      networkChangedAt = { first: networkChangedAt?.first ?? last, last }
     },
     onRefused({ method, url }, headers) {
       const origin = URL.parse(url)?.origin ?? url
@@ -646,8 +649,9 @@ export function createCustodyExchangeRecorder(): {
         return {
           ...{ exchanges: read(settled), truncated },
           sinceTyped: { exchanges: read(last), whole: !missedSinceTyped && !last.includes(null) },
+          beforeNetworkChange: read(settled.slice(0, networkChangedAt?.first)),
           sinceNetworkChange:
-            networkChangedAt === null ? [] : read(settled.slice(networkChangedAt)),
+            networkChangedAt === null ? [] : read(settled.slice(networkChangedAt.last)),
         }
       } finally {
         clearTimeout(deadline)

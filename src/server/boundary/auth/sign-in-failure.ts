@@ -6,6 +6,7 @@ import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
+import type { SettledExchanges } from './observed-custody-manifest.ts'
 import {
   appWords,
   hiddenValues,
@@ -314,23 +315,33 @@ function namesAccount(exchange: CapturedExchange, { typed }: FailedSignIn): bool
 }
 
 /**
- * Whether one of `exchanges` is the app's judgement of the typed secret, and no failure of the server itself. When the network
- * change cost the page a request it made before, the app may have refused the form for what that would have brought.
+ * Whether the app judged the typed secret and refused it, whatever the change of the network cost. The form of a sign-in that
+ * stayed on its page was refused by any answer since the last drop. Before it, the page may have stayed for want of what was
+ * dropped, so there only an error status refuses, and only as the last answer to the secret. An answer after a drop that cost
+ * the page a request it made before the secret may have refused the form for what that would have brought.
  */
-async function judgedSecret(
-  exchanges: readonly CapturedExchange[],
+async function refusedSecret(
+  { exchanges, beforeNetworkChange, sinceNetworkChange }: SettledExchanges,
   failed: FailedSignIn,
 ): Promise<boolean> {
   const { account, typedSecrets, responderOf, droppedBeforeSecret } = failed
-  const judged = exchanges.filter(
-    exchange =>
-      (exchange.status ?? 0) < 500 && (!droppedBeforeSecret || namesAccount(exchange, failed)),
-  )
-  const { kind } = await typedSecretAnswer({
-    ...{ exchanges: judged, sinceTyped: { exchanges: judged, whole: true } },
-    ...{ account, secrets: typedSecrets, responderOf },
-  })
-  return kind === 'secret_answered'
+  const toSecret = async (exchange: CapturedExchange): Promise<boolean> => {
+    // A failure of the server itself judges nothing.
+    if ((exchange.status ?? 0) >= 500) return false
+    const { kind } = await typedSecretAnswer({
+      ...{ exchanges: [exchange], sinceTyped: { exchanges: [exchange], whole: true } },
+      ...{ account, secrets: typedSecrets, responderOf },
+    })
+    return kind === 'secret_answered'
+  }
+  const judges = (exchange: CapturedExchange): boolean =>
+    !droppedBeforeSecret || beforeNetworkChange.includes(exchange) || namesAccount(exchange, failed)
+  for (const exchange of sinceNetworkChange)
+    if (judges(exchange) && (await toSecret(exchange))) return true
+  for (const exchange of exchanges.toReversed())
+    if (!sinceNetworkChange.includes(exchange) && (await toSecret(exchange)))
+      return (exchange.status ?? 0) >= 400 && judges(exchange)
+  return false
 }
 
 /** The error to throw for a sign-in that failed on an open page. */
@@ -347,7 +358,8 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
         ? blocks.unresolvedNavigation()
         : null
   const notRunning = labAppNotRunning(navigation, policy)
-  const { exchanges, sinceTyped, sinceNetworkChange } = await observer.settleCustody()
+  const settled = await observer.settleCustody()
+  const { exchanges, sinceTyped } = settled
   const secrets = failed.secretsIn(exchanges)
   const { everywhere } = hiddenValues(secrets, typed)
   const seen = await observeSignInPage(
@@ -369,12 +381,12 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     blockedRequests: blocks.blockedRequests(everywhere),
     networkChanged,
     // A code works once: the lost request may have used it up, so its refusal may follow from the change.
-    refusedSinceChange:
+    refusedDespiteChange:
       networkChanged &&
       !codeTyped &&
       stop.kind === 'told' &&
       stop.code === 'INVALID_CREDENTIALS' &&
-      (await judgedSecret(sinceNetworkChange, failed)),
+      (await refusedSecret(settled, failed)),
     limited: signInRateLimit({ exchanges, typed, responderOf, secrets }),
     secret: await typedSecretAnswer({
       ...{ exchanges, sinceTyped, account: failed.account, secrets: failed.typedSecrets },

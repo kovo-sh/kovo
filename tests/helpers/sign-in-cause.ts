@@ -18,7 +18,7 @@ export const signInFacts = (over: Partial<SignInFacts>): SignInFacts => ({
   ...{
     notRunning: null,
     networkChanged: false,
-    refusedSinceChange: false,
+    refusedDespiteChange: false,
     showedNone: false,
     errorResponses: [],
     blockedRequests: [],
