@@ -115,6 +115,19 @@ export async function stopInOrder(engine, project) {
 }
 
 /**
+ * Start a container that Kovo describes itself. Compose reads the description on standard input: `docker run` would need the
+ * container's program and config on its command line, which Windows limits (`windows-command-line.mjs`). No file of a lab is
+ * read, and no `.env` of the folder this runs in ({@link stopInOrder}).
+ * @param {Pick<LabEngine, 'compose'>} engine @param {string} project a compose project of its own
+ * @param {{ services: Record<string, object>, networks: Record<string, object> }} file
+ */
+export const startOwn = (engine, project, file) =>
+  engine.compose(['-p', project, '-f', '-', 'up', '-d', '--no-build'], {
+    input: Buffer.from(JSON.stringify(file)),
+    env: { COMPOSE_DISABLE_ENV_FILE: '1' },
+  })
+
+/**
  * Lab compose's process env: {@link labHostEnv} plus the variables Kovo itself gives the lab file (the lab's Clerk
  * keys, `lab-clerk.mjs`), which `WSLENV` forwards into the `kovo` WSL distro.
  * @param {Record<string, string | undefined>} env @param {Record<string, string>} given @returns {Record<string, string>}

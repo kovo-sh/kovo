@@ -94,13 +94,17 @@ test("so has each service of the lab's Supabase", async t => {
 
 test('so has every container Kovo starts by itself beside the lab', async t => {
   const { runs } = await startOf(t, { web: WEB })
-  const calls = []
-  const docker = withEgressFakes({ kovoProject: 'kovo', docker: async () => ok() }, { calls })
+  const buildGates = []
+  const docker = withEgressFakes({ kovoProject: 'kovo', docker: async () => ok() }, { buildGates })
   const gate = await startBuildGate({ now: () => 0, sleep: async () => {} }, docker, {
     ...{ project: 'p', externalServices: [], reach: { kind: 'locked', hosts: [] }, fakedHosts: [] },
     ...{ network: 'p_kovo-build', net: { gate: '10.9.9.254' }, deadline: 0 },
   })
   assert.equal(gate.kind, 'started')
+  assert.deepEqual(
+    buildGates.map(({ container_name, init }) => [container_name, init]),
+    [['p-kovo-egress-build', true]],
+  )
   const relays = []
   const Ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '3000' }] }
   const vmDocker = async args => {
@@ -109,11 +113,9 @@ test('so has every container Kovo starts by itself beside the lab', async t => {
     return ok(args[0] === 'ps' && args[1] === '-q' ? 'web0001\n' : '')
   }
   await publishPorts(vmDocker, 'p', async () => ({ kind: 'ok' }), 'kovo')
-  const lasting = [...runs, ...calls, ...relays].filter(
-    args => args[0] === 'run' && args.includes('-d'),
-  )
+  const lasting = [...runs, ...relays].filter(args => args[0] === 'run' && args.includes('-d'))
   const names = lasting.map(args => args[args.indexOf('--name') + 1])
-  for (const part of ['kovo-host-check', 'kovo-egress-build', 'kovo-relay'])
+  for (const part of ['kovo-host-check', 'kovo-relay'])
     assert.ok(
       names.some(name => name.includes(part)),
       `${part} did not start: ${names}`,
