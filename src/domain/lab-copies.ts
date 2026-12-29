@@ -5,12 +5,12 @@
  * a network or a container, and one with a field this file does not name is refused.
  *
  * One request is one `POST /` with a JSON body; every answer is one JSON object, told apart by `kind`. Requests take
- * turns. The gate sets no time limit: a `copy` is answered once its app answers HTTP or a container of it stops, so a caller
+ * turns, and an interim `102 Processing` says that a request has its turn. The gate sets no time limit: a `copy` is answered once its app answers HTTP or a container of it stops, so a caller
  * decides how long it waits for an app that does neither. Hanging up ends the request: the lab goes on, all that the
  * request made is removed, and the next request has its turn.
  */
 
-/** The name `kovo lab boot` recorded a lab under. */
+/** The name `kovo lab boot` recorded a lab under: its compose project. The label `sh.kovo.lab-copy` holds it. */
 export type LabName = string & { readonly __labName: true }
 /** The gate's id of one frozen data set. */
 export type FrozenId = string & { readonly __frozenId: true }
@@ -117,6 +117,11 @@ export type LabCopyAnswer =
       readonly copiedBytes: number
       /** Folders the app keeps in memory only: no copy has what is in them. The lab's own text: untrusted. */
       readonly startsEmpty: readonly string[]
+      /**
+       * SQLite files in the app's container that are no data of the app, such as a fixture of a package: a copy has them, but
+       * nobody looked whether they are whole, and `read` does not show them. The lab's own text: untrusted.
+       */
+      readonly leftOut: readonly string[]
     }
   | {
       readonly kind: 'copied'

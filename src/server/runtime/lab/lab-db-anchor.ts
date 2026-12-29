@@ -19,13 +19,9 @@ import { DRIVERS } from './db-engine/driver.ts'
 import { decodeStreamQuery, textOf } from './db-engine/stream.ts'
 import { sqlRunner } from './db-plant-read-session.ts'
 import type { DbClientAuth, DbConnection, DbPlantExecutor } from './db-plant.ts'
-import {
-  type ContainerMount,
-  type ContainerRamMounts,
-  parseMounts,
-  parseRamMounts,
-} from './lab-db-discovery.ts'
+import { parseMounts, parseRamMounts } from './lab-db-discovery.ts'
 import { engineItems, readEngineList, readEngineStrings } from './lab-engine-list.ts'
+import type { ContainerMount, ContainerRamMounts } from './lab-sqlite-places.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
