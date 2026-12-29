@@ -107,24 +107,51 @@ export function probeDelta(
 ): StateDelta {
   const rec = probeRecord(steps, probe, after)
   if (!rec) {
-    if (!pathExact(before.json, after.json)) return stateDelta({}, {}, after.status)
+    if (!flattensWhole(before.json) || !flattensWhole(after.json))
+      return stateDelta({}, {}, after.status)
     const d = stateDelta(before.json, after.json, after.status)
     return fresh ? freshDelta(d) : d
   }
   const [rb, ra] = [recordById(before.json, rec.id), recordById(after.json, rec.id)]
   if (isDeleteStep(probe) && removedRow(rec, before, after))
     return { changed: [], added: [], removed: Object.keys(rb ?? {}), deleted: true }
-  return (rec.fresh || (rb && ra)) && pathExact(rec.fresh ? {} : rb, ra ?? {})
+  // Wholeness is read off the raw rows: `rb` / `ra` are already flattened, so a cut row would look whole here.
+  const whole = (read: ImpactStep) => flattensWhole(rawRecordById(read.json, rec.id) ?? {})
+  return (rec.fresh || (rb && ra && whole(before))) && whole(after)
     ? stateDelta(rec.fresh ? {} : rb, ra ?? {}, after.status)
     : stateDelta({}, {}, after.status)
 }
 
 /**
- * Audit 15 (A1): a credited persistence delta needs both reads flattened path-exact (`flattenJsonPathExact`). A read the
- * leaf ceiling cut (or whose paths collide) could hide a field it still serves, so its delta credits nothing.
+ * Audit 15 (A1): a credited delta needs both views flattened path-exact (`flattenJsonPathExact`). A view the walk
+ * ceilings cut (or whose paths collide) could hide a field it still serves, so its delta credits nothing.
  */
-const pathExact = (...views: unknown[]): boolean =>
-  views.every(v => v === undefined || flattenJsonPathExact(v).kind === 'path_exact')
+export const flattensWhole = (view: unknown): boolean =>
+  flattenJsonPathExact(view).kind === 'path_exact'
+
+/**
+ * Unflattened row of a single-array collection response whose own id equals `id`, or `null` when no unique row exists.
+ * Checking `flattensWhole` against this raw row (never `recordById`'s already-flattened projection) prevents
+ * pre-truncation from hiding node-budget, depth, or colliding-path loss.
+ */
+export const rawRecordById = (json: unknown, id: string): object | null => {
+  const arrays: object[][] = []
+  const stack: Array<readonly [unknown, number]> = [[json, 0]]
+  while (stack.length > 0) {
+    const [v, depth] = stack.pop()!
+    if (Array.isArray(v)) {
+      const rows = v.filter(
+        (el): el is object => !!el && typeof el === 'object' && !Array.isArray(el),
+      )
+      if (rows.length > 0) arrays.push(rows)
+    } else if (v && typeof v === 'object' && depth < 2 && rootOwnId(v) === null) {
+      for (const child of Object.values(v)) stack.push([child, depth + 1])
+    }
+  }
+  if (arrays.length !== 1) return null
+  const rows = arrays[0]!.filter(row => rootOwnId(row) === id)
+  return rows.length === 1 ? rows[0]! : null
+}
 
 /** Own root record id (`id`/`_id`/`uuid`) of a plain JSON object, else null. */
 export function rootOwnId(v: unknown): string | null {
