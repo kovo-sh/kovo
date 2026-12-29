@@ -8,6 +8,7 @@
  * named anywhere here.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { untilSettledOrDetached } from '../../core/async/ref-counted-flight.ts'
 import type { CredentialPlace, CredentialUse, ResolvedPersona } from '../custody/vault-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 
@@ -33,6 +34,16 @@ export type LearnedPlace =
       readonly answers: readonly CredentialAnswer[]
     }
   | { readonly kind: 'undecided'; readonly answers: readonly CredentialAnswer[] }
+
+/** The request that asked is gone, its hold or its caller with it: the app's answer is still open. */
+export interface AskerGone {
+  readonly kind: 'asker_gone'
+}
+/** This request got no answer: its own refusal stands. */
+interface Unanswered {
+  readonly kind: 'unanswered'
+}
+const UNANSWERED: Unanswered = { kind: 'unanswered' }
 
 /** Where a place comes from: the page made that very request, the app was asked, or nobody knows and both are sent. */
 export interface KnownPlace {
@@ -146,7 +157,8 @@ export function ridesAt(place: CredentialPlace, name: string): boolean {
 interface AskedPage {
   /** The credentials the app was asked with: another sign-in asks again. */
   readonly credential: string
-  readonly outcome: Promise<LearnedPlace>
+  /** Never rejects: an error belongs to the request that asked. */
+  readonly outcome: Promise<LearnedPlace | AskerGone | Unanswered>
   /** `outcome`'s, once it is there. */
   answers: readonly CredentialAnswer[]
 }
@@ -182,27 +194,49 @@ export class CredentialPlaces {
     return placeAt(method, url, pageUses(persona), [...learned])
   }
 
-  /** Ask the app once per page and sign-in; whoever is refused there meanwhile waits for the same answer. */
+  /**
+   * Ask the app once per page and sign-in; whoever is refused there meanwhile waits for the same answer, until its own
+   * `deadline`. The question runs in the hold of the request that asks it, so when that one is gone, the next that waits
+   * asks: one question at a time, and none once nobody is left. Only the one that asks gets the error of its question.
+   */
   async learn(
     at: { readonly runKey: string; readonly persona: ResolvedPersona; readonly url: URL },
     credential: string,
-    ask: () => Promise<LearnedPlace>,
-  ): Promise<LearnedPlace> {
+    deadline: AbortSignal,
+    ask: () => Promise<LearnedPlace | AskerGone>,
+  ): Promise<LearnedPlace | Unanswered> {
     const { uses, asked } = this.#of(at.runKey, at.persona.id)
     const key = pageKey(at.url)
-    const before = asked.get(key)
-    if (before?.credential === credential) return await before.outcome
-    const page: AskedPage = { credential, outcome: ask(), answers: [] }
+    for (;;) {
+      if (deadline.aborted) return UNANSWERED
+      const before = asked.get(key)
+      if (before?.credential !== credential) break
+      const waited = untilSettledOrDetached(
+        before.outcome,
+        deadline,
+        () => undefined,
+        ({ reason }) => reason,
+      )
+      // `outcome` never rejects: only this request's own deadline does.
+      const got = await waited.catch(() => UNANSWERED)
+      if (got.kind !== 'asker_gone') return got
+    }
+    const { promise, resolve } = Promise.withResolvers<LearnedPlace | AskerGone | Unanswered>()
+    const page: AskedPage = { credential, outcome: promise, answers: [] }
     asked.set(key, page)
+    let outcome: LearnedPlace | AskerGone | Unanswered = UNANSWERED
     try {
-      const learned = await page.outcome
-      page.answers = learned.answers
+      outcome = await ask()
+      if (outcome.kind === 'asker_gone') return UNANSWERED
+      page.answers = outcome.answers
       const { origin, pathname: path } = at.url
-      if (learned.kind === 'learned') uses.set(key, { origin, path, place: learned.place })
-      return learned
-    } catch (err) {
-      if (asked.get(key) === page) asked.delete(key)
-      throw err
+      if (outcome.kind === 'learned') uses.set(key, { origin, path, place: outcome.place })
+      return outcome
+    } finally {
+      // Taken out before anybody wakes: the next one that waits finds the page free.
+      const answered = outcome.kind === 'learned' || outcome.kind === 'undecided'
+      if (!answered && asked.get(key) === page) asked.delete(key)
+      resolve(outcome)
     }
   }
 

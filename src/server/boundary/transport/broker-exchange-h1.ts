@@ -33,6 +33,7 @@ import {
 } from './broker-exchange-stages.ts'
 import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
 import {
+  type AskerGone,
   type CredentialAnswer,
   type KnownPlace,
   learnPlace,
@@ -41,6 +42,7 @@ import {
 import type { CredentialPlace } from '../custody/vault-types.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { OriginQuiesceError } from './origin-quiesce-barrier.ts'
 import { reauthErrorClass } from '../auth/session-liveness.ts'
 import { credentialDigest, hopPlace, SHARED_LOGIN } from './broker-credential-place.ts'
 import { readFirstHop } from './persona-custody-host.ts'
@@ -426,7 +428,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     if (!isRead && s.redirect > 0) return false
     const template = `${url.origin}${url.pathname}`
     const page = { origin: url.origin, pathAndQuery: `${url.pathname}${url.search}`, template }
-    // The reads belong to this request: they enter the hold it is in and wait no longer than it does.
+    // The reads belong to this request: they enter the hold it is in, and each has as long as the request itself.
     const own = {
       ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
       ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
@@ -452,7 +454,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         return { status: hop.status, expired: hop.expiry !== null }
       } catch (err) {
         const byKovo = err instanceof KillSwitchTrippedError || isJarBudgetExhausted(err)
-        if (byKovo || signal.aborted) throw err
+        if (byKovo || signal.aborted || err instanceof OriginQuiesceError) throw err
         const store = this.options.storage ?? grant.storage
         store?.event(
           s.telemetryRunId,
@@ -463,10 +465,18 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         return null
       }
     }
+    // A cancelled request, or one whose hold ended, says nothing of the app: the next one that waits asks.
+    const goneOr = (err: unknown): AskerGone => {
+      const stopped = signal.aborted && !(signal.reason instanceof KillSwitchTrippedError)
+      if (stopped || err instanceof OriginQuiesceError) return { kind: 'asker_gone' }
+      throw err
+    }
+    const refused = { sent: sent.place, status: isRead ? s.response.status : null }
     const learned = await this.credentialPlaces.learn(
       { runKey: this.resolveScopeRunKey(req, grant), persona, url },
       credentialDigest(personaHeaders),
-      () => learnPlace({ sent: sent.place, status: isRead ? s.response.status : null }, read),
+      s.deadline,
+      () => learnPlace(refused, read).catch(goneOr),
     )
     return learned.kind === 'learned' && learned.place !== sent.place
   }
