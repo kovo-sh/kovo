@@ -259,7 +259,7 @@ async function bootLab(ctx, input, secrets, egress) {
     return failed('validate', 'this_computer', [], hint)
   }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ label, step: 1, total: null }, amount))
-  const file = await readLabFile(engine, { bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })
+  const file = await readLabFile(engine, { home: input.home, bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })
   if (file.kind === 'not_ready') return failed('validate', file.fixBy, [], file.hint)
   if (file.kind === 'refused') return refuse(failed('validate', file.fixBy, file.services, file.hint))
   const text = readFileSync(composePath, 'utf8')

@@ -36,10 +36,10 @@ export const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} RunResult
  * @typedef {{ input?: Buffer, timeoutMs?: number, onLine?: (line: string) => void, newestLines?: number,
- *   reply?: (line: string) => string | null }} RunOptions `onLine`: each
+ *   reply?: (line: string) => string | null, gives?: string[] }} RunOptions `onLine`: each
  *   output line as the command prints it (the result still carries the output); `newestLines`: capture this many lines from the
  *   end of each stream instead of its start (`newest-lines.mjs`); `reply`: stdin stays open, and gets what this returns for each line
- *   of stdout (null: nothing)
+ *   of stdout (null: nothing); `gives`: files of the Kovo home that compose reads and `args` does not name
  * @typedef {{
  *   kovoProject: string,
  *   docker: (args: string[], options?: RunOptions) => Promise<RunResult>,

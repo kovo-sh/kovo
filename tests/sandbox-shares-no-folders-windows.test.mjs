@@ -713,6 +713,26 @@ test(
   },
 )
 
+test(
+  'the copies of what the lab file names are there for Compose too, and leave the distro with the end of the start',
+  POSIX,
+  async t => {
+    const c = pc(t, { older: false })
+    const dockerArgv = args => ['wsl', '-d', 'kovo', '--exec', 'docker', ...args]
+    const stackRuntime = { kind: 'ready', engine: ENGINE, dockerArgv, composeArgv: wslComposeArgv }
+    const ctx = { ...createContext(c.host), stackRuntime }
+    const copy = join(c.home, 'labs', `${c.LAB}.checked-1`, 'conf/app.env')
+    put(copy, 'A=1\n')
+    await labEngine(ctx, c.home).compose(['-f', '-', 'config'], { gives: [copy] })
+    assert.equal(readFileSync(join(c.disk, copy), 'utf8'), 'A=1\n')
+    await dropLabModel(ctx, c.home, c.LAB)
+    assert.deepEqual(
+      [existsSync(join(c.disk, copy)), readdirSync(join(c.home, 'labs'))],
+      [false, []],
+    )
+  },
+)
+
 test('nothing is written into a folder that the distro sees itself', POSIX, async t => {
   const [disk, folder] = [tempDir(t), tempDir(t, 'kovo-distro-')]
   put(join(folder, 'Dockerfile'), 'FROM a\n')

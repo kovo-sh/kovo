@@ -24,6 +24,7 @@ import { mountArg } from './lab-file-reads.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { getGateImage } from './lab-own-images.mjs'
+import { heldName } from './lab-read-copies.mjs'
 import { labCompose } from './lab-repo-config.mjs'
 import { GATE_IMAGE } from './node-image.mjs'
 import { canonicalPath, containment, stepsWithin } from './path-containment.mjs'
@@ -55,9 +56,6 @@ const plain = (/** @type {string} */ path) => path.replaceAll('$$', '$')
 const doubled = (/** @type {string} */ path) => path.replaceAll('$', '$$$$')
 const apiOf = (/** @type {string} */ root) => (/^[A-Za-z]:[\\/]/.test(root) ? win32 : posix)
 
-/** What {@link holdLabModel} writes starts with this. @param {string} project */
-const heldName = project => `${project}.checked-`
-
 /**
  * The held files have the values of the app's env files, so they go when the start is over, also from Kovo's WSL distro where Compose
  * got them.
@@ -66,8 +64,9 @@ const heldName = project => `${project}.checked-`
 export async function dropLabModel(ctx, home, project) {
   const folder = join(home, 'labs')
   if (!existsSync(folder)) return
-  const held = readdirSync(folder).filter(name => name.startsWith(heldName(project))).map(name => join(folder, name))
-  for (const file of held) rmSync(file, { force: true })
+  const held = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter(name => name.startsWith(heldName(project)))
+    .map(name => join(folder, name))
+  for (const file of held) rmSync(file, { recursive: true, force: true })
   const host = runtimeCommandContext(ctx)
   const left = await takeFiles(host, held)
   if (left !== null) host.log(`windows: the checked lab file is left in the distro: ${wslFailure(left)}`)

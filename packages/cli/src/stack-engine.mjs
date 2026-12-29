@@ -236,9 +236,9 @@ function composeProjectArgs(config) {
  * Run compose. Kovo's WSL distro, where it runs on Windows, sees no file of this computer ({@link giveCompose}).
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
  */
-export async function runCompose(ctx, config, args, options = {}) {
+export async function runCompose(ctx, config, args, { gives = [], ...options } = {}) {
   const runtime = await stackRuntime(ctx, config)
-  const notGiven = runtime.engine === 'wsl-kovo' ? await giveCompose(ctx, config, args) : null
+  const notGiven = runtime.engine === 'wsl-kovo' ? await giveCompose(ctx, config, args, gives) : null
   if (notGiven !== null) {
     const stderr = `Kovo could not copy its files into its WSL distro: ${wslFailure(notGiven)}`
     if (String(options.stdio).startsWith('inherit')) ctx.err(`[kovo] ${stderr}`)
@@ -251,12 +251,12 @@ export async function runCompose(ctx, config, args, options = {}) {
 /**
  * Give Kovo's WSL distro what compose reads from the Kovo home: the files the command names, and for Kovo's own stack those that
  * compose looks for itself. One that is not there goes there too: compose would still read an old `.env`.
- * @param {string[]} args @returns {ReturnType<typeof giveFiles>}
+ * @param {string[]} args @param {string[]} gives more files that it reads @returns {ReturnType<typeof giveFiles>}
  */
-async function giveCompose(ctx, { home }, args) {
+async function giveCompose(ctx, { home }, args, gives) {
   const named = args.filter((_, i) => ['-f', '--env-file'].includes(args[i - 1]))
   const own = args[args.indexOf('--project-directory') + 1] === home ? [stackPaths(home).seccomp, stackPaths(home).env] : []
-  const names = [...named, ...own].filter(file => isAbsolute(file)).map(file => relative(home, file).replaceAll('\\', '/'))
+  const names = [...named, ...gives, ...own].filter(file => isAbsolute(file)).map(file => relative(home, file).replaceAll('\\', '/'))
     .filter(name => !name.startsWith('../') && !isAbsolute(name))
   return names.length === 0 ? null : giveFiles(runtimeCommandContext(ctx), home, [...new Set(names)])
 }
