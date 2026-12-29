@@ -96,7 +96,9 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
     'an absent method was never sent), spendUsd, budgetUsd, secondsLeft, openWork (one line: idle_worker_slots, ' +
     'unvisited_graph_dirs, and unproved_served_2xx, the count of operations answered 2xx to a persona with no settled ' +
-    'access prove there yet; kovo-board open lists the rows)}. ' +
+    'access prove there yet; kovo-board open lists the rows), unprovedServedWrites and unprovedServedReads (those ' +
+    'operations by name, state-changing and read), singlePersonaServedOps (the ones in either list never answered 2xx to ' +
+    'two personas in the same state)}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

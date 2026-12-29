@@ -10,6 +10,7 @@ import {
   boardLeadRows,
   openLeadSplitOf,
   renderOpenWork,
+  unprovedServedReadsOf,
   unprovedServedWritesOf,
   type ForbiddenShare,
   type OracleClassSplit,
@@ -26,7 +27,7 @@ import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { opNamesOf } from './unproved-operations.ts'
 
-/** The raw host summary on every `wait_for_workers` result (counts, a path and the unproved served writes by name). */
+/** The raw host summary on every `wait_for_workers` result (counts, a path and the unproved served operations by name). */
 export interface RootHostSummary {
   readonly activeChildren: number
   readonly maxChildren: number
@@ -48,6 +49,10 @@ export interface RootHostSummary {
   readonly openWork: string
   /** Every write answered `2xx` with no settled access prove, by name (`unprovedServedWritesOf`): a fact, never a hold. */
   readonly unprovedServedWrites: readonly string[]
+  /** Every read answered `2xx` with no settled access prove, by name (`unprovedServedReadsOf`): a fact, never a hold. */
+  readonly unprovedServedReads: readonly string[]
+  /** The operations of both lists never answered `2xx` to two personas in one state universe (`SinglePersonaRow`). */
+  readonly singlePersonaServedOps: readonly string[]
 }
 
 /** The live host facts behind the Root's footer and wait summary (reads only). */
@@ -158,5 +163,7 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
       unproved: surface.unproved,
     }),
     unprovedServedWrites: opNamesOf(unprovedServedWritesOf(surface.unproved)),
+    unprovedServedReads: opNamesOf(unprovedServedReadsOf(surface.unproved)),
+    singlePersonaServedOps: opNamesOf(surface.unproved.rows.singlePersona2xx),
   }
 }

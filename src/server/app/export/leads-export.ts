@@ -21,6 +21,7 @@ import {
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import type { RedactionPolicy } from '../../redact.ts'
 import type {
+  StandingPolicyCorroboratedAssessment,
   StoredCitedSpan,
   StoredPolicyCorroboratedAssessment,
 } from '../../storage/repos/policy-corroborated-assessments.ts'
@@ -73,6 +74,8 @@ export interface JudgedLeadExportRecord {
   readonly ciExitPolicy: 0
   readonly assessmentId: string
   readonly leadId: string
+  /** The backing lead's stored class, as `verification_leads` holds it. */
+  readonly vulnClass: string
   readonly origin: string
   readonly method: string
   readonly pathTemplate: string
@@ -155,7 +158,7 @@ export function buildStoredLeadRecord(lead: StoredVerificationLead): UnverifiedL
 
 /** Project one persisted Judged assessment into its exported Tier 2 record (span text is never stored). */
 export function buildJudgedLeadExportRecord(
-  assessment: StoredPolicyCorroboratedAssessment,
+  assessment: StandingPolicyCorroboratedAssessment,
 ): JudgedLeadExportRecord {
   return {
     tier: assessment.exportedTier,
@@ -164,6 +167,7 @@ export function buildJudgedLeadExportRecord(
     ciExitPolicy: assessment.ciExitPolicy,
     assessmentId: assessment.id,
     leadId: assessment.leadId,
+    vulnClass: assessment.standing.vulnClass,
     origin: assessment.origin,
     method: assessment.method,
     pathTemplate: assessment.pathTemplate,
@@ -245,7 +249,7 @@ export interface RunLeadStores extends ReviewedLeadStores {
 
 /** What every user-facing surface reads: the two reviewed tiers, and the internal leads as a count. */
 export interface RunReviewedLeads {
-  readonly judged: readonly StoredPolicyCorroboratedAssessment[]
+  readonly judged: readonly StandingPolicyCorroboratedAssessment[]
   readonly sourceEvidenced: readonly StoredSourceEvidencedFinding[]
   readonly internalLeadCount: number
 }

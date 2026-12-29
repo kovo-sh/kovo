@@ -14,4 +14,6 @@ export const noHostSummary = (): RootHostSummary => ({
   secondsLeft: null,
   openWork: 'idle_worker_slots=0 unproved_served_2xx=0',
   unprovedServedWrites: [],
+  unprovedServedReads: [],
+  singlePersonaServedOps: [],
 })
