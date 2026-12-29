@@ -196,7 +196,7 @@ const started = (id: string, ageMin: number) => ({
   reviewer: null,
 })
 
-test(`R3-05 age: < ${KERNEL_REVIEW_SLA_MIN}m clean, >= ${KERNEL_REVIEW_SLA_MIN}m flagged; settled and 8-Rule reviews ignored`, () => {
+test(`R3-05 age: < ${KERNEL_REVIEW_SLA_MIN}m clean, >= ${KERNEL_REVIEW_SLA_MIN}m flagged; closed and 8-Rule reviews ignored`, () => {
   const states = foldReviewStates([
     started('kernel-r305-young', KERNEL_REVIEW_SLA_MIN - 1),
     started('kernel-r305-old', KERNEL_REVIEW_SLA_MIN + 30),
@@ -220,16 +220,29 @@ test(`R3-05 age: < ${KERNEL_REVIEW_SLA_MIN}m clean, >= ${KERNEL_REVIEW_SLA_MIN}m
     },
     started('rv-000000000001', 400),
   ])
-  assert.deepEqual(staleKernelReviews(states.values(), NOW), [
+  const unreviewed = [
     { id: 'r305-older-errored', ageMin: 300, targetSha: 'c'.repeat(40) },
     { id: 'r305-old', ageMin: KERNEL_REVIEW_SLA_MIN + 30, targetSha: 'c'.repeat(40) },
+  ]
+  assert.deepEqual(staleKernelReviews(states.values(), [], NOW), unreviewed)
+  // A verdict that closed nothing leaves the id open in the backlog scan: it stays stale, reviewed or never started.
+  const openId = (id: string, ageMin: number) => ({
+    ...{ kind: 'kernel_review' as const, id, commit: 'e'.repeat(40) },
+    since: new Date(NOW - ageMin * MIN).toISOString(),
+  })
+  const open = [openId('r305-done', 1), openId('r305-unseen', 200), openId('r305-new', 5)]
+  assert.deepEqual(staleKernelReviews(states.values(), open, NOW), [
+    { id: 'r305-done', ageMin: 400, targetSha: 'c'.repeat(40) },
+    unreviewed[0],
+    { id: 'r305-unseen', ageMin: 200, targetSha: 'e'.repeat(40) },
+    unreviewed[1],
   ])
   assert.deepEqual(
-    staleKernelReviews(foldReviewStates([started('kernel-r305-young', 119)]).values(), NOW),
+    staleKernelReviews(foldReviewStates([started('kernel-r305-young', 119)]).values(), [], NOW),
     [],
   )
   const torn = foldReviewStates([{ ...started('kernel-r305-torn', 0), ts: 'not-a-time' }])
-  assert.deepEqual(staleKernelReviews(torn.values(), NOW), [
+  assert.deepEqual(staleKernelReviews(torn.values(), [], NOW), [
     { id: 'r305-torn', ageMin: null, targetSha: 'c'.repeat(40) },
   ])
 })
@@ -264,6 +277,29 @@ test('watchdog CLI (real process): staleKernelReviews in --json, R305_REVIEW_STA
   assert.deepEqual(txt.stdout.trim().split('\n').slice(1), [
     `${KERNEL_REVIEW_STALE} id=r305-stale age_min=150 target=${'c'.repeat(40)}`,
   ])
+  assert.match(txt.stderr, /^RELEASE_READINESS_MISSING /m)
+  // A rejected review the readiness record still lists as open is stale too.
+  const rejected = { ...range('kernel-r305-rejected'), ts: new Date(now).toISOString() }
+  const verdict = {
+    kind: 'review_done',
+    ...rejected,
+    verdict: 'R305_REJECTED',
+    findings: 1,
+    openP0: 0,
+  }
+  writeFileSync(
+    join(dir, 'post-merge-reviews.jsonl'),
+    `${row('kernel-r305-rejected', 130)}\n${JSON.stringify(verdict)}\n`,
+  )
+  const blocker = { kind: 'kernel_review', id: 'r305-rejected', commit: 'e'.repeat(40), since: '' }
+  const record = { schema: 'kovo.release-readiness/v1', blockers: [blocker], newest: null }
+  writeFileSync(join(dir, 'release-readiness.json'), JSON.stringify(record))
+  const open = spawnSync(process.execPath, [WATCHDOG], { env, encoding: 'utf8' })
+  assert.equal(open.stderr, '')
+  assert.match(
+    open.stdout,
+    new RegExp(`^${KERNEL_REVIEW_STALE} id=r305-rejected age_min=130 `, 'm'),
+  )
   // A malformed ledger line: the verdict still prints, but the stale list is untrusted (exit 2).
   writeFileSync(join(dir, 'post-merge-reviews.jsonl'), '{torn\n')
   const bad = spawnSync(process.execPath, [WATCHDOG, '--json'], { env, encoding: 'utf8' })
