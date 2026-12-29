@@ -239,6 +239,11 @@ class FrozenLab {
         `[lab] of the SQLite files of ${this.#at.lab}, Kovo takes these for no data of its app: ` +
           JSON.stringify(answer.leftOut),
       )
+    if (answer.notChecked.length > 0)
+      console.warn(
+        `[lab] SQLite could not check these databases of ${this.#at.lab}, so nobody knows whether they are whole: ` +
+          JSON.stringify(answer.notChecked),
+      )
     this.#originals = [before, await this.#readOriginal(signal)]
     return this.#make(answer.frozen, signal)
   }

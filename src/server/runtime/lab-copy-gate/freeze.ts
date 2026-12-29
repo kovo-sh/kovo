@@ -7,7 +7,7 @@
  *   3. Copy every mount through the engine, and the containers' own files as images. Let everything go on.
  *   4. Read the copies back: each must be byte for byte what step 3 read. A copy whose database then answers with
  *      other rows than step 2 counted never counts as one (`copy.ts`). Nobody counts the rows of a SQLite file, so SQLite
- *      itself looks each one over instead.
+ *      itself looks each one over instead. The answer names those that it could not check.
  */
 import { posix } from 'node:path'
 import type { FrozenId, LabCopyAnswer } from '../../../domain/lab-copies.ts'
@@ -20,7 +20,7 @@ import {
   serverEngineOf,
   serverLoginsOf,
   sqliteFilesIn,
-  sqliteIsWhole,
+  sqliteCheckOf,
   unlessLocked,
 } from './databases.ts'
 import type { ServerLogin } from './databases.ts'
@@ -297,14 +297,14 @@ export async function freeze(
       'data_unsafe_to_copy',
       'The app writes its SQLite database without a journal on disk, so there is no safe moment to copy it.',
     )
-  const whole = await inReader(
+  const checks = await inReader(
     shop,
     owner,
     signal,
     take => take(sqlite),
-    (reader, file) => sqliteIsWhole(engine, reader, file, signal),
+    (reader, file) => sqliteCheckOf(engine, reader, file, signal),
   )
-  if (whole.includes(false))
+  if (checks.includes('damaged'))
     throw new Refused(
       'data_unsafe_to_copy',
       'SQLite finds a database file of the lab broken. The app may have been in the middle of a write.',
@@ -329,6 +329,7 @@ export async function freeze(
   const copiedBytes = cut.copied.reduce((sum, { bytes }) => sum + bytes, 0)
   // The engine's own `/dev` holds no data of anybody's.
   const startsEmpty = app.inMemory.filter(folder => folder !== '/dev')
+  const notChecked = sqlite.flatMap(({ name }, at) => (checks[at] === 'not_checked' ? [name] : []))
   const answer = {
     kind: 'frozen',
     frozen: id,
@@ -336,6 +337,7 @@ export async function freeze(
     copiedBytes,
     startsEmpty,
     leftOut,
+    notChecked,
   } as const
   return { frozen, answer }
 }
