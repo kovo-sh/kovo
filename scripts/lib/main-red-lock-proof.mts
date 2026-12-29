@@ -18,7 +18,7 @@
  *     stamped with passes there and another it names is confirmed red, the lock is re-stamped on that head: the confirmed
  *     ones red, the rest held (`narrowToHead`). So the red-revert lane, which searches once per red set, turns to a held
  *     red once the newest one is gone.
- *   - No verdict (an infra fault), or a red no second host could judge: the lock stays and the same head is proven again
+ *   - No verdict on every test (an infra fault), or a red no second host could judge: the lock stays and the same head is proven again
  *     after the red-revert's infra backoff (`infraBackoffMs`). The attempt is recorded before it runs, so a killed one backs
  *     off too; an attempt that cannot be recorded is not made.
  *   - The clear is bound to the exact text that was proven: a lock re-stamped during the re-run stays.
@@ -63,7 +63,7 @@ export interface RedLockProofIo {
 
 interface StillRed {
   readonly kind: 'still_red'
-  /** The verdict stands for this head; else no second host could tell a red test from a bad host. */
+  /** The verdict stands for this head; else a fault left a test undecided, or no second host could judge the red. */
   readonly settled: boolean
   /** Tests confirmed red on this head. */
   readonly confirmed: readonly string[]
@@ -82,10 +82,12 @@ async function proveTests(
   sha: string,
   files: readonly string[],
 ): Promise<Proof> {
-  const strict = files.filter(f => isKernelOrCriticalTestFileWithTags(f, io.repo))
+  let strict = files.filter(f => isKernelOrCriticalTestFileWithTags(f, io.repo))
   let pending = files.filter(f => !strict.includes(f))
+  const strictRed: string[] = []
   let fault = ''
   const hosts = new Set<string>()
+  // A red strict suite is settled; the others still get every run they are owed, so each ends red or green on its own.
   for (let i = 0; i < BASE_CONFIRM_RUNS && pending.length + strict.length > 0; i += 1) {
     const r = await io.rerunOnBase({
       repo: io.repo,
@@ -99,24 +101,26 @@ async function proveTests(
       continue
     }
     pending = pending.filter(f => Object.hasOwn(r.value, f))
-    const red = strict.filter(f => Object.hasOwn(r.value, f))
-    if (red.length) {
-      const open = [...strict, ...pending]
-      const detail = `tests=${[...red, ...pending].join(',')}`
-      return { kind: 'still_red', settled: true, confirmed: red, open, detail }
-    }
+    strictRed.push(...strict.filter(f => Object.hasOwn(r.value, f)))
+    strict = strict.filter(f => !Object.hasOwn(r.value, f))
   }
-  // A strict suite owes every run: one lost to a fault leaves it open.
-  if (fault && strict.length)
-    return { kind: 'unproven', detail: `tests=${[...strict, ...pending].join(',')} ${fault}` }
-  if (!pending.length) return { kind: 'green' }
-  // Red is every confirm run failing: a run lost to a fault leaves the verdict open, never a settled red.
-  if (fault) return { kind: 'unproven', detail: `tests=${pending.join(',')} ${fault}` }
-  const stillRed = (open: readonly string[], confirmed: readonly string[]): Proof => ({
-    ...{ kind: 'still_red', settled: confirmed.length > 0, confirmed, open },
-    detail: `tests=${open.join(',')}${confirmed.length ? '' : ' (no second host confirmed it)'}`,
-  })
-  if (hosts.size > 1) return stillRed(pending, pending) // every run failed, and they ran on two hosts
+  // A run lost to a fault leaves what is not decided yet open: a strict suite owes every run, and red is every run failing.
+  const undecided = fault ? [...strict, ...pending] : []
+  if (undecided.length) {
+    const detail = `tests=${[...strictRed, ...undecided].join(',')} ${fault}`
+    if (!strictRed.length) return { kind: 'unproven', detail }
+    const open = [...strictRed, ...undecided]
+    return { kind: 'still_red', settled: false, confirmed: strictRed, open, detail }
+  }
+  const stillRed = (tests: readonly string[], confirmed: readonly string[]): Proof => {
+    const open = [...strictRed, ...tests]
+    const red = [...strictRed, ...confirmed]
+    if (!open.length) return { kind: 'green' }
+    const detail = `tests=${open.join(',')}${red.length ? '' : ' (no second host confirmed it)'}`
+    return { kind: 'still_red', settled: red.length > 0, confirmed: red, open, detail }
+  }
+  // Nothing left to confirm, or every run failed and they ran on two hosts.
+  if (!pending.length || hosts.size > 1) return stillRed(pending, pending)
   const second = await confirmOnSecondHost({
     repo: io.repo,
     baseSha: sha,
@@ -125,11 +129,9 @@ async function proveTests(
     firstCases: new Map(pending.map(f => [f, []])), // any failing case there is a failure: only a pass clears
     say: io.say,
   })
-  const red = pending.filter(f => second.get(f)?.kind !== 'host_specific_flaky')
-  if (!red.length) return { kind: 'green' }
   return stillRed(
-    red,
-    red.filter(f => second.get(f)?.kind === 'confirmed_two_hosts'),
+    pending.filter(f => second.get(f)?.kind !== 'host_specific_flaky'),
+    pending.filter(f => second.get(f)?.kind === 'confirmed_two_hosts'),
   )
 }
 

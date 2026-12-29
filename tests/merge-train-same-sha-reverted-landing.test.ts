@@ -100,6 +100,7 @@ function landThenRevert(f: ReturnType<typeof fixture>) {
     revertSha: reverted,
     landedSha: reverted,
     ticket: { kind: 'owed', branch: FIRST, sha, reason: 'reverted' },
+    ...{ joined: [], head: landing, searched: [], settled: [] },
   })
   assert.ok(settleOwedReopen({ stateDir, queueFile: file, now: () => at, log: () => {} }))
   const e = readQueue(file).entries.find(x => x.branch === FIRST)
