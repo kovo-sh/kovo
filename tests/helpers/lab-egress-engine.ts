@@ -10,10 +10,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { BUILDKIT_IMAGE } from '../../packages/cli/src/lab-build.mjs'
-import { GATE_IMAGE } from '../../packages/cli/src/node-image.mjs'
 import './no-outside-fetch.ts'
 import { fittingEngine } from './windows-command-line.ts'
+
+const cli = (file: string) => import(`../../packages/cli/src/${file}` as string)
+const { BUILDKIT_IMAGE } = (await cli('lab-build.mjs')) as { BUILDKIT_IMAGE: string }
+const { GATE_IMAGE } = (await cli('node-image.mjs')) as { GATE_IMAGE: string }
 
 type Res = { code: number; stdout: string; stderr: string }
 type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>

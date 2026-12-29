@@ -157,10 +157,7 @@ test('an image that a service names is downloaded before the lab starts, with it
       unpacking,
     ],
   )
-  assert.equal(
-    lab.labels.indexOf('3/6 starting the lab') > lab.labels.lastIndexOf(unpacking),
-    true,
-  )
+  assert.equal(lab.labels.indexOf('3/6 starting the lab') > lab.labels.lastIndexOf(unpacking), true)
   assert.match(readFileSync(join(lab.home, 'pulled-images'), 'utf8'), /postgres:16-alpine/)
   lab.labels.length = 0
   await lab.boot()

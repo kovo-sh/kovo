@@ -128,7 +128,10 @@ test('a download that never works is told as that, with where from and what help
 test('a registry that wants no more requests gets none, and the message says so', async t => {
   const { plan, pulls } = await firstPlan(t, [LIMITED])
   assert.deepEqual([plan.kind, plan.fixBy, pulls], ['failed', 'network', 1])
-  assert.match(plan.reason, /Docker Hub has had too many requests from this network.*wait, then run/)
+  assert.match(
+    plan.reason,
+    /Docker Hub has had too many requests from this network.*wait, then run/,
+  )
   for (const said of [
     LIMITED.stderr,
     'unexpected status from HEAD request to https://registry-1.docker.io/v2/x: 429 Too Many Requests',
