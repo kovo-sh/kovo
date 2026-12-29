@@ -75,12 +75,9 @@ export function verdictTargetRouteOf(
 export function navigatedTargetIn(raw: unknown): ProofNavigatedTarget | null {
   if (raw === null || typeof raw !== 'object') return null
   const { origin, method, path, persona } = raw as Record<string, unknown>
-  if (
-    typeof origin !== 'string' ||
-    !/^https?:/.test(origin) ||
-    URL.parse(origin)?.origin !== origin
-  )
-    return null
+  const url = typeof origin === 'string' ? URL.parse(origin) : null
+  if (typeof origin !== 'string' || url === null || url.origin !== origin) return null
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
   if (typeof method !== 'string' || method === '') return null
   if (typeof path !== 'string' || !path.startsWith('/')) return null
   return { origin, method, path, persona: typeof persona === 'string' ? persona : null }
