@@ -159,6 +159,9 @@ On Windows, use --restart-now or --restart-later when Kovo asks about restarting
 On Linux, Kovo runs in its own small VM (no password needed). Use --runtime native to use Docker on this
 machine instead (Kovo also falls back to it when this user cannot use KVM), or --runtime vm to switch back.
 Use --reset to clear setup progress and start the steps again.
+Kovo stays in the Docker it was set up in, whatever other Docker runs later. To move it to another one, run
+\`kovo down\`, start that Docker (or, for Kovo's own sandbox, quit the others), then \`kovo setup --reset\`, on Linux with
+--runtime native. Projects, runs and findings do not move along: they stay in the old one, and the same way leads back.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   status: {

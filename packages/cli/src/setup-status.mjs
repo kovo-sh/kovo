@@ -2,6 +2,7 @@
 import { chosenAppEmit } from './chosen-app-emit.mjs'
 import { withGuide } from './guide.mjs'
 import { withInstallBehind } from './install-behind.mjs'
+import { elsewhereWarnings } from './kovo-elsewhere.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
@@ -31,7 +32,10 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
   return onboardingCommand(ctx, flags, 'status', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx, flags.dir)
-    const said = withKeptData(plainEmit, await keptData(ctx))
+    const elsewhere = activeSetupRun(home) ? [] : await elsewhereWarnings(ctx, home)
+    const plain = (status, message, data = {}, fixes = [], warnings = []) =>
+      plainEmit(status, message, data, fixes, [...warnings, ...elsewhere])
+    const said = withKeptData(plain, await keptData(ctx))
     const emit = withCreditWarning(chosenAppEmit(withInstallBehind(withGuide(said), ctx), ctx, deps, home), home, () => ctx.now())
     const run = activeSetupRun(home)
     // A finished background sign-in that failed is reported (and recorded) at once; no listener is started.

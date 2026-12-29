@@ -9,11 +9,11 @@ import { redactText } from './fix-prompt.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 import { endWslKeeper, machineStandsStill, offSinceDown, stopMachine } from './runtime/index.mjs'
 import { machineHere, machineOf, markMachineOff } from './runtime/own-machine.mjs'
-import { lastEngine } from './sandbox-left.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { resolveStackConfig, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { isKovoLabelled } from './stack-owner.mjs'
+import { lastEngine } from './stack-started.mjs'
 
 /**
  * @typedef {{ kind: 'no_machine' } | { kind: 'stopped', machine: string } | { kind: 'left_on', machine: string, why: string }

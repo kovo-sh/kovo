@@ -9,9 +9,11 @@ import { BYTES, isFile, replaceShellFile, withoutPathBlocks } from './install-la
 import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
 import { bootedLabs } from './lab-record.mjs'
+import { elsewhereAfterUninstall } from './kovo-elsewhere.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { osProcessPort, readSignInState, stopSignInListener } from './openrouter-signin.mjs'
 import { retireSandbox, runWindowsPowerShell, runtimeFor } from './runtime/index.mjs'
+import { usersDockerGone } from './sandbox-left.mjs'
 import { linuxPaths } from './runtime/linux.mjs'
 import { isKeptData } from './runtime/linux-engine-data.mjs'
 import { vmPaths } from './runtime/linux-vm.mjs'
@@ -19,7 +21,7 @@ import { macPaths } from './runtime/macos.mjs'
 import { isKovosMachine } from './runtime/macos-vm-files.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, stackPaths } from './stack.mjs'
-import { dockerPurge, isFailure, OWN_ENGINE_REMOVED } from './uninstall-docker.mjs'
+import { DOCKER_GONE, dockerPurge, isFailure, OWN_ENGINE_REMOVED } from './uninstall-docker.mjs'
 import { steadyProgress } from './uninstall-progress.mjs'
 import { MARK_BEGIN, MARK_END } from './user-command.mjs'
 import { CliError } from './util.mjs'
@@ -494,10 +496,12 @@ export async function uninstallLocal(ctx, home, purge) {
   let wsl = 'none'
   /** @type {KeptSandbox[]} */
   let keptSandboxes = []
-  /** @type {{ kind: 'skipped', reason: string } | null} why the stack step left this Docker to another Kovo */
-  let leftToOther = null
+  /** @type {StepResult | null} why the stack step had nothing to stop: only another Kovo is in this Docker, or it is gone */
+  let nothingThere = null
   const docker = dockerPurge(ctx, { home, config, ownedRuntime })
   const progress = steadyProgress(line => ctx.err(`[kovo] ${line}`))
+  // A purge looks in the other Docker itself, and deletes what is Kovo's there.
+  if (!purge) docker.report.notes.push(...(await elsewhereAfterUninstall(ctx, home)))
   // Read before the records that name the apps go.
   const apps = labApps(ctx, home)
   const result = await uninstall(
@@ -509,7 +513,7 @@ export async function uninstallLocal(ctx, home, purge) {
       stopBackground: async () => stopBackgroundProcesses(home),
       stopLabs: async () => {
         if (purge) return docker.labs()
-        if (leftToOther !== null) return leftToOther
+        if (nothingThere !== null) return nothingThere
         if (!existsSync(stackPaths(home).compose))
           return { kind: 'skipped', reason: 'No stack files found.' }
         return docker.keepLabs()
@@ -525,9 +529,10 @@ export async function uninstallLocal(ctx, home, purge) {
         } catch (error) {
           // This Kovo has nothing running there, so there is nothing to stop.
           if (error instanceof OtherKovoError) {
-            leftToOther = { kind: 'skipped', reason: `Another Kovo (${error.other}) uses this Docker.` }
-            return leftToOther
+            nothingThere = { kind: 'skipped', reason: `Another Kovo (${error.other}) uses this Docker.` }
+            return nothingThere
           }
+          if (await usersDockerGone(ctx, home)) return (nothingThere = DOCKER_GONE)
           return { kind: 'failed', detail: redactText(error?.message ?? error) }
         }
       },

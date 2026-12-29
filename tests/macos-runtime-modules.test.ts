@@ -18,6 +18,7 @@ const programs: any = await import('../packages/cli/src/runtime/macos-programs.m
 const engine: any = await import('../packages/cli/src/runtime/macos-engine.mjs' as string)
 const repair: any = await import('../packages/cli/src/runtime/macos-client-repair.mjs' as string)
 const vm: any = await import('../packages/cli/src/runtime/macos-vm.mjs' as string)
+const { NEVER_RAN }: any = await import('../packages/cli/src/runtime/last-docker.mjs' as string)
 const RUNTIME = resolve(import.meta.dirname, '../packages/cli/src/runtime')
 
 interface ExecResult {
@@ -141,7 +142,7 @@ describe('macos-engine', () => {
   test("the user's engine is ready through the user's own client", async t => {
     const m = mac(t, () => ok('29.0.0\n'))
     const ctx = { ...m.ctx, env: { ...m.ctx.env, DOCKER_HOST: HOST } }
-    const found = await engine.probeEngine(ctx, m.p, await engine.availableClis(ctx, m.p))
+    const found = await engine.probeEngine(ctx, m.p, await engine.availableClis(ctx, m.p), NEVER_RAN)
     assert.equal(found.kind, 'ready')
     assert.deepEqual([found.engine, found.reuse], ['DOCKER_HOST', { kind: 'fresh' }])
     assert.deepEqual(found.composeArgv(['ps']), ['docker', '--host', HOST, 'compose', 'ps'])
@@ -151,7 +152,7 @@ describe('macos-engine', () => {
   test("a client without buildx is what is missing, not the user's engine", async t => {
     const m = mac(t, line => (line.includes('buildx') ? failed('unknown command') : ok('29\n')))
     const ctx = { ...m.ctx, env: { ...m.ctx.env, DOCKER_HOST: HOST } }
-    const { kind, program, why } = await engine.probeEngine(ctx, m.p, [{ kind: 'system' }])
+    const { kind, program, why } = await engine.probeEngine(ctx, m.p, [{ kind: 'system' }], NEVER_RAN)
     assert.deepEqual([kind, program, why], ['needs_program', 'buildx', 'unknown command'])
   })
 })
@@ -173,7 +174,7 @@ describe('macos-client-repair', () => {
     })
     const colima = { ...BUILDX, id: 'colima', url: 'https://example.test/colima' }
     const assets = { arm64: [colima, COMPOSE, BUILDX], x86_64: [] }
-    const ready = await repair.repairClient(m.ctx, m.p, assets, found)
+    const ready = await repair.repairClient(m.ctx, m.p, assets, found, NEVER_RAN)
     assert.equal(ready.kind, 'ready', ready.reason)
     assert.deepEqual(m.urls, [COMPOSE.url, BUILDX.url])
     assert.deepEqual(ready.dockerArgv([]).slice(0, 2), ['env', `DOCKER_CONFIG=${m.p.dockerConfig}`])
@@ -182,7 +183,7 @@ describe('macos-client-repair', () => {
   test('a failed download blocks with its reason', async t => {
     const m = mac(t, () => ok('1\n'))
     const wrong = { ...BUILDX, sha256: '0'.repeat(64) }
-    const told = await repair.repairClient(m.ctx, m.p, { arm64: [wrong] }, found)
+    const told = await repair.repairClient(m.ctx, m.p, { arm64: [wrong] }, found, NEVER_RAN)
     assert.equal(told.kind, 'blocked')
     assert.match(
       told.reason,

@@ -125,7 +125,7 @@ describe('linux-probe', () => {
     const pc = computer(t, line =>
       line === 'docker --version' ? ok('podman version 5\n') : undefined,
     )
-    assert.deepEqual(await probe.probe(pc.ctx), { kind: 'absent', podman: true })
+    assert.deepEqual(await probe.probe(pc.ctx, { kind: 'none' }), { kind: 'absent', podman: true })
     assert.deepEqual(await probe.engineThatAnswers(pc.ctx), { kind: 'none' })
   })
 })

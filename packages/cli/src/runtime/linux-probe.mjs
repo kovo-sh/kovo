@@ -3,7 +3,8 @@
 import { join } from 'node:path'
 import { BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, managedDocker, programRuns } from './linux-clients.mjs'
 import { engineEnv } from './linux-engine.mjs'
-import { answeringFolder, isSideFolder } from './linux-engine-folder.mjs'
+import { NEVER_RAN, usersDockerMissing } from './last-docker.mjs'
+import { answeringFolder, isSideFolder, sameFolder } from './linux-engine-folder.mjs'
 import { exists, identity, linuxArch, linuxPaths, readOrNull, run, runtimeDir } from './linux-host.mjs'
 import { chromiumFix, describeBlocked, hostFixes, userThenSetup } from './linux-root-fixes.mjs'
 
@@ -55,17 +56,20 @@ const PODMAN_NOTE =
  *   | { kind: 'needs_compose' | 'needs_buildx', engine: Ready['engine'], endpoint: string | null, client: string }
  *   | { kind: 'stopped' }
  *   | { kind: 'absent', podman: boolean }
- *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} Probe
+ *   | { kind: 'users_down' }
+ *   | { kind: 'blocked', reason: string, remediation: Remediation[] }} Probe `users_down`: Kovo runs in the user's own Docker, and
+ *   that does not answer
  */
 
 /**
  * Find a working Docker engine: the CLI default (DOCKER_HOST / active context), `/var/run/docker.sock`, then
  * the rootless socket under the runtime dir. Ready needs a compose too (plugin, or Kovo's pinned binary). An engine of
- * Kovo's that does not serve Kovo's data ({@link isSideFolder}) is none: what a user makes in it would be lost.
- * @param {RuntimeCtx} ctx
+ * Kovo's that does not serve Kovo's data ({@link isSideFolder}) is none: what a user makes in it would be lost. Once Kovo ran in
+ * one of them (`last`), the others are none either. Whose an engine is, its data folder says: each client can reach each of them.
+ * @param {RuntimeCtx} ctx @param {import('./last-docker.mjs').LastDocker} last
  * @returns {Promise<Probe>}
  */
-export async function probe(ctx) {
+export async function probe(ctx, last) {
   const p = linuxPaths(ctx.homedir)
   if ((await linuxArch(ctx)) === null) {
     return blocked('Kovo\'s rootless Docker supports x86_64 and aarch64 Linux only.', 'Install Docker Engine yourself, then re-run setup')
@@ -76,7 +80,6 @@ export async function probe(ctx) {
   const { clients, podman } = await dockerClients(ctx)
   const endpoints = [null, 'unix:///var/run/docker.sock', ...[...rootlessDirs].map(dir => `unix://${join(dir, 'docker.sock')}`)]
   for (const client of clients) {
-    const engine = client === 'docker' ? 'docker' : 'kovo-rootless-docker'
     const [cmd, ...base] = clientArgv(p, client)
     for (const endpoint of endpoints) {
       const env = engineEnv(ctx, endpoint)
@@ -86,6 +89,12 @@ export async function probe(ctx) {
       const folder = await answeringFolder(ctx, [cmd, ...base], env)
       if (folder !== null && isSideFolder(p, folder)) {
         ctx.log(`linux runtime: the engine at ${endpoint ?? 'CLI default endpoint'} serves ${folder}, not Kovo's data; not using it`)
+        continue
+      }
+      const own = folder === null ? client === p.docker : sameFolder(folder, p.dataRoot)
+      const engine = own ? 'kovo-rootless-docker' : 'docker'
+      if (last.kind !== 'none' && own !== (last.kind === 'own')) {
+        ctx.log(`linux runtime: ${engine} at ${endpoint ?? 'CLI default endpoint'} is not the Docker that Kovo runs in; not using it`)
         continue
       }
       ctx.log(`linux runtime: ${engine} engine answers via ${endpoint ?? 'CLI default endpoint'}`)
@@ -98,6 +107,7 @@ export async function probe(ctx) {
       return ready(engine, endpoint, [client], [p.compose])
     }
   }
+  if (last.kind === 'users') return { kind: 'users_down' }
   if ((await readOrNull(ctx, p.manifest)) !== null && (await programsThere(ctx, p))) return { kind: 'stopped' }
   return { kind: 'absent', podman }
 }
@@ -110,7 +120,7 @@ export async function probe(ctx) {
  *   could not look
  */
 export async function engineThatAnswers(ctx) {
-  const found = await probe(ctx)
+  const found = await probe(ctx, NEVER_RAN)
   switch (found.kind) {
     case 'ready':
       return { kind: 'answers', engine: found }
@@ -122,6 +132,7 @@ export async function engineThatAnswers(ctx) {
     }
     case 'stopped':
     case 'absent':
+    case 'users_down':
       return { kind: 'none' }
     case 'blocked':
       return { kind: 'unknown', reason: found.reason }
@@ -145,13 +156,8 @@ export async function lackedPlugin(ctx) {
   return (await programRuns(ctx, 'kovo_docker', 'buildx')) ? null : 'needs_buildx'
 }
 
-/**
- * @param {RuntimeCtx} ctx
- * @returns {Promise<DetectResult>}
- */
-export async function detect(ctx) {
-  return describe(ctx, await probe(ctx))
-}
+/** For a first setup. @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
+export const detect = async ctx => describe(ctx, await probe(ctx, NEVER_RAN))
 
 /** @param {RuntimeCtx} ctx @param {Probe} found @returns {Promise<DetectResult>} */
 export async function describe(ctx, found) {
@@ -159,6 +165,8 @@ export async function describe(ctx, found) {
     case 'ready':
     case 'blocked':
       return found
+    case 'users_down':
+      return usersDockerMissing()
     case 'needs_compose':
     case 'needs_buildx':
     case 'stopped':

@@ -36,7 +36,8 @@ import {
   chooseLinuxRuntime, ENGINE_RESTARTED, limitsBeforeLab, runtimeFlag, scanWorkerOutcome, stopSandboxBeforeReset, withNote,
 } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { recoverSandbox } from './setup-sandbox-gone.mjs'
+import { forgetGoneDocker, recoverSandbox } from './setup-sandbox-gone.mjs'
+import { recordStartedStack } from './stack-fingerprint.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
@@ -263,6 +264,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     left = await stopSandboxBeforeReset(ctx, flags, deps, home)
     if (left !== null) ctx.err(`[kovo] ${left}`)
     reset(home, ctx.now())
+    // From the start: setup looks for a Docker again, which is also how the user moves Kovo to another one.
+    recordStartedStack(home, null)
     deps.stopSignInListener(home)
     rmSync(pendingKeyFile(home), { force: true })
   }
@@ -510,6 +513,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
         break
       }
       case 'runtime': {
+        await forgetGoneDocker(local, home)
         const job = await installSandbox()
         if (job.kind === 'running') return emitRunning(emit, state, step, job.poll)
         outcome = runtimeOutcome(job.result)

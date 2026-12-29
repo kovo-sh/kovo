@@ -11,6 +11,7 @@ import { cannotScan } from '../container-limits.mjs'
 import {
   BUILDX_VERSION, COMPOSE_VERSION, DOCKER_VERSION, installBinaries, managedDocker, PINS, repairClients,
 } from './linux-clients.mjs'
+import { NEVER_RAN, usersDockerBlocked } from './last-docker.mjs'
 import {
   endBegunStop, engineEnv, engineIsOn, engineLogTail, hasLinkedDataRoot, isOurPid, restartEngine, startEngine, startLabs,
   updateUnit, waitForEngine,
@@ -89,6 +90,7 @@ export { apparmorProfile, keptPackages } from './linux-root-fixes.mjs'
  *   reuse?: import('./macos.mjs').Reuse }} Ready `reuse`: only an install says it; `reused` is a Docker the user already had
  * @typedef {import('./linux-clients.mjs').ClientReady} ClientReady
  * @typedef {import('./linux-clients.mjs').PinTable} PinTable
+ * @typedef {import('./last-docker.mjs').LastDocker} LastDocker
  * @typedef {import('./linux-clients.mjs').ArtifactPins} ArtifactPins
  * @typedef {Ready | { kind: 'missing', plan: string }
  *   | { kind: 'blocked', reason: string, remediation: Remediation[], because?: 'no_systemd' }} DetectResult
@@ -170,11 +172,24 @@ async function oneInstall(ctx, work) {
  * @param {RuntimeCtx} ctx
  * @returns {Promise<DetectResult | InstallResult>}
  */
-export const ensureRunning = ctx => oneStart(ctx, () => bringUp(ctx))
+export const ensureRunning = ctx => oneStart(ctx, () => bringUp(ctx, NEVER_RAN))
 
-/** {@link ensureRunning} for the holder of the start lock. @param {RuntimeCtx} ctx @returns {Promise<DetectResult | InstallResult>} */
-async function bringUp(ctx) {
-  const found = await probe(ctx)
+/**
+ * The runtime for a home whose Kovo already ran in one of the Dockers of this computer: only that one counts, whatever else runs.
+ * @param {Exclude<LastDocker, { kind: 'none' }>} last
+ */
+export const stayIn = last => ({
+  detect: async (/** @type {RuntimeCtx} */ ctx) => describe(ctx, await probe(ctx, last)),
+  ensureRunning: (/** @type {RuntimeCtx} */ ctx) => oneStart(ctx, () => bringUp(ctx, last)),
+  install: (/** @type {InstallCtx} */ ctx) => installWith(ctx, PINS, last),
+})
+
+/**
+ * {@link ensureRunning} for the holder of the start lock.
+ * @param {RuntimeCtx} ctx @param {LastDocker} last @returns {Promise<DetectResult | InstallResult>}
+ */
+async function bringUp(ctx, last) {
+  const found = await probe(ctx, last)
   if (found.kind === 'ready') {
     const broken = (await lacksUserBus(ctx, found)) || (await hasLinkedDataRoot(ctx, found))
     if (!broken || !(await stopIdleEngine(ctx, found))) {
@@ -241,12 +256,12 @@ async function lacksUserBus(ctx, engine) {
 /**
  * Make a Docker engine usable: reuse a working one, else install + start Kovo's rootless Docker.
  * @param {InstallCtx} ctx
- * @param {PinTable} pinTable
+ * @param {PinTable} pinTable @param {LastDocker} last
  * @returns {Promise<InstallResult>}
  */
-async function installWith(ctx, pinTable) {
-  const prepared = await oneInstall(ctx, () => prepareEngine(ctx, pinTable))
-  const result = prepared.kind === 'ready' ? await withLimits(ctx, prepared, pinTable) : prepared
+async function installWith(ctx, pinTable, last) {
+  const prepared = await oneInstall(ctx, () => prepareEngine(ctx, pinTable, last))
+  const result = prepared.kind === 'ready' ? await withLimits(ctx, prepared, pinTable, last) : prepared
   if (result.kind !== 'ready') return result
   await dropOfferedScript(ctx)
   await forgetRestart(ctx, 'limits')
@@ -262,9 +277,9 @@ async function installWith(ctx, pinTable) {
 /**
  * An engine is usable only when it can limit containers: every scan worker runs with limits. One that started before this
  * computer allowed limits starts again, when it is Kovo's own and no scan and nothing of the user's runs in it.
- * @param {InstallCtx} ctx @param {Ready} engine @param {PinTable} pinTable @returns {Promise<InstallResult>}
+ * @param {InstallCtx} ctx @param {Ready} engine @param {PinTable} pinTable @param {LastDocker} last @returns {Promise<InstallResult>}
  */
-async function withLimits(ctx, engine, pinTable) {
+async function withLimits(ctx, engine, pinTable, last) {
   const gap = await engineLimitsGap(ctx, engine)
   switch (gap.kind) {
     case 'none':
@@ -279,7 +294,7 @@ async function withLimits(ctx, engine, pinTable) {
       const again = await oneInstall(ctx, async () => {
         if (!(await stopOwnEngine(ctx, stop.own))) return null
         ctx.log(`linux runtime: starting the engine again so that it can limit containers (${gap.names})`)
-        return prepareEngine(ctx, pinTable)
+        return prepareEngine(ctx, pinTable, last)
       })
       if (again === null) return askEngineRestart(ctx, { kind: 'did_not_stop' }, gap.names)
       if (again.kind !== 'ready' || (await engineLimitsGap(ctx, again)).kind === 'none') return again
@@ -298,11 +313,12 @@ async function withLimits(ctx, engine, pinTable) {
 
 /**
  * Only for the holder of the start lock ({@link oneStart}).
- * @param {RuntimeCtx} ctx @param {PinTable} pinTable @returns {Promise<InstallResult>}
+ * @param {RuntimeCtx} ctx @param {PinTable} pinTable @param {LastDocker} last @returns {Promise<InstallResult>}
  */
-async function prepareEngine(ctx, pinTable) {
-  const found = await probe(ctx)
+async function prepareEngine(ctx, pinTable, last) {
+  const found = await probe(ctx, last)
   if (found.kind === 'blocked') return found
+  if (found.kind === 'users_down') return usersDockerBlocked()
   if (found.kind === 'ready' || found.kind === 'needs_compose' || found.kind === 'needs_buildx') {
     const noBus = found.kind === 'ready' && (await lacksUserBus(ctx, found))
     const chromium = await chromiumFix(ctx)
@@ -345,7 +361,7 @@ async function prepareEngine(ctx, pinTable) {
     await installBinaries(ctx, pins)
     await ctx.fs.writeFile(p.manifest, `${JSON.stringify({ docker: DOCKER_VERSION, compose: COMPOSE_VERSION, buildx: BUILDX_VERSION, arch })}\n`)
     // The engine can outlive its deleted programs: with a client again it answers, and a second one must not start on its data.
-    const again = hasData ? await probe(ctx) : found
+    const again = hasData ? await probe(ctx, last) : found
     if (again.kind === 'ready') return again
   }
   let started
@@ -417,8 +433,8 @@ async function engineDidNotStart(ctx, ident, mode) {
  * @param {PinTable} pinTable
  */
 export function createLinuxRuntime(pinTable) {
-  return { detect, ensureRunning, install: (/** @type {InstallCtx} */ ctx) => installWith(ctx, pinTable), cleanup }
+  return { detect, ensureRunning, install: (/** @type {InstallCtx} */ ctx) => installWith(ctx, pinTable, NEVER_RAN), cleanup }
 }
 
 /** @param {InstallCtx} ctx */
-export const install = ctx => installWith(ctx, PINS)
+export const install = ctx => installWith(ctx, PINS, NEVER_RAN)
