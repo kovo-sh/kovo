@@ -226,7 +226,11 @@ test('the help says what the command does, and sends nobody to a way of installi
     const text = await help(['upgrade', '--help'])
     assert.match(text, /Move the server .* to the version of this CLI\./)
     assert.match(text, /names the command that gets a newer Kovo/)
-    assert.doesNotMatch(text + (await help(['--help'])), /\bnp[mx](\.cmd)? |roll back/)
+    assert.doesNotMatch(text, /roll back/)
+    for (const said of [text, await help(['--help'])]) {
+      assert.match(said, /when you\s+run Kovo with npx\b[^`]*?`?npx(\.cmd)? @kovo-sh\/cli@latest upgrade/)
+      assert.equal(said.match(/@kovo-sh\/cli@latest/g).length, 1, 'and no other line names npx')
+    }
   }
 })
 

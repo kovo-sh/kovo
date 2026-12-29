@@ -65,7 +65,8 @@ Options:
   -h, --help       Show help (also: kovo <command> --help)
   -v, --version    Print the CLI version
 
-Upgrade:     kovo upgrade --help   (Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d)
+Upgrade:     kovo upgrade --help   (when you run Kovo with npx: npx @kovo-sh/cli@latest upgrade)
+             Compose only: KOVO_VERSION=<vX.Y.Z> docker compose up -d
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
 Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 needs the user's answer`
 
@@ -103,7 +104,8 @@ Options:
     help: `Usage: kovo upgrade [options]
 
 Move the server of an existing stack to the version of this CLI. When it has that version already,
-the answer names the command that gets a newer Kovo for the way this one was installed.
+the answer names the command that gets a newer Kovo for the way this one was installed. Only when you
+run Kovo with npx, that is \`npx @kovo-sh/cli@latest upgrade\`.
 
 Refuses while a scan is running or queued, refreshes docker-compose.yml +
 docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes are kept), pulls
