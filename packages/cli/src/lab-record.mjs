@@ -49,17 +49,18 @@ export function readLabRecord(home, project) {
   return { projectId: parsed.projectId, origin, restore: parseRestore(parsed.restore), hostPorts, database: parseLabDatabase(parsed.database) }
 }
 
-/** The labs with a record, by compose project. @param {string} home @returns {{ project: string, record: LabRecord }[]} */
-export function labRecords(home) {
+/** The compose projects of the labs with a record file, whatever is in it. @param {string} home @returns {string[]} */
+export function recordedLabs(home) {
   if (!existsSync(labsDir(home))) return []
-  return readdirSync(labsDir(home))
-    .filter(name => name.endsWith('.json'))
-    .map(name => name.slice(0, -'.json'.length))
-    .flatMap(project => {
-      const record = readLabRecord(home, project)
-      return record === null ? [] : [{ project, record }]
-    })
+  return readdirSync(labsDir(home)).filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length))
 }
+
+/** The labs with a record, by compose project. @param {string} home @returns {{ project: string, record: LabRecord }[]} */
+export const labRecords = home =>
+  recordedLabs(home).flatMap(project => {
+    const record = readLabRecord(home, project)
+    return record === null ? [] : [{ project, record }]
+  })
 
 /** The labs Kovo booted (`<kovoHome>/labs/*.json`). @param {string} home @returns {LabRecord[]} */
 export const bootedLabs = home => labRecords(home).map(({ record }) => record)

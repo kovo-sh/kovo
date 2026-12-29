@@ -95,7 +95,8 @@ export function installedLabOf(origin: string): LabName | null {
 const COPY_FORK_PREFIX = 'kovo-copy-'
 /** The fork id of a copy the lab copy gate made: its own id for the copy, which nobody else can guess. */
 export const labCopyForkId = (copy: CopyId): string => `${COPY_FORK_PREFIX}${copy}`
-const isLabCopyFork = (forkId: string): boolean =>
+/** Whether `forkId` names a copy the lab copy gate made. */
+export const isLabCopyFork = (forkId: string): boolean =>
   forkId.startsWith(COPY_FORK_PREFIX) && isCopyId(forkId.slice(COPY_FORK_PREFIX.length))
 
 /** What a fork copies: the socket its target listens on, or a lab, which has none on this host. */
