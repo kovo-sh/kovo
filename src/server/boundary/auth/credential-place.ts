@@ -282,18 +282,21 @@ export class CredentialPlaces {
     const { promise, resolve } = Promise.withResolvers<LearnedPlace | AskerGone | Unanswered>()
     const page: AskedPage = { credential, hold, outcome: promise, answered: null }
     asked.set(key, page)
+    // A request with a hold of its own may have asked since: then only that newer question settles what is known of the page.
+    const isCurrent = () => asked.get(key) === page
     let outcome: LearnedPlace | AskerGone | Unanswered = UNANSWERED
     try {
       outcome = await ask()
       if (outcome.kind === 'asker_gone') return UNANSWERED
       page.answered = outcome
       const { origin, pathname: path } = at.url
-      if (outcome.kind === 'learned') uses.set(key, { origin, path, place: outcome.place })
+      if (outcome.kind === 'learned' && isCurrent())
+        uses.set(key, { origin, path, place: outcome.place })
       return outcome
     } finally {
       // Taken out before anybody wakes: the next one that waits finds the page free.
       const answered = outcome.kind === 'learned' || outcome.kind === 'undecided'
-      if (!answered && asked.get(key) === page) asked.delete(key)
+      if (!answered && isCurrent()) asked.delete(key)
       resolve(outcome)
     }
   }
