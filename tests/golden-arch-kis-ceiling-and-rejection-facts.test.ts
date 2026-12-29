@@ -99,7 +99,12 @@ function persistedBytesOf(input: TenancyCanaryInput): number {
   )
   assert.equal(kis.port.kind, 'bound')
   if (kis.port.kind !== 'bound') return 0
-  kis.port.onTenancyCanaryEvaluated(input, judgeRecordedTenancy(input), NO_RUN_GRANT_CUSTODY, NO_IDENTITIES)
+  kis.port.onTenancyCanaryEvaluated(
+    input,
+    judgeRecordedTenancy(input),
+    NO_RUN_GRANT_CUSTODY,
+    NO_IDENTITIES,
+  )
   assert.equal(scratch.rows.length, 1)
   const [row] = scratch.rows
   return row!.exchanges.reduce(
@@ -123,7 +128,12 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
   assert.equal(roomy.port.kind, 'bound')
   if (roomy.port.kind !== 'bound') return
   const input = tenancyInput('probe-open')
-  roomy.port.onTenancyCanaryEvaluated(input, judgeRecordedTenancy(input), NO_RUN_GRANT_CUSTODY, NO_IDENTITIES)
+  roomy.port.onTenancyCanaryEvaluated(
+    input,
+    judgeRecordedTenancy(input),
+    NO_RUN_GRANT_CUSTODY,
+    NO_IDENTITIES,
+  )
   assert.equal(roomy.linkage.linkOf('probe-open').kind, 'linked')
   assert.deepEqual(roomy.linkage.linkOf('unseen'), {
     kind: 'uncaptured',
@@ -148,7 +158,12 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
   )
   for (const probe of ['kept', 'clipped']) {
     const i = tenancyInput(probe)
-    clip.port.onTenancyCanaryEvaluated(i, judgeRecordedTenancy(i), NO_RUN_GRANT_CUSTODY, NO_IDENTITIES)
+    clip.port.onTenancyCanaryEvaluated(
+      i,
+      judgeRecordedTenancy(i),
+      NO_RUN_GRANT_CUSTODY,
+      NO_IDENTITIES,
+    )
   }
   assert.equal(tight.rows.length, 1)
   assert.equal(clip.linkage.linkOf('kept').kind, 'linked', 'a pre-clip capsule stays linked')
@@ -173,7 +188,12 @@ test("the run ceiling admits a capsule's externalized bodies before writing: no 
   assert.equal(kis.port.kind, 'bound')
   if (kis.port.kind !== 'bound') return
   for (const input of [big, small]) {
-    kis.port.onTenancyCanaryEvaluated(input, judgeRecordedTenancy(input), NO_RUN_GRANT_CUSTODY, NO_IDENTITIES)
+    kis.port.onTenancyCanaryEvaluated(
+      input,
+      judgeRecordedTenancy(input),
+      NO_RUN_GRANT_CUSTODY,
+      NO_IDENTITIES,
+    )
   }
   // The over-budget capsule is refused whole (no row, no body); the run's later capsule that fits still persists.
   assert.equal(run.rows.length, 1)

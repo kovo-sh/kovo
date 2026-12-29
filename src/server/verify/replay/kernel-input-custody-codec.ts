@@ -175,7 +175,8 @@ function decodePersonaIdentities(raw: unknown): readonly KisProberIdentity[] | s
     if (typeof read === 'string' || !nonBlank(read.persona)) return 'persona_identities_malformed'
     const { persona } = read
     if (out.has(persona)) return 'persona_identities_persona_duplicate'
-    const reason = isRec(entry) && isUnattestedReason(entry.reason) ? entry.reason : 'host_unattested'
+    const reason =
+      isRec(entry) && isUnattestedReason(entry.reason) ? entry.reason : 'host_unattested'
     out.set(
       persona,
       read.kind === 'attested'

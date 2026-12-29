@@ -30,7 +30,6 @@
  * (`identityReadIndexOf`): the rows are picked off the same decoded stream, and only those have their bodies read.
  */
 import type { PublicPersona } from '../../domain/persona.ts'
-import { selfIdNorm } from '../kernel/support/response-leaves.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { foldStatus } from '../protocol/wire-outcome.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
@@ -56,11 +55,7 @@ import type {
   SiblingDenialFact,
 } from '../verify/policy-corroboration/sibling-facts.ts'
 import type { ProberIdentitiesByPersona } from '../verify/fact-log-prober-identity.ts'
-import { readOwnExactId } from '../verify/policy-corroboration/exact-id.ts'
-import {
-  selfAddressOf,
-  standaloneRecordsOf,
-} from '../verify/policy-corroboration/prober-recipient.ts'
+import { candidateIdsOf, selfAddressOf } from '../verify/policy-corroboration/prober-recipient.ts'
 import {
   denialOutcomeOf,
   isSameObjectDenial,
@@ -311,28 +306,25 @@ function identityReadIndexOf({
     byOrigin.set(origin, reads)
   }
   const hydratedReadsOf = (rows: readonly IdentityRow[]): readonly IdentityReadFact[] => {
-    const own = new Map<string, Set<string>>()
-    for (const [handle, ids] of identities) own.set(handle, new Set(ids.map(selfIdNorm)))
-    const reads = new Map<string, KisFact>()
-    const hydrate = ({ id }: RunWireSummary): KisFact | null => {
+    const found: { readonly wireSeq: number; readonly read: KisFact }[] = []
+    const hydrate = ({ id, wireSeq }: RunWireSummary): void => {
       const read = readExchange(id)
-      if (read !== null) reads.set(id, read)
-      return read
+      if (read !== null) found.push({ wireSeq, read })
     }
+    for (const { row, ownId } of rows) if (ownId === null) hydrate(row)
+    const unaddressed = found.map(({ read }) => read)
+    const own = new Map<string, ReadonlySet<string>>()
     for (const { row, ownId } of rows) {
-      const read = ownId === null ? hydrate(row) : null
-      if (read === null) continue
-      const ids = own.get(row.personaHandle) ?? new Set<string>()
-      for (const record of standaloneRecordsOf(read).values()) ids.add(readOwnExactId(record) ?? '')
-      own.set(row.personaHandle, ids)
+      if (ownId === null) continue
+      const { personaHandle: handle } = row
+      const ids =
+        own.get(handle) ?? candidateIdsOf(handle, identities.get(handle) ?? [], unaddressed)
+      own.set(handle, ids)
+      if (ids.has(ownId)) hydrate(row)
     }
-    for (const { row, ownId } of rows)
-      if (ownId !== null && own.get(row.personaHandle)?.has(ownId)) hydrate(row)
-    // Broker record order, whichever pass read them.
-    return rows.flatMap(({ row }) => {
-      const read = reads.get(row.id)
-      return read === undefined ? [] : [{ kind: 'identity_read' as const, read }]
-    })
+    return found
+      .toSorted((a, b) => a.wireSeq - b.wireSeq)
+      .map(({ read }) => ({ kind: 'identity_read', read }))
   }
   const hydrated = new Map<string, readonly IdentityReadFact[]>()
   return lead => {

@@ -146,8 +146,7 @@ export const captureKernelDirectSnapshot = (
 export const captureKernelCapsuleLostSnapshot = (
   round: HostGapRound,
   meta: KisCaptureMeta = {},
-): KisHostGapSnapshotV1 =>
-  sealRound('kernel_capsule_lost', round, meta, capturedCustodyOf(meta))
+): KisHostGapSnapshotV1 => sealRound('kernel_capsule_lost', round, meta, capturedCustodyOf(meta))
 
 function sealRound(
   custody: NonCodecCustody,

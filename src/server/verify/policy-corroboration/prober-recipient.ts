@@ -131,6 +131,20 @@ const rootIdOf = (f: KisFact): string | null => {
 }
 
 /**
+ * Every id that may be `handle`'s own: the host's `attested` ones, and those any record its `reads` hold states. It only
+ * picks which reads are worth their bodies; {@link selfReadAddressOf} decides on them.
+ */
+export const candidateIdsOf = (
+  handle: string,
+  attested: readonly string[],
+  reads: readonly KisFact[],
+): ReadonlySet<string> => {
+  const own = reads.filter(f => f.actorPersona === handle)
+  const records = own.flatMap(f => [...standaloneRecordsOf(f).values()])
+  return new Set([...attested.map(selfIdNorm), ...records.flatMap(r => readOwnExactId(r) ?? [])])
+}
+
+/**
  * How an addressed read shows a persona its own record (`null`: it does not). The document's root record must state one of
  * the persona's `identities` that is no bare number, and a path must name an id that is the persona's: such an identity, or
  * one of `ownIds`, which its own selectorless reads state. An order holding the persona's mailbox names another id.

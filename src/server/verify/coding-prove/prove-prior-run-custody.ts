@@ -200,15 +200,13 @@ export interface CapsuleCustody {
   readonly personaIdentities: ProberIdentitiesByPersona
 }
 
-const NO_IDENTITIES: ProberIdentitiesByPersona = new Map()
-
 /** Every persona's host-attested identities, for the capsule of a settled round (none when the run bound no port). */
 export function sealedPersonaIdentitiesOf(
   factLog: HostFactLog | undefined,
   onCounter: ((name: string, delta?: number) => void) | undefined,
 ): ProberIdentitiesByPersona {
   const port = proberIdentityPortOf(factLog)
-  if (port.kind === 'unbound') return NO_IDENTITIES
+  if (port.kind === 'unbound') return new Map()
   const { size } = port.identitiesByPersona
   if (size > 0) onCounter?.(PERSONA_IDENTITIES_SEALED, size)
   return port.identitiesByPersona
