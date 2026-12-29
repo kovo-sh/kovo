@@ -1,4 +1,5 @@
 // @kernel @fixes pmr-cb14f72fc53c pmr-e085e56d03ee kernel-r305-c60-be83cb1ef4-p-bebabd71fa70-p0-ad28b0c61a
+// @fixes kernel-r305-agents-recall-cf-884ad0951937-p0-82686ae18d
 /**
  * Whose exchange the disclosure grant provenance takes a signed-out read for: never a public one. Whether it opened the
  * home page, a page an earlier read linked or an invite link, in a guest jar or with no credential, the id it was shown
@@ -100,6 +101,27 @@ test('FP: a read behind a link that no signed-out page issued is not public', ()
 test('FP: a guest read after a 200 GET of a link is not public', () => {
   for (const who of SIGNED_OUT)
     assert.equal(verdict([{ who, path: `/join?code=${CODE}` }, plain('guest')]), LINK)
+})
+
+/** Codes under the wire identity floor: short, all digits, digit-free. */
+const BELOW_FLOOR = ['k7a2', '48291055', 'blue-fox-river'] as const
+const redeemed = (who: 'guest' | 'nobody', code: string): readonly (readonly Hop[])[] => [
+  [{ who, path: `/api/shared/${code}`, got: SHARED }],
+  [{ who, path: `/api/workspace?share=${code}`, got: SHARED }],
+  [{ who, path: `/join?code=${code}` }, plain('guest')],
+]
+
+test('FP: a code below the wire identity floor never makes the read, or a later one in its jar, public', () => {
+  for (const who of SIGNED_OUT)
+    for (const code of BELOW_FLOOR)
+      for (const hops of redeemed(who, code)) assert.equal(verdict(hops), LINK, `${who} ${code}`)
+})
+
+test('TP twin: the same codes confirm when the actor was never served the id', () => {
+  for (const who of SIGNED_OUT)
+    for (const code of BELOW_FLOOR)
+      for (const hops of redeemed(who, code))
+        assert.equal(verdict(hops, { workspace: 'wsp-2d84b7f05c9e1a36' }), 'confirmed', code)
 })
 
 test('FP: stated limit, a plain read, or one whose target a signed-out page linked, is not public', () => {
