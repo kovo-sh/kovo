@@ -18,7 +18,10 @@
  */
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { randomInt } from 'node:crypto'
-import { SyntheticWireTargetError, translateSyntheticWireTarget } from '../../protocol/wire-target.ts'
+import {
+  SyntheticWireTargetError,
+  translateSyntheticWireTarget,
+} from '../../protocol/wire-target.ts'
 import type { AblationNotSentReason, ChainValueHandle } from './prove-chain-types.ts'
 import {
   replaceHandlesRaw,
