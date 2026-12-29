@@ -70,7 +70,7 @@ export function readEmailTemplates(repo, dir, raw) {
       body = { kind: 'file', path: file.path, hash }
     }
     templates.push({ name, subject, body })
-    settings.push({ name: `auth.email.template.${name}`, value, from: 'app' })
+    settings.push({ name: `auth.email.template.${name}`, value, from: 'lab.json' })
   }
   return { kind: 'templates', templates, settings }
 }

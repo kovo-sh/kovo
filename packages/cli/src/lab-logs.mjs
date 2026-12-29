@@ -29,6 +29,8 @@ import { CliError } from './util.mjs'
  *   own words, such as `Exited (1) 2 minutes ago`
  * @typedef {{ kind: 'read', name: string, state: string, lines: string[] }
  *   | { kind: 'unreadable', name: string, state: string, reason: string }} ServiceLog
+ * @typedef {{ count: number, since: string[] }} LogRange `count`: the newest lines to show; `since`: the `docker logs` flags for
+ *   the oldest moment, none when any will do
  */
 
 /** Containers Kovo adds to every lab; their output is Kovo's own, never the app's. */
@@ -76,28 +78,33 @@ function stampedLines(text) {
 }
 
 /**
- * @param {LabEngine} engine @param {LabContainer} container @param {string[]} range `docker logs` flags
+ * @param {LabEngine} engine @param {LabContainer} container @param {LogRange} range
  * @param {(line: string) => string} scrub @returns {Promise<ServiceLog>}
  */
-async function serviceLog(engine, { id, name, state }, range, scrub) {
-  const res = await engine.docker(['logs', '--timestamps', ...range, id], { whole: true })
+async function serviceLog(engine, { id, name, state }, { count, since }, scrub) {
+  const res = await engine.docker(['logs', '--timestamps', '--tail', String(count), ...since, id], { newestLines: count })
   if (res.code !== 0) return { kind: 'unreadable', name, state, reason: redactText(scrub(lastLine(res))) }
-  // An app logs requests to stdout and its crash to stderr: the two streams in the order they were written.
+  // An app logs requests to stdout and its crash to stderr: the two streams in the order they were written. A line that the app
+  // wrote over again and again (a progress bar) is many.
   const lines = [...stampedLines(res.stdout), ...stampedLines(res.stderr)]
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+    .slice(-count)
     .map(({ line }) => redactText(scrub(line)))
   return { kind: 'read', name, state, lines }
 }
 
 const usage = message => new CliError(message, { exitCode: 8, hint: 'See `kovo lab --help`.' })
 
-/** The `docker logs` flags of `--tail` and `--since`. @param {{ tail?: string, since?: string }} flags @returns {string[]} */
+/**
+ * What `--tail` and `--since` ask for. @param {{ tail?: string, since?: string }} flags @returns {LogRange}
+ */
 function logRange({ tail = String(LAB_BOOT_LOG_TAIL_LINES), since }) {
-  if (!/^[1-9]\d*$/.test(tail)) throw usage('--tail must be a number of lines, such as 200.')
-  if (since === undefined) return ['--tail', tail]
-  if (/^(?:\d+(?:\.\d+)?(?:ms|s|m|h))+$/.test(since)) return ['--tail', tail, '--since', since]
+  const count = Number(tail)
+  if (!/^[1-9]\d*$/.test(tail) || !Number.isSafeInteger(count)) throw usage('--tail must be a number of lines, such as 200.')
+  if (since === undefined) return { count, since: [] }
+  if (/^(?:\d+(?:\.\d+)?(?:ms|s|m|h))+$/.test(since)) return { count, since: ['--since', since] }
   // The engine may run in a VM with its own time zone, so a point in time is passed on in UTC.
-  if (/^\d{4}-/.test(since) && !Number.isNaN(Date.parse(since))) return ['--tail', tail, '--since', new Date(since).toISOString()]
+  if (/^\d{4}-/.test(since) && !Number.isNaN(Date.parse(since))) return { count, since: ['--since', new Date(since).toISOString()] }
   throw usage('--since must be how long ago (10m, 1h30m) or a time such as 2026-01-31T09:30:00Z.')
 }
 
@@ -141,7 +148,7 @@ export async function cmdLabLogs(ctx, flags, overrides = {}, positionals = []) {
     if (chosen.length === 0) throw usage(`The lab has no service "${service}". Its services: ${names}.`)
     const scrub = labSecretScrub(labSecrets(home, lab.repo))
     const logs = await Promise.all(chosen.map(container => serviceLog(engine, container, range, scrub)))
-    const head = `The newest log lines of ${service ?? names}, at most ${range[1]} per service (\`--tail <n>\` for more). Kovo's own services are left out.`
+    const head = `The newest log lines of ${service ?? names}, at most ${range.count} per service (\`--tail <n>\` for more). Kovo's own services are left out.`
     return emit('ok', flags.json ? head : [head, ...logs.flatMap(shownLog)].join('\n'), { logs })
   })
 }

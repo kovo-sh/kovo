@@ -106,7 +106,7 @@ async function lab(t: TestContext) {
   // Like Kovo's own override, it says for each service which capabilities it drops.
   const drops = Object.keys(SERVICES).map(name => [name, { cap_drop: ['ALL'] }])
   const override = JSON.stringify({ services: Object.fromEntries(drops) })
-  const up = async (attempt: 'boot' | 'restart') =>
+  const up = async (attempt: 'boot' | 'restart', seeded = new Set<string>()) =>
     bringLabUp(
       { now: Date.now },
       {
@@ -118,6 +118,7 @@ async function lab(t: TestContext) {
         deadline: Date.now() + 120_000,
         model: JSON.parse(config.stdout),
         recreate: false,
+        seeded,
       },
     )
   const id = (service: string) => docker('ps', '-aq', '--filter', `name=^${project}-${service}-1$`)
@@ -220,5 +221,24 @@ test(
     const runs = (await id('seed')) === seed ? before + 1 : 1
     assert.deepEqual([await ran('seed'), await state('seed')], [runs, 'exited 0'])
     assert.equal(await state('app'), 'running 0')
+  },
+)
+
+test(
+  'a seed that runs once per lab data stays out of a boot, and the app still waits for the database',
+  {
+    skip: !REQUIRE_DOCKER && 'set KOVO_REQUIRE_DOCKER_TESTS=1',
+  },
+  async t => {
+    const { compose, up, id, state, ran } = await lab(t)
+    assert.equal((await up('boot')).kind, 'up')
+    const seeded = new Set(['seed'])
+    assert.equal((await up('boot', seeded)).kind, 'up')
+    assert.equal(await ran('seed'), 1)
+    // As after a `down` that kept the volumes: no container is left, not even the seed's.
+    const down = await compose(['down', '--timeout', '0'])
+    assert.equal(down.code, 0, down.stderr)
+    assert.equal((await up('boot', seeded)).kind, 'up')
+    assert.deepEqual([await id('seed'), await state('app')], ['', 'running 0'])
   },
 )

@@ -148,11 +148,14 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-07 [core] Read the external-services page before pointing the app at any third-party service. «https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md»
 - S4-08 [ref:lab-file] Read the repo's own build files to write the lab file. «Read the repo's README, Dockerfile and existing compose files to write it.»
 - S4-22 [ref:lab-file] List every env var the app reads first; leave those of vendors set to off unset, in one pass. «list every environment variable the app reads» «Give one a made-up placeholder (such as `lab-placeholder`) only when the app refuses to build or start without it.»
+- S4-30 [ref:lab-file] A secret that only checks incoming requests gets a made-up value; a key that calls out stays unset. «**A secret that only checks incoming requests is different**» «a key the app **sends** to the vendor stays unset»
+- S4-31 [ref:lab-file] List each service the lab leaves out, with one word why. «"notCovered"» «add an entry to `.kovo/lab.json` with one word why»
 - S4-27 [ref:lab-file] Turn on the parts of the app that are off by default and that the user uses. «switched off by default» «a scan never sees a part that is off»
 - S4-28 [ref:lab-file] No Dockerfile: write one in `.kovo/`; a build that reads the database runs when the app starts. «Write one in `.kovo/`» «no lab service runs during a build»
 - S4-29 [ref:lab-file] What of `.kovo/` reaches an image: only files whose path is named, so mount test data. «Changing any other file there does not build the app again»
 - S4-09 [ref:lab-file] Relative paths are relative to `.kovo/`. «Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
+- S4-32 [ref:lab-file] A seed that stops on a filled database runs once per lab data. «`sh.kovo.one-shot: 'once'`» «write no wrapper around it»
 - S4-11 [ref:lab-file] A seed that waits for the app carries the one-shot label. «`sh.kovo.one-shot: 'true'`»
 - S4-12 [ref:lab-file] The lab lives in `.kovo/`: what is committed and what never is. «`.env.example`: the variable names from `.env` with empty values» «**Never committed.**»
 - S4-13 [ref:lab-file] Secrets only in `.kovo/.env`, test-mode keys only. «Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`» «Use test-mode keys only»
@@ -236,8 +239,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 
 - SB-01 [core] When the app uses Supabase, read the Supabase page. «When the app uses Supabase, also read https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md»
 - SB-02 [ref:supabase] Kovo runs the stack; never write its services, run the Supabase CLI or use the hosted project. «never write Supabase services in the lab file» «never point the lab at the user's hosted Supabase project»
-- SB-03 [ref:supabase] Turn it on with at least one account; fixed ids for seeded rows. «`accounts` needs at least one entry» «Give an account a fixed `id` when `seed.sql` has rows that belong to it»
-- SB-04 [ref:supabase] Copy the app's `config.toml` settings; the rest are CLI defaults, and the ready result says which. «Read `supabase/config.toml` and copy what it sets.» «`from` (`app` or `cli-default`)»
+- SB-03 [ref:supabase] Turn it on with its accounts, or none when the app's own seed makes them; fixed ids for seeded rows. «set `"accounts": []`» «Give an account a fixed `id` when `seed.sql` has rows that belong to it»
+- SB-04 [ref:supabase] Copy the app's `config.toml` settings; the rest are CLI defaults, and the ready result says which. «Read `supabase/config.toml` and copy what it sets.» «`from` (`lab.json` or `cli-default`)»
+- SB-21 [ref:supabase] Look in the app's documents for what production sets, above all a confirmed address. «**Check in the app's documents what production sets.**»
 - SB-05 [ref:supabase] List what the lab cannot run in `unmapped`; what is not in the lab yet. «in `unmapped`, by its `config.toml` name» «**Not in the lab yet:** Realtime, Edge Functions»
 - SB-06 [ref:supabase] One Supabase URL from `--plan`; keys from `.kovo/.env`. «`data.supabase.url` is the one Supabase URL, for the browser and the server alike» «NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}»
 - SB-07 [ref:supabase] Never the CLI's local keys; no `depends_on`. «Never paste the Supabase CLI's local keys» «Do not add `depends_on` for Supabase.»

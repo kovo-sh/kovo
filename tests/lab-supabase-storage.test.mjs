@@ -69,7 +69,7 @@ test("sizes are read as the CLI reads them, and a bucket without one gets the la
   const [report] = supabaseReports(world.read())
   assert.deepEqual(
     report.settings.find(s => s.name === 'storage.fileSizeLimit'),
-    { name: 'storage.fileSizeLimit', value: '5MiB', from: 'app' },
+    { name: 'storage.fileSizeLimit', value: '5MiB', from: 'lab.json' },
   )
 })
 

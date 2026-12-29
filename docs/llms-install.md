@@ -261,7 +261,7 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    mention approval questions to the user before a lab scan: Kovo approves the lab's risky requests itself.
 5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the
    top few (`data.verifiedFindings` is sorted by severity) each with its route and a one-line impact, and the
-   `data.export.report` path when `data.export.kind` is `written`. If there are findings, offer to fix them together:
+   `data.export.report` path when `data.export.kind` is `written`, with what its "Not tested" section names. If there are findings, offer to fix them together:
    add Kovo's MCP server (`kovo mcp`) to this coding agent; it lists findings and re-checks each fix.
 6. Last, mention the dashboard once, as optional: "To browse the full evidence, ask me for a dashboard link." Never
    push it or make it the finish line.

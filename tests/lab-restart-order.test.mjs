@@ -147,6 +147,7 @@ function world(services) {
         deadline: 300_000,
         model,
         recreate: false,
+        seeded: new Set(),
         ...more,
       },
     )
@@ -372,7 +373,7 @@ const diagnose = (states, tail = []) =>
     INSTALL,
     states,
     async () => tail,
-    () => [],
+    () => ({ skipped: [], realtime: [] }),
   )
 
 test('no message names a setting the container did not complain about', async () => {

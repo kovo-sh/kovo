@@ -27,7 +27,9 @@ at the user's hosted Supabase project.
 }
 ```
 
-`accounts` needs at least one entry. Kovo creates each one with its email confirmed, on every boot, before the seed runs.
+Kovo creates each of `accounts` with its email confirmed, on every boot, before the seed runs. When the app's own seed makes all its
+accounts, set `"accounts": []`: Kovo then checks the lab's Supabase with an account of its own, which it removes, and nothing in the
+app shows it afterwards. If the app would keep a trace of it, the boot says so and asks for one account here.
 The passwords are made up and committed, like any seeded lab password. Give an account a fixed `id` when `seed.sql` has
 rows that belong to it. `appMetadata` is for an app that keeps roles in `app_metadata`; one that keeps them in its own
 tables gets them from its seed.
@@ -35,8 +37,14 @@ tables gets them from its seed.
 ## Copy the app's own settings
 
 Read `supabase/config.toml` and copy what it sets. A setting you leave out is the Supabase CLI's default, and the ready
-result lists each setting with `from` (`app` or `cli-default`) in the `supabase` entry of `data.vendors`. Without a
-`config.toml`, leave them all out.
+result lists each setting with `from` (`lab.json` or `cli-default`) in the `supabase` entry of `data.vendors`. Without a
+`config.toml`, leave them all out, but for the next paragraph.
+
+**Check in the app's documents what production sets.** `config.toml` is for the developer's own computer, and the hosted project can
+differ. Above all, look in the README and the deployment or self-hosting pages for whether production asks for a confirmed email
+address ("Confirm email", `enable_confirmations`). If it does, set `"auth": { "email": { "confirm": true } }`, whatever `config.toml`
+says: otherwise anyone signs up with an address that is not theirs, and Kovo may report what production does not allow. If the
+documents do not say, ask the user.
 
 | `config.toml`                                                                                                                                       | `supabase` in `.kovo/lab.json`                                                                                                 |
 | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -132,7 +140,8 @@ out: check that number.
 fails, `message` names the file and the line. After you change a loaded file or the list, run `kovo lab down --json` first.
 
 When a migration fails, `message` names it and `data.logs` has the SQL error. Do not edit the app's SQL. If it needs a part
-the lab does not run (such as a `realtime` table), add its version to `supabase.skipMigrations` (`["005"]`). Kovo lists each
+the lab does not run (such as a `realtime` table), add its version to `supabase.skipMigrations` (`["005"]`): `message` has the whole
+value to set, with every later migration that would stop for want of Realtime too. Kovo lists each
 skipped migration as untested: tell the user. Skip nothing else: a later migration may build on a skipped one, and then
 `message` says which. Migrations that create buckets or policies on `storage.objects` run as they are.
 

@@ -33,6 +33,8 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/own-stand-ins.md says when that is worth it and what it must do.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
    `.kovo/lab.json`. Never use anything a test could damage.
+5. **None of these fits: leave the service out and name it** under `notCovered` in `.kovo/lab.json` ("Name what the lab does not
+   have" in the lab-file page), so that Kovo reports it as untested.
 
 Point the build at the fakes too. Values the framework inlines into client code (Next.js `NEXT_PUBLIC_*`) are fixed
 at build time: pass those fake URLs and keys as `build.args` in the lab file (the Dockerfile reads them with `ARG`),

@@ -20,6 +20,7 @@ import {
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { requireOwnAddresses } from '../src/server/orchestration/run-own-addresses.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
@@ -104,8 +105,20 @@ async function computer(t) {
   }
   const stop = lab => rows(lab.project).forEach(c => containers.delete(c.id))
 
-  const labContainers = () =>
-    ok([...containers.values()].map(c => `${c.id} ${c.project}\n`).join(''))
+  /** The lab that somebody stops right after the next listing. */
+  let leaving = null
+  const listed = row => {
+    const rowsNow = [...containers.values()].map(c => `${row(c)}\n`).join('')
+    if (leaving !== null) stop(leaving)
+    leaving = null
+    return rowsNow
+  }
+  const labContainers = () => ok(listed(c => c.id))
+  const goneOf = ids =>
+    ids
+      .filter(id => id !== KOVO && !containers.has(id))
+      .map(id => `Error response from daemon: No such container: ${id}\n`)
+      .join('')
   const fakes = withEgressFakes(
     {
       kovoProject: 'kovo',
@@ -128,10 +141,18 @@ async function computer(t) {
           return ok(listed.map(c => `${c.id}\n`).join(''))
         }
         if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+        const networksOf = c => ({ [c.network]: { IPAddress: c.address, Aliases: c.names } })
+        if (cmd.startsWith('container inspect --format {"Project":')) {
+          const found = args.slice(4).flatMap(id => containers.get(id) ?? [])
+          const lines = found.map(c =>
+            JSON.stringify({ Project: c.project, Networks: networksOf(c) }),
+          )
+          const stderr = goneOf(args.slice(4))
+          return { code: stderr === '' ? 0 : 1, stdout: lines.join('\n'), stderr }
+        }
         if (cmd.includes('.NetworkSettings.Networks')) {
           const c = containers.get(args.at(-1))
-          if (c !== undefined)
-            return ok(JSON.stringify({ [c.network]: { IPAddress: c.address, Aliases: c.names } }))
+          if (c !== undefined) return ok(JSON.stringify(networksOf(c)))
           return args.at(-1) === KOVO
             ? ok(JSON.stringify(Object.fromEntries([...joined].map(net => [net, {}]))))
             : fail('No such object')
@@ -167,8 +188,10 @@ async function computer(t) {
 
   /** The same Docker as the server sees it through its proxy. */
   const serverDocker = async args => {
-    if (args[0] === 'ps') return labContainers().stdout
+    if (args[0] === 'ps') return listed(c => `${c.id} ${c.project}`)
     assert.deepEqual(args.slice(0, 2), ['container', 'inspect'])
+    const gone = goneOf(args.slice(4))
+    if (gone !== '') throw new EngineArgvExitError(`Docker command failed: ${gone}`, 1, gone.trim())
     const describe = id => {
       if (id === KOVO)
         return {
@@ -325,10 +348,11 @@ async function computer(t) {
     joined.add('kovo_default')
   }
   const runStatus = () => run?.status
+  const stopsAfterListing = name => (leaving = labs[name])
   const unlink = () => rmSync(join(dataDir, 'lab-ext', 'by-project'), { recursive: true })
   return {
     ...{ labs, boot, restore, cli, scan, scans, leadsTo, madeByOlderKovo, running, stop, start },
-    ...{ newServer, runStatus, unlink },
+    ...{ newServer, runStatus, unlink, stopsAfterListing },
   }
 }
 
@@ -493,4 +517,25 @@ test('a lab of an older Kovo that only restarts is known as its own: its scan st
   const result = await pc.scan('app-a')
   assert.equal(result.status, 'ok', result.message)
   assert.ok(pc.scans.at(-1).origins.includes(API))
+})
+
+test('another lab that stops while Kovo asks for the names takes no lab down and refuses no scan', async t => {
+  const pc = await computer(t)
+  ready(await pc.boot('app-b'))
+  pc.stopsAfterListing('app-b')
+  ready(await pc.boot('app-a'))
+  assert.equal(pc.running('app-a'), true)
+  assert.equal(pc.running('app-b'), false)
+
+  ready(await pc.boot('app-b'))
+  pc.stopsAfterListing('app-b')
+  ready(await pc.restore('app-a'))
+
+  // The server's own check, which has a question for Docker only when the project has a plain name.
+  pc.madeByOlderKovo('app-a')
+  pc.start(pc.labs['app-b'])
+  pc.stopsAfterListing('app-b')
+  const scanned = await pc.scan('app-a')
+  assert.equal(scanned.status, 'ok', scanned.message)
+  assert.equal(pc.running('app-b'), false)
 })

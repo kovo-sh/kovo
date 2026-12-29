@@ -377,7 +377,7 @@ describe('the lab file', () => {
       lab(t, block({ api, unmapped: ['auth.sms.twilio'] }), MIGRATIONS).read(),
     )
     const from = Object.fromEntries(report.settings.map(s => [s.name, [s.from, s.value]]))
-    assert.deepEqual(from['api.schemas'], ['app', ['public', 'app']])
+    assert.deepEqual(from['api.schemas'], ['lab.json', ['public', 'app']])
     assert.deepEqual(from['auth.email.confirm'], ['cli-default', false])
     assert.deepEqual(from['postgres'], ['cli-default', 17])
     assert.equal(report.url, URL_)
@@ -390,7 +390,10 @@ describe('the lab file', () => {
   test('refuses what the lab cannot run, naming the fix', t => {
     const auth = more => block({ auth: more })
     for (const [manifest, why, files] of [
-      [block({ accounts: [] }), /\.accounts must list at least one test account/],
+      [
+        block({ accounts: undefined }),
+        /\.accounts must list the test accounts .*, or be \[\] when/,
+      ],
       [
         block({ accounts: [ADA, { ...ADA, email: 'ADA@app-a.test' }] }),
         /lists ada@app-a\.test twice/,
@@ -511,7 +514,7 @@ test('a stack that does not start is explained by its first broken service', asy
       INSTALL,
       states,
       async () => tail,
-      () => [],
+      () => ({ skipped: [], realtime: [] }),
     )
   const migration = await diagnose(
     [...begun, done('supabase-migrate', 1)],

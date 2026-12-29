@@ -97,11 +97,13 @@ import {
   labCompose,
   LAB_ENV_FILES,
   labModelSources,
+  notCoveredReports,
   scrubLabSecrets,
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE, listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
+import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
 import { mayKeepLab, mayStartLab } from './lab-shared-names.mjs'
 import { saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
@@ -344,6 +346,9 @@ async function bootLab(ctx, input, secrets, egress) {
   const { model } = read
   const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return failed('validate', 'compose_file', policy.services, policy.hint)
+  // Kovo's Supabase has a volume of its own.
+  const seedProblem = supabase.kind === 'on' ? null : onceSeedProblem(project, model)
+  if (seedProblem !== null) return failed('validate', 'compose_file', [], seedProblem)
   const { emulate } = policy
   const sidecars = [...new Set(emulate.probes.map(p => p.composeService))]
   const fakes = await checkVendorFakes(repoDir, vendors, emulate.services)
@@ -510,8 +515,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const boot = { project, before: await containerStops(engine, project) }
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
+  const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model: full.model, states: () => serviceStates(lab) })
   /** Stop a lab that must not run (its data stays). @returns {Promise<string>} what to add to the reason */
   const stop = async () => {
+    await onceSeeds()
     const down = await lab(['-f', '-', 'down', '--remove-orphans'], { input: Buffer.from(override) })
     return down.code === 0 ? '' : ` Kovo could not stop it (${lastLine(down)}); run \`kovo lab down --json\` first.`
   }
@@ -521,6 +528,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const beside = () => mayStartLab(ctx, engine, input.rpc, input.home, { project, projectId: knownId, model })
   const alone = await beside()
   if (alone.kind === 'refused') return failed('start', 'kovo', [], alone.reason, alone.fixes)
+  const seeded = await onceSeeds()
+  if (seeded.kind === 'failed') return failed('start', 'kovo', [], seeded.reason)
   const closed = await closeLabToHost(ctx, engine, { project, model, lab, override, deadline })
   // Never leave a lab running with a way around the gate.
   if (closed.kind === 'open') return failed('start', 'kovo', [], closed.reason + (await stop()))
@@ -529,6 +538,7 @@ async function bootLab(ctx, input, secrets, egress) {
     : await recordingPulls(engine, input.home, model, () =>
         bringLabUp(ctx, {
           attempt: 'boot', engine, boot, lab, override, deadline, model: full.model, recreate: closed.moved.kind === 'moved',
+          seeded: seeded.done,
         }))
   if (started.kind === 'failed') {
     const { up } = started
@@ -605,7 +615,10 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   // A labelled seed that signs accounts up through the app runs once the app answers: wait for it to exit.
-  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), labelledOneShots(model), deadline)
+  const awaited = new Set([...labelledOneShots(model)].filter(name => !seeded.done.has(name)))
+  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), awaited, deadline)
+  const nowDone = await onceSeeds()
+  if (nowDone.kind === 'failed') return failed('start', 'kovo', [], nowDone.reason)
   if (seeds.kind === 'failed') {
     const services = [{ name: seeds.service, healthy: false, logTail: await logTail(seeds.service) }]
     return (await stoppedFake()) ?? failed('start', 'compose_file', services, seeds.hint)
@@ -680,7 +693,10 @@ async function bootLab(ctx, input, secrets, egress) {
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     baseImageRegistries: [], credentialChecks: [],
-    vendors: [...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase)],
+    vendors: [
+      ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
+      ...notCoveredReports(prepared.notCovered),
+    ],
     buildHosts: { kind: 'not_built' },
   }
 }
