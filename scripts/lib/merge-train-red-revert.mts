@@ -70,6 +70,7 @@ import {
   type ClearProvenLock,
   type LandingRow,
   landRevertBranch,
+  rowFault,
   runWaivingMergeBatch,
 } from './merge-train-red-revert-landing.mts'
 import { splitFastForwardPending } from './merge-train-red-revert-ff-split.mts'
@@ -724,8 +725,11 @@ export async function defaultRedRevertDeps(
     const io2 = { ...opts, trainQueueFile: null, env: io.env, abortSignal: io.abortSignal }
     const g = await runWaivingMergeBatch(io2, branch, sha, lockToken)
     if (g.kind === 'reported')
-      return { verdict: 'reported', status: g.row.status, sha: g.row.sha, note: g.row.note ?? '' }
-    return { verdict: 'unreported', status: g.status, sha: '', note: '' }
+      return {
+        ...{ verdict: 'reported', status: g.row.status, sha: g.row.sha, note: g.row.note ?? '' },
+        fault: rowFault(g.row, io.stateDir),
+      }
+    return { verdict: 'unreported', status: g.status, sha: '', note: '', fault: null }
   }
   return {
     repo: opts.repo,
