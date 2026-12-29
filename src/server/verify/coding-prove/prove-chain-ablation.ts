@@ -18,7 +18,7 @@
  */
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { randomInt } from 'node:crypto'
-import { translateSyntheticWireTarget } from '../../protocol/wire-target.ts'
+import { SyntheticWireTargetError, translateSyntheticWireTarget } from '../../protocol/wire-target.ts'
 import type { AblationNotSentReason, ChainValueHandle } from './prove-chain-types.ts'
 import {
   replaceHandlesRaw,
@@ -51,6 +51,7 @@ export function chainAblationActorOf(persona: string, authenticated: boolean): s
 
 /** One hop's handle-bearing request pieces (the script's raw request, before mint substitution). */
 export interface ProveRawWire {
+  readonly method: string
   readonly url: string
   readonly headers: RawCallerHeaders
   readonly wireBody: ProveWireBody | undefined
@@ -67,17 +68,25 @@ interface ResolvedProveWire {
 }
 
 /**
- * `headers` plus the `Next-Action` a `#next-action:<id>` url names. The egress sends that header, so the round has to
- * record it: without it two different actions of one page would both read as `POST /page` and pair as probe and control.
- * `GET`: only the headers are read here; the egress itself refuses a malformed key or a GraphQL POST with no document.
+ * `raw` with a synthetic operation key (`#next-action:<id>`, `#gql:<opId>`, ...) already spelled as the request it names:
+ * the `Next-Action` header set, a query written after the key folded into the url, the key itself gone. The egress then
+ * has nothing left to translate, so it cannot re-route the hop to another mount: the url the round records, replays as a
+ * control and seals is the one the target served. A key that names no sendable request is refused with zero hops.
  */
-function headersWithNamedAction(
-  url: URL,
-  headers: Readonly<Record<string, string>>,
-): Readonly<Record<string, string>> {
+function withoutOperationKey(
+  targetOrigin: string,
+  raw: ProveRawWire,
+  resolvedText: string | undefined,
+): Pick<ProveRawWire, 'url' | 'headers'> {
+  const url = new URL(raw.url, targetOrigin)
   const path = `${url.pathname}${url.search}${url.hash}`
-  const wire = translateSyntheticWireTarget({ method: 'GET', path, headers })
-  return wire.ok ? wire.headers : headers
+  const { method, headers } = raw
+  const wire = translateSyntheticWireTarget({ method, path, headers, body: resolvedText ?? null })
+  if (!wire.ok) {
+    throw new ProveHttpTransportError(new SyntheticWireTargetError(wire).message, wire.errorCode)
+  }
+  if (wire.translated === null) return raw
+  return { url: `${url.origin}${wire.path}`, headers: asRawCallerHeaders(wire.headers) }
 }
 
 /** The one handle resolver of a `kovo.http` hop and of its chain ablation decoy. */
@@ -86,20 +95,18 @@ export function resolveProveWire(
   mints: RoundState['mints'],
   raw: ProveRawWire,
 ): ResolvedProveWire {
-  const resolvedHref = substituteUrlHandles(raw.url, targetOrigin, mints)
-  const resolvedUrl = new URL(resolvedHref)
-  const resolvedHeaders = headersWithNamedAction(
-    resolvedUrl,
-    Object.fromEntries(
-      Object.entries(raw.headers).map(([k, v]) => [k, replaceHandlesRaw(v, mints)] as const),
-    ),
-  )
   const resolvedWireBody = raw.wireBody
     ? mapProveWireBodyText(raw.wireBody, t => replaceHandlesRaw(t, mints))
     : undefined
   const resolvedBody = resolvedWireBody
     ? proveWireBodyRequestText(resolvedWireBody)
     : substituteBodyHandles(raw.body, raw.headers, mints)
+  const named = withoutOperationKey(targetOrigin, raw, resolvedBody)
+  const resolvedHref = substituteUrlHandles(named.url, targetOrigin, mints)
+  const resolvedUrl = new URL(resolvedHref)
+  const resolvedHeaders = Object.fromEntries(
+    Object.entries(named.headers).map(([k, v]) => [k, replaceHandlesRaw(v, mints)] as const),
+  )
   return { resolvedHref, resolvedUrl, resolvedHeaders, resolvedWireBody, resolvedBody }
 }
 
@@ -219,11 +226,11 @@ export async function sendChainDecoyFirst(
   const rawBody = hop.rawBody === undefined ? undefined : swapHandles(hop.rawBody, swaps)
   const wireBody = hop.wireBody && mapProveWireBodyText(hop.wireBody, t => swapHandles(t, swaps))
   const headers = asRawCallerHeaders(rawHeaders)
-  const raw = { url: rawReq.url, headers, wireBody, body: rawBody }
-  const resolved = resolveProveWire(targetOrigin, state.mints, raw)
+  const method = (rawReq.method ?? 'GET').toUpperCase()
+  const raw = { method, url: rawReq.url, headers, wireBody, body: rawBody }
   try {
     await send({
-      ...resolved,
+      ...resolveProveWire(targetOrigin, state.mints, raw),
       ...{ rawReq, rawHeaders, rawBody, wireBody, usedHandles: new Set(swaps.values()) },
       ledgerActor: chainAblationActorOf(hop.persona, hop.authenticated),
     })

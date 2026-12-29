@@ -25,6 +25,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { SyntheticWireTargetError } from '../src/server/protocol/wire-target.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { resolveProveWire } from '../src/server/verify/coding-prove/prove-chain-ablation.ts'
+import { matchedFact } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { decodedRequestOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -175,6 +176,59 @@ for (const lane of ['explore', 'prove'] as const) {
 }
 
 describe('a proof script', () => {
+  it('sends an operation key to the path the round records, whatever mount the run saw it on', async () => {
+    const h = harness()
+    const body = { headers: JSON_TYPE, body: VIEWER }
+    await h.lanes.explore('/metadata', body)
+    for (const [url, sent] of [
+      ['/graphql#gql:query:viewer', '/graphql'],
+      ['/graphql?v=1#gql:query:viewer?tab=2', '/graphql?v=1&tab=2'],
+    ] as const) {
+      hits.splice(0)
+      const wire = resolveProveWire(origin, new Map(), {
+        method: 'POST',
+        url,
+        headers: asRawCallerHeaders(JSON_TYPE),
+        wireBody: undefined,
+        body: VIEWER,
+      })
+      const { pathname: path, search, href } = wire.resolvedUrl
+      assert.equal(wire.resolvedHref, href)
+      const res = await h.lanes.prove(href.slice(origin.length), body)
+      assert.deepEqual(
+        hits.map(x => x.line),
+        [`POST ${sent}`],
+      )
+      assert.equal(`${path}${search}`, sent)
+      const exchangeId = res.headers[EXCHANGE_ID_HEADER]!
+      assert.equal(h.factLog.getExchange(exchangeId)?.pathAndQuery, sent)
+      const recorded = { exchangeId, method: 'POST', origin, path }
+      assert.equal(matchedFact(h.factLog, recorded).kind, 'matched')
+    }
+  })
+
+  it('reaches the path it wrote through the whole prove host, and a bodyless GraphQL key sends nothing', async () => {
+    const h = harness()
+    await h.lanes.explore('/metadata', { headers: JSON_TYPE, body: VIEWER })
+    hits.splice(0)
+    const out = await h.kernel.runExploreScript({
+      script: `const url = '/graphql#gql:query:viewer'
+        const headers = { 'content-type': 'application/json' }
+        const r = await kovo.users.anon.fetch(url, { method: 'POST', headers, body: ${JSON.stringify(VIEWER)} })
+        console.log('STATUS ' + r.status)
+        await kovo.users.anon.fetch(url, { method: 'POST' }).catch(e => console.log('REFUSED ' + e.message))`,
+      timeoutMs: 10_000,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out))
+    const lines = out.consoleLines.join('\n')
+    assert.match(lines, /STATUS 200/)
+    assert.match(lines, /REFUSED .*SYNTHETIC_OPKEY_NEEDS_GQL_BODY/)
+    assert.deepEqual(
+      hits.map(x => x.line),
+      ['POST /graphql'],
+    )
+  })
+
   it('fetches an operation key through the whole prove host', async () => {
     const h = harness()
     const out = await h.kernel.runExploreScript({
@@ -190,6 +244,7 @@ describe('a proof script', () => {
   it('records two actions of one page as two operations, so neither passes for the control of the other', () => {
     const recordedOp = (id: string, headers: Record<string, string> = {}): string => {
       const wire = resolveProveWire('http://app.test', new Map(), {
+        method: 'POST',
         url: `/settings#next-action:${id}`,
         headers: asRawCallerHeaders(headers),
         wireBody: undefined,
