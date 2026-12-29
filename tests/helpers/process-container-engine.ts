@@ -62,6 +62,8 @@ interface Container {
   readonly published: Set<number>
   readonly createdAt: string
   state: 'created' | 'running' | 'exited'
+  /** Its command stands still (`docker pause`); the engine still lists it as running. */
+  paused: boolean
   process: DisposableChild | null
   /** What a fork proxy container serves. */
   ingress: ForkSocketServer | null
@@ -365,6 +367,10 @@ class ProcessContainerEngine implements ContainerEngine {
           flags.get('--env') ?? [],
           flags.has('-i') || flags.has('--interactive'),
         )
+      case 'pause':
+      case 'unpause':
+        for (const name of rest) this.#setPaused(this.#container(name), verb === 'pause')
+        return ok()
       case 'stop':
       case 'kill':
       case 'rm':
@@ -483,6 +489,7 @@ class ProcessContainerEngine implements ContainerEngine {
       published: new Set((flags.get('--publish') ?? []).map(p => Number(p.split(':').at(-1)))),
       createdAt: new Date().toISOString(),
       state: 'created',
+      paused: false,
       process: null,
       ingress: null,
       sessionPid: null,
@@ -545,7 +552,7 @@ class ProcessContainerEngine implements ContainerEngine {
     const running = this.#spawnTethered(file, args, { cwd: image.hostDir, env: appEnv }, 'inherit')
     const { child } = running
     container.process = running
-    child.once('exit', () => void (container.state = 'exited'))
+    child.once('exit', () => Object.assign(container, { state: 'exited', paused: false }))
     const port = await new Promise<number>((resolve, reject) => {
       child.stdout!.setEncoding('utf8').once('data', (line: string) => resolve(Number(line)))
       child.once('exit', code => reject(new EngineRefusal(`target exited ${code} on boot`)))
@@ -615,6 +622,10 @@ class ProcessContainerEngine implements ContainerEngine {
     extraEnv: readonly string[],
     interactive: boolean,
   ): Promise<EngineReply | AttachReply> {
+    if (container.paused)
+      throw new EngineRefusal(
+        `Error response from daemon: Container ${container.name} is paused, unpause the container before exec`,
+      )
     const [bin = '', ...args] = argv.map(a => this.#inHost(container, a))
     const env = { PATH: process.env.PATH ?? '', ...pairsOf(extraEnv) }
     const file = bin === 'node' ? process.execPath : bin
@@ -635,6 +646,22 @@ class ProcessContainerEngine implements ContainerEngine {
     })
   }
 
+  /**
+   * Stop or continue a target's own process, refused as the real engines refuse it. Its tether runs on (`tetheredArgs`),
+   * so a paused target still dies with the test's process.
+   */
+  #setPaused(container: Container, paused: boolean): void {
+    const { id, process: target } = container
+    if (container.state !== 'running' || target?.child.pid === undefined)
+      throw new EngineRefusal(`Error response from daemon: container ${id} is not running`)
+    if (container.paused === paused)
+      throw new EngineRefusal(
+        `Error response from daemon: Container ${id} is ${paused ? 'already' : 'not'} paused`,
+      )
+    process.kill(target.child.pid, paused ? 'SIGSTOP' : 'SIGCONT')
+    container.paused = paused
+  }
+
   async #stop(ref: string, remove: boolean): Promise<void> {
     const container = this.#container(ref)
     await container.process?.killGroup('SIGKILL')
@@ -647,6 +674,7 @@ class ProcessContainerEngine implements ContainerEngine {
       }
     }
     container.state = 'exited'
+    container.paused = false
     if (remove) this.#containers.delete(container.name)
   }
 
@@ -700,8 +728,9 @@ class ProcessContainerEngine implements ContainerEngine {
       Created: c.createdAt,
       RestartCount: 0,
       State: {
-        Status: c.state,
+        Status: c.paused ? 'paused' : c.state,
         Running: c.state === 'running',
+        Paused: c.paused,
         Restarting: false,
         ExitCode: 0,
         Pid: c.process?.child.pid ?? 0,
