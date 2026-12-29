@@ -8,14 +8,18 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { ProofDecisiveProbe } from '../../core/ports/kovo-scan-runtime.ts'
 import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
+import { leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
+import { isIdSegment } from '../../kernel/support/id-segment.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import {
   foldTranscriptEntryOutcome,
   outcomeIsNotFound,
 } from '../../kernel/support/typed-outcome.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import { operationKeySuffixOf } from '../../protocol/operation-key-serializer.ts'
+import type { OperationKey } from '../../protocol/operation-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
+import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 
 const HTTP_UNAUTHORIZED = 401
@@ -115,15 +119,44 @@ const sessionLiveAfter = (
       isHttp2xx(e.status),
   )
 
-/** Some exchange of the round, whoever sent it, was answered `2xx` on the refused hop's operation. */
+/**
+ * A path segment that names an object: the operation key's own `:id`, or a digit-bearing token the canonical route
+ * normalizer folds (`rep_<hex>`). A letters-only segment (`export`, `get_userReport`) may name a route: never an id.
+ */
+const isObjectSegment = (segment: string): boolean =>
+  segment === ':id' || (isIdSegment(segment) && leadPathTemplateOf(`/${segment}`) === '/:id')
+
+/** The same operation on another object: the keys differ in exactly one path segment, an object id on both sides. */
+function isSiblingObjectOperation(a: OperationKey, b: OperationKey): boolean {
+  if (
+    a.transport !== b.transport ||
+    a.method !== b.method ||
+    operationKeySuffixOf(a.transport, a.opId) !== operationKeySuffixOf(b.transport, b.opId)
+  )
+    return false
+  const left = a.pathTemplate.split('/')
+  const right = b.pathTemplate.split('/')
+  if (left.length !== right.length) return false
+  const differing = left.flatMap((segment, i) =>
+    segment === right[i] ? [] : [[segment, right[i]!] as const],
+  )
+  return differing.length === 1 && differing[0]!.every(isObjectSegment)
+}
+
+/**
+ * Some exchange of the round, whoever sent it, was answered `2xx` on the refused hop's operation, on the same object or
+ * on another one ({@link isSiblingObjectOperation}: the operation key keeps a prefixed id such as `rep_<hex>` literal).
+ */
 const operationServed = (
   refused: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
 ): boolean => {
-  const operation = proveOperationKeyOf(refused)
-  return exchanges.some(
-    e => isHttp2xx(e.status) && e.origin === refused.origin && proveOperationKeyOf(e) === operation,
-  )
+  const { operationKey, key } = decodedRequestOf(refused)
+  return exchanges.some(e => {
+    if (!isHttp2xx(e.status) || e.origin !== refused.origin) return false
+    const served = decodedRequestOf(e)
+    return served.operationKey === operationKey || isSiblingObjectOperation(served.key, key)
+  })
 }
 
 /**
