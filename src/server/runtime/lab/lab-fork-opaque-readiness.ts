@@ -70,7 +70,8 @@ export function waitForOpaqueTcp(
       const argv = [
         ...['run', '--rm', '--pull=never', '--network', network, '--user', '65534:65534'],
         ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', ...labels],
-        ...['--entrypoint', 'node', '--', probeImage, '-e', DIAL_ALL, address, ...ports.map(String)],
+        ...['--entrypoint', 'node', '--', probeImage],
+        ...['-e', DIAL_ALL, address, ...ports.map(String)],
       ]
       assertSandboxRuleArgv(argv, 'lab')
       return argv

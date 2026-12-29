@@ -77,7 +77,10 @@ test('a SQL state without a connection does not type-check', () => {
     opaque_s0: true,
     hybrid_sql_opaque: true,
   } satisfies Record<LabForkBackend, true>
-  assert.deepEqual([none.kind, sql.kind, empty.kind, unminted.kind], ['none', 'sql', 'sql', 'sql_only'])
+  assert.deepEqual(
+    [none.kind, sql.kind, empty.kind, unminted.kind],
+    ['none', 'sql', 'sql', 'sql_only'],
+  )
   assert.equal(Object.keys(backends).length, 4)
 })
 
@@ -121,7 +124,8 @@ function scriptedEngine(ip: () => string, dial: () => string, status = 'running'
     }
     if (args.includes('{{json .NetworkSettings.Networks}}'))
       return JSON.stringify({ other: { IPAddress: '10.9.9.9' }, [NETWORK]: { IPAddress: ip() } })
-    if (args[0] === 'inspect') return JSON.stringify({ Status: status, ExitCode: 3, OOMKilled: false })
+    if (args[0] === 'inspect')
+      return JSON.stringify({ Status: status, ExitCode: 3, OOMKilled: false })
     return ''
   }
   return { engine: { docker }, runs }
@@ -167,7 +171,8 @@ test('a silent sibling times out, a stopped one rejects, and an abort ends the w
 })
 
 test('real engine: ready only once every port accepts on the bridge', async t => {
-  if (process.env.KOVO_REQUIRE_DOCKER_TESTS !== '1') return t.skip('KOVO_REQUIRE_DOCKER_TESTS unset')
+  if (process.env.KOVO_REQUIRE_DOCKER_TESTS !== '1')
+    return t.skip('KOVO_REQUIRE_DOCKER_TESTS unset')
   const docker: DockerRunner = async (args, signal, role) => {
     assertSandboxRuleArgv(args, role ?? 'lab')
     return (await execFileAsync('docker', [...args], { signal })).stdout
