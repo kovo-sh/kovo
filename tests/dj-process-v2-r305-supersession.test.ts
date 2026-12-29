@@ -11,6 +11,13 @@ import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { dispatchKernelPostReviews } from '../scripts/lib/kernel-post-merge-review.mts'
+import { currentFormWindow } from '../scripts/lib/kernel-post-review-current-form.mts'
+import {
+  type LedgerRecord,
+  appendLedger,
+  ledgerPath,
+  resolveStateDir,
+} from '../scripts/lib/post-merge-review-ledger.mts'
 import {
   demoteCosmeticOnlyP0s,
   proveCosmeticRange,
@@ -285,6 +292,71 @@ test('pmr-a2fddd406348: a live legacy `pid:timestamp` dispatch-lock holder keeps
   })
   assert.deepEqual(outcomes, [{ kind: 'busy' }])
   assert.equal(readFileSync(lock, 'utf8'), legacy, 'the live legacy holder keeps its lock')
+})
+
+test('a rejected review whose fix closed nothing is reviewed once more, on main as it stands now', async t => {
+  const r = makeRepo(t)
+  const git = (...a: string[]) =>
+    spawnSync('git', a, { cwd: r.repo, encoding: 'utf8', env: r.env }).stdout.trim()
+  const before = git('show', `HEAD:${KA}`)
+  const pending = r.land([KA], OLD)
+  const landed = { base: git('rev-parse', 'HEAD^1'), head: git('rev-parse', 'HEAD') }
+  r.land([KA], 'fix(kernel): a later edit of the same file')
+  r.land([KB, 'README.md'], 'feat(kernel): unrelated')
+  const tip = git('rev-parse', 'HEAD')
+  const ledger = ledgerPath(resolveStateDir(r.env))
+  mkdirSync(dirname(ledger), { recursive: true })
+  const at = (min: number) => `2026-12-20T10:${String(min).padStart(2, '0')}:00.000Z`
+  const range = { reviewId: 'kernel-old-rev', ...landed, landed: [pending] }
+  const start = (min: number): LedgerRecord => ({
+    ...{ kind: 'review_started', ...range, ts: at(min), backstopSec: 60 },
+    reviewer: { kind: 'opus' },
+  })
+  const verdict = (min: number, ids: string[], base = landed.base): LedgerRecord[] => [
+    ...ids.map(id => ({ ...p0(id), ts: at(min) })),
+    {
+      ...{ kind: 'review_done', ...range, base, ts: at(min), findings: ids.length, tier: 'opus' },
+      ...{ verdict: ids.length ? 'R305_REJECTED' : 'R305_ADVISORY', openP0: ids.length },
+    },
+    { kind: 'findings_filed', reviewId: range.reviewId, base, head: landed.head, ids, ts: at(min) },
+  ]
+  const p0 = (id: string) => ({
+    ...{ kind: 'finding' as const, id, reviewId: range.reviewId, severity: 'P0' as const },
+    ...{ ruleId: 'R3-05', file: KA, line: 1, edge: null, proof: 'p', branch: null, blame: 'b' },
+    ...{ landed: [pending], base: landed.base, head: landed.head, status: 'open' as const },
+  })
+  const fixed = (id: string, min: number): LedgerRecord => ({
+    ...{ kind: 'close', id, by: tip, verdict: { kind: 'fix' }, ts: at(min) },
+  })
+  const next = async () => {
+    const o = { repoDir: r.repo, stateDir: join(r.repo, '..', 'orch'), landingSha: tip }
+    const [out] = await dispatchKernelPostReviews({ ...o, dryRun: true, env: r.env, say: () => {} })
+    return out?.kind
+  }
+  appendLedger(ledger, [start(0), ...verdict(1, ['f1'])])
+  assert.equal(await next(), 'awaiting_fix')
+  appendLedger(ledger, [fixed('f1', 2)])
+  assert.equal(await next(), 'dispatched', 'the fix landed and nothing closed the id')
+  // The second review dies on the pool, then rejects again, is fixed, and ends advisory: then a person decides.
+  appendLedger(ledger, [
+    start(3),
+    {
+      ...{ kind: 'review_error', ...range, ts: at(4), reason: 'no node' },
+      ...{ errorClass: 'review_failed', gateFailures: [] },
+    },
+  ])
+  assert.equal(await next(), 'dispatched')
+  appendLedger(ledger, [start(5), ...verdict(6, ['f2'], pending), fixed('f2', 7)])
+  assert.equal(await next(), 'dispatched')
+  appendLedger(ledger, [start(8), ...verdict(9, [], tip)])
+  assert.equal(await next(), 'findings_filed', 'an advisory second verdict never loops')
+
+  const w = currentFormWindow({ repoDir: r.repo, env: r.env, id: 'old-rev', landed, tip })
+  assert.equal(git('rev-parse', `${w.head}^{tree}`), git('rev-parse', `${tip}^{tree}`))
+  assert.equal(git('diff', '--name-only', w.base, w.head), KA, 'only the files of the change')
+  assert.equal(git('show', `${w.base}:${KA}`), before)
+  assert.equal(git('merge-base', pending, w.base), pending, 'a closer on top still closes the id')
+  assert.equal(git('status', '--porcelain'), '', 'the checkout and its index are untouched')
 })
 
 const finding = (over: Partial<RedblueFinding>): RedblueFinding => ({

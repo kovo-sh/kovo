@@ -37,15 +37,15 @@
  *     a terminal `findings_filed` row, all in ONE ledger write; then a `POST_MERGE_P0` line and one `p0` / `interrupt`
  *     coord-backlog fix-forward row (`r305-pm-<hash16 of id>`, any id length) for the ids the ledger did not know yet
  *     (a re-find of an already filed id, open or closed, is deduped). One settle per (reviewId, base, head): a settled
- *     range is never re-dispatched (a child started for one anyway skips, `range_settled`), not even once its
- *     fix-forwards close every P0: re-reviewing `M^1..M` at M cannot see a fix-forward, so a re-run only re-rolls the
- *     reviewer over unfixed code. Its `Post-review: pending` id stays open (release cuts stay
- *     blocked) until a `Closes-post-review: <id>` + `Reviewed-by:` closer lands, i.e. `kernel-review-loop.mjs
- *     --review-id <id>` approving a worktree at a main tip that carries the fix-forwards;
+ *     range is never re-dispatched (a child started for one anyway skips, `range_settled`): re-reviewing `M^1..M` at M
+ *     cannot see a fix-forward. Its `Post-review: pending` id stays open (release cuts stay blocked) until a
+ *     `Closes-post-review: <id>` + `Reviewed-by:` closer lands: the fix-forward's own kernel review carries one, and
+ *     once every P0 is closed without it the next landing reviews the change as it stands on main
+ *     (kernel-post-review-current-form.mts);
  *     A reviewer-typed P0 over a range the host proves format-/emit-equivalent file by file settles as a P1 advisory
  *     (kernel-post-review-cosmetic-findings.mts): formatting-only findings never open a `p0` fix-forward row;
  *   - ADVISORY (final-round P1-only: `pre_existing_monotone` / `hardening_advisory` / repro-unverified):
- *     `review_done { verdict: R305_ADVISORY }` + an id-less `findings_filed` (settled once, never re-run) and one
+ *     `review_done { verdict: R305_ADVISORY }` + an id-less `findings_filed` (one current-form review follows) and one
  *     non-cascading p1 coord-backlog row; a rejection's P1s ride the same row. No P0, no fix-forward;
  *   - anything else (no pool node, a fuzz budget overrun / timeout / transport fault, handoff 42, no verdict, approval gates
  *     red, enqueue failure, setup failure, any infra throw: `KERNEL_POST_REVIEW_INFRA`): `review_error`,
@@ -146,6 +146,7 @@ import {
 } from './kernel-post-merge-review-result.mts'
 import { type Git, landingRange } from './kernel-post-review-supersession.mts'
 import type { PostReviewScanResult } from './kernel-post-review-scan.ts'
+import { currentFormReviewDue, currentFormWindow } from './kernel-post-review-current-form.mts'
 import {
   demoteCosmeticOnlyP0s,
   proveCosmeticRange,
@@ -302,12 +303,14 @@ export async function dispatchKernelPostReviews(
         out.push({ kind: 'deferred_auth_outage', id })
         continue
       }
-      const range = landingRange(git, commit, o.landingSha)
-      if (typeof range === 'string') {
-        out.push({ kind: 'error', id, detail: range })
+      const landed = landingRange(git, commit, o.landingSha)
+      if (typeof landed === 'string') {
+        out.push({ kind: 'error', id, detail: landed })
         continue
       }
-      const prior = settledVerdict(states.get(ledgerReviewId(id)), range)
+      const settled = states.get(ledgerReviewId(id))
+      const again = currentFormReviewDue(settled, findings)
+      const prior = again ? null : settledVerdict(settled, landed)
       if (prior) {
         out.push({ kind: prior, id })
         continue
@@ -327,6 +330,18 @@ export async function dispatchKernelPostReviews(
       if (route.kind === 'wait') {
         out.push({ kind: 'deferred_reviewer_route', id, reason: route.reason })
         continue
+      }
+      let range = landed
+      if (again && !o.dryRun) {
+        try {
+          range = currentFormWindow({ repoDir: o.repoDir, env, id, landed, tip: o.landingSha })
+        } catch (err) {
+          out.push({ kind: 'error', id, detail: `current-form window: ${(err as Error).message}` })
+          continue
+        }
+        say(
+          `[kernel-post-merge-review] R305_POST_MERGE_CURRENT_FORM id=${id} tip=${o.landingSha.slice(0, 12)}`,
+        )
       }
       probing = outage
       claimed.add(id)
