@@ -2,10 +2,13 @@
  * Every flake-ledger row carries one required host block (scripts/lib/flake-ledger-sink.mts FlakeRowHost): the host
  * name, its cores, load1 when the failure was seen, and the failing child's slot wait / slots held / slot total from
  * the real pid-claim slot pool (scripts/run-fast-tests.mjs createTestSlotPool). A shard-harvested row keeps the
- * shard's block; a row written before the block existed is skipped explicitly, never crashed on. Hermetic, < 5s.
+ * shard's block; a row written before the block existed is skipped explicitly, never crashed on.
+ * A row also carries the `cause` of its failing runs: a test that only ever timed out starts no fix worker
+ * (`load_only`); one failure or an unknown cause does (flaky-test-dispatch.mts). Hermetic, < 5s.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -13,12 +16,23 @@ import { test, type TestContext } from 'node:test'
 import { retryContendedTimeouts } from '../scripts/lib/contended-timeout-retry.mts'
 import {
   type ChildSlotSample,
+  type FlakeCause,
   type FlakeRowHost,
   readFlakeRowHost,
   recordShardFlakeRows,
   sampleFlakeRowHost,
   writeFlakeRows,
 } from '../scripts/lib/flake-ledger-sink.mts'
+import { sweepFlakeRecurrence } from '../scripts/lib/flaky-flake-recurrence.mts'
+import { type FlakyDispatchDeps, handleFlakyRows } from '../scripts/lib/flaky-test-dispatch.mts'
+import {
+  appendFlakyRows,
+  collectFlakyStatus,
+  flakyLedgerPath,
+  flakyStatusLines,
+  readFlakyRows,
+} from '../scripts/lib/flaky-test-ledger.mts'
+import { flakyMergeBatchSandbox } from './helpers/flaky-merge-batch-sandbox.ts'
 
 interface SlotLease extends ChildSlotSample {
   release(): number
@@ -31,7 +45,7 @@ const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
   flakeLedgerEntries(
     flaky: { file: string; reason: string; first: unknown }[],
     o: { sha: string; now?: () => Date },
-  ): { reason: string; host: FlakeRowHost }[]
+  ): { reason: string; cause: FlakeCause; host: FlakeRowHost }[]
   isTimeoutFlakeRow(row: unknown): boolean
 }
 
@@ -197,4 +211,153 @@ test('a shard-harvested row keeps the shard host; a row without a host block is 
   assert.deepEqual(rows[0]!.host, shardHost, 'never overwritten with the coordinator host')
   assert.notEqual((rows[0]!.host as FlakeRowHost).name, hostname())
   assert.ok(said.includes('FLAKE_LEDGER_NO_HOST source=shard-log skipped=1'), said.join('\n'))
+})
+
+test("a row's cause is read from the failing cases of every failing run, never from the reason text", () => {
+  const host = sampleFlakeRowHost({ slotWaitMs: 0, slotsHeld: 1, slotsTotal: 2 })
+  const failed = (...types: string[]) => types.map(failureType => ({ failureType }))
+  const cases: readonly [string, FlakeCause, object][] = [
+    ['wall-cap kill', 'timeout', { unlistedFailures: failed('timeout') }],
+    [
+      'case time limit and its cancelled children',
+      'timeout',
+      { unlistedFailures: failed('cancelledByParent', 'testTimeoutFailure') },
+    ],
+    ['assertion', 'failure', { unlistedFailures: failed('testCodeFailure') }],
+    ['crash', 'failure', { unlistedFailures: failed('processError') }],
+    [
+      'assertion before the kill',
+      'failure',
+      { unlistedFailures: failed('timeout', 'testCodeFailure') },
+    ],
+    [
+      'warm run asserted, isolated run timed out',
+      'failure',
+      { unlistedFailures: failed('timeout'), warmFailures: failed('testCodeFailure') },
+    ],
+    [
+      'both runs timed out',
+      'timeout',
+      { unlistedFailures: failed('timeout'), warmFailures: failed('testTimeoutFailure') },
+    ],
+    ['only cancelled children', 'unknown', { unlistedFailures: failed('cancelledByParent') }],
+    ['no case list', 'unknown', {}],
+  ]
+  for (const [name, cause, first] of cases) {
+    const reason = 'x — test timed out after 25000ms'
+    const flaky = [{ file: 'tests/a.test.ts', reason, first: { ok: false, host, ...first } }]
+    assert.equal(fast.flakeLedgerEntries(flaky, { sha: 'abc1234' })[0]!.cause, cause, name)
+  }
+})
+
+const SLOW = 'tests/slow.test.ts'
+/** One FLAKY_PASS entry of `SLOW`; no `cause` is a row from before the field. */
+type Pass = { readonly sha: string; readonly ts: string; readonly cause?: FlakeCause }
+const at = (hour: number) => `2026-12-29T${String(hour).padStart(2, '0')}:00:00.000Z`
+const pass = (sha: string, hour: number, cause?: FlakeCause): Pass => ({
+  sha: sha.repeat(8),
+  ts: at(hour),
+  ...(cause && { cause }),
+})
+
+/** A state dir whose merge-batch flake sweep runs over a real ledger; the spawned fix dispatcher is the live test runner. */
+function flakeState(t: TestContext) {
+  const dir = tempDir(t)
+  const said: string[] = []
+  let spawned = 0
+  const deps: FlakyDispatchDeps = {
+    env: { PATH: process.env.PATH, TMPDIR: dir },
+    spawn: (() => {
+      spawned += 1
+      return Object.assign(new EventEmitter(), { pid: process.ppid, unref: () => {} })
+    }) as unknown as FlakyDispatchDeps['spawn'],
+    say: l => said.push(l),
+    now: () => new Date(at(20)),
+    isAlive: () => true,
+    headroom: async wanted => ({ slots: wanted, reason: '' }),
+  }
+  /** The FLAKY_PASS rows of more gates, then one sweep: what it did about each test, and the workers it started. */
+  const sweep = async (...rows: Pass[]) => {
+    const text = rows.map(r => `${JSON.stringify({ file: SLOW, reason: 'r', ...r })}\n`).join('')
+    writeFileSync(join(dir, 'flake-ledger.jsonl'), text, { flag: 'a' })
+    spawned = 0
+    said.length = 0
+    const fresh = sweepFlakeRecurrence(dir, { queueDir: dir, now: deps.now(), say: deps.say })
+    const out = await handleFlakyRows({ repo: dir, stateDir: dir, baseSha: 'main' }, fresh, deps)
+    return { actions: out.map(o => o.action), spawned }
+  }
+  const fixLanded = (hour: number) =>
+    appendFlakyRows(dir, [
+      { kind: 'flaky_fix_landed', test: SLOW, stream: 'fix-flaky-slow', sha: 'f', ts: at(hour) },
+    ])
+  const kinds = () => readFlakyRows(dir).map(r => r.kind)
+  const status = () => flakyStatusLines(collectFlakyStatus(dir)).join('\n')
+  return { dir, said, sweep, fixLanded, kinds, status }
+}
+
+test('a test that only timed out starts no fix worker; its first failure does, on a ledgered commit too', async t => {
+  const f = flakeState(t)
+  const LOAD_ONLY = { actions: ['load_only'], spawned: 0 }
+  assert.deepEqual(await f.sweep(pass('a', 1, 'timeout'), pass('b', 2, 'timeout')), LOAD_ONLY)
+  assert.ok(f.said.includes(`FLAKY_LOAD_ONLY test=${SLOW} rows=2`), f.said.join('\n'))
+  assert.deepEqual(f.kinds(), ['flaky_test', 'flaky_test'], 'ledgered as before, never deferred')
+  assert.match(f.status(), new RegExp(`${SLOW} x2 .* owner=load_only$`, 'm'))
+  assert.deepEqual(await f.sweep(), { actions: [], spawned: 0 }, 'nothing is retried')
+  assert.deepEqual(await f.sweep(pass('b', 3, 'timeout')), { actions: [], spawned: 0 })
+  assert.deepEqual(await f.sweep(pass('c', 4, 'timeout')), LOAD_ONLY)
+
+  assert.deepEqual(await f.sweep(pass('b', 5, 'failure')), { actions: ['dispatch'], spawned: 1 })
+  assert.match(f.status(), /owner=fix-flaky-slow$/m)
+  assert.deepEqual(await f.sweep(pass('b', 6, 'failure')), { actions: [], spawned: 0 })
+})
+
+test('a failure or an unknown cause among timeouts starts the fix worker', async t => {
+  const rows: readonly [string, Pass][] = [
+    ['failure', pass('b', 2, 'failure')],
+    ['unknown', pass('b', 2, 'unknown')],
+    ['a row from before the field', pass('b', 2)],
+  ]
+  for (const [name, row] of rows) {
+    const f = flakeState(t)
+    const got = await f.sweep(pass('a', 1, 'timeout'), row, pass('c', 3, 'timeout'))
+    assert.deepEqual(got, { actions: ['dispatch'], spawned: 1 }, name)
+  }
+  // A ledger row written before the field parses as unknown, and its test still gets the worker.
+  const f = flakeState(t)
+  const old = { kind: 'flaky_test', id: 'old', test: SLOW, cases: [], baseSha: 'd', fails: 1 }
+  const legacy = { ...old, runs: 2, log: '', quarantine: 'none:gate-passed', ts: at(0) }
+  writeFileSync(flakyLedgerPath(f.dir), `${JSON.stringify(legacy)}\n`)
+  const [parsed] = readFlakyRows(f.dir)
+  assert.equal(parsed?.kind === 'flaky_test' ? parsed.cause : parsed?.kind, 'unknown')
+  const got = await f.sweep(pass('a', 1, 'timeout'), pass('b', 2, 'timeout'))
+  assert.deepEqual(got, { actions: ['dispatch'], spawned: 1 })
+})
+
+test('a landed fix resets the window: later timeouts are load only, a later failure is structural', async t => {
+  const f = flakeState(t)
+  await f.sweep(pass('a', 1, 'failure'), pass('b', 2, 'failure'))
+  f.fixLanded(21)
+  assert.deepEqual(await f.sweep(pass('c', 22, 'timeout'), pass('d', 22, 'timeout')), {
+    actions: ['load_only'],
+    spawned: 0,
+  })
+  assert.ok(f.said.includes(`FLAKY_LOAD_ONLY test=${SLOW} rows=2`), f.said.join('\n'))
+  assert.match(f.status(), /owner=load_only fix_landed=f$/m)
+  assert.deepEqual(await f.sweep(pass('e', 23, 'failure')), { actions: ['structural'], spawned: 0 })
+  assert.match(f.status(), /owner=fix-flaky-slow fix_landed=f STRUCTURAL$/m)
+  assert.deepEqual(await f.sweep(pass('1', 23, 'timeout')), {
+    actions: ['structural_open'],
+    spawned: 0,
+  })
+})
+
+test('merge-batch and --status: a timeout-only flake stays without a worker', t => {
+  const s = flakyMergeBatchSandbox(t, { availGb: 32 })
+  s.seed(SLOW, ['a'.repeat(40), 'b'.repeat(40)], { cause: 'timeout' })
+  assert.match(s.mergeBatch(), new RegExp(`FLAKY_LOAD_ONLY test=${SLOW} rows=2`))
+  assert.equal(s.dispatched().length, 0)
+  assert.match(s.status(), new RegExp(`${SLOW} x2 .* owner=load_only$`, 'm'))
+  s.seed(SLOW, ['c'.repeat(40)], { cause: 'failure', hour0: 5 })
+  assert.match(s.mergeBatch(), new RegExp(`FLAKY_SPAWNED test=${SLOW}`))
+  assert.equal(s.dispatched().length, 1)
 })

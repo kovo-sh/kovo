@@ -1,8 +1,8 @@
 /**
  * Chronic retry-pass flakes get one owner (FLAKY-TESTS a+b). `run-fast-tests.sh` appends a FLAKY_PASS row to
- * `<queue dir>/flake-ledger.jsonl` (`{ ts, sha, file, reason }`, scripts/run-fast-tests.mjs) for every file that failed
- * under gate concurrency and passed its isolated retry. The gate stays green, so merge-batch's MAIN_RED classifier
- * never sees these files and they would never get a fix owner.
+ * `<queue dir>/flake-ledger.jsonl` (`{ ts, sha, file, reason, cause }`, scripts/run-fast-tests.mjs) for every file
+ * that failed under gate concurrency and passed its isolated retry. The gate stays green, so merge-batch's MAIN_RED
+ * classifier never sees these files and they would never get a fix owner.
  *
  * `sweepFlakeRecurrence` lifts a file into the flaky ledger once it RECURS: FLAKY_PASS on >= 2 distinct base SHAs
  * since its latest landed fix (`flaky_fix_landed`; the whole ledger when none landed). Each such SHA not yet ledgered
@@ -12,6 +12,10 @@
  *   no owner yet                    -> exactly one `fix-flaky-<slug>` worker (`flaky_dispatched`)
  *   owner recorded, fix not landed  -> `owned` (a new SHA adds evidence, never a second worker)
  *   recurs again after its fix      -> the existing `flaky_structural` ticket rule
+ *   only ever timed out             -> `load_only`, no worker
+ *
+ * A row's `cause` folds the causes of its SHA's entries. When a SHA already ledgered `timeout` later fails for another
+ * reason (another gate of the same commit), those entries become one more row, so the failure is never hidden.
  *
  * Both ledgers live in the host state dir (`~/.config/kovo` unless overridden), so the reader takes merge-batch's
  * state dir. A torn flake-ledger line (concurrent gate appends) is skipped with a visible FLAKE_LEDGER_MALFORMED
@@ -19,6 +23,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { type FlakeCause, foldFlakeCauses, readFlakeCause } from './flake-ledger-sink.mts'
 import {
   type FlakyTestRow,
   appendFlakyRows,
@@ -40,9 +45,10 @@ interface FlakePassEntry {
   readonly sha: string
   readonly file: string
   readonly reason: string
+  readonly cause: FlakeCause
 }
 
-const isEntry = (v: unknown): v is FlakePassEntry => {
+const isEntry = (v: unknown): v is Omit<FlakePassEntry, 'cause'> & { readonly cause?: unknown } => {
   const e = v as Partial<FlakePassEntry> | null
   return (
     !!e &&
@@ -72,7 +78,7 @@ function readFlakePassLedger(file: string): {
       malformed += 1
       continue
     }
-    if (isEntry(parsed)) entries.push(parsed)
+    if (isEntry(parsed)) entries.push({ ...parsed, cause: readFlakeCause(parsed.cause) })
     else malformed += 1
   }
   return { entries, malformed }
@@ -90,8 +96,10 @@ function planFlakeRecurrenceRows(
   { now, ledgerPath }: { readonly now: Date; readonly ledgerPath: string },
 ): FlakyTestRow[] {
   const folded = foldFlakyLedger(flakyRows)
-  const seen = new Set(
-    flakyRows.flatMap(r => (r.kind === 'flaky_test' && r.origin === 'flake_ledger' ? [r.id] : [])),
+  const seen = new Map(
+    flakyRows.flatMap(r =>
+      r.kind === 'flaky_test' && r.origin === 'flake_ledger' ? [[r.id, r.cause] as const] : [],
+    ),
   )
   const byFile = new Map<string, FlakePassEntry[]>()
   for (const e of entries) byFile.set(e.file, [...(byFile.get(e.file) ?? []), e])
@@ -103,9 +111,14 @@ function planFlakeRecurrenceRows(
     if (shas.length < RECURRENCE_DISTINCT_SHAS) continue
     const slug = flakyStream(test).replace(/^fix-flaky-/, '')
     for (const sha of shas) {
-      const id = `flake-${slug}-${sha.slice(0, 12)}`
+      const shaId = `flake-${slug}-${sha.slice(0, 12)}`
+      const ledgered = seen.get(shaId)
+      const id = ledgered === 'timeout' ? `${shaId}-not-timeout` : shaId
       if (seen.has(id)) continue
-      const onSha = window.filter(e => e.sha === sha)
+      const onSha = window.filter(
+        e => e.sha === sha && (ledgered === undefined || e.cause !== 'timeout'),
+      )
+      if (!onSha.length) continue
       out.push({
         kind: 'flaky_test',
         origin: 'flake_ledger',
@@ -115,6 +128,7 @@ function planFlakeRecurrenceRows(
         baseSha: sha,
         fails: onSha.length,
         runs: onSha.length * 2,
+        cause: foldFlakeCauses(onSha.map(e => e.cause)),
         log: ledgerPath,
         quarantine: 'none:gate-passed',
         ts: now.toISOString(),
