@@ -308,6 +308,34 @@ test('ledger: an undelivered batch is never counted as run, and its shard gets n
   assert.deepEqual(await dispatch.poll(), [0], 'a protocol break still loses it at once')
 })
 
+test('ledger: a retired shard takes no batch with it, and an adopted head opens a ledger of its own', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-delivery-retire-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const shard = (k: number) => ({ token: `g-${k}`, logPath: join(dir, `log-${k}`), host: 'h1' })
+  const dispatch = createBatchDispatch([shard(1)], [[RED], [OTHER], [TAIL]], async () => true)
+  const mark = (k: number, l: string) =>
+    appendFileSync(shard(k).logPath, `[gate-batch] ${l} /w/.kovo/gate-batches/g-${k}\n`)
+  mark(1, 'WANT g-1 1')
+  await dispatch.poll()
+  mark(1, 'DONE g-1 1')
+  mark(1, 'WANT g-1 2')
+  await dispatch.poll()
+  mark(1, 'WANT g-1 3') // printed right before it died: read by no poll yet
+  assert.deepEqual(dispatch.handed(0), [RED, OTHER], 'every batch it was handed, done or not')
+  dispatch.retire(0)
+  assert.deepEqual(await dispatch.poll(), [])
+  assert.deepEqual(dispatch.pending(), [[TAIL]])
+  assert.ok(dispatch.adopt(shard(2)))
+  assert.deepEqual(dispatch.pending(), [[TAIL]], 'an adopted head leaves the queue alone')
+  mark(2, 'WANT g-2 1')
+  mark(2, 'WANT g-2 2')
+  await dispatch.poll()
+  assert.deepEqual(dispatch.ledgers[1].claimed, [{ n: 1, files: [TAIL] }])
+  assert.ok(dispatch.ledgers[1].ended, 'its next WANT was answered END')
+  dispatch.stop()
+  assert.equal(dispatch.adopt(shard(3)), false)
+})
+
 test('the runner announces a batch it gave up on (STARVED) before it fails', async t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-delivery-starved-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))

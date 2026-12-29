@@ -64,6 +64,20 @@ test('a stale quarantine entry, a runner FAIL: line or an unnamed failed file ke
   assert.deepEqual(unnamedGateFailures('[sharded-gate] FAIL: shard 1/2 @ n-1 exited 1\n'), [])
 })
 
+test('a planned file that never reached a verdict keeps the blame: the failed run abandoned it', () => {
+  const plan = `GATE_FILE_PLAN {"files":["${X}","tests/queued.test.ts"]}\nGATE_FILE_VERDICT {"file":"${X}","verdict":"fail"}\n`
+  const log = (queued: string) =>
+    gate(
+      `${plan}${summary(1)}${FAIL_LINES}\nGATE_FILE_VERDICT {"file":"tests/queued.test.ts","verdict":"${queued}"}\n`,
+    )
+  const v = attributeGateFailure(log('aborted'), M, io)
+  assert.match(
+    v.kind === 'keep' ? v.reason : '',
+    /1 planned test file\(s\) never reached a verdict/,
+  )
+  assert.equal(attributeGateFailure(log('pass'), M, io).kind, 'attributed', 'positive control')
+})
+
 test('force-land refuses a flaky-unreachable failure beside a stale quarantine entry', t => {
   const s = forceLandFixture(t)
   const sha = s.head('agents/tool', { 'scripts/tool.mts': 'export const a = 2\n' })
