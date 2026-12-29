@@ -14,9 +14,8 @@ import { appFolders, folderAt, isSameFolder, labFolders } from './app-folder.mjs
 import { readJob, runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
-import { hasOtherFolder, wasStarted } from './lab-folders.mjs'
+import { hasOtherFolder, startedLabFile } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
-import { readLabRecord } from './lab-record.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { labContainers, restLab } from './lab-stop.mjs'
 import { stepsWithin } from './path-containment.mjs'
@@ -34,8 +33,7 @@ import { assertNever } from './util.mjs'
  * @typedef {{ kind: 'stands', since: string } | { kind: 'starting', at: number } | { kind: 'rests' }} Stand `stands`: it runs, or
  *   something starts it by itself; `starting`: so far only its background job runs
  * @typedef {{ kind: 'other_folder' } | { kind: 'no_lab_file', file: string } | { kind: 'inside' | 'same', other: string }} Why
- * @typedef {{ repo: string, labFile: string | null, job: 'end' | 'ours' }} Target the lab a command is about. `labFile`: null when Kovo
- *   does not know it; `ours`: this process is the lab's background job
+ * @typedef {{ repo: string, job: 'end' | 'ours' }} Target the lab a command is about. `ours`: this process is the lab's background job
  * @typedef {{ project: string, repo: string, why: Why }} Due a lab that has to stop
  * @typedef {import('./lab-shared-names.mjs').StartCheck} StartCheck
  * @typedef {{ code: 'lab_stopped', message: string }} StoppedWarning
@@ -120,7 +118,9 @@ async function labsDue(ctx, engineOf, home, target) {
     // What a job is starting right now, it has looked at itself.
     if (!(isTarget && target?.job === 'ours') && jobAt(ctx, home, project) !== null) return []
     if (hasOtherFolder(home, project, repo)) return [{ project, repo, why: { kind: 'other_folder' } }]
-    const file = isTarget && wasStarted(home, project) ? (target?.labFile ?? null) : null
+    // The file it runs from, not the one that a command names.
+    const started = isTarget ? startedLabFile(home, project) : null
+    const file = started === null ? null : join(repo, started)
     return file === null || existsSync(file) ? [] : [{ project, repo, why: { kind: 'no_lab_file', file } }]
   })
   const pairs = labs.flatMap((lab, i) => labs.slice(i + 1).flatMap(other => {
@@ -187,18 +187,14 @@ async function settleLabs(ctx, engineOf, home, target) {
   return done
 }
 
-/** The lab of a command that is not the lab's job. @param {string} home @param {string | null} repo @returns {Target | null} */
-function targetOf(home, repo) {
-  if (repo === null) return null
-  const file = readLabRecord(home, labProjectName(repo))?.restore?.composeFile ?? null
-  return { repo, labFile: file === null ? null : join(repo, file), job: 'end' }
-}
+/** The lab of a command that is not the lab's job. @param {string | null} repo @returns {Target | null} */
+const targetOf = repo => (repo === null ? null : { repo, job: 'end' })
 
 /**
  * {@link settleLabs} for a command that finds its lab running and may start nothing (`kovo setup`, `kovo lab boot`).
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @param {string | null} repo the command's app
  */
-export const settleBefore = (ctx, engineOf, home, repo) => settleLabs(ctx, engineOf, home, targetOf(home, repo))
+export const settleBefore = (ctx, engineOf, home, repo) => settleLabs(ctx, engineOf, home, targetOf(repo))
 
 /**
  * What `kovo status` says about labs that the next setup stops. It stops none.
@@ -206,7 +202,7 @@ export const settleBefore = (ctx, engineOf, home, repo) => settleLabs(ctx, engin
  * @returns {Promise<{ code: string, message: string }[]>} warnings
  */
 export async function labsDueWarnings(ctx, engineOf, home, repo) {
-  const read = await labsDue(ctx, engineOf, home, targetOf(home, repo))
+  const read = await labsDue(ctx, engineOf, home, targetOf(repo))
   const code = 'lab_to_stop'
   if (read.kind === 'failed') return [{ code, message: `Kovo could not check which labs run: ${read.reason}.` }]
   return read.due.map(({ repo: of, why }) =>
@@ -256,12 +252,12 @@ export async function mayRunHere(ctx, engine, home, repo) {
 /**
  * Start a lab when it may run here. What had to stop first is in the result, whatever that is.
  * @template {import('./lab-boot-result.mjs').LabBootResult} R
- * @param {Ctx} ctx @param {{ engine: LabEngine, home: string, repo: string, labFile: string | null, otherFolder: 'start' | 'refuse' }} lab
+ * @param {Ctx} ctx @param {{ engine: LabEngine, home: string, repo: string, otherFolder: 'start' | 'refuse' }} lab
  *   `otherFolder`: whether to start it with another folder than last time: only a boot, which somebody asks for, does
  * @param {(refused: Extract<StartCheck, { kind: 'refused' }>) => R} refused @param {() => Promise<R>} start @returns {Promise<R>}
  */
-export async function startApart(ctx, { engine, home, repo, labFile, otherFolder }, refused, start) {
-  const { said, failed } = await settleLabs(ctx, () => engine, home, { repo, labFile, job: 'ours' })
+export async function startApart(ctx, { engine, home, repo, otherFolder }, refused, start) {
+  const { said, failed } = await settleLabs(ctx, () => engine, home, { repo, job: 'ours' })
   /** @returns {Promise<R>} */
   const run = async () => {
     if (failed.includes(repo)) return refused({ kind: 'refused', reason: 'Kovo did not start this lab.', fixes: [] })

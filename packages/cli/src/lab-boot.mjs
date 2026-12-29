@@ -202,7 +202,7 @@ async function bootAndReport(ctx, input) {
   /** @type {BootSink} */
   const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' } }
   const repo = resolve(ctx.cwd, input.repo)
-  const at = { home: input.home, repo, labFile: resolve(repo, input.composeFile), otherFolder: /** @type {const} */ ('start') }
+  const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start') }
   const { result, stopped } = await blamingDeadEngine(input.engine, engine =>
     startApart(ctx, { ...at, engine }, ({ reason, fixes }) => failed('start', 'kovo', [], reason, fixes), () =>
       bootLab(ctx, { ...input, engine }, secrets, egress)))
@@ -238,7 +238,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const refuse = async result => ({ ...result, hint: result.hint + (await stopRefusedLab(engine, labProjectName(repo))) })
   const repo = resolve(ctx.cwd, input.repo)
   const outside = await labFilesOutside(repo, input.composeFile)
-  if (outside !== null) return refuse(failed('validate', 'compose_file', [], outside))
+  if (outside !== null) {
+    const result = failed('validate', 'compose_file', [], outside)
+    // A path to no file is a slip, and says nothing about the lab that runs.
+    return existsSync(resolve(repo, input.composeFile)) ? refuse(result) : result
+  }
   const files = await writeLabFiles(ctx, input, secrets)
   if (files.kind === 'refused') return failed('validate', files.fixBy, [], files.hint)
   if (files.kind !== 'written') return files
@@ -409,7 +413,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (uncopied.kind === 'held') return failed('start', 'kovo', [], uncopied.reason)
   // Waiting for a private copy to end uses up none of the lab's time.
   deadline += ctx.now() - outAt
-  const begun = await beginStart(engine, input.home, project, repo)
+  const begun = await beginStart(engine, input.home, project, repo, shown)
   if (begun.kind === 'failed') return failed('start', 'kovo', [], redactText(begun.reason))
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
