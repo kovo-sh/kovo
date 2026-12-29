@@ -1,7 +1,9 @@
 /**
- * Host-executed base-vs-HEAD FP repro gate of the kernel review loop (`scripts/kernel-review-loop.mjs`).
+ * Host-executed base-vs-HEAD repro gate of a kernel review: the pre-landing chain runs it through
+ * kernel-review-repro-gate-cli.mts, `scripts/kernel-review-loop.mjs` in process. Only a P0 finding whose script this host
+ * saw answer differently with and without the change may block; every other finding is a non-blocking note.
  *
- * A reviewer-typed P0 finding (`blocking_fp_regression` / `new_oracle_fp`) must carry an inline `reproScript` (the
+ * A P0 claim (`blocking_fp_regression` / `new_oracle_fp` / `lost_real_catch` / unclassified) must carry an inline `reproScript` (the
  * verdict file is the only artifact that crosses a pool-placed reviewer session). The host materializes it as
  * `<logDir>/repro-r<round>-<n>.mjs` and runs `node --permission <script> <repo-root>` (read-only filesystem limited to
  * the tree, the script and the shared node_modules; no child processes, network, workers or writes; REPRO_TIMEOUT_MS
@@ -15,7 +17,8 @@
  *   - HEAD confirms and a detached `base` worktree also confirms -> `pre_existing_monotone` P1 (verified, $0 LLM);
  *   - HEAD confirms and base refutes, crashes, or cannot be checked out -> stays P0 verified (fail closed), with the
  *     repro path for the author.
- * Legacy unclassified findings stay fail-closed P0 and are never run (kernel-review-verdict.mts).
+ * `lost_real_catch` is the mirror image (its script replays a real violation): HEAD refutes and base confirms -> P0
+ * verified; HEAD still confirms -> a note; base refutes or fails too -> `pre_existing_monotone` (the base never had it).
  */
 import { existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -149,7 +152,7 @@ function parseRepro(output: string): ReproRun {
 const reproText = (r: ReproRun): string =>
   r.kind === 'failed' || r.kind === 'inconclusive' ? `${r.kind} (${r.detail})` : r.kind
 
-/** Gate every reviewer-typed P0 finding of `verdict`; returns the re-derived verdict (kernel-review-verdict.mts `withFindings`). */
+/** Gate every P0 finding of `verdict`; returns the re-derived verdict (kernel-review-verdict.mts `withFindings`). */
 export async function gateRepros(
   verdict: ParsedVerdict,
   input: ReproGateInput,
@@ -185,7 +188,8 @@ export async function gateRepros(
 
   let runs = 0
   const gateOne = async (f: RedblueFinding): Promise<RedblueFinding> => {
-    if (f.severity !== 'P0' || f.provenance.kind !== 'reviewer_typed') return f
+    if (f.severity !== 'P0') return f
+    const lostCatch = f.classification === 'lost_real_catch'
     const src = verdict.repros.get(f.index)
     const unverified = (detail: string) =>
       reclassify(f, 'hardening_advisory', { kind: 'repro_unverified', detail })
@@ -204,14 +208,16 @@ export async function gateRepros(
         reproPath,
         detail: `HEAD: ${reproText(head)}`,
       })
-    if (head.kind !== 'confirmed') return unverified(`HEAD: ${reproText(head)}`)
+    // An FP repro must confirm at HEAD; a lost-catch repro must be refuted there (a failed run lost nothing provable).
+    if (head.kind !== (lostCatch ? 'refuted' : 'confirmed'))
+      return unverified(`HEAD: ${reproText(head)}`)
     const verified = (detail: string) =>
       reclassify(f, f.classification, {
         kind: 'repro_verified',
         reproPath,
-        detail: `HEAD: confirmed; ${detail}`,
+        detail: `HEAD: ${head.kind}; ${detail}`,
       })
-    if (f.file !== null && existsAtBase(f.file) === false) {
+    if (!lostCatch && f.file !== null && existsAtBase(f.file) === false) {
       return reclassify(f, 'new_oracle_fp', {
         kind: 'repro_verified',
         reproPath,
@@ -222,11 +228,12 @@ export async function gateRepros(
     if (bt.kind === 'unavailable') return verified(`base unavailable (${bt.detail})`)
     runs++
     const atBase = await runRepro(run, reproPath, bt.root, env)
-    if (atBase.kind === 'confirmed') {
+    const caused = lostCatch ? atBase.kind === 'confirmed' : atBase.kind !== 'confirmed'
+    if (!caused) {
       return reclassify(f, 'pre_existing_monotone', {
         kind: 'repro_pre_existing',
         reproPath,
-        detail: `HEAD: confirmed; base ${base}: confirmed`,
+        detail: `HEAD: ${head.kind}; base ${base}: ${reproText(atBase)}`,
       })
     }
     return verified(`base ${base}: ${reproText(atBase)}`)

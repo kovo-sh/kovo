@@ -107,11 +107,11 @@ export const ALREADY_FIXED_AFTER_FLAG = '--already-fixed-after-sha'
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>|<agy>] [--service-tier <t>]
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--hold]
-      [--kernel-review [--sync-kernel-review]] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>]
+      [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>]
       [--job-kind <kind>] [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>]
       [--effort <level>] [--repo <dir>] [${AUDIT_BRANCH_FLAG} <ref>] [--lease <glob>[,<glob>]]
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
-      [--hold] [--kernel-review [--sync-kernel-review]] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>]
+      [--hold] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>]
       [--dry-run [--json]]
       [--target-branch <ref> [--promote-main | ${NO_TARGET_SYNC_FLAG}]] [--preflight-review]
       [--wave-title <str>] [${NO_AUTO_ESCALATE_FLAG}]
@@ -125,8 +125,8 @@ export const USAGE = `Usage:
       "requires": [{"kind":"file","path":..}|{"kind":"export","file":..,"name":..}] checked on the node's baseSha
       before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
-      --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>] [--sync-kernel-review --sync-kernel-review-reason
-      <text>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]   (every job check a launch runs: validateDispatchJobs)
+      --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>]
+      | --dag <extra.json>) [--no-auto-chain] [--dry-run]   (every job check a launch runs: validateDispatchJobs)
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [${ALLOW_DEEP_DAG_FLAG} <reason>] [--repo <dir>] [--any-room]   (latest = newest live run of
       this repo + room; the live DAG plus appended nodes passes the same DAG_PARALLELISM_VIOLATION gate)
 
@@ -253,17 +253,10 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --allow-raw-security-terms  Do not block on scripts/check-worker-brief.mjs findings (per job:
                          "allowRawSecurityTerms": true). Default: BRIEF_LINT_FAIL exits ${USAGE_EXIT_CODE} before any spawn.
   --kernel-review        implement jobs that exit 0 and touch scripts/kernel-manifest.json files take the R3-05 lane.
-                         Default (R305-POST-MERGE-POLICY a): after the clean-twin fuzz pre-check the host stamps
-                         "Post-review: pending <id>" (check-kernel-review.ts --base main must pass) and enqueues at
-                         once; every deterministic gate still blocks; post-land-orchestrator runs the independent
-                         claude-opus-5-6 review after landing; flips/releases stay blocked until it closes.
+                         A behavioural kernel change gets one fresh independent review on agents/<stream> BEFORE enqueue
+                         (format- and emit-equivalent changes skip it). Only a finding whose script this host reproduces
+                         blocks: it fails the job closed and the branch never lands. Everything else is a note.
                          Per job: "kernelReview": true|false.
-  --sync-kernel-review   With --kernel-review: run the fresh claude-opus-5-6 R3-05 review on agents/<stream> BEFORE
-                         enqueue (check-kernel-review.ts --base main and --fail-on-pending must pass, else the job
-                         fails closed and never merges). Per job: "syncKernelReview": true|false. Needs a reason:
-  --sync-kernel-review-reason <text>  Required with --sync-kernel-review (>= 8 chars, e.g. the human approval or
-                         release-cut gate); per job: "syncKernelReviewReason". Missing: SYNC_KERNEL_REVIEW_REQUIRES_REASON
-                         exits ${USAGE_EXIT_CODE} (AGENTS.md R3-05 defaults to the async post-merge review: --kernel-review alone).
   --systemic-redesign <report>  implement only (DAG "systemicRedesign"): an existing, non-empty audit / council report. Without
                          an exemption, leasing a src/server/** file with >= 2 bugfix commits in the last 72 hours exits
                          ${USAGE_EXIT_CODE} (REPEAT_PATCH_TRIPWIRE_TRIGGERED: file + SHAs). A present main-red.lock also exempts.
@@ -275,8 +268,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          flagged job id, logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
   --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort for that Opus reviewer (model stays pinned; omitted: the
                          reviewer's default). Per job: "reviewEffort" wins over the CLI default.
-  --review-model ${REVIEW_MODEL_CHOICES.join('|')}  R3-05 reviewer (default ${DEFAULT_REVIEW_MODEL}: claude-opus-5-6). Kernel reviews
-                         are Opus-only: auto/neon are rejected (exit 2); never routed to Gemini.
+  --review-model ${REVIEW_MODEL_CHOICES.join('|')}  pin the R3-05 reviewer of a job to claude-opus-5-6 (default: KERNEL_REVIEWER_SETTING,
+                         now ${DEFAULT_REVIEW_MODEL}). auto/neon are rejected (exit 2): the setting, never a job, picks Neon.
                          Per job: "reviewModel" wins over the CLI default.
   --allow-kernel         implement jobs may touch scripts/kernel-manifest.json / src/server/kernel/** files. Without it
                          (or --kernel-review), such a job fails KERNEL_MANIFEST_VIOLATION <files> before any merge (branch

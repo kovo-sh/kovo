@@ -1,10 +1,9 @@
 /**
- * `--append` runs the launch's one per-job validator (`validateDispatchJobs`): an appended job asking for the sync
- * R3-05 lane (`--sync-kernel-review`, or DAG `"syncKernelReview": true`) without a reason is rejected with the same
- * SYNC_KERNEL_REVIEW_REQUIRES_REASON message (exit 2) a launch throws, at the appender and again at runner pickup;
- * with a reason it prints the same SYNC_KERNEL_REVIEW_OPT_IN audit line. One real `kovo-dispatch.mjs --append`
- * spawn; the rest run the exported `main` in process against a live-run descriptor; the runner side is the real
- * `openDagRun`.
+ * `--append` runs the launch's one per-job validator (`validateDispatchJobs`): an appended `implement` job that names an
+ * emergency without its reference is rejected with the same message and code (exit 2) a launch throws, at the appender
+ * and again at runner pickup. The retired sync-review opt-in (every kernel review now runs before landing) is accepted and
+ * dropped on both paths: no reason is asked for and nothing of it reaches the job. One real `kovo-dispatch.mjs --append`
+ * spawn; the rest run the exported `main` in process against a live-run descriptor; the runner side is the real `openDagRun`.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -44,7 +43,8 @@ const mainRepo = resolveRepoContext(REPO).mainRepo
 const BASE_SHA = '0123456789abcdef0123456789abcdef01234567'
 const BRIEF = join(dir, 'brief.md')
 writeFileSync(BRIEF, '# Task sync-review\n\n## Goal\nAdd a small helper and one focused test.\n')
-const REASON = 'human approval for the release-cut gate'
+/** An emergency exemption without the reference it needs: refused by validateDispatchJobs whatever the lease. */
+const BAD = { emergency: 'fp-p0' }
 
 function manifest(name: string, job: Record<string, unknown>): string {
   const path = join(dir, name)
@@ -90,66 +90,58 @@ function descriptor(runId: string): void {
 const append = (...args: string[]) => runKovoDispatchCli(['--append', ...args], { cwd: REPO, env })
 
 describe('--append runs the launch job validator', () => {
-  it('an appended --sync-kernel-review job without a reason is rejected exactly as at launch', async () => {
-    descriptor('run-sync')
-    const launched = launch(
-      manifest('launch-none.json', { stream: 'sync-none', syncKernelReview: true }),
-    )
-    assert.equal(launched.error?.code, 'SYNC_KERNEL_REVIEW_REQUIRES_REASON')
+  it('an appended job a launch refuses is refused with the same message', async () => {
+    descriptor('run-bad')
+    const launched = launch(manifest('launch-bad.json', { stream: 'bad-job', ...BAD }))
+    assert.equal(launched.error?.code, 'REPEAT_PATCH_TRIPWIRE_TRIGGERED')
     const message = launched.error.message
-    assert.match(
-      message,
-      /^SYNC_KERNEL_REVIEW_REQUIRES_REASON: job sync-none sets "syncKernelReview": true/,
-    )
+    assert.match(message, /bad-job/)
 
     const single = [
       '--stream',
-      'sync-none',
+      'bad-job',
       '--prompt-file',
       BRIEF,
-      '--sync-kernel-review',
+      '--emergency',
+      'fp-p0',
       '--dry-run',
     ]
-    const argv = [DISPATCH, '--append', 'run-sync', ...single]
+    const argv = [DISPATCH, '--append', 'run-bad', ...single]
     const r = spawnSync(process.execPath, argv, { cwd: REPO, env, encoding: 'utf8' }) // the real process
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.stderr, `[kovo-dispatch] error: ${message}\n`)
 
     const viaDag = await append(
-      'run-sync',
+      'run-bad',
       '--dag',
-      manifest('append-none.json', { stream: 'sync-none', syncKernelReview: true }),
+      manifest('append-bad.json', { stream: 'bad-job', ...BAD }),
     )
     assert.equal(viaDag.code, 2, viaDag.stderr)
     assert.equal(viaDag.stderr, `[kovo-dispatch] error: ${message}\n`)
   })
 
-  it('with a reason the appended job is admitted and audited with the launch SYNC_KERNEL_REVIEW_OPT_IN line', async () => {
-    descriptor('run-sync-ok')
-    const job = { stream: 'sync-ok', syncKernelReview: true, syncKernelReviewReason: REASON }
-    const launched = launch(manifest('launch-ok.json', job))
-    assert.equal(launched.error, null)
-    const optIn = launched.notices.filter(l => l.includes('SYNC_KERNEL_REVIEW_OPT_IN'))
-    assert.deepEqual(optIn, [
-      `[kovo-dispatch] SYNC_KERNEL_REVIEW_OPT_IN stream=sync-ok reason=${JSON.stringify(REASON)}`,
-    ])
-
-    const flags = ['--sync-kernel-review', '--sync-kernel-review-reason', REASON]
-    const r = await append(
-      'run-sync-ok',
-      '--stream',
-      'sync-ok',
-      '--prompt-file',
-      BRIEF,
-      ...flags,
-      '--dry-run',
-    )
-    assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(
-      r.stderr.split('\n').filter(l => l.includes('SYNC_KERNEL_REVIEW_OPT_IN')),
-      optIn,
-    )
-    assert.match(r.stdout, /APPEND_DRY_RUN run_id=run-sync-ok jobs=sync-ok/)
+  it('the retired sync-review opt-in needs no reason and reaches no job, at launch and on --append', async () => {
+    descriptor('run-sync')
+    const keys = { syncKernelReview: true, syncKernelReviewReason: 'release cut' }
+    for (const job of [{ syncKernelReview: true }, keys]) {
+      const path = manifest('sync.json', { stream: 'sync-job', ...job })
+      const opts = parseDispatchArgs(['--dag', path], { env, cwd: REPO, notice: () => {} }) as {
+        jobs: Job[]
+      }
+      assert.deepEqual(
+        Object.keys(opts.jobs[0]!).filter(k => /sync/i.test(k)),
+        [],
+      )
+    }
+    const single = ['--stream', 'sync-job', '--prompt-file', BRIEF]
+    const flags = ['--sync-kernel-review', '--sync-kernel-review-reason', 'release cut']
+    for (const extra of [flags.slice(0, 1), flags]) {
+      parseDispatchArgs([...single, ...extra], { env, cwd: REPO, notice: () => {} })
+      const r = await append('run-sync', ...single, ...extra, '--dry-run')
+      assert.equal(r.code, 0, r.stderr)
+      assert.match(r.stdout, /APPEND_DRY_RUN run_id=run-sync jobs=sync-job/)
+      assert.doesNotMatch(r.stderr, /SYNC_KERNEL_REVIEW/)
+    }
   })
 
   it('the runner re-check at pickup rejects a record that skipped the appender', () => {
@@ -177,11 +169,11 @@ describe('--append runs the launch job validator', () => {
       } as never)
       const entries = [
         {
-          id: 'sync-raw',
-          stream: 'sync-raw',
+          id: 'bad-raw',
+          stream: 'bad-raw',
           promptFile: BRIEF,
           mode: 'implement',
-          syncKernelReview: true,
+          ...BAD,
         },
       ]
       const record = {
@@ -198,7 +190,7 @@ describe('--append runs the launch job validator', () => {
       assert.equal(nodes.length, 0)
       assert.match(
         lines.join('\n'),
-        /DAG_APPEND_REJECTED run_id=\S+ file=raw\.json reason="SYNC_KERNEL_REVIEW_REQUIRES_REASON: job sync-raw sets/,
+        /DAG_APPEND_REJECTED run_id=\S+ file=raw\.json reason="REPEAT_PATCH_TRIPWIRE_TRIGGERED: .*bad-raw/,
       )
     } finally {
       run.close()

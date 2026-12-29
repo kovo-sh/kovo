@@ -1,6 +1,6 @@
 /**
  * The deterministic checks around an R3-05 reviewer session (kovo-dispatch-kernel-review.mjs): the pre-review
- * format-equivalence and `Kernel-move:` lanes, both post-review gates, and merge-train parity on the reviewed head.
+ * format-equivalence and `Kernel-move:` lanes, the post-review gates, and merge-train parity on the reviewed head.
  */
 import { fileURLToPath } from 'node:url'
 import { runKernelCheckResult } from './kernel-check-offload.mts'
@@ -11,7 +11,12 @@ import {
   branchTrailerValues,
   KERNEL_REVIEW_BASE,
 } from './kovo-dispatch-kernel-review-lane.mts'
-import type { SpawnFn } from './kovo-dispatch-review-commit.mts'
+import {
+  branchLocalOpenPostReviews,
+  type SpawnFn,
+  type WorktreeGit,
+} from './kovo-dispatch-review-commit.mts'
+import { behaviouralKernelFiles } from './kernel-review-staleness.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { wallClock } from './post-job-placement.mts'
@@ -40,7 +45,7 @@ type CheckDeps = {
 }
 
 /**
- * The two post-review gates (run in the branch worktree with Node's native TS); both must exit 0. A `pass=delta`
+ * The post-review range gate (run in the branch worktree with Node's native TS); it must exit 0. A `pass=delta`
  * review adds its proposed session record to the range gate (`--delta-session`: the chain must verify at HEAD).
  */
 export function buildKernelCheckCommands(
@@ -48,18 +53,7 @@ export function buildKernelCheckCommands(
   deltaSession: string | null = null,
 ): string[][] {
   const delta = deltaSession === null ? [] : ['--delta-session', deltaSession]
-  return [
-    [process.execPath, 'scripts/check-kernel-review.ts', '--base', base, ...delta],
-    // Own-range pending gate: unrelated open reviews on base stay the global flip/release backstop's job.
-    [
-      process.execPath,
-      'scripts/check-kernel-review.ts',
-      '--fail-on-pending',
-      '--base',
-      base,
-      '--range-only',
-    ],
-  ]
+  return [[process.execPath, 'scripts/check-kernel-review.ts', '--base', base, ...delta]]
 }
 
 /**
@@ -114,6 +108,23 @@ export function verifiedKernelMoveTicket(
   } catch {
     return null // unparseable verdict: fail closed into the full review
   }
+}
+
+/**
+ * Every touched kernel file is format- or emit-equivalent since the merge-base (the predicates the range gate itself exempts
+ * from review), so the branch changes no kernel behaviour. Any doubt is `false`: the full review.
+ */
+export function onlyEquivalentKernelEdits(
+  job: KernelCheckJob,
+  kernelFiles: readonly string[],
+  { repoRoot, spawnSync }: Pick<CheckDeps, 'spawnSync'> & { readonly repoRoot: string },
+): boolean {
+  const args = ['-C', repoRoot, 'merge-base', KERNEL_REVIEW_BASE, job.branch]
+  const r = spawnSync('git', args, { encoding: 'utf8' })
+  const baseRef = String(r.stdout ?? '').trim()
+  if (r.status !== 0 || !baseRef) return false
+  const range = { rootDir: repoRoot, baseRef, headRef: job.branch }
+  return behaviouralKernelFiles(range, kernelFiles).length === 0
 }
 
 /** The one-line output tail a failure detail quotes. */
@@ -180,7 +191,7 @@ export function ensureWorktree(
 }
 
 /**
- * Both post-review gates in the branch worktree; returns the first failure detail, or null when both pass. Each exit
+ * The post-review gates in the branch worktree; returns the first failure detail, or null when both pass. Each exit
  * is graded through check-kernel-review.ts's declared vocabulary (kernel-gate-verdict.mts): exit 1 is a red gate,
  * a usage (2) / git-read (3) / host fault throws KernelCheckFaultError (settled `kernel-check-fault`, never a pass).
  */
@@ -194,7 +205,19 @@ export function kernelGatesFailure(
     const failure = kernelGateFailure(cmd, r, tail(r))
     if (failure !== null) return failure
   }
-  return null
+  return stampedPendingProblem({ worktree: job.localWorktree, spawnSync, env: opts.env })
+}
+
+/**
+ * The range gate still accepts a hand-written `Post-review: pending <id>` as cover, and that trailer names no review: a
+ * branch that carries an open one was never reviewed, whoever stamped it. Null when it carries none.
+ */
+export function stampedPendingProblem(c: WorktreeGit): string | null {
+  const open = branchLocalOpenPostReviews(c, KERNEL_REVIEW_BASE)
+  if (typeof open === 'string') return `cannot read the branch's Post-review trailers: ${open}`
+  return open.length
+    ? `Post-review: pending ${open.map(p => p.id).join(',')} is not a review (kernel changes are reviewed before landing)`
+    : null
 }
 
 /** argv (after `node`) of the chain module's `train-parity` child: the merge train's verdict on `special`. */

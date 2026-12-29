@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { validateCorpusCase } from '../scripts/add-parity-pin.mts'
-import { buildReviewerPrompt } from '../scripts/lib/kernel-review-prompts.mts'
+import { buildAuthorPrompt, buildReviewerPrompt } from '../scripts/lib/kernel-review-prompts.mts'
 import { TEST_ASSERTION_DILUTION_RULE_TEXT } from '../scripts/lib/opus-review-rules.mts'
 import {
   NET_DELETION_SAFE_HARBOR_TEXT,
@@ -64,6 +64,23 @@ test('R3-05: a P0 needs an executable clean-twin sequence; speculation is P1; ne
     'only deletes dead code or heuristics is APPROVED unless you construct a concrete clean-twin FP counterexample',
   ])
   assert.doesNotMatch(KERNEL, /counterexample or invariant gap \(REJECTED\)/)
+})
+
+test('R3-05: a finding blocks only on all three criteria; everything else is a note, and the default repair deletes', () => {
+  includesAll(KERNEL, [
+    'ALL three must hold; anything else is a note',
+    'A script reproduces it: the answer with the change differs from the answer without it',
+    'The app in the script behaves as ordinary apps do, or the change loses a real catch the base has',
+    'This change causes it',
+    'A note opens no P0, no backlog row and no emergency fix',
+    '`lost_real_catch`',
+    '`contrived_app_fp`',
+  ])
+  const author = unwrap(buildAuthorPrompt({ base: 'main', round: 1, fuzzTest: 'tests/f.test.ts' }))
+  includesAll(author, [
+    'delete the rule that misfires, or let it stay silent',
+    'Do not layer a patch',
+  ])
 })
 
 test('R3-05: the prompt lists every field the corpus validator requires and names its real pre-submit check', () => {

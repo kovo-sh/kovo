@@ -130,10 +130,6 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('history rewrite guard: a head moved during review must descend from its start'),
   ],
   [
-    'scripts/lib/kovo-dispatch-recovered-attest.mts#admitKernelLaneHead',
-    not('attestation chain: the tip must descend from the attested head'),
-  ],
-  [
     'scripts/lib/kovo-dispatch-resume-placement.mts#landedRepairSkip',
     debt('settles a merge-failed row as already-landed once its tip is on main'),
   ],
@@ -178,10 +174,6 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not(
       'enqueue skip: a sha base already contains makes the merge a no-op whatever later reverts did',
     ),
-  ],
-  [
-    'scripts/lib/merge-train-enqueue-kernel-lane.mts#runEnqueueKernelLane',
-    not('fast-forward CAS guard: the lane-stamped head must descend from --sha'),
   ],
   [
     'scripts/lib/merge-train-force-land.mts#checkForceLand',

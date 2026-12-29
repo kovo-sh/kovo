@@ -48,7 +48,7 @@ import {
   ORIGIN_ROOM_FLAG,
 } from './kovo-dispatch-signoff.mts'
 import { parseSniperVerifyFlag, SNIPER_VERIFY_FLAG } from './kovo-dispatch-sniper-verify.mts'
-import { SYNC_KERNEL_REVIEW_REASON_FLAG } from './kovo-dispatch-sync-kernel-review.mts'
+import { RETIRED_SYNC_REVIEW_FLAGS } from './kovo-dispatch-sync-kernel-review.mts'
 import {
   AUDIT_BRANCH_FLAG,
   TARGET_SYNC_BOOL_FLAGS,
@@ -112,7 +112,6 @@ Object.assign(
   PREMERGE_FLAGS,
 )
 BOOL_FLAGS['--no-pre-enqueue-check'] = 'noPreEnqueueCheck'
-BOOL_FLAGS['--sync-kernel-review'] = 'syncKernelReview'
 BOOL_FLAGS['--wait-leases'] = 'waitLeases'
 BOOL_FLAGS['--allow-plan-doc'] = 'allowPlanDoc' // single job only: a Proof-GT / cutover branch may add plans/*.md
 BOOL_FLAGS[HOLD_FLAG] = 'hold'
@@ -192,7 +191,8 @@ export function parseDispatchArgs(
     else if (flag === REPO_FLAG) opts.repo = expandRepoDir(take(), cwd)
     else if (flag === '--effort') opts.effort = take()
     else if (flag === '--review-effort') opts.reviewEffort = take()
-    else if (flag === SYNC_KERNEL_REVIEW_REASON_FLAG) opts.syncKernelReviewReason = take()
+    else if (flag === RETIRED_SYNC_REVIEW_FLAGS.on) continue // every kernel review runs before landing
+    else if (flag === RETIRED_SYNC_REVIEW_FLAGS.reason) take()
     else if (flag === ALLOW_DEEP_DAG_FLAG) opts.allowDeepDagReason = take()
     else if (flag === '--review-model')
       opts.reviewModel = choice(flag, take(), REVIEW_MODEL_CHOICES)
@@ -311,13 +311,9 @@ export function parseDispatchArgs(
   for (const line of applyDispatchDrumAutoTag(opts.jobs, { ...lanes, active: activeDrum }))
     notice?.(line)
   for (const job of opts.jobs) jobMergeLane(job, opts) // every drum vs its enqueued lane before any node runs
-  // The one per-job validator --append also runs (agent-docs leases, sync-review reason + audit, repeat-patch tripwire, sign-off origin).
+  // The one per-job validator --append also runs (agent-docs leases, repeat-patch tripwire, sign-off origin).
   validateDispatchJobs(opts.dag ?? opts.jobs.map(job => ({ job, lease: job.lease })), {
-    origin: {
-      kind: 'launch',
-      syncKernelReview: opts.syncKernelReview,
-      syncKernelReviewReason: opts.syncKernelReviewReason,
-    },
+    origin: { kind: 'launch' },
     readFile,
     UsageError: KovoDispatchUsageError,
     notice: line => notice?.(line),

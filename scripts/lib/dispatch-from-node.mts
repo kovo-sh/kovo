@@ -30,6 +30,7 @@ import { ALLOW_PROACTIVE_CYBER_KEY } from './dispatch-proactive-cyber.mts'
 import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
 import { HOLD_FLAG } from './kovo-dispatch-auto-merge.mts'
 import { ANY_ROOM_FLAG, dagOwnerRoom } from './kovo-dispatch-dag-room.mts'
+import { RETIRED_SYNC_REVIEW_KEYS } from './kovo-dispatch-sync-kernel-review.mts'
 
 const APPEND_FLAG = '--append'
 
@@ -132,8 +133,7 @@ const DAG_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'model',
   'mode',
   'kernelReview',
-  'syncKernelReview',
-  'syncKernelReviewReason',
+  ...RETIRED_SYNC_REVIEW_KEYS,
   'emergency', // repeat-patch tripwire; systemicRedesign is a host path, never relayed
   'emergencyRef',
   'allowKernel',

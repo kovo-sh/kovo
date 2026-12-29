@@ -6,6 +6,8 @@ import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-traile
 import { lookupKernelHashReuse, lookupKernelReviewMemo } from './kernel-review-memo.mts'
 import { KERNEL_REVIEW_MODEL, type KernelReviewer } from './kernel-review-spillover-fallback.mts'
 import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
+import { readReviewerSessions, reviewChainGit, reviewedMain } from './kernel-reviewer-sessions.mts'
+import { staleKernelImports } from './kernel-review-staleness.mts'
 import {
   attestedReviewerModel,
   DEFAULT_REVIEW_MODEL,
@@ -46,7 +48,8 @@ const reuseReviewerModels = (choice: string): readonly string[] =>
 
 /**
  * Reuse a passing review whose kernel-diff fingerprint is byte-identical on this branch, else one whose
- * branch-independent `kernelDiffHash` matches (an `-r2` retry); true = hit AND both gates re-passed.
+ * branch-independent `kernelDiffHash` matches (an `-r2` retry); true = hit, not stale (no behavioural kernel edit on main
+ * since that review touches a file the branch imports) AND the gates re-passed.
  */
 export function kernelReviewMemoHit(
   job: KernelReviewJob,
@@ -61,8 +64,9 @@ export function kernelReviewMemoHit(
   }
   const reuse = memo.kind === 'hit' ? null : lookupKernelHashReuse(memoCtx, policy)
   const hit = memo.kind === 'hit' ? memo : reuse?.kind === 'hit' ? reuse : null
-  const gateFailure = hit ? kernelGatesFailure(job, { spawnSync, opts }) : null
-  if (hit && gateFailure === null) {
+  const stale = hit ? memoStaleReason(memoCtx, hit.record.headSha) : null
+  const gateFailure = hit && !stale ? kernelGatesFailure(job, { spawnSync, opts }) : null
+  if (hit && stale === null && gateFailure === null) {
     const { fingerprint, reviewerId, headSha, branch } = hit.record
     if (reuse?.kind !== 'hit')
       say(
@@ -78,9 +82,23 @@ export function kernelReviewMemoHit(
     return true
   }
   const misses = [memo, reuse].flatMap(r => (r?.kind === 'miss' ? [r.reason] : []))
-  const why = hit ? `gate failed: ${gateFailure}` : misses.join('; ')
+  const why = stale ?? (hit ? `gate failed: ${gateFailure}` : misses.join('; '))
   say(`[kovo-dispatch] KERNEL_REVIEW_MEMO_MISS job=${job.stream} (${why}); running a fresh review`)
   return false
+}
+
+/** Why the memoized review of `reviewedHead` is stale for the branch as it stands, else null (unreadable = stale). */
+function memoStaleReason(
+  c: Parameters<typeof lookupKernelReviewMemo>[0],
+  reviewedHead: string,
+): string | null {
+  const git = reviewChainGit(c.repoRoot, c.spawnSync as SessionDeps['spawnSync'])
+  const from = reviewedMain(readReviewerSessions(c.env), git, c.base, reviewedHead)
+  const stale = from
+    ? staleKernelImports({ ...c, reviewedMain: from, head: c.branch })
+    : { kind: 'unreadable' as const, reason: `no merge-base ${c.base}...${reviewedHead}` }
+  if (stale.kind === 'unreadable') return `cannot tell whether the review is stale: ${stale.reason}`
+  return stale.files.length ? `stale review: main changed ${stale.files.join(',')}` : null
 }
 
 /** `reviewerPostCheck` in the branch worktree; the fix-up session is the active reviewer, attested like its review. */
@@ -125,6 +143,7 @@ export function hostReviewCommit(
   fixesTrailers: readonly string[],
   { say, spawnSync, opts, reviewer, attestedHead }: ReviewPassDeps,
   headMoved: HeadMoved,
+  restamp = false, // a stale-review delta on an unchanged branch (ReviewCommitInput.restamp)
 ): string | null {
   const outcome = commitReviewVerdict({
     worktree: job.localWorktree,
@@ -133,6 +152,7 @@ export function hostReviewCommit(
     fixesTrailers,
     baseGate: buildKernelCheckCommands()[0]!,
     parentPostReviews: job.closesPostReviews ?? [], // DAG job `closesPostReviews` (kernel P0 fix-forward)
+    restamp,
     spawnSync,
     env: opts.env,
   })

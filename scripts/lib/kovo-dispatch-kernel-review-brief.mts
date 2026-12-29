@@ -5,9 +5,19 @@
 import { OPUS_CYBER_MODEL, workerModelPinArgv } from './dispatch-cyber-env.mts'
 import { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL } from './kernel-lane.mts'
 import {
+  BLOCKING_CRITERIA_LINES,
+  DEFAULT_REPAIR_LINES,
+  FINDING_TAXONOMY_LINES,
+  reproScriptLines,
+} from './kernel-review-prompts.mts'
+import {
   KERNEL_REVIEW_MODEL,
   KERNEL_REVIEW_NEON_MODEL,
+  KERNEL_REVIEWER_SETTING,
   type KernelReviewer,
+  type KernelReviewerSetting,
+  type SpilloverLadderDeps,
+  settingReviewer,
 } from './kernel-review-spillover-fallback.mts'
 import { type DeltaReviewEligibility, deltaReviewScopeLines } from './kernel-reviewer-sessions.mts'
 import { KERNEL_REVIEW_BASE } from './kovo-dispatch-kernel-review-lane.mts'
@@ -27,24 +37,39 @@ export const KERNEL_REVIEWER_MODELS: readonly string[] = Object.freeze([
   KERNEL_REVIEW_NEON_MODEL,
 ])
 export const REVIEW_MODEL_CHOICES: readonly string[] = Object.freeze(['opus'])
-export const DEFAULT_REVIEW_MODEL = 'opus'
+export const DEFAULT_REVIEW_MODEL: KernelReviewerSetting = KERNEL_REVIEWER_SETTING
 
 /**
- * R3-05 pre-merge kernel review is Opus-only: no Gemini/Neon routing, regardless of Gemini quota. Any other
+ * The one reviewer of a pre-landing kernel review: `setting` (KERNEL_REVIEWER_SETTING), unless a job pins Opus. Any other
  * override fails closed (the CLI rejects it earlier with exit 2).
  */
-export function selectKernelReviewer(override?: string | null) {
+export function selectKernelReviewer(
+  override: string | null | undefined,
+  nodes: SpilloverLadderDeps['nodes'],
+  setting: KernelReviewerSetting = KERNEL_REVIEWER_SETTING,
+): KernelReviewer {
   if (override != null && !REVIEW_MODEL_CHOICES.includes(override))
     throw new Error(
       `invalid review model ${JSON.stringify(override)}: kernel reviews are Opus-only`,
     )
-  return {
-    kind: 'opus',
-    model: KERNEL_REVIEW_MODEL,
-    reason: override == null ? 'default_opus' : 'explicit_opus',
-    sumPct: null,
-    node: null,
-  }
+  if (override == null) return settingReviewer(setting, nodes)
+  const pinned = { sumPct: null, node: null }
+  return { kind: 'opus', model: KERNEL_REVIEW_MODEL, reason: 'explicit_opus', ...pinned }
+}
+
+/** The follow-up section after a rejection this host reproduced none of ([] = no such rejection). */
+function unreproducedRejectionSection(notes: readonly string[]): string[] {
+  if (notes.length === 0) return []
+  return [
+    '## The previous session rejected this branch, but the host reproduced none of it',
+    'No finding below came with a script that answers differently with and without the change, so none of them blocks:',
+    '```text',
+    ...notes,
+    '```',
+    'Pass the change (pin + verdict as below) and list what still matters as notes, unless you can now write a script that',
+    'reproduces a blocking finding. A second rejection without one fails the job.',
+    '',
+  ]
 }
 
 /**
@@ -81,6 +106,7 @@ export function buildKernelReviewPrompt({
   coverageGap = null,
   reviewerModel = KERNEL_REVIEW_MODEL,
   delta = null,
+  notes = [],
 }: {
   stream: string
   branch: string
@@ -91,6 +117,8 @@ export function buildKernelReviewPrompt({
   coverageGap?: Parameters<typeof coverageGapSection>[0]
   reviewerModel?: string
   delta?: Extract<DeltaReviewEligibility, { pass: 'delta' }> | null
+  /** What a previous session rejected without a host-reproduced finding. */
+  notes?: readonly string[]
 }): string {
   if (delta) kernelFiles = [...delta.deltaFiles]
   else if (!kernelFiles?.length) throw new Error('buildKernelReviewPrompt: no kernel files touched')
@@ -116,7 +144,12 @@ export function buildKernelReviewPrompt({
           '',
         ]),
     ...coverageGapSection(coverageGap),
+    ...unreproducedRejectionSection(notes),
     ...verifiedStaticGuardsSection(worktree),
+    ...BLOCKING_CRITERIA_LINES,
+    ...FINDING_TAXONOMY_LINES,
+    ...reproScriptLines('the merge-base'),
+    '',
     '## Required',
     `1. Audit ALL ${n} numbered files above against the oracle spec, implementation AND interface/type-only`,
     '   seam edits (AGENTS.md systemic fix #8, `.agents/rules/seam-port-adts.md`: no optional port members or',
@@ -126,7 +159,8 @@ export function buildKernelReviewPrompt({
     '   `"side": "fp"` and `"expected": { "confirmed": false }` that pins the strongest FP bypass you found',
     '   (or the closest near-miss the new code must keep rejecting). Describe probes by class only.',
     '   Pin its rejecter signature in `tests/parity/pin-signatures/<case-id>.json` (`{ "id", "signature" }`).',
-    '3. If you find a real defect, fix it minimally inside the touched kernel files and pin it with the case.',
+    '3. If you find a blocking defect, fix it minimally inside the touched kernel files and pin it with the case.',
+    ...DEFAULT_REPAIR_LINES.map(l => `   ${l}`),
     '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
     '   tests for the touched oracle(s) and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
     ...tpScenariosReviewLines(),
@@ -137,7 +171,8 @@ export function buildKernelReviewPrompt({
     '   are lost there, and the host fails closed on any uncommitted path.',
     `   End your final message with ONE single-line verdict: \`${REVIEW_VERDICT_MARKER} {"verdict": "pass" | "reject",`,
     '   "bypassCaseId": "<case-id>", "summary": "<one paragraph>", "counterexample": "<required on reject;',
-    '   probes by class only>"}`.',
+    '   probes by class only>", "findings": [{"file": "...", "line": 123, "summary": "...", "classification": "...",',
+    '   "reproScript": "<P0 only: module source>"}]}`. `findings` lists the blocking ones and every note; omit it when empty.',
     `   On \`pass\` the host validates your committed pin and adds the \`Reviewed-by:\` commit on \`${branch}\``,
     '   with the exact trailers below, then re-runs the R3-05 checker. To write it yourself, use BOTH trailers:',
     `   \`Reviewed-by: ${reviewerModel} <case-id>\``,
@@ -146,10 +181,11 @@ export function buildKernelReviewPrompt({
     `   The review commit + trailers must cover ALL ${n} listed files: the merge train re-runs the R3-05`,
     '   checker on exactly this kernel-lane list and bounces any path left outside the review.',
     '',
-    'If the diff is unsafe and cannot be fixed minimally, commit NO `Reviewed-by:` trailer, end with a `"reject"`',
+    'If a blocking defect cannot be fixed minimally, commit NO `Reviewed-by:` trailer, end with a `"reject"`',
     `verdict line and make the FIRST line of your final message exactly \`${KERNEL_REVIEW_REJECT}\`,`,
     'followed by the concrete counterexample or test mismatch (files, oracle, the rejecting case you expect;',
-    'probes by class only), at most ~20 lines.',
+    'probes by class only), at most ~20 lines. The host runs the `reproScript` of each P0 finding on that verdict line; a',
+    'rejection without one it can reproduce does not block.',
     'The dispatcher may hand that excerpt to the author for one revision, then runs a brand-new review;',
     'otherwise it fails the job closed and never merges it.',
     '',

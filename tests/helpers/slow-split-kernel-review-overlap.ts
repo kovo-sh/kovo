@@ -139,7 +139,6 @@ export async function jobDone(
     deferMerge: true,
     kernelReview: true,
     kernelLane: true,
-    kernelReviewMode: 'sync', // only the synchronous reviewer overlaps pre-enqueue (--sync-kernel-review)
     allowKernel: true,
   }
   const ctxFile = join(dir, 'ctx.json')

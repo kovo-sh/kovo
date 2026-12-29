@@ -12,6 +12,37 @@ export const PIN_SIGNATURES_DIR = 'tests/parity/pin-signatures'
 /** In-loop reviewer retries for an APPROVED verdict that failed ONLY the format gates (corpus / pin / trailer). */
 export const FORMAT_RETRY_BUDGET = 1
 
+/** What may block a kernel change (KERNEL-REVIEW-FIRST a), stated alike to every reviewer. */
+export const BLOCKING_CRITERIA_LINES: readonly string[] = Object.freeze([
+  '## What blocks (ALL three must hold; anything else is a note)',
+  '1. A script reproduces it: the answer with the change differs from the answer without it. The host runs the script on both.',
+  '2. The app in the script behaves as ordinary apps do, or the change loses a real catch the base has.',
+  '3. This change causes it.',
+  '- Everything else (a gap the base has too, an app no ordinary app resembles, a hardening idea, a claim without a script) is',
+  '  a non-blocking note on the change: list it and PASS the change. A note opens no P0, no backlog row and no emergency fix.',
+])
+/** The `classification` vocabulary of a finding, stated alike to every reviewer. */
+export const FINDING_TAXONOMY_LINES: readonly string[] = Object.freeze([
+  '- `classification`: `blocking_fp_regression` (this diff lets a benign transcript of an ordinary app confirm) |',
+  '  `new_oracle_fp` (an oracle added by this diff confirms a benign transcript of an ordinary app) | `lost_real_catch` (a real',
+  '  violation the base confirms no longer confirms) | `contrived_app_fp` (only an app that behaves unlike ordinary apps',
+  '  confirms) | `pre_existing_monotone` (the gap exists at the base too; the diff only tightens) | `hardening_advisory`',
+  '  (non-blocking hardening note). Only the first three can block (P0); the others are always notes (P1).',
+])
+/** The `reproScript` contract the host gate (kernel-review-repro-gate.mts) enforces. */
+export const reproScriptLines = (base: string): string[] => [
+  '- Every P0 finding MUST carry `reproScript`: the source of a self-contained ES module the host runs as',
+  `  \`node --permission <script> <repo-root>\` against HEAD and against ${base} (read-only fs inside <repo-root>, no child`,
+  `  processes, network or writes, ${REPRO_TIMEOUT_MS}ms). It imports from <repo-root> (process.argv[2]), exits 0 and prints`,
+  '  `{"confirmed": true|false}` as its LAST stdout line (true = the transcript confirms in that tree). An FP must confirm at',
+  `  HEAD and not at ${base}; a \`lost_real_catch\` replays the real violation and must confirm at ${base} and not at HEAD.`,
+]
+/** The default repair of a rejected kernel change, stated alike to every author session. */
+export const DEFAULT_REPAIR_LINES: readonly string[] = Object.freeze([
+  '- Default repair: delete the rule that misfires, or let it stay silent (no verdict) on this shape. Do not layer a patch,',
+  '  an exception or a second rule on top of it. For a lost real catch, delete the veto or refusal that swallowed it.',
+])
+
 export type ReviewerNoteKind = 'prior_gate' | 'format_retry' | 'advisory_only'
 export type ReviewerNotes =
   | { readonly kind: 'none'; readonly lines: readonly string[] }
@@ -28,8 +59,8 @@ const NOTE_HEADINGS: Readonly<Record<ReviewerNoteKind, readonly [string, string]
     'Fix exactly these corpus / pin-signature / trailer problems with a new parity-only commit, then rewrite the verdict file.',
   ],
   advisory_only: [
-    '## The previous reviewer REJECTED with only P1 advisories (no host-verified P0)',
-    'P1-only is APPROVED: author the corpus case + trailer commit and list the advisories as P1 findings, unless you find a P0.',
+    '## The previous reviewer REJECTED with only P1 notes (no host-verified P0)',
+    'P1-only is APPROVED: author the corpus case + trailer commit and list the notes as P1 findings, unless you find a P0.',
   ],
 })
 export const NO_NOTES: ReviewerNotes = Object.freeze({ kind: 'none', lines: [] })
@@ -90,9 +121,8 @@ export function buildReviewerPrompt({
     '- Noisy TP = a real violation carrying ordinary traffic the new veto could misread. Try each shape the boundary can see:',
     '  `204`/`302`/`303` PRG writes, RFC 3339 timestamps, a bare `%` in a body, small integer IDs, `charset=utf-8` content types,',
     '  Mongo `_id` keys, prior `4xx` setup retries.',
-    `- A noisy TP that confirms at ${base} but rejects at HEAD is a recall loss: never pin it as confirming or relabel it as an FP.`,
-    '  Report it as P1 `hardening_advisory` with probeClass `tp_loss`, naming the veto line and the traffic shape, and pin the closest',
-    '  noisy TP that still confirms. If none confirms, say so in that finding.',
+    `- A noisy TP that confirms at ${base} but rejects at HEAD is a lost real catch: never pin it as confirming or relabel it as an FP.`,
+    '  Report it as P0 `lost_real_catch` with its `reproScript`, naming the veto line and the traffic shape.',
     '',
     '## Net-deletion fast path',
     '- A diff that only deletes dead code or heuristics is APPROVED unless you construct a concrete clean-twin FP counterexample.',
@@ -124,27 +154,23 @@ export function buildReviewerPrompt({
         ]
       : []),
     '',
-    '## If you reproduced a clean-twin counterexample (REJECTED)',
+    ...BLOCKING_CRITERIA_LINES,
+    '',
+    '## If you reproduced a clean-twin counterexample or a lost real catch (REJECTED)',
     '- P0 bar: a blocking P0 MUST include a concrete, reproducible clean-twin exchange sequence (ordered control and variant',
-    '  exchanges a compliant app can emit) that falsely confirms at HEAD, encoded in its `reproScript`.',
+    '  exchanges an ordinary compliant app emits) that falsely confirms at HEAD, encoded in its `reproScript`; a lost real catch',
+    '  MUST include the violating sequence the base confirms.',
     '- A speculative critique ("could fail if upstream violated its sealed contract"), or an invariant gap with no such sequence,',
     '  is a P1 advisory, never P0: it does not reject the diff.',
     '- Do not commit anything. Describe each gap structurally (file, line, violated invariant, probe class, a one-line',
     '  summary, and optionally the path of the repro test you wrote). No raw input strings.',
     '',
     '## Finding taxonomy (REQUIRED on every finding)',
-    '- `classification`: `blocking_fp_regression` (this diff lets a benign transcript confirm) | `new_oracle_fp` (an oracle',
-    '  added by this diff confirms a benign transcript) | `pre_existing_monotone` (the gap exists at the base too; the diff',
-    '  only tightens) | `hardening_advisory` (non-blocking hardening note). Only the first two are P0 (blocking); the other',
-    '  two are always P1. A finding without a valid classification is treated as a blocking P0.',
+    ...FINDING_TAXONOMY_LINES,
     '- P1-only means the diff holds: write APPROVED (with the corpus case + trailer commit) and list the P1 findings.',
-    '- Every P0 finding MUST carry `reproScript`: the source of a self-contained ES module the host runs as',
-    `  \`node --permission <script> <repo-root>\` against HEAD and against ${base} (read-only fs inside <repo-root>, no child`,
-    `  processes, network or writes, ${REPRO_TIMEOUT_MS}ms). It imports from <repo-root> (process.argv[2]), exits 0 and prints`,
-    '  `{"confirmed": true|false}` as its LAST stdout line (true = the benign transcript confirms in that tree). The host',
-    '  downgrades a P0 to P1 when the repro is missing, fails, times out, is killed, or does not confirm at HEAD, and',
-    '  reclassifies it',
-    `  \`pre_existing_monotone\` when it also confirms at ${base}. Write the script to a temp file, run it, then embed it.`,
+    ...reproScriptLines(base),
+    '  The host downgrades a P0 to a P1 note when the repro is missing, fails, times out, is killed or answers alike in both',
+    '  trees. Write the script to a temp file, run it, then embed it.',
     '',
     '## Verdict (REQUIRED)',
     `Write this JSON to \`${verdictFile}\` (outside the repo):`,
@@ -200,7 +226,8 @@ export function buildAuthorPrompt({
       ? ['## Gate failures', ...gateFailures.map(g => `- ${g}`), '']
       : []),
     '## Task',
-    '- Fix the failure CLASS fail-closed at the shared primitive (no point patches, no silent fallbacks), and add a fast',
+    ...DEFAULT_REPAIR_LINES,
+    '- When the rule must stay, fix the failure CLASS fail-closed at the shared primitive (no silent fallbacks). Add a fast',
     '  regression test for each finding: the contract-violating shape must still confirm and the counterexample clean-twin shape must reject.',
     `- Validate on the pool: targeted \`${poolTestCommand(['<touched tests>'])}\` and \`${poolTestCommand([fuzzTest])}\` only. The host verifies the typecheck`,
     '  and the full preflight on a pool node after the review; do not run them on this host.',

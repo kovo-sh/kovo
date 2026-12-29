@@ -2,10 +2,13 @@
  * Reviewer verdict contract of the kernel review loop (`scripts/kernel-review-loop.mjs`): sanitization (zero raw
  * probe strings cross from reviewer to author or stdout), the typed finding taxonomy, and the verdict parser.
  *
- * Taxonomy (R305-FLOOD-HOLISTIC-FIX): every finding carries a `classification`; its `severity` is a pure function of
- * it (only `blocking_fp_regression` / `new_oracle_fp` are P0). A finding WITHOUT a valid classification (legacy or
- * malformed reviewer output) fails closed to `blocking_fp_regression` / P0 and is never downgraded by the host repro
- * gate (`provenance.kind === 'legacy_unclassified'`). The effective verdict is derived, never trusted:
+ * Taxonomy (KERNEL-REVIEW-FIRST a): every finding carries a `classification`; its `severity` is a pure function of it.
+ * P0 = the reviewer claims all three blocking criteria: a script reproduces it, the app in the script behaves as ordinary
+ * apps do (`blocking_fp_regression` / `new_oracle_fp`) or the change loses a real catch the base has (`lost_real_catch`),
+ * and this change causes it. Everything else is a non-blocking P1 note (`contrived_app_fp`: only an app no ordinary app
+ * resembles confirms). A finding WITHOUT a valid classification claims `blocking_fp_regression` / P0. The host repro gate
+ * (kernel-review-repro-gate.mts) then runs every P0 claim, and one no script reproduces becomes a note.
+ * The effective verdict is derived, never trusted:
  *   - any P0 finding -> REJECTED (a blocking claim beats a reviewer approval);
  *   - zero P0 and the reviewer approved -> APPROVED (P1 advisories are recorded, never blocking);
  *   - zero P0, the reviewer rejected with >= 1 P1 advisory -> ADVISORY (no author fix, no P0 filed);
@@ -22,6 +25,8 @@ export const MAX_FINDING_CHARS = 900 // kovo-cap: render:lane=finding-text
 export const FINDING_CLASSIFICATIONS = [
   'blocking_fp_regression',
   'new_oracle_fp',
+  'lost_real_catch',
+  'contrived_app_fp',
   'pre_existing_monotone',
   'hardening_advisory',
 ] as const
@@ -30,6 +35,8 @@ export type FindingSeverity = 'P0' | 'P1'
 const SEVERITY: Readonly<Record<FindingClassification, FindingSeverity>> = {
   blocking_fp_regression: 'P0',
   new_oracle_fp: 'P0',
+  lost_real_catch: 'P0',
+  contrived_app_fp: 'P1',
   pre_existing_monotone: 'P1',
   hardening_advisory: 'P1',
 }
@@ -185,12 +192,12 @@ export function sanitizeFinding(raw: unknown, index: number): RedblueFinding | n
 }
 
 const HOST_REPRO_NOTE: Readonly<Record<FindingProvenance['kind'], string | null>> = {
-  legacy_unclassified: 'unclassified (fail-closed P0)',
+  legacy_unclassified: 'unclassified (P0 claim, not run by the host)',
   reviewer_typed: null,
   repro_unverified: 'host repro NOT verified',
   repro_inconclusive: 'host repro run faulted (no verdict; not attested)',
-  repro_pre_existing: 'host repro confirms at HEAD AND base (pre-existing)',
-  repro_verified: 'host repro confirms at HEAD, not at base',
+  repro_pre_existing: 'host repro answers alike at HEAD AND base (not caused by this change)',
+  repro_verified: 'host repro shows this change causes it (HEAD and base differ)',
 }
 
 export function formatFinding(f: RedblueFinding, i: number): string {

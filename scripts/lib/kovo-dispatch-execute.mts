@@ -361,20 +361,11 @@ export async function executePlan(
       return landWithLeaseGate(row, p, plan, landingGate, async ({ widened }) => {
         // S-P1-01: fenced commits never land
         // R3-05 lane (oxfmt ran before the review): enqueue only the exact head the kernel + preflight lanes passed on.
-        // A tip past the attested head only by Post-review bookkeeping (identical tree) carries the attestation.
-        const admit = job.kernelLane
-          ? admitKernelLaneHead(row, { repoRoot: plan.repoRoot, git })
-          : null
+        const admit = job.kernelLane ? admitKernelLaneHead(row) : null
         if (admit && !admit.ok) {
           const why = `head=${row.sha} attested=${row.attestedHead} reason="${admit.reason}"`
           stderr.write(`[kovo-dispatch] MERGE_REFUSED_UNATTESTED job=${row.stream} ${why}\n`)
           return { ...row, exit: 1, detail: PREMERGE_HEAD_UNATTESTED } // the tip is not the head R3-05 / preflight ran on
-        }
-        if (admit?.carried.length) {
-          const carried = admit.carried.map(c => c.slice(0, 12)).join(',')
-          say(
-            `[kovo-dispatch] ATTESTATION_CARRIED job=${row.stream} attested=${row.attestedHead} bookkeeping=${carried}`,
-          )
         }
         const mergeTrain = deps.mergeTrain as DispatchMergeTrain // `deferMerge` is set only with a train
         const enqueue = () =>

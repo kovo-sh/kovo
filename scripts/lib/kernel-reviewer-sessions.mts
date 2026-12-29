@@ -21,6 +21,10 @@
  * kernel-lane lines in `prior..HEAD`; `deltaSessionChainProblems` (check-kernel-review.ts `--delta-session`) re-verifies
  * a proposed delta record before the host appends it. A delta never anchors another delta (the next retry measures
  * the cumulative `prior..HEAD`); every gap fails closed to `pass=full`.
+ *
+ * Stale reviews (KERNEL-REVIEW-FIRST a): a review also goes stale when main behaviourally edits a kernel file the branch
+ * imports (kernel-review-staleness.mts), even with the branch unchanged. Those files join the delta, and the delta record's
+ * `main` names the main commit it read, so the same edits are never reviewed twice.
  */
 import {
   appendFileSync,
@@ -39,6 +43,7 @@ import {
   MAX_KERNEL_REVIEW_DELTA_KERNEL_LINES,
   type KernelDeltaLines,
 } from './kernel-review-memo.mts'
+import type { StaleImports } from './kernel-review-staleness.mts'
 
 const KERNEL_REVIEWER_SESSIONS_FILE = 'kernel-reviewer-sessions.jsonl'
 // kovo-cap: physical:KERNEL_REVIEWER_SESSIONS_RETAINED_RECORDS
@@ -50,6 +55,8 @@ type DeltaScope = {
   readonly range: string
   readonly files: readonly string[]
   readonly escalated: false
+  /** The main commit whose kernel edits this delta covered (null: a record from before stale-review deltas). */
+  readonly main: string | null
 }
 /** The review scope of one passed session (`full` = the original `{ branch, from, to }` record shape). */
 type ReviewerSessionScope = { readonly pass: 'full' } | DeltaScope
@@ -88,12 +95,13 @@ const isFileList = (x: unknown): x is string[] =>
   Array.isArray(x) && x.every(f => typeof f === 'string' && f.length > 0)
 
 function parseScope(v: Record<string, unknown>, to: string): ReviewerSessionScope | null {
-  const { pass, files, priorFullReviewHead: prior, range, escalated } = v
+  const { pass, files, priorFullReviewHead: prior, range, escalated, main = null } = v
   if (pass === undefined) return { pass: 'full' }
   if (pass !== 'delta' || !isFileList(files) || escalated !== false) return null
   if (typeof prior !== 'string' || !SHA_RE.test(prior) || prior === to) return null
   if (range !== `${prior}..${to}`) return null
-  return { pass, priorFullReviewHead: prior, range, files, escalated }
+  if (main !== null && (typeof main !== 'string' || !SHA_RE.test(main))) return null
+  return { pass, priorFullReviewHead: prior, range, files, escalated, main }
 }
 
 function parseSession(line: string): ReviewerSession | null {
@@ -276,13 +284,30 @@ export type DeltaReviewEligibility =
       readonly priorFiles: readonly string[]
       readonly priorSummary: string
       readonly head: string
+      /** Kernel files changed in `prior..head`, plus the stale imports: the reviewer audits every one. */
       readonly deltaFiles: readonly string[]
+      /** Main's behavioural edits to kernel files the branch imports since the prior review (`files` may be []). */
+      readonly stale: Extract<StaleImports, { kind: 'read' }>
     }
+
+/** The commit of main the recorded review ending at `reviewedHead` judged the branch against (null = git failed). */
+export function reviewedMain(
+  ledger: ReviewerSessionsRead,
+  git: ReviewChainGit,
+  base: string,
+  reviewedHead: string,
+): string | null {
+  const sessions = ledger.kind === 'ok' ? ledger.sessions : []
+  const own = sessions.findLast(s => s.to === reviewedHead)
+  const main = own?.scope.pass === 'delta' ? own.scope.main : null
+  return main ?? git.mergeBase(base, reviewedHead)
+}
 
 /**
  * Whether the retry review of `branch` at `head` may run as `pass=delta`: the newest recorded `pass=full` session of
- * this branch whose `to` is a strict ancestor of `head` (its `from..to` a commit chain), with a `prior..head`
- * kernel-lane delta within MAX_KERNEL_REVIEW_DELTA_KERNEL_LINES. Anything else is `pass=full`.
+ * this branch whose `to` is an ancestor of `head` (its `from..to` a commit chain), with a `prior..head` kernel-lane
+ * delta within MAX_KERNEL_REVIEW_DELTA_KERNEL_LINES. A session ending AT `head` admits a delta only when main made it
+ * stale (`staleImports`). Anything else is `pass=full`.
  */
 export function deltaReviewEligibility(
   ctx: ChainCtx & {
@@ -290,6 +315,8 @@ export function deltaReviewEligibility(
     readonly branch: string
     readonly base: string
     readonly head: string | null
+    /** Main's behavioural edits since `reviewedMain` to the kernel files `head`'s change is or imports. */
+    readonly staleImports: (reviewedMain: string, head: string) => StaleImports
   },
 ): DeltaReviewEligibility {
   const full = (reason: string): DeltaReviewEligibility => ({ pass: 'full', reason })
@@ -298,16 +325,31 @@ export function deltaReviewEligibility(
   if (!head) return full(`cannot resolve ${ctx.branch}`)
   const prior = ctx.ledger.sessions
     .filter(isFull)
-    .findLast(s => s.branch === ctx.branch && s.to !== head && ctx.git.isAncestor(s.to, head))
+    .findLast(s => s.branch === ctx.branch && ctx.git.isAncestor(s.to, head))
   if (!prior) return full('no recorded pass=full review of an ancestor of HEAD')
   const anchor = fullAnchor(ctx, ctx.base, prior)
   if (typeof anchor === 'string') return full(anchor)
   const problem = deltaBudgetProblem(ctx, prior.to, head)
   if (problem) return full(problem)
-  const deltaFiles = kernelChanged(ctx, prior.to, head)
-  if (!deltaFiles) return full(`cannot diff ${prior.to.slice(0, 12)}..${head.slice(0, 12)}`)
+  // The newest review of this chain (the full pass or a later delta on it) says how much of main was already read.
+  const last = ctx.ledger.sessions.findLast(
+    s =>
+      s.branch === ctx.branch &&
+      (s === prior || (s.scope.pass === 'delta' && s.scope.priorFullReviewHead === prior.to)) &&
+      ctx.git.isAncestor(s.to, head),
+  )
+  const from = reviewedMain(ctx.ledger, ctx.git, ctx.base, (last ?? prior).to)
+  if (!from) return full(`no merge-base ${ctx.base}...${prior.to.slice(0, 12)}`)
+  const stale = ctx.staleImports(from, head)
+  if (stale.kind === 'unreadable') return full(`stale-review check: ${stale.reason}`)
+  if (prior.to === head && stale.files.length === 0)
+    return full('the recorded pass=full review already ends at HEAD and is not stale')
+  const changed = kernelChanged(ctx, prior.to, head)
+  if (!changed) return full(`cannot diff ${prior.to.slice(0, 12)}..${head.slice(0, 12)}`)
   const summary = priorSummary(ctx, anchor, prior.to)
-  return { pass: 'delta', prior, priorFiles: anchor.files, priorSummary: summary, head, deltaFiles }
+  const deltaFiles = [...new Set([...changed, ...stale.files])].sort()
+  const priorFiles = anchor.files
+  return { pass: 'delta', prior, priorFiles, priorSummary: summary, head, deltaFiles, stale }
 }
 
 /**
@@ -376,6 +418,7 @@ export function deltaSessionAttempt(
     priorFullReviewHead: prior,
     files: e.deltaFiles,
     escalated: false,
+    main: e.stale.to,
   } as const
   return { branch, from, to, scope: { ...scope, range: `${prior}..${to}` } }
 }
@@ -413,6 +456,13 @@ export function deltaReviewScopeLines(
     `  ${MAX_KERNEL_REVIEW_DELTA_KERNEL_LINES} kernel-lane lines). Read unchanged code only as needed to judge the delta.`,
     `- Kernel-lane files changed in the delta (${n}); you MUST audit every one:`,
     ...files,
+    ...(e.stale.files.length
+      ? [
+          '- The prior review is STALE: main has since changed behaviour in kernel files this branch imports. This worktree may',
+          '  not hold those edits yet; judge whether the branch still holds on top of them:',
+          `  \`git diff ${e.stale.from} ${e.stale.to} -- ${e.stale.files.join(' ')}\``,
+        ]
+      : []),
     '- Escalate instead of passing when the delta alters confirmation semantics, adds a new confirmation / accept',
     '  path, or weakens, deletes or flips any prior rejecting FP pin (`tests/parity/corpus`, `pin-signatures`):',
     `  commit nothing and make the FIRST line of your final message exactly \`${ESCALATE_FULL_REVIEW}\`, then one`,

@@ -57,8 +57,6 @@ interface DagJob extends RepeatPatchExemptionFields {
   mode: string
   originRoom?: string // the job's sign-off origin pair (signoffOriginFields: both or neither)
   milestoneId?: string
-  syncKernelReview?: boolean // the R3-05 sync lane opt-in + its reason (validateDispatchJobs)
-  syncKernelReviewReason?: string
   [key: string]: unknown
 }
 

@@ -57,8 +57,6 @@ export interface DispatchJob
   readonly lane?: string
   readonly out?: string
   readonly kernelReview?: boolean
-  readonly syncKernelReview?: boolean
-  readonly syncKernelReviewReason?: string
   readonly closesPostReviews?: string[]
   readonly allowKernel?: boolean
   readonly autoEscalate?: boolean
@@ -114,8 +112,6 @@ export interface DispatchOpts {
   effort?: string
   reviewEffort?: string
   reviewModel?: string
-  syncKernelReview?: boolean
-  syncKernelReviewReason?: string
   allowDeepDagReason?: string
   mergePriority?: TicketPriority
   priority?: TicketPriority
@@ -247,7 +243,7 @@ export interface DispatchDeps {
   ) => Promise<unknown>
   readonly leaseTouchedFiles?: (...args: never[]) => unknown
   readonly overrun?: { readonly dag?: DispatchDagNode[] } | null
-  readonly recoveryGates?: Pick<RecoveredGuardDeps, 'proofGtGates' | 'postMergeLane'>
+  readonly recoveryGates?: Pick<RecoveredGuardDeps, 'proofGtGates'>
   readonly rebaseStream?: typeof rebaseStreamOntoMain
   readonly mergeSpawn?: unknown
   readonly mergeScriptExists?: unknown
