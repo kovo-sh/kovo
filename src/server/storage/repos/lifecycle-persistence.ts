@@ -254,7 +254,8 @@ export interface CrashRecoveryContext {
  *    (explicitly codified contract), resets `working` board members.
  *  - `waiting`: keeps status, requeues any stranded `running` assignments/steps and `working` board members.
  *  - `stopped` / `failed` / `complete`: closes any stranded non-terminal assignments, `running` steps,
- *    non-retired board members, `pending` approvals, and `active` leases (preserving `retest` on `complete`).
+ *    non-retired board members, `pending` approvals, and `active` leases (preserving `retest` on `complete`,
+ *    where a stranded `running` one is requeued to `queued`).
  *  - Workspace-wide: expires past-due `approval_requests` and `approval_leases`, and reclaims this
  *    workspace's `running` and `orphaned` `lab_containers` rows (returning them for `LabRunner.ensureStartupRecovery`).
  *  - Permanently `failed` / `complete` / `canceled` assignments are NEVER re-queued.
@@ -334,6 +335,16 @@ function recoverSingleRunRow(
       if (total > 0) {
         report.closedTerminalRuns += 1
         report.resetBoardMembers += closed.boardMembersUpdated
+      }
+      if (status === 'complete') {
+        // A retest runs on a completed run, so the closure above keeps it. Its worker died with the process: queue it
+        // again, since `runsWithPendingRetests` dispatches only `queued` rows and a `running` one blocks deletion.
+        const retests = ctx.client.prepare(
+          `UPDATE assignments
+           SET status = 'queued', lease = NULL, lease_expires_at = NULL
+           WHERE run_id = ? AND phase = 'retest' AND status = 'running'`,
+        ).run(row.id) as { changes?: number }
+        report.requeuedAssignments += Number(retests.changes ?? 0)
       }
       break
     }
