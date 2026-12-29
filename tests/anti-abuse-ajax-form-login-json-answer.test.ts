@@ -102,6 +102,20 @@ describe('AJAX form login: urlencoded guesses answered 200 JSON (@kernel)', () =
       rejects(ajaxLogin(signInPage(control)))
   })
 
+  test('FP guard: an unrelated own-page form whose password input shares the stage field name rejects', () => {
+    for (const others of ['', '<input name="username">'])
+      rejects(
+        hiddenGuess(
+          ajaxLogin(
+            signInPage('', '', {
+              pathAndQuery: '/vault',
+              responseBody: `<form>${others}<input type="password" name="flow"></form>`,
+            }),
+          ),
+        ),
+      )
+  })
+
   test('FP guard: without a sealed, complete, earlier read of such a form the gate fails closed', () => {
     for (const page of [
       null,

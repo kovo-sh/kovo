@@ -19,7 +19,9 @@
  *    select, code or decoy text field may be refused before the credential. Only a JSON API login (JSON sent, JSON
  *    answered `2xx`) has no form to read; a guessed field any earlier page read declares hidden still rejects it.
  *    An AJAX form login (any other request type, JSON answered `2xx`) may post where its page form names no route: a
- *    sealed read of a form that submits to its own page and takes every guessed field as a password input stands in.
+ *    sealed read of a form that submits to its own page and takes every guessed field as a password input stands in. No
+ *    route ties that form to the login, so it must also name every other field the guesses send: an unrelated page (a
+ *    vault unlock whose password input shares a stage field's name) never vouches for them.
  * 5. Twin controls: pre- and post-control send the same request (anti-forgery fields aside) and answer the same status,
  *    whole redirect target (fragment included) and minted / cleared cookie names (a step-up or pending-MFA answer after
  *    the burst differs).
@@ -195,7 +197,8 @@ const typeIs = (tag: HtmlToken, type: 'hidden' | 'password'): boolean =>
  * The page at `url` as declared. Hidden inputs are read page-wide (a `form` attribute associates one from outside its
  * form). A login form takes every `varying` field as a password input, the one control HTML itself marks as a
  * credential, and submits to `target` or to its own page's whole URL, query included (WHATWG: no `action` is the page
- * itself); a form that names anything else is no login form of the target. A cut page declares nothing.
+ * itself); a form that names anything else is no login form of the target. An own-page form also names every `sent`
+ * field, the only tie it has to the login request. A cut page declares nothing.
  */
 function pageDeclaration(
   view: EvidenceView,
@@ -203,6 +206,7 @@ function pageDeclaration(
   url: string,
   target: AuthCustodyRoute,
   varying: readonly string[],
+  sent: readonly string[],
 ): PageDeclaration {
   const text = view.rawBodyText(ref, 'response')
   if ('kind' in text) return { hidden: [], loginForm: 'none' }
@@ -211,14 +215,16 @@ function pageDeclaration(
     const secrets = new Set(contents.filter(t => typeIs(t, 'password')).map(nameOf))
     const action = attrOf(form, 'action')
     return varying.every(name => secrets.has(name)) && URL.canParse(action, url)
-      ? [new URL(action, url)]
+      ? [{ at: new URL(action, url), named: new Set(contents.map(nameOf)) }]
       : []
   })
   const whole = (at: URL): string => at.origin + at.pathname + at.search
   const submitsToTarget = loginActions.some(
-    ({ origin, pathname }) => origin + pathname === target.origin + target.path,
+    ({ at }) => at.origin + at.pathname === target.origin + target.path,
   )
-  const submitsToOwnPage = loginActions.some(at => whole(at) === whole(new URL(url)))
+  const submitsToOwnPage = loginActions.some(
+    ({ at, named }) => whole(at) === whole(new URL(url)) && sent.every(name => named.has(name)),
+  )
   return {
     hidden: htmlTokens(html)
       .filter(t => !t.inTemplate && typeIs(t, 'hidden'))
@@ -236,11 +242,10 @@ function declaredStageFields(
   pre: WireParityArm,
 ): ReadonlySet<string> | null {
   const { view, burst, target } = input
-  const varying = [...(burst[0]?.fields.keys() ?? [])].filter(
-    name => new Set(burst.map(b => b.fields.get(name))).size > 1,
-  )
+  const sent = [...new Set(burst.flatMap(b => [...b.fields.keys()]))]
+  const varying = sent.filter(name => new Set(burst.map(b => b.fields.get(name))).size > 1)
   const declarationOf = (ref: AttestedExchangeRef, url: string) =>
-    pageDeclaration(view, ref, url, target, varying)
+    pageDeclaration(view, ref, url, target, varying, sent)
   const answers = burst.map(b => declarationOf(b.ref, target.origin + target.path))
   const earlier = input.pageReads
     .filter(
