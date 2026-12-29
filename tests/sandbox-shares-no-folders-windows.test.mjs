@@ -25,7 +25,7 @@ import { dropLabModel, holdLabModel } from '../packages/cli/src/lab-app-mounts.m
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { filesInDistro } from '../packages/cli/src/lab-client-files.mjs'
 import { labEngine } from '../packages/cli/src/lab-engine.mjs'
-import { dropEndedStarts } from '../packages/cli/src/lab-held-files.mjs'
+import { dropEndedStarts, heldFolder } from '../packages/cli/src/lab-held-files.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { runtimeCommandContext } from '../packages/cli/src/runtime/index.mjs'
@@ -714,6 +714,27 @@ test(
       command.some(word => word.includes('mountpoint')),
     )
     assert.equal(gave.length, 4)
+  },
+)
+
+test(
+  'the copies of what the lab file names are there for Compose too, and leave the distro with the end of the start',
+  POSIX,
+  async t => {
+    const c = pc(t, { older: false })
+    const dockerArgv = args => ['wsl', '-d', 'kovo', '--exec', 'docker', ...args]
+    const stackRuntime = { kind: 'ready', engine: ENGINE, dockerArgv, composeArgv: wslComposeArgv }
+    const ctx = { ...createContext(c.host), stackRuntime }
+    const folder = join(heldFolder(c.home, c.LAB), 'read-1')
+    const files = ['conf/app.env', 'more/lab.yml'].map(name => join(folder, name))
+    for (const file of files) put(file, 'A=1\n')
+    await labEngine(ctx, c.home).compose(['-f', '-', 'config'], { gives: { folder, files } })
+    for (const file of files) assert.equal(readFileSync(join(c.disk, file), 'utf8'), 'A=1\n')
+    await dropLabModel(ctx, c.home, c.LAB)
+    assert.deepEqual(
+      [readdirSync(join(c.disk, c.home, 'labs')), readdirSync(join(c.home, 'labs'))],
+      [[], []],
+    )
   },
 )
 

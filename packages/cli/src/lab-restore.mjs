@@ -302,7 +302,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const starting = { label: 'restarting the lab', step: 1, total: /** @type {number | null} */ (null) }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
-  const file = await readLabFile(engine, { bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload })
+  const file = await readLabFile(engine, { home: input.home, bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload })
   if (file.kind === 'not_ready') return fail('validate', file.fixBy, [], file.hint)
   if (file.kind === 'refused') return refuse(fail('validate', file.fixBy, file.services, file.hint))
   const parseModel = normalized => {

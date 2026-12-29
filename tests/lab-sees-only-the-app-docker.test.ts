@@ -112,7 +112,7 @@ function appLab(
   const bound = { repo, project, args, env: {} }
   const onDownload = () => {}
   const check = async () => {
-    const read = await readLabFile(engine, { bound, root, composeFile: SHOWN, onDownload })
+    const read = await readLabFile(engine, { home, bound, root, composeFile: SHOWN, onDownload })
     if (read.kind === 'refused') return read
     assert.equal(read.normalized.code, 0, read.normalized.stderr)
     const model = JSON.parse(read.normalized.stdout)
@@ -823,6 +823,54 @@ for (const [what, [labFile, files, named]] of Object.entries(READS))
     assert.deepEqual(more.environment, { INCLUDED: '1' })
   })
 
+for (const reads of ['the app', 'a copy'] as const)
+  test(
+    `Compose gets the files that Kovo judged while the app is worked on: ${reads}`,
+    it,
+    async t => {
+      const labFile = `include: [{ path: ../more/lab.yml, project_directory: .. }]
+services:
+  web:
+    image: a
+    build: ../src
+    env_file: ../conf/app.env
+    environment: { OWN: '\${OWN}' }
+    volumes: ['../data:/data', '..:/app']
+`
+      const files = {
+        '.kovo/.env': 'OWN=1\n',
+        'more/lab.yml': 'services: { more: { image: b, env_file: conf/app.env } }',
+        'conf/app.env': 'MARK=a$$b\n',
+      }
+      const lab = appLab(t, labFile, files, reads)
+      const { bound, onDownload, root, repo, home } = lab
+      const exchanged = { on: false, seen: 0 }
+      /** While Compose reads the app, its folder `conf` is another one. Then it is back, and a file is saved in it. */
+      const compose = async (args: string[], options?: Options) => {
+        if (!exchanged.on) return engine.compose(args, options)
+        const [conf, old] = [join(root, 'conf'), join(root, 'old')]
+        renameSync(conf, old)
+        symlinkSync(lab.beside, conf)
+        const read = await engine.compose(args, options)
+        if (read.stdout.includes(MARKER)) exchanged.seen += 1
+        rmSync(conf)
+        renameSync(old, conf)
+        writeFileSync(join(conf, 'page.js'), '')
+        return read
+      }
+      writeFileSync(join(lab.beside, 'app.env'), `MARK=${MARKER}\n`)
+      const read = () =>
+        readLabFile({ ...engine, compose }, { home, bound, root, composeFile: SHOWN, onDownload })
+      const quiet = await read()
+      exchanged.on = true
+      const busy = await read()
+      assert.deepEqual([quiet.kind, busy.kind], ['read', 'read'], busy.hint)
+      assert.equal(exchanged.seen, 1, 'Compose read the other folder once')
+      assert.deepEqual(JSON.parse(busy.normalized.stdout), JSON.parse(quiet.normalized.stdout))
+      assert.equal(repo === root, reads === 'the app')
+    },
+  )
+
 test('the files are judged in a copy of the app as well', it, async t => {
   const lab = appLab(t, 'services: {}', { '.kovo/.env': 'A=1\n' })
   const copy = join(dirname(lab.repo), 'copy')
@@ -866,7 +914,13 @@ test('the files that the lab files of the guide name are read', it, async t => {
       const files = { Dockerfile: 'FROM scratch\n', '.kovo/.env': 'A=1\n' }
       const lab = appLab(t, block.replaceAll('IMAGE', 'image'), files)
       const { bound, onDownload, repo: root } = lab
-      const read = await readLabFile(engine, { bound, root, composeFile: SHOWN, onDownload })
+      const read = await readLabFile(engine, {
+        home: lab.home,
+        bound,
+        root,
+        composeFile: SHOWN,
+        onDownload,
+      })
       assert.equal(read.kind, 'read', `${page}: ${read.hint}`)
     }
   }
