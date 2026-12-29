@@ -123,13 +123,21 @@ describe('P5C canonical-origin fork dial on the broker', () => {
       'http://app-a.test:4100',
       'https://127.0.0.1:4100',
       'http://localhost:4200',
-      'http://127.0.0.1',
     ])
       assert.throws(
         () => brokerForkDialOf({ origin: canonicalOrigin, forkDial: { ...dial, canonicalOrigin } }),
         /needs a loopback canonical origin/,
         canonicalOrigin,
       )
+    // A target on port 80 names no port: its hop is dialed at the forwarder and keeps the canonical `Host`.
+    const unsaidPort = 'http://127.0.0.1'
+    const onDefault = brokerForkDialOf({
+      origin: unsaidPort,
+      forkDial: { ...dial, canonicalOrigin: unsaidPort },
+    })!
+    const dialed = forkDialedWire({ ...wire(), url: new URL(`${unsaidPort}/api/x`) }, onDefault)!
+    assert.equal(dialed.url.href, 'http://127.0.0.1:4200/api/x')
+    assert.equal(dialed.options.headers?.['Host'], '127.0.0.1')
     const fork = brokerForkDialOf({ origin: logical, forkDial: dial })!
     const direct: WireRequest = { ...wire(), url: new URL('http://127.0.0.1:4200/api/x') }
     assert.throws(() => forkDialedWire(direct, fork), /not addressable/)
