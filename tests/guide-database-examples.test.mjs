@@ -93,7 +93,7 @@ for (const [name, { text, app }] of examples) {
     assert.doesNotMatch(inContainer, /\$/)
     const parsed = spawnSync('sh', ['-n', '-c', command[1].replaceAll('$$', '$')])
     assert.equal(parsed.status, 0, String(parsed.stderr))
-    assert.match(app, /^`[A-Z_]+=[^`]+`(?:, `[A-Z_]+=[^`]+`)*$/)
+    assert.match(app, /^`[A-Z0-9_]+=[^`]+`(?:, `[A-Z0-9_]+=[^`]+`)*$/)
     assert.match(app, /=db\b|\bdb[:,]/)
     assert.doesNotMatch(app, /localhost|127\.0\.0\.1/)
   })
