@@ -317,19 +317,11 @@ export function envelopeReadingAdmits(r: EnvelopeReading, polarity: OutcomePolar
 }
 
 /**
- * The JSON body beside a redirect leaves the write accepted: its status and `Location` are the answer, so `credit` refuses
- * only a body stating an exact failure (a listed row's own `error` is data). `veto` reads as {@link envelopeReadingAdmits}.
+ * The JSON body of an exchange whose outcome has its own witness (a redirect's status and `Location`, a persisted canary,
+ * a minted token, a measured state delta) is no proof of the effect: only an exact failure refuses it, under either
+ * polarity. A listed row's own `error` is data, and details beside an exact failure never turn a refusal into a success.
  */
-export function redirectBodyAdmits(json: unknown, polarity: OutcomePolarity): boolean {
-  switch (polarity) {
-    case 'credit':
-      return !statesFailure(json)
-    case 'veto':
-      return envelopeReadingAdmits(readEnvelope(json), 'veto')
-    default:
-      return assertNeverReading(polarity)
-  }
-}
+export const witnessedBodyAdmits = (json: unknown): boolean => !statesFailure(json)
 
 /** A sealed response: complete raw text (`''` = a recorded empty body), its JSON (`undefined` = not JSON), and `text/html`. */
 export interface SealedResponse {
@@ -520,7 +512,7 @@ export function sealedControlAccepted<X extends ProtocolStateSealExchange>(
 /**
  * R3-05: a write accepted by `writeAccepted` (2xx or PRG) still fails closed on a raw-wire 2xx structured failure, and
  * a per-item `207` never credits (`sealedAccepted` refuses it). Under `veto` it reads "may have been accepted": the 2xx
- * side is {@link sealedControlAccepted}, and a PRG bounce whose body is no exact refusal still counts.
+ * side is {@link sealedControlAccepted}, and a PRG bounce whose body states no exact failure counts.
  */
 export const sealedWriteAccepted = <X extends ProtocolStateSealExchange>(
   ex: X,

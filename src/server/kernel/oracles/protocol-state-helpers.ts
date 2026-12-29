@@ -26,6 +26,7 @@ import {
   multipartFields,
   okReading,
   readEnvelope,
+  witnessedBodyAdmits,
   type EnvelopeReading,
   type FormFields,
   type OkReading,
@@ -317,6 +318,10 @@ export function accepted(ex: ProtocolExchange, polarity: OutcomePolarity): boole
   if (!statusReadingAdmits(status, polarity)) return false
   return status === 'multi_status' || envelopeReadingAdmits(readEnvelope(ex.responseJson), polarity)
 }
+
+/** Credit for a whole `2xx` whose effect the caller witnesses apart from this body ({@link witnessedBodyAdmits}). */
+export const witnessedAccepted = (ex: ProtocolExchange): boolean =>
+  okReading(ex.status) === 'whole_ok' && witnessedBodyAdmits(ex.responseJson)
 
 /** c60-94843e8634: an envelope with one reading (no partial data, no second reading). */
 const oneReading = (r: EnvelopeReading): boolean => r === 'clean' || r === 'whole_failure'

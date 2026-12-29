@@ -29,6 +29,7 @@ import {
   envelopeReadingAdmits,
   readEnvelope,
   readWriteOutcome,
+  witnessedBodyAdmits,
   writeOutcomeCredits,
   type WriteOutcomeReadings,
 } from '../support/protocol-state-arms-view.ts'
@@ -107,7 +108,8 @@ export function evaluateSerialTwinRace(input: SerialTwinRaceInput): H.ProtocolSt
   if (H.twinSignature(pxs) !== H.twinSignature(sxs)) return fail('twin_request_mismatch')
   const timing = H.timingViolation(pxs, sxs)
   if (timing) return fail(timing)
-  const parallelSuccesses = pxs.filter(x => H.accepted(x, 'credit')).length
+  // The measured state delta witnesses the extra effects, so a row an answer lists with its own `error` stays data.
+  const parallelSuccesses = pxs.filter(H.witnessedAccepted).length
   // Veto polarity: a serial arm any reading may have accepted counts toward the limit; only a credited one proves it works.
   const serialSuccesses = sxs.filter(x => H.accepted(x, 'veto')).length
   const ev = { parallel: par.batchId, serial: ser.batchId, parallelSuccesses, serialSuccesses }
@@ -340,19 +342,26 @@ const sealedResponseJson = (ex: H.ProtocolExchange) => responseJsonIn(soloArmVie
 
 /**
  * D6 credit-side sealed acceptance: the sealed raw-wire fold is a whole `ok` (no partial multiplexed data beside an
- * error) and the sealed response JSON carries no structured failure envelope; an unsealed fold never credits.
- * D6 only narrows the record's `H.accepted(ex, 'credit')`: the host-codec record (an XML / CSV refusal envelope the raw JSON
- * decode cannot read) still vetoes, as on the `responseLists` veto side.
+ * error) and the sealed response JSON states no exact failure; an unsealed fold never credits. Its callers witness the
+ * effect apart from this body (a canary, a minted token); {@link redemptionCredited} is the reading of one that is not.
+ * D6 only narrows the record's `H.witnessedAccepted(ex)`: the host-codec record (an XML / CSV refusal envelope the raw
+ * JSON decode cannot read) still vetoes, as on the `responseLists` veto side.
  */
 function sealedAccepted(ex: H.ProtocolExchange): boolean {
-  if (!H.accepted(ex, 'credit')) return false
+  if (!H.witnessedAccepted(ex)) return false
   const s = soloArmView(ex)
   if (s === null) return false
   const o = foldSealedOutcome(s.view, s.ref)
   if (o.kind !== 'ok' || o.payload === 'partial') return false
   const r = responseJsonIn(s)
-  return r !== null && envelopeReadingAdmits(readEnvelope(r.json), 'credit')
+  return r !== null && witnessedBodyAdmits(r.json)
 }
+
+/** A redemption's own body is the only proof it took effect, so it must read clean under every reading. */
+const redemptionCredited = (ex: H.ProtocolExchange): boolean =>
+  sealedAccepted(ex) &&
+  H.accepted(ex, 'credit') &&
+  envelopeReadingAdmits(readEnvelope(sealedResponseJson(ex)?.json), 'credit')
 
 /**
  * C-03: one arm's write outcome. A refusal is a semantic one no reading may have accepted, so a serial arm whose record
@@ -603,7 +612,7 @@ function armEffects(
     }
     const red = H.requestTextModulo(a.redemption, v)
     if (red === null || !twins.has(red)) return 'redemption_unbound'
-    const redeemed = sealedAccepted(a.redemption)
+    const redeemed = redemptionCredited(a.redemption)
     // A serial effect also vetoes: a serial redemption any reading may have accepted is never read as "no effect".
     if (!redeemed && serial.has(a) && mayHaveRedeemed(a.redemption))
       return 'serial_effect_unattested'

@@ -31,7 +31,7 @@ import {
   type SealedRequestPlanes,
 } from '../support/evidence-binding.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
-import { failureFree, redirectBodyAdmits } from '../support/protocol-state-arms-view.ts'
+import { failureFree, witnessedBodyAdmits } from '../support/protocol-state-arms-view.ts'
 import { exchangeIsPostRedirectGet, type OutcomePolarity } from '../support/typed-outcome.ts'
 import * as H from './protocol-state-helpers.ts'
 import { decodeOp } from './protocol-state-mass-premise.ts'
@@ -400,12 +400,13 @@ function resolveSameOriginLocation(
  * `Location` value resolved against the effective request URI (a repeated / comma-folded / control-char / unrecorded
  * `Location`, a structured failure body, a conflicting auth `x-action-redirect`, or an unsealable arm is not accepted).
  * Acceptance never proves persistence: every caller still demands the strictly-ordered before-absent -> write ->
- * after-present readback delta. `credit` needs a `2xx` body that reads clean, or a redirect body
- * stating no exact failure; `veto` ("may have been accepted") refuses only a body that is an exact data-free refusal.
+ * after-present readback delta. `credit` needs a `2xx` body that reads clean; `veto` ("may have
+ * been accepted") refuses only a `2xx` body that is an exact data-free refusal. A redirect body stating an exact failure
+ * is accepted under neither ({@link witnessedBodyAdmits}).
  */
 export function writeAccepted(ex: H.ProtocolExchange, polarity: OutcomePolarity): boolean {
   if (H.accepted(ex, polarity)) return true
-  if (!redirectBodyAdmits(ex.responseJson, polarity)) return false
+  if (!witnessedBodyAdmits(ex.responseJson)) return false
   const s = sealArm(ex)
   const location = s ? s.view.wireHeaders(s.ref, 'response', 'location') : null
   const actionRedirect = s ? s.view.wireHeaders(s.ref, 'response', 'x-action-redirect') : null
@@ -426,7 +427,7 @@ export function writeAccepted(ex: H.ProtocolExchange, polarity: OutcomePolarity)
     const walk = s.view.walkPayload(s.ref, 'response', null)
     if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return false
     const json = s.view.responseJson(s.ref)
-    if (!('kind' in json) && !redirectBodyAdmits(s.view.read(json), polarity)) return false
+    if (!('kind' in json) && !witnessedBodyAdmits(s.view.read(json))) return false
   }
   const resolved = resolveSameOriginLocation(s.view.read(location[0]!), ex.origin, ex.pathAndQuery)
   if (resolved === null) return false

@@ -22,6 +22,7 @@ import {
   readEnvelope,
   sealedAccepted,
   sealedWriteAccepted,
+  witnessedBodyAdmits,
   type SealedResponse,
   UNOBSERVED,
 } from './protocol-state-arms-view.ts'
@@ -101,6 +102,8 @@ export interface PrerequisiteReadings<X extends PrerequisiteExchange, V> {
   readonly cleanPath: (p: unknown) => Path | null
   readonly targetOf: (x: X | null | undefined) => Target | null
   readonly isMutating: (t: Target) => boolean
+  /** A whole `2xx` record stating no exact failure (its effect is witnessed apart from the body). */
+  readonly witnessedAccepted: (x: X) => boolean
   readonly principal: (x: X) => string
   readonly requestCarries: (x: X, v: string) => boolean
   readonly requestText: (x: X) => string
@@ -308,8 +311,11 @@ export function evaluatePrerequisiteOmission<
     arms: own[i]!.map(exchange => ({ exchange })),
     cited: own[i]!,
   }))
-  // Credit reads the sealed wire, so a setup answered by an envelope of two readings attests no fresh state.
-  const writeCredited = (x: X) => sealedAccepted(x, av)
+  // The minted token witnesses the setup, so only an exact failure (the record's or the sealed wire's) refuses it.
+  const writeCredited = (x: X) => {
+    const res = av.response(x)
+    return H.witnessedAccepted(x) && (res.kind === 'absent' || witnessedBodyAdmits(res.value.json))
+  }
   const minted = { responseMints, responseLists: responseMints }
   const readings = { ...H, ...minted, writeCredited, headerCarries }
   const fresh = freshStateTokens(views, [], tr, values, readings)

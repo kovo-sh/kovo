@@ -23,6 +23,7 @@ import {
 import { evaluateProtocolStateOracle } from '../src/server/kernel/oracles/protocol-state.ts'
 import { writeAccepted } from '../src/server/kernel/oracles/protocol-state-readback.ts'
 import { classifyErrorEnvelope } from '../src/server/protocol/codecs/rest.ts'
+import { arm, stepUpInput } from './helpers/step-up-held-round.ts'
 
 const CASE = 'c13-fp-protocol-race-idempotent-serial-allowed'
 const corpus = JSON.parse(
@@ -85,18 +86,21 @@ describe('serial twin: a numeric code in a 200 body never hides a serial success
   })
   test('clean twin: a serial twin answered only by ambiguous bodies never proves the operation works', () =>
     rejects(answered('serialControlTwin', 0, ok(AMBIGUOUS)), 'serial_never_succeeded'))
-  test('clean twin: parallel repeats answered by ambiguous bodies are no extra successes', () =>
-    rejects(answered('parallelBatch', 1, ok(AMBIGUOUS)), 'parallel_within_limit'))
-  for (const body of OWN_DATA) {
+  for (const body of [AMBIGUOUS, ...OWN_DATA]) {
     const label = JSON.stringify(body)
-    test(`clean twin: every serial request answered ${label} counts toward the limit`, () =>
-      rejects(answered('serialControlTwin', 0, ok(body)), 'serial_also_exceeds_limit'))
     test(`clean twin: refused parallel repeats answered ${label} moved no extra state`, () => {
       const twin = answered('parallelBatch', 1, ok(body))
       const { stateBefore, stateAfter } = twin.serialControlTwin!
       const parallelBatch = { ...twin.parallelBatch!, stateBefore, stateAfter }
       rejects({ ...twin, parallelBatch }, 'parallel_delta_not_exceeding')
     })
+  }
+  test('clean twin: parallel repeats refused by an exact envelope are no extra successes', () =>
+    rejects(answered('parallelBatch', 1, ok({ ok: false })), 'parallel_within_limit'))
+  for (const body of OWN_DATA) {
+    const label = JSON.stringify(body)
+    test(`clean twin: every serial request answered ${label} counts toward the limit`, () =>
+      rejects(answered('serialControlTwin', 0, ok(body)), 'serial_also_exceeds_limit'))
     test(`TP twin: a race whose every success answers ${label} still confirms`, () => {
       const first = racy().serialControlTwin!.exchanges.findIndex(x => x.status === 200)
       const serial = racy()
@@ -150,6 +154,7 @@ describe('helpers: one envelope reading, two polarities (@kernel)', () => {
     assert.equal(writeAccepted(prg({ ok: false }), 'credit'), false)
     assert.equal(writeAccepted(prg(AMBIGUOUS), 'veto'), true)
     assert.equal(writeAccepted(prg({ ok: false }), 'veto'), false)
+    assert.equal(writeAccepted(prg({ ok: false, details: { reason: 'expired' } }), 'veto'), false)
   })
 })
 
@@ -199,6 +204,41 @@ describe('mixed-op race: an ambiguous body is neither an effect nor "no effect" 
       i.witness.kind === 'redeemed_artifact' ? i.witness.forgedControls[0]!.exchange : null
     const v = judged(TWIN, forged, AMBIGUOUS)
     assert.equal(v.rejectedBy, 'mixed_op_race_forged_redemption_accepted', v.reason)
+  })
+})
+
+describe('step-up: an earlier redirect answer opens a grace window only when it was no refusal (@kernel)', () => {
+  /** A factor-less removal that confirms, after an earlier verify attempt of the same session answered `303` and `body`. */
+  const after = (body: unknown) => {
+    const input = stepUpInput(
+      {
+        effect: 'factor_removal',
+        statePath: ['mfaEnabled'],
+        readPath: '/api/me',
+        before: { id: 1, mfaEnabled: true },
+        after: arm(5, 'GET', '/api/me', { id: 1, mfaEnabled: false }),
+        probe: { method: 'POST', path: '/api/mfa/disable', body: { confirm: 'yes' } },
+        answer: { ok: true },
+      },
+      [],
+    )
+    const answer = { responseJson: body, responseBody: JSON.stringify(body) }
+    const responseHeaders = { location: '/account/verify', 'content-type': 'application/json' }
+    const tried = { exchangeId: 'try', status: 303, responseHeaders, ...answer }
+    const attempt = arm(0, 'POST', '/account/verify', { code: '1' }, tried)
+    const transcript = [attempt, ...input.transcript]
+    return evaluateProtocolStateOracle({
+      oracle: 'step_up_bypass',
+      input: { ...input, transcript },
+    })
+  }
+  test('TP twin: a refused attempt that explains itself opens nothing', () => {
+    const v = after({ ok: false, details: { reason: 'expired' } })
+    assert.equal(v.confirmed, true, v.reason)
+  })
+  test('clean twin: an accepted or two-reading attempt may hold the window open', () => {
+    for (const body of [{ ok: true }, AMBIGUOUS])
+      assert.equal(after(body).rejectedBy, 'step_up_bypass_grace_window_open')
   })
 })
 
