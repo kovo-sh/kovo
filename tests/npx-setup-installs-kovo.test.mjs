@@ -22,6 +22,7 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -397,6 +398,133 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
     assert.deepEqual(snapshot(home), before)
   })
 
+  test('a newer Kovo that is kept gets its missing command and PATH entry back, from its own files', async t => {
+    const home = newHome()
+    await refusedSetup(t, home, NEWER)
+    // Its own launcher is not the one the older Kovo would write.
+    const layout = join(home, '.kovo', 'cli', 'src', 'install-layout.mjs')
+    const own = readFileSync(layout, 'utf8').replace('# Kovo CLI shim', '# The newer Kovo CLI shim')
+    writeFileSync(layout, own)
+    rmSync(join(home, '.kovo', 'bin'), { recursive: true })
+    rmSync(join(home, '.profile'))
+    const { data, warnings } = await refusedSetup(t, home, RELEASE)
+    assert.equal(data.cli.kind, 'kept_newer')
+    assert.doesNotMatch(warnings[0].message, /missing/)
+    const launcher = readFileSync(join(home, '.kovo', 'bin', 'kovo'), 'utf8')
+    assert.match(launcher, /# The newer Kovo CLI shim/)
+    assert.match(launcher, /\/v0\.0\.9\/install\/install\.sh/)
+    const login = await spawnAsync(t, 'sh', ['-c', '. "$HOME/.profile"; kovo --version'], {
+      ...{ cwd: home, env: env(home), signal: t.signal },
+    })
+    assert.equal(login.stdout, `${NEWER}\n`, login.stderr)
+  })
+
+  test('when the command of a kept Kovo cannot be put back, the answer says so and names what does it', async t => {
+    const home = newHome()
+    await refusedSetup(t, home, NEWER)
+    const cli = join(home, '.kovo', 'cli')
+    const launcher = join(home, '.kovo', 'bin', 'kovo')
+    rmSync(launcher)
+    writeFileSync(join(cli, 'src', 'install-layout.mjs'), 'export const other = 1\n')
+    // The rest of that Kovo has to run for its setup.
+    for (const file of ['self-install.mjs', 'uninstall.mjs']) {
+      const text = readFileSync(join(cli, 'src', file), 'utf8')
+      writeFileSync(
+        join(cli, 'src', file),
+        text.replace(/^import \{.*\} from '\.\/install-layout\.mjs'\n/m, ''),
+      )
+    }
+    const said = async version => (await refusedSetup(t, home, version)).warnings[0].message
+    const newer = await said(RELEASE)
+    assert.ok(newer.includes(`is missing (${launcher})`), newer)
+    assert.match(newer, /`(curl|wget) .*\/main\/install\/install\.sh \| sh -s -- --no-setup`: your/)
+
+    // The launcher of a git install names its ref, so only its installer writes it.
+    const server = { kind: 'exact', imageTag: `sha-${COMMIT}` }
+    const record = { ref: 'some-branch', commit: COMMIT, server }
+    writeFileSync(join(cli, 'install.json'), JSON.stringify(record))
+    const git = await said(RELEASE)
+    assert.ok(git.includes(`is missing (${launcher})`), git)
+    assert.match(
+      git,
+      /First put it back with `[^`]*KOVO_INSTALL_REF=some-branch sh -s -- --no-setup`/,
+    )
+    assert.ok(!existsSync(launcher))
+  })
+
+  /**
+   * An update to {@link NEWER} while another program has the files open, as on Windows: no rename to `~/.kovo/cli` works, and one
+   * that puts the old Kovo back works after `backFails` tries. The pauses between the tries are counted, not waited for.
+   */
+  async function updateWhileOpen(t, home, backFails) {
+    const cli = join(dir, `_npx-${homes}`, '_npx', 'cli')
+    cpSync(join(dir, `src-${NEWER}`), cli, { recursive: true })
+    const script = `
+      import fs from 'node:fs'
+      import { syncBuiltinESMExports } from 'node:module'
+      const [src, target, backFails] = process.argv.slice(1)
+      Atomics.wait = () => 'timed-out'
+      const real = Object.getOwnPropertyDescriptor(process, 'platform')
+      Object.defineProperty(process, 'platform', { ...real, value: 'win32' })
+      await import(src + '/private-file.mjs')
+      Object.defineProperty(process, 'platform', real)
+      const rename = fs.renameSync
+      let back = 0
+      fs.renameSync = (from, to) => {
+        const open = to === target && (!String(from).endsWith('old') || (back += 1) <= Number(backFails))
+        if (open) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+        rename(from, to)
+      }
+      syncBuiltinESMExports()
+      const { runCli } = await import(src + '/cli.mjs')
+      process.exitCode = await runCli(['setup', '--json'])`
+    const src = pathToFileURL(join(cli, 'src')).href
+    const args = [
+      '--input-type=module',
+      '-e',
+      script,
+      src,
+      join(home, '.kovo', 'cli'),
+      `${backFails}`,
+    ]
+    const res = await spawnAsync(t, NODE, args, { cwd: home, env: env(home), signal: t.signal })
+    const answer = envelope(res)
+    assert.equal(answer.exitCode, 1)
+    return `${answer.data.message} ${answer.remediation[0].message}`
+  }
+  const stages = home =>
+    readdirSync(join(home, '.kovo')).filter(name => name.startsWith('.install-tmp.'))
+
+  test('an update that fails puts the old Kovo back, also when that takes many tries', async t => {
+    const home = newHome()
+    await refusedSetup(t, home, RELEASE)
+    const said = await updateWhileOpen(t, home, 40)
+    assert.match(said, /could not replace .*EPERM.* Nothing was changed/)
+    assert.equal((await kovo(t, home, ['--version'])).stdout, `${RELEASE}\n`)
+    assert.deepEqual(stages(home), [])
+  })
+
+  test('an old Kovo that cannot be put back is kept, and the answer says where and how to go on', async t => {
+    const home = newHome()
+    await refusedSetup(t, home, RELEASE)
+    const said = await updateWhileOpen(t, home, Infinity)
+    const [stage, ...others] = stages(home)
+    assert.deepEqual(others, [])
+    const old = join(home, '.kovo', stage, 'old')
+    assert.equal(JSON.parse(readFileSync(join(old, 'package.json'), 'utf8')).version, RELEASE)
+    assert.ok(said.includes(`The old Kovo is kept in ${old}`), said)
+    assert.ok(said.includes(`move ${old} to ${join(home, '.kovo', 'cli')}`), said)
+    assert.match(said, /run the same line again/)
+    assert.doesNotMatch(said, /Nothing was changed/)
+
+    // Both ways to go on.
+    renameSync(old, join(home, '.kovo', 'cli'))
+    assert.equal((await kovo(t, home, ['--version'])).stdout, `${RELEASE}\n`)
+    renameSync(join(home, '.kovo', 'cli'), old)
+    assert.equal((await refusedSetup(t, home, NEWER)).data.cli.kind, 'installed')
+    assert.equal((await kovo(t, home, ['--version'])).stdout, `${NEWER}\n`)
+  })
+
   test('a prerelease stays on prereleases until its release is out', async t => {
     const home = newHome()
     assert.equal((await refusedSetup(t, home, RC2)).data.cli.version, RC2)
@@ -606,7 +734,7 @@ test('on Windows the folder goes on the PATH of the user, and a refusal is repor
     },
   })
   assert.deepEqual(await addToPath(ctx(0), 'kovo-dir'), [])
-  assert.deepEqual(await addToPath(ctx(1), 'kovo-dir'), ['the user PATH of Windows'])
+  assert.deepEqual(await addToPath(ctx(1), 'kovo-dir'), [{ kind: 'windows_path' }])
   assert.equal(calls[0].command, 'powershell')
   assert.equal(calls[0].bin, join('kovo-dir', 'bin'))
   assert.match(calls[0].script, /SetEnvironmentVariable\("Path", .*, "User"\)/)

@@ -776,45 +776,74 @@ MARK_END='# <<< kovo <<<'
 record_created() { # <rc file>
   [ -e "$1" ] || [ -L "$1" ] || printf '%s\n' "$1" >> "$KOVO_DIR/created-rc-files"
 }
-add_path_block() { # <rc file> <path line>: append a block (profiles and fish have no interactive guard)
-  rc="$1"
-  if [ -f "$rc" ] && grep -qF "$MARK_BEGIN" "$rc"; then
-    say "reusing the Kovo PATH entry an earlier install added to ${rc} (left unchanged)"
-    return 0
-  fi
-  mkdir -p "$(dirname "$rc")"
-  record_created "$rc"
-  {
-    [ -s "$rc" ] && printf '\n'
-    printf '%s\n%s\n%s\n' "$MARK_BEGIN" "$2" "$MARK_END"
-  } >> "$rc"
-  say "added ~/.kovo/bin to PATH in ${rc}"
-}
+# The rules for the user's shell files are those of packages/cli/src/install-layout.mjs: a file is changed only when Kovo's marks in
+# it are in order, in one step, and a file that has to stay as it is stops nothing (tests/shell-file-marks.test.mjs runs both).
 
-# ~/.bashrc usually starts with `case $- in *i*) ;; *) return;; esac`: anything appended after it is invisible to
-# non-interactive shells. Put the block on the first line instead, moving an older appended Kovo block if present.
-prepend_path_block() { # <rc file> <path line>
+# The sed lines that delete every Kovo block of a file, each with the empty line an install put before it. Fails when a mark is
+# without its other one: then nobody can tell which lines are Kovo's.
+kovo_lines() { # <rc file>
+  LC_ALL=C awk -v b="$MARK_BEGIN" -v e="$MARK_END" '
+    { line = $0; sub(/^[ \t\r]+/, "", line); sub(/[ \t\r]+$/, "", line) }
+    line == b { if (start) bad = 1; start = (NR > 1 && last == "") ? NR - 1 : NR }
+    line == e { if (start) print start "," NR "d"; else bad = 1; start = 0 }
+    { last = $0 }
+    END { if (bad || start) exit 1 }' "$1"
+}
+owner_of() { ls -ldn "$1" | awk '{ print $3, $4 }'; }
+replace_rc() { # <rc file> <file with its new text>: keeps its rights and its owner, and a link to it stays a link
+  target="$1"
+  while [ -L "$target" ]; do
+    link="$(readlink "$target")" || return 1
+    case "$link" in /*) target="$link" ;; *) target="$(dirname "$target")/$link" ;; esac
+  done
+  next="$(dirname "$target")/.kovo-rc.$$"
+  if cp -p "$target" "$next" && cat "$2" > "$next" && [ "$(owner_of "$next")" = "$(owner_of "$target")" ] \
+    && mv -f "$next" "$target"; then return 0; fi
+  rm -f "$next"
+  return 1
+}
+LEFT_RC_FILES=''
+leave_rc() { # <rc file> <path line> <why>
+  say "warning: ${1} was left as it is: ${3}. To have kovo on PATH in new terminals, put this line at its top yourself:"
+  say "    ${2}"
+  LEFT_RC_FILES="${LEFT_RC_FILES}|${1}|"
+}
+add_path_block() { # <rc file> <path line> [top]
   rc="$1"
-  if [ -f "$rc" ] && [ "$(head -n 1 "$rc")" = "$MARK_BEGIN" ]; then
-    say "reusing the Kovo PATH entry an earlier install added to ${rc} (left unchanged)"
-    return 0
-  fi
-  if [ -f "$rc" ] && grep -qxF "$MARK_BEGIN" "$rc" && ! grep -qxF "$MARK_END" "$rc"; then
-    say "warning: ${rc} has an unterminated Kovo PATH block; leaving it untouched"
-    return 0
-  fi
-  tmp="$STAGE/rc.$$"
-  {
-    printf '%s\n%s\n%s\n' "$MARK_BEGIN" "$2" "$MARK_END"
-    if [ -f "$rc" ]; then
-      awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0 == b { skip = 1; next } skip && $0 == e { skip = 0; next } !skip' "$rc"
+  block="$STAGE/rc-block"
+  text="$STAGE/rc-text"
+  printf '%s\n%s\n%s\n' "$MARK_BEGIN" "$2" "$MARK_END" > "$block"
+  if [ ! -e "$rc" ]; then
+    if mkdir -p "$(dirname "$rc")" && record_created "$rc" && cat "$block" >> "$rc"; then
+      say "added ~/.kovo/bin to PATH in ${rc}"
+    else
+      leave_rc "$rc" "$2" 'it cannot be written'
     fi
-  } > "$tmp"
-  record_created "$rc"
-  # Rewrite in place (keeps the file's mode, owner and any symlink).
-  cat "$tmp" > "$rc"
-  rm -f "$tmp"
-  say "added ~/.kovo/bin to PATH at the top of ${rc}"
+    return 0
+  fi
+  if [ ! -f "$rc" ] || [ ! -r "$rc" ] || [ ! -w "$rc" ]; then
+    leave_rc "$rc" "$2" 'it is not a file that can be read and written'
+    return 0
+  fi
+  if ! ours="$(kovo_lines "$rc")"; then
+    leave_rc "$rc" "$2" "the Kovo marks in it (${MARK_BEGIN} and ${MARK_END}) are not in order"
+    return 0
+  fi
+  case "${3:-end}:$ours" in
+    end:?* | top:1,*)
+      say "reusing the Kovo PATH entry an earlier install added to ${rc} (left unchanged)"
+      return 0
+      ;;
+    end:) { cat "$rc" && { [ ! -s "$rc" ] || printf '\n'; } && cat "$block"; } > "$text" || die "could not write ${text}." ;;
+    top:) cat "$block" "$rc" > "$text" || die "could not write ${text}." ;;
+    # An older install put its block at the end: it moves.
+    *) { cat "$block" && LC_ALL=C sed "$ours" "$rc"; } > "$text" || die "could not write ${text}." ;;
+  esac
+  if replace_rc "$rc" "$text"; then
+    say "added ~/.kovo/bin to PATH in ${rc}"
+  else
+    leave_rc "$rc" "$2" 'it could not be replaced'
+  fi
 }
 
 POSIX_LINE='export PATH="$HOME/.kovo/bin:$PATH"'
@@ -826,7 +855,8 @@ if [ -f "$HOME/.bash_profile" ] || { [ "$LOGIN_SHELL" = 'bash' ] && [ "$NODE_OS"
   add_path_block "$HOME/.bash_profile" "$POSIX_LINE"
 fi
 if [ "$LOGIN_SHELL" = 'bash' ] || [ -f "$HOME/.bashrc" ]; then
-  prepend_path_block "$HOME/.bashrc" "$POSIX_LINE"
+  # ~/.bashrc usually starts with `case $- in *i*) ;; *) return;; esac`: anything after it is invisible to non-interactive shells.
+  add_path_block "$HOME/.bashrc" "$POSIX_LINE" top
   [ "$LOGIN_SHELL" = 'bash' ] && RC_FILE="$HOME/.bashrc"
 fi
 ZDIR="${ZDOTDIR:-$HOME}"
@@ -850,7 +880,10 @@ say 'coding agents: go on with the guide for this version:'
 say "    https://raw.githubusercontent.com/${GITHUB_REPO}/${GUIDE_REF}/docs/llms-install.md"
 say 'to use kovo in this terminal right now, run:'
 say "    export PATH=\"\$HOME/.kovo/bin:\$PATH\""
-say "(new terminals pick it up from ${RC_FILE})"
+case "$LEFT_RC_FILES" in
+  *"|${RC_FILE}|"*) say "(new terminals need that line in ${RC_FILE}, which this installer left as it is)" ;;
+  *) say "(new terminals pick it up from ${RC_FILE})" ;;
+esac
 say "kovo is installed at ${BIN_DIR}/kovo: agents and scripts can call that absolute path right away"
 
 if [ "$RUN_SETUP" = '0' ]; then

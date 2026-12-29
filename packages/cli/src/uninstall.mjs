@@ -5,6 +5,7 @@ import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
 import { stopAllJobs } from './background-job.mjs'
+import { BYTES, isFile, replaceShellFile, withoutPathBlocks } from './install-layout.mjs'
 import { canonicalPath, pathWithin } from './path-containment.mjs'
 import { rememberedLabFolders } from './lab-folders.mjs'
 import { bootedLabs } from './lab-record.mjs'
@@ -19,11 +20,8 @@ import { loadSetupState } from './setup-state.mjs'
 import { OtherKovoError, downStack, resolveStackConfig, stackPaths } from './stack.mjs'
 import { dockerPurge, isFailure, OWN_ENGINE_REMOVED } from './uninstall-docker.mjs'
 import { steadyProgress } from './uninstall-progress.mjs'
+import { MARK_BEGIN, MARK_END } from './user-command.mjs'
 import { CliError } from './util.mjs'
-
-/** Marked rc block written by install.sh (`add_path_block`). */
-export const PATH_BLOCK_BEGIN = '# >>> kovo >>>'
-export const PATH_BLOCK_END = '# <<< kovo <<<'
 
 /** The shell rc files install.sh made itself (one absolute path per line), in `~/.kovo`. */
 const CREATED_RC_FILES = 'created-rc-files'
@@ -42,11 +40,13 @@ const POSIX_RC_FILES = Object.freeze([
  * @typedef {{ command: string, why: string }} Fix
  * @typedef {{ kind: 'done', detail: string } | { kind: 'skipped', reason: string } | { kind: 'failed', detail: string }
  *   | { kind: 'left_behind', detail: string, fixes: Fix[] } | { kind: 'needs_root', detail: string, command: string,
- *     adminLine: import('./runtime/linux.mjs').AdminLine }} StepResult
+ *     adminLine: import('./runtime/linux.mjs').AdminLine } | { kind: 'left_to_user', detail: string }} StepResult
  *   `left_behind`: a failed step that knows by name what is still there; each fix removes one of them.
  *   `needs_root`: the step did what it could without root; `command` (e.g. `sudo sh ~/.kovo-uninstall-root.sh`,
  *   from the runtime's one root-command helper)
  *   removes the root-owned rest, and `adminLine` says who runs it. Kovo never runs sudo itself.
+ *   `left_to_user`: no failure; lines that do nothing without Kovo stay in a file that Kovo must not or cannot change, and `detail`
+ *   names both.
  *
  * @typedef {{
  *   name: string,
@@ -226,9 +226,10 @@ async function runStep(fn) {
 }
 
 /**
- * Strip every `# >>> kovo >>>` … `# <<< kovo <<<` block (plus the blank line install.sh put before it) from the
- * rc files install.sh may have edited. Deletes `kovo.fish`, which install.sh owns outright, and any other file install.sh
- * made when nothing else is in it; an empty file the user already had stays.
+ * Strip every `# >>> kovo >>>` … `# <<< kovo <<<` block (plus the blank line the installer put before it) from the rc files the
+ * installers may have edited. Deletes `kovo.fish`, which they own outright, and any other file they made when nothing else is in
+ * it; an empty file the user already had stays. A file whose marks are not in order, or that cannot be read or written, stays as
+ * it is and stops nothing.
  *
  * @param {string} userHome
  * @returns {StepResult}
@@ -236,19 +237,28 @@ async function runStep(fn) {
 export function removePosixPathBlocks(userHome) {
   const edited = []
   const deleted = []
+  const left = []
   const record = join(userHome, '.kovo', CREATED_RC_FILES)
   const created = existsSync(record) ? readFileSync(record, 'utf8').split('\n') : []
   for (const rel of POSIX_RC_FILES) {
     const file = join(userHome, rel)
-    if (!existsSync(file)) continue
-    const before = readFileSync(file, 'utf8')
-    const after = stripPathBlock(before)
-    const ours = created.includes(file) || (rel.endsWith('kovo.fish') && after !== before)
-    if (after !== before) edited.push(rel)
-    if (ours && after.trim() === '') {
-      rmSync(file, { force: true })
-      deleted.push(rel)
-    } else if (after !== before) writeFileSync(file, after)
+    if (!isFile(file)) continue
+    try {
+      const before = readFileSync(file, BYTES)
+      const found = withoutPathBlocks(before)
+      if (found.kind === 'out_of_order') {
+        left.push(`~/${rel} (its Kovo marks are not in order)`)
+        continue
+      }
+      const ours = created.includes(file) || (rel.endsWith('kovo.fish') && found.rest !== before)
+      if (ours && found.rest.trim() === '') {
+        rmSync(file, { force: true })
+        deleted.push(rel)
+      } else if (found.rest !== before) replaceShellFile(file, found.rest)
+      if (found.rest !== before) edited.push(rel)
+    } catch (error) {
+      left.push(`~/${rel} (${error?.message ?? error})`)
+    }
   }
   // A later install records its own files: what the user makes in between is theirs.
   rmSync(record, { force: true })
@@ -256,33 +266,14 @@ export function removePosixPathBlocks(userHome) {
     ...(edited.length ? [`removed the PATH block from ~/${edited.join(', ~/')}`] : []),
     ...(deleted.length ? [`deleted ~/${deleted.join(', ~/')} (made by the installer, nothing else in it)`] : []),
   ]
+  if (left.length) {
+    const byHand = `Left as they are: ${left.join(', ')}. If Kovo's lines are in there, delete them by hand: the marks ` +
+      `\`${MARK_BEGIN}\` and \`${MARK_END}\`, and the line with \`.kovo/bin\`. They do nothing without Kovo.`
+    return { kind: 'left_to_user', detail: [...done.map(text => `${text}.`), byHand].join(' ') }
+  }
   return done.length
     ? { kind: 'done', detail: done.join('; ') }
     : { kind: 'skipped', reason: 'no Kovo PATH block in any shell rc file' }
-}
-
-/**
- * Remove marked Kovo blocks from rc file text. An unterminated begin marker is left untouched (fail closed: never
- * delete user lines we cannot positively attribute to the installer).
- *
- * @param {string} text
- * @returns {string}
- */
-export function stripPathBlock(text) {
-  const lines = text.split('\n')
-  const out = []
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === PATH_BLOCK_BEGIN) {
-      const end = lines.findIndex((l, j) => j > i && l.trim() === PATH_BLOCK_END)
-      if (end !== -1) {
-        if (out.length && out[out.length - 1] === '') out.pop()
-        i = end
-        continue
-      }
-    }
-    out.push(lines[i])
-  }
-  return out.join('\n')
 }
 
 /**
