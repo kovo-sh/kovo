@@ -322,15 +322,19 @@ test('a failure or an unknown cause among timeouts starts the fix worker', async
     const got = await f.sweep(pass('a', 1, 'timeout'), row, pass('c', 3, 'timeout'))
     assert.deepEqual(got, { actions: ['dispatch'], spawned: 1 }, name)
   }
-  // A ledger row written before the field parses as unknown, and its test still gets the worker.
+})
+
+test('ledger rows from before the field neither start nor stop a worker beside rows with a cause', async t => {
   const f = flakeState(t)
   const old = { kind: 'flaky_test', id: 'old', test: SLOW, cases: [], baseSha: 'd', fails: 1 }
   const legacy = { ...old, runs: 2, log: '', quarantine: 'none:gate-passed', ts: at(0) }
   writeFileSync(flakyLedgerPath(f.dir), `${JSON.stringify(legacy)}\n`)
   const [parsed] = readFlakyRows(f.dir)
-  assert.equal(parsed?.kind === 'flaky_test' ? parsed.cause : parsed?.kind, 'unknown')
+  assert.equal(parsed?.kind === 'flaky_test' ? parsed.cause : parsed?.kind, null)
   const got = await f.sweep(pass('a', 1, 'timeout'), pass('b', 2, 'timeout'))
-  assert.deepEqual(got, { actions: ['dispatch'], spawned: 1 })
+  assert.deepEqual(got, { actions: ['load_only'], spawned: 0 })
+  const next = await f.sweep(pass('c', 3, 'failure'))
+  assert.deepEqual(next, { actions: ['dispatch'], spawned: 1 })
 })
 
 test('a landed fix resets the window: later timeouts are load only, a later failure is structural', async t => {

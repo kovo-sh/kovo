@@ -8,8 +8,9 @@
  *                                         gate concurrency, passed its isolated retry) on >= 2 distinct base SHAs;
  *                                         one row per SHA (flaky-flake-recurrence.mts). The gate passed: no quarantine.
  *                         `cause` (flake-ledger-sink.mts `FlakeCause`): `timeout` when every failing run ended at a time
- *                         limit, `failure` when one failed an assertion or crashed, else `unknown` (rows from before the
- *                         field included). While every row since the latest landed fix is `timeout` the test is
+ *                         limit, `failure` when one failed an assertion or crashed, else `unknown`. Rows from before the
+ *                         field say nothing either way: thousands of them would start a worker for
+ *                         every slow test. While every row with a cause since the latest landed fix is `timeout` the test is
  *                         `load_only`: a busy host, no fix worker (flaky-test-dispatch.mts).
  *   flaky_spawned         a fix dispatcher was spawned detached (pid, dispatch log, byte offset where this attempt's
  *                         lines start): it owns the test from the spawn on, its start still unverified. Never awaited
@@ -55,8 +56,8 @@ export interface FlakyTestRow {
   readonly baseSha: string
   readonly fails: number
   readonly runs: number
-  /** Why the failing runs failed. */
-  readonly cause: FlakeCause
+  /** Why the failing runs failed; null: a row from before the field. */
+  readonly cause: FlakeCause | null
   readonly log: string
   /** Auto-quarantine outcome: `quarantined` (rides the next landing) or why not. */
   readonly quarantine: string
@@ -198,7 +199,7 @@ export function readFlakyRows(stateDir: string): FlakyRow[] {
       const origin = (row as { origin?: unknown }).origin ?? 'gate_rerun'
       if (origin !== 'gate_rerun' && origin !== 'flake_ledger')
         throw new Error(`${file}:${i + 1}: unknown flaky_test origin ${JSON.stringify(origin)}`)
-      return { ...row, origin, cause: readFlakeCause(row.cause) }
+      return { ...row, origin, cause: row.cause === undefined ? null : readFlakeCause(row.cause) }
     })
 }
 
@@ -223,7 +224,7 @@ export interface FlakyTestState {
   readonly fixLanded: { readonly stream: string; readonly sha: string; readonly ts: string } | null
   /** flaky_test rows after the latest landed fix. */
   readonly repeatsAfterFix: number
-  /** flaky_test rows after the latest landed fix (all rows when none landed), and how many of them are `timeout`. */
+  /** flaky_test rows with a cause after the latest landed fix (all when none landed), and how many are `timeout`. */
   readonly sinceFix: { readonly rows: number; readonly timeouts: number }
   readonly structural: { readonly fixedBy: string; readonly ts: string } | null
   /** Latest dead owner the quarantine sweep recorded since the latest landed fix. */
@@ -262,7 +263,7 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
           last: r,
           repeatsAfterFix: s.fixLanded ? s.repeatsAfterFix + 1 : 0,
           sinceFix: {
-            rows: s.sinceFix.rows + 1,
+            rows: s.sinceFix.rows + (r.cause === null ? 0 : 1),
             timeouts: s.sinceFix.timeouts + (r.cause === 'timeout' ? 1 : 0),
           },
         })
@@ -333,7 +334,7 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
   return out
 }
 
-/** Every flaky_test row since the latest landed fix only timed out (>= 1 row): load, not a test to fix. */
+/** Every flaky_test row with a cause since the latest landed fix only timed out (>= 1 row): load, not a test to fix. */
 export const isLoadOnly = ({ sinceFix }: FlakyTestState): boolean =>
   sinceFix.rows > 0 && sinceFix.timeouts === sinceFix.rows
 
