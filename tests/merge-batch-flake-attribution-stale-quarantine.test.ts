@@ -13,9 +13,11 @@ import {
   type FlakeAttributionIo,
   attributeGateFailure,
   mayLandRedGate,
+  runCoverageGap,
   unnamedGateFailures,
 } from '../scripts/lib/merge-batch-flake-attribution.mts'
 import { checkForceLand } from '../scripts/lib/merge-train-force-land.mts'
+import { gateLogFailedTests } from '../scripts/lib/pre-enqueue-refail.mts'
 import { X, forceLandFixture } from './helpers/force-land-fixture.ts'
 
 const CASE = 'settles the async queue'
@@ -119,8 +121,30 @@ test('a file that fails on both hosts of a sharded gate is one named failure, no
   }
   assert.ok(mayLand(long))
   assert.ok(mayLand(log))
-  const c = checkForceLand(env, 'agents/tool')
-  assert.deepEqual(c.kind === 'eligible' && c.attribution, [{ test: X, kind: 'flaky_unreachable' }])
+  // Force-land and the re-enqueue refail check read the same failing tests: the cleared timeout is none of them.
+  for (const body of [log, long]) {
+    writeFileSync(s.redLog, body)
+    const failedTests = gateLogFailedTests(s.redLog, []) // what the train records at the failure
+    const failure = { ...ticket.failure, failedTests }
+    const c = checkForceLand({ ...env, tickets: [{ ...ticket, failure }] }, 'agents/tool')
+    const eligible = [{ test: X, kind: 'flaky_unreachable' }]
+    assert.deepEqual(c.kind === 'eligible' && c.attribution, eligible, JSON.stringify(c))
+    assert.deepEqual(failedTests, [X])
+  }
+  assert.deepEqual(gateLogFailedTests(s.redLog, [X]), [], "main's own red tests are left out")
+})
+
+test('a shard with only build consumers prints the prebuild split and finishes in one fast run', () => {
+  // Real order (2026-12-22 gate log, shard 1/5's retry): the split, how many files each run gets, one run per group.
+  const split = (now: number, late: number, runs: number) =>
+    `== fast-suite split (background prebuild)\n` +
+    `fast suites: ${now} start now, ${late} build consumer(s) wait for the background prebuild\n` +
+    `${`${START}${summary(0)}`.repeat(runs)}\nworker-gate: PASS (9s)\n`
+  assert.equal(runCoverageGap(split(0, 1, 1), true), null)
+  assert.equal(runCoverageGap(split(2, 1, 2), true), null)
+  assert.match(String(runCoverageGap(split(2, 1, 1), true)), /ran 2 fast runs, 1 summarised/)
+  const noCount = split(0, 1, 1).replace(/^fast suites: .*\n/m, '')
+  assert.match(String(runCoverageGap(noCount, true)), /ran 2 fast runs, 1 summarised/)
 })
 
 test('a failed file one run counts and does not name keeps the blame, whatever the other runs name', () => {

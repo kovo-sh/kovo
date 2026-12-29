@@ -12,25 +12,22 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
-import { gateFailFile } from './merge-train-red-lock.mts'
+import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { resolveStateDir } from './post-merge-review-ledger.mts'
 
 export const ENQUEUE_REFUSED_REFAIL = 'ENQUEUE_REFUSED_REFAIL'
 
 /**
- * Sorted unique test files a gate log names on the runner's FAIL verdict rows, minus `baseRed`: the failing tests
+ * The failing test files of a gate log (`failingTestFilesFromGateLog`: the runner's FAIL verdict rows, minus the timeouts
+ * a sharded gate cleared on another node), minus `baseRed`: the failing tests
  * merge-batch's settle step classed red on main (MainRedVerdict.tests, carried on the GATE_FAILED row). Main's own
  * failures never refuse a branch; a failure of its own still does. [] when there is no readable log.
  */
 export function gateLogFailedTests(logPath: string | null, baseRed: readonly string[]): string[] {
   if (!logPath || !existsSync(logPath)) return []
-  const red = new Set(baseRed)
-  const files = new Set<string>()
-  for (const line of readFileSync(logPath, 'utf8').split('\n')) {
-    const file = gateFailFile(line)
-    if (file && !red.has(file)) files.add(file)
-  }
-  return [...files].sort()
+  return failingTestFilesFromGateLog(readFileSync(logPath, 'utf8')).filter(
+    f => !baseRed.includes(f),
+  )
 }
 
 /** The queue-entry fields the plan reads (merge-train-queue.mjs ticket; `failure` is its failure record). */
