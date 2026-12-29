@@ -34,14 +34,20 @@ interface JournalFile {
   readonly made: readonly Made[]
 }
 
+const NAME_START = 'kovo-copy-'
 /** The name of every thing a gate makes for `owner`. */
 export const nameOf = (owner: FrozenId | CopyId, suffix: string): string =>
-  `kovo-copy-${owner}-${suffix}`
+  `${NAME_START}${owner}-${suffix}`
 /** Whether a gate could have given `name` to a thing it made for `owner`. */
 export const isNameOf = (name: string, owner: string): boolean =>
   (isFrozenId(owner) || isCopyId(owner)) &&
   name.startsWith(nameOf(owner, '')) &&
   name.length > nameOf(owner, '').length
+
+/** A container a gate pauses: one of a lab by its full id, or the app of a copy by the name the gate gave it. */
+const isPausable = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  (isNameOf(value, value.slice(NAME_START.length).split('-')[0] ?? '') || isFullContainerId(value))
 
 function madeOf(raw: unknown): Made[] {
   const { kind, name, lab, owner } = asRecord(raw)
@@ -60,7 +66,7 @@ function journalIn(file: string): JournalFile | null {
   }
   const { paused, made } = asRecord(raw)
   if (!Array.isArray(paused) || !Array.isArray(made)) return null
-  const ids = paused.filter(id => typeof id === 'string' && isFullContainerId(id)) as string[]
+  const ids = paused.filter(isPausable)
   const things = made.flatMap(madeOf)
   return ids.length === paused.length && things.length === made.length
     ? { paused: ids, made: things }

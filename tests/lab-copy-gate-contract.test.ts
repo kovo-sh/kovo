@@ -309,9 +309,12 @@ test('a journal that is not wholly in its form is not used at all', t => {
   assert.equal(new Journal(dir).whole, false, 'there is none yet')
   const good = read({ paused: [APP], made: [made] })
   assert.deepEqual([good.whole, good.paused, good.made], [true, [APP], [made]])
+  const reading = read({ paused: [`kovo-copy-${ID}-app`], made: [] })
+  assert.ok(reading.whole, 'a gate that was killed while it read a copy')
   for (const bad of [
     '{"paused":["',
     { paused: ['app-a-web-1'], made: [] },
+    { paused: ['kovo-copy-x-app'], made: [] },
     { paused: [APP], made: [{ ...made, name: 'postgres_data' }] },
     { paused: [APP], made: [{ ...made, name: `kovo-copy-${'cd'.repeat(16)}-data0` }] },
     { paused: [APP], made: [{ ...made, name: `kovo-copy-${ID}-` }] },
