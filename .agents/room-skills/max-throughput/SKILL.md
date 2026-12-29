@@ -16,7 +16,7 @@ Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manage
 
 ## 1. General multi-node remote compute pool (`scripts/pool-scheduler.mjs`)
 
-- Treat `local` + headless `kovo-worker-1..3` as one **compute pool** (`local` only where `compute-pool.json` enables it; a parked `local` fails closed with `LOCAL_POOL_DISABLED`, so use `--pool remote` plus `--attach`) (`kovo-worker-3` admits only merge-gate work: `NODE_ROLE_ASSIGNMENTS` in `scripts/lib/pool-profiles.mjs`); never pick hosts by hand or invent a static `--max-parallel N`.
+- Treat `local` + headless `kovo-worker-1..3` as one **compute pool** (`local` only where `compute-pool.json` enables it; a parked `local` fails closed with `LOCAL_POOL_DISABLED`, so use `--pool remote` plus `--attach`) (`kovo-worker-3` puts merge checks first and never takes coding or research jobs: `NODE_ROLE_ASSIGNMENTS` in `scripts/lib/pool-profiles.mjs`); never pick hosts by hand or invent a static `--max-parallel N`.
 - **Mandatory pre-flight:** run `node scripts/pool-scheduler.mjs status` (`--json`) before heavy batches/scans/gates and place with `--pool auto` / `--remote-gate auto` (live + predicted headroom, `POOL_WAIT` backpressure, `POOL_FLOOR` progress floor; [`reference.md` §1](reference.md#1-multi-node-compute-pool-topology--workload-routing)).
 - **No tests on the Pino host:** never run `node --test`, e2e suites or gate checks on kovo-devbox (the Pino host), including from sub-agents; run them with `node scripts/kovo-dispatch.mjs --pool remote --mode ops`.
 - **Transport invariant:** committed `HEAD` in via SSH-stdin `git bundle` only; ephemeral `0600` credentials via SSH stdin wiped on `EXIT`; secret-free bundles/JSON/SQLite out; merges & `main` ref updates stay local only.
@@ -33,7 +33,7 @@ Follow the canonical 4-rung ladder in [`.agents/rules/test-ladder.md`](../../rul
 ## 4. Autonomous Opus bug-hunt & `kovo.sqlite` forensics factory
 
 - Fire Proactive Reflexes #1–#3 ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md)).
-- Run `--mode research` Opus audits ([`audit-fanout.md`](../room-manager/rules/audit-fanout.md)) and parallel `kovo.sqlite` miners; convert each cluster into a class-level fix with a `0.0%` clean-twin FP guard and a `<5s` guard ([`reference.md` §3](reference.md#3-autonomous-opus-bug-hunt--forensics-factory)).
+- Audit, `kovo.sqlite` miner and conversion steps: [`reference.md` §3](reference.md#3-autonomous-opus-bug-hunt--forensics-factory).
 
 ## 5. Non-negotiable guardrails
 
