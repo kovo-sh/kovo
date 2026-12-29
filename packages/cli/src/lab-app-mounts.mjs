@@ -12,6 +12,8 @@
 //   which    a path strictly below a folder that some service, or a container of the last start, may write to. A lab without such a
 //            folder stays as it is. Where the engine has a copy of the app (the `kovo` WSL distro, the Kovo VM) it is every path:
 //            the check on this computer sees the app, not the copy
+//   once     the containers of a start say what Kovo did with each mount: whatever is below the volume stays there, and a start
+//            chooses what the next look at its containers expects. So nothing is mounted anew while the lab file stays the same
 //
 // `kovo lab down` removes the volume like the lab's others. That removes no file of the app.
 import { existsSync, readdirSync, rmSync } from 'node:fs'
@@ -216,6 +218,22 @@ function replaceable(mounts, written, platform) {
   return mounts.filter(({ steps }) => steps.some(isBelow))
 }
 
+/**
+ * The mounts that go below the volume: what a writer can replace, and what is there since the last start. A writable one leads, each
+ * time its container starts, to wherever in the app the writer above it says, so then every folder of the app may be written to:
+ * {@link writtenBefore} reads the containers of this start the same way.
+ * @param {AppMount[]} mounts @param {string[]} written @param {(mount: AppMount) => boolean} isThere @param {string} platform
+ * @returns {AppMount[]}
+ */
+function belowVolume(mounts, written, isThere, platform) {
+  const choose = (/** @type {string[]} */ folders) => {
+    const some = new Set(replaceable(mounts, folders, platform))
+    return mounts.filter(mount => some.has(mount) || isThere(mount))
+  }
+  const first = choose(written)
+  return first.some(mount => !mount.readOnly) ? choose(['']) : first
+}
+
 /** @param {any} entry of `volumes` @param {AppMount} mount */
 const isAt = (entry, mount) => posix.resolve('/', plain(entry.target)) === mount.target
 
@@ -312,7 +330,9 @@ export async function mountAppPaths(engine, held, { home, project, model, overri
     ...read.mounts.filter(mount => !mount.readOnly).map(mount => mount.path),
     ...writtenBefore(last.containers, model, name, place),
   ]
-  const moved = readsCopy(home, place) ? read.mounts : replaceable(read.mounts, written, place.platform)
+  const isThere = (/** @type {AppMount} */ { service, target }) => last.containers.some(container =>
+    container.service === service && container.mounts.some(mount => mount.Name === name && mount.Destination === target))
+  const moved = readsCopy(home, place) ? read.mounts : belowVolume(read.mounts, written, isThere, place.platform)
   const isMoved = (/** @type {string} */ service, /** @type {string} */ target) => moved.some(m => m.service === service && m.target === target)
   const isNow = new Set(read.mounts.map(mount => mount.service))
   const remade = last.containers.some(({ service, mounts }) =>
