@@ -512,34 +512,38 @@ test('status only says that two nested labs run, and the next setup stops the in
   assert.doesNotMatch((await setup()).data.message, /Kovo stopped/)
 })
 
+const policyOf = lab => lab.container().HostConfig.RestartPolicy.Name
+/** Nobody but Kovo can start it, and Docker does not try to by itself. */
 const isHeld = lab => {
+  assert.equal(policyOf(lab), 'no')
   const byHand = lab.startByHand()
   assert.deepEqual([byHand.code, lab.isRunning()], [1, false])
   assert.match(byHand.stderr, /start-this-lab-with-kovo-lab-boot not found/)
 }
 
-for (const [how, rest] of Object.entries({
-  'kovo lab stop': pc => inner => pc.lab('lab', 'stop', '--app-folder', inner.repo),
-  'kovo down, with restart: always': pc => async inner => {
-    inner.policy('always')
-    await stopRunningLabs(clock, pc.engine, pc.home, true)
+const down = pc => () => stopRunningLabs(clock, pc.engine, pc.home, true)
+for (const [how, { policy, rest }] of Object.entries({
+  'kovo lab stop': {
+    policy: 'always',
+    rest: pc => inner => pc.lab('lab', 'stop', '--app-folder', inner.repo),
   },
-  'kovo down, with restart: unless-stopped': pc => async inner => {
-    inner.policy('unless-stopped')
-    await stopRunningLabs(clock, pc.engine, pc.home, true)
-  },
-  'the user, with a lab of an older Kovo': () => inner => {
-    inner.stops()
-    inner.isOlder()
+  'kovo down, with restart: always': { policy: 'always', rest: down },
+  'kovo down, with restart: unless-stopped': { policy: 'unless-stopped', rest: down },
+  'the user, with a lab of an older Kovo': {
+    policy: 'unless-stopped',
+    rest: () => inner => {
+      inner.stops()
+      inner.isOlder()
+    },
   },
 }))
   test(`a resting nested lab that was stopped by ${how} starts only through Kovo`, async t => {
     const pc = withCli(t)
     const [outer, inner] = await both(pc, 'shop', 'shop/api')
+    inner.policy(policy)
     const before = structuredClone(inner.container())
     inner.runs()
     await rest(pc)(inner)
-    const { Id, HostConfig } = structuredClone(inner.container())
     for (const start of ['boot', 'restore']) {
       isReady(await outer[start]())
       isHeld(inner)
@@ -550,9 +554,9 @@ for (const [how, rest] of Object.entries({
     isHeld(inner)
     for (const start of ['restore', 'boot']) {
       isReady(await inner[start]())
-      assert.deepEqual([inner.container().Id, inner.isRunning()], [Id, true])
-      assert.deepEqual(inner.container().NetworkSettings, before.NetworkSettings)
-      if (how.startsWith('kovo down')) assert.deepEqual(inner.container().HostConfig, HostConfig)
+      assert.equal(inner.isRunning(), true)
+      for (const part of ['Id', 'NetworkSettings', 'HostConfig'])
+        assert.deepEqual(inner.container()[part], before[part])
       await rest(pc)(inner)
       isReady(await outer.boot())
       isHeld(inner)
@@ -665,8 +669,17 @@ for (const policy of ['always', 'unless-stopped'])
     rmSync(lab.repo, { recursive: true })
     renameSync(`${lab.repo}-before`, lab.repo)
     isReady(await lab.restore())
-    assert.deepEqual(
-      [lab.isRunning(), lab.container().HostConfig.RestartPolicy.Name],
-      [true, policy],
-    )
+    assert.deepEqual([lab.isRunning(), policyOf(lab)], [true, policy])
   })
+
+test('a lab that an older Kovo held with its restart policy has none once a lab beside it starts', async t => {
+  const pc = apps(t)
+  const [outer, inner] = await both(pc, 'shop', 'shop/api')
+  inner.container().NetworkSettings.Networks[NOT_THERE] = { NetworkID: '' }
+  inner.policy('always')
+  isReady(await outer.boot())
+  isHeld(inner)
+  outer.stops()
+  isReady(await inner.boot())
+  assert.equal(policyOf(inner), 'always')
+})

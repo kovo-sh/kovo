@@ -3,8 +3,9 @@
 // those stay stopped until somebody starts them (`restLab`). The containers and their data stay, so the normal restore
 // (`lab-restore.mjs`) starts the lab again, as it does after a computer restart. (`kovo lab down` and
 // `kovo uninstall --purge` are the ones that remove a lab.)
-// A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). After an uninstall
-// there is no Kovo to do that, so there only the restart policies go.
+// A lab that Kovo stopped starts only through Kovo, which looks at its folder first ({@link startOnlyThroughKovo}). What brings one back
+// after `kovo down` is Kovo's own mark (`markStoppedByDown`), not the restart policy of its containers: they have none while they rest.
+// After an uninstall there is no Kovo to look at the folder, so there only the restart policies go.
 import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
@@ -40,7 +41,7 @@ export async function stopLab(ctx, engine, home, project) {
   const ended = await endLabJob(ctx, home, project)
   if (ended.kind === 'failed') return ended
   const stop = await stopContainers(engine, project)
-  return held(engine, project, stop.kind === 'not_running' && ended.kind === 'ended' ? { kind: 'stopped' } : stop)
+  return held(engine, home, project, stop.kind === 'not_running' && ended.kind === 'ended' ? { kind: 'stopped' } : stop)
 }
 
 /**
@@ -103,6 +104,21 @@ async function setRestart({ docker }, policy, ids) {
 }
 
 /**
+ * From here on Docker starts none of these containers by itself, until {@link beginStart} puts their restart policies back.
+ * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {LabContainer[]} containers
+ * @returns {Promise<boolean>} whether one of them had a policy
+ */
+async function takeRestarts(engine, home, project, containers) {
+  const policies = Object.fromEntries(containers.filter(({ policy }) => policy.Name !== '' && policy.Name !== 'no').map(({ id, policy }) =>
+    [id, policy.MaximumRetryCount > 0 ? `${policy.Name}:${policy.MaximumRetryCount}` : policy.Name]))
+  if (Object.keys(policies).length === 0) return false
+  // Written down first: whatever ends Kovo here, the next start puts them back.
+  holdRestarts(home, project, { ...heldRestarts(home, project), ...policies })
+  await setRestart(engine, 'no', Object.keys(policies))
+  return true
+}
+
+/**
  * Stop one lab, with its containers and data kept, so that nothing but a new start of it by somebody starts it. Docker starts a stopped
  * container with the policy `always` again when it starts itself, and one with `on-failure` that did not end with 0. So the containers
  * have no policy until {@link beginStart}, and start only through Kovo.
@@ -111,7 +127,7 @@ async function setRestart({ docker }, policy, ids) {
  * @returns {Promise<LabStop>}
  */
 export const restLab = async (ctx, engine, home, project, job) =>
-  held(engine, project, await restUnlocked(ctx, engine, home, project, job))
+  held(engine, home, project, await restUnlocked(ctx, engine, home, project, job))
 
 /**
  * {@link restLab}, but somebody can still start the containers without Kovo.
@@ -121,18 +137,10 @@ export const restLab = async (ctx, engine, home, project, job) =>
 async function restUnlocked(ctx, engine, home, project, job) {
   const ended = job === 'ours' ? { kind: /** @type {const} */ ('idle') } : await endLabJob(ctx, home, project)
   if (ended.kind === 'failed') return ended
-  /** @type {Record<string, string>} */
-  const policies = {}
+  let hadPolicies = false
   let failure = null
   try {
-    for (const { id, policy } of await labContainers(engine, project))
-      if (policy.Name !== '' && policy.Name !== 'no')
-        policies[id] = policy.MaximumRetryCount > 0 ? `${policy.Name}:${policy.MaximumRetryCount}` : policy.Name
-    if (Object.keys(policies).length > 0) {
-      // Written down first: whatever ends Kovo here, the next start puts them back.
-      holdRestarts(home, project, { ...heldRestarts(home, project), ...policies })
-      await setRestart(engine, 'no', Object.keys(policies))
-    }
+    hadPolicies = await takeRestarts(engine, home, project, await labContainers(engine, project))
   } catch (error) {
     failure = String(error?.message ?? error)
   }
@@ -141,7 +149,7 @@ async function restUnlocked(ctx, engine, home, project, job) {
   clearStoppedByDown(home, project)
   if (stop.kind === 'failed') return stop
   if (failure !== null) return { kind: 'failed', reason: failure }
-  return ended.kind === 'ended' || Object.keys(policies).length > 0 ? { kind: 'stopped' } : stop
+  return ended.kind === 'ended' || hadPolicies ? { kind: 'stopped' } : stop
 }
 
 /**
@@ -154,19 +162,26 @@ export const KOVO_STARTS_IT = 'kovo:start-this-lab-with-kovo-lab-boot'
 /** Whether only {@link beginStart} makes this container one that Docker can start. @param {LabContainer} container */
 export const startsOnlyThroughKovo = ({ networks }) => networks?.[KOVO_STARTS_IT]?.NetworkID === ''
 
+/** One that Docker could not remove: it never starts, and nothing about it changes. @param {LabContainer} container */
+const isDead = ({ state }) => state.Status === 'dead'
+
 /**
- * A container in the network of another one has none of its own, and cannot start before that one. A dead one never starts.
+ * A container in the network of another one has none of its own, and cannot start before that one.
  * @param {LabContainer} container
  */
 const canStart = container =>
-  !startsOnlyThroughKovo(container) && !String(container.mode).startsWith('container:') && container.state.Status !== 'dead'
+  !startsOnlyThroughKovo(container) && !String(container.mode).startsWith('container:') && !isDead(container)
 
 /**
- * From now on a resting lab starts only through Kovo, which looks at its folder first. Throws when that is not certain.
- * @param {Pick<Engine, 'docker'>} engine @param {string} project
+ * From now on a resting lab starts only through Kovo, which looks at its folder first, and Docker does not try to by itself: since
+ * version 28 it prepares the mounts of a container before it looks for the networks, so a start that it refuses can leave empty folders
+ * where the app's folder leads. Throws when that is not certain.
+ * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project
  */
-export async function startOnlyThroughKovo(engine, project) {
-  const open = (await labContainers(engine, project)).filter(canStart)
+export async function startOnlyThroughKovo(engine, home, project) {
+  const containers = await labContainers(engine, project)
+  await takeRestarts(engine, home, project, containers.filter(container => !isDead(container)))
+  const open = containers.filter(canStart)
   if (open.length === 0) return
   for (const { id } of open) {
     const joined = await engine.docker(['network', 'connect', KOVO_STARTS_IT, id])
@@ -177,11 +192,13 @@ export async function startOnlyThroughKovo(engine, project) {
     throw new Error(`a container of ${project} can still be started without Kovo; no Docker network may be named ${KOVO_STARTS_IT}`)
 }
 
-/** @param {Pick<Engine, 'docker'>} engine @param {string} project @param {LabStop} stop @returns {Promise<LabStop>} */
-async function held(engine, project, stop) {
+/**
+ * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {LabStop} stop @returns {Promise<LabStop>}
+ */
+async function held(engine, home, project, stop) {
   if (stop.kind === 'failed') return stop
   try {
-    await startOnlyThroughKovo(engine, project)
+    await startOnlyThroughKovo(engine, home, project)
     return stop
   } catch (error) {
     return { kind: 'failed', reason: String(error?.message ?? error) }
