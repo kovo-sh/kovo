@@ -115,7 +115,7 @@ const said = res => firstLine(res.stderr) || firstLine(res.stdout) || (res.code 
  * `docker buildx version` also runs through one of them. A lower-priority endpoint never replaces the user's engine
  * because its client lacks buildx, or has a compose or buildx too old for a lab: Kovo repairs the client instead
  * ({@link repairClient}). It does the same for Kovo's own VM when docker or compose does not run: that says nothing about the VM.
- * An engine of the user's without compose is passed over.
+ * A first setup passes over an engine of the user's without compose; where Kovo already runs in it, Kovo adds compose too.
  * @param {RuntimeCtx} ctx @param {MacPaths} paths @param {DockerCli[]} clis @param {LastDocker} last @returns {Promise<EngineProbe>}
  */
 export async function probeEngine(ctx, paths, clis, last) {
@@ -163,7 +163,8 @@ export async function probeEngine(ctx, paths, clis, last) {
     }
     // A client that ran and got no answer: the engine is what does not work.
     if (lacks === null || (lacks.program === 'docker' && asked)) continue
-    if (lacks.program === 'buildx' || endpoint.host === `unix://${paths.kovoSocket}`) return lacks
+    const kovoIsThere = last.kind === 'users' && lacks.program === 'compose'
+    if (lacks.program === 'buildx' || kovoIsThere || endpoint.host === `unix://${paths.kovoSocket}`) return lacks
   }
   return { kind: 'none' }
 }

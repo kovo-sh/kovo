@@ -97,9 +97,20 @@ export function lastDocker(ctx, home, setup = () => loadSetupState(home, 0)) {
   if (ctx.platform === 'linux' && machineOf(engine) !== null) return NEVER_RAN
   if (isKovosEngine(engine)) return OWN_DOCKER
   const host = readStarted(home)?.host
-  // An older CLI wrote the name of the client that answered, and the user's reaches Kovo's own Docker too.
-  if (ctx.platform === 'linux' && host === undefined && existsSync(linux.linuxPaths(ctx.homedir).manifest)) return NEVER_RAN
+  if (host === undefined && mayBeKovos(ctx, engine)) return NEVER_RAN
   return { kind: 'users', engine, host: host ?? null }
+}
+
+/**
+ * An older CLI wrote how it reached the Docker, without its address, and the user's docker command, DOCKER_HOST and a docker context
+ * reach Kovo's own too. So where that one is there, such a name does not say whose Docker it was, and the order of a first setup
+ * decides until the next start writes the address. @param {{ platform: string, homedir: string }} ctx @param {string} engine
+ */
+function mayBeKovos({ platform, homedir }, engine) {
+  if (platform === 'linux') return existsSync(linux.linuxPaths(homedir).manifest)
+  if (platform !== 'darwin' || !['DOCKER_HOST', 'docker context'].includes(engine)) return false
+  const { colimaProfileDir, dataDisk } = macos.macPaths({ homedir: () => homedir, env: {} })
+  return [colimaProfileDir, dataDisk].some(path => existsSync(path))
 }
 
 /**
