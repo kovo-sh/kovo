@@ -623,11 +623,86 @@ describe('mixed_op_race on a fresh object per run: clean twins reject', () => {
     assertOnForks(true, [AL_FIRST(S1, every), BO_FIRST(S1, every), BURST(S1, every)])
   })
 
-  test('TP: beside FP 7e, a warm-up on the start state every fork copies, and a token answered per fork', () => {
+  test('TP: beside FP 7e, the same warm-up on every fork, and a token answered per fork', () => {
     const warmUp = { path: '/teams', body: { name: 'crew' }, res: { id: 'c0ffee01' } }
-    const made = (token: string) => answered(S1, { token })
-    const runs = [AL_FIRST(S1, [warmUp, ...made(V1)]), BO_FIRST(S1, made(V2)), BURST(S1, made(V3))]
-    assertOnForks(true, runs)
+    const made = (token: string) => [warmUp, ...answered(S1, { token })]
+    assertOnForks(true, [AL_FIRST(S1, made(V1)), BO_FIRST(S1, made(V2)), BURST(S1, made(V3))])
+  })
+
+  // Second independent review: the opening run's extra write may sit on its own fork alone.
+  test('FP 7f: on forks that all name one shift, the opening burst raised a limit its twins never had', () => {
+    const [al, bo] = [AL_FIRST(S1), BO_FIRST(S1)]
+    assertOnForks(false, [BURST(S1, [limit(2), create(S1)]), al, bo])
+    assertOnForks(false, [AL_FIRST(S1, [limit(1), create(S1)]), bo, BURST(S1)])
+    assertOnForks(true, [BURST(S1), al, bo])
+  })
+
+  const keyed = (run: Run, ...keys: readonly string[]): Run => ({
+    ...run,
+    slots: run.slots.map((x, i) => ({ ...x, headers: { 'idempotency-key': keys[i]! } })),
+  })
+
+  test('FP 8: a twin refusal under a reused idempotency key shows no single winner', () => {
+    const burstRun = keyed(BURST(S3), 'k5', 'k6')
+    assertUncovered(keyed(AL_FIRST(S1), 'k1', 'k1'), keyed(BO_FIRST(S2), 'k2', 'k2'), burstRun)
+    assertUncovered(keyed(AL_FIRST(S1), 'k1', 'k2'), keyed(BO_FIRST(S2), 'k3', 'k1'), burstRun)
+    assertConfirmed(keyed(AL_FIRST(S1), 'k1', 'k2'), keyed(BO_FIRST(S2), 'k3', 'k4'), burstRun)
+    // Each fork has its own key store, so one key per member may repeat in every run.
+    const forks = [
+      keyed(AL_FIRST(S1), 'al', 'bo'),
+      keyed(BO_FIRST(S1), 'bo', 'al'),
+      keyed(BURST(S1), 'al', 'bo'),
+    ]
+    assertOnForks(true, forks)
+  })
+
+  test('FP 9: a header or cookie sent unchanged in every run names the burst shift alone', () => {
+    const waived: readonly Readonly<Record<string, string>>[] = [
+      { 'x-overbook-shift': S3 },
+      { 'x-overbook': `shift:${S3}` },
+      { cookie: `sid=manager; overbook=${S3}` },
+    ]
+    for (const headers of waived) {
+      const all = (run: Run) => sentBy(run, { headers })
+      assertUncovered(all(AL_FIRST(S1)), all(BO_FIRST(S2)), all(BURST(S3)))
+      const opened = (s: string): Setup[] => [
+        create(s),
+        { method: 'PATCH', path: `/shifts/${s}`, body: { open: true }, res: { ok: true }, headers },
+      ]
+      assertUncovered(AL_FIRST(S1, opened(S1)), BO_FIRST(S2, opened(S2)), BURST(S3, opened(S3)))
+    }
+  })
+
+  test('TP: beside FP 9, small ids that also occur inside ordinary header and cookie values', () => {
+    const plain = (run: Run, id: number) =>
+      sentBy(run, {
+        headers: {
+          'accept-language': 'en;q=0.9',
+          referer: `http://127.0.0.1:3000/shifts/${id}`,
+          cookie: 'sid=manager; visit=v1.1.2.3',
+        },
+      })
+    assertConfirmed(plain(AL_FIRST(1), 1), plain(BO_FIRST(2), 2), plain(BURST(3), 3))
+    assertConfirmed(plain(AL_FIRST(3), 3), plain(BO_FIRST(2), 2), plain(BURST(1), 1))
+  })
+
+  test('FP 6j: a long mode cookie that only the creates send is state too', () => {
+    const run = (s: string, mode: string): Setup[] => [
+      {
+        ...create(s),
+        headers: { cookie: `sid=manager; mode=${mode}` },
+        setCookie: `mode=${mode}`,
+      },
+    ]
+    const strict = 'single-seat-strict'
+    const round = (mode: string) =>
+      [
+        AL_FIRST(S1, run(S1, strict)),
+        BO_FIRST(S2, run(S2, strict)),
+        BURST(S3, run(S3, mode)),
+      ] as const
+    assertUncovered(...round('overbooking-allowed'))
+    assertConfirmed(...round(strict))
   })
 
   test('FP 6i: a long mode cookie both twins kept and the burst did not is state', () => {
