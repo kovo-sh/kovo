@@ -423,9 +423,14 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     if (!isRead && s.redirect > 0) return false
     const template = `${url.origin}${url.pathname}`
     const page = { origin: url.origin, pathAndQuery: `${url.pathname}${url.search}`, template }
+    // The reads belong to this request: they enter the hold it is in and wait no longer than it does.
+    const own = {
+      ...(req.leaseToken !== undefined ? { leaseToken: req.leaseToken } : {}),
+      ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+    }
     const read = async (as: CredentialAnswer['sent']) => {
       const send = async (probe: BrokerHttpRequest) => {
-        const res = await this.executePreparedHttp(null, probe, grant, signal, {
+        const res = await this.executePreparedHttp(null, { ...probe, ...own }, grant, signal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(as === 'nothing'
             ? {}
@@ -436,7 +441,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       }
       const io = { personaHandle: persona.handle, persona, request: req, send }
       try {
-        const hop = await readFirstHop(io, page, as === 'nothing' ? null : { headers: null })
+        const hop = await readFirstHop(io, page, as === 'nothing' ? 'signed_out' : 'persona')
         return { status: hop.status, expired: hop.expiry !== null }
       } catch (err) {
         if (err instanceof KillSwitchTrippedError || signal.aborted) throw err

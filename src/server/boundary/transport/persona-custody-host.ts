@@ -168,20 +168,17 @@ export interface HostReadIo {
   readonly persona: ResolvedPersona | undefined
   readonly request: Pick<
     BrokerHttpRequest,
-    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody' | 'leaseToken' | 'timeoutMs'
+    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody'
   >
-  /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
-  send(
-    probe: BrokerHttpRequest,
-    headers: Record<string, string> | null,
-  ): Promise<LivenessProbeResponse>
+  /** Send through the full broker pipeline without auto re-auth. */
+  send(probe: BrokerHttpRequest): Promise<LivenessProbeResponse>
 }
 
-/** The ONE host `GET` of a page, as the persona (`headers`) or signed out (`null`): first hop only, never re-authed. */
+/** The ONE host `GET` of a page, as the persona or signed out: first hop only, never re-authed. */
 export async function readFirstHop(
   { personaHandle, persona, request, send }: HostReadIo,
   liveness: LivenessTemplate,
-  as: { readonly headers: Record<string, string> | null } | null,
+  as: 'persona' | 'signed_out',
 ): Promise<LivenessFirstHop> {
   const wire: { headers: Record<string, string> | null } = { headers: null }
   const probe: BrokerHttpRequest = {
@@ -196,14 +193,12 @@ export async function readFirstHop(
     onRawResponse: raw => {
       wire.headers = raw.headers
     },
-    ...(as ? { personaHandle } : {}),
+    ...(as === 'persona' ? { personaHandle } : {}),
     ...(request.runId !== undefined ? { runId: request.runId } : {}),
     ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
     ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),
-    ...(request.leaseToken !== undefined ? { leaseToken: request.leaseToken } : {}),
-    ...(request.timeoutMs !== undefined ? { timeoutMs: request.timeoutMs } : {}),
   }
-  const res = await send(probe, as?.headers ?? null)
+  const res = await send(probe)
   return firstHopOf(liveness, persona, res, wire.headers ?? res.respHeaders)
 }
 
@@ -214,32 +209,23 @@ export async function readFirstHop(
  * deadline.
  */
 export function createCustodyHost(
-  io: Omit<HostReadIo, 'request'> & {
-    readonly request: Pick<
-      BrokerHttpRequest,
-      'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody'
-    >
+  io: Omit<HostReadIo, 'send'> & {
+    /** Send through the full broker pipeline without auto re-auth; `headers` = candidate persona headers (or `null`). */
+    send(
+      probe: BrokerHttpRequest,
+      headers: Record<string, string> | null,
+    ): Promise<LivenessProbeResponse>
     registerSecret(label: string, value: string): void
     event: CustodyHost['event']
     readonly callerSignal: AbortSignal | undefined
     now(): number
   },
 ): CustodyHost {
-  // A liveness read names its own fields: the exchange's lease and time limit are not its own.
-  const { runId, assignmentId, scopeRevision, hopCustody } = io.request
-  const request = {
-    hopCustody,
-    ...(runId !== undefined ? { runId } : {}),
-    ...(assignmentId !== undefined ? { assignmentId } : {}),
-    ...(scopeRevision !== undefined ? { scopeRevision } : {}),
-  }
-  const { personaHandle, persona, send } = io
-  const firstHop = (liveness: LivenessTemplate, as: Parameters<typeof readFirstHop>[2]) =>
-    readFirstHop({ personaHandle, persona, request, send }, liveness, as)
   return {
     probe: async (liveness, headers, control) => {
       try {
-        return firstHopOutcome(await firstHop(liveness, { headers }), control)
+        const as = { ...io, send: (probe: BrokerHttpRequest) => io.send(probe, headers) }
+        return firstHopOutcome(await readFirstHop(as, liveness, 'persona'), control)
       } catch (err) {
         io.event(
           'broker.persona_liveness_probe_failed',
@@ -254,7 +240,8 @@ export function createCustodyHost(
     },
     probeAnonymous: async liveness => {
       try {
-        return await firstHop(liveness, null)
+        const as = { ...io, send: (probe: BrokerHttpRequest) => io.send(probe, null) }
+        return await readFirstHop(as, liveness, 'signed_out')
       } catch (err) {
         io.event(
           'broker.persona_liveness_anonymous_probe_failed',

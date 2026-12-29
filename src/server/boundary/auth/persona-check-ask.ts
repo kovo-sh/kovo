@@ -5,6 +5,7 @@
  * How far a check is, `kovo persona test` asks while it waits (`personaCheckProgress`).
  */
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { headerCI } from '../../core/http/header-read.ts'
@@ -239,7 +240,11 @@ export function askAgain(
 export function askMadeUp(scope: CheckScope, followed: string | null): Promise<CheckAnswer> {
   const { persona: real, origin, broker } = scope
   return askAs(scope, 'with a made-up credential', followed, path => {
-    const made = madeUpAccountOf(real, origin, broker.credentialPlaceAt(real, new URL(path, origin)))
+    const made = madeUpAccountOf(
+      real,
+      origin,
+      broker.credentialPlaceAt(real, new URL(path, origin)),
+    )
     if (made === null) throw new Error('the account sends no credential Kovo could make up')
     const { persona, secrets } = made
     const grant = checkGrant(scope)
@@ -268,17 +273,25 @@ export function triedCredentials(
   return [{ sent: cookie && token ? 'both' : cookie ? 'cookie' : 'token', status }]
 }
 
-const SENT_WORDS = {
-  both: 'the session cookies and the token together',
-  cookie: 'the session cookies alone',
-  token: 'the token alone',
-  nothing: 'neither (signed out)',
-} as const satisfies Record<CredentialAnswer['sent'], string>
+function sentWords(sent: CredentialAnswer['sent']): string {
+  switch (sent) {
+    case 'both':
+      return 'the session cookies and the token together'
+    case 'cookie':
+      return 'the session cookies alone'
+    case 'token':
+      return 'the token alone'
+    case 'nothing':
+      return 'neither (signed out)'
+    default:
+      return assertNever(sent)
+  }
+}
 
 /** `answers` in words, with the cause only where they show one; null when there are none. */
 export function describeTried(answers: readonly CredentialAnswer[]): string | null {
   if (answers.length === 0) return null
-  const said = answers.map(({ sent, status }) => `HTTP ${status} to ${SENT_WORDS[sent]}`).join(', ')
+  const said = answers.map(({ sent, status }) => `HTTP ${status} to ${sentWords(sent)}`).join(', ')
   const open = answers.some(
     ({ sent, status }) => sent === 'nothing' && status >= 200 && status < 300,
   )

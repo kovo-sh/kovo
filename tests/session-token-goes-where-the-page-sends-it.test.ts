@@ -84,9 +84,7 @@ async function appA(t: TestContext, { parts, page }: AppA) {
     for await (const _chunk of req);
     const path = req.url!.split('?')[0]!
     const reply = (status: number, body: unknown = {}) =>
-      res
-        .writeHead(status, { 'content-type': 'application/json' })
-        .end(JSON.stringify(body))
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     if (path === '/auth/sign_in') {
       signIns += 1
       return void reply(200, { token: tokenOf(signIns) })
@@ -103,6 +101,7 @@ async function appA(t: TestContext, { parts, page }: AppA) {
     asked.push({ method: 'UPGRADE', path: req.url!, ...seenOf(req.headers) })
     socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n')
   })
+  t.after(() => server.closeAllConnections())
   const { origin } = await listenDisposable(t, server)
   const other = await listenDisposable(t, (req, res) => {
     elsewhere.push(req.headers)
@@ -118,7 +117,11 @@ async function appA(t: TestContext, { parts, page }: AppA) {
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Owner' },
-    ...{ originAllowlist: [origin, other.origin], authKind: 'login', secret: 'token-place-pass-51c9' },
+    ...{
+      originAllowlist: [origin, other.origin],
+      authKind: 'login',
+      secret: 'token-place-pass-51c9',
+    },
     ...{ canaryMarkers: [], loginConfig: { adapter: 'browser_session', email: EMAIL } },
   })
   const manager = new ScriptedSignInManager(
@@ -223,7 +226,10 @@ test('an account is verified on a path of that part the page never used, once th
     'nothing',
     'good cookie',
   ])
-  assert.ok(asked.slice(1).every(({ token }) => token === 'none'), 'a made-up token neither')
+  assert.ok(
+    asked.slice(1).every(({ token }) => token === 'none'),
+    'a made-up token neither',
+  )
 })
 
 test('a scan sends the token where the page did, and the answer says exactly what it carried', async t => {
@@ -249,7 +255,10 @@ test('a part the page never used is asked about once, and a write there is accep
   assert.equal(write.result.status, 200)
   const posts = write.asked.filter(({ method }) => method === 'POST')
   assert.deepEqual(posts.map(show), ['good cookie + good token', 'good cookie'])
-  assert.ok(write.asked.some(({ method }) => method === 'GET'), 'the app is asked by reads alone')
+  assert.ok(
+    write.asked.some(({ method }) => method === 'GET'),
+    'the app is asked by reads alone',
+  )
   const next = await app.send('/admin/api/tags/4')
   assert.equal(next.result.status, 200)
   assert.deepEqual(next.asked.map(show), ['good cookie'])

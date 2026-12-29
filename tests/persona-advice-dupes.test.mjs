@@ -189,7 +189,8 @@ test('an ok test says when this very check proved the account repeats another', 
 
 test('a 401 on the checked page after a good browser sign-in points at token accounts', async t => {
   const people = [login('ada', 'ada@app-a.test'), token('api', null)]
-  const authHint = 'The app answered HTTP 401 to the session cookies alone: the answers do not say why'
+  const authHint =
+    'The app answered HTTP 401 to the session cookies alone: the answers do not say why'
   const cli = await kovo(t, people, () => ({ outcome: 'expired', status: 401, authHint }))
   const signedIn = await cli.test('ada')
   assert.match(signedIn.data.message, /ada signed in, but .* \(HTTP 401\) refused the session/)
