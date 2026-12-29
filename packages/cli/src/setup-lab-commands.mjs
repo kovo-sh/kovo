@@ -96,6 +96,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       return emit('ok', message, plan, [remediation('Boot the lab once the lab file is written', labBootEntry(plan, ctx))])
     }
 
+    // The user wants the lab again, however this boot ends: after a failure setup and status tell that one, and not the stop before it.
+    clearStoppedByUser(home, labProjectName(repo))
     const deadline = ctx.now() + JOB_WAIT_MS
     // The user knows how the last boot ended (`kovo lab down` stopped it, or `kovo status` showed its failure): this call boots.
     dropRead(home, labJobName(repo), ctx.now(), () => true)
@@ -114,8 +116,6 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     // A lab that stands is answered for without a start, which would look itself.
     if (!anew) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said
     const standing = anew ? null : await standingLab(ctx, home, task, deps, deadline)
-    // It runs although `kovo lab stop` was the last word: from now on it is wanted again. Any other start says so itself.
-    if (standing !== null) clearStoppedByUser(home, labProjectName(repo))
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
     const poll = standing !== null
       ? { kind: /** @type {const} */ ('finished'), result: standing }
