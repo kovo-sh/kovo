@@ -14,6 +14,7 @@ import {
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
+import type { UnisolatableReason } from '../auth/isolated-mint-target.ts'
 import type { CredentialGeneration, RefreshTrigger } from '../auth/persona-auth-types.ts'
 import type { BrokerReauthHandler } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
@@ -22,8 +23,8 @@ import type { SecondOrderStore } from './canary-broker-types.ts'
  * `recovered`: retry with `rebuilt` persona headers (`null` = the persona's current credential); `credential`: this
  * recovery `rotated` the login, or the `current` one already postdates the rejected request. `unconfigured`: the
  * broker-wide re-auth has no replayable refresh for the persona. `aborted`: the caller signal fired first, or the
- * re-auth deadline did and the renewal runs on. `failed`: declined (`errorClass` null) or threw (`errorClass` = its
- * secret-free class).
+ * re-auth deadline did and the renewal runs on. `unisolatable`: the persona has no login of its own to replay (`why`).
+ * `failed`: declined (`errorClass` null) or threw (`errorClass` = its secret-free class).
  */
 export type PersonaRecoveryOutcome =
   | {
@@ -33,6 +34,7 @@ export type PersonaRecoveryOutcome =
     }
   | { readonly kind: 'unconfigured' }
   | { readonly kind: 'aborted' }
+  | { readonly kind: 'unisolatable'; readonly why: UnisolatableReason }
   | { readonly kind: 'failed'; readonly errorClass: string | null }
 
 /** A recovery path declined without an error (no liveness template, paced, not dead, no credential to adopt). */
@@ -152,9 +154,9 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
       params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
       loginIn(mintIsolatedSession, params.universe),
     )
-    // A thrown or faulted re-login keeps its error class (audited by the sentinel); `unisolatable` has no clean credential either.
+    // A thrown or faulted re-login keeps its error class (audited by the sentinel); a persona without one says why.
     if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
-    if (reminted.kind !== 'session') return NOT_RECOVERED
+    if (reminted.kind === 'unisolatable') return { kind: 'unisolatable', why: reminted.why }
     const { headers, fresh, mintedAt } = reminted.lookup
     params.clearJarCookies(headers, fresh ? null : mintedAt)
     return recoveredWith(headers, 'rotated')
