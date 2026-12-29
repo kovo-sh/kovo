@@ -434,6 +434,42 @@ test('beside a server DB, SQLite of a service the primary can dial is left out a
   assert.deepEqual(selectForkDbConnections({ conns: [], gaps }), AMBIGUOUS)
 })
 
+test('beside a server DB, a tmpfs in both containers is no mount they share', async () => {
+  const podman = { Type: 'tmpfs', Source: 'tmpfs', Destination: '/tmp', RW: true }
+  const docker = { ...podman, Source: '' }
+  const bare = { Type: 'tmpfs', Destination: '/tmp' }
+  const mariadb: DbConnection = { ...LIVE, engine: 'mariadb' }
+  const gaps = [unobserved('/state/s.db')]
+  for (const server of [LIVE, mariadb])
+    for (const ofPrimary of [podman, docker, bare])
+      for (const ofSidecar of [podman, docker, bare]) {
+        const { selection } = await selectedBeside(
+          [server, SIDECAR_DB],
+          inspectedAs(SIDECAR, 'app-a_default', [ofSidecar, volumeAt('sidecar-data')]),
+          inspectedAs(PRIMARY, 'app-a_default', [volumeAt('app-data'), ofPrimary]),
+        )
+        const expected = { kind: 'selected', sql: { kind: 'sql', connections: [server], gaps } }
+        assert.deepEqual(selection, expected, JSON.stringify([ofPrimary, ofSidecar]))
+      }
+  // Beside those tmpfs mounts, one mount both may have still keeps the file; only the type tells a tmpfs.
+  const unknown = { Type: 'other', Source: '/srv/data', Destination: '/state' }
+  const named = { ...unknown, Source: 'tmpfs' }
+  for (const [ofPrimary, ofSidecar] of [
+    [volumeAt('shared'), volumeAt('shared')],
+    [bindOf('/srv/data'), bindOf('/srv/data')],
+    [bindOf('/srv'), unknown],
+    [unknown, unknown],
+    [named, named],
+  ]) {
+    const { selection } = await selectedBeside(
+      [LIVE, SIDECAR_DB],
+      inspectedAs(SIDECAR, 'app-a_default', [podman, ofSidecar]),
+      inspectedAs(PRIMARY, 'app-a_default', [podman, ofPrimary]),
+    )
+    assert.deepEqual(selection, AMBIGUOUS, JSON.stringify([ofPrimary, ofSidecar]))
+  }
+})
+
 test('beside a server DB, sidecar SQLite on a mount of the primary stays ambiguous', async () => {
   for (const [ofPrimary, ofSidecar] of [
     [volumeAt('shared'), volumeAt('shared')],
@@ -487,6 +523,8 @@ test('beside a server DB, SQLite of a container the engine does not settle stays
     inspectedAs(SIDECAR, 'bridge', 'none'),
     inspectedAs(SIDECAR, 'bridge', [{ Type: 'volume', Destination: '/state' }]),
     inspectedAs(SIDECAR, 'bridge', [{ Type: 'bind', Destination: '/state' }]),
+    inspectedAs(SIDECAR, 'bridge', [{ Type: 'other', Destination: '/state' }]),
+    inspectedAs(SIDECAR, 'bridge', [{ Source: 'tmpfs', Destination: '/tmp' }]),
     { ...apart, Id: '6'.repeat(64), Name: '/other' },
   ]
   for (const sidecar of unreadable) {

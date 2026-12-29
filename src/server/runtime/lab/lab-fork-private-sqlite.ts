@@ -4,7 +4,8 @@
  * one of the app's databases, once a fresh `inspect` of both containers proves all of:
  *
  *   - its container is not the primary;
- *   - they share no volume, and no mount source of one is, holds or lies in a mount source of the other;
+ *   - they share no volume, and no mount source of one is, holds or lies in a mount source of the other (a tmpfs is
+ *     always its container's own);
  *   - each runs in a network namespace whose owner is known, and not in the same one: a backend on
  *     `network_mode: "service:<front>"` may hold the app's own database.
  *
@@ -27,9 +28,9 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 const mountDoc = z
   .object({ Type: z.string(), Name: z.string().optional(), Source: z.string().optional() })
-  // A volume without a name, or a bind without a source, cannot be compared with any other mount.
-  .refine(({ Type, Name, Source }) =>
-    Type === 'volume' ? Boolean(Name) : Type !== 'bind' || Boolean(Source),
+  // A volume without a name, or any other mount but a tmpfs without a source, cannot be compared with another mount.
+  .refine(
+    ({ Type, Name, Source }) => Type === 'tmpfs' || Boolean(Type === 'volume' ? Name : Source),
   )
 
 const reachDoc = z.object({
@@ -73,9 +74,13 @@ async function reachOf(
   }
 }
 
+/** The mounts another container may have too: a tmpfs is its container's own, though Podman gives each one a `Source`. */
+const shareableMounts = ({ mounts }: ContainerReach) =>
+  mounts.filter(({ Type }) => Type !== 'tmpfs')
+
 const sharesMount = (a: ContainerReach, b: ContainerReach): boolean =>
-  a.mounts.some(({ Name: name = '', Source: source = '' }) =>
-    b.mounts.some(
+  shareableMounts(a).some(({ Name: name = '', Source: source = '' }) =>
+    shareableMounts(b).some(
       other =>
         (name !== '' && other.Name === name) ||
         (source !== '' &&
