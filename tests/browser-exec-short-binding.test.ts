@@ -295,6 +295,7 @@ function unattestedVisit(
     documentLoad: sealedLoad(page, `doc-${roleTag}`),
     entry: 'visit',
     renderedMarkupCarriesNonce: false,
+    renderedMarkupTruncated: false,
     stepsCarryNonce: false,
     persona: 'bob',
     roleTag,

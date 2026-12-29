@@ -182,6 +182,7 @@ export function silentSweep(
         attestation: {
           hydration: QUIESCED_HYDRATION,
           renderedMarkupCarriesNonce: twinCalls > 0,
+          renderedMarkupTruncated: false,
           callback:
             twinCalls > 0 ? { frameOrigin: ORIGIN, attestedAtMs: now, frameUrl: served } : null,
           callbackCount: twinCalls,

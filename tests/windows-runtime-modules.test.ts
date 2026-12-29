@@ -24,7 +24,11 @@ interface Result {
 interface Call {
   cmd: string
   args: string[]
-  opts?: { input?: string; env?: Record<string, string> }
+  opts?: {
+    input?: string
+    env?: Record<string, string>
+    feed?: { command: string; args: string[] }
+  }
 }
 interface Ctx {
   exec(cmd: string, args: string[], opts?: Call['opts']): Promise<Result>
@@ -152,7 +156,7 @@ test('the entry module re-exports the moved members, and no part imports it back
     }
   }
   const parts = readdirSync(RUNTIME).filter(name => /^windows-.*\.mjs$/.test(name))
-  assert.equal(parts.length, 5)
+  assert.equal(parts.length, 7)
   for (const part of parts) {
     assert.ok(!readFileSync(join(RUNTIME, part), 'utf8').includes("'./windows.mjs'"), part)
   }
@@ -308,6 +312,7 @@ test('distro: provisioning needs its marker, and an import refuses a path cmd wo
   const result = await distro.importRepo(copied.ctx, 'C:\\src\\my app\\', merge)
   assert.equal(result.kind, 'imported')
   assert.match(result.distroPath ?? '', /^\/var\/lib\/kovo\/apps\/my_app-[0-9a-f]{8}$/)
-  const pack = copied.calls.find(call => call.cmd === 'tar.exe')
+  const pack = copied.calls.find(call => call.opts?.feed !== undefined)?.opts?.feed
+  assert.equal(pack?.command, 'tar.exe')
   assert.deepEqual(pack?.args.slice(-3), ['-C', 'C:\\src\\my app', '.'])
 })

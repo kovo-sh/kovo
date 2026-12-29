@@ -30,6 +30,7 @@ const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
 const { egressOverride, GATE_IMAGE }: any = await cli('lab-egress.mjs')
 const { checkHostClosed, closeLabToHost }: any = await cli('lab-host-wall.mjs')
+const { FILES_HERE }: any = await cli('lab-client-files.mjs')
 const { startLabBuild, stopLabBuild }: any = await cli('lab-build.mjs')
 const { planLabSubnets }: any = await cli('lab-dns.mjs')
 const { bringLabUp }: any = await cli('lab-up-failure.mjs')
@@ -321,6 +322,7 @@ test(
       fakedHosts: [],
       net: plan.subnets.build,
       deadline,
+      files: FILES_HERE,
     }
     const build = await startLabBuild({ ...ctx, platform: process.platform }, engine, where)
     assert.equal(build.kind, 'started', JSON.stringify(build))

@@ -23,6 +23,7 @@ import {
   resolveProviderRuntimePolicy,
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
+import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   compactWireSessionKey,
@@ -181,7 +182,11 @@ async function reserveAttempt(
   const { policy } = resolveAttemptPolicy(settings, scenario, options)
   const { totalMs } = resolveProviderTimeouts(options.timeouts, policy)
   const wireFetch = providerWireFetch(options, testSeams, totalMs)
-  const listed = await dearestListedRates(settings, options.spend.listedRates, wireFetch)
+  // The lookup only ever leaves for OpenRouter: offline it is not sent, and `makeFetch` then refuses the turn itself.
+  const offline = defaultRuntimeEnv().env.KOVO_OFFLINE === '1'
+  const listed = offline
+    ? null
+    : await dearestListedRates(settings, options.spend.listedRates, wireFetch)
   const requestBytes = WIRE_FRAMING_BYTES + Buffer.byteLength(JSON.stringify(transcript), 'utf8')
   const maxUsd = maxCallCostUsd(settings, requestBytes, policy.maxTokens, listed)
   return { hold: await options.spend.reserve(maxUsd, options.signal), listed }

@@ -9,7 +9,8 @@
  * - Several discovered DBs (any servers): all are selected; each server's members map onto that server's clone.
  * - A SQLite DB among several stays ambiguous (a code-configured file is reachable without any env value).
  * - Beside a server DB, a SQLite file is left out only when fresh inspects prove its container shares no mount and no
- *   network namespace with the primary; a shared, joined or unreadable one stays ambiguous.
+ *   network namespace with the primary, which cannot dial it either; a shared, joined, dialable or unreadable one stays
+ *   ambiguous (pmr-7bc3a8fd2a43: its grants would be missing from a read of the whole lab).
  * - Server engines (Postgres, MySQL, MariaDB, mixed) select and fork as cloned servers; a pair whose two sides are
  *   not one server engine (a SQLite fork, a MySQL live forked as MariaDB) cannot be isolated: the rewrite refuses.
  * - Booted-lab discovery never drops a gap: a second live Postgres whose `_FILE` secret is refused (or a run container
@@ -320,8 +321,18 @@ const volumeAt = (name: string) => ({
   Source: `/var/lib/docker/volumes/${name}/_data`,
 })
 const bindOf = (source: string) => ({ Type: 'bind', Source: source, Destination: '/state' })
-const inspectedAs = ({ id, name }: typeof PRIMARY, mode: unknown, mounts: unknown): Inspected => ({
+/** On the network its mode names (a joined namespace has none of its own), unless `settings` says otherwise. */
+const inspectedAs = (
+  { id, name }: typeof PRIMARY,
+  mode: unknown,
+  mounts: unknown,
+  settings: unknown = {
+    Networks: /^(container|ns):/.test(String(mode)) ? {} : { [String(mode)]: {} },
+    Ports: { '8080/tcp': null },
+  },
+): Inspected => ({
   ...{ Id: id, Name: `/${name}`, HostConfig: { NetworkMode: mode }, Mounts: mounts },
+  NetworkSettings: settings,
 })
 
 /** The adapters' selection over an engine that inspects the primary and the sidecar as given (`null`: it faults). */
@@ -352,9 +363,9 @@ test('beside a server DB, SQLite private to an unrelated sidecar is no candidate
   const byName: DbConnection = { ...SIDECAR_DB, container: SIDECAR.name, file: '/state/t.db' }
   for (const server of [LIVE, mariadb])
     for (const [mode, mounts] of [
-      ['app-a_default', [volumeAt('sidecar-data')]],
+      ['app-b_default', [volumeAt('sidecar-data')]],
       ['none', []],
-      ['host', null],
+      ['none', null],
       ['bridge', [bindOf('/srv/sidecar')]],
     ] as const) {
       const sidecar = inspectedAs(SIDECAR, mode, mounts)
@@ -364,10 +375,45 @@ test('beside a server DB, SQLite private to an unrelated sidecar is no candidate
   // A path that only starts with the same letters is another directory.
   const { selection } = await selectedBeside(
     [LIVE, SIDECAR_DB],
-    inspectedAs(SIDECAR, 'bridge', [bindOf('/srv/app-b')]),
+    inspectedAs(SIDECAR, 'app-b_default', [bindOf('/srv/app-b')]),
     inspectedAs(PRIMARY, 'bridge', [bindOf('/srv/app')]),
   )
   assert.deepEqual(selection, selects(LIVE))
+  // Two containers without a network share none, though the engine lists `none` for both.
+  const alone = [inspectedAs(SIDECAR, 'none', []), inspectedAs(PRIMARY, 'none', [])] as const
+  assert.deepEqual((await selectedBeside([LIVE, SIDECAR_DB], ...alone)).selection, selects(LIVE))
+})
+
+test('beside a server DB, SQLite of a service the primary can dial stays ambiguous', async () => {
+  const on = (...networks: string[]) => ({
+    Networks: Object.fromEntries(networks.map(network => [network, {}])),
+  })
+  const published = { '8080/tcp': [{ HostIp: '0.0.0.0', HostPort: '18080' }] }
+  const own = [volumeAt('sidecar-data')]
+  const primary = inspectedAs(PRIMARY, 'app-a_default', [volumeAt('app-data')])
+  for (const [what, sidecar, app] of [
+    ['one compose network', inspectedAs(SIDECAR, 'app-a_default', own), primary],
+    [
+      'a second network of both',
+      inspectedAs(SIDECAR, 'app-b_default', own, on('app-b_default', 'authz')),
+      inspectedAs(PRIMARY, 'app-a_default', [], on('app-a_default', 'authz')),
+    ],
+    ['the sidecar on the host', inspectedAs(SIDECAR, 'host', own), primary],
+    [
+      'the primary on the host',
+      inspectedAs(SIDECAR, 'app-b_default', own),
+      inspectedAs(PRIMARY, 'host', []),
+    ],
+    [
+      'a published port',
+      inspectedAs(SIDECAR, 'app-b_default', own, { ...on('app-b_default'), Ports: published }),
+      primary,
+    ],
+    ['a network the engine does not name', inspectedAs(SIDECAR, 'pasta', own, on()), primary],
+  ] as const) {
+    const { selection } = await selectedBeside([LIVE, SIDECAR_DB], sidecar, app)
+    assert.deepEqual(selection, AMBIGUOUS, what)
+  }
 })
 
 test('beside a server DB, sidecar SQLite on a mount of the primary stays ambiguous', async () => {
@@ -380,7 +426,7 @@ test('beside a server DB, sidecar SQLite on a mount of the primary stays ambiguo
   ]) {
     const { selection } = await selectedBeside(
       [LIVE, SIDECAR_DB],
-      inspectedAs(SIDECAR, 'bridge', [volumeAt('other'), ofSidecar]),
+      inspectedAs(SIDECAR, 'none', [volumeAt('other'), ofSidecar]),
       inspectedAs(PRIMARY, 'bridge', [ofPrimary]),
     )
     assert.deepEqual(selection, AMBIGUOUS, JSON.stringify([ofPrimary, ofSidecar]))
@@ -416,6 +462,8 @@ test('beside a server DB, SQLite of a container the engine does not settle stays
     null,
     { ...apart, HostConfig: {} },
     { ...apart, HostConfig: null },
+    { ...apart, NetworkSettings: null },
+    inspectedAs(SIDECAR, 'bridge', [], { Networks: null }),
     inspectedAs(SIDECAR, '', []),
     inspectedAs(SIDECAR, 7, []),
     inspectedAs(SIDECAR, 'bridge', 'none'),

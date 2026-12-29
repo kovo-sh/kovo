@@ -520,6 +520,8 @@ export interface SettledExchanges {
   readonly truncated: boolean
   /** The answers that began after the last typed value (all of them when none was); not `whole` when one was not recorded. */
   readonly sinceTyped: { readonly exchanges: readonly CapturedExchange[]; readonly whole: boolean }
+  /** The answers that began after the network last changed under the browser; none when it never did. */
+  readonly sinceNetworkChange: readonly CapturedExchange[]
 }
 
 /**
@@ -540,12 +542,15 @@ export function createCustodyExchangeRecorder(): {
   ) => void
   /** What is answered from here on may be the answer to a value just typed. */
   onTyped: () => void
+  /** What is answered from here on owes nothing to the request that a change of the network cost. */
+  onNetworkChange: () => void
   settle: () => Promise<SettledExchanges>
 } {
   const pending: Array<Promise<CapturedExchange | null>> = []
   const refusedLines = new Set<string>()
   let truncated = false
   let typedAt = 0
+  let networkChangedAt: number | null = null
   /** The recorder was full before an answer that came after the last typed value. */
   let missedSinceTyped = false
   let cutOff: () => void = () => {}
@@ -603,6 +608,9 @@ export function createCustodyExchangeRecorder(): {
       typedAt = pending.length
       missedSinceTyped = false
     },
+    onNetworkChange() {
+      networkChangedAt = pending.length
+    },
     onRefused({ method, url }, headers) {
       const origin = URL.parse(url)?.origin ?? url
       const news = headers
@@ -638,6 +646,8 @@ export function createCustodyExchangeRecorder(): {
         return {
           ...{ exchanges: read(settled), truncated },
           sinceTyped: { exchanges: read(last), whole: !missedSinceTyped && !last.includes(null) },
+          sinceNetworkChange:
+            networkChangedAt === null ? [] : read(settled.slice(networkChangedAt)),
         }
       } finally {
         clearTimeout(deadline)

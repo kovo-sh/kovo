@@ -18,7 +18,7 @@
  * A held lock defers only a bounce main can have caused (`redMainHold`): a branch-local static / trailer / diff-scoped
  * pre-enqueue failure repairs at once while main heals (a 6h lock once parked such branches, then the train gated
  * them only to GATE_FAILED on their own error), a whole-tree check asks the main-alone probe, and a fast-test bounce
- * defers only when the lock's structured `failed_tests` names one of its failing files.
+ * defers only when the lock names one of its failing files (`failed_tests` or `held_tests`).
  */
 
 import { recordDispatchRejection } from './dispatch-rejections.mts'
@@ -178,7 +178,7 @@ const listed = (files: readonly string[]): string =>
     : files.join(',')
 
 /**
- * Attribution of one bounce under a held lock. Reads the UNtruncated `preEnqueueFailedFiles` and lock `failed_tests`:
+ * Attribution of one bounce under a held lock. Reads the UNtruncated `preEnqueueFailedFiles` and lock tests:
  * a main-caused failing file at any index defers (only the `why` text is shortened, by `listed`).
  */
 function attributeLockedBounce(

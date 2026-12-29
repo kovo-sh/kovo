@@ -34,6 +34,20 @@ const ASKS_WHILE_TYPING = `<form id="login" method="post" action="/login"><input
   <script>document.querySelector('[name=username]').oninput = () => fetch('/known').then(answer => answer.text())
     .then(rest => { document.getElementById('rest').innerHTML = rest })</script>`
 
+/** It asks the server about the typed name, and shows the password field once that failed. */
+const ASKS_IN_VAIN = `<form id="login"><input name="username" autocomplete="username">
+  <span id="rest"></span><button type="submit">Go</button></form>
+  <script>
+    const form = document.getElementById('login')
+    const PASSWORD = '<input name="password" type="password">'
+    document.querySelector('[name=username]').oninput = () => fetch('/known').catch(() =>
+      setTimeout(() => { document.getElementById('rest').innerHTML = PASSWORD }, 200))
+    form.onsubmit = event => {
+      event.preventDefault()
+      if (form.password) fetch('/login', { method: 'POST', body: new URLSearchParams(new FormData(form)) })
+    }
+  </script>`
+
 export const SCENES = {
   page_dropped: {
     routes: { 'GET /login': { body: FORM }, 'POST /login': LANDED },
@@ -71,6 +85,16 @@ export const SCENES = {
       'POST /report': {},
     },
     dropped: 'POST /login',
+    timeoutMs: 5_000,
+  },
+  /** The page does without what it lost, and the app then judges the password. */
+  password_refused_after_drop: {
+    routes: {
+      'GET /login': { body: ASKS_IN_VAIN },
+      'GET /known': {},
+      'POST /login': { status: 401, json: { error: 'Wrong password' } },
+    },
+    dropped: 'GET /known',
     timeoutMs: 5_000,
   },
   /** Once the page opens at last, its answer leads to an address that Kovo's gate refuses. */

@@ -15,6 +15,7 @@ import { macPaths } from '../../packages/cli/src/runtime/macos-host.mjs'
 import { VM_MANIFESTS } from '../../packages/cli/src/runtime/vm-manifests.mjs'
 import { initialSetupState, saveSetupState } from '../../packages/cli/src/setup-state.mjs'
 import { materializeStack } from '../../packages/cli/src/stack.mjs'
+import { looksAtDrives, NO_DRIVES } from './closed-distro.ts'
 import { startForTest } from './spawn-async.ts'
 
 export const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -306,8 +307,9 @@ function windows(t) {
       // Any command in the distro starts it.
       if (!world.on) world.did.push('the machine started')
       world.on = true
+      if (looksAtDrives(args)) return NO_DRIVES
       if (args.includes('docker')) return docker(args.slice(args.indexOf('docker') + 1))
-      if (input.startsWith('exec 9>')) world.did.push('its Docker stopped')
+      if (String(input).startsWith('exec 9>')) world.did.push('its Docker stopped')
       return ok()
     }
     return (cmd, args, options) => {

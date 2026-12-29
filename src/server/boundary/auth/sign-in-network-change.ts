@@ -18,6 +18,8 @@ export const networkChangedMessage = (loginUrl: string): string =>
 
 export class SignInNetwork {
   readonly #nothingDone: () => boolean
+  /** The browser of the sign-in that is open now: a drop is that browser's alone. */
+  #browser: object | null = null
   #dropped = false
   #mustOpenAgain = Promise.withResolvers<void>()
 
@@ -26,14 +28,27 @@ export class SignInNetwork {
     this.#nothingDone = nothingDone
   }
 
-  /** Follows every page, popup and frame of one browser of the sign-in. Call it before a page goes anywhere. */
-  attach(context: Pick<AuthBrowserContext, 'on'>): void {
+  /**
+   * Follows every page, popup and frame of a fresh browser of the sign-in, and none of the one before: what that one lost
+   * says nothing here. Call it before a page goes anywhere. `onDrop` runs at each drop.
+   */
+  attach(context: Pick<AuthBrowserContext, 'on'>, onDrop: () => void): void {
+    this.#browser = context
+    this.#forget()
     context.on?.('requestfailed', request => {
+      if (this.#browser !== context) return
       if (request.failure?.()?.errorText !== NETWORK_CHANGED) return
       if (!canStopSignIn(request.resourceType?.() ?? 'document')) return
       this.#dropped = true
+      onDrop()
       if (this.#nothingDone()) this.#mustOpenAgain.resolve()
     })
+  }
+
+  #forget(): void {
+    if (!this.#dropped) return
+    this.#dropped = false
+    this.#mustOpenAgain = Promise.withResolvers<void>()
   }
 
   /** The browser dropped a request the sign-in may have needed, since its page was opened for the last time. */
@@ -62,8 +77,7 @@ export class SignInNetwork {
         if (ended.kind === 'failed') throw ended.error
         return ended.value
       }
-      this.#dropped = false
-      this.#mustOpenAgain = Promise.withResolvers<void>()
+      this.#forget()
       startOver()
       console.info(
         JSON.stringify({ type: 'auth.sign_in_page.opened_again', why: 'network_changed' }),

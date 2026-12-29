@@ -296,7 +296,8 @@ export function toBrokerRequest(
     method,
     path: rawPath,
     headers: req.headers,
-    body: req.body ?? null,
+    body: requestBodyTextView(req),
+    multipartParts: req.multipartParts,
     ...(mounts ? { graphqlMountIndex: mounts } : {}),
   })
   if (!wire.ok) throw new SyntheticWireTargetError(wire)

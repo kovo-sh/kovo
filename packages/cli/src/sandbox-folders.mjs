@@ -1,4 +1,5 @@
-// The sandbox shares no folders with the computer. A new one never does (`runtime/macos-folders.mjs`); this brings the sandbox of an
+// The sandbox shares no folders with the computer. A new one never does (`runtime/macos-folders.mjs`, `runtime/windows-folders.mjs`),
+// and on Windows it starts no program of the computer either; this brings the sandbox of an
 // older Kovo there, at the next start of Kovo (setup's start job, `kovo up`). That takes one restart of its machine, so it waits
 // while something runs in it that a restart would interrupt. The labs stop first and come back with a copy of their app, as after
 // `kovo down`: their containers read the app in the shared folder until then.
@@ -58,7 +59,7 @@ async function stopLabs(ctx, config) {
  */
 export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   // Elsewhere there is nothing to look at, and asking for the engine would already open the dashboard's port.
-  if (ctx.platform !== 'darwin') return { kind: 'nothing_to_do' }
+  if (ctx.platform !== 'darwin' && ctx.platform !== 'win32') return { kind: 'nothing_to_do' }
   const { engine } = await stackRuntime(ctx, config)
   const before = await machineFolders(ctx, engine)
   if (before.kind === 'none' || before.kind === 'not_checked') return { kind: 'nothing_to_do' }
@@ -78,7 +79,7 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   onRestart()
   const labRuns = await stopLabs(ctx, config)
   if (labRuns !== null) return leftOpen(labRuns, once)
-  const closed = await closeMachineFolders(ctx)
+  const closed = await closeMachineFolders(ctx, engine)
   if (closed.kind === 'blocked') return { kind: 'failed', reason: redactText(closed.reason), remediation: closed.remediation }
   // Docker starts a lab with a `restart:` policy again by itself, before it has its copy of the app.
   const again = await stopLabs(ctx, config)

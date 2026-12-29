@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 /**
  * @typedef {{ code: number, stdout: string, stderr: string }} ExecResult
- * @typedef {(cmd: string, args: string[], opts?: { input?: string, env?: Record<string, string>, timeoutMs?: number,
- *   onLine?: (line: string) => void }) => Promise<ExecResult>} Exec
+ * @typedef {(cmd: string, args: string[], opts?: { input?: string | Buffer, env?: Record<string, string>, timeoutMs?: number,
+ *   onLine?: (line: string) => void, feed?: import('../feed-input.mjs').Feed, onFed?: (piece: Buffer) => void }) => Promise<ExecResult>} Exec
  * @typedef {{
  *   mkdir(path: string, opts: { recursive: true }): Promise<unknown>,
  *   writeFile(path: string, data: Uint8Array | string): Promise<void>,
@@ -47,6 +47,11 @@ export const blocked = (reason, remediation = [{ title: 'Retry Kovo setup', comm
 
 /** wsl.exe prints UTF-16LE; decoded as UTF-8 that leaves NULs between characters. */
 export const wslText = s => String(s).replaceAll('\0', '').replace(/^\uFEFF/, '')
+/**
+ * The variables `WSLENV` names, without those WSL would translate to a path of a drive (`/p`, `/l`): the distro has no drives, and WSL
+ * would put a warning before the output of every command. @param {string} names
+ */
+export const wslenvWithoutPaths = names => names.split(':').filter(name => name !== '' && !/\/.*[pl]/.test(name)).join(':')
 /** WSL's own bug tracker and log collection, by their links or the English words around them. */
 const WSL_BUG_REPORT = /github\.com\/microsoft\/wsl\b|aka\.ms\/wsllogs|\bfile an issue\b/i
 /**

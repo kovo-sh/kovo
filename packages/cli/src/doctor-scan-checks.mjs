@@ -139,7 +139,10 @@ export async function foldersCheck(ctx, config) {
     case 'none':
       return row(true, PASS, `${machineHere(ctx)} sees no folder of this computer`)
     case 'shared':
-      return row(true, FAIL, `${machineHere(ctx)} sees folders of this computer: ${folders.folders.join(', ')}`,
+      return row(true, FAIL, `${machineHere(ctx)} ${[
+        ...(folders.folders.length > 0 ? [`sees folders of this computer: ${folders.folders.join(', ')}`] : []),
+        ...(folders.programs ? ['can start programs of this computer'] : []),
+      ].join(', and ')}`,
         'Run `kovo up` when no scan is running: it restarts the sandbox once without them and keeps all data.')
     case 'unknown':
       return row(false, WARN, `could not tell: ${redactText(folders.reason)}`, 'Run `kovo setup --json`, then re-run `kovo doctor`.')

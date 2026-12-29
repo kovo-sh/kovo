@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,35 +13,53 @@ import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
-import type { CopyId } from '../src/domain/lab-copies.ts'
+import type { CopyId, LabCopyRefusalKind } from '../src/domain/lab-copies.ts'
 import { isCopyId, isFrozenId, isLabName } from '../src/domain/lab-copies.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import {
   freeBlocks,
   makeClosedNetwork,
+  proveClosed,
 } from '../src/server/runtime/lab-copy-gate/closed-network.ts'
 import { startCopy } from '../src/server/runtime/lab-copy-gate/copy.ts'
 import {
+  answering,
   seesEveryDatabase,
+  serverDigest,
   serverLoginsOf,
   sqliteFilesIn,
   sqliteRows,
+  unlessLocked,
 } from '../src/server/runtime/lab-copy-gate/databases.ts'
 import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import type { Frozen, FrozenPart } from '../src/server/runtime/lab-copy-gate/freeze.ts'
+import { LabCopyGate } from '../src/server/runtime/lab-copy-gate/gate.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
 import { Refused } from '../src/server/runtime/lab-copy-gate/refusal.ts'
+import { namesUnsafeJournal } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
 import { tarFiles } from '../src/server/runtime/lab-copy-gate/tar-files.ts'
 import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
+import type { Log } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
 
 const execFileAsync = promisify(execFile)
 const never = new AbortController().signal
+const refusedAs = (kind: LabCopyRefusalKind) => (err: unknown) =>
+  err instanceof Refused && err.refusal.kind === kind
 
 function scratch(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'copy-gate-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
+}
+
+const identity = (log: Log = () => {}) => ({
+  ...{ gate: 'reach', helperImage: 'helper', log, stopping: never },
+})
+/** What the engine says of a network that is as closed as the gate wants it. */
+const CLOSED = {
+  ...{ Driver: 'bridge', Internal: true, EnableIPv6: false, Containers: {} },
+  Options: { 'com.docker.network.bridge.inhibit_ipv4': 'true' },
 }
 
 /** What a fake answers to one call, told by its method and path; it may hold the response back. */
@@ -105,9 +123,10 @@ const part = (name: 'app' | 'database'): FrozenPart => ({
 })
 const frozenWith = (database: Frozen['database']): Frozen => ({
   ...{ owner: { lab, id }, app: part('app'), port: 3000, database, trees: [], keeper: 'keeper' },
+  recorded: { lab, app: { container: 'c'.repeat(64), port: 3000 }, services: [], kovo: [] },
   memoryBytes: 1,
 })
-const SQLITE = frozenWith({ kind: 'sqlite', files: ['/data/app.db'] })
+const SQLITE = frozenWith({ kind: 'sqlite' })
 const login = { engine: 'postgres', user: 'app', database: 'app', password: null } as const
 const POSTGRES = frozenWith({ kind: 'server', part: part('database'), login, digest: '' })
 
@@ -123,12 +142,14 @@ async function silentCopy(t: TestContext, frozen: Frozen) {
     if (kind === 'exec' && verb === 'start') return asked.resolve()
     if (verb === 'wait') return void waits.set(name, response)
     if (call === 'GET networks') return response.end('[]')
+    if (call.startsWith('GET networks/')) return response.end(JSON.stringify(CLOSED))
     if (verb === 'exec') return response.writeHead(201).end('{"Id":"e1"}')
     const Networks = { [`kovo-copy-${id}-net`]: { IPAddress: '10.220.0.2' } }
     response.end(JSON.stringify({ NetworkSettings: { Networks } }))
   })
-  const shop = new Workshop(engine, new Journal(scratch(t)), 'helper', () => {})
-  const setup = { reachNetwork: 'reach', egressProgram: '', freeMemory: () => Infinity }
+  const shop = new Workshop(engine, new Journal(scratch(t)), identity())
+  const plenty = { freeMemory: () => Infinity, freeDisk: () => Infinity }
+  const setup = { reachNetwork: 'reach', egressProgram: '', ...plenty }
   const caller = new AbortController()
   const copy = startCopy(shop, setup, frozen, copyId, caller.signal)
   copy.catch(() => {})
@@ -141,8 +162,7 @@ async function silentCopy(t: TestContext, frozen: Frozen) {
   return { copy, caller, stop }
 }
 
-const didNotStart = (err: unknown): boolean =>
-  err instanceof Refused && err.refusal.kind === 'copy_did_not_start'
+const didNotStart = refusedAs('copy_did_not_start')
 
 test('a copy is refused when a container of it stops, also while a question to it is still open', async t => {
   for (const [frozen, end] of [
@@ -171,7 +191,7 @@ test('why a lab does not go on yet is logged once, not at every try', async t =>
   })
   const logged: string[] = []
   const log = (event: string, err: unknown): void => void logged.push(`${event}: ${String(err)}`)
-  await new Workshop(engine, new Journal(scratch(t)), 'helper', log).resume(['app'])
+  await new Workshop(engine, new Journal(scratch(t)), identity(log)).resume(['app'])
   assert.equal(tries, 4)
   assert.equal(logged.length, 1)
   assert.match(logged[0] ?? '', /^lab_not_running_yet: .*cannot thaw/)
@@ -219,6 +239,144 @@ test('a block another network took meanwhile is no failure, and any other error 
   refuse = () => (calls++, 500)
   await assert.rejects(makeClosedNetwork(engine, 'two', {}), /500/)
   assert.equal(calls, 1)
+})
+
+test('a network that is not as closed as the gate asked for is refused', async t => {
+  let net: object = CLOSED
+  const engine = await fakeEngine(t, (_call, response) => response.end(JSON.stringify(net)))
+  await proveClosed(engine, 'one')
+  for (const open of [
+    { Internal: false },
+    { EnableIPv6: true },
+    { Options: {} },
+    { Driver: 'macvlan' },
+    { Containers: { a: {} } },
+  ]) {
+    net = { ...CLOSED, ...open }
+    await assert.rejects(proveClosed(engine, 'one'), refusedAs('network_not_closed'))
+  }
+})
+
+/** An engine whose database client answers a statement with what `says` makes of it, or fails with it. */
+class Client extends Engine {
+  readonly says: (sql: string) => { readonly exitCode: number; readonly text: string }
+
+  constructor(says: Client['says']) {
+    super('/none')
+    this.says = says
+  }
+
+  override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
+    const { exitCode, text } = this.says(cmd.at(-1) ?? '')
+    return { exitCode, stdout: exitCode === 0 ? text : '', stderr: exitCode === 0 ? '' : text }
+  }
+}
+const root = { engine: 'mysql', user: 'root', database: 'app', password: '' } as const
+
+test('one thing that cannot be removed keeps nothing else from its removal', async t => {
+  const mine = { 'sh.kovo.lab-copy': lab, 'sh.kovo.lab-copy-gate': 'reach' }
+  const [stuck, lost] = [`kovo-copy-${id}-data0`, `kovo-copy-${id}-data1`]
+  const asked: string[] = []
+  const engine = await fakeEngine(t, (call, response) => {
+    if (call.startsWith('DELETE')) asked.push(call)
+    if (call === `DELETE volumes/${stuck}`) return response.writeHead(409).end('in use')
+    if (call !== 'GET volumes') return response.end('[]')
+    response.end(JSON.stringify({ Volumes: [{ Name: lost, Labels: mine }] }))
+  })
+  const journal = new Journal(scratch(t))
+  journal.making({ kind: 'volume', name: stuck, lab, owner: id })
+  await assert.rejects(new Workshop(engine, journal, identity()).removeEverything(), /all/)
+  assert.deepEqual(asked, [`DELETE volumes/${stuck}`, `DELETE volumes/${lost}`])
+  assert.deepEqual(
+    journal.made.map(({ name }) => name),
+    [stuck],
+  )
+})
+
+test('a gate without a journal writes down which labs it lets go on, before the first one does', async t => {
+  const dir = scratch(t)
+  const [app, ext] = ['c'.repeat(64), 'd'.repeat(64)]
+  const recordFile = join(dir, 'labs.json')
+  const recorded = { lab, app: { container: app, port: 3000 }, services: [], kovo: [ext] }
+  writeFileSync(recordFile, JSON.stringify({ version: 1, labs: [recorded] }))
+  writeFileSync(join(dir, 'journal.json'), '{"paused":["')
+  const socketPath = join(scratch(t), 'engine.sock')
+  const thawed: string[] = []
+  await listenDisposable(
+    fromTest(t),
+    (request, response) => {
+      const [, , , container = '', verb = ''] = (request.url ?? '').split(/[/?]/)
+      if (verb !== 'unpause')
+        return response.end(
+          verb === 'json' && container !== 'json'
+            ? JSON.stringify({ State: { Running: true, Paused: !thawed.includes(container) } })
+            : '[]',
+        )
+      assert.ok(new Journal(dir).paused.includes(container), 'a gate that is killed now finds it')
+      thawed.push(container)
+      response.writeHead(204).end()
+    },
+    { socketPath },
+  )
+  const plenty = { freeMemory: () => Infinity, freeDisk: () => Infinity }
+  const gate = new LabCopyGate({
+    ...{ socketPath, recordFile, stateDir: dir, helperImage: 'helper', log: () => {} },
+    ...{ reachNetwork: 'reach', egressProgram: '', ...plenty },
+  })
+  await gate.recover()
+  assert.deepEqual(thawed.sort(), [app, ext])
+  assert.deepEqual(new Journal(dir).paused, [])
+})
+
+test('a table the login may not read refuses the count of all rows', async () => {
+  const hidden = (sql: string): boolean => sql.includes("CONSTRAINT_NAME = 'PRIMARY'")
+  const engine = new Client(sql => ({
+    exitCode: 0,
+    text: hidden(sql) ? '["secret","id","1"]\n' : '',
+  }))
+  await assert.rejects(serverDigest(engine, 'db', root, never), refusedAs('data_not_all_visible'))
+})
+
+test('a lock that shows only while the rows are read ends the reading', async () => {
+  let looks = 0
+  const engine = new Client(sql => {
+    if (sql.includes('PROCESSLIST')) looks += 1
+    return { exitCode: 0, text: looks > 2 ? '1\n' : '0\n' }
+  })
+  const heldUp = (signal: AbortSignal): Promise<never> =>
+    new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('given up')))
+    })
+  await assert.rejects(unlessLocked(engine, 'db', root, never, heldUp), refusedAs('data_locked'))
+  assert.equal(looks, 3)
+})
+
+test('what a database client says of a row is in no log', async () => {
+  const logged: string[] = []
+  const log: Log = (event, err) => void logged.push(`${event}: ${String(err)}`)
+  for (const [exitCode, text] of [
+    [1, 'ERROR: invalid value "ann@example.com"'],
+    [0, 'ann@example.com, not JSON'],
+  ] as const) {
+    const engine = new Client(() => ({ exitCode, text }))
+    const ask = () => serverDigest(engine, 'db', root, never)
+    await assert.rejects(answering(ask, 'No.', log, never), refusedAs('database_not_answering'))
+  }
+  assert.equal(logged.length, 2)
+  for (const line of logged) assert.doesNotMatch(line, /ann/)
+})
+
+test('a journal mode without a safe middle is seen in the settings of an app', () => {
+  const names = (env: Record<string, string>, Cmd: string[] = []) =>
+    namesUnsafeJournal({
+      ...part('app').original,
+      ...{ env: new Map(Object.entries(env)), config: { Cmd } },
+    })
+  assert.ok(names({ DATABASE_URL: 'file:/data/a.db?_pragma=journal_mode(OFF)' }))
+  assert.ok(names({ SQLITE_JOURNAL_MODE: 'memory' }))
+  assert.ok(names({}, ['serve', '--db=/a.db?_journal_mode=MEMORY&x=1']))
+  assert.ok(!names({ DATABASE_URL: '/data/a.db?journal_mode=WAL', CACHE: 'memory', X: 'off' }))
+  assert.ok(!names({ JOURNAL_MODE: '' }, ['off']))
 })
 
 test('of the logins a lab names, the one that is shown every database is tried first', async () => {

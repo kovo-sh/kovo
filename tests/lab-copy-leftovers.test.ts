@@ -13,7 +13,7 @@ import { isCopyId, isLabName } from '../src/domain/lab-copies.ts'
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { Journal } from '../src/server/runtime/lab-copy-gate/journal.ts'
-import { Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
+import { GATE_LABEL, Workshop } from '../src/server/runtime/lab-copy-gate/workshop.ts'
 import { fromTest } from './helpers/disposable.ts'
 
 const { LAB_COPY_LABEL, removeCopyPieces } = await import(
@@ -33,18 +33,21 @@ async function keepingEngine(t: TestContext) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const socketPath = join(dir, 'engine.sock')
   let things: Thing[] = []
+  const networks = new Map<string, string>()
   await listenDisposable(
     fromTest(t),
     (request, response) => {
       const url = new URL(request.url ?? '', 'http://engine')
       const what = url.pathname.split('/')[2] ?? ''
-      if (request.method === 'GET') return void response.end('[]')
+      if (request.method === 'GET')
+        return void response.end(networks.get(url.pathname.split('/')[3] ?? '') ?? '[]')
       let text = ''
       request.on('data', chunk => (text += String(chunk)))
       request.on('end', () => {
         const body = JSON.parse(text) as { Name?: string; Labels?: Labels }
         const name = body.Name ?? url.searchParams.get('name') ?? url.searchParams.get('repo') ?? ''
         const kind = what === 'commit' ? 'image' : what.slice(0, -1)
+        if (kind === 'network') networks.set(name, text)
         things.push({ kind, name, labels: body.Labels ?? {} })
         response.writeHead(201).end('{}')
       })
@@ -63,7 +66,10 @@ async function keepingEngine(t: TestContext) {
     const labelled = things.filter(one => one.kind === kind && LAB_COPY_LABEL in one.labels)
     return ok(labelled.map(one => `${one.name} ${one.labels[LAB_COPY_LABEL]}\n`).join(''))
   }
-  const shop = new Workshop(new Engine(socketPath), new Journal(dir), 'helper', () => {})
+  const shop = new Workshop(new Engine(socketPath), new Journal(dir), {
+    ...{ gate: 'reach', helperImage: 'helper', log: () => {} },
+    stopping: new AbortController().signal,
+  })
   return { shop, docker, things: () => things }
 }
 
@@ -90,7 +96,9 @@ test('every kind of piece the gate makes is found by its lab and removed, withou
     'volume',
   ])
   const container = all.find(({ kind, name }) => kind === 'container' && name.endsWith('a-app'))
-  assert.deepEqual(container?.labels, { own: '', [LAB_COPY_LABEL]: ours })
+  assert.deepEqual(container?.labels, {
+    ...{ own: '', [LAB_COPY_LABEL]: ours, [GATE_LABEL]: 'reach' },
+  })
 
   assert.deepEqual(await removeCopyPieces(docker, async (lab: string) => lab === ours), {
     kind: 'done',

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { FILES_HERE } from '../packages/cli/src/lab-client-files.mjs'
 import { removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
@@ -102,6 +103,7 @@ async function stage(t, docker, ref, home = temp(t)) {
     home,
     project: PROJECT,
     plan: plan(ref),
+    files: FILES_HERE,
   })
   return { result, home }
 }

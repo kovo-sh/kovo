@@ -41,7 +41,7 @@
  * cap) and `emptyQueueMs` (slots under it, nothing queued nor being pulled). The gate source
  * prints it once as `GATE_POOL_TIMING {json}` and stamps every marker with ` t=<ms since the first next()>` (the
  * pool's start), appended last so field-position parsers keep working. The record's `hostSlots` is the host slot pool
- * at that moment (capacity now / lowest, and what a landing gate left out). Telemetry only: it never steers the pool.
+ * at that moment (capacity now / lowest, and what a merge gate left out). Telemetry only: it never steers the pool.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'

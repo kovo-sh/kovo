@@ -6,7 +6,7 @@
  * settlement path).
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -494,6 +494,58 @@ describe('coding swarm seam bridge: kernel port', () => {
       assert.equal(h.sunk.length, before + 1)
       assert.match(h.sunk.at(-1)!.artifact.title, /cross_tenant_read/)
     }
+    await bridge.close()
+  })
+
+  it('a confirmed finding names the function that answered it, from the routes and the graph of this run', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'seam-bridge-repo-'))
+    dirs.push(repo)
+    const routes = [
+      'export function mount(router) {',
+      "  router.get('/api/records/:id', (req, res) => {",
+      '    res.json(records.get(req.params.id))',
+      '  })',
+      '}',
+    ]
+    writeFileSync(join(repo, 'records.mjs'), `${routes.join('\n')}\n`)
+    const pool: WorkerShellPool = {
+      acquire: async () => assert.fail('no shell is opened'),
+      stats: () => ({ live: 0, idle: 0, waiting: 0, created: 0, dedicated: 0 }),
+      close: async () => undefined,
+    }
+    const h = harness({ transport: recordStoreTransport(), pool })
+    const seam = cast<V9Option7ExecutionSeam>({
+      ...h.seam,
+      v9RepoDir: repo,
+      swarmRuntime: { ...h.seam.swarmRuntime, mountedRepos: ['acme/records'] },
+    })
+    const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-1' })
+    const { workspaces, surfaceLedger } = bridge.runtime
+    assert.equal(workspaces.kind, 'provisioned')
+    // The first workspace prepares the shared plane, with the graph on it.
+    if (workspaces.kind === 'provisioned') await workspaces.open('w1', new AbortController().signal)
+    assert.equal(bridge.snapshot().counters['surface.code_graph.built'], 1)
+    const route = { origin: ORIGIN, method: 'GET', path: '/api/records/:id' }
+    surfaceLedger.recordSourceHandler(route, 'records.mjs:3')
+    const out = await bridge.runtime.kernel.runProofScript({
+      ...{ oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101' },
+      script: `
+        const canary = kovo.mint('victimCanary');
+        const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }));
+        const rec = (await created.json());
+        await kovo.users.anon.fetch('/api/records', { method: 'POST', json: { note: 'draft' } });
+        await kovo.user('peer').fetch('/api/records/' + rec.id);
+        await kovo.probe(() => kovo.users.anon.fetch('/api/records/' + rec.id));
+      `,
+    })
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.deepEqual(h.sunk[0]!.finding.codeLocations, [
+      {
+        ...{ repo: 'acme/records', file: 'records.mjs', startLine: 2, endLine: 4 },
+        label: 'the function that answers this page',
+      },
+    ])
+    assert.equal(bridge.snapshot().counters['finding.place_named'], 1)
     await bridge.close()
   })
 

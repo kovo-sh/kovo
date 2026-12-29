@@ -113,6 +113,7 @@ function factsOf(href: string, html: string, armed: string, atMs: number): Armed
   return {
     hydration: QUIESCED_HYDRATION,
     renderedMarkupCarriesNonce: callbackCount > 0,
+    renderedMarkupTruncated: false,
     callback:
       callbackCount > 0 ? { frameOrigin: ORIGIN, attestedAtMs: atMs, frameUrl: href } : null,
     callbackCount,
@@ -528,13 +529,23 @@ describe('B4 inert control as the clean twin of a round that tagged none', () =>
 
 describe('the reflection fact of a silent probe', () => {
   it('rides the round facts and the stored capsule, and alone decides whether the code vetoes', async () => {
-    for (const renderedMarkupCarriesNonce of [true, false]) {
+    const cases = [
+      { carries: true, truncated: false, reflection: 'live_markup', vetoes: 0 },
+      { carries: true, truncated: true, reflection: 'live_markup', vetoes: 0 },
+      { carries: false, truncated: false, reflection: 'absent', vetoes: 1 },
+      // The host read only part of the page: a nonce it did not find is never sealed as absent.
+      { carries: false, truncated: true, reflection: 'unattested', vetoes: 0 },
+    ] as const
+    for (const { carries, truncated, reflection, vetoes } of cases) {
       const { state } = untwinnedRound('guarded')
       const [executed] = state.browserAttestations
       const nonce = state.browserExecNonces[0]!.nonce
       assert.ok(executed)
       const quiet = factsOf(executed.navigatedUrls[0], '', nonce, executed.startedAtMs)
-      state.browserAttestations[0] = { ...executed, ...quiet, renderedMarkupCarriesNonce }
+      state.browserAttestations[0] = {
+        ...{ ...executed, ...quiet },
+        ...{ renderedMarkupCarriesNonce: carries, renderedMarkupTruncated: truncated },
+      }
       const empty: PageModel = { stored: new Map(), search: 'reflects', sticky: null }
       visit(state, empty, '/search', 'control', nonce)
 
@@ -546,24 +557,30 @@ describe('the reflection fact of a silent probe', () => {
         },
       })
       const sealed = sealBrowserExecRound(state, { oracle: 'xss_reflected', script: '' }, HOST)
-      const out = settleSealedBrowserExec(sealed, (request, reflection) => {
+      const out = settleSealedBrowserExec(sealed, (request, sealedReflection) => {
         const verdict = HOST.evaluate(request)
-        taps.onCausalProofEvaluated(request, verdict, reflection)
+        taps.onCausalProofEvaluated(request, verdict, sealedReflection)
         return verdict
       })
       await settled()
 
       assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-      assert.deepEqual(out.facts, { kind: 'probe_silence', renderedMarkupCarriesNonce })
+      const stated = { live_markup: 'true', absent: 'false', unattested: 'unknown' }[reflection]
+      assert.ok(String(out.hint).includes(`rawReflection=${stated}`), String(out.hint))
+      assert.deepEqual(
+        out.facts,
+        reflection === 'unattested'
+          ? undefined
+          : { kind: 'probe_silence', renderedMarkupCarriesNonce: carries },
+      )
       const snapshot = parseKernelInputSnapshot(rows[0]!)
       assert.ok(snapshot?.causal)
-      const reflection = renderedMarkupCarriesNonce ? 'live_markup' : 'absent'
       assert.equal(snapshot.nonceReflection, reflection)
       const { leads, wireVetoes } = selectWireLeads({
         rows: [{ id: 'kis-1', snapshot }],
         confirmed: [],
       })
-      assert.deepEqual([leads.length, wireVetoes.length], [0, renderedMarkupCarriesNonce ? 0 : 1])
+      assert.deepEqual([leads.length, wireVetoes.length], [0, vetoes])
     }
   })
 })

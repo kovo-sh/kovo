@@ -62,7 +62,7 @@ export interface LabCopyDatabase {
   readonly name: string
   readonly catalog: LabCopyCatalog
   readonly tables: readonly LabCopyTable[]
-  /** Tables the database names but does not let the lab's own login read. */
+  /** Tables the database names but does not let the login read. A lab that has one is not frozen. */
   readonly unreadable: readonly string[]
 }
 
@@ -86,12 +86,21 @@ export type LabCopyRefusalKind =
   | 'setting_not_copied'
   | 'unsafe_name'
   | 'database_not_answering'
+  /** No login the lab names is shown everything, so nobody can tell whether a copy holds it all. */
+  | 'data_not_all_visible'
+  /** The app was stopped while it held a table back, so its rows cannot be counted before it goes on. */
+  | 'data_locked'
+  /** A SQLite file is broken, or its app writes in a way that leaves no safe moment to copy it. */
+  | 'data_unsafe_to_copy'
   /** Something else let a container of the lab go on, or restarted it, while its data was copied. */
   | 'pause_broken'
   /** The copy does not hold what the original held. */
   | 'copy_differs'
   | 'copy_did_not_start'
   | 'too_little_memory'
+  | 'too_little_disk'
+  /** The engine did not make the copy's network as closed as it was told to. */
+  | 'network_not_closed'
   | 'engine_error'
 
 /** `reason` is one plain sentence of the gate's own; it never quotes the lab or the request. */
@@ -106,6 +115,8 @@ export type LabCopyAnswer =
       /** How long the lab stood still. */
       readonly pausedMs: number
       readonly copiedBytes: number
+      /** Folders the app keeps in memory only: no copy has what is in them. The lab's own text: untrusted. */
+      readonly startsEmpty: readonly string[]
     }
   | {
       readonly kind: 'copied'
@@ -116,7 +127,7 @@ export type LabCopyAnswer =
   | {
       readonly kind: 'rows'
       readonly databases: readonly LabCopyDatabase[]
-      /** False: the server shows its login only some databases, so there may be others that `databases` does not name. */
+      /** False: the server shows its login only a part, so there may be databases, tables or columns that are not here. */
       readonly everyDatabase: boolean
     }
   | { readonly kind: 'removed' }

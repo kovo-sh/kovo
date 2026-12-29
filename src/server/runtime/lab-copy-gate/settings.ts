@@ -10,7 +10,7 @@
  *   egressFile      the file `lab-egress/gate.mjs`
  *   reachNetwork    the internal network the server reaches copies on
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, statfsSync } from 'node:fs'
 import { freemem } from 'node:os'
 import type { GateSetup } from './gate.ts'
 import { asRecord, asText } from './refusal.ts'
@@ -26,6 +26,12 @@ export interface GateSettings {
 const log: Log = (event, err) => {
   const causes = err instanceof AggregateError ? err.errors.map(String) : []
   process.stderr.write(`${JSON.stringify({ kovoCopyGate: event, error: String(err), causes })}\n`)
+}
+
+/** Bytes free on the disk that holds `folder`. */
+function freeOn(folder: string): number {
+  const { bavail, bsize } = statfsSync(folder)
+  return bavail * bsize
 }
 
 export function readSettings(file: string): GateSettings {
@@ -47,6 +53,8 @@ export function readSettings(file: string): GateSettings {
       reachNetwork: setting('reachNetwork'),
       // What the machine could still give (`MemAvailable`): a container sees the memory of its engine's machine here.
       freeMemory: freemem,
+      // The journal is on a volume, and so is the data of every copy.
+      freeDisk: () => freeOn(setting('stateDir')),
       log,
     },
   }

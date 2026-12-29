@@ -495,6 +495,8 @@ test('Windows: compose runs inside the kovo WSL distro and the Windows DOCKER_CO
   await stack.runCompose(ctx, config, ['build'])
   const [call] = calls
   assert.equal(call.command, 'wsl')
-  assert.deepEqual(call.args.slice(0, 5), ['-d', 'kovo', '--exec', 'docker', 'compose'])
+  assert.deepEqual(call.args, [
+    ...['-d', 'kovo', '--cd', config.home, '--exec', 'docker', 'compose', 'build'],
+  ])
   assert.equal(call.options.env.WSLENV, 'FOO')
 })

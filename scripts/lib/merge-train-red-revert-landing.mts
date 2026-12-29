@@ -30,7 +30,7 @@ import { spawnGroup } from './merge-queue-consumer.mts'
 import { type GitRun, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { parseRedLock } from './merge-train-red-lock.mts'
+import { namedReds, parseRedLock } from './merge-train-red-lock.mts'
 import {
   type MergeOutcomeState,
   type SettledMerge,
@@ -242,8 +242,8 @@ export async function proveOwedRedLock(
   try {
     const lock = readRedLock(d.lockFile)
     if (!lock || !ciHealMayWaiveRedLock(lock)) return false
-    const named = parseRedLock(lock.text)
-    if (!named.failedTests.length && !named.failedJobs.length) return false
+    const named = namedReds(parseRedLock(lock.text))
+    if (!named.tests.length && !named.jobs.length) return false
     const fault = d.push ? fetchBase(d.repo, d.base) : null
     const head: BaseHead =
       fault === null ? baseHead(d.repo, d.base, d.push) : { kind: 'unknown', detail: fault }

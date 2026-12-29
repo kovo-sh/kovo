@@ -32,8 +32,9 @@
  *     killed re-run leaves its files unknown (the next classify re-runs them), and a gate whose failures are all
  *     red/flaky-or-unknown on base (>= 1 unknown) is `inconclusive`, never branch blame.
  *   - writeMainRedLock(): stamps `main-red.lock` through main-red-lock-ownership.mts with
- *     `source=merge_batch_main_red`, `sha=<base>` and the structured `failed_tests=` fields (redLockFields), removed
- *     only by a PASS landing (--clear-red-lock); a lock another writer owns (manual / CI) is never overwritten.
+ *     `source=merge_batch_main_red`, `sha=<base>` and the structured `failed_*` / `held_*` fields (restampedRedFields),
+ *     removed only once all it names passes (main-red-lock-proof.mts); a lock another writer owns (manual / CI) is never
+ *     overwritten.
  */
 import { readFileSync } from 'node:fs'
 import { readGateLog } from './merge-batch-gate-log.mts'
@@ -59,7 +60,7 @@ import {
   inconclusive,
 } from './merge-infra-verdict.mts'
 import { type FailedCases, scopedRerunCases } from './scoped-rerun-verdict.mts'
-import { gateFailFile, redLockFields, withHeldReds } from './merge-train-red-lock.mts'
+import { gateFailFile, restampedRedFields } from './merge-train-red-lock.mts'
 import type { PoolOutcome, SchedulerSpawn } from './post-job-remote-offload.mts'
 import { foldFlakyLedger, readFlakyRows } from './flaky-test-ledger.mts'
 import {
@@ -757,30 +758,31 @@ export function lockRedBase(
  * Stamp `main-red.lock` for a base SHA whose tests are red on their own, never over a lock someone else owns:
  * main-red-lock-ownership.mts `stampRedLock(…, 'refresh-own')` creates the lock (create-only link, fresh `lockId=`)
  * or rewrites an existing `merge_batch_main_red` lock keeping its id (red-revert's `--clear-red-lock-if <lockId>`
- * stays valid across the re-stamp) and every test and check it already names: this gate hit only some of them, and only
- * a proof on the current head drops them (main-red-lock-proof.mts, all at once). A lock of any other source (manual
+ * stays valid across the re-stamp) and, as `held_*`, every test and check it already names that this gate did not see red:
+ * only a proof on the current head drops them (main-red-lock-proof.mts, all at once). A lock of any other source (manual
  * `--set-red-lock`, `ci_check` / `ci_auto_heal`) stays byte-identical and is reported as `MAIN_RED_LOCK_KEPT` on stderr:
  * main is locked either way, and red-revert only reverts its own.
  */
-export function writeMainRedLock(
-  lockFile: string,
-  req: {
-    readonly base: string
-    readonly baseSha: string
-    readonly tests: readonly string[]
-    readonly checks: readonly string[]
-    readonly at: string
-  },
-): void {
+export function writeMainRedLock(lockFile: string, req: MainRedStamp): void {
+  const r = stampRedLock(lockFile, held => mainRedLockBody(req, held), 'refresh-own')
+  if (r.outcome === 'kept') keptForeignLock(lockFile, r.lock.source)
+}
+
+export interface MainRedStamp extends RedOnBase {
+  readonly base: string
+  readonly baseSha: string
+  readonly at: string
+}
+
+/** The lock text (without its id) of `req`'s reds on `baseSha`, stamped over the lock text `held` ('' : none). */
+export function mainRedLockBody(req: MainRedStamp, held: string): string {
   const what = [
     ...(req.tests.length ? [`${req.tests.length} gate-failing test(s)`] : []),
     ...(req.checks.length ? [`${req.checks.length} gate check(s)`] : []),
   ].join(' and ')
   const reason = `merge-batch MAIN_RED: ${what} also fail on ${req.base}@${req.baseSha.slice(0, 8)}`
   const head = `locked_at=${req.at}\nbase=${req.base}\nsha=${req.baseSha}\nreason=${reason}\nsource=${MAIN_RED_LOCK_SOURCE}\n`
-  const body = (held: string) => head + redLockFields({ ...withHeldReds(held, req), error: '' })
-  const r = stampRedLock(lockFile, body, 'refresh-own')
-  if (r.outcome === 'kept') keptForeignLock(lockFile, r.lock.source)
+  return head + restampedRedFields(held, req)
 }
 
 function keptForeignLock(lockFile: string, source: string): void {

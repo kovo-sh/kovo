@@ -18,7 +18,7 @@
 // Everything is removed after the builds except the builder's cache volume, so a later build reuses the finished steps
 // (their layers, never a route out: every boot creates the network, gate and builder anew). `kovo lab down` keeps it too;
 // `kovo lab down --purge` and `kovo uninstall` remove it.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BUILD_LABEL, buildGateName, gateEvents, startBuildGate, stopBuildGate } from './lab-egress.mjs'
@@ -84,12 +84,13 @@ const buildkitdConfig = net => `[dns]\n  nameservers = [${JSON.stringify(net.gat
  * Create the sealed build network, its gate and the builder. On failure nothing is left running.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} ctx @param {LabEngine} engine
  * @param {{ project: string, externalServices: ExternalService[], reach: import('./lab-build-hosts.mjs').BuildReach,
- *   fakedHosts: string[], net: LabNet, deadline: number, composeVersion: string }} where `net`: the build /24
+ *   fakedHosts: string[], net: LabNet, deadline: number, composeVersion: string,
+ *   files: import('./lab-client-files.mjs').ClientFiles }} where `net`: the build /24
  *   (`planLabSubnets`); `reach`: what only the build may reach; `fakedHosts`: hosts the build gate blocks (`startBuildGate`);
  *   `composeVersion`: what the Compose that will run the build says its version is
  * @returns {Promise<LabBuild>}
  */
-export async function startLabBuild(ctx, engine, { project, externalServices, reach, fakedHosts, net, deadline, composeVersion }) {
+export async function startLabBuild(ctx, engine, { project, externalServices, reach, fakedHosts, net, deadline, composeVersion, files }) {
   const network = buildNetwork(project)
   const builder = builderName(project)
   const buildx = await engine.docker(['buildx', 'version'])
@@ -136,6 +137,8 @@ export async function startLabBuild(ctx, engine, { project, externalServices, re
   try {
     try {
       writeFileSync(config, buildkitdConfig(net), { mode: 0o600 })
+      const given = await files.give(dir)
+      if (given.kind === 'failed') throw new Error(given.reason)
     } catch (err) {
       made = { code: 1, stdout: '', stderr: `could not write its buildkitd config in ${dir}: ${err.message}` }
     }
@@ -146,7 +149,7 @@ export async function startLabBuild(ctx, engine, { project, externalServices, re
       '--buildkitd-flags=--oci-worker-net=host', '--buildkitd-config', config, '--bootstrap',
     ])
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    await files.clear(dir)
   }
   if (made.code !== 0) {
     await engine.docker(['buildx', 'rm', '--keep-state', builder])

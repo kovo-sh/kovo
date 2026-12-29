@@ -71,6 +71,16 @@ test("a true refusal of Kovo's gate is told as that, also after the page was ope
   assert.doesNotMatch(ended.message, /network/)
 })
 
+test('a password the app refuses after the change is told as refused', async t => {
+  const seen = await onChangingNetwork(t, 'password_refused_after_drop')
+  if (seen === undefined) return
+  assert.deepEqual([seen.asked, seen.writes], [['GET /login', 'POST /login'], ['POST /login']])
+  const { ended } = seen
+  assert.ok(ended.kind === 'failed')
+  assert.deepEqual([ended.code, ended.cause], ['INVALID_CREDENTIALS', 'error_answer'])
+  assert.doesNotMatch(ended.message, /network/)
+})
+
 /** A sign-in whose every opening of the page loses a request for the next reason of `reasons`, and at last none. */
 async function openings(
   reasons: readonly string[],
@@ -81,9 +91,12 @@ async function openings(
   await network.whileItHolds(
     async () => {
       let fail: (request: unknown) => void = () => undefined
-      network.attach({
-        on: (_event: string, listener: typeof fail) => void (fail = listener),
-      } as unknown as AuthBrowserContext)
+      network.attach(
+        {
+          on: (_event: string, listener: typeof fail) => void (fail = listener),
+        } as unknown as AuthBrowserContext,
+        () => undefined,
+      )
       const errorText = reasons[opened++]
       if (errorText !== undefined)
         fail({ failure: () => ({ errorText }), resourceType: () => resourceType })
@@ -115,6 +128,29 @@ test('a dropped image costs the sign-in nothing', async () => {
 test('once something was done, the page is not opened again and the change stays known', async () => {
   const { opened, network } = await openings([CHANGED], { nothingDone: false })
   assert.deepEqual([opened, network.dropped()], [1, true])
+})
+
+test('what one browser lost says nothing of the next one, however late it is told', () => {
+  const network = new SignInNetwork(() => false)
+  const open = () => {
+    let fail: (request: unknown) => void = () => undefined
+    network.attach(
+      {
+        on: (_event: string, listener: typeof fail) => void (fail = listener),
+      } as unknown as AuthBrowserContext,
+      () => undefined,
+    )
+    return () => fail({ failure: () => ({ errorText: CHANGED }), resourceType: () => 'fetch' })
+  }
+  const first = open()
+  first()
+  assert.equal(network.dropped(), true)
+  const second = open()
+  assert.equal(network.dropped(), false)
+  first()
+  assert.equal(network.dropped(), false)
+  second()
+  assert.equal(network.dropped(), true)
 })
 
 const APP = 'http://app-a:3000'

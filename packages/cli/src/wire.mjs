@@ -242,6 +242,7 @@ export const SERVER_FNS = Object.freeze({
   exportSarifAction: fn('src/actions.ts', 'GET'),
   findingReproductionsAction: fn('src/actions.ts', 'GET'),
   triageFindingAction: fn('src/actions-triage.ts', 'POST'),
+  listVerificationLeadsAction: fn('src/actions-triage.ts', 'GET'),
   saveModel: fn('src/actions.ts', 'POST'),
   testModel: fn('src/actions.ts', 'POST'),
   checkScanWorker: fn('src/actions.ts', 'POST'),

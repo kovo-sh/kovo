@@ -12,7 +12,8 @@
  *   at a time, so that none can take a cookie another one's answer has just set.
  *
  * A frame of another site has a process of its own, and its session tells what the page's does not (`sign-in-frame-targets.ts`).
- * A request that neither the page nor a frame of it told of, once each has had its turn, is refused (a popup's request).
+ * A request that neither the page nor a frame of it told of, once each has had its turn or the time limit is over, is refused
+ * (a popup's request).
  */
 import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
@@ -169,7 +170,7 @@ export class ListedHostGate {
     const session = this.#session
     if (session === null || networkId === undefined) return UNTOLD
     // The page tells of a request before the browser asks here about it, but a busy machine may bring that word later.
-    if (!this.#started.has(networkId)) await Promise.all([...this.#sessions].map(pageTurn))
+    if (!this.#started.has(networkId)) await this.#hearSessions(networkId)
     const start = this.#started.get(networkId)
     if (start === undefined) return UNTOLD
     if (start.scripted) return BY_SCRIPT
@@ -182,6 +183,16 @@ export class ListedHostGate {
         ...(partitionKey === undefined ? {} : { partitionKey }),
       })
     return null
+  }
+
+  /** Until a session tells of the request or each one has had its turn; a page may never yield, so no longer than the limit. */
+  async #hearSessions(networkId: string): Promise<void> {
+    let heard = false
+    void Promise.all([...this.#sessions].map(pageTurn)).then(() => {
+      heard = true
+      this.#wake()
+    })
+    await this.#until(() => heard || this.#started.has(networkId), this.#timeoutMs)
   }
 
   /** The hop has its answer's head, or never gets one. */

@@ -14,11 +14,11 @@ import {
   CPU_SAMPLE_MS,
   createHostSlotCapacity,
   createOutrankedCpu,
+  GATE_SCOPE_CPU_WEIGHT,
   gateCpuRank,
   hostTestSlotCount,
   type HostSlotReading,
   hostTestSlots,
-  LANDING_SCOPE_CPU_WEIGHT,
   type LoadSample,
   main,
   type OutsideLoadProbe,
@@ -258,13 +258,18 @@ function cgroupTree(scopeWeight: number | null) {
   return { root, kovo, usage, rank }
 }
 
-test('only a merge gate in the landing lane outranks lower-priority work', () => {
-  const landing = cgroupTree(LANDING_SCOPE_CPU_WEIGHT)
-  assert.deepEqual(landing.rank(), { kind: 'landing', kovoDir: join(landing.root, landing.kovo) })
-  assert.equal(landing.rank({ KOVO_GATE_SHARD_CHILD: '1' }).kind, 'landing')
+test('only a merge gate in a gate lane outranks lower-priority work', () => {
+  const landing = cgroupTree(GATE_SCOPE_CPU_WEIGHT.landing)
+  assert.deepEqual(landing.rank(), {
+    ...{ kind: 'ranked', lane: 'landing' },
+    kovoDir: join(landing.root, landing.kovo),
+  })
+  assert.equal(landing.rank({ KOVO_GATE_SHARD_CHILD: '1' }).kind, 'ranked')
+  const second = cgroupTree(GATE_SCOPE_CPU_WEIGHT.speculative).rank()
+  assert.equal(second.kind === 'ranked' && second.lane, 'speculative')
   assert.deepEqual(landing.rank({}), { kind: 'none' }, 'no merge gate')
   const why = (r: ReturnType<typeof gateCpuRank>) => (r.kind === 'unranked' ? r.why : r.kind)
-  assert.equal(why(cgroupTree(250).rank()), 'not the landing lane: cpu.weight=250')
+  assert.equal(why(cgroupTree(100).rank()), 'no gate lane has cpu.weight=100')
   assert.equal(why(cgroupTree(null).rank()), 'cgroup unreadable: ENOENT')
   const elsewhere = `${landing.kovo}/kovo-advisory.slice/run-2.scope`
   assert.equal(why(landing.rank(undefined, elsewhere)), 'not in kovo-gates.slice')
@@ -273,7 +278,7 @@ test('only a merge gate in the landing lane outranks lower-priority work', () =>
   assert.equal(why(landing.rank()), 'kovo-gates.slice cpu.weight=100')
 })
 
-test('the landing weight is the one the lane helper sets, and no other lane has it', async t => {
+test('the scope weights are the ones the lane helper sets, and advisory has neither', async t => {
   const plan = async (lane: string) => {
     const helper = join(ROOT, 'scripts/lib/gate-priority-lane.sh')
     const { stdout } = await spawnAsync(t, 'bash', [helper, '--plan', lane], {
@@ -282,15 +287,15 @@ test('the landing weight is the one the lane helper sets, and no other lane has 
     })
     return / slice=(\S+) .* CPUWeight=(\d+) /.exec(stdout)?.slice(1)
   }
-  const landing = String(LANDING_SCOPE_CPU_WEIGHT)
-  assert.deepEqual(await plan('landing'), ['kovo-gates.slice', landing])
-  for (const lane of ['speculative', 'advisory']) assert.notEqual((await plan(lane))?.[1], landing)
+  for (const [lane, weight] of Object.entries(GATE_SCOPE_CPU_WEIGHT))
+    assert.deepEqual(await plan(lane), ['kovo-gates.slice', String(weight)])
+  assert.equal((await plan('advisory'))?.[0], 'kovo-advisory.slice')
   const lighter = KOVO_CHILD_SLICE_WEIGHTS.filter(w => w.slice !== 'kovo-gates.slice')
   assert.ok(lighter.every(w => w.CPUWeight < GATES_CPU_WEIGHT))
 })
 
 test('the outranked slices are metered from the first sample, across a slice that comes and goes', () => {
-  const tree = cgroupTree(LANDING_SCOPE_CPU_WEIGHT)
+  const tree = cgroupTree(GATE_SCOPE_CPU_WEIGHT.landing)
   tree.usage('kovo-workers.slice', 1000)
   const cpu = createOutrankedCpu(tree.rank())
   assert.equal(
@@ -315,16 +320,21 @@ test('the outranked slices are metered from the first sample, across a slice tha
 
 test('a merge gate says which rule its capacity followed; other runs say nothing', onLinux, () => {
   const env = () => ({ KOVO_CACHE_DIR: tempDir(), KOVO_MERGE_GATE: '1' })
-  const tree = cgroupTree(LANDING_SCOPE_CPU_WEIGHT)
+  const tree = cgroupTree(GATE_SCOPE_CPU_WEIGHT.landing)
   const landing = hostTestSlots(env(), tree.rank())
   landing.read()
   assert.notEqual(landing.sharedCapacity, null)
   assert.equal(landing.rankStats()?.rule, 'landing')
-  const speculative = hostTestSlots(env(), cgroupTree(250).rank())
-  assert.equal(speculative.sharedCapacity, null)
-  assert.deepEqual(speculative.rankStats(), {
+  const speculative = hostTestSlots(env(), cgroupTree(GATE_SCOPE_CPU_WEIGHT.speculative).rank())
+  assert.deepEqual(
+    [speculative.lane, speculative.rankStats()?.rule],
+    ['speculative', 'speculative'],
+  )
+  const unproven = hostTestSlots(env(), cgroupTree(100).rank())
+  assert.deepEqual([unproven.sharedCapacity, unproven.lane], [null, null])
+  assert.deepEqual(unproven.rankStats(), {
     rule: 'all-load-counts',
-    why: 'not the landing lane: cpu.weight=250',
+    why: 'no gate lane has cpu.weight=100',
   })
   const plain = hostTestSlots({ KOVO_CACHE_DIR: tempDir() })
   assert.deepEqual([plain.sharedCapacity, plain.rankStats()], [null, null])
@@ -345,8 +355,8 @@ test('a merge gate says which rule its capacity followed; other runs say nothing
     /; live capacity 21 \(min 18\); landing gate: 6\.5 core\(s\) .* \(max 13\), capacity 14 \(min 6\) with them; 2 host/,
   )
   assert.match(
-    line(speculative.rankStats()) ?? '',
-    /\(min 18\); no landing-gate capacity: not the landing lane: cpu\.weight=250; 2 host/,
+    line(unproven.rankStats()) ?? '',
+    /\(min 18\); no merge-gate capacity: no gate lane has cpu\.weight=100; 2 host/,
   )
   assert.equal(line(null), formatTestSlotStats(stats))
 })

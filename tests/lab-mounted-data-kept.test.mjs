@@ -30,6 +30,7 @@ import test from 'node:test'
 import { labDown, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { mirrorRepo } from '../packages/cli/src/lab-vm.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
+import { defaultRunner } from '../packages/cli/src/util.mjs'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
 
 const IMAGE = 'kovo:test'
@@ -124,18 +125,17 @@ const ENGINES = {
     const repos = new Map()
     const copies = new Map()
     const inDistro = path => (path.startsWith(APPS) ? join(machine, path) : path)
-    const exec = async (cmd, args, { input } = {}) => {
+    const exec = async (cmd, args, { input, feed } = {}) => {
       if (cmd === 'git') return { code: 128, stdout: '', stderr: 'not a git repository' }
-      if (cmd === 'tar.exe')
-        return run(
-          'tar',
-          args.map(arg => repos.get(arg) ?? arg),
-        )
       const argv = args.slice(args.indexOf('--exec') + 1)
       if (argv[0] === 'docker') return docker(argv.slice(1), { input })
-      // The wall and the engine's start; a script with a file to feed to a program runs for real.
-      if (argv[0] === 'sh' && argv[1] !== '-s') return { code: 0, stdout: '', stderr: '' }
-      return run(argv[0], argv.slice(1).map(inDistro), input)
+      // The wall and the engine's start.
+      if (argv[0] === 'sh') return { code: 0, stdout: '', stderr: '' }
+      const words = argv.slice(1).map(inDistro)
+      if (feed === undefined) return run(argv[0], words, input)
+      assert.equal(feed.command, 'tar.exe')
+      const packed = feed.args.map(arg => repos.get(arg) ?? arg)
+      return defaultRunner(argv[0], words, { feed: { ...feed, command: 'tar', args: packed } })
     }
     const ctx = { exec, fs: fsp, homedir: () => user, log: () => {}, sleep: async () => {} }
     return {

@@ -332,6 +332,12 @@ describe('the order of the causes', () => {
     assert.equal(kindOf({ networkChanged, limited: LIMITED }), 'rate_limited')
   })
 
+  test('a password the app refused after a change of the network is a refusal', () => {
+    const seen = { ...STAYED, networkChanged: true, refusedSinceChange: true }
+    assert.equal(kindOf(seen), 'credentials_refused')
+    assert.equal(kindOf({ ...seen, errorResponses: [refusal()] }), 'error_answer')
+  })
+
   test('a refusal that stopped the sign-in goes before one the page may have waited for', () => {
     const hiding = blocked({ needed: false })
     const stopping = blocked({ refusedBy: 'write_gate' })

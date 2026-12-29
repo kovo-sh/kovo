@@ -1,13 +1,16 @@
 /**
  * The live databases a fork has to redirect (`layer: runtime`, asked by both fork adapters before
  * `selectForkDbConnections`): beside a database server, a SQLite file inside a sibling the primary cannot reach is that
- * sibling's own state, not one of the app's databases. A SQLite file is reached through a file system only, so it is left
- * out once a fresh `inspect` of both containers proves all of:
+ * sibling's own state, not one of the app's databases. A sibling the primary can dial may answer from that file (the
+ * grants of an authorization service), and a fork that left it out would read as the whole lab without them. So it is
+ * left out only once a fresh `inspect` of both containers proves all of:
  *
  *   - its container is not the primary;
  *   - they share no volume, and no mount source of one is, holds or lies in a mount source of the other;
  *   - each runs in a network namespace whose owner is known, and not in the same one: a backend on
- *     `network_mode: "service:<front>"` may hold the app's own database.
+ *     `network_mode: "service:<front>"` may hold the app's own database;
+ *   - the primary cannot dial it: one of them has no network, or they share none, neither runs in the host's, and the
+ *     sibling publishes no port.
  *
  * Whatever the engine does not settle keeps the file among the candidates, so the selection stays ambiguous.
  */
@@ -32,11 +35,19 @@ const reachDoc = z.object({
   Name: z.string().min(1),
   Mounts: z.array(mountDoc).nullish(),
   HostConfig: z.object({ NetworkMode: z.string().min(1) }),
+  NetworkSettings: z.object({
+    Networks: z.record(z.string(), z.unknown()),
+    // `null` for a port the image exposes and nothing publishes.
+    Ports: z.record(z.string(), z.array(z.unknown()).nullable()).nullish(),
+  }),
 })
 
-/** What a container can reach of another one: its mounts, and whose network it runs in. */
+/** What a container can reach of another one: its mounts, whose network it runs in, and where it can be dialed. */
 interface ContainerReach extends NetnsMember {
   readonly networkMode: string
+  /** The networks it is on, by name; `none` is not one. */
+  readonly networks: readonly string[]
+  readonly publishesPort: boolean
   readonly mounts: readonly z.infer<typeof mountDoc>[]
 }
 
@@ -52,7 +63,12 @@ async function reachOf(
   const name = doc.Name.startsWith('/') ? doc.Name.slice(1) : doc.Name
   if (ref !== doc.Id && ref !== name)
     throw new Error(`container engine: inspected container ${ref} answers as ${name}`)
-  return { id: doc.Id, name, networkMode: doc.HostConfig.NetworkMode, mounts: doc.Mounts ?? [] }
+  const { Networks, Ports } = doc.NetworkSettings
+  return {
+    ...{ id: doc.Id, name, networkMode: doc.HostConfig.NetworkMode, mounts: doc.Mounts ?? [] },
+    networks: Object.keys(Networks).filter(network => network !== 'none'),
+    publishesPort: Object.values(Ports ?? {}).some(bound => bound !== null && bound.length > 0),
+  }
 }
 
 const sharesMount = (a: ContainerReach, b: ContainerReach): boolean =>
@@ -69,12 +85,23 @@ const sharesMount = (a: ContainerReach, b: ContainerReach): boolean =>
 /** Whether both run in network namespaces of known and different owners. */
 function apartInNetwork(a: ContainerReach, b: ContainerReach): boolean {
   const both = [a, b]
-  // `host` is one namespace whoever runs in it, and `ns:<path>` (Podman) names one without its owner.
-  if (both.every(({ networkMode }) => networkMode === 'host')) return false
+  // `ns:<path>` (Podman) names a namespace without its owner.
   if (both.some(({ networkMode }) => networkMode.startsWith('ns:'))) return false
   const ofA = netnsOwnerOf(a, both)
   const ofB = netnsOwnerOf(b, both)
   return ofA !== null && ofB !== null && ofA !== ofB
+}
+
+/** Whether `app` may open a connection to `sibling`, each in a network namespace of its own. */
+function mayDial(app: ContainerReach, sibling: ContainerReach): boolean {
+  const both = [app, sibling]
+  if (both.some(({ networkMode, networks }) => networkMode === 'none' && networks.length === 0))
+    return false
+  // The host reaches every bridge, and every bridge reaches the host and the ports published on it.
+  if (both.some(({ networkMode }) => networkMode === 'host') || sibling.publishesPort) return true
+  // A container the engine lists on no network has one it does not name (Podman's `pasta`).
+  if (both.some(({ networks }) => networks.length === 0)) return true
+  return app.networks.some(network => sibling.networks.includes(network))
 }
 
 /** `conns` without each SQLite file private to a sibling of `primary`; without a database server, `conns` as they are. */
@@ -110,7 +137,8 @@ export async function withoutPrivateSiblingSqlite(
   for (const [at, holder] of [...holders].entries()) {
     const sibling = siblings[at] ?? null
     if (sibling === null || sibling.id === app.id) continue
-    if (!sharesMount(app, sibling) && apartInNetwork(app, sibling)) apart.add(holder)
+    if (sharesMount(app, sibling) || !apartInNetwork(app, sibling)) continue
+    if (!mayDial(app, sibling)) apart.add(holder)
   }
   return conns.filter(({ engine, container }) => engine !== 'sqlite' || !apart.has(container))
 }
