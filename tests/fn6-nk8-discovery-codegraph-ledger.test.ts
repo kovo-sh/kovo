@@ -182,8 +182,7 @@ describe('only a confirmation or a refutation settles an operation', () => {
 
   test('clean twin: a refutation closes it, and so does an effect sealed for the policy review', () => {
     const codes = ['public_operation_veto', 'actor_role_not_below_required', 'effect_policy_open']
-    for (const code of codes)
-      assert.equal(unprovedAfter(code), 0, code)
+    for (const code of codes) assert.equal(unprovedAfter(code), 0, code)
   })
 
   test('a confirmation is judged only with its receipt', () => {
