@@ -21,7 +21,12 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import type { DecodedRequest } from '../../protocol/operation-types.ts'
-import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import {
+  foldStatus,
+  isPlainOkStatus,
+  outcomeIsNotFound,
+  outcomeIsOk,
+} from '../../protocol/wire-outcome.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -170,7 +175,9 @@ function writtenLeavesOf(
 }
 
 /** Each view's leaves, by path. */
-const shownOf = (views: readonly (readonly ScalarLeaf[])[]): readonly ReadonlyMap<string, string>[] =>
+const shownOf = (
+  views: readonly (readonly ScalarLeaf[])[],
+): readonly ReadonlyMap<string, string>[] =>
   views.map(leaves => new Map(leaves.map(([path, value]) => [pathKey(path), textOf(value)])))
 
 /** The leaves every one of `still` shows with one value and every one of `moved` with another one (never a clock). */
@@ -379,7 +386,7 @@ function firstDeltaOf(
         [now, ...movedViews],
       ]
       // Only a whole page (`200`, never a `206` part of one) shows that a leaf is gone.
-      const isWhole = [after, ...later].every(f => f.status === 200)
+      const isWhole = [after, ...later].every(f => isPlainOkStatus(f.status))
       return [...movedLeavesOf(still, moved), ...(isWhole ? vanishedLeavesOf(still, moved) : [])]
     }
     const [first, ...rest] = deltaOf()
