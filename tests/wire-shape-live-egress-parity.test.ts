@@ -111,6 +111,16 @@ import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const brokerStore = primedEventStore('wire-shape-live-egress-parity', after)
+const { id: brokerProjectId } = brokerStore.createProject({
+  ...{ requestId: randomUUID(), name: 'Wire shapes', seeds: ['https://app-a.example'] },
+  environment: 'public',
+})
+/** Real run row: the broker's fork session events key on the run id (`events.run_id` foreign key). */
+const { id: BROKER_RUN } = brokerStore.createRun({
+  ...{ requestId: randomUUID(), projectId: brokerProjectId, goal: 'wire shapes' },
+  ...{ sourceMode: 'public', capabilityTier: 3, approvedPersonaIds: [], budgetUsd: 1 },
+  ...{ budgetRequests: 0, maxRpsPerOrigin: 300, workerConcurrency: 1, workerMaxTurns: 1 },
+})
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -274,7 +284,7 @@ function liveEgress(
       exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
       trace: { count: () => {} },
     },
-    run: { id: 'run-wire-shape-parity', scopeRevision: 1 },
+    run: { id: BROKER_RUN, scopeRevision: 1 },
     assignmentId: 'asg-wire-shape-parity',
     grant,
     secrets: [],
