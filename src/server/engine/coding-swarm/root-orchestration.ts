@@ -602,16 +602,11 @@ export class RootOrchestrator {
     const held = inFlight === null ? null : await this.joinChildrenInFlight(inFlight)
     const unread = spent || held !== null ? null : this.unreadDelivery()
     if (unread !== null) return output(unread)
-    const spill = await this.spillFinishFacts(
+    await this.spillFinishFacts(
       disposition,
       held === null ? 'accepted' : 'held_children_in_flight',
     )
-    if (held !== null)
-      return output(
-        spill === null
-          ? held
-          : { ...held, text: `${held.text}\n[host facts] finish_facts=${spill}` },
-      )
+    if (held !== null) return output(held)
     const [active, uncollected] = [host.activeChildren(), host.uncollectedReports()]
     finishScanDrained({ runwaySpent: spent, active, uncollected })
     this.finished = disposition
@@ -620,20 +615,20 @@ export class RootOrchestrator {
     return { kind: 'finished', disposition, summary }
   }
 
-  /** Write `finish-facts.json` (full lists); `null` (counted) while no run plane is bound. */
+  /** Write `finish-facts.json` (full lists); counted while no run plane is bound. */
   private async spillFinishFacts(
     disposition: TerminalDisposition,
     status: FinishFacts['status'],
-  ): Promise<string | null> {
+  ): Promise<void> {
     const { host, board } = this.o
     if (this.plane === null) {
       host.counter('root.finish.facts_plane_unbound')
-      return null
+      return
     }
     await this.flushRouteCoverage()
     const events = board.readDeltaSince(0).events
     const footer = this.footerFacts(events)
-    const path = writeFinishFacts(this.plane, {
+    writeFinishFacts(this.plane, {
       disposition,
       status,
       hostVerified: splitTotal(footer.confirmed) > 0,
@@ -645,7 +640,6 @@ export class RootOrchestrator {
       unprovedServedWrites: unprovedServedWritesOf(footer.surface.unproved),
     })
     host.counter('root.finish.facts_spilled')
-    return path
   }
 
   /**

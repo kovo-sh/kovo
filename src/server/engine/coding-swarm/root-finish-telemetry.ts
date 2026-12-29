@@ -38,6 +38,7 @@ import type {
   SurfaceCoverage,
   UnvisitedGraphTally,
 } from './seam-surface-adapter.ts'
+import { renderOpenWorkCounts, type OpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
@@ -121,11 +122,6 @@ export interface RejectSplit {
   readonly transient: number
 }
 
-/** The run's prove rejects as the Root reads them: the disposition split. */
-export interface ProveRejectFacts {
-  readonly split: RejectSplit
-}
-
 /**
  * Every non-confirmed, non-dry-run prove: its machine reject code (`classifyProveSettlement`) keyed by code, and its
  * disposition split.
@@ -177,7 +173,7 @@ export class ProveRejectTally {
       .sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
   }
 
-  facts(): ProveRejectFacts {
+  facts(): { readonly split: RejectSplit } {
     return { split: { ...this.split } }
   }
 }
@@ -358,11 +354,17 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
         },
       ]
 
+/** `open_work(untried_2xx_writes=<n> ...)`: what is left to try, elided once nothing is. */
+function openWorkSegment(counts: OpenWorkCounts): RootFooterSegment[] {
+  const work = renderOpenWorkCounts(counts)
+  return work === null ? [] : [{ key: 'open_work', text: `open_work(${work})` }]
+}
+
 /**
  * The footer's segments in render order. Elided segments (`open_leads`, `unproved_*`, `unsent_mutating_ops`,
  * `get_only_paths`, `unsent_allowed_methods`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
+ * `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
  * `unvisited_graph_*` on a run without a code graph). `active_children`, `proves_run`,
  * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
  * `declared_spec_ops` always render, zeros included.
@@ -410,6 +412,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
     ...counted('unanchored_sibling_files', f.surface.unanchoredSiblingFiles),
     ...unvisitedGraph(f.surface.codeGraph),
+    ...openWorkSegment(f.surface.openWork),
     ...(f.routeCoverageFile === null
       ? []
       : [{ key: 'route_coverage' as const, text: `route_coverage=${f.routeCoverageFile}` }]),
@@ -423,30 +426,15 @@ export function renderRootFooter(f: RootFooterFacts): string {
     .join(' ')
 }
 
-/**
- * The open work beside every `wait_for_workers` delivery, one line of counts: the free slots, the code-graph directories
- * left (omitted without a graph) and the unproved operations answered `2xx` (`kovo-board open` lists the rows).
- */
-export function renderOpenWork(
-  f: Pick<RootFooterFacts, 'idleSlots'> & Pick<RouteLedgerTally, 'codeGraph' | 'unproved'>,
-): string {
-  const { crossPersona2xx, singlePersona2xx } = f.unproved.rows
-  const dirs = unvisitedGraph(f.codeGraph).filter(s => s.key === 'unvisited_graph_dirs')
-  return [
-    `idle_worker_slots=${f.idleSlots}`,
-    ...dirs.map(s => s.text),
-    `unproved_served_2xx=${crossPersona2xx.length + singlePersona2xx.length}`,
-  ].join(' ')
-}
-
 /** The Root's per-session footer baseline: each shown segment's text by key (empty = a fresh session). */
 export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** The one segment every delta repeats unchanged: the file behind the counts. */
+/** The segments every delta repeats unchanged: what is left to try, while anything is, and the file behind the counts. */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
+    case 'open_work':
     case 'route_coverage':
       return true
     default:
@@ -460,8 +448,8 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so does the `route_coverage` file
- * pointer (`standsOpen`); every other unchanged segment is stated once.
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do `open_work` and the
+ * `route_coverage` file pointer (`standsOpen`); every other unchanged segment is stated once.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],
@@ -524,12 +512,11 @@ export interface FinishFacts {
   readonly unprovedServedWrites: readonly UnprovedServedRow[]
 }
 
-/** Atomically (re)write the spill; returns the path commands read it at. */
-export function writeFinishFacts(plane: RunSharedPlane, facts: FinishFacts): string {
+/** Atomically (re)write the spill. */
+export function writeFinishFacts(plane: RunSharedPlane, facts: FinishFacts): void {
   mkdirShared(plane.hostDir)
   const json = `${JSON.stringify(facts, null, 2)}\n`
   writeFileAtomic(join(plane.hostDir, FINISH_FACTS_FILE), json, SHARED_FILE_MODE)
-  return join(plane.mountedAt, FINISH_FACTS_FILE)
 }
 
 /** The route-coverage spill on the run-shared plane (`/kovo-shared/route-coverage.json`, latest round fold / finish). */

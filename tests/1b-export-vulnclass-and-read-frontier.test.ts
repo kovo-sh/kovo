@@ -155,7 +155,7 @@ function rootOver() {
     assert.ok(out.kind === 'output')
     const s = JSON.parse(out.text).hostSummary as RootHostSummary
     return {
-      writes: s.unprovedServedWrites,
+      writes: s.untriedServedWrites,
       reads: s.unprovedServedReads,
       single: s.singlePersonaServedOps,
     }
