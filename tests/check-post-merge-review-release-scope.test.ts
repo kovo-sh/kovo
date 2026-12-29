@@ -8,12 +8,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
-import {
-  type FindingRecord,
-  type LedgerRecord,
-  appendLedger,
-  ledgerPath,
-} from '../scripts/lib/post-merge-review-ledger.mts'
+import type { FindingRecord, LedgerRecord } from '../scripts/lib/post-merge-review-ledger.mts'
 
 const CLI = resolve(import.meta.dirname, '..', 'scripts/check-post-merge-review.mts')
 const TS = '2026-01-01T00:00:00.000Z'
@@ -44,7 +39,7 @@ function fixture(t: TestContext) {
   git('checkout', '-q', '-b', 'release/v1', m[2])
   const release = commit('fix')
   git('checkout', '-q', 'main')
-  const ledger = ledgerPath(state)
+  const ledger = join(state, 'post-merge-reviews.jsonl')
   const check = (root: string, ...args: string[]) => {
     const argv = [CLI, '--fail-on-open', '--json', '--root', root, '--state-dir', state, ...args]
     const env = { ...ENV, HOME: dir, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state }
@@ -53,7 +48,8 @@ function fixture(t: TestContext) {
   }
   return {
     ...{ dir, repo, m, release, ledger },
-    file: (...records: LedgerRecord[]) => appendLedger(ledger, records),
+    file: (...records: LedgerRecord[]) =>
+      appendFileSync(ledger, records.map(r => `${JSON.stringify(r)}\n`).join('')),
     check: (...args: string[]) => check(repo, ...args),
     checkIn: check,
   }
