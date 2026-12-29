@@ -497,7 +497,7 @@ if (picked === tip) {
       $srcZip = Join-Path $stage 'kovo-src.zip'
       Invoke-Picker @('download', "$CliBaseUrl/$GithubRepo/zip/$commit", $srcZip)
 
-      # Extract only <top>/packages/cli/** entry by entry: the full repo has paths that overflow MAX_PATH.
+      # Extract only <top>/packages/cli/** and the guide's pages, entry by entry: the full repo has paths that overflow MAX_PATH.
       $cliStage = Join-Path $stage 'cli'
       $archive = [System.IO.Compression.ZipFile]::OpenRead($srcZip)
       try {
@@ -511,8 +511,10 @@ if (picked === tip) {
           $slash = $name.IndexOf('/')
           if ($slash -lt 0) { continue }
           $rest = $name.Substring($slash + 1)
-          if (-not $rest.StartsWith('packages/cli/')) { continue }
-          $rel = $rest.Substring('packages/cli/'.Length)
+          # The pages are what `kovo guide` prints, as the npm package brings them. INVENTORY.md is not one of them.
+          if ($rest -match '^docs/llms-install/([^/]+\.md)$' -and $Matches[1] -ne 'INVENTORY.md') { $rel = "guide/$($Matches[1])" }
+          elseif ($rest.StartsWith('packages/cli/')) { $rel = $rest.Substring('packages/cli/'.Length) }
+          else { continue }
           if (-not $rel -or $rel.Split('/') -contains '..') { continue }
           $dest = Join-Path $cliStage ($rel -replace '/', '\')
           if ($name.EndsWith('/')) { New-Item -ItemType Directory -Force -Path $dest | Out-Null; continue }
@@ -522,6 +524,11 @@ if (picked === tip) {
       } finally { $archive.Dispose() }
       if (-not (Test-Path -LiteralPath (Join-Path $cliStage 'bin\kovo.mjs')) -or -not (Test-Path -LiteralPath (Join-Path $cliStage 'src\cli.mjs'))) {
         throw "kovo-install: ref $ref has no packages/cli (is it a Kovo ref?)."
+      }
+      # A ref from before `kovo guide` has pages, but no guide.md.
+      $guideStage = Join-Path $cliStage 'guide'
+      if ((Test-Path -LiteralPath $guideStage) -and -not (Test-Path -LiteralPath (Join-Path $guideStage 'guide.md'))) {
+        Remove-Item -Recurse -Force -LiteralPath $guideStage
       }
     }
 
@@ -616,9 +623,15 @@ if (picked === tip) {
 
     if ($systemNode) { Say "installed Kovo CLI ($installLabel) into $kovoDir, running on your Node.js v$systemNodeVersion" }
     else { Say "installed Kovo CLI ($installLabel) with Node.js v$NodeVersion into $kovoDir" }
-    $guideRef = if ($ref) { $commit } else { $reinstallRef }
-    Say 'coding agents: go on with the guide for this version:'
-    Say "    https://raw.githubusercontent.com/$GithubRepo/$guideRef/docs/llms-install.md"
+    if (Test-Path -LiteralPath (Join-Path $cliDir 'guide\guide.md')) {
+      Say 'coding agents: go on with the guide of this Kovo, unless you have read it already (then do not open it again):'
+      Say '    & "$HOME\.kovo\bin\kovo.cmd" guide'
+    } else {
+      # An older Kovo has no `kovo guide`: its guide is on the web.
+      $guideRef = if ($ref) { $commit } else { $reinstallRef }
+      Say 'coding agents: go on with the guide for this version:'
+      Say "    https://raw.githubusercontent.com/$GithubRepo/$guideRef/docs/llms-install.md"
+    }
     Say 'kovo works in this PowerShell session now; other already-open terminals need a restart.'
     $installed = $true
   } finally {

@@ -106,7 +106,7 @@ const progress = {
   lab_boot: 'Starting the app in the lab (typically a few minutes)',
   ready: 'Finishing setup (a few seconds)',
 }
-/** The guide gives an agent this sentence for the user (docs/llms-install.md); whoever runs setup without one reads it here. */
+/** The guide gives an agent this sentence for the user (docs/llms-install/guide.md); whoever runs setup without one reads it here. */
 const ADMIN_PROMPT = 'Windows may ask for admin permission once, to turn on WSL. Please click Yes within about 2 minutes; the ' +
   'dialog closes by itself after that.'
 /** @typedef {keyof typeof AGENT_EXIT_CODES} Status */

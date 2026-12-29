@@ -89,7 +89,10 @@ test('a rejected piped key without a waiting listener reports no sign-in link', 
 })
 
 test('install guide step 5 offers the dashboard through kovo login --json and never relies on data.delivered', () => {
-  const guide = readFileSync(join(import.meta.dirname, '..', 'docs', 'llms-install.md'), 'utf8')
+  const guide = readFileSync(
+    join(import.meta.dirname, '..', 'docs', 'llms-install', 'guide.md'),
+    'utf8',
+  )
   const step5 = guide.slice(guide.indexOf('## Step 5: done'))
   assert.doesNotMatch(guide, /data\.delivered/)
   assert.match(step5, /Setup never opens the dashboard/)

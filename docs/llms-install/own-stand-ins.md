@@ -1,9 +1,8 @@
 # Writing a small stand-in (Kovo install guide reference)
 
 Read this when the app calls a service that Kovo has nothing for. First look in
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md: a stand-in never replaces Kovo's own fakes for
-sign-in, email and the vendors listed there. The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 4).
+`kovo guide external-services`: a stand-in never replaces Kovo's own fakes for
+sign-in, email and the vendors listed there. This page belongs to step 4 of `kovo guide`.
 
 A stand-in is a server of about 100 lines, in one file, that answers as the vendor does. It is there so that the app's own code
 runs in a scan.

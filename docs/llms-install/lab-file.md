@@ -1,9 +1,8 @@
 # Writing the lab file (Kovo install guide reference)
 
-Read this before you write `<repo>/.kovo/lab.compose.yml`. The core guide is
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 4). For third-party services the app
-calls (sign-in, email, payment and other vendor APIs), also read
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md.
+Read this before you write `<repo>/.kovo/lab.compose.yml`. It belongs to step 4 of
+`kovo guide`. For third-party services the app calls (sign-in, email, payment and other vendor APIs), also read
+`kovo guide external-services`.
 
 ## The lab file
 
@@ -217,7 +216,7 @@ the app answers: exiting 0 means done, and any other exit fails the boot with it
 of `'true'`, it runs once per lab data, as above.
 
 The app holds only the data your lab file seeds, so seed the test data and test accounts there (see
-https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md).
+`kovo guide test-accounts`).
 
 `kovo lab down` deletes all lab data, and the next boot starts from the seed. Create every membership and role a test
 account relies on in the lab's seed or migrations, never by hand in the app (such as by accepting an invite): one made in
@@ -273,7 +272,7 @@ Kovo checks the file before it starts anything, and refuses:
 - a lab network that sets its own subnet in `ipam.config`, a service or volume named `kovo-trust`, and a service named
   `kovo-ext`, `mock-idp` or `mock-smtp` (Kovo's own mail catcher and sign-in provider, in every lab);
 - a service, alias or volume named `supabase` or `supabase-…`: Kovo runs Supabase itself (see
-  https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md);
+  `kovo guide supabase`);
 - an `emulate` service that breaks the Emulate rules in the external-services page;
 - a dotted network alias, `hostname`, `container_name` or service name, unless it ends in `.test`, `.internal` or
   `.localhost`;

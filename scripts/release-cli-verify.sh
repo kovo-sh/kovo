@@ -77,8 +77,8 @@ RELEASE_TAG="$RELEASE_TAG" node --input-type=module -e '
 cmp docker-compose.yml packages/cli/assets/docker-compose.yml
 cmp docker/chromium-seccomp.json packages/cli/assets/chromium-seccomp.json
 
-echo "== Verify npm pack contents"
-node scripts/cli-package-contents.mts
+echo "== Put the guide's pages into the package and verify npm pack contents"
+node scripts/cli-package-contents.mts --write-guide
 
 if [[ "$rehearse_pack" == "true" ]]; then
   echo "== Pack, install into an empty directory and start the installed CLI"
@@ -103,7 +103,11 @@ if [[ "$rehearse_pack" == "true" ]]; then
     echo "::error::The installed CLI printed no usage for --help."
     exit 1
   fi
-  echo "Installed @kovo-sh/cli@${installed} from its tarball; --version and --help work."
+  if [[ "$(kovo guide)" != *"$(cat docs/llms-install/guide.md)" ]]; then
+    echo "::error::The installed CLI does not print docs/llms-install/guide.md for \`kovo guide\`."
+    exit 1
+  fi
+  echo "Installed @kovo-sh/cli@${installed} from its tarball; --version, --help and guide work."
 fi
 
 printf 'version_no_v=%s\ndist_tag=%s\n' "$VERSION_NO_V" "$NPM_DIST_TAG" >> "${GITHUB_OUTPUT:-/dev/stdout}"

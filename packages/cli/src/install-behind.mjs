@@ -121,8 +121,7 @@ export function withInstallBehind(emit, ctx) {
   const { ref, commit, behind } = source
   const install = { ref, commit, ...behind, updateCommand: reinstallCommand(ctx, ref) }
   const message = `Safe to continue: this install is ${behind.skipped} commit(s) behind ${ref}, because newer server images `
-    + 'were not published yet. To update later, re-run the installer (data.install.updateCommand); setup progress is kept. '
-    + 'The guide on main can describe a newer Kovo: go on with the one at data.guide.'
+    + 'were not published yet. To update later, re-run the installer (data.install.updateCommand); setup progress is kept.'
   return (status, said, data = {}, fixes = [], warnings = []) => {
     const first = claimFirstShowing(ctx, dir) ? [{ code: 'install_behind', message }] : []
     return emit(status, said, { ...data, install }, fixes, [...warnings, ...first])

@@ -159,9 +159,11 @@ test('package.json: @kovo-sh/cli, ESM, Node >=20.11, zero deps, no lifecycle scr
   }
   // release.yml enforces { access: public, provenance: true } before the OIDC publish.
   assert.deepEqual(pkg.publishConfig, { access: 'public', provenance: true })
-  assert.deepEqual(pkg.files, ['bin/', 'src/', 'assets/', 'README.md', 'LICENSE'])
+  assert.deepEqual(pkg.files, ['bin/', 'src/', 'assets/', 'guide/', 'README.md', 'LICENSE'])
   assert.equal(pkg.repository?.directory, 'packages/cli')
-  for (const f of pkg.files) assert.ok(existsSync(join(PKG_DIR, f)), `published path ${f} must exist`)
+  // The release copies `guide/` from docs/llms-install right before the pack (tests/guide-ships-with-cli.test.mjs).
+  const source = (f: string) => (f === 'guide/' ? join(PKG_DIR, '..', '..', 'docs', 'llms-install', 'guide.md') : join(PKG_DIR, f))
+  for (const f of pkg.files) assert.ok(existsSync(source(f)), `published path ${f} must exist`)
 })
 
 test('npm pkg fix: packages/cli/package.json has nothing for npm to auto-correct (hermetic, no registry)', async t => {

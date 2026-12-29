@@ -2,8 +2,9 @@
 
 Every instruction from the former single-page `docs/llms-install.md` (878 lines), one per line, with exactly one home:
 
-- `core`: the short guide `docs/llms-install.md`.
-- `ref:<page>`: a reference page `docs/llms-install/<page>.md`.
+- `start`: the page on the web, `docs/llms-install.md`: everything until Kovo is installed.
+- `core`: the guide `docs/llms-install/guide.md`, which ships with the CLI (`kovo guide`): everything after that. No sentence is in both.
+- `ref:<page>`: a reference page `docs/llms-install/<page>.md` (`kovo guide <page>`).
 - `cli:<file>`: a CLI message in `packages/cli/src/<file>`; the agent reads it in the envelope when the case happens.
 - `dropped:<reason>`: removed on purpose; listed for review.
 
@@ -14,13 +15,13 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 
 ## Intro and source
 
-- IN-01 [core] Follow the steps in order. «Follow these steps in order.»
-- IN-02 [core] The user needs no tool installed first. «The user does not need Node, Docker or any other tool installed first.»
-- IN-03 [core] Kovo installs into `~/.kovo` whatever the working directory; only Windows asks for admin, once. «Kovo always installs into `~/.kovo`» «Windows asks once, for WSL»
-- SRC-01 [core] The base URL is main on raw GitHub. «`<base>` = `https://raw.githubusercontent.com/kovo-sh/kovo/main`»
-- SRC-02 [core] The install ref is main. «`KOVO_INSTALL_REF` = `main`»
-- SRC-03 [core] Use exactly these values; ask the user nothing else. «Use exactly these values»
-- SRC-04 [core] Release note for maintainers. «<!-- Release: change <base> to https://kovo.sh»
+- IN-01 [start] Follow the steps in order. «Follow these steps in order»
+- IN-02 [start] The user needs no tool installed first. «The user does not need Node, Docker or any other tool installed first.»
+- IN-03 [start] Kovo installs into `~/.kovo` whatever the working directory; only Windows asks for admin, once. «Kovo always installs into `~/.kovo`» «Windows asks once, for WSL»
+- SRC-01 [dropped:only the two installer commands need the address, and they hold it; every other link is now `kovo guide <page>`] The base URL is main on raw GitHub.
+- SRC-02 [start] The install ref is main. «KOVO_INSTALL_REF=main» «from `main`, not the kovo.sh release»
+- SRC-03 [start] Use exactly these lines; ask the user nothing else. «Use exactly these lines»
+- SRC-04 [start] Release note for maintainers. «<!-- Release: change the address in both commands to https://kovo.sh and drop KOVO_INSTALL_REF. -->»
 
 ## Ground rules
 
@@ -39,23 +40,28 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 
 ## Step 1: installer
 
-- S1-01 [core] macOS/Linux installer command. «install/install.sh» «| KOVO_INSTALL_REF=main sh -s -- --no-setup»
-- S1-02 [core] Windows installer block that restores the env vars. «$env:KOVO_INSTALL_NO_SETUP = '1'» «install/install.ps1 | iex» «$env:KOVO_INSTALL_REF = $oldKovoRef»
+- S1-01 [start] macOS/Linux installer command. «install/install.sh» «| KOVO_INSTALL_REF=main sh -s -- --no-setup»
+- S1-02 [start] Windows installer block that restores the env vars. «$env:KOVO_INSTALL_NO_SETUP = '1'» «install/install.ps1 | iex» «$env:KOVO_INSTALL_REF = $oldKovoRef»
 - S1-03 [ref:troubleshooting] Node is reused or downloaded pinned and hash-checked. «checked against a pinned SHA-256 hash»
 - S1-04 [ref:troubleshooting] Default npm source with integrity checks. «`npm audit signatures`»
 - S1-05 [ref:troubleshooting] A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
 - S1-06 [ref:troubleshooting] Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<commit>`» «`kovo up --pull --json`»
 - S1-07 [cli:stack-upgrade.mjs] On a git install, upgrading means re-running the installer it came from. «re-run the installer this Kovo came from»
-- S1-08 [ref:troubleshooting] A failed install changes nothing and never switches source. «it never switches to the other source»
-- S1-09 [ref:troubleshooting] An npm `min-release-age`/`before` setting can hide a new release; tell the user. «If the error names an npm setting such as `min-release-age` or `before`»
-- S1-10 [core] If the installer fails, show the user its error. «If the installer fails, show the user its error»
+- S1-08 [start] A failed install changes nothing and never switches source. «Nothing was changed then» «never switches to another source by itself»
+- S1-09 [start] An npm `min-release-age`/`before` setting can hide a new release; tell the user. «If the error names an npm setting such as `min-release-age` or `before`»
+- S1-10 [start] If the installer fails, show the user its error. «If the installer fails, show the user its error»
 - S1-11 [core] Call Kovo by its absolute path in this session. «`~/.kovo/bin/kovo`» «`$HOME\.kovo\bin\kovo.cmd`»
 - S1-12 [core] User-terminal lines already fit the user's shell; relay them verbatim. «already fit the user's shell» «relay them verbatim»
-- S1-13 [ref:troubleshooting] What the user sees during install. «"installed Kovo CLI"»
+- S1-13 [start] What the user sees during install. «"installed Kovo CLI"»
 - S1-14 [core] An install that skipped newer commits is a typed warning, shown once: mention it once and carry on. «`install_behind`» «mention it to the user once and carry on» «`data.install.updateCommand`»
-- S1-15 [core] Inside WSL, or on Windows with the app inside a WSL system: install Kovo in that system, app in its own folders. «If you work inside WSL, use the Linux command below there» «do not install Kovo in Windows: open that system with `wsl -d Ubuntu` and install Kovo there»
-- S1-16 [core] After the install, go on in the guide of the installed version; its links say `main`, so put the version there. «**Then go on in the guide of the installed version.**» «put the version from `data.guide`» «Only the installer commands above keep `main`.»
-- S1-17 [cli:install-behind.mjs] An install that skipped newer commits says so and points to its own guide. «go on with the one at data.guide»
+- S1-15 [start] Inside WSL, or on Windows with the app inside a WSL system: install Kovo in that system, app in its own folders. «If you work inside WSL, use the Linux command below there» «do not install Kovo in Windows: open that system with `wsl -d Ubuntu` and install Kovo there»
+- S1-16 [start] After the install, go on in the guide that came with it; the start page is not opened again. «Then run `kovo guide` and go on there» «`~/.kovo/bin/kovo guide`» «`& "$HOME\.kovo\bin\kovo.cmd" guide`» «do not open it again»
+- S1-17 [dropped:the guide ships with the installed Kovo, so an install that skipped newer commits has the right one] An install that skipped newer commits points to its own guide.
+- S1-18 [start] An older Kovo has no `kovo guide`: its answers name the address. «does not know the command `guide`» «open the address in `data.guide`»
+- S1-19 [start] The installer's own errors: no `curl`, and a computer that cannot run the downloaded Node.js. «Use `wget -qO-` in place of `curl -fsSL`» «"This computer cannot run the Node.js that Kovo downloads"»
+- S1-20 [ref:troubleshooting] A Node.js that a system update removes later. «`kovo` uses the `node` on PATH»
+- S1-21 [core] Read a page when a step names it, and the guide and each page once. «run that at that moment» «Read the guide and each page once»
+- S1-22 [cli:guide.mjs] An answer that names the guide says that who has read it goes on. «go on without opening it again»
 
 ## Remote machine (SSH) key
 
@@ -144,8 +150,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-04 [core] Pass the choice with the app flags. «`--app-current`, `--app-folder <path>`, `--app-github <url>` or `--app-url <url>`»
 - S4-26 [core] Change the app with the same flags, at any time but during a scan. «run the same command with the new choice» «While a scan runs, Kovo refuses the change.»
 - S4-05 [core] Where the lab file goes; secrets only in `.kovo/.env`. «write `<repo>/.kovo/lab.compose.yml`» «Secrets go only in `.kovo/.env`.»
-- S4-06 [core] Read the lab-file page before writing the lab file. «**Before writing the lab file, read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md»
-- S4-07 [core] Read the external-services page before pointing the app at any third-party service. «https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md»
+- S4-06 [core] Read the lab-file page before writing the lab file. «**Before writing the lab file, read** `kovo guide lab-file`»
+- S4-07 [core] Read the external-services page before pointing the app at any third-party service. «`kovo guide external-services`»
 - S4-08 [ref:lab-file] Read the repo's own build files to write the lab file. «Read the repo's README, Dockerfile and existing compose files to write it.»
 - S4-22 [ref:lab-file] List every env var the app reads first; leave those of vendors set to off unset, in one pass. «list every environment variable the app reads» «Give one a made-up placeholder (such as `lab-placeholder`) only when the app refuses to build or start without it.»
 - S4-30 [ref:lab-file] A secret that only checks incoming requests gets a made-up value; a key that calls out stays unset. «**A secret that only checks incoming requests is different**» «a key the app **sends** to the vendor stays unset»
@@ -170,7 +176,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-19 [ref:lab-file] Seed the test data and accounts in the lab. «so seed the test data and test accounts there»
 - S4-25 [ref:lab-file] Lab data resets on `kovo lab down`: memberships and roles come from the seed or migrations. «`kovo lab down` deletes all lab data» «never by hand in the app»
 - S4-20 [core] Relay vendor questions; never pick test mode. «`data.vendorQuestions`» «Never pick test mode for the user»
-- S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read the test-accounts page»
+- S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read `kovo guide test-accounts`»
 - S4-23 [ref:lab-file] The app's own public URL: ask for the lab origin before the first boot and set it in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to its `data.origin`»
 - S4-24 [core] Read the app's own log when it fails at boot, at a sign-in or on a page. «read its log with `kovo lab logs --json`»
 
@@ -240,7 +246,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 
 ## Supabase (reference)
 
-- SB-01 [core] When the app uses Supabase, read the Supabase page. «When the app uses Supabase, also read https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/supabase.md»
+- SB-01 [core] When the app uses Supabase, read the Supabase page. «When the app uses Supabase, also read `kovo guide supabase`»
 - SB-02 [ref:supabase] Kovo runs the stack; never write its services, run the Supabase CLI or use the hosted project. «never write Supabase services in the lab file» «never point the lab at the user's hosted Supabase project»
 - SB-03 [ref:supabase] Turn it on with its accounts, or none when the app's own seed makes them; fixed ids for seeded rows. «set `"accounts": []`» «Give an account a fixed `id` when `seed.sql` has rows that belong to it»
 - SB-04 [ref:supabase] Copy the app's `config.toml` settings; the rest are CLI defaults, and the ready result says which. «Read `supabase/config.toml` and copy what it sets.» «`from` (`lab.json` or `cli-default`)»
@@ -349,7 +355,7 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - LV-09 [ref:live-app] One confirmed app; show auto-approved requests. «`data.autoApproved`»
 - LV-10 [ref:live-app] Live defaults and production limits. «10 requests per second (`--max-rps`)» «refuse `--tier 3`»
 - LV-11 [ref:live-app] Approval commands. «--scope route --json» «`kovo runs deny <run-id> <approval-id> --json`»
-- LV-12 [core] Read the live-app page before `--app-url`. «Before you pass `--app-url`, read https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/live-app.md»
+- LV-12 [core] Read the live-app page before `--app-url`. «Before you pass `--app-url`, read `kovo guide live-app`»
 
 ## Step 5: first scan
 
@@ -358,7 +364,7 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - S5-03 [core] Tell the spend cap and how to change it. «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
 - S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
-- S5-05 [core] Set up and test the accounts (test-accounts page). «**read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md» «`kovo persona test <handle> --json`»
+- S5-05 [core] Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»
 - S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json`»
 - S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»

@@ -447,11 +447,11 @@ test('.kovo/lab.json external services reach the ready result and the server; a 
 })
 
 test('install guide: secrets only in .kovo/.env, the external-services ladder, Emulate strict scopes, ask before committing', () => {
-  // The core guide links reference pages under docs/llms-install/; each pin lives on the page that teaches it.
+  // The guide names reference pages beside it; each pin lives on the page that teaches it.
   const page = (name: string) =>
     readFileSync(join(ROOT, 'docs', ...name.split('/')), 'utf8').replace(/\s+/g, ' ')
   const pins: Record<string, string[]> = {
-    'llms-install.md': ['Secrets go only in `.kovo/.env`', 'never commit for them'],
+    'llms-install/guide.md': ['Secrets go only in `.kovo/.env`', 'never commit for them'],
     'llms-install/lab-file.md': [
       '## The lab lives in the repo',
       'Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`',

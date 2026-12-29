@@ -2,6 +2,8 @@ node_modules/
 dist/app.js
 
 /build/
+# The guide's pages in the npm package: a copy of docs/llms-install, made by scripts/cli-package-contents.mts --write-guide
+/packages/cli/guide/
 # Local run state, incl. opt-in agentic traces (.kovo/traces/<traceId>/)
 /.kovo/
 .guardian/

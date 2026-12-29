@@ -194,16 +194,13 @@ export function installSource(dir = INSTALL_DIR) {
 }
 
 /**
- * The address of the install guide that describes this CLI, or of one of its reference pages. The guide on `main` can be newer
- * than the installed Kovo, so it is the guide of the installed commit (`ref` only when an old installer recorded no commit), and
- * of its own tag for a release.
- * @param {string | null} [page] a page of docs/llms-install without `.md`; null: the guide itself
- * @param {InstallSource} [source] @returns {string}
+ * The web address of a page of `docs/`, as it was in the commit or release of this CLI (`ref` only when an old installer
+ * recorded no commit). For a place that has no `kovo guide`: a system without Kovo, or an install without its guide.
+ * @param {string} page below `docs/`, without `.md` @param {InstallSource} [source] @returns {string}
  */
-export function guideAddress(page = null, source = installSource()) {
+export function docsAddress(page, source = installSource()) {
   const version = source.kind === 'package' ? DEFAULT_IMAGE_TAG : (source.commit ?? source.ref)
-  const guide = `https://raw.githubusercontent.com/kovo-sh/kovo/${version}/docs/llms-install`
-  return page === null ? `${guide}.md` : `${guide}/${page}.md`
+  return `https://raw.githubusercontent.com/kovo-sh/kovo/${version}/docs/${page}.md`
 }
 
 /**

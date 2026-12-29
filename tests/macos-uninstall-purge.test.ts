@@ -129,7 +129,7 @@ test('a first install is fresh and carries no notice', async () => {
 })
 
 test('install guide documents the setup resume command and the real Colima VM location', () => {
-  const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
+  const guide = readFileSync(join(ROOT, 'docs', 'llms-install', 'guide.md'), 'utf8')
   assert.ok(guide.includes(`\`${recovery.RESUME}\``), `guide must explain ${recovery.RESUME}`)
   assert.ok(guide.includes('`~/.colima`'))
   assert.ok(!guide.includes('macOS installs Colima/Lima into `~/.kovo`'))
