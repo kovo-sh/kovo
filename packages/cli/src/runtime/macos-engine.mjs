@@ -158,7 +158,7 @@ export function reusedVm(paths, state) {
     notice:
       `Reusing the Kovo sandbox VM from an earlier install (Colima profile "${COLIMA_PROFILE}" ${state}, VM files in ` +
       `${paths.colimaProfileDir}). Its Docker data, including any earlier Kovo projects and settings, is kept. For a ` +
-      'clean start, run `kovo uninstall --purge`, then install again.',
+      'clean start, run `kovo uninstall --purge`, which deletes the VM or says how you can, then install again.',
   }
 }
 

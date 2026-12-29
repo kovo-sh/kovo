@@ -373,7 +373,8 @@ lab, `kovo-stand-in-data-<service>`, that only the sidecar's own user may read. 
 - A service starts empty again when its part of `.kovo/emulate.config.json`, or `tokens` there, changed: the saved data belongs to the old seed.
 - The warning `lab_stand_in_data_lost` after a boot or a restart names a stand-in that started empty, or that could not save the last
   changes before it stopped, and the pages of the app that may fail. The app's database may still hold ids that the
-  stand-in no longer knows: `kovo lab down --json`, then `kovo lab boot --json`, starts both clean. A sidecar with an image of your own always starts empty.
+  stand-in no longer knows: `kovo lab down --json`, then `kovo lab boot --json`, starts both clean. A sidecar with an
+  image of your own always starts empty.
 - Clerk's fake signs with a new key at every start: a user who signed in before it has to sign in again.
 
 A restart checks again that every stand-in refuses made-up credentials (`data.credentialChecks`), on the data it kept. Do not
