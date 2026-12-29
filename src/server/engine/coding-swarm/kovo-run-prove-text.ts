@@ -58,6 +58,7 @@ import {
   type ProveDispositionKind,
   type ProveDispositionScope,
 } from './prove-rejection-disposition.ts'
+import { assertNever } from './seam-contracts.ts'
 import {
   renderProveWireTimelineLines,
   type ProveTimelineRow,
@@ -235,7 +236,7 @@ export interface ProveJsonV2 {
   readonly version: 2
   readonly header: string
   readonly disposition: ProveDispositionKind
-  /** Whom the verdict settles its operation for (`actor`: one refused persona; the route stays open for the rest). */
+  /** Whom the verdict settles its operation for (`actor`, `claim`: the route stays open for the rest). */
   readonly scope: ProveDispositionScope
   readonly reasonCode: string | null
   readonly operationKey: string | null
@@ -359,9 +360,20 @@ function codeFrameOf(view: ProveTextView, s: DiagTextSanitizer): readonly string
   return at === null ? [] : scriptCodeFrameOf(view.script, at, s.text)
 }
 
-/** ` scope=actor persona=<p|->` on an actor-scoped verdict (one refused persona settles nothing for the rest). */
-const scopeTokenOf = (scope: ProveDispositionScope): string =>
-  scope.kind === 'actor' ? ` scope=actor persona=${scope.persona ?? '-'}` : ''
+/** Whom a verdict narrower than its operation speaks for: ` scope=actor persona=<p|->`, a claim's ` owners=<o,..|->` too. */
+function scopeTokenOf(scope: ProveDispositionScope): string {
+  switch (scope.kind) {
+    case 'actor':
+      return ` scope=actor persona=${scope.persona ?? '-'}`
+    case 'claim':
+      return ` scope=claim persona=${scope.persona ?? '-'} owners=${scope.attestedOwners.join(',') || '-'}`
+    case 'operation':
+    case 'no_round':
+      return ''
+    default:
+      return assertNever(scope, 'ProveDispositionScope')
+  }
+}
 
 function whyOf(view: ProveTextView, factWhy: readonly string[]): string[] {
   const o = view.outcome

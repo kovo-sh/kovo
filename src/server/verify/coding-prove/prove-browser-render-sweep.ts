@@ -4,7 +4,7 @@
  * After a host-observed planting write by `writer`, the host re-renders every wire-observed read template of the round
  * (`decodeProtocolRequest(...).isReadOperation` over the recorded exchanges) as each configured persona that is a
  * DIFFERENT principal (`principal_b`: a host-attested credential sharing no fingerprint with the attested writer) until
- * one render executes, so a stored variant input rendered on a page the script never
+ * one render with its own pre-write twin executes, so a stored variant input rendered on a page the script never
  * visited still reaches settlement as a writer / viewer-separated
  * navigation. The sweep owns a fresh, isolated state: it never reads or writes the manual
  * round's tagged navigations (`browserAttestations`), so it cannot create or resolve a `probe` / `control` ambiguity.
@@ -165,7 +165,7 @@ export type RenderSweepHalt = 'complete' | 'budget_exhausted' | 'round_clock_una
 export type RenderSweepResult =
   | {
       readonly kind: 'swept'
-      /** The viewers swept, in roster order; the last one produced the executing render when any did. */
+      /** The viewers swept, in roster order; the last one produced the twin-paired executing render when any did. */
       readonly viewers: readonly string[]
       readonly halt: RenderSweepHalt
       readonly candidates: readonly RenderSweepCandidate[]
@@ -275,7 +275,7 @@ const sweepTargetsOf = (host: RenderSweepHost, write: RecordedProveExchange): st
 /**
  * The configured personas that are a DIFFERENT principal than the writer (roster order): both host-attested with no
  * shared credential fingerprint, so a second label riding the writer's credential (or an unattested label) is never a
- * viewer. The sweep renders as each in turn until one executes.
+ * viewer. The sweep renders as each in turn until one executes on a page it has a pre-write twin of.
  */
 const distinctViewersOf = (writer: BrowserPrincipal, host: RenderSweepHost): readonly string[] =>
   host.personas.filter(p =>
@@ -431,15 +431,18 @@ export function failedManualNavigationUrls(
   return failed
 }
 
-/** The candidate's render executed: its armed binding fired (a silent `200` page never ends the sweep). */
-const bindingInvoked = (c: RenderSweepCandidate): boolean =>
-  (c.kind === 'paired' || c.kind === 'probe_only') && c.probe.attestation.callbackCount > 0
+/**
+ * The candidate ends the sweep: its armed binding fired on a render paired with the viewer's own pre-write twin. A silent
+ * page never does, nor an execution with no twin (`probe_only`): a later viewer may hold the twin that one lacks.
+ */
+const executedWithTwin = (c: RenderSweepCandidate): boolean =>
+  c.kind === 'paired' && c.probe.attestation.callbackCount > 0
 
 /**
  * Re-render every wire-observed read template (plus the write's created document and parent collection) after the write
- * as each principal distinct from the writer's, in roster order, until one viewer's render executes. Each render pairs
- * only with that viewer's own pre-write clean twin (same document `finalUrl` required). A template a viewer's own manual
- * navigation already loaded non-2xx (`failedManualNavigationUrls`) is not re-rendered as that viewer.
+ * as each principal distinct from the writer's, in roster order, until one viewer's twin-paired render executes. Each
+ * render pairs only with that viewer's own pre-write clean twin (same document `finalUrl` required). A template a
+ * viewer's own manual navigation already loaded non-2xx (`failedManualNavigationUrls`) is not re-rendered as that viewer.
  */
 export async function sweepCrossPrincipalRenders(
   host: RenderSweepHost,
@@ -486,7 +489,7 @@ export async function sweepCrossPrincipalRenders(
     })
     swept.push(viewer)
     candidates.push(...own.candidates)
-    if (own.halt !== 'complete' || own.candidates.some(bindingInvoked))
+    if (own.halt !== 'complete' || own.candidates.some(executedWithTwin))
       return { kind: 'swept', viewers: swept, halt: own.halt, candidates }
   }
   return { kind: 'swept', viewers: swept, halt: 'complete', candidates }

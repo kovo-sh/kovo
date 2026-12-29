@@ -1,6 +1,7 @@
 /**
  * The Mode-2 message replay twin is silent evidence only on a page whose drain settled: one cut by the drain deadline may
- * still be about to call back, so the round stays unrun (`browser_exec_message_twin_unrun`). A settled twin is judged.
+ * still be about to call back, so the round stays unrun (`browser_exec_message_twin_unrun`). A settled twin is judged, and
+ * so is one that only holds an answered XHR open.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -134,4 +135,17 @@ test('a replay twin whose drain hit its deadline is unrun, and its page still cl
 test('a settled replay twin is judged on what it recorded', async () => {
   const { built } = await deliveryAfter({ kind: 'settled' })
   assert.deepEqual(built, { kind: 'unarmed', reason: 'browser_exec_message_twin_vacuous' })
+})
+
+test('a replay twin that only holds an answered XHR open is judged like a settled one', async () => {
+  const { built, closed } = await deliveryAfter({ kind: 'deadline', pending: ['stream'] })
+  assert.deepEqual(built, { kind: 'unarmed', reason: 'browser_exec_message_twin_vacuous' })
+  assert.equal(closed, 1)
+})
+
+test('an open XHR never excuses another part the twin was still waiting for', async () => {
+  for (const other of ['attach', 'wire', 'websocket', 'body', 'attestation'] as const) {
+    const { built } = await deliveryAfter({ kind: 'deadline', pending: ['stream', other] })
+    assert.deepEqual(built, { kind: 'unarmed', reason: 'browser_exec_message_twin_unrun' }, other)
+  }
 })

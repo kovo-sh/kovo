@@ -6,6 +6,7 @@
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { alternateWitnessRefsOf, ownWitnessRefOf, type StoredWitnessRef } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { drained } from '../../core/async/sliced-steps.ts'
 import { withoutAcquitted } from './acquittal-cache.ts'
 import type { LeadJudgedOutcome } from './attorney-outcomes.ts'
 import type { AttorneyBrief, BriefedCase, Tier2JudgedPass } from './attorney-runner.ts'
@@ -125,31 +126,46 @@ function refusedOutcome(
 /** A case over recorded exchanges whose capsule holds no probe exchange: nothing a reviewer or its check could read. */
 const PROBE_UNRESOLVED: LeadJudgedOutcome = { kind: 'suspected', reason: 'snapshot_unresolved' }
 
-/** Build every brief BEFORE any call (one draw sequence: a seeded replay is exact). */
-export function prepare(pass: IntakePass, draw: HostDraw): PreparedPass {
-  const { secrets, settledChoices } = pass
+/** {@link prepareInSteps}, all at once. */
+export const prepare = (pass: IntakePass, draw: HostDraw): PreparedPass =>
+  drained(prepareInSteps(pass, draw))
+
+/** Build every brief BEFORE any call (one draw sequence: a seeded replay is exact), one lead or one brief per step. */
+export function* prepareInSteps(pass: IntakePass, draw: HostDraw): Generator<void, PreparedPass> {
+  const { secrets, settledChoices, source } = pass
   let witnessesSettled = pass.leads.reduce(
     (n, lead) => n + (settledChoices.get(lead)?.witnessesRead ?? 0),
     0,
   )
-  const candidates = selectUnifiedReviewCandidates(
-    {
-      leads: pass.leads,
-      witnessesOf: lead => {
-        const witnesses = witnessesOf(pass, lead)
-        witnessesSettled += witnesses.kind === 'unreadable' ? 0 : witnesses.witnesses.length
-        return witnesses
+  const decide = (
+    leads: IntakePass['leads'],
+    boardLeads: IntakePass['source']['boardLeads'],
+  ): readonly ReviewIntake[] => {
+    const candidates = selectUnifiedReviewCandidates(
+      {
+        leads,
+        witnessesOf: lead => {
+          const witnesses = witnessesOf(pass, lead)
+          witnessesSettled += witnesses.kind === 'unreadable' ? 0 : witnesses.witnesses.length
+          return witnesses
+        },
+        observedDenialsOf: pass.observedDenialsOf,
+        effects: pass.effects,
+        authority: pass.authority,
+        secrets,
+        source: { ...source, boardLeads },
+        settledChoices,
       },
-      observedDenialsOf: pass.observedDenialsOf,
-      effects: pass.effects,
-      authority: pass.authority,
-      secrets,
-      source: pass.source,
-      settledChoices,
-    },
-    draw,
-  )
-  const intake = withoutAcquitted(candidates, pass.repo.intakeHeadSha, pass.source)
+      draw,
+    )
+    return withoutAcquitted(candidates, pass.repo.intakeHeadSha, source)
+  }
+  const intake: ReviewIntake[] = []
+  for (const lead of pass.leads) {
+    intake.push(...decide([lead], []))
+    yield
+  }
+  intake.push(...decide([], source.boardLeads))
   const decided: LeadJudgedOutcome[] = []
   const briefed: BriefedCase[] = []
   for (const entry of intake) {
@@ -191,6 +207,7 @@ export function prepare(pass: IntakePass, draw: HostDraw): PreparedPass {
           effect: sealedCase.effect,
           bearing: sealedCase.bearing,
         })
+        yield
         break
       }
       default:

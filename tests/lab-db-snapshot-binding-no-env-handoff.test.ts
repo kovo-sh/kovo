@@ -23,7 +23,9 @@ import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { loneScopeOf } from './helpers/db-scope-read.ts'
 
 test('lab DB snapshot binding exports only the port binders (no unwritten env scope handoff reader)', () => {
-  assert.deepEqual(Object.keys(binding).sort(), ['bindForkDbSnapshotPort', 'bindLabDbSnapshotPort'])
+  assert.deepEqual(Object.keys(binding).sort(), [
+    ...['bindForkDbSnapshotPort', 'bindLabCopySnapshotPort', 'bindLabDbSnapshotPort'],
+  ])
 })
 
 const signal = AbortSignal.timeout(10_000)

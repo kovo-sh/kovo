@@ -122,7 +122,7 @@ export class LabCopyGate {
         if (known === undefined)
           throw new Refused('unknown_copy', 'The gate runs no copy under this id.')
         recordedLab(recordFile, known.copy.owner.lab)
-        return { kind: 'rows', databases: await readCopy(this.#shop, known.copy, signal) }
+        return readCopy(this.#shop, known.copy, signal)
       }
       case 'remove':
         await this.#remove(request.what)

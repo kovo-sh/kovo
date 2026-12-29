@@ -52,6 +52,7 @@ import {
   unlistedGaps,
 } from './lab-db-anchor.ts'
 import type { KovoLabDbDiscovery } from './lab-db-scope-kovo.ts'
+import { labCopyPlants, type ReadLabCopy } from './lab-copy-rows.ts'
 import {
   introspectCandidate,
   surveyDbCandidates,
@@ -146,9 +147,21 @@ function listingGapsOf(servers: SnapshotServers, gaps: readonly LabDbGap[]): rea
   }
 }
 
+/** Where a port's databases come from, and how the clients of its reads end. */
+interface SnapshotSource {
+  /** One discovery; `verified` holds every database verified so far, in `plantIndex` order, and only ever grows. */
+  readonly discover: (
+    signal: AbortSignal,
+    verified: Map<string, VerifiedDbCandidate>,
+  ) => Promise<Resolved>
+  readonly drainSessions: DbSnapshotPortBound['drainSessions']
+  readonly prewarmSignal: AbortSignal | undefined
+}
+type DbSnapshotPortBound = Extract<DbSnapshotPort, { readonly kind: 'bound' }>
+
 /** The bound snapshot port over the run's live lab databases (module doc). */
 export const bindLabDbSnapshotPort = (args: LabDbSnapshotBindingArgs): DbSnapshotPort =>
-  bindSnapshotPort(args, 'live')
+  bindSnapshotPort(engineSource(args, 'live'))
 
 /** The bound snapshot port over one fork's own databases: `conns`, every one on a clone the fork owns. */
 export const bindForkDbSnapshotPort = (args: {
@@ -156,18 +169,30 @@ export const bindForkDbSnapshotPort = (args: {
   readonly conns: readonly DbConnection[]
 }): DbSnapshotPort => {
   const connections = async (): Promise<KovoLabDbDiscovery> => ({ conns: args.conns, gaps: [] })
-  return bindSnapshotPort({ exec: args.exec, connections }, 'fork_clones')
+  return bindSnapshotPort(engineSource({ exec: args.exec, connections }, 'fork_clones'))
 }
 
-function bindSnapshotPort(
-  args: LabDbSnapshotBindingArgs,
-  servers: SnapshotServers,
-): DbSnapshotPort {
-  /** One discovery; `verified` holds every database verified so far, in `plantIndex` order, and only ever grows. */
-  const discover = async (
-    signal: AbortSignal,
-    verified: Map<string, VerifiedDbCandidate>,
-  ): Promise<Resolved> => {
+/** The bound snapshot port over one copy of an installed lab: the gate reads its rows, so no client of ours ever runs. */
+export const bindLabCopySnapshotPort = (read: ReadLabCopy): DbSnapshotPort =>
+  bindSnapshotPort({
+    discover: async signal => {
+      const { plants, everyDatabase } = await labCopyPlants(read, signal)
+      return {
+        kind: 'settled',
+        plants: plants.map(({ plant, graph }) => ({
+          ...{ plant, graph, tables: new Set(graph.tables.keys()) },
+        })),
+        // As of a live server: what its login sees is answered, and no read may claim the whole lab.
+        skipped: everyDatabase ? [] : ['app_login_only: the lab names no login that sees them all'],
+      }
+    },
+    drainSessions: async () => undefined,
+    prewarmSignal: undefined,
+  })
+
+/** The databases an engine client reaches. */
+function engineSource(args: LabDbSnapshotBindingArgs, servers: SnapshotServers): SnapshotSource {
+  const discover: SnapshotSource['discover'] = async (signal, verified) => {
     signal.throwIfAborted()
     const found = await args.connections(signal)
     const candidates = await surveyDbCandidates(found.conns, args.exec, signal, verified)
@@ -205,12 +230,23 @@ function bindSnapshotPort(
       ],
     }
   }
+  return {
+    discover,
+    drainSessions: scope => drainReadSessions(args.exec, scope),
+    prewarmSignal: args.prewarmSignal,
+  }
+}
+
+function bindSnapshotPort({
+  discover,
+  drainSessions,
+  prewarmSignal: prewarm,
+}: SnapshotSource): DbSnapshotPort {
   const runVerified = new Map<string, VerifiedDbCandidate>()
   const resolve = sharedWork(
     signal => discover(signal, runVerified),
     resolved => resolved.kind === 'settled',
   )
-  const prewarm = args.prewarmSignal
   // A failed or provisional prewarm is not cached (`sharedWork`): the first read retries discovery and names its failure.
   if (prewarm !== undefined && !prewarm.aborted) resolve(prewarm).then(undefined, () => undefined)
   const unverified = 'database_unverified'
@@ -291,7 +327,7 @@ function bindSnapshotPort(
       return { kind: 'complete', byPlant, keylessByPlant }
     },
     digestScope,
-    drainSessions: scope => drainReadSessions(args.exec, scope),
+    drainSessions,
     locateAddressedRows: async (pks, signal): Promise<AddressedRows> => {
       const r = await everyPlant(signal)
       return r.kind === 'plants' ? locateAddressedRowsAll(r.plants, pks, signal) : failedRead(r)

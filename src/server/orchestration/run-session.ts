@@ -75,6 +75,7 @@ import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-ha
 import { peekSharedLabRunner } from '../lab-runner.ts'
 import { labRunAttachScope } from '../runtime/lab/lab-fork-adapter-attach.ts'
 import type { LabRunner } from '../lab-runner.ts'
+import { harmlessReadsOf } from '../runtime/lab/lab-copy-answers.ts'
 import { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
 import { disposeRunCloneRestores } from '../engine/coding-swarm/fork-boot-meter.ts'
@@ -386,10 +387,12 @@ export function openRunSession(
   const { principals } = projectV9Principals(personas)
   trace.count('seam.session.personas', principals.length)
   const primaryOrigin = runPrimaryOriginOf(run)
-  // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself.
+  // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself, else the gate's
+  // copies of a lab `kovo lab boot` started.
   const forkScope = labRunAttachScope(
     labRunner?.oobPeerTopologyFor(run.id) !== undefined,
     primaryOrigin,
+    harmlessReadsOf(graph.capturedWireVault.listReplayable(), primaryOrigin),
   )
   const forkSource = runForkSourceOf(graph.config.forkSource, labRunner ?? null)
   const forkTeardown = forkSource === null ? null : forkTeardownOnceOf(forkSource, run.id)
@@ -529,7 +532,9 @@ export function openRunSession(
       (_session, reviewed, parent, released) =>
         tier2Stream.drainAndFinalize(reviewed, parent, released),
     )
-    tier2Stream.abandon()
+    // Only a close that is over knows that it ran no review.
+    if (closing === null) tier2Stream.abandon()
+    else closing = closing.finally(tier2Stream.abandon)
   }
   const session: RunSession = {
     graph,

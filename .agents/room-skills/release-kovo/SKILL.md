@@ -19,6 +19,7 @@ Constants:
 - Jobs: `prepare` → `candidate-smoke` + `idp-shape-drift` (both skipped in promote mode) → `approve-and-tag` (`environment: release`) → `publish-containers` (or `promote-containers` in promote mode) → `publish-release` → `publish-cli`.
 - Pre-tag `candidate-smoke` builds `kovo-worker:release-candidate` and `kovo:release-candidate` locally (`load: true`, nothing pushed to GHCR, before any tag is pushed) and runs `scripts/docker-smoke.sh` + `scripts/docker-prod-smoke.sh`.
 - **Main-branch pre-smoke (`.github/workflows/candidate-smoke.yml`, `Candidate Container Smoke`):** runs the same steps on every `main` and `release/v*` push with `contents: read` (no `packages: write`, no GHCR push) and `cancel-in-progress: true`. `prepare` outputs `candidate_smoke_passed`; if green on `TARGET_SHA`, inline `candidate-smoke` is skipped and approval opens in ~15s, else it falls back to running inline (`approve-and-tag` fails closed on failure/cancel).
+- **Daily rehearsal (`.github/workflows/release-rehearsal.yml`):** runs the release checks on the newest `main` commit green on both `Verify Kovo` and `Candidate Container Smoke`, and publishes nothing. Fix a red rehearsal before the next cut. It does not test whether npm accepts the publish.
 - Images: `ghcr.io/kovo-sh/kovo:<version>` and `ghcr.io/kovo-sh/kovo-worker:<version>`.
 
 ## Security hygiene (applies to every stage)
@@ -134,7 +135,7 @@ bash scripts/release-smoke-vm.sh --version <ver> --dry-run
 bash scripts/release-smoke-vm.sh --version <ver>
 ```
 
-Boots a disposable keyless KVM VM on the cached read-only Docker-ready base (`--rebuild-base` re-bakes; `--no-docker-cache` = slow no-base path), runs the released compose stack behind `docker-proxy` (`EXEC: "0"`), does one bounded scan and checks `GET /runs/<runId>` ([`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details)).
+Flags: `--rebuild-base` re-bakes the cached base image; `--no-docker-cache` skips it (slow).
 
 Require `SMOKE: PASS` with every pass criterion and hard invariant in [`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details).
 

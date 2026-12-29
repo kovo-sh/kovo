@@ -296,11 +296,13 @@ export function runCiAutoHeal(opts, deps = {}) {
   // stale verdict, so never heal it; a merged heal attempt or owned fix awaits CI on that tip.
   // An unresolvable or diverged tip fails closed and heals below.
   const originHead = gitLines(exec, root, ['rev-parse', `origin/${opts.branch}`])[0] ?? ''
-  // A handed-off heal landed only once its fix sha is on origin; a live train ticket waits; a rejected one heals on.
-  const handoffOf = (rec) => healHandoffFate({ exec, root, branch: opts.branch, failedHead: run.headSha, rs: rec })
+  // A handed-off heal landed only once its fix sha is on origin; a live or under-repair ticket waits; a rejected one heals on.
+  const handoffOf = (rec) => healHandoffFate({ exec, env, say, root, branch: opts.branch, failedHead: run.headSha, rs: rec })
   const handoffStop = (f) => f.kind === 'fault'
     ? { code: EXIT.FAULT, result: { status: 'FAULT', ...base, reason: 'merge_train_status_failed', detail: clip(redact(f.detail), 200) } }
-    : f.kind === 'in_train' ? { code: EXIT.OK, result: { status: 'NOOP_HEAL_ENQUEUED', ...base, ticket: f.ticket } } : null
+    : f.kind === 'in_train'
+      ? { code: EXIT.OK, result: { status: 'NOOP_HEAL_ENQUEUED', ...base, ticket: f.ticket, ...(f.repair && { repair: f.repair }) } }
+      : null
   const handoff = handoffOf(state.runs[base.runId])
   if (handoff.kind === 'rejected') event({ type: 'heal_train_rejected', ...base, tickets: handoff.tickets })
   const handoffWait = handoffStop(handoff)

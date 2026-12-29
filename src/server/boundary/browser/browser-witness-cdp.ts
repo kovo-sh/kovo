@@ -25,8 +25,10 @@ import {
   crossSiteHostNow,
   type CdpJson,
   type CdpSend,
+  type CdpTargetRun,
   type CdpWitnessSession,
   type CdpWitnessedHop,
+  type WirePending,
 } from './browser-witness-wire-ledger.ts'
 import { CdpChildChannel } from './cdp-child-channel.ts'
 
@@ -78,9 +80,10 @@ export interface CdpMainDocument {
 
 /**
  * What a drain cut by its signal was still waiting for: an OOPIF's instrumentation, a started load or issued request,
- * a WebSocket handshake, or the renderer's word that an answered body ended.
+ * a WebSocket handshake, the renderer's word that an answered body ended, a binding call still being judged, or the end
+ * of an XHR that was already answered and recorded (`stream`: a streaming transport may never end it).
  */
-export type WitnessDrainPending = 'attach' | 'wire' | 'websocket' | 'body' | 'attestation'
+export type WitnessDrainPending = WirePending | 'attach' | 'websocket' | 'body' | 'attestation'
 
 /** How a drain ended. After `deadline` the record may still grow: what it lacks proves nothing. */
 export type WitnessDrain =
@@ -165,6 +168,7 @@ export async function requiredHostCdpSession(
 
 interface MutableSession extends CdpWitnessSession {
   frameId: string | null
+  run: CdpTargetRun
 }
 
 interface ChildSession {
@@ -208,6 +212,7 @@ export async function attachCdpWitnessBus(
     targetId: 'page',
     url: '',
     frameId: null,
+    run: 'running',
     send,
     on,
   }
@@ -255,6 +260,7 @@ export async function attachCdpWitnessBus(
     const child = children.get(sessionId)
     if (child === undefined) return
     children.delete(sessionId)
+    if (child.session.run === 'paused') child.session.run = 'never_ran'
     ledger.detached(child.session)
     for (const consumer of consumers) consumer.onDetached(child.session)
     child.channel.detached('cross_site_oopif_detached')
@@ -272,18 +278,19 @@ export async function attachCdpWitnessBus(
     const channel = new CdpChildChannel(message =>
       send('Target.sendMessageToTarget', { sessionId, message }),
     )
+    const running = params.waitingForDebugger === false
     const session: MutableSession = {
       target: 'oopif',
       key: `oopif:${sessionId}`,
       targetId,
       url: cdpStr(info.url) ?? '',
       frameId: null,
+      run: running ? 'running' : 'paused',
       send: channel.send,
       on: channel.on,
     }
     const child: ChildSession = { session, channel, joined: new Set() }
     children.set(sessionId, child)
-    const running = params.waitingForDebugger === false
     const late = running && !preexisting
     const instrumented = async (): Promise<void> => {
       const url = await enable(session)
@@ -300,7 +307,10 @@ export async function attachCdpWitnessBus(
       .catch((err: unknown) => {
         if (children.has(sessionId)) unwitnessed(targetId, attachedAt, errorOf(err).message)
       })
-      .then(() => session.send('Runtime.runIfWaitingForDebugger'))
+      .then(() => {
+        if (session.run === 'paused') session.run = 'running'
+        return session.send('Runtime.runIfWaitingForDebugger')
+      })
       .then(
         () => undefined,
         (err: unknown) => {
@@ -374,7 +384,7 @@ export async function attachCdpWitnessBus(
     drain: async (signal, socketsSettled) => {
       const pending = (): readonly WitnessDrainPending[] => [
         ...attaching(),
-        ...(ledger.settled() ? [] : (['wire'] as const)),
+        ...ledger.pending(),
         ...(socketsSettled() ? [] : (['websocket'] as const)),
       ]
       const wire = await waitUntil(signal, pending)

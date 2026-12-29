@@ -22,7 +22,6 @@ import {
   wireLeafValueDigest,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import type { ProveCorsReadPort } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
@@ -31,9 +30,8 @@ import {
   type KisStoreLike,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { settleCorsRead } from './helpers/cors-read-settlement.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 const TARGET = 'https://qa-host.invalid'
 const CANARY = 'https://kovo-canary-7f3a9c.invalid'
@@ -128,7 +126,7 @@ function corsInput(auth: 'basic' | 'cookie', witnessed = auth === 'cookie'): Hea
 }
 
 /** One in-memory KIS store row per persisted capsule (the store allocates `attemptIndex`). */
-function persistThroughLiveTap(input: HeaderContractInput) {
+async function persistThroughLiveTap(input: HeaderContractInput) {
   const rows: Array<{ oracle: string; outcome: string; snapshotJson: string }> = []
   const store: KisStoreLike & { event(runId: string, kind: string): void } = {
     insertKernelInputSnapshot: row => {
@@ -143,16 +141,17 @@ function persistThroughLiveTap(input: HeaderContractInput) {
     event: () => undefined,
   }
   const personas = new Map([[VICTIM, {} as ResolvedPersona]])
-  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'qa-run'), personas)
+  const { taps, settled } = liveKisTapsOver(store, personas)
   const verdict = evaluateHeaderContract(input)
   taps.onProjectorSettled(captureHeaderContractSnapshot(input, verdict))
+  await settled()
   assert.equal(rows.length, 1)
   return { verdict, row: rows[0]! }
 }
 
 /** Persist -> parse -> replay; the replay must reproduce the live verdict exactly. */
-function assertReplayParity(input: HeaderContractInput) {
-  const { verdict, row } = persistThroughLiveTap(input)
+async function assertReplayParity(input: HeaderContractInput) {
+  const { verdict, row } = await persistThroughLiveTap(input)
   assert.equal(row.oracle, 'header_contract')
   assert.equal(row.outcome, verdict.confirmed ? 'confirmed' : 'rejected')
   const parsed = parseKernelInputSnapshot(row.snapshotJson)
@@ -166,32 +165,32 @@ function assertReplayParity(input: HeaderContractInput) {
   return { verdict, row, parsed }
 }
 
-test('open_redirect capture replays to the same verdict (confirmed TP + clean-twin rejection)', () => {
-  const tp = assertReplayParity(openRedirectInput())
+test('open_redirect capture replays to the same verdict (confirmed TP + clean-twin rejection)', async () => {
+  const tp = await assertReplayParity(openRedirectInput())
   assert.equal(tp.verdict.confirmed, true, tp.verdict.reason)
   assert.equal(tp.parsed.claims.probe, 'redirect-variant')
   assert.deepEqual(tp.parsed.claims.controls, ['redirect-control'])
   assert.deepEqual(tp.parsed.claims.transcript, ['redirect-control', 'redirect-variant'])
   // The host-minted canary origin is kernel evidence: shielded from redaction, kept verbatim.
   assert.ok(tp.row.snapshotJson.includes(CANARY))
-  const twin = assertReplayParity(openRedirectInput(true))
+  const twin = await assertReplayParity(openRedirectInput(true))
   assert.equal(twin.verdict.rejectedBy, 'redirect_location_not_canary_origin')
 })
 
-test('cors_credentialed_read capture is secret-free and replays ambient-auth and browser-witnessed reads', () => {
-  const ambient = assertReplayParity(corsInput('basic'))
+test('cors_credentialed_read capture is secret-free and replays ambient-auth and browser-witnessed reads', async () => {
+  const ambient = await assertReplayParity(corsInput('basic'))
   assert.equal(ambient.verdict.confirmed, true, ambient.verdict.reason)
   assert.ok(!ambient.row.snapshotJson.includes(BASIC_SECRET), 'capsule leaks the Basic credential')
   assert.equal(ambient.parsed.claims.probe, 'cors-victim-read')
   assert.deepEqual(ambient.parsed.claims.anonControls, ['cors-anon-control'])
 
-  const witnessed = assertReplayParity(corsInput('cookie'))
+  const witnessed = await assertReplayParity(corsInput('cookie'))
   assert.equal(witnessed.verdict.confirmed, true, witnessed.verdict.reason)
   assert.ok(!witnessed.row.snapshotJson.includes(SESSION), 'capsule leaks the session cookie value')
   assert.ok(witnessed.row.snapshotJson.includes('sid='), 'cookie names stay kernel-readable')
 
   // No browser witness: the kernel's own fail-closed rejection replays identically.
-  const unwitnessed = assertReplayParity(corsInput('cookie', false))
+  const unwitnessed = await assertReplayParity(corsInput('cookie', false))
   assert.equal(unwitnessed.verdict.rejectedBy, 'cors_browser_witness_missing')
 })
 
@@ -307,7 +306,7 @@ test('CORS settlement hands the KIS tap the browser-witnessed input its verdict 
   assert.equal(witnessed.verdict.confirmed, true, witnessed.verdict.reason)
   assert.deepEqual(counters, ['coding_prove.cors_browser_witness.minted'])
   assert.equal(witnessed.input.mode, 'cors_credentialed_read')
-  const replayed = assertReplayParity(witnessed.input)
+  const replayed = await assertReplayParity(witnessed.input)
   assert.equal(replayed.verdict.confirmed, true)
 
   // A browser that blocked the read mints no witness: the tapped input is the witness-free rejection, replayed as such.
@@ -326,5 +325,8 @@ test('CORS settlement hands the KIS tap the browser-witnessed input its verdict 
     refused.input.mode === 'cors_credentialed_read' && refused.input.browserExecWitness,
     null,
   )
-  assert.equal(assertReplayParity(refused.input).verdict.rejectedBy, 'cors_browser_witness_missing')
+  assert.equal(
+    (await assertReplayParity(refused.input)).verdict.rejectedBy,
+    'cors_browser_witness_missing',
+  )
 })

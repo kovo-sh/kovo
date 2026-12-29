@@ -189,16 +189,28 @@ export function denialOutcomeOf(status: number): Exclude<WithheldOutcome, 'redir
  * live target, so the two answers pair across universes; a row whose persona's authority moved during the run is
  * dropped before it is paired (`judged-observed-denials.ts`). A route naming no id at all pairs its own collection.
  */
-export function isSameObjectDenial(
+export const isSameObjectDenial = (
   routeTemplate: string,
   refused: RecordedRequest,
   served: RecordedRequest,
-): boolean {
-  if (denialOutcomeOf(refused.status) === null) return false
-  if (!outcomeIsOk(foldStatus(served.status))) return false
-  const [r, s] = [
-    requestObjectOf(routeTemplate, refused.path),
-    requestObjectOf(routeTemplate, served.path),
-  ]
-  return r.bindings.size === 0 ? s.bindings.size === 0 : namesSameObject(r, s)
+): boolean => sameObjectDenialOn(routeTemplate)(refused, served)
+
+/** {@link isSameObjectDenial} on one route, for a caller pairing many requests of it: each path is read once. */
+export function sameObjectDenialOn(
+  routeTemplate: string,
+): (refused: RecordedRequest, served: RecordedRequest) => boolean {
+  const objects = new Map<string, RequestObject>()
+  const objectOf = (path: string): RequestObject => {
+    const known = objects.get(path)
+    if (known !== undefined) return known
+    const object = requestObjectOf(routeTemplate, path)
+    objects.set(path, object)
+    return object
+  }
+  return (refused, served) => {
+    if (denialOutcomeOf(refused.status) === null) return false
+    if (!outcomeIsOk(foldStatus(served.status))) return false
+    const [r, s] = [objectOf(refused.path), objectOf(served.path)]
+    return r.bindings.size === 0 ? s.bindings.size === 0 : namesSameObject(r, s)
+  }
 }

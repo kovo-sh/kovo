@@ -8,7 +8,10 @@ import {
   requestStringLeaves,
   requestTargetsReading,
 } from '../src/server/verify/coding-prove/prove-request-targets.ts'
-import { walkJsonBfs } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
+import {
+  MAX_JSON_WALK_NODES,
+  walkJsonBfs,
+} from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import { servedFreshStateValue } from '../src/server/verify/coding-prove/prove-race-fresh-state.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { sameOperationOutsiderDenied } from '../src/server/verify/coding-prove/support/cross-tenant-controls.ts'
@@ -101,11 +104,43 @@ describe('served fresh state', () => {
   const served = (requestJson: object, responseJson: object): string | null =>
     servedFreshStateValue(ex({ requestJson, responseJson }), [arm])
 
-  it('binds the one served value; a clipped response or setup request binds nothing', () => {
+  /** A document past the node ceiling: the one bound that still hides part of a body from this reader. */
+  const oversized = { rows: Array.from({ length: MAX_JSON_WALK_NODES }, () => ({})) }
+
+  it('binds the one served value beside or inside a deeply nested response', () => {
     assert.equal(served({}, { code: 'c-91' }), 'c-91')
-    assert.equal(served({}, { code: 'c-91', ...nested(9, { x: 1 }) }), null)
-    // The setup itself sent the value below the ceiling, so it is requester-supplied.
+    assert.equal(served({}, { code: 'c-91', ...nested(9, { x: 1 }) }), 'c-91')
+    assert.equal(served({}, nested(40, { code: 'c-91' })), 'c-91')
+  })
+
+  it('reads deeply nested setup and arm bodies whole', () => {
+    const response = { code: 'c-91' }
+    assert.equal(served(nested(9, { x: 'text' }), response), 'c-91')
+    const deepArm = ex({ seq: 2, requestJson: nested(9, { code: 'c-91' }) })
+    assert.equal(servedFreshStateValue(ex({ responseJson: response }), [arm, deepArm]), 'c-91')
+    const otherArm = ex({ seq: 2, requestJson: nested(9, { code: 'c-92' }) })
+    assert.equal(servedFreshStateValue(ex({ responseJson: response }), [arm, otherArm]), null)
+  })
+
+  it('binds nothing the setup sent itself, at any depth', () => {
     assert.equal(served(nested(9, { code: 'c-91' }), { code: 'c-91' }), null)
+    const numericArm = ex({ seq: 2, requestJson: { n: 4242 } })
+    const echoed = ex({ requestJson: nested(9, { n: 4242 }), responseJson: { n: 4242 } })
+    assert.equal(servedFreshStateValue(echoed, [numericArm]), null)
+  })
+
+  it('binds nothing when a second served value the arms send is nested deep', () => {
+    const both = ex({ seq: 2, requestJson: { code: 'c-91', other: 'c-92' } })
+    const fresh = ex({ responseJson: { code: 'c-91', ...nested(9, { other: 'c-92' }) } })
+    assert.equal(servedFreshStateValue(fresh, [both]), null)
+  })
+
+  it('binds nothing when the response, setup or an arm body is past the node ceiling', () => {
+    const response = { code: 'c-91' }
+    assert.equal(served({}, { ...response, ...oversized }), null)
+    assert.equal(served(oversized, response), null)
+    const cutArm = ex({ seq: 2, requestJson: { code: 'c-91', ...oversized } })
+    assert.equal(servedFreshStateValue(ex({ responseJson: response }), [cutArm]), null)
   })
 })
 

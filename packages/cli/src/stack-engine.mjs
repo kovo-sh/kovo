@@ -239,7 +239,8 @@ export const engineHome = async (ctx, config) => (await stackRuntime(ctx, config
 
 /**
  * A compose command on the stack. One that starts, stops or removes containers first makes sure that it reaches only Kovo's
- * own (`stack-guard.mjs`). `leftAlone`: what `up`, `stop` or `down` left because it is not Kovo's, as a sentence.
+ * own (`stack-guard.mjs`). `down --volumes` keeps every volume and throws while private
+ * copies of labs are left. `leftAlone`: what `up`, `stop` or `down` left because it is not Kovo's, as a sentence.
  * `dataLeft`: `down --volumes` left the data volume. `startFault`: read before a value is hidden, for {@link composeUpFailure}.
  * @returns {Promise<{ code: number, stdout: string, stderr: string, startFault?: StartFault, leftAlone?: string | null, dataLeft?: boolean }>}
  */
@@ -279,7 +280,15 @@ export async function compose(ctx, config, args, options = {}) {
     docker: (command, more) => runStackDocker(ctx, config, command, more) }
   if (args[0] !== 'up') {
     const cleared = await clearCopies(copies)
-    const ended = await stopOrDown(port, args, run)
+    // Only the gate's journal, on a volume, knows the copies that are left: without it nothing could ever remove them.
+    const keepVolumes = cleared === 'left' && args.includes('--volumes')
+    const words = keepVolumes ? args.filter(word => word !== '--volumes') : args
+    const ended = await stopOrDown(port, words, () => onFiles(words, options))
+    if (keepVolumes && ended.code === 0) {
+      throw new CliError('The stack was stopped, but Kovo deleted no volumes: they hold the list of the private copies it could not remove.', {
+        hint: 'Fix what stopped the removal, then run `kovo down --volumes` again.',
+      })
+    }
     if (args[0] === 'down' && cleared === 'cleared' && ended.code === 0) await forgetGate(copies)
     return ended
   }

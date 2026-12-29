@@ -8,12 +8,10 @@ description: >-
 
 # Writing Human-Facing Docs
 
-Covers docs and web pages that people read. PRs, reviews and design docs follow the plain-English rule in [AGENTS.md](../../../AGENTS.md#communication--design-docs) and may still cite `file:line` as evidence.
+Covers docs and web pages that people read. The plain-English rule in [AGENTS.md](../../../AGENTS.md#communication--design-docs) applies; PRs, reviews and design docs may still cite `file:line` as evidence.
 
 ## Audience and voice
 
-- Write for a regular software engineer who knows neither security jargon nor Kovo internals.
-- Fewer words win: cut throat-clearing and state each idea once.
 - Overview pages stay at the top level; readers drill down for implementation detail.
 - Never mention retired features (such as Tier 3) or experimental branches.
 

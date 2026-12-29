@@ -44,7 +44,7 @@ Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-ma
 
 | Lens                 | Pool                         | Scope                                                                                                                              |
 | :------------------- | :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
-| A (`delta`)          | `--pool remote` + `"attach"` | One seat per `deltaShards` entry — reads its attached `delta-commits.txt` & `delta-shard-<id>.diff`                                |
+| A (`delta`)          | `--pool remote` + `"attach"` | One seat per `deltaShards` entry                                                                                                   |
 | Subsystem (`lenses`) | `--pool auto`                | Every lens in `LENSES` (whole subsystem; inline changed-file summary in brief)                                                     |
 | Hotspots             | `--pool auto`                | Dedicated read-only lenses from `hotspotLenses` (top-2 P0/P1-density dirs from the ledger)                                         |
 | Sibling sweep        | `--pool auto`                | Covers `siblingSweeps` — every P0/P1 fixed since the last audit gets a whole-repo sweep for the same defect shape on its first hit |
@@ -63,7 +63,7 @@ Inspect soak output with a short `node -e` over `ok`, `invariantViolations`, and
 
 ## Step 3 — On-demand milestone sweep
 
-After an accepted recall council the drainer runs this sweep by itself ([proactive reflex #27](../room-manager/rules/proactive-reflexes.md)). Start it by hand only on explicit operator ask: run [dual-model-recall-audit](../dual-model-recall-audit/SKILL.md) (one `opus-cyber` false-negative hunt plus a Neon High falsifier) and a 100-seed soak (`--seeds 50` per policy) on a pool node (`--pool remote --mode ops`).
+After an accepted recall council the drainer runs this sweep by itself ([proactive reflex #27](../room-manager/rules/proactive-reflexes.md)). To run it by hand (its **When** line says when), run [dual-model-recall-audit](../dual-model-recall-audit/SKILL.md) (one `opus-cyber` false-negative hunt plus a Neon High falsifier) and a 100-seed soak (`--seeds 50` per policy) on a pool node (`--pool remote --mode ops`).
 
 ## Step 3b — Prosecutor pass
 

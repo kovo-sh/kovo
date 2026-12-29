@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { seamKernelSnapshotPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import type { KernelInputSnapshotInsert } from '../src/server/store.ts'
 import {
@@ -28,7 +29,7 @@ import {
   kernelJudgmentOf,
   type HostGapRound,
 } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
-import { DIRECT_TEXT_WORK } from '../src/server/verify/replay/kis-text-work.ts'
+import { createKisSaveThread } from '../src/server/verify/replay/kis-save-thread.ts'
 import { withKisReadBack } from './helpers/kis-read-back.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { capsuleCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
@@ -138,12 +139,13 @@ function kisPort(insertOf: (nth: number) => 'keep' | 'throw' | 'clip') {
   return { ...kis, port: kis.port, kept, count: (name: string) => counters.get(name) ?? 0 }
 }
 
-test('a kernel capsule the store did not keep seals its round as kernel_capsule_lost, never host_gap', () => {
+test('a kernel capsule the store did not keep seals its round as kernel_capsule_lost, never host_gap', async () => {
   for (const loss of ['throw', 'clip'] as const) {
     const s = kisPort(nth => (nth === 1 ? loss : 'keep'))
     s.port.onProjectorSettled(replayable())
+    await s.saved()
     assert.equal(s.kept.length, 0)
-    s.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+    await s.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
     assert.deepEqual(
       s.kept.map(k => k.custody),
       ['kernel_capsule_lost'],
@@ -158,10 +160,10 @@ test('a kernel capsule the store did not keep seals its round as kernel_capsule_
   }
 })
 
-test('the strongest custody of a round decides, and an unjudged round stays a host gap', () => {
+test('the strongest custody of a round decides, and an unjudged round stays a host gap', async () => {
   const saved = kisPort(() => 'keep')
   saved.port.onProjectorSettled(replayable())
-  saved.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+  await saved.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
   assert.deepEqual(
     saved.kept.map(k => k.custody),
     [undefined],
@@ -172,11 +174,12 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
   const thenLost = kisPort(nth => (nth === 1 ? 'keep' : 'throw'))
   thenLost.port.onProjectorSettled(replayable())
   thenLost.port.onProjectorSettled(replayable())
+  await thenLost.saved()
   assert.equal(thenLost.linkage.linkOf('p').kind, 'linked')
 
   const direct = kisPort(() => 'keep')
   direct.port.onDirectKernelEvaluated(['p'])
-  direct.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+  await direct.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
   assert.deepEqual(
     direct.kept.map(k => k.custody),
     ['kernel_direct'],
@@ -184,8 +187,8 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
 
   // A host gap whose own capsule failed to save is still no kernel judgment, and speaks for no other round.
   const gap = kisPort(nth => (nth === 1 ? 'throw' : 'keep'))
-  gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
-  gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+  await gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
+  await gap.captureHostGap({ ...round(), openClaim: null, custody: NO_CUSTODY })
   assert.deepEqual(
     gap.kept.map(k => k.custody),
     ['host_gap'],
@@ -194,7 +197,7 @@ test('the strongest custody of a round decides, and an unjudged round stays a ho
   assert.equal(gap.count('kis.host_gap.kernel_sealed'), 0)
 })
 
-test('persistV11Kis returns its result and names the lost probe', () => {
+test('persistV11Kis returns its result and names the lost probe', async () => {
   const reported: V11KisPersistResult[] = []
   const kisSink = {
     store: {
@@ -204,22 +207,23 @@ test('persistV11Kis returns its result and names the lost probe', () => {
       readKisExchange: () => null,
     },
     runId: 'run',
-    texts: DIRECT_TEXT_WORK,
     onResult: (r: V11KisPersistResult) => void reported.push(r),
   }
-  const ctx = { kisSink, personas: new Map() }
-  const lost = persistV11Kis(ctx, ORACLE, () => replayable())
+  const saves = createKisSaveThread(liveHostRuntime)
+  const ctx = { saves, kisSink: () => kisSink, personas: new Map(), operation: 'captured' } as const
+  const lost = await persistV11Kis(ctx, ORACLE, () => replayable())
   const failure = { saved: false, oracle: ORACLE, reason: 'persist_failed', errorName: 'TypeError' }
   assert.deepEqual(lost, { ...failure, probe: 'p' })
-  const uncaptured = persistV11Kis(ctx, ORACLE, () => {
+  const uncaptured = await persistV11Kis(ctx, ORACLE, () => {
     throw new TypeError('no capsule')
   })
   assert.deepEqual(uncaptured, { ...failure, probe: null })
   assert.deepEqual(reported, [lost, uncaptured])
   assert.equal(
-    persistV11Kis({ ...ctx, kisSink: undefined }, ORACLE, () => replayable()),
+    await persistV11Kis({ ...ctx, kisSink: () => undefined }, ORACLE, () => replayable()),
     null,
   )
+  await saves.close()
 })
 
 test('clean twin: a blocked probe the kernel judged safe vetoes the object it probed', () => {

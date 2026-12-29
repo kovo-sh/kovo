@@ -24,9 +24,9 @@ Every gate separates proof-stack feasibility from LLM discovery before spending 
 - **Latest-release OSS verification audits:** before
   spending DeepSeek Flash live-scan tokens on a new OSS app, run a `$0`
   read-only Opus white-box audit plus seeding-gap verification and record it in
-  `~/runs/diagnostic-reports/CENSUS.md`; fix seeding gaps first, auto-promote
-  the Top-3 ranked missing verification primitives into the next oracle council
-  and `cve-distilled-v1` micro-app pairs (keeping distilled pairs strictly off
+  `~/runs/diagnostic-reports/CENSUS.md`; fix seeding gaps first, send the Top-3 ranked missing verification primitives to the next council (a
+  new kernel rule also needs a recorded miss: [AGENTS.md](../../../AGENTS.md#engineering-defaults))
+  and into `cve-distilled-v1` micro-app pairs (keeping distilled pairs strictly off
   scored benchmarks and frozen blind exam targets), and then prove through Gate
   0 above and Gate 1.
 - **Triage escalation:** in `CENSUS.md` and judge triage packs, file kernel-oracle requests only for gaps meeting the [kernel severity floor](../../rules/r3-05-kernel-review.md); track the rest separately.

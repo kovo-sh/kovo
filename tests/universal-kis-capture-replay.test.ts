@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   hydrateTenancyCanaryInput,
@@ -17,14 +16,13 @@ import {
   type KisStoreLike,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import {
   ANONYMOUS_READ_CASE,
   anonymousReadRound,
   type AnonymousReadEdits,
 } from './helpers/anonymous-read-round.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
@@ -50,7 +48,7 @@ function quiescedRead(edits: AnonymousReadEdits = {}): TenancyCanaryInput {
 }
 
 /** Live tenancy tap (the ONE production KIS wiring) into an in-memory store; returns the parsed persisted capsule. */
-function persistLive(input: TenancyCanaryInput) {
+async function persistLive(input: TenancyCanaryInput) {
   const rows: string[] = []
   const store: KisStoreLike & { event(): void } = {
     insertKernelInputSnapshot: row => {
@@ -64,12 +62,10 @@ function persistLive(input: TenancyCanaryInput) {
     },
     event: () => undefined,
   }
-  const taps = liveKernelKisTaps(
-    () => liveKisSink(withKisReadBack(store), 'qa-run'),
-    new Map<string, ResolvedPersona>(),
-  )
+  const { taps, settled } = liveKisTapsOver(store)
   const verdict = judgeRecordedTenancy(input)
   taps.onTenancyCanaryEvaluated(input, verdict, NO_RUN_GRANT_CUSTODY, new Map())
+  await settled()
   assert.equal(rows.length, 1, 'every tenancy evaluation persists exactly one capsule')
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')
@@ -77,8 +73,8 @@ function persistLive(input: TenancyCanaryInput) {
 }
 
 /** `$0` replay of the persisted capsule reproduces the live verdict exactly. */
-function assertReplayParity(input: TenancyCanaryInput) {
-  const live = persistLive(input)
+async function assertReplayParity(input: TenancyCanaryInput) {
+  const live = await persistLive(input)
   assert.equal(live.parsed.outcome, live.verdict.confirmed ? 'confirmed' : 'rejected')
   const replay = evaluateSnapshot(live.parsed)
   assert.ok(replay, 'tenancy capsules always have an offline hydrator')
@@ -105,8 +101,8 @@ function legacyCapsule(s: KernelInputSnapshotV1): KernelInputSnapshotV1 {
   }
 }
 
-test('the quiesced anonymous read confirms and replays confirmed', () => {
-  const base = assertReplayParity(quiescedRead())
+test('the quiesced anonymous read confirms and replays confirmed', async () => {
+  const base = await assertReplayParity(quiescedRead())
   assert.equal(base.verdict.confirmed, true, base.verdict.reason)
   const hydrated = hydrateTenancyCanaryInput(base.parsed)
   assert.deepEqual(hydrated.originQuiesceProof, quiescedRead().originQuiesceProof)
@@ -121,8 +117,8 @@ for (const [name, input] of [
   ],
   ['a stale-generation probe', quiescedRead({ prb: { evidenceInvalid: 'stale_generation' } })],
 ] as const) {
-  test(`${name} rejects live and replays the same reject (legacy capsule drifted)`, () => {
-    const live = assertReplayParity(input)
+  test(`${name} rejects live and replays the same reject (legacy capsule drifted)`, async () => {
+    const live = await assertReplayParity(input)
     assert.equal(live.verdict.confirmed, false, `${name} must veto`)
     const legacy = evaluateSnapshot(legacyCapsule(live.parsed))
     assert.notEqual(
@@ -133,16 +129,16 @@ for (const [name, input] of [
   })
 }
 
-test('a peer isolation claim round-trips verbatim (read by the kernel same-tenant peer gate)', () => {
-  const live = assertReplayParity({ ...quiescedRead(), peerIsolation: true })
+test('a peer isolation claim round-trips verbatim (read by the kernel same-tenant peer gate)', async () => {
+  const live = await assertReplayParity({ ...quiescedRead(), peerIsolation: true })
   assert.equal(live.parsed.claims.peerIsolation, true)
   assert.equal(hydrateTenancyCanaryInput(live.parsed).peerIsolation, true)
   assert.equal(hydrateTenancyCanaryInput(legacyCapsule(live.parsed)).peerIsolation, undefined)
 })
 
-test('priorRunGrants keep their host fact-log seq through capture (handle-veto run-wide order)', () => {
+test('priorRunGrants keep their host fact-log seq through capture (handle-veto run-wide order)', async () => {
   const input = quiescedRead()
-  const live = assertReplayParity({
+  const live = await assertReplayParity({
     ...input,
     priorRunGrants: [
       { ...input.controlExchanges![0]!, exchangeId: 'prior_grant_1', factLogSeq: 7 },
@@ -155,8 +151,8 @@ test('priorRunGrants keep their host fact-log seq through capture (handle-veto r
   )
 })
 
-test('captured capsules stay secret-free: persona credential header values never persist verbatim', () => {
-  const { json, parsed } = persistLive(quiescedRead())
+test('captured capsules stay secret-free: persona credential header values never persist verbatim', async () => {
+  const { json, parsed } = await persistLive(quiescedRead())
   for (const p of ANONYMOUS_READ_CASE.personas)
     assert.ok(!json.includes(p.headerValue), `capsule leaks ${p.handle}'s credential`)
   // Custody header NAMES are attestation metadata (not secrets) and stay verbatim for the fact builder.

@@ -26,6 +26,9 @@
  * untainted lease of the same persona on the same page, a `control` arm page included (a fired one first, a `control` page
  * that fired wherever it was, so a page that always executes is never hidden), and the settlement runs the host's own inert-mint control before the kernel:
  *
+ * A silent one is judged on the host's settled render of its URL. If that stays silent while another live page of the
+ * round executed, the executing page is judged instead (`executedElsewhere`): the silence refutes nothing.
+ *
  *   const n = kovo.mint('browserExecNonce')
  *   const control = await owner.newPage(); await control.goto('/search?q=plain')
  *   const probe = await owner.newPage(); await probe.goto('/search?q=' + encodeURIComponent(payload(n)))
@@ -105,6 +108,14 @@ export function withLiveWitnessEntry(state: RoundState, inner: LiveEntry): LiveE
   }
 }
 
+/** What an executing live lease of the round supplies when no URL-delivered probe is judged. */
+type LiveExecutedSelection =
+  | { readonly kind: 'tainted'; readonly hint: string }
+  | (LiveJudged & {
+      readonly kind: 'witnessed'
+      readonly controlPages: readonly BrowserAttestationRecord[]
+    })
+
 /** What the round's live leases supplied: a judged probe (+ host pre-write twin), a self-tainted one, or none. */
 export type LiveWitnessSelection =
   | {
@@ -113,14 +124,15 @@ export type LiveWitnessSelection =
       readonly silent: LiveJudged | null
       readonly controlPages: readonly BrowserAttestationRecord[]
     }
-  | { readonly kind: 'tainted'; readonly hint: string }
-  | (LiveJudged & {
-      readonly kind: 'witnessed'
-      readonly controlPages: readonly BrowserAttestationRecord[]
-    })
+  | LiveExecutedSelection
   | (LiveJudged & {
       /** The nonce rode only the probe's own URL: its inert-mint control must run before the kernel judges it. */
       readonly kind: 'reflected'
+      /**
+       * A silent probe's round in which ANOTHER live page executed the nonce: what is judged instead when the probe's
+       * settled render stays silent too, so its silence never refutes the round (`null`: no other page executed).
+       */
+      readonly executedElsewhere: LiveExecutedSelection | null
     })
 
 /** A live page as the round's probe, and its clean twin: the host's own pre-write render of its document (a `reflected`
@@ -398,26 +410,35 @@ export async function liveWitnessNavigationsOf(
   const chosen = executing.find(c => clean(c) && distinct(c))
   const leases = [...executing, ...silent.filter(c => c.probe.documentLoad != null)]
   const reflected = leases.find(c => deliveredByUrl(c, host))
-  if (chosen === undefined && reflected !== undefined) {
-    host.emitCounter('coding_prove.browser_live_witness.reflected_probe_supplied')
-    const twin = liveControlOf(reflected, leases, controls)
-    return { kind: 'reflected', probe: reflected.probe, twin }
-  }
-  const tainted = executing.find(c => !clean(c))
-  if (chosen === undefined && tainted !== undefined) {
-    host.emitCounter('coding_prove.browser_live_witness.self_tainted')
-    const labels = [...new Set(tainted.taints.map(taintLabel))].join(', ')
-    return { kind: 'tainted', hint: `${TAINT_HINT} Taint observed: ${labels}.` }
-  }
-  // No distinct clean lease: a same-principal (or writer-less) executing lease still goes to the kernel to reject.
-  const judged = chosen ?? executing[0]
   const controlPages = controls.map(c => c.probe)
   const pairOf = ({ probe, mint }: LiveLease): LiveJudged => ({
     probe,
     twin: prewriteTwinForProbe(state, probe, mint, host.prewrite),
   })
-  if (judged === undefined)
-    return { kind: 'none', silent: silentProbe && pairOf(silentProbe), controlPages }
-  host.emitCounter('coding_prove.browser_live_witness.probe_supplied')
-  return { kind: 'witnessed', ...pairOf(judged), controlPages }
+  const executedSelection = (): LiveExecutedSelection | null => {
+    const tainted = executing.find(c => !clean(c))
+    if (chosen === undefined && tainted !== undefined) {
+      host.emitCounter('coding_prove.browser_live_witness.self_tainted')
+      const labels = [...new Set(tainted.taints.map(taintLabel))].join(', ')
+      return { kind: 'tainted', hint: `${TAINT_HINT} Taint observed: ${labels}.` }
+    }
+    // No distinct clean lease: a same-principal (or writer-less) executing lease still goes to the kernel to reject.
+    const judged = chosen ?? executing[0]
+    if (judged === undefined) return null
+    host.emitCounter('coding_prove.browser_live_witness.probe_supplied')
+    return { kind: 'witnessed', ...pairOf(judged), controlPages }
+  }
+  if (chosen === undefined && reflected !== undefined) {
+    host.emitCounter('coding_prove.browser_live_witness.reflected_probe_supplied')
+    const twin = liveControlOf(reflected, leases, controls)
+    const executedElsewhere = reflected.probe.callbackCount > 0 ? null : executedSelection()
+    return { kind: 'reflected', probe: reflected.probe, twin, executedElsewhere }
+  }
+  return (
+    executedSelection() ?? {
+      kind: 'none',
+      silent: silentProbe && pairOf(silentProbe),
+      controlPages,
+    }
+  )
 }

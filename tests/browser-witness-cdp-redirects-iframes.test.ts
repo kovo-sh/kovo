@@ -346,6 +346,26 @@ describe('redirect hops and their ExtraInfo', () => {
     const ex = recorder.wireLog().exchanges[0]!.exchange
     assert.deepEqual([ex.sealed, ex.responseEntity.kind], [true, 'truncated'])
   })
+
+  test('an XHR is waited out to its end; cut before it, only an answered and recorded one is a stream', async () => {
+    const { recorder, play, emit } = await fakePage()
+    emit('Network.requestWillBeSent', {
+      ...ID,
+      frameId: 'F',
+      type: 'XHR',
+      request: { url: `${TARGET}/xhr_streaming`, method: 'POST', headers: {} },
+    })
+    const drained = watchDrain(recorder)
+    const cut = () => recorder.drain(AbortSignal.abort())
+    assert.deepEqual(await cut(), { kind: 'deadline', pending: ['wire'] })
+    play([sentInfo([]), answer(200)])
+    assert.deepEqual(await cut(), { kind: 'deadline', pending: ['wire'] })
+    play([gotInfo(200)])
+    assert.deepEqual(await cut(), { kind: 'deadline', pending: ['stream'] })
+    assert.equal(await drained(), false)
+    play([FINISHED])
+    assert.equal(await drained(), true)
+  })
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -500,7 +520,7 @@ describe('readers of a wire log with a hole', () => {
       exchange('GET', bad, { mints: 'sid=c1; Path=/' }),
       exchange('GET', `${TARGET}/me`, { cookie: 'sid=c1' }),
     ])
-    const judge = (log: CrossSiteWireLog) =>
+    const judge = (log: CrossSiteWireLog, controlLog: CrossSiteWireLog = control) =>
       judgeCrossSiteSso3B(
         testProveHostCore({ targetOrigin: TARGET, personas: [] }),
         {
@@ -510,7 +530,7 @@ describe('readers of a wire log with a hole', () => {
         [
           pageOf('attacker', true, lossless([exchange('GET', good, {})])),
           pageOf('victim', false, log),
-          pageOf('control', false, control),
+          pageOf('control', false, controlLog),
         ],
         evaluate => evaluate(),
       )?.judgement
@@ -521,6 +541,23 @@ describe('readers of a wire log with a hole', () => {
         assert.equal(judge(hole(victim))?.reasonCode, 'sso_malformed_input', String(since))
     for (const hole of datedHoles(callbackSentAt + 1))
       assert.equal(judge(hole(victim))?.reasonCode, 'confirmed')
+
+    // A control whose pre-callback cookies are unprovable still counts when its later readback presents only minted ones.
+    const controlLog = (before: string, cookie: string, after = 'signed out') =>
+      popupHole(
+        lossless([
+          exchange('GET', `${TARGET}/me`, { body: before }),
+          exchange('GET', bad, { mints: 'sid=c1; Path=/' }),
+          exchange('GET', `${TARGET}/me`, { cookie, body: after }),
+        ]),
+      )
+    const invalid = 'sso_invalid_callback_control_invalid'
+    assert.equal(judge(victim, controlLog('signed out', 'sid=c1'))?.reasonCode, 'confirmed')
+    assert.equal(judge(victim, controlLog('signed out', 'sid=c1; pref=p'))?.reasonCode, invalid)
+    assert.equal(judge(victim, controlLog(secret, 'sid=c1'))?.reasonCode, invalid)
+    const accepted = judge(victim, controlLog('signed out', 'sid=c1', secret))
+    assert.equal(accepted?.confirmed, false)
+    assert.match(accepted?.reason ?? '', /sso_invalid_callback_accepted/)
   })
 
   test('a redirect hop past the retention ceiling overflows the log, and nothing on it seals', async () => {

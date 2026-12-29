@@ -83,7 +83,7 @@ export function recordingForkUniverse(
     if (fact.kind === 'fork_unavailable') onUnavailable(fact.reason)
   }
   return {
-    kind: 'bound',
+    ...universe,
     port: {
       forkability: signal => universe.port.forkability(signal),
       async fork(signal, purpose, need) {

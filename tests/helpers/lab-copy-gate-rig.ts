@@ -80,6 +80,12 @@ export interface Lab {
   readonly network: string
 }
 
+/** What a lab is recorded as, and the name its app has on the lab's network. */
+export interface LabNames {
+  readonly lab: string
+  readonly app: string
+}
+
 export interface LabShape {
   readonly db: { readonly image: string; readonly args: readonly string[] } | null
   readonly app: readonly string[]
@@ -266,11 +272,17 @@ export class Rig {
     app: string,
     services: readonly string[] = [],
     kovo: readonly string[] = [],
+    lab = `${this.tag}-${name}`,
   ): string {
-    const lab = `${this.tag}-${name}`
     this.#labs = [...this.#labs, { lab, app: { container: app, port: 3000 }, services, kovo }]
     this.#writeRecord()
     return lab
+  }
+
+  /** Changes what is recorded of a lab. */
+  amend(lab: string, change: (recorded: RecordedForTest) => RecordedForTest): void {
+    this.#labs = this.#labs.map(one => (one.lab === lab ? change(one) : one))
+    this.#writeRecord()
   }
 
   /** The gate's own way: nothing it made for a lab may be left when it says so. */
@@ -289,14 +301,18 @@ export class Rig {
   }
 
   /** Starts a lab, waits until its app has written its rows, and records it. */
-  async startLab(name: string, { db, app }: LabShape): Promise<Lab> {
+  async startLab(
+    name: string,
+    { db, app }: LabShape,
+    names: LabNames = { lab: `${this.tag}-${name}`, app: 'app' },
+  ): Promise<Lab> {
     const network = `${this.tag}-${name}`
     await makeClosedNetwork(engine, network)
     const part = (suffix: string, args: readonly string[]): Promise<string> =>
       this.container(`${name}-${suffix}`, ['--network', network, ...args])
     const [appId = '', egress = '', ext = '', dbId = null] = await settled([
       part('app', [
-        ...['--network-alias', 'app', ...HARD, '--memory', '512m', ...app],
+        ...['--network-alias', names.app, ...HARD, '--memory', '512m', ...app],
         ...[NODE, 'node', '-e', APP_JS],
       ]),
       part('egress', ['--network-alias', 'kovo-egress', ...HARD, ...IDLE]),
@@ -313,7 +329,8 @@ export class Rig {
     const needed = [appId, ...(dbId === null ? [] : [dbId])]
     const seeded = async (): Promise<boolean> => (await logs(appId)).includes('seeded')
     await this.comes(`the rows of ${name}`, needed, seeded)
-    const lab = this.record(name, appId, dbId === null ? [] : [dbId], [egress, ext])
+    const services = dbId === null ? [] : [dbId]
+    const lab = this.record(name, appId, services, [egress, ext], names.lab)
     return { name: lab, app: appId, db: dbId, containers: [...needed, egress, ext], network }
   }
 

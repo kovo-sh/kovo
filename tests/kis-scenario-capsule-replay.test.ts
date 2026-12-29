@@ -19,14 +19,12 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
-import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import type { KisScenarioEvaluation } from '../src/server/verify/replay/kis-extended-capsules.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { withKisReadBack } from './helpers/kis-read-back.ts'
+import { liveKisTapsOver } from './helpers/live-kis-taps.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4520'
@@ -159,7 +157,9 @@ const econ = (input: EconomicConservationInput): KisScenarioEvaluation => ({
 })
 
 /** Persist each evaluation through the production KIS tap into an in-memory store; return the persisted JSON rows. */
-function persist(evaluations: readonly KisScenarioEvaluation[]): KernelInputSnapshotRow[] {
+async function persist(
+  evaluations: readonly KisScenarioEvaluation[],
+): Promise<KernelInputSnapshotRow[]> {
   const rows: KernelInputSnapshotRow[] = []
   const store = {
     insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
@@ -173,11 +173,9 @@ function persist(evaluations: readonly KisScenarioEvaluation[]): KernelInputSnap
       return row as KernelInputSnapshotRow
     },
   }
-  const taps = liveKernelKisTaps(
-    () => liveKisSink(withKisReadBack(store), 'run-scenario'),
-    new Map(),
-  )
+  const { taps, settled } = liveKisTapsOver(store)
   for (const e of evaluations) taps.onScenarioOracleEvaluated(e)
+  await settled()
   return rows
 }
 
@@ -199,8 +197,8 @@ describe('scenario KIS capsules: sanitized round trip replays the live verdict',
     ])
   })
 
-  test('evaluateSnapshot(parse(persisted)) matches live: unreplayable === 0, verdict_mismatch === 0', () => {
-    const rows = persist(evaluations)
+  test('evaluateSnapshot(parse(persisted)) matches live: unreplayable === 0, verdict_mismatch === 0', async () => {
+    const rows = await persist(evaluations)
     assert.equal(rows.length, evaluations.length)
     let unreplayable = 0
     let verdictMismatch = 0
@@ -221,16 +219,16 @@ describe('scenario KIS capsules: sanitized round trip replays the live verdict',
     assert.equal(verdictMismatch, 0)
   })
 
-  test('persisted capsules carry no raw credential and keep the host-minted canary verbatim', () => {
-    const rows = persist(evaluations)
+  test('persisted capsules carry no raw credential and keep the host-minted canary verbatim', async () => {
+    const rows = await persist(evaluations)
     for (const row of rows) {
       assert.ok(!row.snapshotJson.includes('session-secret'), 'raw session cookie persisted')
     }
     assert.ok(rows[0]!.snapshotJson.includes(CANARY))
   })
 
-  test('the parse gate refuses a scenario payload under a mismatched or non-scenario oracle', () => {
-    const [row] = persist([rtd(refusedThenDone())])
+  test('the parse gate refuses a scenario payload under a mismatched or non-scenario oracle', async () => {
+    const [row] = await persist([rtd(refusedThenDone())])
     const raw = JSON.parse(row!.snapshotJson) as Record<string, unknown>
     assert.notEqual(parseKernelInputSnapshot(JSON.stringify(raw)), null)
     assert.equal(

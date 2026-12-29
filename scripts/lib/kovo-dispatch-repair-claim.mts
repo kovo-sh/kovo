@@ -23,7 +23,7 @@
  * as repairable (no hard stop, no red main). Every other outcome logs AUTO_SALVAGE_REFUSED and keeps today's path.
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -217,30 +217,61 @@ export function flockHeld(lockPath: string): InfraVerdict<boolean> {
 }
 
 /**
- * Waiter-side owner probe (never records a holder, never takes the claim) -> conclusive(false) while the claim is
- * held, conclusive(true) once it is free AND its recorded last holder is proven ended (boot-safe: a reused PID or
- * another boot is not the owner), else inconclusive (a live owner released between passes and may re-take the claim,
- * a missing / unreadable record, or an unreadable lock table).
+ * Who owns `stream`'s repair, read without taking the claim or recording a holder. `holding`: the claim is held.
+ * `between_passes`: it is free, but its recorded last holder is alive and may re-take it. `ended`: that holder is
+ * proven ended (boot-safe: a reused PID or another boot is not the owner). `unclaimed`: no dispatch ever took it.
+ * `unreadable`: a claim without a readable holder record, or an unreadable lock table.
  */
-function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
-  if (held.has(stream)) return conclusive(false)
+export type RepairOwner =
+  | { readonly kind: 'holding'; readonly pid: string }
+  | { readonly kind: 'between_passes'; readonly pid: string }
+  | { readonly kind: 'ended' }
+  | { readonly kind: 'unclaimed' }
+  | { readonly kind: 'unreadable'; readonly detail: string }
+
+export function readRepairOwner(stream: string, env: Env = process.env): RepairOwner {
+  if (held.has(stream)) return { kind: 'holding', pid: String(process.pid) }
   const path = repairClaimPath(stream, env)
-  return foldInfraVerdict(flockHeld(path), {
-    conclusive: (busy: boolean): InfraVerdict<boolean> =>
-      busy
-        ? conclusive(false)
-        : foldInfraVerdict(recordedHolder(path), {
-            conclusive: rec =>
-              ownerAlive(rec.pid, rec.owner)
-                ? inconclusive(
-                    'no_verdict',
-                    `claim released by live owner pid=${rec.pid} (between passes)`,
-                  )
-                : conclusive(true),
-            inconclusive,
-          }),
-    inconclusive,
+  const unreadable = (_fault: string, detail: string): RepairOwner => ({
+    kind: 'unreadable',
+    detail,
   })
+  return foldInfraVerdict(flockHeld(path), {
+    conclusive: (busy: boolean): RepairOwner => {
+      if (busy) return { kind: 'holding', pid: repairClaimOwner(path) }
+      if (!existsSync(path) && holderSnapshot(path).kind === 'absent') return { kind: 'unclaimed' }
+      return foldInfraVerdict(recordedHolder(path), {
+        conclusive: (rec: HolderRecord): RepairOwner =>
+          ownerAlive(rec.pid, rec.owner)
+            ? { kind: 'between_passes', pid: String(rec.pid) }
+            : { kind: 'ended' },
+        inconclusive: unreadable,
+      })
+    },
+    inconclusive: unreadable,
+  })
+}
+
+/** Waiter-side: only a proven-ended owner is done; a live one between passes or an unreadable one is inconclusive. */
+function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
+  const owner = readRepairOwner(stream, env)
+  switch (owner.kind) {
+    case 'holding':
+      return conclusive(false)
+    case 'ended':
+      return conclusive(true)
+    case 'between_passes':
+      return inconclusive(
+        'no_verdict',
+        `claim released by live owner pid=${owner.pid} (between passes)`,
+      )
+    case 'unclaimed':
+      return inconclusive('no_verdict', 'claim released with no holder record (ENOENT)')
+    case 'unreadable':
+      return inconclusive('no_verdict', owner.detail)
+    default:
+      return assertNever(owner)
+  }
 }
 
 function claimHandle(stream: string): RepairClaim {

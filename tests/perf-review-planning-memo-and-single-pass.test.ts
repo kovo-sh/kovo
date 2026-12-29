@@ -15,10 +15,10 @@ import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.
 import { openReviewWall } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { readRunEvidence, type RunEvidence } from '../src/server/orchestration/run-evidence.ts'
 import {
-  planTier2JudgedPass,
   startTier2JudgedPass,
   type Tier2JudgedPlan,
 } from '../src/server/orchestration/run-session-judged.ts'
+import { planTier2JudgedPass } from '../src/server/orchestration/tier2-judged-plan.ts'
 import { parseJsonSafe } from '../src/server/protocol/json-path-helpers.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import {
@@ -196,7 +196,7 @@ describe('1. one settlement per lead', () => {
         },
       }
     }
-    const planned = (): Tier2JudgedPlan =>
+    const planned = (): Promise<Tier2JudgedPlan> =>
       planTier2JudgedPass(
         session,
         {
@@ -208,7 +208,7 @@ describe('1. one settlement per lead', () => {
         intake,
       )
 
-    const plan = planned()
+    const plan = await planned()
     const whilePlanning = asked.length
     assert.equal(whilePlanning, 4, 'three leads, one of them witnessed twice')
     assert.equal(plan.settledChoices.size, plan.leads.length)
@@ -264,11 +264,15 @@ describe('1. one settlement per lead', () => {
       return [...held, own.settledChoices.size]
     }
     asked.length = 0
-    const held = await start(planned(), true)
+    const held = await start(await planned(), true)
     assert.equal(asked.length, whilePlanning, 'the whole production pass settles each lead once')
     assert.ok(held.length > 1)
     assert.deepEqual([...new Set(held)], [0], 'no capsule is held through the conversations')
-    assert.deepEqual(await start(planned(), false), [0], 'nor once no reviewer could be bound')
+    assert.deepEqual(
+      await start(await planned(), false),
+      [0],
+      'nor once no reviewer could be bound',
+    )
   })
 })
 

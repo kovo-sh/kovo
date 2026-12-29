@@ -329,6 +329,8 @@ export function createSeamKernelPort(
       if (first)
         st.bump('kernel.proof_drain_ms', Math.round(st.seam.hostRuntime.monotonicNow() - startedMs))
       if (first) rounds.reportQuiesceTelemetry()
+      // An aborted round leaves its saves behind: they land here, and a breach among them still fails the run.
+      await kis.close()
     },
     runProofScript,
   }
@@ -362,6 +364,8 @@ export function createSeamKernelPort(
     const cancel = roundCancelOf(runSignal, input.caller) // a swarm worker's round also aborts on its own stop
     const decisive = await proveHost.runProofScriptDecisive(input, cancel)
     const { outcome, probeExchangeId } = decisive
+    // No verdict settles, links or persists before the capsules of its kernel evaluations are saved and read back.
+    await kis.saved()
     const unroutable =
       outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
     const verdict = unroutable
@@ -370,7 +374,7 @@ export function createSeamKernelPort(
     const route = outcomeTargetRouteOf(factLog, outcome, probeExchangeId ?? null)
     const settled = withAttestedProbe(verdict, route, factLog)
     // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
-    if (decisive.hostGap !== null) kis.captureHostGap(decisive.hostGap)
+    if (decisive.hostGap !== null) await kis.captureHostGap(decisive.hostGap)
     // A static refusal sent nothing, so it is no live-round verdict (an unroutable oracle keeps its `pre_kernel` row).
     if (settled.preflightRefused === true && !unroutable)
       reportPreflightRefusal(verdicts, 'agent_prove', {

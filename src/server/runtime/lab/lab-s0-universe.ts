@@ -20,8 +20,16 @@ export type ForkSqlState =
   | { readonly kind: 'none' }
   | { readonly kind: 'sql'; readonly connections: NonEmptySqlMembers }
 
-/** How a fork's state was forked; the last two carry opaque siblings, alone or beside SQL databases. */
-export type LabForkBackend = 'sqlite_s0' | 'cloned_server' | 'opaque_s0' | 'hybrid_sql_opaque'
+/**
+ * How a fork's state was forked; `opaque_s0` and `hybrid_sql_opaque` carry opaque siblings, alone or beside SQL databases,
+ * and a `gate_copy` is the lab copy gate's (`lab-fork-adapter-installed.ts`).
+ */
+export type LabForkBackend =
+  | 'sqlite_s0'
+  | 'cloned_server'
+  | 'opaque_s0'
+  | 'hybrid_sql_opaque'
+  | 'gate_copy'
 
 /** The digest of a frozen `S_0`, minted from the frozen copies; each arm names exactly the parts it covers. */
 export type FrozenStateDigest =

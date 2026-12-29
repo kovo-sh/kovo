@@ -29,7 +29,7 @@ import type {
   ProofScriptTimelineExchange,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
+import { EFFECT_POLICY_OPEN, type RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import {
   operationPartsOf,
   parseCanonicalOperationKey,
@@ -47,12 +47,19 @@ export type ProveDispositionKind = 'confirmed' | 'not_applicable' | ProveGapKind
  * Whom a settled verdict settles its operation for. `operation`: every persona (a confirmation, or a structural
  * inapplicability of the oracle to the operation). `actor`: the verdict judged ONE actor (an `enforced_control` denial,
  * e.g. a `403`, or a probing role not below the required one): it settles nothing for the other personas, so the route
- * stays open swarm-wide. `persona` is that host-attested actor (`null`: the round attests no single one). `no_round`: no
+ * stays open swarm-wide. `persona` is that host-attested actor (`null`: the round attests no single one). `claim`: an
+ * `effect_policy_open` round sealed one effect of `persona` on an object of `attestedOwners` (`[]`: the host attests none)
+ * for the disposition's own oracle: every other actor, owner and defect class stays owed. `no_round`: no
  * kernel round ran (a preflight refusal, a dry run, a transport outage), so nothing was judged for anyone.
  */
 export type ProveDispositionScope =
   | { readonly kind: 'operation' }
   | { readonly kind: 'actor'; readonly persona: string | null }
+  | {
+      readonly kind: 'claim'
+      readonly persona: string | null
+      readonly attestedOwners: readonly string[]
+    }
   | { readonly kind: 'no_round' }
 
 export interface ProveDisposition {
@@ -233,7 +240,9 @@ function settledOperationOf(
  */
 export function proveDispositionOf(
   input: Pick<ProofScriptInput, 'oracle' | 'opId'>,
-  outcome: ProveOutcomeEvidence & Pick<ProofScriptOutcome, 'timeline'> & AttestedOperation,
+  outcome: ProveOutcomeEvidence &
+    Pick<ProofScriptOutcome, 'timeline' | 'attestedOwners'> &
+    AttestedOperation,
 ): ProveDisposition {
   const settlement = classifyProveSettlement(outcome)
   const operation = settledOperationOf(input, outcome)
@@ -267,6 +276,10 @@ export function proveDispositionOf(
       // More than one refused persona names no single judged actor.
       const [only, ...others] = refusedActors
       return { kind: 'actor', persona: others.length === 0 ? (only ?? null) : null }
+    }
+    if (settlement.reasonCode === EFFECT_POLICY_OPEN) {
+      const attestedOwners = outcome.attestedOwners ?? []
+      return { kind: 'claim', persona: probingActorOf(outcome), attestedOwners }
     }
     const actorRank = [outcome.reasonCode, outcome.failedStage].includes(ACTOR_RANK_CODE)
     return kind === 'not_applicable' && actorRank

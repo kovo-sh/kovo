@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createHash } from 'node:crypto'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   ContractViolationError,
   createContractScope,
@@ -37,7 +38,7 @@ import {
 } from '../src/server/verify/replay/kis-live-parity.ts'
 import { liveKisSink, resolvedOpIdOf } from '../src/server/verify/replay/live-kis-sink.ts'
 import { VerifiedKisBody } from '../src/server/verify/replay/kis-v3-store-codec.ts'
-import { persistV11Kis } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { createKisSaveThread } from '../src/server/verify/replay/kis-save-thread.ts'
 import { anonymousItemRead } from './helpers/anonymous-read-round.ts'
 import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import {
@@ -193,12 +194,11 @@ describe('a growing history of every recorded body shape', () => {
           return stored.readKisExchange(runId, sha256)
         },
       }
-      const result = persistV11Kis(
-        { kisSink: liveKisSink(store, 'run', opId, texts), personas: new Map() },
-        live.oracle,
-        () => ({ ...live, opId }),
-      )
-      assert.ok(result?.saved && result.readBack.parity.kind !== 'unreadable')
+      const stamped = { ...live, opId }
+      const saved = saveKernelInputSnapshot(store, stamped, { runId: 'run' }, texts)
+      assert.ok(saved.saved)
+      const readBack = readBackPersistedKis(store, saved.row, stamped, texts)
+      assert.notEqual(readBack.parity.kind, 'unreadable')
       assert.equal(sources, named, 'saving reads nothing that naming the operation read')
       assert.equal(new Set(readBodies).size, readBodies.length, 'each stored body is read once')
       return { sources: sources - before.sources, bodies: readBodies.length - before.bodies }
@@ -288,9 +288,27 @@ describe('two capsules that share a memo', () => {
     }
   })
 
-  test('two runs never share one', () => {
-    const store = withKisReadBack({ insertKernelInputSnapshot: () => assert.fail('unused') })
-    assert.notEqual(liveKisSink(store, 'run-a')!.texts, liveKisSink(store, 'run-b')!.texts)
+  test('two runs never share one', async () => {
+    // A run's memo lives in its save thread: a second run's thread holds nothing the first was sent or sent back.
+    const live = proofCapsuleOf(0, 8, 24)
+    const bodies: number[] = []
+    for (const runId of ['run-a', 'run-b']) {
+      const store = withKisReadBack({
+        insertKernelInputSnapshot: insert => {
+          bodies.push(insert.exchanges.length)
+          return { ...insert, id: 'k', attemptIndex: 0, createdAt: '' }
+        },
+      })
+      const saves = createKisSaveThread(liveHostRuntime)
+      const saved = await saves.save({
+        ...{ oracle: live.oracle, operation: 'probe', capture: () => live },
+        sink: () => liveKisSink(store, runId),
+      })
+      await saves.close()
+      assert.ok(saved?.saved)
+    }
+    assert.ok(bodies[0]! > 0)
+    assert.equal(bodies[1], bodies[0])
   })
 })
 

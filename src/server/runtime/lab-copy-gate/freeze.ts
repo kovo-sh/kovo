@@ -16,7 +16,7 @@ import {
   serverDataFolder,
   serverDigest,
   serverEngineOf,
-  serverLoginOf,
+  serverLoginsOf,
   sqliteFilesIn,
 } from './databases.ts'
 import type { ServerLogin } from './databases.ts'
@@ -155,16 +155,25 @@ export async function freeze(
       if (!trees.has(key)) trees.set(key, tree)
     }
 
-  const login =
-    server === null || kind === null
-      ? null
-      : { server, as: await serverLoginOf(engine, server, kind, signal) }
-  if (login !== null) {
-    const { server: from, as } = login
-    const ask = () => serverDataFolder(engine, from.id, as, signal)
-    const folder = posix.normalize(await answering(ask, OF_THE_LAB, shop.log, signal))
-    if (from.inMemory.some(place => isUnder(folder, place)))
-      throw new Refused('data_in_memory', 'The database keeps its data only in memory.')
+  let login: { readonly server: Original; readonly as: ServerLogin } | null = null
+  if (server !== null && kind !== null) {
+    let refused: unknown = null
+    for (const as of await serverLoginsOf(engine, server, kind, signal)) {
+      const ask = () => serverDataFolder(engine, server.id, as, signal)
+      let folder: string
+      try {
+        folder = posix.normalize(await answering(ask, OF_THE_LAB, shop.log, signal))
+      } catch (err) {
+        signal.throwIfAborted()
+        refused = err
+        continue
+      }
+      if (server.inMemory.some(place => isUnder(folder, place)))
+        throw new Refused('data_in_memory', 'The database keeps its data only in memory.')
+      login = { server, as }
+      break
+    }
+    if (login === null) throw refused
   }
   let memoryBytes = 0
   for (const original of originals) memoryBytes += await memoryOf(shop, original.id)

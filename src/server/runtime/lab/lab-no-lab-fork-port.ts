@@ -6,7 +6,8 @@ import type { LabForkPort } from './lab-fork-coordinator.ts'
 import { attestS0Forkability, ContainerSpawnMeter } from './lab-s0-forkability.ts'
 import type { S0Finding, S0Reading } from './lab-s0-forkability.ts'
 
-const NO_LAB = {
+/** What is attested of such a target; also of an installed lab its gate makes no copy of (`lab-fork-adapter-installed.ts`). */
+export const NO_LAB = {
   kind: 'standing',
   reason: 'run_has_no_lab',
   topology: { kind: 'no_lab_bound' },

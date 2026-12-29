@@ -352,7 +352,8 @@ export interface ReviewTimeline {
   skipped(reason: string, facts: Readonly<Record<string, unknown>>): void
   reviewersReady(facts: () => ReviewersReady): void
   codeGraph(run: () => Promise<void>, outcomeOf: () => ReviewCodeGraph): Promise<void>
-  planning<T>(run: () => T, planOf: (value: T) => ReviewPlan): T
+  /** A `run` that plans in steps returns a promise; one that is done at once is recorded at once. */
+  planning<R>(run: () => R, planOf: (value: Awaited<R>) => ReviewPlan): R
   opened(packet: ReviewPacket): void
   /** The open review `first` is asked again on another case file; it settles once, under `first`. */
   reopened(first: ReviewPacket, second: ReviewPacket & { readonly caseFile: string }): void
@@ -475,10 +476,20 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
     })
   }
 
-  planning<T>(run: () => T, planOf: (value: T) => ReviewPlan): T {
+  planning<R>(run: () => R, planOf: (value: Awaited<R>) => ReviewPlan): R {
     const took = this.trace.timer()
     const value = run() // a fault here ends the pass, which records it
-    const times = took()
+    if (value instanceof Promise)
+      return value.then((plan: Awaited<R>) => this.planned(plan, took(), planOf)) as R
+    this.planned(value as Awaited<R>, took(), planOf)
+    return value
+  }
+
+  private planned<T>(
+    value: T,
+    times: ReturnType<ReturnType<CloseTrace['timer']>>,
+    planOf: (value: T) => ReviewPlan,
+  ): T {
     let plan: ReviewPlan
     try {
       plan = planOf(value)

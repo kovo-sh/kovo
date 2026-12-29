@@ -42,12 +42,12 @@ Before merging `agents/c<N>-cutover` unconditionally ON to `main` (with every le
 
 A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens audit passes all-`live` (`file:line` evidence per Edge ID; any `hollow`/`broken` edge or surviving legacy path routes back to its Owning Stream). Point the lenses at an unmerged cutover branch with `--audit-branch <ref>` (or per-job `"auditBranch"` in the `--dag`) instead of running research lenses on `main` ([`recipes.md`](../recipes.md)).
 
-| Lens                                     | Model   | Checks                                                                                   |
-| :--------------------------------------- | :------ | :--------------------------------------------------------------------------------------- |
-| 1. Tool / Schema / Prompt parity         | `opus`  | runtime ↔ JSON schema ↔ prompt/skill drift; `tests/sys-contract-canary.test.ts` coverage |
-| 2. Coordinator / State / Frontier wiring | `fable` | new state reaches coordinator & frontier; zero orphaned producers/consumers              |
-| 3. Discovery / Broker / Ledger wiring    | `opus`  | discovery output reaches broker & ledger; zero `{}` or silent-`catch` erasure            |
-| 4. Persistence / Parity / Dead-Paths     | `fable` | persisted to `kovo.sqlite`; unreachable primitives / legacy / flags gone                 |
+| Lens                                     | Model  | Checks                                                                                   |
+| :--------------------------------------- | :----- | :--------------------------------------------------------------------------------------- |
+| 1. Tool / Schema / Prompt parity         | `opus` | runtime ↔ JSON schema ↔ prompt/skill drift; `tests/sys-contract-canary.test.ts` coverage |
+| 2. Coordinator / State / Frontier wiring | `opus` | new state reaches coordinator & frontier; zero orphaned producers/consumers              |
+| 3. Discovery / Broker / Ledger wiring    | `opus` | discovery output reaches broker & ledger; zero `{}` or silent-`catch` erasure            |
+| 4. Persistence / Parity / Dead-Paths     | `opus` | persisted to `kovo.sqlite`; unreachable primitives / legacy / flags gone                 |
 
 ## Origin-room sign-off (milestone close-out)
 

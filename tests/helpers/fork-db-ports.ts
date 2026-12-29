@@ -77,7 +77,7 @@ export const testS0State = (content: string): FrozenStateDigest => ({
 
 /** The databases of a fork the test knows to have some. */
 export function databasesOf({ sql }: Pick<LabForkUniverse, 'sql'>) {
-  if (sql.kind === 'none') throw new Error('test fork: it has no database')
+  if (sql.kind !== 'bound') throw new Error('test fork: it has no database of its own to dial')
   return sql
 }
 

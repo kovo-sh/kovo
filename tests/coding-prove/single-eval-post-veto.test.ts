@@ -90,6 +90,7 @@ async function prove(t: TestContext, app: App) {
     mode: 'read',
     script: SCRIPT,
   })
+  await kis.saved()
   return { out, evaluated, rows: kis.rows, count: (name: string) => counters.get(name) ?? 0 }
 }
 
