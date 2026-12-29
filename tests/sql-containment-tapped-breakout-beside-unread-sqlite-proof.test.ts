@@ -50,7 +50,7 @@ const lost: SqliteCache = log => log.gap('sqlite_sensor_lost')
 
 async function prove(t: TestContext, client: PgClient, cache: SqliteCache) {
   const tap = new LabTapStatementLog('postgres', drained)
-  const sqlite = new LabSqliteStatementLog(drained)
+  const sqlite = new LabSqliteStatementLog(drained, drained)
   const decoder = createDbWireDecoder('postgres')
   const peer = { kind: 'attested', containerId: 'c-app-a', containerName: 'app-a' } as const
   const feed = (side: 'client' | 'server', bytes: Buffer): void => {
