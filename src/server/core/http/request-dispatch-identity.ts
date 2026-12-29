@@ -2,7 +2,7 @@
  * What a request line names beyond `METHOD /path`: the front-controller action its query dispatches on, and the verb a
  * method-override carrier turns a `POST` into. A script entry's pairs are read structurally. A REST path's query names an
  * action in two parameters only (`command`, `action`), and only for the surface ledger, which keeps such an action apart
- * once source or a spec declared it (`OperationTemplateIndex`). A handler may also branch on which parameter is present
+ * once source or a spec declared it (`OperationTemplateIndex`), as it does a page script's `GET` pairs. A handler may also branch on which parameter is present
  * (`/items/new?source_id` against `?template_id`): source declares such a branch by the bare name, and only then does the
  * surface ledger keep it apart. Persisted lead and board keys never carry either.
  */
@@ -11,12 +11,28 @@ import { canonicalMethod, isStateChangingMethod } from './method-semantics.ts'
 import { normalizeRouteTemplate } from '../url/route-template.ts'
 import { redact } from '../../redact.ts'
 
-/** Whether a query pair names a fixed action: URL-literal text the route normalizer folds no id or opaque token out of. */
-function isDispatchPair(name: string, value: string): boolean {
-  const literal = [name, ...value.split('/')].every(s => s !== '' && encodeURIComponent(s) === s)
+/**
+ * The `name=value` spelling of a query pair that names a fixed action, else `null`: URL-literal text the route normalizer
+ * folds no id or opaque token out of. A value may be a rooted path (one leading `/`), and the segments of a path may hold
+ * single spaces between words, spelled `%20` so the operation key stays one token. Text without a `/` holds no space.
+ */
+function dispatchPairOf(name: string, value: string): string | null {
+  const segments = (value.startsWith('/') ? value.slice(1) : value).split('/')
+  const words = value.includes('/') ? segments.flatMap(s => s.split(' ')) : segments
+  if (![name, ...words].every(s => s !== '' && encodeURIComponent(s) === s)) return null
+  // Read word by word: an id beside a word (`Plan 42/edit`) is still an id.
+  const path = `/${words.join('/')}`
   const pair = `${name}=${value}`
-  return literal && normalizeRouteTemplate(`/${value}`) === `/${value}` && redact(pair) === pair
+  if (normalizeRouteTemplate(path) !== path || redact(pair) !== pair) return null
+  return pair.replaceAll(' ', '%20')
 }
+
+/** The distinct dispatch pairs of `entries`, sorted. */
+const pairsIn = (entries: Iterable<readonly [string, string]>): string[] =>
+  [...new Set([...entries].flatMap(([name, value]) => dispatchPairOf(name, value) ?? []))].sort()
+
+const queryOf = (pairs: readonly string[]): string =>
+  pairs.length === 0 ? '' : `?${pairs.join('&')}`
 
 /** Whether a path names one script entry (`/`, `/index.php`) rather than a REST resource. */
 export function isScriptEntry(pathname: string): boolean {
@@ -27,11 +43,7 @@ export function isScriptEntry(pathname: string): boolean {
 
 /** The distinct `name=token` dispatch pairs (sorted) of a script entry's query; `[]` for any REST path. */
 export function dispatchPairsOf(url: URL): string[] {
-  if (!isScriptEntry(url.pathname)) return []
-  const pairs = [...url.searchParams].flatMap(([name, value]) =>
-    isDispatchPair(name, value) ? [`${name}=${value}`] : [],
-  )
-  return [...new Set(pairs)].sort()
+  return isScriptEntry(url.pathname) ? pairsIn(url.searchParams) : []
 }
 
 /**
@@ -41,10 +53,13 @@ export function dispatchPairsOf(url: URL): string[] {
 const isDirectoryIndex = (pathname: string): boolean =>
   isScriptEntry(pathname) && (pathname === '/' || pathname.split('/').at(-1)!.startsWith('index.'))
 
-/** Whether a request's query may name its action: a `POST` to any script entry, a `GET` to a directory index only. */
-function mayDispatch(method: string, pathname: string): boolean {
+/**
+ * Whether a script request's query names its action undeclared: a `POST` to any script entry, a `GET` to a directory index
+ * only.
+ */
+export function mayDispatch(method: string, pathname: string): boolean {
   const verb = canonicalMethod(method)
-  return verb === 'POST' || (verb === 'GET' && isDirectoryIndex(pathname))
+  return (verb === 'POST' && isScriptEntry(pathname)) || (verb === 'GET' && isDirectoryIndex(pathname))
 }
 
 /**
@@ -53,20 +68,22 @@ function mayDispatch(method: string, pathname: string): boolean {
  * parameter name is special, so a literal `?sort=asc` on a front controller reads as a dispatch pair too.
  */
 export function dispatchQueryOf(method: string, url: URL): string {
-  const pairs = mayDispatch(method, url.pathname) ? dispatchPairsOf(url) : []
-  return pairs.length === 0 ? '' : `?${pairs.join('&')}`
+  return mayDispatch(method, url.pathname) ? queryOf(dispatchPairsOf(url)) : ''
 }
 
 /**
- * `?command=token` / `?action=token` (sorted) of a state-changing request to a REST path, else `''`. Any other parameter
- * (`?page=`, `?sort=`, `?filter=`) and any id-shaped, opaque or credential-shaped value is left out.
+ * The `?name=token[&...]` (sorted) that names an operation only once source or a spec declared it: every dispatch pair of
+ * a page script (`GET /page.php?view=a/b`), or the `?command=` / `?action=` of a state-changing request to a REST path.
+ * `''`: none, or the query already dispatches undeclared (`dispatchQueryOf`). Id-shaped, opaque and credential-shaped
+ * values are left out.
  */
-export function restActionQueryOf(method: string, url: URL): string {
-  if (!isStateChangingMethod(canonicalMethod(method)) || isScriptEntry(url.pathname)) return ''
-  const pairs = ['action', 'command'].flatMap(name =>
-    url.searchParams.getAll(name).flatMap(v => (isDispatchPair(name, v) ? [`${name}=${v}`] : [])),
+export function declarableQueryOf(method: string, url: URL): string {
+  if (mayDispatch(method, url.pathname)) return ''
+  if (isScriptEntry(url.pathname)) return queryOf(dispatchPairsOf(url))
+  if (!isStateChangingMethod(canonicalMethod(method))) return ''
+  return queryOf(
+    pairsIn([...url.searchParams].filter(([name]) => name === 'action' || name === 'command')),
   )
-  return pairs.length === 0 ? '' : `?${[...new Set(pairs)].sort().join('&')}`
 }
 
 /** Whether a parameter name may name a branch: URL-literal text that reads as no id, opaque token or credential. */
@@ -96,9 +113,9 @@ export const declaredBranchNamesOf = (url: URL): string[] =>
 export const sentParamNamesOf = (url: URL): string[] =>
   branchNamesOf(url, [...url.searchParams.keys()])
 
-/** The query the surface ledger reads a sent request by: its REST action (`?command=x` or `''`) and parameter names. */
-export function surfaceQueryOf(action: string, names: readonly string[]): string {
-  const query = [action.slice(1), ...names].filter(Boolean).join('&')
+/** The query the surface ledger reads a sent request by: its declarable pairs (`?command=x` or `''`) and parameter names. */
+export function surfaceQueryOf(declarable: string, names: readonly string[]): string {
+  const query = [declarable.slice(1), ...names].filter(Boolean).join('&')
   return query === '' ? '' : `?${query}`
 }
 

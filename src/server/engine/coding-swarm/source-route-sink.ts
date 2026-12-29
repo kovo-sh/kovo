@@ -24,8 +24,8 @@ import {
   operationPartsOf,
   parseCanonicalOperationKey,
   parseSourceOperationKey,
+  spelledDeclarableQueryOf,
   spelledParamNamesOf,
-  spelledRestActionOf,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
@@ -81,8 +81,8 @@ type RouteRegistration =
 interface SourceRouteRow {
   readonly method: string
   /**
-   * `/template[?dispatch][#protocol-op]`: handlers multiplexed on one URL are distinct rows. A REST path keeps its literal
-   * `?command=` / `?action=`, or the bare parameter its handler branches on (`?source_id`).
+   * `/template[?dispatch][#protocol-op]`: handlers multiplexed on one URL are distinct rows. A path keeps its
+   * declarable query (`declarableQueryOf`), or the bare parameter its handler branches on (`?source_id`).
    */
   readonly pathTemplate: string
   /** Repo-relative `path:line` of the handler. */
@@ -206,12 +206,12 @@ function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[]
     const route = parseSourceOperationKey(`${method} ${path}`)
     if (route === null) return ROUTE_ROW_FORM
     const template = splitLeadOperationKey(route).path
-    const action = spelledRestActionOf(method, path)
-    const names = action === '' ? spelledParamNamesOf(path, 'source') : []
+    const declared = spelledDeclarableQueryOf(method, path)
+    const names = declared === '' ? spelledParamNamesOf(path, 'source') : []
     for (const name of names) branches.add(name)
     templates.set(
       method,
-      names.length === 0 ? [`${template}${action}`] : names.map(name => `${template}?${name}`),
+      names.length === 0 ? [`${template}${declared}`] : names.map(name => `${template}?${name}`),
     )
   }
   const read = anchorPacketOf(load, at)
