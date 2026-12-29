@@ -40,7 +40,8 @@ describe('1. owner rank and the unassigned-record rule', () => {
 
   test('TP: a same-resource helper that withholds those records still convicts', () =>
     has(review, [
-      'A sibling that explicitly excludes this actor class, or records of an owner class',
+      'A sibling helper, query or owner rule for this resource that explicitly excludes this actor class, or records of ' +
+        'an owner class',
       'If one does and this record has such an owner, the unassigned branch is no blanket grant for it.',
     ]))
 })

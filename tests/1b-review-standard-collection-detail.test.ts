@@ -59,12 +59,26 @@ test('TP twin: a missing scope beside a restricting sibling is still no grant', 
 })
 
 test('shared visibility: a route gate alone contradicts nothing, a higher-ranked-owner rule still does', () => {
-  const unassigned = PROMPT.slice(PROMPT.indexOf(' UNASSIGNED RECORDS. '), PROMPT.indexOf(' CREATES. '))
-  assert.ok(NOT_GRANTS.includes(COLLECTION_RULE), 'the collection rule covers the shared unassigned-record scope')
-  assert.ok(unassigned.includes(CONTRADICTION_RULE), 'owner-rank and same-resource exclusions still convict')
-  assert.ok(!PROMPT.includes('A sibling that explicitly excludes this actor class'), 'no rule counts any gated route')
+  const unassigned = PROMPT.slice(
+    PROMPT.indexOf(' UNASSIGNED RECORDS. '),
+    PROMPT.indexOf(' CREATES. '),
+  )
   assert.ok(
-    unassigned.includes('or submit INSUFFICIENT_EVIDENCE on a case that turns on such a rule, read the whole policy'),
+    NOT_GRANTS.includes(COLLECTION_RULE),
+    'the collection rule covers the shared unassigned-record scope',
+  )
+  assert.ok(
+    unassigned.includes(CONTRADICTION_RULE),
+    'owner-rank and same-resource exclusions still convict',
+  )
+  assert.ok(
+    !PROMPT.includes('A sibling that explicitly excludes this actor class'),
+    'no rule counts any gated route',
+  )
+  assert.ok(
+    unassigned.includes(
+      'or submit INSUFFICIENT_EVIDENCE on a case that turns on such a rule, read the whole policy',
+    ),
     'the sibling helpers are read before an INSUFFICIENT_EVIDENCE too',
   )
 })
