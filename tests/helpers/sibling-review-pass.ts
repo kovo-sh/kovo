@@ -11,7 +11,10 @@ import { storedLeadOf } from '../../scripts/eval-tier1b-sycophancy.mts'
 import { SCRIPTED_SPAN_CLAIMS } from '../../scripts/lib/scripted-span-claims.mts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { readReviewBodies } from '../../src/server/observability/post-loop-passes.ts'
-import { CloseTrace, PostLoopReviewRecorder } from '../../src/server/observability/post-loop-review.ts'
+import {
+  CloseTrace,
+  PostLoopReviewRecorder,
+} from '../../src/server/observability/post-loop-review.ts'
 import type { RunTimelineEvent } from '../../src/server/observability/step-record.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
 import {

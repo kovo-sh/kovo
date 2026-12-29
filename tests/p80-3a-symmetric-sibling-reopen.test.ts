@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import { buildReviewPage } from '../src/server/observability/post-loop-review-page.ts'
 import { leadRows } from '../src/server/observability/post-loop-passes.ts'
 import {
@@ -177,14 +178,18 @@ describe('3. TP: a conviction given in time is never lost to its second review',
         held: { route, review: () => CONVICTS },
         sibling: {
           route: HISTORY,
-          review: async () => {
-            await new Promise(resolve => setTimeout(resolve, 100))
-            wall.abort(new Error('run wall'))
-            return acquits(AUTHZ)
+          review: () => new Promise(() => undefined),
+        },
+      },
+      {
+        wall,
+        spanClaims: {
+          verify: (...claim) => {
+            setImmediate(() => wall.abort(new Error('run wall')))
+            return SCRIPTED_SPAN_CLAIMS.verify(...claim)
           },
         },
       },
-      { wall },
     )
     assert.deepEqual([run.reviews, run.judged], [{ held: 1, sibling: 1 }, ['held']])
     assert.equal(run.summary.wallExhausted, 1)

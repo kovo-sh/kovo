@@ -167,9 +167,17 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   const { repo } = await pinnedRepo(t)
   const wall = new AbortController()
   const recorded: string[] = []
+  let checks = 0
   const attorney: AttorneyPort = {
+    spanClaims: {
+      verify: (...claim) => {
+        checks += 1
+        // Both convictions are given, and wait for the hanging sibling, when the wall comes.
+        if (checks === 2) setImmediate(() => wall.abort(new Error('wall')))
+        return SCRIPTED_SPAN_CLAIMS.verify(...claim)
+      },
+    },
     // `hang` ignores its signal entirely: the pass must still settle at the wall.
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: brief =>
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
@@ -189,7 +197,6 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
     record: l => {
       if (l.id === 'fault') throw new Error('store fault')
       recorded.push(l.id)
-      if (recorded.length === 1) setImmediate(() => wall.abort(new Error('wall')))
     },
     attorney,
     liveness: LEXICAL_SPAN_LIVENESS,

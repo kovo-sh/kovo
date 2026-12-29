@@ -132,18 +132,21 @@ const CONVICTION = 'EXPLICIT_RESTRICTION_VIOLATED'
  */
 function decidedByOf(
   { result }: LeadReviewRow,
+  firstRecords: readonly ReviewBody[],
   secondRecords: readonly ReviewBody[],
   recordsVerdicts: boolean,
 ): SecondReview['decidedBy'] {
   if (!restsOnVerdict(result.kind)) return null
-  const isAcquitted = result.kind === 'no_violation'
-  if (!isAcquitted && result.kind !== 'flaw_seen_live') return 'second'
-  // A close that recorded no verdicts reopened acquittals alone.
-  if (!recordsVerdicts) return isAcquitted ? 'not_recorded' : 'second'
-  const label = lastOf(secondRecords, 'verdict_given')?.verdict.label
-  if (isAcquitted) return label === ACQUITTAL ? 'second' : 'first'
+  const labelOf = (records: readonly ReviewBody[]) =>
+    lastOf(records, 'verdict_given')?.verdict.label
+  if (result.kind === 'no_violation') {
+    if (!recordsVerdicts) return 'not_recorded'
+    return labelOf(secondRecords) === ACQUITTAL ? 'second' : 'first'
+  }
+  // A close that recorded no verdicts reopened acquittals alone, so its flaw is the second's too.
+  if (result.kind !== 'flaw_seen_live' || labelOf(firstRecords) !== CONVICTION) return 'second'
   const checked = lastOf(secondRecords, 'fact_check_ended')?.outcome.kind
-  return label === CONVICTION && checked === 'consistent' ? 'second' : 'first'
+  return labelOf(secondRecords) === CONVICTION && checked === 'consistent' ? 'second' : 'first'
 }
 
 /**
@@ -176,7 +179,7 @@ export function buildReviewPage(
     }))
     // Every close that records verdicts records where its leads came from, before the first one.
     const recordsVerdicts = lastOf(bodies, 'lead_origins') !== undefined
-    const decidedBy = reopened ? decidedByOf(row, later, recordsVerdicts) : null
+    const decidedBy = reopened ? decidedByOf(row, first, later, recordsVerdicts) : null
     // A second review that decided nothing may still have given a verdict, which the case does not rest on.
     const deciding = decidedBy === 'first' ? first : own
     const turns = allOf(own, 'review_turn')
