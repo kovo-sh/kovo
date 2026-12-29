@@ -418,7 +418,7 @@ import { HERMETIC_READS } from ${JSON.stringify(helper)}
 const run = promisify(execFile)
 const docker = async (args) => {
   if (args.some(arg => arg.startsWith('kovo-lab-volclone-'))) await new Promise(() => {})
-  const { stdout } = await run('docker', args)
+  const { stdout } = await run('docker', args, { maxBuffer: Infinity })
   if (args[0] === 'commit') console.log(args.at(-1))
   return stdout
 }

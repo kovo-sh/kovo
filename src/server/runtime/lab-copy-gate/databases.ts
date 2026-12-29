@@ -1,0 +1,322 @@
+/**
+ * The database side of the gate (`layer: runtime`): which database a container is, how the lab's own login opens it, what
+ * it must write down before a pause, and every row it holds. The rows are read by the lab's existing readers
+ * (`lab/db-engine/`, `lab/db-plant-reads.ts`): this file only carries their commands to the engine's API.
+ *
+ * Whatever a database answers is the lab's word. A false answer can spoil the lab's own copy and nothing else: answers are
+ * parsed strictly, compared or handed on as data, and never become a command or a path of the gate.
+ */
+import { createHash } from 'node:crypto'
+import type { LabCopyDatabase } from '../../../domain/lab-copies.ts'
+import { DRIVERS } from '../lab/db-engine/driver.ts'
+import type { ResolvedClient } from '../lab/db-engine/driver.ts'
+import { decodeStreamQuery, textOf } from '../lab/db-engine/stream.ts'
+import type { StreamQuery } from '../lab/db-engine/stream.ts'
+import { readSelectMany, tableScanSpec } from '../lab/db-plant-reads.ts'
+import type { CellMode, QueryRows } from '../lab/db-plant-reads.ts'
+import { buildSchemaGraph } from '../lab/db-plant-schema-graph.ts'
+import type { DbConnection, DbPlantExecutor } from '../lab/db-plant.ts'
+import { isMissing } from './engine.ts'
+import type { Engine } from './engine.ts'
+import type { Original } from './original.ts'
+import { Refused } from './refusal.ts'
+import { tarFiles } from './tar-files.ts'
+
+export type ServerEngine = 'postgres' | 'mysql' | 'mariadb'
+
+/** A server database as its lab logs in to it, wherever it runs. */
+export interface ServerLogin {
+  readonly engine: ServerEngine
+  readonly user: string
+  readonly database: string
+  readonly password: string | null
+}
+
+/** Per server: the settings its official image takes a login from, and what the gate asks it. */
+interface ServerEntry {
+  readonly prefixes: readonly string[]
+  readonly databaseKey: string
+  readonly defaultUser: string | null
+  /**
+   * What makes it write down what it still holds in memory. MySQL and MariaDB have no such command an app's login may
+   * give; a commit they did not write down yet shows when the copy's rows are compared.
+   */
+  readonly flush: string | null
+  readonly dataFolder: string
+}
+
+const SERVERS: Readonly<Record<ServerEngine, ServerEntry>> = {
+  postgres: {
+    ...{ prefixes: ['POSTGRES'], databaseKey: 'DB', defaultUser: 'postgres' },
+    ...{ flush: 'CHECKPOINT', dataFolder: 'SHOW data_directory' },
+  },
+  mysql: {
+    ...{ prefixes: ['MYSQL'], databaseKey: 'DATABASE', defaultUser: null },
+    ...{ flush: null, dataFolder: 'SELECT @@datadir' },
+  },
+  mariadb: {
+    ...{ prefixes: ['MARIADB', 'MYSQL'], databaseKey: 'DATABASE', defaultUser: null },
+    ...{ flush: null, dataFolder: 'SELECT @@datadir' },
+  },
+}
+
+/** The server whose settings a container carries. One that only claims to be it fails the first question asked. */
+export function serverEngineOf(env: ReadonlyMap<string, string>): ServerEngine | null {
+  const keys = [...env.keys()]
+  const has = (prefix: string): boolean => keys.some(key => key.startsWith(`${prefix}_`))
+  if (has('POSTGRES')) return 'postgres'
+  if (has('MARIADB')) return 'mariadb'
+  return has('MYSQL') ? 'mysql' : null
+}
+
+/** What a database answers to `ask`; any error but a refusal becomes the refusal `reason`, and its cause goes to the log. */
+export async function answering<T>(
+  ask: () => Promise<T>,
+  reason: string,
+  log: (event: string, err: unknown) => void,
+  signal: AbortSignal,
+): Promise<T> {
+  try {
+    return await ask()
+  } catch (err) {
+    signal.throwIfAborted()
+    if (err instanceof Refused) throw err
+    log('database_not_answering', err)
+    throw new Refused('database_not_answering', reason)
+  }
+}
+
+/** A login name or database name that a database client takes as just that, never as a connection string. */
+function plainName(name: string): string {
+  const printable = [...name].every(char => char >= ' ' && char !== '\u007f')
+  if (name !== '' && printable && !name.includes('=') && !name.includes('://')) return name
+  throw new Refused('unsafe_name', 'The database has a login or a name Kovo does not use.')
+}
+
+/** The small file `path` of a container, null when there is none. */
+async function smallFile(
+  engine: Engine,
+  container: string,
+  path: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  try {
+    for await (const file of tarFiles(await engine.archive(container, path, signal), Infinity))
+      return file.start.toString('utf8')
+  } catch (err) {
+    if (!isMissing(err)) throw err
+  }
+  return null
+}
+
+/** The lab's own login, by the `<KEY>` / `<KEY>_FILE` settings of the official images. */
+export async function serverLoginOf(
+  engine: Engine,
+  database: Original,
+  kind: ServerEngine,
+  signal: AbortSignal,
+): Promise<ServerLogin> {
+  const { prefixes, databaseKey, defaultUser } = SERVERS[kind]
+  const setting = async (suffix: string): Promise<string | null> => {
+    for (const prefix of prefixes) {
+      const value = database.env.get(`${prefix}_${suffix}`)
+      if (value) return value
+      const file = database.env.get(`${prefix}_${suffix}_FILE`)
+      const text = file ? await smallFile(engine, database.id, file, signal) : null
+      if (text) return text.trimEnd()
+    }
+    return null
+  }
+  const name = await setting(databaseKey)
+  const user = (await setting('USER')) ?? defaultUser
+  const password = await setting('PASSWORD')
+  if (user !== null && (password !== null || defaultUser !== null)) {
+    const login = { user: plainName(user), database: plainName(name ?? user) }
+    return { engine: kind, ...login, password }
+  }
+  const root = await setting('ROOT_PASSWORD')
+  if (name === null || root === null)
+    throw new Refused(
+      'database_not_answering',
+      'The settings of the database name no login and database Kovo could use.',
+    )
+  return { engine: kind, user: 'root', database: plainName(name), password: root }
+}
+
+/** Runs the readers' `exec` commands through the API, in the one container they are for. */
+const executorIn = (engine: Engine, container: string): DbPlantExecutor => ({
+  readSession: { kind: 'startup_one_shot' },
+  run: async (argv, signal) => {
+    let at = 1
+    const env: string[] = []
+    for (; argv[at] === '--env'; at += 2) env.push(argv[at + 1] ?? '')
+    if (argv[0] !== 'exec' || argv[at] !== container)
+      throw new Error('lab copy gate: a reader asked for more than a command in its container')
+    const done = await engine.exec(container, { cmd: argv.slice(at + 1), env }, signal)
+    if (done.exitCode === 0) return done.stdout
+    throw new Error(`a database client ended with ${done.exitCode}: ${done.stderr.trim()}`)
+  },
+})
+
+const connectionIn = (container: string, login: ServerLogin): DbConnection => ({
+  ...{ engine: login.engine, container, user: login.user, database: login.database },
+  auth:
+    login.password === null
+      ? { kind: 'container_local' }
+      : { kind: 'password_env', password: login.password },
+})
+
+/** One open database: a statement's plain output, and its rows by name. */
+async function opened(engine: Engine, conn: DbConnection, signal: AbortSignal) {
+  const exec = executorIn(engine, conn.container)
+  const { wire } = DRIVERS[conn.engine]
+  const client: ResolvedClient =
+    conn.engine === 'sqlite' ? { kind: 'node_sqlite' } : await wire.resolve(conn, exec, signal)
+  const run = (sql: string, access: 'read' | 'write' = 'read'): Promise<string> =>
+    exec.run(wire.argv(conn, client, { kind: 'one_shot', access, sql }), signal)
+  const query: QueryRows = async <K extends string>(q: StreamQuery<K>, what: string) =>
+    decodeStreamQuery(q, await run(q.sql), what)
+  return { run, query }
+}
+
+/** Every row of every table of one database. */
+async function databaseRows(
+  engine: Engine,
+  conn: DbConnection,
+  name: string,
+  cells: CellMode,
+  signal: AbortSignal,
+): Promise<LabCopyDatabase> {
+  const { sql, catalog } = DRIVERS[conn.engine]
+  const { query } = await opened(engine, conn, signal)
+  const ask = <K extends string>(q: StreamQuery<K>, what: string) => query(q, what, signal)
+  let reads
+  if (catalog.reads.kind === 'any_release') reads = catalog.reads.reads
+  else {
+    const [release] = await ask(catalog.reads.probe, 'catalog_version')
+    if (release === undefined) throw new Error('a database names no release')
+    reads = catalog.reads.readsOf(textOf(release, 'version', 'catalog_version'))
+  }
+  const [columns, primaryKeys, foreignKeys, uniqueKeys] = await Promise.all([
+    ask(reads.columns, 'columns'),
+    ask(reads.primaryKeys, 'primaryKeys'),
+    ask(reads.foreignKeys, 'foreignKeys'),
+    ask(reads.uniqueKeys, 'uniqueKeys'),
+  ])
+  const graph = buildSchemaGraph(conn.engine, { columns, primaryKeys, foreignKeys, uniqueKeys })
+  const tables = [...graph.tables].flatMap(([table, { columns }]) => {
+    const [first, ...rest] = columns.keys()
+    if (first === undefined) return []
+    const spec = tableScanSpec(graph, { table, columns: [first, ...rest] })
+    if ('kind' in spec) throw new Error(`a table of the catalog is refused: ${spec.reason}`)
+    return [spec]
+  })
+  const rows = await readSelectMany(sql, graph, tables, query, signal, cells)
+  return {
+    name,
+    tables: tables.map(({ table, columns }, at) => ({
+      name: table,
+      columns,
+      rows: rows[at] ?? [],
+    })),
+    unreadable: [...graph.unreadableTables].sort(),
+  }
+}
+
+/** Every row of every database the login sees on a server. */
+export async function serverRows(
+  engine: Engine,
+  container: string,
+  login: ServerLogin,
+  cells: CellMode,
+  signal: AbortSignal,
+): Promise<LabCopyDatabase[]> {
+  const { databases } = DRIVERS[login.engine].catalog
+  if (databases.kind === 'file_scoped') throw new Error('a server database lives in one file')
+  const { query } = await opened(engine, connectionIn(container, login), signal)
+  const others = await query(databases.others, 'databases', signal)
+  const names = [login.database, ...others.map(row => plainName(textOf(row, 'n', 'databases')))]
+  const out: LabCopyDatabase[] = []
+  for (const database of names) {
+    const conn = connectionIn(container, { ...login, database })
+    out.push(await databaseRows(engine, conn, database, cells, signal))
+  }
+  return out
+}
+
+/** One hash over every row the login sees, whatever order the server lists databases, tables, columns and rows in. */
+export async function serverDigest(
+  engine: Engine,
+  container: string,
+  login: ServerLogin,
+  signal: AbortSignal,
+): Promise<string> {
+  const hash = createHash('sha256')
+  const databases = await serverRows(engine, container, login, 'digest', signal)
+  const byName = <T extends { readonly name: string }>(list: readonly T[]): T[] =>
+    [...list].sort((a, b) => (a.name < b.name ? -1 : 1))
+  for (const { name, tables, unreadable } of byName(databases)) {
+    hash.update(JSON.stringify([name, unreadable]))
+    for (const table of byName(tables)) {
+      // MySQL lists the columns of a table in another order after a restart.
+      const columns = byName(table.columns.map((column, at) => ({ name: column, at })))
+      const rows = table.rows.map(row => JSON.stringify(columns.map(({ at }) => row[at]))).sort()
+      hash.update(JSON.stringify([table.name, columns.map(column => column.name), rows]))
+    }
+  }
+  return hash.digest('hex')
+}
+
+/** Has a server write down what it holds in memory, where its kind has a command for it. */
+export async function flushServer(
+  engine: Engine,
+  container: string,
+  login: ServerLogin,
+  signal: AbortSignal,
+): Promise<void> {
+  const { flush } = SERVERS[login.engine]
+  if (flush === null) return
+  const { run } = await opened(engine, connectionIn(container, login), signal)
+  await run(flush, 'write')
+}
+
+/** The folder a server says it keeps its data in. */
+export async function serverDataFolder(
+  engine: Engine,
+  container: string,
+  login: ServerLogin,
+  signal: AbortSignal,
+): Promise<string> {
+  const { run } = await opened(engine, connectionIn(container, login), signal)
+  return (await run(SERVERS[login.engine].dataFolder)).trim()
+}
+
+/** How a SQLite database file starts. */
+const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1')
+
+/** The paths of the SQLite databases in one tar stream, as it names them. */
+export async function sqliteFilesIn(stream: AsyncIterable<Buffer>): Promise<string[]> {
+  const found: string[] = []
+  for await (const { path, start } of tarFiles(stream, SQLITE_MAGIC.length))
+    if (start.equals(SQLITE_MAGIC)) found.push(path)
+  return found
+}
+
+/** What SQLite keeps beside a database while it is open: committed rows may be in no other place. */
+export const SQLITE_SIDE_FILES = ['-wal', '-journal'] as const
+
+/** Every row of the SQLite database at `file` in a reader container, for the database the lab knows as `name`. */
+export async function sqliteRows(
+  engine: Engine,
+  reader: string,
+  file: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<LabCopyDatabase> {
+  const conn: DbConnection = { engine: 'sqlite', container: reader, file }
+  // Opened for writing once, so SQLite itself finishes what was cut off. The readers after it run side by side, and of
+  // several that open a database with a write-ahead log at once, one may find it locked; without such a log none can.
+  const settle = 'SELECT count(*) FROM sqlite_schema; PRAGMA journal_mode = DELETE'
+  await (await opened(engine, conn, signal)).run(settle, 'write')
+  return databaseRows(engine, conn, name, 'text', signal)
+}
