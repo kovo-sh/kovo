@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { stopLab, stopRunningLabs } from '../../packages/cli/src/lab-stop.mjs'
 import { linuxPaths } from '../../packages/cli/src/runtime/linux-host.mjs'
-import { labsScript } from '../../packages/cli/src/runtime/linux-lab-shutdown.mjs'
+import { labsScript, launchScript } from '../../packages/cli/src/runtime/linux-lab-shutdown.mjs'
 import { guestLabsCommand } from '../../packages/cli/src/runtime/linux-vm-shutdown.mjs'
 import { vmPaths } from '../../packages/cli/src/runtime/linux-vm.mjs'
 import { createContext, defaultRunner } from '../../packages/cli/src/util.mjs'
@@ -193,15 +193,23 @@ export const slowLine = command =>
 export const DONE = "[kovo] Kovo's Docker is done with that container; going on"
 export const FORCE = 'systemctl --user kill --signal=KILL kovo-docker.service kovodocker.slice'
 
-/** The engine as a user service, on the fast clock, while it launches b. */
+/**
+ * The engine as a user service, on the fast clock, while it launches b. Kovo looks at the launch as often as ever, but nothing about
+ * one that hangs for hours changes: past the first ten minutes only each twentieth look reads the processes, and the ones between
+ * get its answer.
+ */
 export async function launching(t, options) {
   const time = fastClock()
   const pc = engine(t, options)
+  const look = launchScript(pc.p.labsToStart)
+  let [looks, answer] = [0, null]
   const runner = async (cmd, args, options) => {
     if (cmd === 'systemctl') return { code: 0, stdout: 'active\n', stderr: '' }
     if (args.join(' ').includes('flock'))
       assert.ok(!options?.timeoutMs, 'the wait for the turn has no limit')
-    return pc.exec(cmd, args, options)
+    if (args.at(-1) !== look) return pc.exec(cmd, args, options)
+    if (time.minutes() <= 10 || looks++ % 20 === 0) answer = pc.exec(cmd, args, options)
+    return answer
   }
   const port = { ...pc.port, sandbox: { ...pc.port.sandbox, runner, ...time.clock } }
   pc.set('slow-b')
