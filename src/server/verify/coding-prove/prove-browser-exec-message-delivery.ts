@@ -24,7 +24,6 @@ import type { CrossSitePostMessage } from '../../boundary/browser/cross-site-cdp
 import { postMessageCarries } from '../../boundary/browser/cross-site-post-message.ts'
 import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import type {
-  CrossSiteRecordedHeaders,
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
@@ -45,7 +44,7 @@ import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest } from '../../kernel/index.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
-import { completeExchangesOf } from './cross-site-wire-log.ts'
+import { completeExchangesOf, losslessRequestOf } from './cross-site-wire-log.ts'
 import { inertMintOf } from './prove-browser-exec-twin-controls.ts'
 import type {
   BrowserExecCausalPort,
@@ -92,17 +91,12 @@ const unarmed = (reason: BrowserExecSettlementRejectCode): CrossSiteMessageDeliv
   reason,
 })
 
-/** A lossless header record (a repeated request header name has two readings: `null`, fail closed). */
-function headerRecord(
-  h: CrossSiteRecordedHeaders,
-  joinRepeats: boolean,
-): Record<string, string> | null {
-  if (h.kind !== 'lossless') return null
+/** The response's header record, repeated names joined (`{}`: not recorded losslessly). */
+function responseHeadersOf({ responseHeaders: h }: CrossSiteWireExchange): Record<string, string> {
   const out = new Map<string, string>()
-  for (const line of h.lines) {
+  for (const line of h.kind === 'lossless' ? h.lines : []) {
     const name = line.name.toLowerCase()
     const prior = out.get(name)
-    if (prior !== undefined && !joinRepeats) return null
     out.set(name, prior === undefined ? line.value : `${prior}, ${line.value}`)
   }
   return Object.fromEntries(out)
@@ -113,22 +107,20 @@ function rowOf(
   wire: CrossSiteWireExchange,
   exchangeId: string,
 ): (RawFactExchangeInput & { readonly wire: CrossSiteWireExchange }) | null {
-  const url = URL.parse(wire.url)
-  const requestHeaders = headerRecord(wire.requestHeaders, false)
-  if (url === null || requestHeaders === null || wire.requestEntity.kind !== 'lossless') return null
-  const body = wire.requestEntity.text
+  const request = losslessRequestOf(wire)
+  if (request === null) return null
   const response = wire.responseEntity.kind === 'lossless' ? wire.responseEntity.text : null
   return {
     wire,
     exchangeId,
     seq: 0,
-    origin: url.origin,
-    method: wire.method,
-    pathAndQuery: `${url.pathname}${url.search}`,
+    origin: request.origin,
+    method: request.method,
+    pathAndQuery: request.pathAndQuery,
     status: wire.status,
-    requestHeaders,
-    requestBody: body.length > 0 ? body : null,
-    responseHeaders: headerRecord(wire.responseHeaders, true) ?? {},
+    requestHeaders: request.requestHeaders,
+    requestBody: request.rawRequestBody,
+    responseHeaders: responseHeadersOf(wire),
     responseBody: response,
     ...{ sentOrder: Math.floor(wire.hostSpan.sent), doneOrder: Math.ceil(wire.hostSpan.done) },
     ...{ startedAtMs: Math.floor(wire.hostSpan.sent), endedAtMs: Math.ceil(wire.hostSpan.done) },

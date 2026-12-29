@@ -318,7 +318,8 @@ describe('the open work of one route', () => {
     await get('/api/catalog')
     const readback = await get(`/api/items?alpha=${FIRST}`)
     assert.deepEqual(servedIdParamsOf(readback), ['alpha'])
-    const navigatedTarget = { origin, method: 'POST', path: '/api/email', persona: null }
+    const request = { origin, method: 'POST', path: '/api/email' }
+    const navigatedTarget = { ...request, protocolOp: null, persona: null }
     const receipt = { exchangeIds: [readback], navigatedTarget }
     recordProveVerdict(
       { ledger, factLog, servedIdParamsOf, bump: () => {} },
