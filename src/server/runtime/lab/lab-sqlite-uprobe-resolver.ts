@@ -11,7 +11,7 @@
  * Only headers, section tables, symbol tables and their string tables are read (positional reads; no file is mapped
  * or executed). Paths come from `/proc/<pid>/maps` of the pids in the container's cgroup-v2 `cgroup.procs`.
  */
-import { open, readFile, type FileHandle } from 'node:fs/promises'
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { posix } from 'node:path'
 
 /** The SQLite C API entry points whose 2nd argument is the statement text (`zSql`). */
@@ -23,6 +23,8 @@ const SQLITE_PREPARE_SYMBOLS: readonly SqliteUprobeSymbol[] = [
 ]
 
 export interface SqliteUprobeTarget {
+  /** `dev:inode` of the mapped file, as `seen` holds it. */
+  readonly fileId: string
   /** Host-visible path of the mapped ELF file (`/proc/<pid>/root/<mapped path>`). */
   readonly hostPath: string
   readonly symbol: SqliteUprobeSymbol
@@ -100,7 +102,7 @@ function symbolNamesIn(strs: Buffer): Map<number, SqliteUprobeSymbol> {
   return names
 }
 
-async function elfTargets(hostPath: string): Promise<ElfRead> {
+async function elfTargets(fileId: string, hostPath: string): Promise<ElfRead> {
   let fh: FileHandle
   try {
     fh = await open(hostPath, 'r')
@@ -156,7 +158,12 @@ async function elfTargets(hostPath: string): Promise<ElfRead> {
     }
     return {
       kind: 'ok',
-      targets: [...found].map(([fileOffset, symbol]) => ({ hostPath, symbol, fileOffset })),
+      targets: [...found].map(([fileOffset, symbol]) => ({
+        fileId,
+        hostPath,
+        symbol,
+        fileOffset,
+      })),
     }
   } catch (err) {
     return { kind: 'unread', why: errCode(err) }
@@ -177,7 +184,7 @@ export async function sqliteUprobeTargetsIn(
   const skipped: string[] = []
   for (const { id, hostPaths } of files) {
     for (const hostPath of hostPaths) {
-      const read = await elfTargets(hostPath)
+      const read = await elfTargets(id, hostPath)
       if (read.kind === 'ok') targets.push(...read.targets)
       else skipped.push(`${hostPath}: ${read.why}`)
       if (read.kind === 'unread') continue
@@ -245,8 +252,24 @@ async function mappedExecutables(
 }
 
 /**
+ * Whether the process `target` was read through has exited since: its path then leads nowhere, whoever else maps the
+ * file. A live process always has a root, so a refused attach or a file unlinked under it never reads as an exit.
+ */
+export async function sqliteUprobeProcessExited(target: SqliteUprobeTarget): Promise<boolean> {
+  const [pid] = posix.relative(PROC_ROOT, target.hostPath).split('/')
+  try {
+    await stat(posix.join(PROC_ROOT, pid!, 'root'))
+    return false
+  } catch (err) {
+    const code = errCode(err)
+    return code === 'ENOENT' || code === 'ESRCH'
+  }
+}
+
+/**
  * Resolve uprobe targets for the processes of one lab container's cgroup-v2 path (`lab-cgroup-resolver.ts`). `seen` holds
  * the `dev:inode` of every file already judged, so a later rescan reads only what was mapped since or could not be read.
+ * A caller whose attach came after the process exited takes the file out of `seen` again.
  */
 export async function resolveSqliteUprobeTargets(
   cgroupPath: string,

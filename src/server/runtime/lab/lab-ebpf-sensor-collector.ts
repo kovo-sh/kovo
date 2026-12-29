@@ -49,7 +49,10 @@ import {
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { LabSqliteStatementLog } from './lab-sqlite-statement-log.ts'
 import type { TapDrain } from './lab-tap-statement-log.ts'
-import { resolveSqliteUprobeTargets } from './lab-sqlite-uprobe-resolver.ts'
+import {
+  resolveSqliteUprobeTargets,
+  sqliteUprobeProcessExited,
+} from './lab-sqlite-uprobe-resolver.ts'
 import type {
   LabPhysicalSensorJournal,
   LabPhysicalSensorKind,
@@ -225,6 +228,8 @@ export class LabEbpfSensorCollector {
   #sqliteUprobe: LabSqliteUprobeStatus = { kind: 'resolving' }
   /** `dev:inode` of every mapped file already judged for SQLite symbols. */
   readonly #judgedFiles = new Set<string>()
+  /** `dev:inode@offset` of every entry hooked: a second uprobe there would report each statement twice. */
+  readonly #hookedEntries = new Set<string>()
   #sqliteScan: Promise<void> | null = null
   #state: { kind: 'streaming' } | { kind: 'closed' } | { kind: 'disconnected'; detail: string } = {
     kind: 'streaming',
@@ -439,28 +444,47 @@ export class LabEbpfSensorCollector {
       : { kind: 'undrained', cause: `sqlite_uprobe_${this.#sqliteUprobe.kind}` }
   }
 
+  /**
+   * Hook what one cgroup maps and was not judged yet. `process_exited`: a process went away between the read of its file
+   * and the attach. The hook lives on the file, which another process may map now or later, so that file is unjudged again.
+   */
+  async #hookMapped(
+    cgroupPath: string,
+    absent: string[],
+    failed: string[],
+  ): Promise<'settled' | 'process_exited'> {
+    const resolved = await resolveSqliteUprobeTargets(cgroupPath, this.#judgedFiles)
+    if (resolved.kind === 'absent') {
+      absent.push(resolved.detail)
+      return 'settled'
+    }
+    // An open bracket ran without these hooks: a statement prepared there went unseen.
+    this.#sqlite.gap('sqlite_uprobe_attached_late')
+    let scan: 'settled' | 'process_exited' = 'settled'
+    for (const target of resolved.targets) {
+      const { fileId, hostPath, symbol } = target
+      const offset = target.fileOffset.toString()
+      const entry = `${fileId}@${offset}`
+      if (this.#hookedEntries.has(entry)) continue
+      const path = Buffer.from(hostPath, 'utf8').toString('base64')
+      const outcome = await this.#request({ op: 'uprobe_add', path, offset })
+      if (outcome.kind !== 'acked') failed.push(`${symbol}: ${outcome.detail}`)
+      else if (outcome.ack.type !== 'uprobe_failed') this.#hookedEntries.add(entry)
+      else if (await sqliteUprobeProcessExited(target)) {
+        this.#judgedFiles.delete(fileId)
+        scan = 'process_exited'
+      } else failed.push(`${hostPath}@${offset} (${symbol}): errno ${outcome.ack.errno}`)
+    }
+    return scan
+  }
+
   /** Attach a uprobe on every prepare entry mapped since the last scan. One refused attach means no log: never a partial one. */
   async #attachSqliteUprobes(): Promise<void> {
     const absent: string[] = []
     const failed: string[] = []
-    let added = 0
     for (const { cgroupPath } of this.#targets) {
-      const resolved = await resolveSqliteUprobeTargets(cgroupPath, this.#judgedFiles)
-      if (resolved.kind === 'absent') {
-        absent.push(resolved.detail)
-        continue
-      }
-      // An open bracket ran without these hooks: a statement prepared there went unseen.
-      this.#sqlite.gap('sqlite_uprobe_attached_late')
-      for (const { hostPath, symbol, fileOffset } of resolved.targets) {
-        const offset = fileOffset.toString()
-        const path = Buffer.from(hostPath, 'utf8').toString('base64')
-        const outcome = await this.#request({ op: 'uprobe_add', path, offset })
-        if (outcome.kind !== 'acked') failed.push(`${symbol}: ${outcome.detail}`)
-        else if (outcome.ack.type === 'uprobe_failed')
-          failed.push(`${hostPath}@${offset} (${symbol}): errno ${outcome.ack.errno}`)
-        else added += 1
-      }
+      // Each repeat takes one more process exit, and the next scan no longer lists that process.
+      while ((await this.#hookMapped(cgroupPath, absent, failed)) === 'process_exited');
     }
     const was = this.#sqliteUprobe
     if (was.kind === 'absent' && was.reason === 'sqlite_uprobe_attach_failed') return
@@ -470,11 +494,8 @@ export class LabEbpfSensorCollector {
         reason: 'sqlite_uprobe_attach_failed',
         detail: failed.join(', '),
       }
-    else if (was.kind === 'attached' || added > 0)
-      this.#sqliteUprobe = {
-        kind: 'attached',
-        uprobes: added + (was.kind === 'attached' ? was.uprobes : 0),
-      }
+    else if (this.#hookedEntries.size > 0)
+      this.#sqliteUprobe = { kind: 'attached', uprobes: this.#hookedEntries.size }
     else
       this.#sqliteUprobe = {
         kind: 'absent',

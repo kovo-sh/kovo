@@ -30,8 +30,8 @@ export interface LoopbackSensorDaemon {
 export interface LoopbackSensorOptions {
   /** Rewrite the ids of the FIRST `watch_add` ack (a lying daemon). */
   readonly firstAck?: (want: string[]) => string[]
-  /** Refuse every `uprobe_add` with this errno. */
-  readonly uprobeErrno?: number
+  /** Refuse every `uprobe_add` with this errno, or each one as its host path answers (`undefined` attaches). */
+  readonly uprobeErrno?: number | ((hostPath: string) => number | undefined)
   /** Write frames before the default answer of `request` (e.g. events that precede a `fenced`). */
   readonly before?: (request: SensorRequest, socket: Socket) => void
 }
@@ -39,7 +39,7 @@ export interface LoopbackSensorOptions {
 export const sensorFrame = (value: Record<string, unknown>): string =>
   `${JSON.stringify({ v: 1, ...value })}\n`
 
-function answer(request: SensorRequest, uprobeErrno: number | undefined): string {
+function answer(request: SensorRequest, refusal: LoopbackSensorOptions['uprobeErrno']): string {
   switch (request.op) {
     case 'watch_add':
       return sensorFrame({ type: 'watch_added', cgroupIds: request.cgroupIds })
@@ -47,12 +47,17 @@ function answer(request: SensorRequest, uprobeErrno: number | undefined): string
       return sensorFrame({ type: 'watch_removed', cgroupIds: request.cgroupIds })
     case 'fence':
       return sensorFrame({ type: 'fenced', seq: request.seq })
-    case 'uprobe_add':
+    case 'uprobe_add': {
+      const uprobeErrno =
+        typeof refusal === 'function'
+          ? refusal(Buffer.from(request.path ?? '', 'base64').toString('utf8'))
+          : refusal
       return sensorFrame(
         uprobeErrno === undefined
           ? { type: 'uprobe_added', offset: request.offset }
           : { type: 'uprobe_failed', offset: request.offset, errno: uprobeErrno },
       )
+    }
     default:
       throw new Error(`loopback sensor daemon: unknown op ${request.op}`)
   }
