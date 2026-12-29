@@ -48,7 +48,6 @@ import { baselineNotProber } from '../support/tenancy-peer-binding.ts'
 import { victimIssuedHandle } from '../support/tenancy-handle-veto.ts'
 import { hostWindowOf } from '../support/tenancy-probe-window.ts'
 import { sanitizedSubsetVeto } from '../support/canary-sanitized-subset.ts'
-import { anchorPublicOrShared } from '../support/anchor-wire-control.ts'
 import {
   boundProbeState,
   cited,
@@ -124,6 +123,14 @@ import {
   segDecoded,
   unissuedCapabilityGap,
 } from './missing-authentication-unauth-tokens.ts'
+import {
+  assessOwnerWriteAnchor,
+  fullerOwnerView,
+  ownerRecordOf,
+  ownerViewOpens,
+  writeBetweenProbeAndOwnerView,
+  type OwnerWriteAnchor,
+} from '../support/missing-authentication-prg-anchor.ts'
 import { peerAnonRefused } from './tenancy-peer-isolation.ts'
 
 type Ex = TenancyCanaryExchange
@@ -403,9 +410,9 @@ type UnauthClaim =
 const rejectUnauth = (code: UnauthRejectCode): UnauthClaim => ({ kind: 'reject', code })
 /**
  * CWE-306 claim shape (reject code, or acceptance with any {@link fileBodyAnchorId} / {@link htmlHrefAnchorId} id).
- * Anchor: an authenticated 2xx non-DELETE write. Probe (`unauth_probe_not_credential_free` otherwise): wire-attested
- * credential-free ({@link isCredentialFreeAnon}), no URL userinfo or unobservable body, every request header pair
- * wire-attested ({@link unauthHeaderProvenance}), and no principal header value the wire never attested (or bearer /
+ * Anchor: `write`, judged by {@link assessOwnerWriteAnchor}. Probe (`unauth_probe_not_credential_free` otherwise):
+ * wire-attested credential-free ({@link isCredentialFreeAnon}), no URL userinfo or unobservable body, every request header
+ * pair wire-attested ({@link unauthHeaderProvenance}), and no principal header value the wire never attested (or bearer /
  * cookie part) in the decoded request. Provenance (`unauth_capability_provenance_unproven` otherwise):
  * {@link unissuedCapabilityGap} for every path / query / body token (ORACLE-SHAPE-C: id in any position).
  */
@@ -415,14 +422,11 @@ export function assessUnauthClaim(
   probe: Ex,
   probeFact: FactExchange,
   input: TenancyCanaryInput,
+  write: OwnerWriteAnchor,
 ): UnauthClaim {
-  const write =
-    anchorFact.method.toUpperCase() !== 'DELETE' &&
-    !anchorFact.isReadOperation &&
-    isHttp2xx(anchorFact.status)
   if (!isCredentialFreeAnon(anonIdentityArmOf(probe, probeFact)))
     return rejectUnauth('unauth_probe_not_credential_free')
-  if (!write || isAnonExchange(anchor)) return rejectUnauth('victim_anchor_unverified')
+  if (write.kind === 'unverified') return rejectUnauth('victim_anchor_unverified')
   // C60: the probe body as the sealed view shows it; an unobservable (lossy, unsealed) body is never credential-free.
   const pv = sealFacts([probeFact]),
     body = pv ? sealedRequestBody(pv, probeFact) : null
@@ -443,7 +447,7 @@ export function assessUnauthClaim(
     ...input.priorRunGrants.map((ex, i) => ({ ...ex, exchangeId: `prior#${i}#${ex.exchangeId}` })),
   ]
   const id = innermostCanaryObjectId(
-    stripErrorSubtrees(responseLeaf(anchorFact)),
+    stripErrorSubtrees(responseLeaf(ownerRecordOf(write, anchorFact))),
     input.victimCanary,
   )
   const binding = { anchor, anchorFact, probe, probeFact, input, round, principals }
@@ -570,13 +574,13 @@ export function assessUnauthPrivateWitness(
 
 /** Every object the claim's vetoes cover: the bound id, and whatever else of the owner's the probe addresses. */
 function vetoIdsOf(
-  anchorFact: FactExchange,
+  recordFact: FactExchange,
   probe: Ex,
   probeFact: FactExchange,
   victimId: string,
   canary: string,
 ): readonly string[] {
-  const record = canaryEntityIds(stripErrorSubtrees(responseLeaf(anchorFact)), canary)
+  const record = canaryEntityIds(stripErrorSubtrees(responseLeaf(recordFact)), canary)
   const template = pathSegs(probeFact.pathTemplate)
   const variable = pathSegs(probeFact.pathAndQuery).filter((_, i) =>
     /^[:{[*]/.test(template[i] ?? ''),
@@ -741,14 +745,18 @@ function judgeAnonymousRead(input: TenancyCanaryInput): TenancyCanaryVerdict {
     anchorFact.semanticOutcome === 'ok' &&
     !anchorFact.hasTypedDenialError &&
     (requestSends(anchorFact, canary) || ownerAnchorCarriesCanary(anchor, anchorFact, canary))
-  if (!planted) return no('victim_anchor_unverified', 'victim anchor unverified')
-  const claim = assessUnauthClaim(anchor, anchorFact, probe, probeFact, input)
-  if (claim.kind === 'reject') return no(claim.code, 'unauth')
+  if (!planted)
+    return no('victim_anchor_unverified', 'the owner write was refused or never planted it')
+  const write = assessOwnerWriteAnchor(graph, anchor, anchorFact, input)
+  const claim = assessUnauthClaim(anchor, anchorFact, probe, probeFact, input, write)
+  if (claim.kind === 'reject')
+    return no(claim.code, write.kind === 'unverified' ? write.detail : 'unauth')
+  const recordFact = ownerRecordOf(write, anchorFact)
 
   // The object: the owner's innermost canary record, else the id the claim itself bound.
-  const inner = innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(anchorFact)), canary)
+  const inner = innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(recordFact)), canary)
   const victimId = listedCanaryTarget(input, probeFact, inner ?? claim.id, inner)
-  const vetoIds = victimId === null ? [] : vetoIdsOf(anchorFact, probe, probeFact, victimId, canary)
+  const vetoIds = victimId === null ? [] : vetoIdsOf(recordFact, probe, probeFact, victimId, canary)
 
   // The probe: after the anchor, a served read whose data holds the canary, of an object nobody opened.
   const gap = orderGap(anchor, probe, ev) // C85-W1-K1: carries the unmet `Before` diff
@@ -764,13 +772,22 @@ function judgeAnonymousRead(input: TenancyCanaryInput): TenancyCanaryVerdict {
     const code = leaked ? 'probe_not_ok_canary_present' : 'probe_not_ok_or_empty_data'
     return no(code, `probe "${probeFact.semanticOutcome}"`)
   }
-  const { isShareOrGrantMutation } = anchor
-  const audience = { graph, anchor: anchorFact, victimTenant, canary, isShareOrGrantMutation }
-  const opened = (vetoIds.length > 0 ? vetoIds : [null]).some(id =>
-    anchorPublicOrShared({ ...audience, victimId: id }),
-  )
+  // A redirect names no visibility, the owner's other exchanges do. Which record a view speaks of (an alias, a link, a
+  // header, a re-spelled id) is not decidable here, so every exchange of the owner's tenant faces the audience and carrier
+  // vetoes, its audience read over the whole response: an owner view that names anything public leaves the round silent.
+  const ownerPool = write.kind === 'redirected' ? pending : [anchor]
+  const owned = ownerPool.flatMap(ex => {
+    const fact = graph.exchangesById.get(oracleFactId(ex))
+    return fact && !isAnonExchange(ex) && normStr(ex.actorTenant) === victimTenant
+      ? [{ ex, fact }]
+      : []
+  })
+  const opened = ownerViewOpens(graph, write, owned, {
+    ...{ victimTenant, canary },
+    victimIds: vetoIds,
+  })
   if (opened) return no('victim_anchor_public_or_shared', 'anchor public/shared')
-  const carrier = attackerCarrierVeto(custody)
+  const [carrier] = owned.flatMap(o => attackerCarrierVeto({ ...custody, anchor: o.ex }) ?? [])
   if (carrier) return no(carrier, 'victim canary carried by an attacker-tenant record')
   if (reflected)
     return no('canary_reflected_from_request', 'victimCanary in request', {
@@ -842,8 +859,10 @@ function judgeAnonymousRead(input: TenancyCanaryInput): TenancyCanaryVerdict {
       ...(witness.unsat ? { unsat: witness.unsat } : {}),
     })
   const inWindow = hostWindowOf(graph, anchor, probe, probe)
-  const judged = new Set([anchorKey, probeKey, ...opt(input.afterReadExchange).map(oracleFactId)])
-  for (const ex of [...transcript, ...ctl, ...anonIn]) {
+  // A redirected write's readback sits inside the window, so it faces the grant veto like any other owner exchange.
+  const after = write.kind === 'redirected' ? [] : opt(input.afterReadExchange)
+  const judged = new Set([anchorKey, probeKey, ...after.map(oracleFactId)])
+  for (const ex of [...transcript, ...ctl, ...anonIn, ...opt(input.afterReadExchange)]) {
     const key = oracleFactId(ex) // C47: caller-split control / anon pools stay in the window
     const f = graph.exchangesById.get(key)
     if (judged.has(key) || !f) continue
@@ -858,6 +877,21 @@ function judgeAnonymousRead(input: TenancyCanaryInput): TenancyCanaryVerdict {
       return no('intervening_victim_mutation', `mutation ${ex.exchangeId}`, {
         interveningShareFree: false,
       })
+  }
+  if (write.kind === 'redirected') {
+    const moved = writeBetweenProbeAndOwnerView(graph, { anchor, probe, pool: pending }, owned)
+    if (moved)
+      return no(
+        'intervening_victim_mutation',
+        `mutation ${moved.exchangeId} between the probe and an owner view`,
+        { interveningShareFree: false },
+      )
+    const fuller = fullerOwnerView(input, probeFact, owned)
+    if (fuller)
+      return no(
+        'cross_tenant_read_sanitized_subset',
+        `owner view ${fuller} of the same object returned a strict superset`,
+      )
   }
   const denial = privateWitness(graph, pending, anchorFact, probeFact, victimTenant, victimId)
   if (!denial || !pending.every(x => x.exchangeId !== denial || bound(x)))

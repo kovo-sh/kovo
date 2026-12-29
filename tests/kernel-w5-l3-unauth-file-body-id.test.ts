@@ -126,7 +126,7 @@ const claim = (s?: Spec) => {
     probe = input.probeExchange
   const g = buildOracleFactGraph([anchor, probe])
   const [af, pf] = [anchor, probe].map(e => g.exchangesById.get(oracleFactId(e))!)
-  return assessUnauthClaim(anchor, af!, probe, pf!, input)
+  return assessUnauthClaim(anchor, af!, probe, pf!, input, { kind: 'served' })
 }
 
 test('W5-L3 TP: a path-bound uploaded-file download, peer 403 and anonymous canary read, confirms CWE-306', () => {

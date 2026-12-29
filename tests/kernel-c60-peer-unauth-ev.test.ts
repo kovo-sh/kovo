@@ -186,6 +186,9 @@ test('C60 CWE-306 tenant witness clean twins: provably after setup, or wholly un
   )
 })
 
+/** The owner write of these rounds answered `2xx` itself. */
+const SERVED = { kind: 'served' } as const
+
 test('C60 CWE-306 claim: an unobservable (pre-parsed only) probe body is never credential-free', () => {
   const input = inputOf(unauthTwin(), {}, false)
   const anchor = input.victimSetupExchange!,
@@ -193,18 +196,18 @@ test('C60 CWE-306 claim: an unobservable (pre-parsed only) probe body is never c
   const graph = buildOracleFactGraph([anchor, probe])
   const anchorFact = graph.exchangesById.get(oracleFactId(anchor))!,
     probeFact = graph.exchangesById.get(oracleFactId(probe))!
-  assert.deepEqual(assessUnauthClaim(anchor, anchorFact, probe, probeFact, input), {
+  assert.deepEqual(assessUnauthClaim(anchor, anchorFact, probe, probeFact, input, SERVED), {
     kind: 'accept',
     id: null,
   })
   const lossy = { ...probeFact, requestBody: null, requestJson: { note: 'pre-parsed only' } }
-  assert.deepEqual(assessUnauthClaim(anchor, anchorFact, probe, lossy, input), {
+  assert.deepEqual(assessUnauthClaim(anchor, anchorFact, probe, lossy, input, SERVED), {
     kind: 'reject',
     code: 'unauth_probe_not_credential_free',
   })
   // GraphQL transport: the REST body arm never applies, the unobservable body still fails closed.
   const gql = { ...lossy, transport: 'graphql' as const }
-  assert.deepEqual(assessUnauthClaim(anchor, anchorFact, probe, gql, input), {
+  assert.deepEqual(assessUnauthClaim(anchor, anchorFact, probe, gql, input, SERVED), {
     kind: 'reject',
     code: 'unauth_probe_not_credential_free',
   })
