@@ -330,8 +330,9 @@ const UNFINISHED = new Set(['Creating', 'Recreate', 'Starting'])
 
 /**
  * The services whose container Docker refused to create or start, with Docker's own error.
- * @typedef {RefusedContainer & { port: { service: string, published: string } | null }} Refusal `port`: the one in the error, when the
- *   lab file publishes it
+ * @typedef {{ kind: 'none', port: null } | (Extract<RefusedContainer, { kind: 'refused' }> & {
+ *   port: { service: string, published: string } | null, collidedIn: string | null })} Refusal `port`: the one in the error, when the
+ *   lab file publishes it; `collidedIn`: the volume that two containers were filling at once (`lab-shared-volumes.mjs`)
  * @typedef {{ kind: 'none' } | { kind: 'refused', services: string[], error: string }} RefusedContainer `services` has
  *   more than one name only when compose was busy with several and did not say which one was refused
  * @param {string} stderr of `docker compose up` as Compose printed it, which only `labCompose` has (`lab-repo-config.mjs`): with the
