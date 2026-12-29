@@ -146,6 +146,26 @@ function gateFailure(failure: unknown): { readonly sha: string; readonly status:
 }
 
 /**
+ * Every head sha the queue saw fail, whatever branch carries it now (P0-FIX-ORDER a: such a head no longer leads as an
+ * overdue P0 fix): the head a re-queue replaced in state `failed` (`requeues`, which a same-head re-arm appends to), and
+ * the head of a ticket's recorded gate failure (a failed head re-enqueued under another branch name).
+ */
+export function failedHeads(
+  entries: readonly { readonly requeues?: unknown; readonly failure?: unknown }[],
+): ReadonlySet<string> {
+  return new Set(
+    entries.flatMap(e => {
+      const rows = Array.isArray(e.requeues) ? (e.requeues as readonly RequeueRow[]) : []
+      const gate = gateFailure(e.failure)
+      return [
+        ...rows.filter(r => r.prevState === 'failed').map(r => r.prevSha),
+        ...(gate ? [gate.sha] : []),
+      ]
+    }),
+  )
+}
+
+/**
  * `failure` a ticket keeps when it is re-enqueued on a new head (merge-train-queue-store.mts `enqueueBranch`) or lands
  * (`applyBatchResults`) at `sha`: an unlanded branch's gate failure on an EARLIER head (the repair's first try);
  * null otherwise (a landed branch re-used for new work starts clean, other rejecting verdicts are not carried).
