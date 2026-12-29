@@ -60,6 +60,7 @@ import {
 import type { LabDataCloneLayout } from './lab-fork-volume-clone.ts'
 import { releaseLabNetworkSubnet } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
+import { UNLOGGED } from './sandbox-rule-log-driver.ts'
 import { assertSandboxRuleArgv, sandboxRuleRunImageIndex } from './sandbox-rule.ts'
 import { VM_GUEST_RELAY_IP } from './vm/vm-clone-relays.ts'
 import type { GuestPeer } from './vm/vm-clone-relays.ts'
@@ -106,7 +107,7 @@ function exited({ child }: DisposableChild, what: string): Promise<void> {
 
 const HELPER = [
   ...['run', '--rm', '--pull=never', '--network', 'none'],
-  ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
+  ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only', ...UNLOGGED],
 ]
 
 /** One volume to copy, as `user` owns it in the guest. */
@@ -387,7 +388,7 @@ async function startPeer(
     ...['run', '-d', '--pull=never', '--name', name, '--network', network],
     ...aliases.flatMap(alias => ['--network-alias', alias]),
     ...['--user', DEFAULT_UNPRIVILEGED_LAB_USER, '--cap-drop', 'ALL'],
-    ...['--security-opt', 'no-new-privileges:true', '--read-only'],
+    ...['--security-opt', 'no-new-privileges:true', '--read-only', ...UNLOGGED],
     ...['--entrypoint', 'sleep', '--', image, 'infinity'],
   ]
   assertSandboxRuleArgv(argv, 'lab')

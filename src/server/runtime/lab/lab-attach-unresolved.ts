@@ -10,10 +10,9 @@
 import { connectTcp } from '../../boundary/egress/wire-stream.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import { engineItems, readEngineList } from './lab-engine-list.ts'
+import { engineItems, inspectEngineContainers, readEngineList } from './lab-engine-list.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { UnsettledFinding } from './lab-s0-forkability.ts'
-import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { attachOriginPort, bindReachesOrigin } from './target-log-reader.ts'
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -47,14 +46,7 @@ async function originClaims(
   origin: string,
   signal: AbortSignal,
 ): Promise<readonly string[]> {
-  const list = ['ps', '--all', '--quiet', '--no-trunc']
-  assertSandboxRuleArgv(list, 'lab')
-  const ids = (await exec.run(list, signal)).split('\n').flatMap(id => id.trim() || [])
-  if (ids.length === 0) return []
-  const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', ...ids]
-  assertSandboxRuleArgv(argv, 'lab')
-  return (await exec.run(argv, signal)).split('\n').flatMap(line => {
-    if (line.trim() === '') return []
+  return (await inspectEngineContainers(exec, 'any', '{{json .}}', signal)).flatMap(line => {
     const doc = asRecord(JSON.parse(line) as unknown)
     const { PortBindings, NetworkMode } = asRecord(doc.HostConfig)
     const claims =

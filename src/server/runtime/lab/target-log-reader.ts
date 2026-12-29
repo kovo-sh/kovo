@@ -39,6 +39,7 @@ import { runEngineArgvTail, type EngineArgvTail } from './container-engine-runne
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { composeProjectLabels, labDbConnections } from './lab-db-plant-startup.ts'
+import { inspectEngineContainers } from './lab-engine-list.ts'
 import {
   createLogLineStream,
   createTargetLogSanitizer,
@@ -340,17 +341,9 @@ export async function originPublishers(
   origin: string,
   signal: AbortSignal,
 ): Promise<readonly OriginPublisher[]> {
-  const ids = (await run(exec, ['ps', '-q', '--no-trunc'], signal))
-    .split('\n')
-    .map(id => id.trim())
-    .filter(id => id.length > 0)
-  if (ids.length === 0) return []
   const format = '[{{json .Id}},{{json .NetworkSettings.Ports}},{{json .Config.Labels}}]'
   const holders: OriginPublisher[] = []
-  for (const line of (
-    await run(exec, ['inspect', '--type', 'container', '--format', format, ...ids], signal)
-  ).split('\n')) {
-    if (line.trim().length === 0) continue
+  for (const line of await inspectEngineContainers(exec, 'running', format, signal)) {
     const [id, ports, labels] = JSON.parse(line) as [unknown, unknown, unknown]
     if (typeof id !== 'string')
       throw new Error('container engine: an inspected container has no Id')

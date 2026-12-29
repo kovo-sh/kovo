@@ -445,7 +445,7 @@ test('real engine: an attach proxy joined to a fork bridge carries 1 MiB of Conn
   await docker(
     [
       ...['run', '-d', '--pull=never', '--name', app, '--network', fork, '--user', user],
-      ...[...hardened, '--label', `dev.kovo.run=${id}`],
+      ...[...hardened, '--log-driver', 'none', '--label', `dev.kovo.run=${id}`],
       ...['--', LAB_PROXY_IMAGE_DEFAULT, 'node', '-e', appJs],
     ],
     signal,
