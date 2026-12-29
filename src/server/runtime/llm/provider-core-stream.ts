@@ -45,10 +45,11 @@ import {
   type LlmConcurrencyGovernor,
 } from './llm-concurrency-governor.ts'
 import { startEventLoopDelayMonitor } from './provider-core-telemetry.ts'
-import { makeFetch, providerWireFetch } from './provider-fetch-transport.ts'
+import { makeFetch } from './provider-fetch-transport.ts'
 import { dearestListedRates } from './provider-routing.ts'
 import { redactProviderText } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks } from './provider-transport-hooks.ts'
+import { providerWireFetch } from './provider-wire-fetch.ts'
 
 export interface ModelCompat {
   promptCacheKeyMode: 'enabled' | 'disabled'

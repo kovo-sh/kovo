@@ -1,32 +1,26 @@
 /**
- * Provider wire transport: `makeFetch` (one attempt over the egress gateway, watchdog-timed and redacted) and
- * `classifyProviderFailure`, the single classifier of what went wrong with it.
+ * Provider wire transport: `makeFetch`, one attempt over the egress gateway, watchdog-timed and redacted.
  */
-import { isLocalModelEnvEnabled } from '../../../domain.ts'
-import { EgressDeniedError, EgressGateway } from '../../boundary/egress/gateway.ts'
+import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
-import type { LlmCharge } from '../../core/ports/llm-spend.ts'
 import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
+import { chargeOfStream, neverConnected } from './provider-attempt-charge.ts'
 import {
-  BudgetExceededError,
   LlmCallOverBudgetError,
   ProviderFailureError,
   ProviderRequestMutationError,
-  classifyUntypedProviderError,
   diagnoseLocalMutation400,
   extractConciseProviderErrorDetail,
   failureFromFrame,
-  failureFromHttpStatus,
   isQuotaResponseBody,
   KOVO_PROVIDER_FAILURE_MESSAGES as KOVO_MSG,
   notifyUsageObserver,
   parseRetryAfterMs,
   withProviderFailureContext,
-  type FailureContext,
 } from './provider-core-errors.ts'
 import {
   cacheWriteTelemetry,
@@ -42,18 +36,13 @@ import {
   resolveProviderEndpoint,
   resolveProviderTimeouts,
   settleAttemptUsage,
-  type AttemptUsageSettlement,
   type MakeFetchInternalOptions,
   type ProviderConfig,
   type ProviderOptions,
-  type ProviderTestSeams,
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
-import {
-  attributeOpenRouterUpstream,
-  type WireFetch,
-  withProviderRouting,
-} from './provider-routing.ts'
+import { classifyProviderFailure } from './provider-failure-classifier.ts'
+import { attributeOpenRouterUpstream, withProviderRouting } from './provider-routing.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -79,120 +68,9 @@ import {
   withInterleavedToolReplay,
   withoutRejectedKnob,
 } from './provider-wire-capabilities.ts'
+import { providerWireFetch } from './provider-wire-fetch.ts'
 import { peekGroupedToolReplay } from './responses-grouped-tool-replay.ts'
 import type { ProviderUsageTelemetryOutcome } from './token-telemetry.ts'
-
-/**
- * Single authoritative provider failure classifier across `makeFetch`, `providerPool`,
- * `exec-dispatch`, `exec-worker-runner`, and `approval-judge`.
- */
-export function classifyProviderFailure(
-  error: unknown,
-  opts: {
-    status?: number
-    retryAfterMs?: number
-    emitted?: boolean
-    profileId?: string
-    body?: string
-  } = {},
-): ProviderFailureError | null {
-  const emitted = Boolean(opts.emitted)
-  const profileId = opts.profileId
-  if (error instanceof ProviderFailureError) {
-    return withProviderFailureContext(error, {
-      ...(opts.emitted !== undefined ? { emitted: opts.emitted } : {}),
-      ...(profileId !== undefined ? { profileId } : {}),
-    })
-  }
-  if (
-    error &&
-    typeof error === 'object' &&
-    'providerFailure' in error &&
-    (error as { providerFailure?: unknown }).providerFailure instanceof ProviderFailureError
-  ) {
-    return withProviderFailureContext(
-      (error as { providerFailure: ProviderFailureError }).providerFailure,
-      {
-        ...(opts.emitted !== undefined ? { emitted: opts.emitted } : {}),
-        ...(profileId !== undefined ? { profileId } : {}),
-      },
-    )
-  }
-  if (
-    error instanceof BudgetExceededError ||
-    error instanceof EgressDeniedError ||
-    error instanceof ProviderRequestMutationError ||
-    error instanceof StreamFault
-  ) {
-    return null
-  }
-
-  const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
-  const msg = rawMessage.trim()
-  const status = opts.status
-  const retryAfterMs = opts.retryAfterMs
-  const cause = error instanceof Error ? error : undefined
-
-  const ctx: FailureContext = { emitted, profileId, cause, retryAfterMs }
-  if (status !== undefined) return failureFromHttpStatus(status, opts.body, msg, ctx)
-  return classifyUntypedProviderError(error, msg, ctx)
-}
-
-const LOCAL_HOSTS = ['127.0.0.1', 'localhost']
-
-/** The one way out to a provider: the test seam, else the egress gateway. */
-export function providerWireFetch(
-  options: Pick<ProviderOptions, 'responseLimit'>,
-  { fetch: seamFetch, resolveHost: seamResolveHost }: ProviderTestSeams,
-  timeoutMs: number,
-): WireFetch {
-  const responseLimit = options.responseLimit ?? defaultStreamResponseLimit
-  return (url, init) =>
-    seamFetch
-      ? seamFetch(url, init)
-      : EgressGateway.egressFetchStream(url, init, {
-          allowLocalLab: false,
-          ...(isLocalModelEnvEnabled() ? { allowedLoopbackOnlyHosts: LOCAL_HOSTS } : {}),
-          timeoutMs,
-          maxResponseBytes: Math.max(responseLimit * 2, 4 * 1024 * 1024),
-          ...(seamResolveHost ? { resolveHost: seamResolveHost } : {}),
-        })
-}
-
-/** The connection never opened, or the gateway refused it: the provider got no byte of the request. */
-function neverConnected(error: unknown): boolean {
-  if (!(error instanceof Error)) return false
-  if (error instanceof EgressDeniedError) return true
-  switch ((error as NodeJS.ErrnoException).code) {
-    case 'ECONNREFUSED':
-    case 'ENOTFOUND':
-    case 'EAI_AGAIN':
-    case 'EHOSTUNREACH':
-    case 'ENETUNREACH':
-    case 'UND_ERR_CONNECT_TIMEOUT':
-      return true
-    default:
-      return neverConnected(error.cause)
-  }
-}
-
-/**
- * What a call whose stream ended is known to cost: the provider's own cost, or its token counts once the reply finished. A
- * provider that answered with an error frame before any output served nothing beyond the estimate.
- */
-function chargeOfStream(
-  { usage, reported }: AttemptUsageSettlement,
-  end: { readonly failed: boolean; readonly refusedUnserved: boolean },
-): LlmCharge {
-  const spent = {
-    usd: reported ? usage.costUsd : 0,
-    tokens: reported ? usage.inputTokens + usage.outputTokens : 0,
-  }
-  const final =
-    usage.costSource === 'provider_reported' ||
-    (reported && usage.costSource === 'token_rates' && !end.failed)
-  return { kind: final || end.refusedUnserved ? 'known' : 'unknown', ...spent }
-}
 
 /**
  * The `fetch` of one provider attempt: credential stamping, outbound scrubbing, egress policy, stream watchdogs, usage

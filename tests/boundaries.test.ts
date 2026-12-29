@@ -860,7 +860,7 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
     // The one pinned HTTP/1.1 dial; every other broker route opens its wire through `egress/wire-stream.ts`.
     'src/server/broker.ts': 1,
     'src/server/runtime/llm/provider.ts': 1,
-    'src/server/runtime/llm/provider-fetch-transport.ts': 1,
+    'src/server/runtime/llm/provider-wire-fetch.ts': 1,
     'src/server/verify-rpc.ts': 0,
     'src/server/app/update-check.ts': 1,
     'src/server/app/rpc/lab.ts': 1,
