@@ -4,18 +4,21 @@
 // Kovo records from it is one that stays. The copy may also be a Kovo that was there before and is kept; its answer is an
 // envelope of any version, so what npx did is added to it here.
 import { spawn } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import {
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync,
+} from 'node:fs'
 import { constants } from 'node:os'
 import { delimiter, dirname, join, win32 } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { emitAgentEnvelope } from './agent-envelope.mjs'
 import { reinstallCommand } from './install-behind.mjs'
-import { addToPath, writeLauncher } from './install-layout.mjs'
-import { retryWhileOpen } from './private-file.mjs'
+import { addToPath, launcherFile, writeLauncher } from './install-layout.mjs'
+import { MUST_LAND_MS, retryWhileOpen } from './private-file.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { takeTurn } from './setup-lock.mjs'
 import { remediation } from './setup-recovery.mjs'
 import { compareReleaseTags } from './stack-release.mjs'
-import { fullPathKovo } from './user-command.mjs'
+import { fullPathKovo, MARK_BEGIN, MARK_END } from './user-command.mjs'
 import { assertNever, CliError } from './util.mjs'
 import { CLI_VERSION, compareVersions, INSTALL_DIR, installSource, isNpxRun, MIN_NODE_VERSION } from './version.mjs'
 
@@ -30,8 +33,9 @@ import { CLI_VERSION, compareVersions, INSTALL_DIR, installSource, isNpxRun, MIN
  *   | { kind: 'kept_git', ref: string, commit: string | null, offered: string }} Done what this call did with `~/.kovo/cli`
  * @typedef {{ kind: 'usable', path: string, saved: string } | { kind: 'none' }} NodeChoice `path`: runs the setup;
  *   `saved`: for the launcher, '' when this call's Node.js will not stay or is too old
- * @typedef {{ kind: 'ready', done: Done, node: string, notOnPath: string[] } | { kind: 'no_node' }} Install `notOnPath`: the
- *   places that should put `kovo` on the PATH of new terminals and could not be changed
+ * @typedef {import('./install-layout.mjs').NotOnPath} NotOnPath
+ * @typedef {{ kind: 'there' } | { kind: 'missing', file: string, fix: string }} LauncherState `fix`: the command that puts it back
+ * @typedef {{ kind: 'ready', done: Done, node: string, notOnPath: NotOnPath[], launcher: LauncherState } | { kind: 'no_node' }} Install
  */
 
 /** Without these a folder is no Kovo: what the installers check. */
@@ -64,14 +68,14 @@ const isWhole = (from, copy) =>
 
 /**
  * Put a copy of the package `from` in the place of `cliDir`. The copy is complete before the old one goes, and a swap that fails
- * puts the old one back.
+ * puts the old one back. When that fails too, the old one stays where it is: it is the only one.
  * @param {string} from @param {string} kovoDir @param {string} cliDir
  */
 function placeCopy(from, kovoDir, cliDir) {
-  const stage = join(kovoDir, `.install-tmp.${process.pid}`)
+  // A folder of its own each time: an earlier one can hold the only copy of a Kovo.
+  const stage = mkdtempSync(join(kovoDir, '.install-tmp.'))
   const [next, old] = [join(stage, 'cli'), join(stage, 'old')]
-  const removeStage = () => rmSync(stage, { recursive: true, force: true, maxRetries: 3 })
-  removeStage()
+  let holdsOnlyCopy = false
   try {
     for (const file of filesOf(from)) {
       mkdirSync(dirname(join(next, file)), { recursive: true })
@@ -82,13 +86,25 @@ function placeCopy(from, kovoDir, cliDir) {
       if (replaces) retryWhileOpen(() => renameSync(cliDir, old))
       retryWhileOpen(() => renameSync(next, cliDir))
     } catch (error) {
-      if (replaces && !existsSync(cliDir)) renameSync(old, cliDir)
-      throw new CliError(`Kovo could not replace ${cliDir}: ${/** @type {any} */ (error)?.message ?? error}.`, {
+      const why = `Kovo could not replace ${cliDir}: ${/** @type {any} */ (error)?.message ?? error}.`
+      if (replaces && !existsSync(cliDir)) {
+        try {
+          retryWhileOpen(() => renameSync(old, cliDir), undefined, MUST_LAND_MS)
+        } catch (again) {
+          holdsOnlyCopy = true
+          throw new CliError(`${why} It could not put the old one back either: ${/** @type {any} */ (again)?.message ?? again}. ` +
+            `The old Kovo is kept in ${old}, and the \`kovo\` command does not work until this is solved.`, {
+            hint: 'Your setup and data are kept. Close other Kovo commands that still run, then run the same line again: it installs ' +
+              `Kovo ${CLI_VERSION}. To go back to the old Kovo instead, move ${old} to ${cliDir}.`,
+          })
+        }
+      }
+      throw new CliError(why, {
         hint: 'Nothing was changed. Close other Kovo commands that still run, then run the same line again.',
       })
     }
   } finally {
-    removeStage()
+    if (!holdsOnlyCopy) rmSync(stage, { recursive: true, force: true, maxRetries: 3 })
   }
 }
 
@@ -139,6 +155,34 @@ function plan(cliDir) {
   }
 }
 
+/** Whether there is a launcher that this computer can run. @param {object} ctx @param {string} binDir */
+function hasLauncher(ctx, binDir) {
+  const stat = statSync(launcherFile(ctx, binDir), { throwIfNoEntry: false })
+  return stat !== undefined && stat.isFile() && (ctx.platform === 'win32' || (stat.mode & 0o100) !== 0)
+}
+
+/**
+ * The launcher of a Kovo that is kept. Each version has its own, so a missing one is written by the kept Kovo's own code. An
+ * install from git gets it from its installer only: the launcher names the ref.
+ * @param {object} ctx CLI context @param {string} binDir @param {string} cliDir
+ * @param {Extract<Done, { kind: 'kept_newer' | 'kept_git' }>} done @param {string} systemNode @returns {Promise<LauncherState>}
+ */
+async function keptLauncher(ctx, binDir, cliDir, done, systemNode) {
+  if (hasLauncher(ctx, binDir)) return { kind: 'there' }
+  if (done.kind === 'kept_newer') {
+    try {
+      const layout = await import(pathToFileURL(join(cliDir, 'src', 'install-layout.mjs')).href)
+      mkdirSync(binDir, { recursive: true })
+      layout.writeLauncher(ctx, binDir, { systemNode, version: done.version })
+    } catch (error) {
+      ctx.err(`[kovo] ${String(/** @type {any} */ (error)?.message ?? error)}`)
+    }
+    if (hasLauncher(ctx, binDir)) return { kind: 'there' }
+  }
+  const ref = done.kind === 'kept_git' ? done.ref : done.version.includes('-') ? `v${done.version}` : null
+  return { kind: 'missing', file: launcherFile(ctx, binDir), fix: reinstallCommand(ctx, ref) }
+}
+
 /**
  * Install the running package into `kovoDir`, or keep what is there.
  * @param {object} ctx CLI context @param {string} kovoDir @param {string} cliDir @returns {Promise<Install>}
@@ -148,16 +192,19 @@ async function install(ctx, kovoDir, cliDir) {
   const kept = done.kind === 'kept_newer' || done.kind === 'kept_git'
   const node = await chooseNode(ctx, kovoDir, kept ? minNodeOf(cliDir) : MIN_NODE_VERSION)
   if (node.kind === 'none') return { kind: 'no_node' }
-  if (kept) return { kind: 'ready', done, node: node.path, notOnPath: [] }
+  const binDir = join(kovoDir, 'bin')
+  if (kept) {
+    const launcher = await keptLauncher(ctx, binDir, cliDir, done, node.saved)
+    return { kind: 'ready', done, node: node.path, notOnPath: await addToPath(ctx, kovoDir), launcher }
+  }
 
   chmodSync(kovoDir, 0o700)
-  const binDir = join(kovoDir, 'bin')
   for (const dir of [binDir, join(kovoDir, 'runtime')]) mkdirSync(dir, { recursive: true })
   if (done.kind !== 'unchanged') placeCopy(INSTALL_DIR, kovoDir, cliDir)
   // The launcher prefers Kovo's own Node.js, so one that is too old or does not run has to go.
   if (node.path !== privateNode(ctx.platform, kovoDir)) rmSync(join(kovoDir, 'runtime', 'node'), { recursive: true, force: true })
   writeLauncher(ctx, binDir, { systemNode: node.saved, version: CLI_VERSION })
-  return { kind: 'ready', done, node: node.path, notOnPath: await addToPath(ctx, kovoDir) }
+  return { kind: 'ready', done, node: node.path, notOnPath: await addToPath(ctx, kovoDir), launcher: { kind: 'there' } }
 }
 
 /** What this call did, for the user. Null: nothing. @param {object} ctx @param {Done} done @returns {string | null} */
@@ -198,15 +245,52 @@ function pathOf(env) {
   return { key, value: env[key] ?? '' }
 }
 
-/** How to call Kovo from here on. Null: by its name. @param {object} ctx @param {string} binDir @param {string[]} notOnPath */
-function callText(ctx, binDir, notOnPath) {
-  const full = fullPathKovo(ctx)
-  if (notOnPath.length > 0) {
-    return `Kovo could not put itself on the PATH (${notOnPath.join(', ')}): run every \`kovo\` command as \`${full}\`, or add ` +
-      `${binDir} to the PATH yourself.`
+/** What the user can do about the places that do not have `kovo` on the PATH. @param {string} binDir @param {NotOnPath[]} notOnPath */
+function byHandText(binDir, notOnPath) {
+  /** @type {Map<string, string[]>} */
+  const filesOfLine = new Map()
+  /** @type {string[]} */
+  const [broken, steps] = [[], []]
+  for (const place of notOnPath) {
+    switch (place.kind) {
+      case 'windows_path':
+        steps.push(`add ${binDir} to the PATH yourself`)
+        break
+      case 'marks_out_of_order':
+        broken.push(place.file)
+      // falls through
+      case 'not_changed':
+        filesOfLine.set(place.line, [...(filesOfLine.get(place.line) ?? []), place.file])
+        break
+      default:
+        assertNever(place, 'place without kovo on the PATH')
+    }
   }
-  if (onPath(ctx, binDir)) return null
-  return `This terminal does not know the \`kovo\` command yet: run every \`kovo\` command here as \`${full}\`. New terminals know it.`
+  for (const [line, files] of filesOfLine) steps.push(`put the line \`${line}\` at the top of ${files.join(' and ')} yourself`)
+  const why = broken.length === 0
+    ? ''
+    : ` The Kovo marks (\`${MARK_BEGIN}\` and \`${MARK_END}\`) in ${broken.join(' and ')} are not in order, so nothing was changed there.`
+  return `${steps.join(', and ')}.${why}`
+}
+
+/**
+ * How to call Kovo from here on. Null: by its name.
+ * @param {object} ctx @param {string} binDir @param {NotOnPath[]} notOnPath @param {LauncherState} launcher
+ */
+function callText(ctx, binDir, notOnPath, launcher) {
+  const full = fullPathKovo(ctx)
+  const missing = launcher.kind === 'there'
+    ? ''
+    : `The \`kovo\` command of this Kovo is missing (${launcher.file}). First put it back with \`${launcher.fix}\`: your setup and ` +
+      'data are kept. '
+  if (notOnPath.length > 0) {
+    const places = notOnPath.map(place => (place.kind === 'windows_path' ? 'the user PATH of Windows' : place.file))
+    return `${missing}Kovo could not put itself on the PATH (${places.join(', ')}): run every \`kovo\` command as \`${full}\`, or ` +
+      byHandText(binDir, notOnPath)
+  }
+  if (onPath(ctx, binDir)) return missing.trimEnd() || null
+  return `${missing}This terminal does not know the \`kovo\` command yet: run every \`kovo\` command here as \`${full}\`. New terminals ` +
+    'know it.'
 }
 
 /**
@@ -301,9 +385,9 @@ export function installThenSetup(ctx, flags, argv) {
       const why = `Kovo needs Node.js ${MIN_NODE_VERSION} or newer, and npx runs on ${ctx.nodeVersion}. Nothing was installed.`
       return emit('env_missing', why, {}, [remediation('Run the Kovo installer: it brings its own Node.js', installer)])
     }
-    const { done, node, notOnPath } = result
+    const { done, node, notOnPath, launcher } = result
     const did = doneText(ctx, done)
-    const how = callText(ctx, join(kovoDir, 'bin'), notOnPath)
+    const how = callText(ctx, join(kovoDir, 'bin'), notOnPath, launcher)
     if (!flags.json) {
       if (did !== null) ctx.err(`[kovo] ${did}`)
       const { code } = await runSetupOf(ctx, node, cliDir, argv, false)

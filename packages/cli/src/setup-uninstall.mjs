@@ -67,7 +67,8 @@ export async function cmdUninstall(ctx, flags) {
     const dataFolder = !flags.purge && existsSync(home) ? home : null
     const dockerNotes = docker.notes.map(text => ` ${text}`).join('')
     const stillHere = stillHereNote(kept, dataFolder, await keptData(ctx))
-    const note = `${dockerNotes}${stillHere}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
+    const byHand = result.steps.flatMap(({ result: step }) => (step.kind === 'left_to_user' ? [` ${step.detail}`] : [])).join('')
+    const note = `${byHand}${dockerNotes}${stillHere}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     // This answer names them. A purge has deleted the list with the rest.
     if (result.kind === 'uninstalled' || result.kind === 'needs_root') forgetLabFolders(home)
     if (result.kind === 'uninstalled') {

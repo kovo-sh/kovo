@@ -1,7 +1,11 @@
 // The `kovo` command of a permanent install: the launcher in `~/.kovo/bin` and its place on the PATH. install/install.sh and
 // install/install.ps1 write the same ones, and they cannot share this file: they run before any CLI is there, and they also
 // install releases that do not have it. `tests/npx-setup-installs-kovo.test.mjs` installs both ways and compares every file.
-import { appendFileSync, chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import {
+  accessSync, appendFileSync, chmodSync, chownSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync,
+  renameSync, rmSync, statSync, writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { replaceFile } from './private-file.mjs'
 import { runWindowsPowerShell } from './runtime/index.mjs'
@@ -144,13 +148,16 @@ export function windowsLauncher({ systemNode, version }, home) {
   ].join('\r\n')
 }
 
+/** The launcher in `binDir`. @param {{ platform: string }} ctx @param {string} binDir */
+export const launcherFile = (ctx, binDir) => join(binDir, ctx.platform === 'win32' ? 'kovo.cmd' : 'kovo')
+
 /**
- * Write the launcher into `binDir`, unless it is there already.
+ * Write the launcher into `binDir`, unless it is there already. An older Kovo that npx runs calls this function of the one it keeps.
  * @param {{ platform: string, homedir: string }} ctx @param {string} binDir @param {Launcher} launcher
  */
 export function writeLauncher(ctx, binDir, launcher) {
   const windows = ctx.platform === 'win32'
-  const file = join(binDir, windows ? 'kovo.cmd' : 'kovo')
+  const file = launcherFile(ctx, binDir)
   const text = windows ? windowsLauncher(launcher, ctx.homedir) : posixLauncher(launcher)
   if (readOrNull(file, 'utf8') === text) return
   const tmp = join(binDir, 'kovo.tmp')
@@ -181,7 +188,59 @@ function isTaken(path) {
 }
 
 /** Shell files are edited byte for byte: this encoding gives back every byte it read, whatever the file is written in. */
-const BYTES = 'latin1'
+export const BYTES = 'latin1'
+
+/** `[ -f file ]`, as install.sh asks. @param {string} file */
+export const isFile = file => existsSync(file) && statSync(file).isFile()
+
+/**
+ * Take Kovo's blocks out of the text of a shell file, each with the empty line the installer put before it. `out_of_order`: a mark
+ * without its other one, so nobody can tell which lines are Kovo's, and the file has to stay as it is. install.sh has the same
+ * rule (`kovo_lines`).
+ * @param {string} text
+ * @returns {{ kind: 'in_order', rest: string, atTop: boolean } | { kind: 'out_of_order' }} `atTop`: a block is the first thing in it
+ */
+export function withoutPathBlocks(text) {
+  const lines = text.split(/(?<=\n)/)
+  /** @type {string[]} */
+  const rest = []
+  let [inBlock, atTop] = [false, false]
+  for (const [i, line] of lines.entries()) {
+    const mark = line.replace(/^[ \t\r]+|[ \t\r\n]+$/g, '')
+    if (mark === MARK_BEGIN) {
+      if (inBlock) return { kind: 'out_of_order' }
+      if (lines[i - 1] === '\n') rest.pop()
+      inBlock = true
+      atTop ||= rest.length === 0
+    } else if (mark === MARK_END) {
+      if (!inBlock) return { kind: 'out_of_order' }
+      inBlock = false
+    } else if (!inBlock) rest.push(line)
+  }
+  return inBlock ? { kind: 'out_of_order' } : { kind: 'in_order', rest: rest.join(''), atTop }
+}
+
+/**
+ * Give a shell file that is there a new text ({@link BYTES}) in one step: whoever reads it, and a computer that stops, has the old
+ * one or the new one. It keeps its rights and its owner, and a link to it stays a link.
+ * @param {string} file @param {string} text
+ */
+export function replaceShellFile(file, text) {
+  const target = realpathSync(file)
+  // The rename below would also replace a file that the user made read-only.
+  accessSync(target, constants.W_OK)
+  const { uid, gid } = statSync(target)
+  const tmp = join(dirname(target), `.kovo-${randomUUID()}`)
+  try {
+    copyFileSync(target, tmp, constants.COPYFILE_EXCL)
+    writeFileSync(tmp, text, { encoding: BYTES, flush: true })
+    const copy = statSync(tmp)
+    if (copy.uid !== uid || copy.gid !== gid) chownSync(tmp, uid, gid)
+    renameSync(tmp, target)
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
 
 /**
  * The shell files that get the PATH block, for the user's login shell and the shells whose files are there: the same ones, in
@@ -195,11 +254,11 @@ function shellFiles(ctx) {
   const shell = basename(ctx.env.SHELL || 'sh')
   const at = (/** @type {string[]} */ ...names) => join(ctx.homedir, ...names)
   const zsh = (/** @type {string} */ name) => join(ctx.env.ZDOTDIR || ctx.homedir, name)
-  const has = (/** @type {string} */ file) => readOrNull(file, BYTES) !== null
   const files = [{ file: at('.profile'), line, first: false }]
-  if (has(at('.bash_profile')) || (shell === 'bash' && ctx.platform === 'darwin')) files.push({ file: at('.bash_profile'), line, first: false })
-  if (shell === 'bash' || has(at('.bashrc'))) files.push({ file: at('.bashrc'), line, first: true })
-  if (shell === 'zsh' || has(zsh('.zshrc')) || has(zsh('.zprofile')))
+  if (isFile(at('.bash_profile')) || (shell === 'bash' && ctx.platform === 'darwin'))
+    files.push({ file: at('.bash_profile'), line, first: false })
+  if (shell === 'bash' || isFile(at('.bashrc'))) files.push({ file: at('.bashrc'), line, first: true })
+  if (shell === 'zsh' || isFile(zsh('.zshrc')) || isFile(zsh('.zprofile')))
     files.push({ file: zsh('.zprofile'), line, first: false }, { file: zsh('.zshrc'), line, first: false })
   if (shell === 'fish')
     files.push({ file: at('.config', 'fish', 'conf.d', 'kovo.fish'), line: 'fish_add_path -g "$HOME/.kovo/bin"', first: false })
@@ -207,46 +266,48 @@ function shellFiles(ctx) {
 }
 
 /**
- * Put the block into one shell file. False: an earlier block has no end, so what is Kovo's in the file cannot be told.
+ * Put the block into one shell file. False: the marks in it are not in order, so it stays as it is.
  * @param {{ file: string, line: string, first: boolean }} target @param {string} kovoDir
  */
 function addBlock({ file, line, first }, kovoDir) {
   const block = `${MARK_BEGIN}\n${line}\n${MARK_END}\n`
   const text = readOrNull(file, BYTES)
-  const lines = (text ?? '').split('\n')
-  if (first ? lines[0] === MARK_BEGIN : lines.some(l => l.includes(MARK_BEGIN))) return true
-  if (first && lines.includes(MARK_BEGIN) && !lines.includes(MARK_END)) return false
-  mkdirSync(dirname(file), { recursive: true })
-  // `kovo uninstall` deletes a file Kovo made when nothing else is in it.
-  if (!isTaken(file)) appendFileSync(join(kovoDir, 'created-rc-files'), `${file}\n`)
-  if (first) {
-    if (lines.at(-1) === '') lines.pop()
-    let inBlock = false
-    const kept = lines.filter(l => {
-      const own = inBlock || l === MARK_BEGIN
-      inBlock = own && l !== MARK_END
-      return !own
-    })
-    // Written in place: the file keeps its mode, its owner and a link to it.
-    writeFileSync(file, block + kept.map(l => `${l}\n`).join(''), BYTES)
-  } else appendFileSync(file, `${text ? '\n' : ''}${block}`, BYTES)
+  if (text === null) {
+    mkdirSync(dirname(file), { recursive: true })
+    // `kovo uninstall` deletes a file Kovo made when nothing else is in it.
+    if (!isTaken(file)) appendFileSync(join(kovoDir, 'created-rc-files'), `${file}\n`)
+    appendFileSync(file, block, BYTES)
+    return true
+  }
+  const found = withoutPathBlocks(text)
+  if (found.kind === 'out_of_order') return false
+  if (first ? found.atTop : found.rest !== text) return true
+  replaceShellFile(file, first ? `${block}${found.rest}` : `${text}${text === '' ? '' : '\n'}${block}`)
   return true
 }
 
 /**
+ * @typedef {{ kind: 'marks_out_of_order', file: string, line: string } | { kind: 'not_changed', file: string, line: string }
+ *   | { kind: 'windows_path' }} NotOnPath a place that should put `kovo` on the PATH of new terminals and does not. `line`: what
+ *   the user can put into the file; `not_changed`: it cannot be read or written
+ */
+
+/**
  * Put `~/.kovo/bin` on the PATH of new terminals. A file that cannot be changed (a home manager's, for example) does not stop the
  * install: Kovo works by its full path.
- * @param {object} ctx CLI context @param {string} kovoDir @returns {Promise<string[]>} where it did not work
+ * @param {object} ctx CLI context @param {string} kovoDir @returns {Promise<NotOnPath[]>} where it did not work
  */
 export async function addToPath(ctx, kovoDir) {
-  if (ctx.platform === 'win32') return (await addToWindowsPath(ctx, join(kovoDir, 'bin'))) ? [] : ['the user PATH of Windows']
+  if (ctx.platform === 'win32') return (await addToWindowsPath(ctx, join(kovoDir, 'bin'))) ? [] : [{ kind: 'windows_path' }]
+  /** @type {NotOnPath[]} */
   const failed = []
   for (const target of shellFiles(ctx)) {
+    const { file, line } = target
     try {
-      if (!addBlock(target, kovoDir)) failed.push(target.file)
+      if (!addBlock(target, kovoDir)) failed.push({ kind: 'marks_out_of_order', file, line })
     } catch (error) {
       ctx.err(`[kovo] ${String(/** @type {any} */ (error)?.message ?? error)}`)
-      failed.push(target.file)
+      failed.push({ kind: 'not_changed', file, line })
     }
   }
   return failed
