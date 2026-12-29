@@ -35,6 +35,12 @@ export function isLabVmToken(token: string): boolean {
   return bytes.length === LAB_VM_TOKEN_BYTES && bytes.toString('hex') === token
 }
 
+/** Whether `id` is a container's full engine id: a paused container is recorded by nothing a recreated one could answer to. */
+export function isFullContainerId(id: unknown): id is string {
+  // @syntactic-regex: wire-grammar (the engine's full container `Id`)
+  return typeof id === 'string' && /^[0-9a-f]{64}$/.test(id)
+}
+
 /**
  * Narrow structural view of the merged v6 Store lab-container registry. Every member is required:
  * the supervisor never probes private SQL clients or in-memory Maps behind this port.
@@ -69,6 +75,13 @@ export type RunArtifact =
   | { readonly kind: 'volume'; readonly name: string; readonly scope: string }
   | { readonly kind: 'fork_network'; readonly name: string; readonly scope: string }
   | { readonly kind: 'proxy_dir'; readonly path: string; readonly scope: string }
+  /** An image committed for the run. The engine copies the source container's labels onto it, so no label names the run. */
+  | { readonly kind: 'image'; readonly name: string; readonly scope: string }
+  /**
+   * A live container an `S_0` freeze is about to pause. The run does not own it: cleanup means `unpause`, never `rm`.
+   * Nothing on the engine says who paused it, so this claim is its only recovery handle.
+   */
+  | { readonly kind: 'paused_container'; readonly containerId: string; readonly scope: string }
   /** A snapshot template's files. A VM that builds one is claimed as its own `vm_clone`: a template names no process. */
   | { readonly kind: 'vm_template'; readonly templateDir: string; readonly scope: string }
   /** A VM clone, claimed before any pid exists: every process of it must carry `vmToken` on its command line. */
@@ -135,6 +148,8 @@ export interface LabRunRecord {
    * c58 M4; readers default it to `[]` so older records stay loadable (no version bump).
    */
   images?: string[]
+  /** Full ids of live containers a freeze may have left paused: resumed, never removed. Absent when there are none. */
+  pausedContainers?: string[]
   /** Snapshot VM custody. Absent in records that hold none (older records stay loadable). */
   vmTemplates?: readonly LabVmTemplateRecord[]
   vmClones?: readonly LabVmCloneRecord[]
@@ -168,6 +183,8 @@ export interface LabResidualCounts {
   networks: number
   volumes: number
   images: number
+  /** Live containers still paused; absent when the pass left none. */
+  pausedContainers?: number
   /** VM custody still held; absent when the pass left none. */
   vmTemplates?: number
   vmClones?: number
@@ -186,6 +203,8 @@ export interface LabRunResidual {
   forkNetworks: string[]
   volumes: string[]
   images: string[]
+  /** Live containers a freeze paused that the engine would not resume. */
+  pausedContainers: readonly string[]
   /** VM custody whose processes were not proven gone, or whose dirs could not be removed. */
   vmTemplates: readonly LabVmTemplateRecord[]
   vmClones: readonly LabVmCloneRecord[]
