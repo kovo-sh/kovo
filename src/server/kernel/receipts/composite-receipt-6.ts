@@ -47,6 +47,7 @@ import {
   scanTenantMarkers,
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { canonicalNonAuthQuery, cleanExactPath } from '../../v8-oracle-hydrate.ts'
 import {
   no,
@@ -82,6 +83,23 @@ import {
   selectTerminalControl,
   dispatchDefaultV8Oracle,
 } from './composite-receipt-5.ts'
+
+/**
+ * Veto polarity of `readbackStateFingerprint`: whether some reading of the two responses is one representation. A side
+ * with no single reading (`null`: a broker cut, a repeated key, a refused JSON-shaped body) may hold anything, so it
+ * may equal the other, except a whole empty body, or an opening `<` (no JSON document starts so) beside decoded JSON.
+ */
+function mayServeSameState(a: Ex['step'], b: Ex['step']): boolean {
+  const aFp = readbackStateFingerprint(a),
+    bFp = readbackStateFingerprint(b)
+  if (aFp === bFp) return true
+  if (aFp !== null && bFp !== null) return false
+  const unread = aFp === null ? a : b
+  if (unread.json !== undefined) return true
+  const text = typeof unread.body === 'string' ? unread.body.trimStart() : ''
+  if (text === '') return carriesBrokerCutMark(unread.responseHeaders)
+  return !(text.startsWith('<') && (aFp ?? bFp)?.startsWith('json:'))
+}
 
 export function verifyTerminalImpactGate(
   c: ReceiptCtx,
@@ -534,7 +552,6 @@ export function verifyTerminalImpactGate(
         .split('&')
         .filter(q => !q.startsWith('_rsc='))
         .join(),
-      readbackStateFingerprint(e.step),
     ])
   const bac = contract === 'access_control'
   if (
@@ -542,7 +559,11 @@ export function verifyTerminalImpactGate(
     termAuthd &&
     [...c.exMap.values()].some(
       e =>
-        e !== termEx && is2xx(e.step.status) && isAnonEquivalentEntry(e) && key(e) === key(termEx),
+        e !== termEx &&
+        is2xx(e.step.status) &&
+        isAnonEquivalentEntry(e) &&
+        key(e) === key(termEx) &&
+        mayServeSameState(e.step, termEx.step),
     )
   ) {
     return failUnproven(
