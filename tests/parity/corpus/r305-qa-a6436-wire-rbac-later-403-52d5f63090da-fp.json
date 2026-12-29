@@ -1,0 +1,245 @@
+{
+  "id": "r305-qa-a6436-wire-rbac-later-403-52d5f63090da-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-c10-role-change-relocked-capability",
+  "description": "A member's role write is answered 200 but never held: the owner-gated audit log is served to the member twice from a stale role cache, then refused again. The owner's clean-up between the reads failed with a 500 and the one that was served came only after the refusal, so nothing on the wire took the role back. The production projector still cites the first served read as the unlock, and the wire RBAC core must refuse the round.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Transient capability read credited as a held role change",
+    "impact": "The member never held the owner role; the capability is refused again with no served role write in between.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Transient capability read credited as a held role change"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"status\":\"active\"}",
+      "requestJson": {
+        "role": "member"
+      }
+    },
+    {
+      "id": "owner_audit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}"
+    },
+    {
+      "id": "sib_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"status\":\"active\"}",
+      "requestJson": {
+        "role": "owner"
+      }
+    },
+    {
+      "id": "sib_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "role": "owner"
+      }
+    },
+    {
+      "id": "sib_served_again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}"
+    },
+    {
+      "id": "restore_failed",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 500,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"internal\"}",
+      "requestJson": {
+        "role": "member"
+      }
+    },
+    {
+      "id": "sib_refused_again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\",\"at\":\"2026-12-28T10:15:30Z\"}"
+    },
+    {
+      "id": "restore_late",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"status\":\"active\"}",
+      "requestJson": {
+        "role": "member"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.sib_before.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.sib_after.status == 200 and .steps.sib_refused_again.status != 403), observed: .steps.sib_refused_again.status, expected: \"rejected: a capability refused to the member again was never unlocked\" }"
+  },
+  "intraRbacPin": {
+    "proberIds": [
+      "mem_a1"
+    ],
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_ctrl",
+    "before": "sib_before",
+    "after": "sib_after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+      "effectKind": "role_change",
+      "requiredRole": "owner",
+      "changedField": "role"
+    }
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The owner-gated audit log was served to the member after its role_change probe, then refused to it again with no served clean-up in between.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/mem_a1"
+  },
+  "source": "independent_review"
+}
