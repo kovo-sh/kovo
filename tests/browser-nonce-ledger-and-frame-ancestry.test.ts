@@ -252,6 +252,7 @@ function round(
       navigatedUrls: [url],
       entry: 'visit',
       renderedMarkupCarriesNonce: fires,
+      renderedMarkupTruncated: false,
       stepsCarryNonce: false,
       persona: 'bob',
       roleTag: role,

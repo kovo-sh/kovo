@@ -54,6 +54,7 @@ describe('render sweep: every distinct viewer until one executes', () => {
   const facts = (callbackCount: number): ArmedVisitFacts => ({
     hydration: QUIESCED_HYDRATION,
     renderedMarkupCarriesNonce: false,
+    renderedMarkupTruncated: false,
     callback: null,
     callbackCount,
     callbacks: [],

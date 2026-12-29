@@ -230,6 +230,8 @@ function liveRecordOf(
       c8Attested: snap.attestation.verified,
       c8Attestation: snap.attestation,
       domHtml: window.domHtml ?? '',
+      // A live page's markup is read whole or not at all (`null`): an unread page never shows the nonce absent.
+      domHtmlTruncated: window.domHtml === null,
       ...(document === null ? {} : { documentLoad: document.wire }),
       // A live page is driven by the script, never an isolated visit: it has no hydration outcome.
       hydration: null,

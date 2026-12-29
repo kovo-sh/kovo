@@ -73,6 +73,7 @@ function silentVisit(state: RoundState, roleTag: string, nonce: string, path: st
     documentLoad: sealedLoad(`${ORIGIN}${path}`, `doc-${roleTag}`),
     entry: 'visit',
     renderedMarkupCarriesNonce: false,
+    renderedMarkupTruncated: false,
     stepsCarryNonce: false,
     persona: 'bob',
     roleTag,
