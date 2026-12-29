@@ -8,6 +8,7 @@ import { letLabsGoOn } from './lab-copy-leftovers.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
 import { LAB_PROJECT_PREFIX, RELAY_LABEL } from './lab-engine.mjs'
 import { removeLabExt } from './lab-ext-state.mjs'
+import { forgetStart } from './lab-folders.mjs'
 import { kovoContainer, lastLine, leaveLabNetworks, PROJECT_LABEL } from './lab-network.mjs'
 import { readLabRecord, recordPath } from './lab-record.mjs'
 import { takeOffStartList } from './lab-start-list.mjs'
@@ -43,6 +44,7 @@ export async function labDown(engine, home, project, buildCache) {
   if (builder.cache) removed.push('build cache')
   const filter = `label=${PROJECT_LABEL}=${project}`
   let mounted = /** @type {string[]} */ ([])
+  let copies = /** @type {import('./lab-copy-gate.mjs').LabOut} */ ({ kind: 'off' })
   for (const [what, list, remove] of [
     // The port relays first: they are not compose containers, and outliving the lab they keep its port open.
     ['port relay', ['ps', '-aq', '--filter', `label=${RELAY_LABEL}=${project}`], ['rm', '-f']],
@@ -50,6 +52,12 @@ export async function labDown(engine, home, project, buildCache) {
     ['network', ['network', 'ls', '-q', '--filter', filter], ['network', 'rm']],
     ['volume', null, ['volume', 'rm', '-f']],
   ]) {
+    if (what === 'volume') {
+      // After the containers: a gate that still works on this lab then has nothing to wait for. Before the volumes: a container of
+      // the gate's own may hold them until it lets go. A copy that it could not remove keeps none of them, so they go all the same.
+      copies = await takeLabOut(engine, home, project)
+      if (copies.kind === 'held') return { kind: 'failed', project, reason: copies.reason }
+    }
     // Volumes: the lab's labelled ones plus the anonymous ones its containers mounted (`lab-down-volumes.mjs`).
     const found = list === null ? await labVolumes(engine, project, mounted) : await listIds(engine, list)
     if (found.kind === 'failed') return { kind: 'failed', project, reason: `Could not list the lab's ${what}s: ${found.reason}` }
@@ -69,14 +77,13 @@ export async function labDown(engine, home, project, buildCache) {
       }
     removed.push(`${ids.length} ${what}(s)`)
   }
-  // After its containers: a gate that still works on this lab then has nothing to wait for.
-  const copies = await takeLabOut(engine, home, project)
   if (copies.kind === 'failed') return { kind: 'failed', project, reason: copies.reason }
   if (kovo.kind === 'found') {
     const records = await removeLabExt(engine, kovo.id, project, readLabRecord(home, project)?.projectId ?? null)
     if (records.kind === 'failed') return { kind: 'failed', project, reason: records.reason }
   }
   endLabCopy(home, project)
+  forgetStart(home, project)
   rmSync(recordPath(home, project), { force: true })
   removeLabCa(home, project)
   return { kind: 'down', project, removed }

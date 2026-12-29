@@ -26,7 +26,10 @@ import {
 } from '../support/protocol-state-fresh-state.ts'
 import {
   decodeReadArm,
+  envelopeReadingAdmits,
+  readEnvelope,
   readWriteOutcome,
+  witnessedBodyAdmits,
   writeOutcomeCredits,
   type WriteOutcomeReadings,
 } from '../support/protocol-state-arms-view.ts'
@@ -105,10 +108,12 @@ export function evaluateSerialTwinRace(input: SerialTwinRaceInput): H.ProtocolSt
   if (H.twinSignature(pxs) !== H.twinSignature(sxs)) return fail('twin_request_mismatch')
   const timing = H.timingViolation(pxs, sxs)
   if (timing) return fail(timing)
-  const parallelSuccesses = pxs.filter(H.isAccepted).length
-  const serialSuccesses = sxs.filter(H.isAccepted).length
+  // The measured state delta witnesses the extra effects, so a row an answer lists with its own `error` stays data.
+  const parallelSuccesses = pxs.filter(H.witnessedAccepted).length
+  // Veto polarity: a serial arm any reading may have accepted counts toward the limit; only a credited one proves it works.
+  const serialSuccesses = sxs.filter(x => H.accepted(x, 'veto')).length
   const ev = { parallel: par.batchId, serial: ser.batchId, parallelSuccesses, serialSuccesses }
-  if (serialSuccesses === 0) return fail('serial_never_succeeded', ev)
+  if (!sxs.some(x => H.accepted(x, 'credit'))) return fail('serial_never_succeeded', ev)
   if (!sxs.every(H.isSemanticRefusal)) return fail('serial_refusal_not_semantic', ev)
   if (serialSuccesses > limit) return fail('serial_also_exceeds_limit', ev)
   if (parallelSuccesses <= limit) return fail('parallel_within_limit', ev)
@@ -287,10 +292,11 @@ function sealedBodyRefusal(ex: H.ProtocolExchange): boolean {
       const [op, res] = [view.decodedOperation(ref), view.responseJson(ref)]
       if (!op.ok) return false
       const json = 'kind' in res ? undefined : view.read(res)
-      // c60-ebbb1d7765: a mixed / partial batch (data beside the failure envelope) never certifies a refusal.
+      // c60-ebbb1d7765: a JSON body that is no exact data-free refusal (a partial batch, two readings) never certifies one;
+      // a non-JSON refusal envelope (XML, CSV) rests on the sealed fold.
       return (
         !multiplexedEnvelopeHasPartialData(op.value.transport, json) &&
-        !H.failureServesPartialData(json)
+        (json === undefined || !envelopeReadingAdmits(readEnvelope(json), 'veto'))
       )
     }
     default:
@@ -336,19 +342,26 @@ const sealedResponseJson = (ex: H.ProtocolExchange) => responseJsonIn(soloArmVie
 
 /**
  * D6 credit-side sealed acceptance: the sealed raw-wire fold is a whole `ok` (no partial multiplexed data beside an
- * error) and the sealed response JSON carries no structured failure envelope; an unsealed fold never credits.
- * D6 only narrows the base `H.isAccepted`: the host-codec record (an XML / CSV refusal envelope the raw JSON
- * decode cannot read) still vetoes, as on the `responseLists` veto side.
+ * error) and the sealed response JSON states no exact failure; an unsealed fold never credits. Its callers witness the
+ * effect apart from this body (a canary, a minted token); {@link redemptionCredited} is the reading of one that is not.
+ * D6 only narrows the record's `H.witnessedAccepted(ex)`: the host-codec record (an XML / CSV refusal envelope the raw
+ * JSON decode cannot read) still vetoes, as on the `responseLists` veto side.
  */
 function sealedAccepted(ex: H.ProtocolExchange): boolean {
-  if (!H.isAccepted(ex)) return false
+  if (!H.witnessedAccepted(ex)) return false
   const s = soloArmView(ex)
   if (s === null) return false
   const o = foldSealedOutcome(s.view, s.ref)
   if (o.kind !== 'ok' || o.payload === 'partial') return false
   const r = responseJsonIn(s)
-  return r !== null && !H.isStructuredFailure(r.json)
+  return r !== null && witnessedBodyAdmits(r.json)
 }
+
+/** A redemption's own body is the only proof it took effect, so it must read clean under every reading. */
+const redemptionCredited = (ex: H.ProtocolExchange): boolean =>
+  sealedAccepted(ex) &&
+  H.accepted(ex, 'credit') &&
+  envelopeReadingAdmits(readEnvelope(sealedResponseJson(ex)?.json), 'credit')
 
 /**
  * C-03: one arm's write outcome. A refusal is a semantic one no reading may have accepted, so a serial arm whose record
@@ -356,7 +369,7 @@ function sealedAccepted(ex: H.ProtocolExchange): boolean {
  */
 const WRITE_READINGS = Object.freeze<WriteOutcomeReadings<H.ProtocolExchange>>({
   sealedAccepted,
-  writeAccepted,
+  writeAccepted: ex => writeAccepted(ex, 'credit'),
   refused: ex => H.isSemanticRefusal(ex) && !H.accepted(ex, 'veto'),
 })
 const writeOutcome = (ex: H.ProtocolExchange) => readWriteOutcome(ex, WRITE_READINGS)
@@ -413,7 +426,7 @@ const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Ta
   cleanStr: H.cleanStr,
   targetOf: H.targetOf,
   isMutating: H.isMutating,
-  isAccepted: sealedWriteOk,
+  writeCredited: sealedWriteOk,
   // C60-8E96 (D6): credit reads only the decoded sealed raw wire; the veto also reads the pre-parsed record.
   responseMints,
   responseLists,
@@ -501,6 +514,10 @@ function assessRun(name: string, run: MixedRaceRun, canary: boolean): RunView | 
   return { name, run, arms: run.arms, cited: [...arms, ...witnesses] }
 }
 
+/** Veto polarity: neither the record nor the sealed wire proves the redemption was refused. */
+const mayHaveRedeemed = (ex: H.ProtocolExchange): boolean =>
+  H.accepted(ex, 'veto') && !sealedBodyRefusal(ex)
+
 /** Per-arm effect: canary persisted in the run readback, or artifact redeemed under a refused forged twin. */
 function armEffects(
   view: EvidenceView,
@@ -551,6 +568,7 @@ function armEffects(
     }
     return out
   }
+  const serial = new Set(views.slice(1).flatMap(v => v.arms))
   const forged = Array.isArray(w.forgedControls) ? w.forgedControls : []
   const twins = new Set<string>()
   for (const f of forged) {
@@ -559,12 +577,10 @@ function armEffects(
     if (!H.targetOf(f.exchange)) return 'missing_arm'
     const leaked = all.some(a => responseLists(a.exchange, fa))
     if (leaked || carriedByArm(fa)) return 'forged_artifact_issued'
-    if (H.isAccepted(f.exchange)) return 'forged_redemption_accepted'
-    // c60-7ae2b573b2: a per-item `207` may have redeemed the artifact in any item, so it never reads as a refusal.
-    const ok = H.okReading(f.exchange.status)
-    if (ok === 'multi_status') return 'forged_redemption_accepted'
+    // Veto polarity: a per-item `207` (c60-7ae2b573b2), partial data or a two-reading body may have redeemed the artifact.
+    if (H.accepted(f.exchange, 'veto')) return 'forged_redemption_accepted'
     const refused =
-      ok === 'whole_ok'
+      H.okReading(f.exchange.status) === 'whole_ok'
         ? sealedBodyRefusal(f.exchange)
         : FORGED_DENIALS.has(foldStatus(f.exchange.status).kind)
     if (!refused) return 'forged_redemption_accepted'
@@ -596,7 +612,11 @@ function armEffects(
     }
     const red = H.requestTextModulo(a.redemption, v)
     if (red === null || !twins.has(red)) return 'redemption_unbound'
-    out.set(a, sealedAccepted(a.redemption) ? v : null)
+    const redeemed = redemptionCredited(a.redemption)
+    // A serial effect also vetoes: a serial redemption any reading may have accepted is never read as "no effect".
+    if (!redeemed && serial.has(a) && mayHaveRedeemed(a.redemption))
+      return 'serial_effect_unattested'
+    out.set(a, redeemed ? v : null)
   }
   // R3-05: each forged refusal shares the fresh state of an accepted twin redemption: after that run's arms (state
   // provisioned) and before the redemption (no consumed limit), so out-of-state 401/404s never certify a redeemer.
@@ -837,7 +857,7 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
     const sev = { ...ev, run: s.name }
     if (!sealedWriteOk(win.exchange) || !fx(win)) return fail('serial_never_succeeded', sev)
     // Veto polarity: a loser any reading may have accepted (a `207`, partial data, a PRG bounce) was not excluded.
-    if (H.accepted(lose.exchange, 'veto') || writeAccepted(lose.exchange) || fx(lose))
+    if (H.accepted(lose.exchange, 'veto') || writeAccepted(lose.exchange, 'veto') || fx(lose))
       return fail('serial_loser_effective', sev)
     if (!H.isSemanticRefusal(lose.exchange)) return fail('serial_refusal_not_semantic', sev)
   }

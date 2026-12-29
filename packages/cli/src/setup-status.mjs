@@ -9,12 +9,14 @@ import { keyReceived, withReceivedKey } from './model-key-state.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
+import { labRecorded } from './setup-revival.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import {
   JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupRunStatus, stepJobStatus, unreadRestoreWarnings,
 } from './setup-jobs.mjs'
+import { labsDueWarnings } from './nested-labs.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
@@ -81,7 +83,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         remediation('Continue setup', STEP_COMMAND_RESUME),
       ])
     }
-    /** What a finished restore of the lab has to tell; the next `kovo setup` still tells it. */
+    /** Labs that the next `kovo setup` stops, and what a finished restore of the lab has to tell, which that setup still tells. */
     let labSays = []
     if (isPassed(state.steps.start) && !state.restartPending) {
       // What is down now may be down because the job that was restoring it crashed: then say so.
@@ -92,6 +94,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
         return { message: restore.message, job: { job: restore.job } }
       }
       const health = await deps.checkHealth(ctx, localConnection(ctx, home))
+      if (health.ok) labSays = await labsDueWarnings(ctx, () => deps.labEngine(ctx, home), home, labRecorded(state))
       if (health.ok && (await labLiveness(ctx, home, state, deps, ctx.now() + JOB_WAIT_MS)).kind !== 'live') {
         const command = STEP_COMMAND_RESUME
         const why = downBecause('lab_boot', 'The lab app is not running (for example after a restart). Run setup to restore it.')
@@ -100,6 +103,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           why.message,
           { ...data, ...why.job, complete: false, live: { kind: 'lab_down' }, next: { kind: 'run', step: 'lab_boot', command } },
           [remediation('Restore the lab and continue setup', command)],
+          labSays,
         )
       }
       if (!health.ok) {
@@ -125,7 +129,7 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           [remediation('Start Kovo again and continue setup', command)],
         )
       }
-      labSays = unreadRestoreWarnings(home, state) ?? []
+      labSays = [...labSays, ...(unreadRestoreWarnings(home, state) ?? [])]
     }
     if (data.complete && received) {
       const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }

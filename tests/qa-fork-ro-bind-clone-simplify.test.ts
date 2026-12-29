@@ -104,7 +104,10 @@ test('a read-only bind is cloned into a per-fork volume; a writer-free read-only
     peers: [],
   })
   const [held, clones]: AttachForkVolumeClone[][] = [[], []]
-  const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', imageName: 'kovo-relay:local' }
+  const app = {
+    ...{ runId: RUN, primary: PRIMARY, forkUser: '1000:1000', imageName: 'kovo-relay:local' },
+    primaryUser: { kind: 'non_root', user: '1000:1000' },
+  } as const
   const own = await freezeAndCloneMounts(
     forkVolumeIo(h.io),
     { ...app, mounts: h.input.primaryMounts, mountCache: h.input.mountCache },
@@ -135,7 +138,10 @@ test('an engine-socket bind is the typed clone refusal: no helper ever mounts it
   const sock = '/var/run/docker.sock'
   const h = harness(t, [])
   const mounts = [{ kind: 'bind', source: sock, target: sock, readOnly: true }] as const
-  const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', imageName: 'kovo-relay:local' }
+  const app = {
+    ...{ runId: RUN, primary: PRIMARY, forkUser: '1000:1000', imageName: 'kovo-relay:local' },
+    primaryUser: { kind: 'non_root', user: '1000:1000' },
+  } as const
   await assert.rejects(
     freezeAndCloneMounts(
       forkVolumeIo(h.io),

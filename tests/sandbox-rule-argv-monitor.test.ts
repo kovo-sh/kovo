@@ -13,10 +13,8 @@ import {
   buildLabNetworkCreateArgs,
 } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { sqliteClientArgv } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
-import {
-  seededRootProbeArgv,
-  volumeReaderArgv,
-} from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
+import { seededRootProbeArgv } from '../src/server/runtime/lab/lab-fork-snapshot-pod.ts'
+import { volumeReaderArgv } from '../src/server/runtime/lab/lab-volume-tar-stream.ts'
 import {
   assertSandboxRuleArgv,
   type SandboxRuleRole,

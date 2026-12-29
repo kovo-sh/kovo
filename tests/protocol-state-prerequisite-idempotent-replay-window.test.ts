@@ -67,8 +67,7 @@ describe('a later write ends the window only as its own execution (@kernel)', ()
         sealArms: xs =>
           sealArms(xs, {
             decodeJson: t => JSON.parse(t) as unknown,
-            isAccepted: H.isAccepted,
-            isStructuredFailure: H.isStructuredFailure,
+            accepted: H.accepted,
             writeAccepted,
             responseJsonReading: (view, r) => {
               const json = view.responseJson(r)

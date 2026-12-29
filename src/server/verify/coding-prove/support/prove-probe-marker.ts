@@ -30,6 +30,22 @@ export function probeMarkerOf(
   return { kind: 'carried', marker: only.plaintext as ProbeMarker }
 }
 
+/**
+ * {@link probeMarkerOf} beside the round's control: of several carried canaries, the marker is the one the control did not
+ * carry (a value both arms sent tells them apart in nothing). None or several probe-only canaries stay `several`.
+ */
+export function probeMarkerBesideControlOf(
+  canaries: readonly ProveCanaryMint[],
+  probe: Pick<RecordedProveExchange, 'usedHandles'>,
+  control: Pick<RecordedProveExchange, 'usedHandles'> | undefined,
+): ProbeMarkerRead {
+  const read = probeMarkerOf(canaries, probe)
+  if (read.kind !== 'several' || control === undefined) return read
+  const probeOnly = canaries.filter(c => !control.usedHandles.includes(c.handle))
+  const own = probeMarkerOf(probeOnly, probe)
+  return own.kind === 'carried' ? own : read
+}
+
 /** The marker of a `carried` reading, else `null`. */
 export function carriedMarkerOf(read: ProbeMarkerRead): ProbeMarker | null {
   switch (read.kind) {

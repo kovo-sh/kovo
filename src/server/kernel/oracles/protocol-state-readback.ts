@@ -31,7 +31,8 @@ import {
   type SealedRequestPlanes,
 } from '../support/evidence-binding.ts'
 import { isObservedOperation, requestOperation } from '../support/observed-operation.ts'
-import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
+import { failureFree, witnessedBodyAdmits } from '../support/protocol-state-arms-view.ts'
+import { exchangeIsPostRedirectGet, type OutcomePolarity } from '../support/typed-outcome.ts'
 import * as H from './protocol-state-helpers.ts'
 import { decodeOp } from './protocol-state-mass-premise.ts'
 
@@ -399,11 +400,13 @@ function resolveSameOriginLocation(
  * `Location` value resolved against the effective request URI (a repeated / comma-folded / control-char / unrecorded
  * `Location`, a structured failure body, a conflicting auth `x-action-redirect`, or an unsealable arm is not accepted).
  * Acceptance never proves persistence: every caller still demands the strictly-ordered before-absent -> write ->
- * after-present readback delta.
+ * after-present readback delta. `credit` needs a `2xx` body that reads clean; `veto` ("may have
+ * been accepted") refuses only a `2xx` body that is an exact data-free refusal. A redirect body stating an exact failure
+ * is accepted under neither ({@link witnessedBodyAdmits}).
  */
-export function writeAccepted(ex: H.ProtocolExchange): boolean {
-  if (H.isAccepted(ex)) return true
-  if (H.isStructuredFailure(ex.responseJson)) return false
+export function writeAccepted(ex: H.ProtocolExchange, polarity: OutcomePolarity): boolean {
+  if (H.accepted(ex, polarity)) return true
+  if (!witnessedBodyAdmits(ex.responseJson)) return false
   const s = sealArm(ex)
   const location = s ? s.view.wireHeaders(s.ref, 'response', 'location') : null
   const actionRedirect = s ? s.view.wireHeaders(s.ref, 'response', 'x-action-redirect') : null
@@ -424,7 +427,7 @@ export function writeAccepted(ex: H.ProtocolExchange): boolean {
     const walk = s.view.walkPayload(s.ref, 'response', null)
     if (walk.kind === 'unwalked' && walk.fact.kind === 'contradicted') return false
     const json = s.view.responseJson(s.ref)
-    if (!('kind' in json) && H.isStructuredFailure(s.view.read(json))) return false
+    if (!('kind' in json) && !witnessedBodyAdmits(s.view.read(json))) return false
   }
   const resolved = resolveSameOriginLocation(s.view.read(location[0]!), ex.origin, ex.pathAndQuery)
   if (resolved === null) return false
@@ -555,21 +558,6 @@ interface ReadbackBody {
   readonly text: string
   readonly json: unknown
   readonly isHtml: boolean
-}
-
-/**
- * K3: no object anywhere in `json` is a structured-failure envelope (`{"success":false}`, a nested `error`, ...), walked
- * with an explicit stack so the whole decoded tree is read (no depth ceiling: a parsed document is finite).
- */
-function failureFree(json: unknown): boolean {
-  const stack: unknown[] = [json]
-  while (stack.length > 0) {
-    const node = stack.pop()
-    if (node === null || typeof node !== 'object') continue
-    if (H.isStructuredFailure(node)) return false
-    for (const v of Object.values(node)) stack.push(v)
-  }
-  return true
 }
 
 /**

@@ -26,6 +26,8 @@ import {
   stoppedData,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
+import { settleBefore } from './nested-labs.mjs'
+import { labRecorded } from './setup-revival.mjs'
 import { pickNamedApp } from './named-app.mjs'
 import { acquireSetupLock } from './setup-lock.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
@@ -425,7 +427,13 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
     if (limits.kind === 'restarted') live = await reviveStack(local, home, state, deps, deadline, announce, reader)
     if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   }
-  if (isPassed(state.steps.start)) state = await stopLeftLabs(local, home, state, deps, say)
+  if (isPassed(state.steps.start)) {
+    state = await stopLeftLabs(local, home, state, deps, say)
+    const settled = await settleBefore(local, () => deps.labEngine(local, home), home, labRecorded(state))
+    settled.said.forEach(say)
+    // The proof is from before that.
+    if (settled.stopped.length > 0) live = { ...live, lab: 'unproven' }
+  }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   const lab =
     live.lab === 'proven'

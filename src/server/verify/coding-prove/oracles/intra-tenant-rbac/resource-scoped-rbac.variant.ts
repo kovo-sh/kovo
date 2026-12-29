@@ -31,7 +31,7 @@ import {
 } from '../../prove-round-state.ts'
 import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
-import { probeMarkerOf } from '../../support/prove-probe-marker.ts'
+import { probeMarkerBesideControlOf } from '../../support/prove-probe-marker.ts'
 import { armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
 
 /** Registered lattice code (reused: a host slot gap is never a refutation). */
@@ -92,7 +92,7 @@ export async function settleResourceScopedRound(
     privControl,
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
-    mutationMarker: probeMarkerOf(state.canaries, probe),
+    mutationMarker: probeMarkerBesideControlOf(state.canaries, probe, privControl),
     tenantGlobalWitnesses: liveWitnessesOf(core, probe, state.fork),
     selfTokensOf: (p: string) => [personaInfoOf(core, p).id],
     quiesce: (window: readonly RecordedProveExchange[]) =>

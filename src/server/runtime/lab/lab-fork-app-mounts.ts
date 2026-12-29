@@ -13,6 +13,9 @@
  *     Both copies are made on the fork's relay image, under a subpath of a fresh volume owned by the fork user
  *     (`lab-fork-volume-clone.ts`), so a root-owned source or a primary image without `cp` clones alike. A mount the
  *     primary holds read-only is `readonly` in the fork too.
+ *     A root primary reads its own `0600` entries of a named volume, which the fork user's copy is denied: that volume
+ *     is copied through a read-only root reader (`copyRootOnlyVolume`). A non-root primary may not read them either, so
+ *     its copy still fails, and a host bind is never read as root.
  *   - Both launch paths resolve a live mount through `ownMountFor` (`lab-attach-fork-launch.ts`): one with no replacement
  *     throws.
  *   - Every volume is named in the run's write-ahead record before it exists; {@link reapForkClones} drops them.
@@ -27,6 +30,7 @@ import type {
   AttachForkVolumeIo,
   AttachMount,
   ForkOwnMount,
+  PrimaryUser,
 } from './lab-attach-fork-launch.ts'
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { endingItsHelper } from './lab-fork-opaque-volumes.ts'
@@ -35,12 +39,14 @@ import { OWN_FORK_ROLES } from './lab-fork-pg-route.ts'
 import {
   LAB_MOUNT_CLONE_SUBPATH,
   copyMountIntoLabVolumeClone,
+  isCloneSourceDenied,
   mountCloneValue,
   removeForkVolume,
   settleForkSteps,
 } from './lab-fork-volume-clone.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
+import { copyRootOnlyVolume } from './lab-volume-tar-stream.ts'
 
 type LiveVolume = Extract<AttachMount, { readonly kind: 'volume' }>
 
@@ -78,6 +84,11 @@ export async function splitAppMounts(
   }
 }
 
+/** What becomes of a source its new owner may not read: refused, or a root primary's named volume, read as root. */
+type DeniedSource =
+  | { readonly kind: 'refused' }
+  | { readonly kind: 'read_as_root'; readonly volume: string }
+
 /** Copy the mount `source` into a fresh `purpose` volume that `user` owns, appended to `clones`; answers its name. */
 async function copyIntoFreshVolume(
   io: AttachForkVolumeIo,
@@ -89,11 +100,12 @@ async function copyIntoFreshVolume(
     readonly target: string
     readonly user: string
     readonly imageName: string
+    readonly denied: DeniedSource
   },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
 ): Promise<string> {
-  const { runId, purpose, source, target, user, imageName } = input
+  const { runId, purpose, source, target, user, imageName, denied } = input
   const volumeName = labDataVolumeName(runId, purpose, randomBytes(4).toString('hex'))
   const into: LabPrimaryVolume = {
     kind: 'volume',
@@ -104,21 +116,37 @@ async function copyIntoFreshVolume(
   const labels = await createForkCloneVolume(io, { runId, into }, clones, signal)
   const context = `lab fork clone of ${target}`
   const copy = { volumeName, user, source, imageName, labels, context }
-  await copyMountIntoLabVolumeClone(io.docker, copy, signal)
+  try {
+    await copyMountIntoLabVolumeClone(io.docker, copy, signal)
+  } catch (err) {
+    if (denied.kind === 'refused' || !isCloneSourceDenied(err)) throw err
+    await copyRootOnlyVolume(io.docker, { ...copy, volume: denied.volume }, signal)
+  }
   return volumeName
 }
 
 /** Copy one live mount of the paused primary into its `S_0` volume. */
 export async function copyAppMount(
   io: AttachForkVolumeIo,
-  input: { readonly runId: string; readonly user: string; readonly imageName: string },
+  input: {
+    readonly runId: string
+    readonly user: string
+    /** Who the live primary runs as: root reads entries `user` may not. */
+    readonly primaryUser: PrimaryUser
+    readonly imageName: string
+  },
   live: AttachMount,
   held: AttachForkVolumeClone[],
   signal: AbortSignal,
 ): Promise<Extract<FrozenAppMount, { readonly kind: 'copied' }>> {
   const source =
     live.kind === 'volume' ? `type=volume,source=${live.name}` : `type=bind,source=${live.source}`
-  const into = { ...input, purpose: 'apps0', source, target: live.target } as const
+  const { primaryUser, ...owned } = input
+  const denied: DeniedSource =
+    live.kind === 'volume' && primaryUser.kind === 'root'
+      ? { kind: 'read_as_root', volume: live.name }
+      : { kind: 'refused' }
+  const into = { ...owned, purpose: 'apps0', source, target: live.target, denied } as const
   // Its helper is gone before the primary runs again.
   const ending = { ...io, docker: endingItsHelper(io.docker) }
   return { kind: 'copied', live, volume: await copyIntoFreshVolume(ending, into, held, signal) }
@@ -174,6 +202,7 @@ export async function cloneFrozenAppMounts(
           target: live.target,
           user,
           imageName,
+          denied: { kind: 'refused' },
         } as const
         return ownMountIn(await copyIntoFreshVolume(io, into, clones, signal), live)
       }

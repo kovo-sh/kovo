@@ -183,6 +183,7 @@ function bootedTarget(
     env: runArgs.env,
     extraEnv: runArgs.extraEnv,
     forkUser: runArgs.user,
+    primaryUser: { kind: 'non_root', user: runArgs.user },
     mounts: booted.mounts,
     networkName: runArgs.networkName,
     otherNetworks: [], // a booted lab's primary joins its run bridge only

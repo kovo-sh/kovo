@@ -267,10 +267,7 @@ describe('(b) a noisy lead is acquitted on the board', () => {
         post('post-2', route, 'query_differential', 'The id reaches the query.'),
       ],
     }).map(decisionOf)
-    assert.deepEqual(decisions, [
-      'excluded:unwitnessed_source_only',
-      'excluded:unwitnessed_source_only',
-    ])
+    assert.deepEqual(decisions, [])
   })
 
   it('a Verifier acquits on the guard line for the live board only; the post stays stored and opens no review', async t => {
@@ -381,7 +378,7 @@ describe('(d) clean twins leave zero rows on every tier', () => {
         }),
       },
     }
-    const [lead, board] = intakeOf(
+    const decisions = intakeOf(
       sealed,
       {
         boardLeads: [
@@ -390,10 +387,9 @@ describe('(d) clean twins leave zero rows on every tier', () => {
       },
       sensor,
     ).map(decisionOf)
-    assert.equal(lead, 'refused:db_sensor_confirmed_noop')
-    assert.equal(
-      board,
-      'excluded:unwitnessed_source_only',
+    assert.deepEqual(
+      decisions,
+      ['refused:db_sensor_confirmed_noop'],
       'the claim cannot come back as source-only',
     )
   })
